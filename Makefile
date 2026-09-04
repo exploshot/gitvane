@@ -6,7 +6,8 @@ DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER
 export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
 
 DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
-GATE_LOCK := .gate.lock
+GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
+GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
 .PHONY: fmt lint test verify-fast verify generate-types generate-lockfile typecheck lint-fe gate-lock-acquire gate-lock-release
@@ -59,14 +60,14 @@ verify: gate-lock-acquire
 		exit 1; \
 	fi; \
 	rm -f .gate.log .gate.sha; \
-	if $(DAGGER_RUN) verify --source=. > .gate.raw.log 2>&1; then \
-		{ echo "GATE GREEN"; echo "failing tests: none"; cat .gate.raw.log; } > .gate.log; \
-		rm -f .gate.raw.log; \
+	if $(DAGGER_RUN) verify --source=. > "$(GATE_RAW_LOG)" 2>&1; then \
+		{ echo "GATE GREEN"; echo "failing tests: none"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
+		rm -f "$(GATE_RAW_LOG)"; \
 		git rev-parse HEAD > .gate.sha; \
 		echo "GATE GREEN"; \
 	else \
-		{ echo "GATE RED"; echo "failing tests:"; grep -E "FAILED|^FAIL |Error: exit code:" .gate.raw.log || echo "  (see log below)"; echo "---"; cat .gate.raw.log; } > .gate.log; \
-		rm -f .gate.raw.log; \
+		{ echo "GATE RED"; echo "failing tests:"; grep -E "FAILED|^FAIL |Error: exit code:" "$(GATE_RAW_LOG)" || echo "  (see log below)"; echo "---"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
+		rm -f "$(GATE_RAW_LOG)"; \
 		echo "GATE RED"; \
 		exit 1; \
 	fi

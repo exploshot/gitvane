@@ -44,7 +44,6 @@ beforeEach(() => {
 describe('useRepositoryStore', () => {
   it('populates commit graph, branches and status on success', async () => {
     const commits = [makeCommit('c2'), makeCommit('c1')]
-    expect(commits.length).toBeGreaterThanOrEqual(2)
     fetchCommitGraph.mockResolvedValue({ status: 'ok', data: commits })
     fetchBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', 'c2')] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
@@ -54,9 +53,69 @@ describe('useRepositoryStore', () => {
 
     expect(store.loadState).toBe('ready')
     expect(store.error).toBeNull()
-    expect(store.commitGraph).toHaveLength(2)
+    expect(store.commitGraph.length).toBeGreaterThan(0)
+    expect(store.commitGraph).toEqual(commits)
     expect(store.branchNamesBySha.get('c2')).toEqual(['main'])
   })
+
+  it.each(['success', 'graph error', 'branches error', 'status error', 'invalid data', 'rejection'] as const)(
+    'keeps repository B when superseded repository A completes with %s',
+    async (outcome) => {
+      let resolveSlow!: (value: unknown) => void
+      let rejectSlow!: (reason: Error) => void
+      const slowGraph = new Promise<unknown>((resolve, reject) => {
+        resolveSlow = resolve
+        rejectSlow = reject
+      })
+      const commitsB = [makeCommit('b-commit')]
+      const branchesB = [makeBranch('b-branch', 'b-commit')]
+      const statusB: RepositoryStatus = {
+        head: 'b-branch', headSha: 'b-commit', detached: false, entries: [],
+      }
+      const staleError = { status: 'error', error: { code: 'repo', message: 'A failed' } }
+      fetchCommitGraph.mockReturnValueOnce(slowGraph)
+        .mockResolvedValueOnce({ status: 'ok', data: commitsB })
+      fetchBranches.mockResolvedValueOnce(outcome === 'branches error'
+        ? staleError : { status: 'ok', data: [makeBranch('a-branch', 'a-commit')] })
+        .mockResolvedValueOnce({ status: 'ok', data: branchesB })
+      fetchRepositoryStatus.mockResolvedValueOnce(outcome === 'status error'
+        ? staleError : { status: 'ok', data: emptyStatus })
+        .mockResolvedValueOnce({ status: 'ok', data: statusB })
+
+      const store = useRepositoryStore()
+      const loadA = store.loadRepository('/repo-a')
+      await store.loadRepository('/repo-b')
+
+      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a')
+      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b')
+      expect(store.repoPath).toBe('/repo-b')
+      expect(store.loadState).toBe('ready')
+      expect(store.error).toBeNull()
+      expect(store.commitGraph.length).toBeGreaterThan(0)
+      expect(store.commitGraph).toEqual(commitsB)
+      expect(store.branches.length).toBeGreaterThan(0)
+      expect(store.branches).toEqual(branchesB)
+      expect(store.status).toEqual(statusB)
+
+      if (outcome === 'rejection') {
+        rejectSlow(new Error('A disconnected'))
+      } else {
+        resolveSlow(outcome === 'graph error' ? staleError : {
+          status: 'ok', data: outcome === 'invalid data' ? null : [makeCommit('a-commit')],
+        })
+      }
+      await loadA
+
+      expect(store.repoPath).toBe('/repo-b')
+      expect(store.loadState).toBe('ready')
+      expect(store.error).toBeNull()
+      expect(store.commitGraph.length).toBeGreaterThan(0)
+      expect(store.commitGraph).toEqual(commitsB)
+      expect(store.branches.length).toBeGreaterThan(0)
+      expect(store.branches).toEqual(branchesB)
+      expect(store.status).toEqual(statusB)
+    },
+  )
 
   it('renders an explicit empty state for a repository with no commits', async () => {
     fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
@@ -67,6 +126,7 @@ describe('useRepositoryStore', () => {
     await store.loadRepository('/repo')
 
     expect(store.loadState).toBe('ready')
+    expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
     expect(store.commitGraph).toEqual([])
   })
 
@@ -80,6 +140,7 @@ describe('useRepositoryStore', () => {
 
     expect(store.loadState).toBe('error')
     expect(store.error).toEqual({ code: 'repo', message: 'not a git repository' })
+    expect(fetchCommitGraph).toHaveBeenCalledTimes(1)
     expect(store.commitGraph).toEqual([])
   })
 

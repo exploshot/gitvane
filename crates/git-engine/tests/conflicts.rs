@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -7,8 +8,10 @@ use shared_types::{ConflictResolution, ConflictResolutionChoice};
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
 const CONFLICT_FILE: &str = "conflict.txt";
-const SECOND_CONFLICT_FILE: &str = "second-conflict.txt";
-const BLOCKING_FILE: &str = "blocker.txt";
+const SECOND_CONFLICT_DIR: &str = "conflict-dir";
+const SECOND_CONFLICT_FILE: &str = "conflict-dir/second-conflict.txt";
+const READONLY_DIR_MODE: u32 = 0o555;
+const WRITABLE_DIR_MODE: u32 = 0o755;
 const CONFLICT_MARKER: &[u8] = b"<<<<<<<";
 const INITIAL_CONTENT: &str = "shared\n";
 const OURS_CONTENT: &str = "ours\n";
@@ -41,7 +44,35 @@ fn write_file(repo_path: &Path, content: &str) {
 }
 
 fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
-    std::fs::write(repo_path.join(file_name), content).expect("fixture file must be writable");
+    let file_path = repo_path.join(file_name);
+    if let Some(parent) = file_path.parent() {
+        std::fs::create_dir_all(parent).expect("fixture directory must be creatable");
+    }
+    std::fs::write(file_path, content).expect("fixture file must be writable");
+}
+
+struct ReadonlyDir {
+    path: PathBuf,
+}
+
+impl ReadonlyDir {
+    fn lock(path: PathBuf) -> Self {
+        let mut permissions =
+            std::fs::metadata(&path).expect("blocked directory must be readable").permissions();
+        permissions.set_mode(READONLY_DIR_MODE);
+        std::fs::set_permissions(&path, permissions).expect("blocked directory must be lockable");
+        Self { path }
+    }
+}
+
+impl Drop for ReadonlyDir {
+    fn drop(&mut self) {
+        if let Ok(metadata) = std::fs::metadata(&self.path) {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(WRITABLE_DIR_MODE);
+            let _ = std::fs::set_permissions(&self.path, permissions);
+        }
+    }
 }
 
 fn stage(repo: &Repository) {
@@ -264,13 +295,10 @@ fn resolve_merge_conflicts_rejects_path_traversal() {
 #[test]
 fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
     let fixture = build_two_conflict_fixture("atomic-checkout-failure");
+    let blocked_dir = fixture.path.join(SECOND_CONFLICT_DIR);
     let blocked_path = fixture.path.join(SECOND_CONFLICT_FILE);
-    let original_second_content =
-        std::fs::read(&blocked_path).expect("second conflict file must be readable");
     std::fs::remove_file(&blocked_path).expect("second conflict file must be removable");
-    std::fs::create_dir(&blocked_path).expect("blocking directory must be creatable");
-    std::fs::write(blocked_path.join(BLOCKING_FILE), INITIAL_CONTENT)
-        .expect("blocking directory file must be writable");
+    let readonly_dir = ReadonlyDir::lock(blocked_dir);
 
     let resolutions = vec![
         ConflictResolution {
@@ -284,13 +312,9 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
     ];
 
     let result = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions);
-    assert!(result.is_err(), "checkout must fail for a non-empty directory");
+    assert!(result.is_err(), "checkout must fail when the target directory is read-only");
 
-    std::fs::remove_file(blocked_path.join(BLOCKING_FILE))
-        .expect("blocking directory file must be removable");
-    std::fs::remove_dir(&blocked_path).expect("blocking directory must be removable");
-    std::fs::write(&blocked_path, original_second_content)
-        .expect("second conflict file must be restorable");
+    drop(readonly_dir);
 
     let conflicts =
         git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");

@@ -21,7 +21,7 @@ pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error>
     let mut entries = Vec::with_capacity(statuses.len());
     for entry in statuses.iter() {
         let status = entry.status();
-        if status.contains(Status::CURRENT) {
+        if status == Status::CURRENT {
             continue;
         }
 

@@ -17,6 +17,7 @@ const DIRTY_FILE: &str = "dirty.txt";
 const ESCAPE_LINK: &str = "escape-link";
 const ESCAPE_TARGET: &str = "escape-target";
 const REJECTED_WORKTREE_NAME_COUNT: usize = 6;
+const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
 
 struct Fixture {
     path: PathBuf,
@@ -168,6 +169,26 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
         .expect("tracked file must be writable");
     std::fs::write(linked_path.join(DIRTY_FILE), "untracked\n")
         .expect("untracked file must be writable");
+
+    let state = git_engine::get_worktree_state(repo_path(&fixture), &added.worktree.path)
+        .expect("dirty worktree state must be available");
+    let dirty_entry_count = state.status.entries.len();
+    assert!(
+        dirty_entry_count >= 1,
+        "expected a populated dirty-worktree status, got {dirty_entry_count} entries"
+    );
+    assert_eq!(
+        dirty_entry_count, EXPECTED_DIRTY_STATUS_ENTRY_COUNT,
+        "dirty worktree status must include every changed path"
+    );
+    assert!(
+        state.status.entries.iter().any(|entry| entry.path == "README.md"),
+        "dirty worktree status must include the modified tracked file"
+    );
+    assert!(
+        state.status.entries.iter().any(|entry| entry.path == DIRTY_FILE),
+        "dirty worktree status must include the untracked file"
+    );
 
     let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path)
         .expect_err("dirty worktree removal must be rejected");

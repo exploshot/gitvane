@@ -28,10 +28,11 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     let version_found = {
         let table =
             write_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
-        table
+        let version = table
             .get(SCHEMA_VERSION_KEY)
             .map_err(store_err("get", META_TABLE.name()))?
-            .map(|guard| guard.value())
+            .map(|guard| guard.value());
+        version
     };
 
     match version_found {

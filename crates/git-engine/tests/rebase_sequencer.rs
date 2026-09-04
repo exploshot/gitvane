@@ -5,11 +5,15 @@ use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePlan};
 
-const EXPECTED_LINEAR_STEP_COUNT: usize = 3;
-const EXPECTED_EXECUTED_STEP_COUNT: u32 = 3;
+const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
+const EXPECTED_EXECUTED_STEP_COUNT: u32 = 4;
+const EXPECTED_CONFLICT_PATH_COUNT: usize = 1;
+const EXPECTED_VALIDATION_REJECTION_CASE_COUNT: usize = 4;
+const EXPECTED_REORDER_REJECTION_CASE_COUNT: usize = 1;
 const FIRST_STEP_POSITION: usize = 0;
 const SECOND_STEP_POSITION: usize = 1;
 const THIRD_STEP_POSITION: usize = 2;
+const FOURTH_STEP_POSITION: usize = 3;
 const NEXT_POSITION: usize = 1;
 const MINIMUM_PLAN_POPULATION: usize = 1;
 
@@ -63,12 +67,14 @@ fn linear_fixture(name: &str) -> Fixture {
 
     write_file(&path, "file.txt", "base\n");
     let base = commit(&repository, "base", None);
-    write_file(&path, "file.txt", "first\n");
+    write_file(&path, "file.txt", "topic\n");
     let first = commit(&repository, "first", Some(base));
-    write_file(&path, "file.txt", "second\n");
+    write_file(&path, "file.txt", "upstream\n");
     let second = commit(&repository, "second", Some(first));
     write_file(&path, "file.txt", "third\n");
-    let head = commit(&repository, "third", Some(second));
+    let third = commit(&repository, "third", Some(second));
+    write_file(&path, "file.txt", "fourth\n");
+    let head = commit(&repository, "fourth", Some(third));
 
     Fixture { path, repository, base, first, head }
 }
@@ -104,7 +110,7 @@ fn build_rebase_plan_constructs_ordered_pick_steps() {
 }
 
 #[test]
-fn parse_rebase_plan_rejects_empty_unknown_and_outside_steps() {
+fn parse_rebase_plan_rejects_specific_invalid_plan_variants() {
     let fixture = linear_fixture("validate-plan");
     let plan = git_engine::build_rebase_plan(
         fixture_path(&fixture),
@@ -121,23 +127,43 @@ fn parse_rebase_plan_rejects_empty_unknown_and_outside_steps() {
     };
     let empty_error = git_engine::parse_rebase_plan(fixture_path(&fixture), empty)
         .expect_err("empty plans must be rejected");
-    assert!(matches!(empty_error, Error::Rebase { .. }));
+    assert!(matches!(&empty_error, Error::RebasePlanEmpty));
 
-    let mut unknown = plan.clone();
-    unknown.steps[FIRST_STEP_POSITION].commit_oid = Oid::zero().to_string();
-    let unknown_error = git_engine::parse_rebase_plan(fixture_path(&fixture), unknown)
-        .expect_err("unknown oids must be rejected");
-    assert!(matches!(unknown_error, Error::Rebase { .. }));
-
-    let mut outside = plan;
+    let mut outside = plan.clone();
     outside.steps[FIRST_STEP_POSITION].commit_oid = fixture.base.to_string();
     let outside_error = git_engine::parse_rebase_plan(fixture_path(&fixture), outside)
         .expect_err("commits outside the range must be rejected");
-    assert!(matches!(outside_error, Error::Rebase { .. }));
+    assert!(matches!(&outside_error, Error::RebasePlanCommitOutsideRange { .. }));
+
+    let mut duplicate = plan.clone();
+    duplicate.steps.push(plan.steps[FIRST_STEP_POSITION].clone());
+    let duplicate_error = git_engine::parse_rebase_plan(fixture_path(&fixture), duplicate)
+        .expect_err("duplicate oids must be rejected");
+    assert!(matches!(&duplicate_error, Error::RebasePlanDuplicateCommit { .. }));
+
+    let mut missing = plan;
+    missing.steps.remove(THIRD_STEP_POSITION);
+    let missing_error = git_engine::parse_rebase_plan(fixture_path(&fixture), missing)
+        .expect_err("missing oids must be rejected");
+    assert!(matches!(&missing_error, Error::RebasePlanMissingCommit { .. }));
+
+    let rejection_case_count = [
+        matches!(&empty_error, Error::RebasePlanEmpty),
+        matches!(&outside_error, Error::RebasePlanCommitOutsideRange { .. }),
+        matches!(&duplicate_error, Error::RebasePlanDuplicateCommit { .. }),
+        matches!(&missing_error, Error::RebasePlanMissingCommit { .. }),
+    ]
+    .into_iter()
+    .filter(|accepted| *accepted)
+    .count();
+    assert_eq!(
+        rejection_case_count, EXPECTED_VALIDATION_REJECTION_CASE_COUNT,
+        "unexpected specific validation rejection count"
+    );
 }
 
 #[test]
-fn execute_rebase_plan_replays_into_an_isolated_detached_head() {
+fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
     let fixture = linear_fixture("execute-plan");
     let source_head = fixture.repository.head().expect("fixture head must exist").target();
     let mut plan = git_engine::build_rebase_plan(
@@ -150,16 +176,68 @@ fn execute_rebase_plan_replays_into_an_isolated_detached_head() {
     assert_eq!(plan.steps.len(), EXPECTED_LINEAR_STEP_COUNT, "unexpected rebase plan length");
     plan.steps[SECOND_STEP_POSITION].action = RebaseAction::Squash;
     plan.steps[THIRD_STEP_POSITION].action = RebaseAction::Fixup;
+    plan.steps[FOURTH_STEP_POSITION].action = RebaseAction::Reword;
+    plan.steps[FOURTH_STEP_POSITION].message = Some("rewritten fourth".to_string());
 
     let execution = git_engine::execute_rebase_plan(fixture_path(&fixture), plan)
-        .expect("isolated rebase execution must succeed");
+        .expect("durable rebase execution must succeed");
     assert_eq!(execution.applied_step_count, EXPECTED_EXECUTED_STEP_COUNT);
     assert_ne!(execution.sequencer_head_oid, fixture.head.to_string());
+    let durable_oid =
+        Oid::from_str(&execution.sequencer_head_oid).expect("returned durable oid must be valid");
+    let freshly_opened = Repository::open(fixture_path(&fixture))
+        .expect("source repository must reopen after execution");
+    freshly_opened
+        .find_commit(durable_oid)
+        .expect("returned durable oid must resolve in a fresh source repository");
     assert_eq!(
         fixture.repository.head().expect("fixture head must remain readable").target(),
         source_head,
         "sequencer execution must not move the source checkout head"
     );
+}
+
+#[test]
+fn execute_rebase_plan_preserves_conflict_state_with_paths() {
+    let fixture = linear_fixture("conflict-state");
+    let mut plan = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &fixture.head.to_string(),
+    )
+    .expect("conflict plan must build");
+    assert_plan_population(&plan);
+    let topic_step = plan.steps.remove(FIRST_STEP_POSITION);
+    let upstream_step = plan.steps.remove(FIRST_STEP_POSITION);
+    let conflicting_oid = upstream_step.commit_oid.clone();
+    plan.steps.insert(FIRST_STEP_POSITION, upstream_step);
+    plan.steps.insert(SECOND_STEP_POSITION, topic_step);
+
+    let error = git_engine::execute_rebase_plan(fixture_path(&fixture), plan)
+        .expect_err("reordered conflicting commit must report conflict state");
+    match error {
+        Error::RebaseConflict { commit_oid, paths, sequencer_path } => {
+            assert_eq!(commit_oid, conflicting_oid, "conflict must identify the applied commit");
+            let conflict_path_count = paths.len();
+            assert_eq!(
+                conflict_path_count, EXPECTED_CONFLICT_PATH_COUNT,
+                "unexpected conflicting path count"
+            );
+            assert!(paths.iter().any(|path| path == "file.txt"));
+            let sequencer_repository = Repository::open(&sequencer_path)
+                .expect("retained sequencer repository must remain inspectable");
+            let sequencer_index = sequencer_repository
+                .index()
+                .expect("retained sequencer index must remain inspectable");
+            assert!(
+                sequencer_index.has_conflicts(),
+                "retained sequencer index must report conflicts"
+            );
+            std::fs::remove_dir_all(&sequencer_path)
+                .expect("test must remove retained sequencer repository");
+        }
+        other => panic!("expected durable rebase conflict, got {other:?}"),
+    }
 }
 
 #[test]
@@ -231,5 +309,10 @@ fn parse_rebase_plan_rejects_reordering_across_a_merge_commit() {
 
     let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan)
         .expect_err("reordering across a merge commit must fail");
-    assert!(matches!(error, Error::Rebase { .. }));
+    let reorder_rejection_case_count =
+        usize::from(matches!(&error, Error::RebasePlanIllegalReorder { .. }));
+    assert_eq!(
+        reorder_rejection_case_count, EXPECTED_REORDER_REJECTION_CASE_COUNT,
+        "unexpected illegal reorder rejection count"
+    );
 }

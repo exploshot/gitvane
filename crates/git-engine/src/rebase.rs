@@ -14,22 +14,17 @@ const REBASE_CHERRY_PICK_STEP: &str = "cherry_pick";
 const REBASE_AMEND_STEP: &str = "amend";
 const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
-const EMPTY_PLAN_DETAIL: &str = "a rebase plan must contain at least one step";
 const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
 const INVALID_RANGE_DETAIL: &str = "the upstream commit must be an ancestor of the rebase head";
-const OUTSIDE_RANGE_DETAIL: &str = "a rebase step references a commit outside the selected range";
-const DUPLICATE_OID_DETAIL: &str = "a rebase plan must not repeat a commit oid";
-const INCOMPLETE_PLAN_DETAIL: &str =
-    "a rebase plan must contain every commit in the selected range";
 const MERGE_ACTION_DETAIL: &str = "merge commits must use the drop action";
-const MERGE_REORDER_DETAIL: &str = "a rebase plan must not reorder commits across a merge commit";
 const SQUASH_POSITION_DETAIL: &str = "squash and fixup steps require a preceding applied commit";
 const REWORD_MESSAGE_DETAIL: &str = "reword steps require a non-empty replacement message";
 const UNEXPECTED_MESSAGE_DETAIL: &str = "only reword steps may include a replacement message";
 const COMMIT_MESSAGE_DETAIL: &str = "a commit message must be valid UTF-8";
-const CHERRY_PICK_CONFLICT_DETAIL: &str = "cherry-pick produced unresolved conflicts";
+const CONFLICT_PATH_DETAIL: &str = "cherry-pick conflict did not identify a path";
 const NON_UTF8_PATH_DETAIL: &str = "the repository git directory must be valid UTF-8";
 const APPLIED_STEP_COUNT_DETAIL: &str = "the applied rebase step count exceeds the supported range";
+const DURABLE_OBJECT_DETAIL: &str = "the durable object database returned an unexpected object id";
 const NO_APPLIED_COMMITS: usize = 0;
 const MERGE_PARENT_THRESHOLD: usize = 1;
 const NEXT_RANGE_POSITION: usize = 1;
@@ -42,7 +37,18 @@ struct RangeCommit {
 
 struct SequencerRepository {
     repository: Repository,
-    _directory: TempDir,
+    directory: TempDir,
+}
+
+enum ReplayFailure {
+    Conflict { commit_oid: String, paths: Vec<String> },
+    Error(Error),
+}
+
+impl From<Error> for ReplayFailure {
+    fn from(error: Error) -> Self {
+        Self::Error(error)
+    }
 }
 
 pub fn build_rebase_plan(
@@ -76,7 +82,21 @@ pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseEx
     let source_repository = open_repository(repo_path)?;
     let upstream = validate_rebase_plan(&source_repository, &plan)?;
     let sequencer = SequencerRepository::new(&source_repository, upstream)?;
-    replay_plan(&sequencer.repository, &plan)
+    match replay_plan(&sequencer.repository, &plan) {
+        Ok(execution) => {
+            persist_rebase_result(
+                &source_repository,
+                &sequencer.repository,
+                parse_oid(&execution.sequencer_head_oid, REBASE_EXECUTE_STEP)?,
+            )?;
+            Ok(execution)
+        }
+        Err(ReplayFailure::Conflict { commit_oid, paths }) => {
+            let sequencer_path = sequencer.retain_for_conflict();
+            Err(Error::RebaseConflict { commit_oid, paths, sequencer_path })
+        }
+        Err(ReplayFailure::Error(error)) => Err(error),
+    }
 }
 
 impl SequencerRepository {
@@ -107,13 +127,19 @@ impl SequencerRepository {
                 .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
         }
 
-        Ok(Self { repository, _directory: directory })
+        Ok(Self { repository, directory })
+    }
+
+    fn retain_for_conflict(self) -> std::path::PathBuf {
+        let Self { repository, directory } = self;
+        drop(repository);
+        directory.keep()
     }
 }
 
 fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {
     if plan.steps.is_empty() {
-        return Err(rebase_error(REBASE_PARSE_STEP, EMPTY_PLAN_DETAIL));
+        return Err(Error::RebasePlanEmpty);
     }
 
     let upstream = parse_oid(&plan.upstream_oid, REBASE_PARSE_STEP)?;
@@ -121,32 +147,21 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
     let range = commit_range(repository, upstream, head, REBASE_PARSE_STEP)?;
     let positions: HashMap<Oid, usize> =
         range.iter().enumerate().map(|(position, commit)| (commit.oid, position)).collect();
-    let expected_oids: HashSet<Oid> = range.iter().map(|commit| commit.oid).collect();
-
-    if plan.steps.len() != expected_oids.len() {
-        return Err(rebase_error(REBASE_PARSE_STEP, INCOMPLETE_PLAN_DETAIL));
-    }
-
     let mut seen_oids = HashSet::new();
     let mut applied_commit_count = NO_APPLIED_COMMITS;
     for step in &plan.steps {
         let oid = parse_oid(&step.commit_oid, REBASE_PARSE_STEP)?;
         let source_position = match positions.get(&oid) {
             Some(position) => position,
-            None => {
-                repository
-                    .find_commit(oid)
-                    .map_err(|err| rebase_git_error(REBASE_PARSE_STEP, err))?;
-                return Err(rebase_error(REBASE_PARSE_STEP, OUTSIDE_RANGE_DETAIL));
-            }
+            None => return Err(Error::RebasePlanCommitOutsideRange { oid: oid.to_string() }),
         };
         if !seen_oids.insert(oid) {
-            return Err(rebase_error(REBASE_PARSE_STEP, DUPLICATE_OID_DETAIL));
+            return Err(Error::RebasePlanDuplicateCommit { oid: oid.to_string() });
         }
 
         let source_commit = range
             .get(*source_position)
-            .ok_or_else(|| rebase_error(REBASE_PARSE_STEP, OUTSIDE_RANGE_DETAIL))?;
+            .ok_or_else(|| Error::RebasePlanCommitOutsideRange { oid: oid.to_string() })?;
         if source_commit.is_merge && step.action != RebaseAction::Drop {
             return Err(rebase_error(REBASE_PARSE_STEP, MERGE_ACTION_DETAIL));
         }
@@ -167,11 +182,13 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
         }
     }
 
-    if seen_oids.len() != expected_oids.len() {
-        return Err(rebase_error(REBASE_PARSE_STEP, INCOMPLETE_PLAN_DETAIL));
+    for commit in &range {
+        if !seen_oids.contains(&commit.oid) {
+            return Err(Error::RebasePlanMissingCommit { oid: commit.oid.to_string() });
+        }
     }
 
-    validate_merge_order(&range, &plan.steps, &positions)?;
+    validate_merge_order(&range, &plan.steps)?;
     Ok(upstream)
 }
 
@@ -208,11 +225,7 @@ fn commit_range(
     Ok(range)
 }
 
-fn validate_merge_order(
-    range: &[RangeCommit],
-    steps: &[RebaseStep],
-    positions: &HashMap<Oid, usize>,
-) -> Result<(), Error> {
+fn validate_merge_order(range: &[RangeCommit], steps: &[RebaseStep]) -> Result<(), Error> {
     let plan_positions: HashMap<Oid, usize> = steps
         .iter()
         .enumerate()
@@ -229,35 +242,39 @@ fn validate_merge_order(
         let before_positions = range
             .iter()
             .take(merge_position + NEXT_RANGE_POSITION)
-            .map(|candidate| plan_positions.get(&candidate.oid).copied())
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| rebase_error(REBASE_PARSE_STEP, INCOMPLETE_PLAN_DETAIL))?;
+            .map(|candidate| {
+                plan_positions.get(&candidate.oid).copied().ok_or_else(|| {
+                    Error::RebasePlanMissingCommit { oid: candidate.oid.to_string() }
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         let after_positions = range
             .iter()
             .skip(merge_position + NEXT_RANGE_POSITION)
-            .map(|candidate| plan_positions.get(&candidate.oid).copied())
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| rebase_error(REBASE_PARSE_STEP, INCOMPLETE_PLAN_DETAIL))?;
+            .map(|candidate| {
+                plan_positions.get(&candidate.oid).copied().ok_or_else(|| {
+                    Error::RebasePlanMissingCommit { oid: candidate.oid.to_string() }
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         let latest_before = before_positions
             .into_iter()
             .max()
-            .ok_or_else(|| rebase_error(REBASE_PARSE_STEP, INCOMPLETE_PLAN_DETAIL))?;
+            .ok_or_else(|| Error::RebasePlanMissingCommit { oid: commit.oid.to_string() })?;
         let earliest_after = after_positions.into_iter().min();
         if let Some(earliest_after) = earliest_after {
             if latest_before > earliest_after {
-                return Err(rebase_error(REBASE_PARSE_STEP, MERGE_REORDER_DETAIL));
+                return Err(Error::RebasePlanIllegalReorder { merge_oid: commit.oid.to_string() });
             }
         }
-    }
-
-    let planned_oid_count = plan_positions.len();
-    if planned_oid_count != positions.len() {
-        return Err(rebase_error(REBASE_PARSE_STEP, INCOMPLETE_PLAN_DETAIL));
     }
     Ok(())
 }
 
-fn replay_plan(repository: &Repository, plan: &RebasePlan) -> Result<RebaseExecution, Error> {
+fn replay_plan(
+    repository: &Repository,
+    plan: &RebasePlan,
+) -> Result<RebaseExecution, ReplayFailure> {
     let mut applied_step_count = INITIAL_APPLIED_STEP_COUNT;
     for step in &plan.steps {
         if step.action == RebaseAction::Drop {
@@ -273,7 +290,10 @@ fn replay_plan(repository: &Repository, plan: &RebasePlan) -> Result<RebaseExecu
         let index =
             repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
         if index.has_conflicts() {
-            return Err(rebase_error(REBASE_CHERRY_PICK_STEP, CHERRY_PICK_CONFLICT_DETAIL));
+            return Err(ReplayFailure::Conflict {
+                commit_oid: oid.to_string(),
+                paths: conflict_paths(&index)?,
+            });
         }
 
         match step.action {
@@ -298,6 +318,112 @@ fn replay_plan(repository: &Repository, plan: &RebasePlan) -> Result<RebaseExecu
         .peel_to_commit()
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     Ok(RebaseExecution { sequencer_head_oid: head.id().to_string(), applied_step_count })
+}
+
+fn conflict_paths(index: &git2::Index) -> Result<Vec<String>, Error> {
+    let conflicts =
+        index.conflicts().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+    let mut paths = HashSet::new();
+    for conflict in conflicts {
+        let conflict = conflict.map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
+        insert_conflict_path(&mut paths, conflict.ancestor.as_ref())?;
+        insert_conflict_path(&mut paths, conflict.our.as_ref())?;
+        insert_conflict_path(&mut paths, conflict.their.as_ref())?;
+    }
+    let mut paths: Vec<_> = paths.into_iter().collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Err(rebase_error(REBASE_CHERRY_PICK_STEP, CONFLICT_PATH_DETAIL));
+    }
+    Ok(paths)
+}
+
+fn insert_conflict_path(
+    paths: &mut HashSet<String>,
+    entry: Option<&git2::IndexEntry>,
+) -> Result<(), Error> {
+    if let Some(entry) = entry {
+        let path = std::str::from_utf8(&entry.path)
+            .map_err(|err| rebase_error(REBASE_CHERRY_PICK_STEP, err.to_string()))?;
+        paths.insert(path.to_string());
+    }
+    Ok(())
+}
+
+fn persist_rebase_result(
+    source_repository: &Repository,
+    sequencer_repository: &Repository,
+    head: Oid,
+) -> Result<(), Error> {
+    let source_objects =
+        source_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    let sequencer_objects =
+        sequencer_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    persist_commit(&source_objects, &sequencer_objects, sequencer_repository, head)
+}
+
+fn persist_commit(
+    source_objects: &git2::Odb,
+    sequencer_objects: &git2::Odb,
+    sequencer_repository: &Repository,
+    oid: Oid,
+) -> Result<(), Error> {
+    if source_objects.exists(oid) {
+        return Ok(());
+    }
+    let commit = sequencer_repository
+        .find_commit(oid)
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    persist_tree(source_objects, sequencer_objects, sequencer_repository, commit.tree_id())?;
+    for parent_oid in commit.parent_ids() {
+        persist_commit(source_objects, sequencer_objects, sequencer_repository, parent_oid)?;
+    }
+    persist_object(source_objects, sequencer_objects, oid)
+}
+
+fn persist_tree(
+    source_objects: &git2::Odb,
+    sequencer_objects: &git2::Odb,
+    sequencer_repository: &Repository,
+    oid: Oid,
+) -> Result<(), Error> {
+    if source_objects.exists(oid) {
+        return Ok(());
+    }
+    let tree = sequencer_repository
+        .find_tree(oid)
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    for entry in &tree {
+        match entry.kind() {
+            Some(git2::ObjectType::Tree) => {
+                persist_tree(source_objects, sequencer_objects, sequencer_repository, entry.id())?;
+            }
+            Some(git2::ObjectType::Blob) => {
+                persist_object(source_objects, sequencer_objects, entry.id())?;
+            }
+            _ => {}
+        }
+    }
+    persist_object(source_objects, sequencer_objects, oid)
+}
+
+fn persist_object(
+    source_objects: &git2::Odb,
+    sequencer_objects: &git2::Odb,
+    oid: Oid,
+) -> Result<(), Error> {
+    if source_objects.exists(oid) {
+        return Ok(());
+    }
+    let object =
+        sequencer_objects.read(oid).map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    let written_oid = source_objects
+        .write(object.kind(), object.data())
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    if written_oid != oid {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, DURABLE_OBJECT_DETAIL));
+    }
+    Ok(())
 }
 
 fn commit_cherry_pick(

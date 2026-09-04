@@ -10,7 +10,7 @@ GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test verify-fast verify generate-types generate-lockfile typecheck lint-fe gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test verify-fast verify generate-types generate-lockfile generate-cargo-lockfile typecheck lint-fe gate-lock-acquire gate-lock-release
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -26,8 +26,19 @@ test:
 generate-types:
 	$(DAGGER_RUN) generate-types --source=. export --path=src/types/generated
 
+define export-lockfile
+	@temporary=$$(mktemp "./.$(1).XXXXXX"); \
+	trap 'rm -f "$$temporary"' EXIT; \
+	$(DAGGER_RUN) $(2) --source=. export --path="$$temporary" || { echo "$(1): generation or validation failed" >&2; exit 1; }; \
+	test -s "$$temporary" || { echo "$(1): export produced no nonempty lockfile" >&2; exit 1; }; \
+	mv "$$temporary" "$(1)"
+endef
+
 generate-lockfile:
-	$(DAGGER_RUN) lock --source=. export --path=pnpm-lock.yaml
+	$(call export-lockfile,pnpm-lock.yaml,lock)
+
+generate-cargo-lockfile:
+	$(call export-lockfile,Cargo.lock,cargo-lock)
 
 typecheck:
 	$(DAGGER_RUN) typecheck --source=.

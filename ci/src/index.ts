@@ -2,6 +2,9 @@ import { Container, Directory, File, argument, dag, func, object } from '@dagger
 
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const NODE_IMAGE = 'node:22-bookworm'
+const SOURCE_IGNORE = ['.git', '.direnv', '**/target', '**/node_modules', '**/dist', '.env*', '.gate.*']
+const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
+const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
 
 @object()
@@ -51,36 +54,64 @@ export class Ci {
   }
 
   @func()
-  lock(source: Directory): File {
+  lock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
     return this.nodeContainer(source)
-      .withExec(['pnpm', 'install', '--no-frozen-lockfile'])
-      .file('/src/pnpm-lock.yaml')
+      .withEnvVariable('CI', 'true')
+      .withExec(['pnpm', 'install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts'])
+      .withExec([
+        'sh',
+        '-ec',
+        `test -s ${PNPM_LOCKFILE} || { echo 'pnpm-lock.yaml: generation produced no nonempty lockfile' >&2; exit 1; }`,
+      ])
+      .withExec([
+        'sh',
+        '-ec',
+        "pnpm install --frozen-lockfile --ignore-scripts || { echo 'pnpm-lock.yaml: lockfile does not satisfy manifests or dependency resolution failed' >&2; exit 1; }",
+      ])
+      .file(PNPM_LOCKFILE)
   }
 
   @func()
-  async fmtCheck(source: Directory): Promise<string> {
+  cargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
+    return this.rustToolchainContainer(source)
+      .withExec(['cargo', 'generate-lockfile'])
+      .withExec([
+        'sh',
+        '-ec',
+        `test -s ${CARGO_LOCKFILE} || { echo 'Cargo.lock: generation produced no nonempty lockfile' >&2; exit 1; }`,
+      ])
+      .withExec([
+        'sh',
+        '-ec',
+        "cargo metadata --locked --format-version 1 > /dev/null || { echo 'Cargo.lock: lockfile does not satisfy workspace manifests or dependency resolution failed' >&2; exit 1; }",
+      ])
+      .file(CARGO_LOCKFILE)
+  }
+
+  @func()
+  async fmtCheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source).withExec(['cargo', 'fmt', '--all', '--', '--check']).stdout()
   }
 
   @func()
-  fmt(@argument({ ignore: [".git", ".direnv", "**/target", "**/node_modules", "**/dist", ".env*", ".gate.*"] }) source: Directory): Directory {
+  fmt(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
     return this.rustToolchainContainer(source).withExec(['cargo', 'fmt', '--all']).directory('/src')
   }
 
   @func()
-  async clippy(source: Directory): Promise<string> {
+  async clippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
       .stdout()
   }
 
   @func()
-  async test(source: Directory): Promise<string> {
+  async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source).withExec(['cargo', 'test', '--workspace']).stdout()
   }
 
   @func()
-  async verify(@argument({ ignore: [".git", ".direnv", "**/target", "**/node_modules", "**/dist", ".env*", ".gate.*"] }) source: Directory, tests: boolean = true): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true): Promise<string> {
     let rust = this.rustToolchainContainer(source)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
@@ -101,7 +132,7 @@ export class Ci {
   }
 
   @func()
-  async vitest(source: Directory): Promise<string> {
+  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'test'])
@@ -109,7 +140,7 @@ export class Ci {
   }
 
   @func()
-  async typecheck(source: Directory): Promise<string> {
+  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'typecheck'])
@@ -117,7 +148,7 @@ export class Ci {
   }
 
   @func()
-  async eslint(source: Directory): Promise<string> {
+  async eslint(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'lint'])
@@ -125,12 +156,12 @@ export class Ci {
   }
 
   @func()
-  generateTypes(source: Directory): Directory {
+  generateTypes(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
     return this.generatedTypes(source)
   }
 
   @func()
-  tauriBuild(source: Directory, target: string): Directory {
+  tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Directory {
     return this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])

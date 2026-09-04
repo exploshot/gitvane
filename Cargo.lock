@@ -1121,6 +1121,8 @@ name = "git-engine"
 version = "0.1.0"
 dependencies = [
  "git2",
+ "serde",
+ "serde_json",
  "shared-errors",
  "shared-types",
  "tempfile",

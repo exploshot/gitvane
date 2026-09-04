@@ -19,6 +19,7 @@ function onSubmit(): void {
     <input
       v-model="repoPath"
       type="text"
+      :aria-label="REPOSITORY_COPY.loaderAriaLabel"
       :placeholder="REPOSITORY_COPY.loaderPlaceholder"
       class="flex-1 rounded border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-sm text-neutral-100 focus:border-neutral-500 focus:outline-none"
     />

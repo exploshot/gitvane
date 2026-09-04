@@ -29,8 +29,12 @@ function draw(): void {
 
   const width = Math.max(1, props.laneCount) * COMMIT_GRAPH_LANE_WIDTH_PX
   const height = Math.max(1, props.rows.length) * props.rowHeight
-  canvas.width = width
-  canvas.height = height
+  const pixelRatio = window.devicePixelRatio || 1
+  canvas.width = Math.round(width * pixelRatio)
+  canvas.height = Math.round(height * pixelRatio)
+  canvas.style.width = `${width}px`
+  canvas.style.height = `${height}px`
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
   ctx.clearRect(0, 0, width, height)
 
   props.rows.forEach((row) => {

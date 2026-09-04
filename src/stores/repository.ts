@@ -14,12 +14,33 @@ interface RepositoryStoreState {
   status: RepositoryStatus | null
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isCommitNode(value: unknown): value is CommitNode {
+  return isRecord(value) && typeof value.sha === 'string' && Array.isArray(value.parents)
+}
+
+function isBranchRef(value: unknown): value is BranchRef {
+  return isRecord(value) && typeof value.name === 'string' && typeof value.targetSha === 'string'
+}
+
+function isRepositoryStatus(value: unknown): value is RepositoryStatus {
+  return (
+    isRecord(value) &&
+    (typeof value.head === 'string' || value.head === null) &&
+    typeof value.detached === 'boolean' &&
+    Array.isArray(value.entries)
+  )
+}
+
 function isCommitNodeArray(value: unknown): value is CommitNode[] {
-  return Array.isArray(value)
+  return Array.isArray(value) && value.every(isCommitNode)
 }
 
 function isBranchRefArray(value: unknown): value is BranchRef[] {
-  return Array.isArray(value)
+  return Array.isArray(value) && value.every(isBranchRef)
 }
 
 export const useRepositoryStore = defineStore('repository', {
@@ -47,6 +68,9 @@ export const useRepositoryStore = defineStore('repository', {
       this.repoPath = repoPath
       this.loadState = 'loading'
       this.error = null
+      this.commitGraph = []
+      this.branches = []
+      this.status = null
 
       const [graphResult, branchesResult, statusResult] = await Promise.all([
         fetchCommitGraph(repoPath),
@@ -69,7 +93,11 @@ export const useRepositoryStore = defineStore('repository', {
         this.error = statusResult.error
         return
       }
-      if (!isCommitNodeArray(graphResult.data) || !isBranchRefArray(branchesResult.data)) {
+      if (
+        !isCommitNodeArray(graphResult.data) ||
+        !isBranchRefArray(branchesResult.data) ||
+        !isRepositoryStatus(statusResult.data)
+      ) {
         this.loadState = 'error'
         this.error = { code: 'validation', message: 'IPC response shape did not match the expected DTO' }
         return

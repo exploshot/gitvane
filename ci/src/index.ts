@@ -110,6 +110,22 @@ export class Ci {
   }
 
   @func()
+  async typecheck(source: Directory): Promise<string> {
+    return this.frontendContainer(source)
+      .withExec(['pnpm', 'install', '--frozen-lockfile'])
+      .withExec(['pnpm', 'typecheck'])
+      .stdout()
+  }
+
+  @func()
+  async eslint(source: Directory): Promise<string> {
+    return this.frontendContainer(source)
+      .withExec(['pnpm', 'install', '--frozen-lockfile'])
+      .withExec(['pnpm', 'lint'])
+      .stdout()
+  }
+
+  @func()
   generateTypes(source: Directory): Directory {
     return this.generatedTypes(source)
   }

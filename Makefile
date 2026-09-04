@@ -9,7 +9,7 @@ DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
 GATE_LOCK := .gate.lock
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test verify-fast verify generate-types gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test verify-fast verify generate-types generate-lockfile typecheck lint-fe gate-lock-acquire gate-lock-release
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -24,6 +24,15 @@ test:
 
 generate-types:
 	$(DAGGER_RUN) generate-types --source=. export --path=src/types/generated
+
+generate-lockfile:
+	$(DAGGER_RUN) lock --source=. export --path=pnpm-lock.yaml
+
+typecheck:
+	$(DAGGER_RUN) typecheck --source=.
+
+lint-fe:
+	$(DAGGER_RUN) eslint --source=.
 
 gate-lock-acquire:
 	@command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }

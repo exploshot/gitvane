@@ -16,3 +16,5 @@ ci/dist
 src-tauri/target
 src-tauri/gen
 
+
+/qa/output/

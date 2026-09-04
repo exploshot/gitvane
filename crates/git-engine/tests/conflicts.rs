@@ -7,6 +7,9 @@ use shared_types::{ConflictResolution, ConflictResolutionChoice};
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
 const CONFLICT_FILE: &str = "conflict.txt";
+const SECOND_CONFLICT_FILE: &str = "second-conflict.txt";
+const BLOCKING_FILE: &str = "blocker.txt";
+const CONFLICT_MARKER: &[u8] = b"<<<<<<<";
 const INITIAL_CONTENT: &str = "shared\n";
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
@@ -37,9 +40,19 @@ fn write_file(repo_path: &Path, content: &str) {
     std::fs::write(repo_path.join(CONFLICT_FILE), content).expect("fixture file must be writable");
 }
 
+fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
+    std::fs::write(repo_path.join(file_name), content).expect("fixture file must be writable");
+}
+
 fn stage(repo: &Repository) {
     let mut index = repo.index().expect("index must be readable");
     index.add_path(Path::new(CONFLICT_FILE)).expect("path must be stageable");
+    index.write().expect("index must be writable");
+}
+
+fn stage_named_file(repo: &Repository, file_name: &str) {
+    let mut index = repo.index().expect("index must be readable");
+    index.add_path(Path::new(file_name)).expect("path must be stageable");
     index.write().expect("index must be writable");
 }
 
@@ -91,6 +104,56 @@ fn build_fixture(name: &str) -> Fixture {
     let annotated =
         repo.find_annotated_commit(theirs.id()).expect("their commit must be annotatable");
     repo.merge(&[&annotated], None, None).expect("merge must produce a conflict");
+
+    drop(annotated);
+    drop(theirs);
+    drop(ours);
+    drop(base);
+    drop(base_tree);
+
+    Fixture { path, repo }
+}
+
+fn build_two_conflict_fixture(name: &str) -> Fixture {
+    let path = scratch_repo_path(name);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
+    let repo = Repository::init(&path).expect("repository must be initializable");
+
+    for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
+        write_named_file(&path, file_name, INITIAL_CONTENT);
+        stage_named_file(&repo, file_name);
+    }
+    let signature = test_signature();
+    let mut index = repo.index().expect("index must be readable");
+    let base_tree_oid = index.write_tree().expect("tree must be writable from index");
+    let base_tree = repo.find_tree(base_tree_oid).expect("base tree must be findable");
+    let base_oid = repo
+        .commit(Some("HEAD"), &signature, &signature, "base", &base_tree, &[])
+        .expect("base commit must succeed");
+    let base = repo.find_commit(base_oid).expect("base commit must be findable");
+
+    for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
+        write_named_file(&path, file_name, OURS_CONTENT);
+        stage_named_file(&repo, file_name);
+    }
+    commit(&repo, Some("HEAD"), "ours", &base);
+    let ours =
+        repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
+
+    for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
+        write_named_file(&path, file_name, THEIRS_CONTENT);
+        stage_named_file(&repo, file_name);
+    }
+    let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
+    let theirs = repo.find_commit(theirs_oid).expect("their commit must be findable");
+
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force();
+    repo.checkout_tree(ours.as_object(), Some(&mut checkout)).expect("ours must checkout");
+    let annotated =
+        repo.find_annotated_commit(theirs.id()).expect("their commit must be annotatable");
+    repo.merge(&[&annotated], None, None).expect("merge must produce conflicts");
 
     drop(annotated);
     drop(theirs);
@@ -196,4 +259,47 @@ fn resolve_merge_conflicts_rejects_path_traversal() {
         .expect_err("path traversal must be rejected");
 
     assert!(matches!(err, shared_errors::Error::Validation { .. }));
+}
+
+#[test]
+fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
+    let fixture = build_two_conflict_fixture("atomic-checkout-failure");
+    let blocked_path = fixture.path.join(SECOND_CONFLICT_FILE);
+    let original_second_content =
+        std::fs::read(&blocked_path).expect("second conflict file must be readable");
+    std::fs::remove_file(&blocked_path).expect("second conflict file must be removable");
+    std::fs::create_dir(&blocked_path).expect("blocking directory must be creatable");
+    std::fs::write(blocked_path.join(BLOCKING_FILE), INITIAL_CONTENT)
+        .expect("blocking directory file must be writable");
+
+    let resolutions = vec![
+        ConflictResolution {
+            path: CONFLICT_FILE.to_string(),
+            choice: ConflictResolutionChoice::Ours,
+        },
+        ConflictResolution {
+            path: SECOND_CONFLICT_FILE.to_string(),
+            choice: ConflictResolutionChoice::Ours,
+        },
+    ];
+
+    let result = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions);
+    assert!(result.is_err(), "checkout must fail for a non-empty directory");
+
+    std::fs::remove_file(blocked_path.join(BLOCKING_FILE))
+        .expect("blocking directory file must be removable");
+    std::fs::remove_dir(&blocked_path).expect("blocking directory must be removable");
+    std::fs::write(&blocked_path, original_second_content)
+        .expect("second conflict file must be restorable");
+
+    let conflicts =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");
+    let population = conflicts.len();
+    assert!(population >= 2, "expected at least two conflicts, got {population}");
+    assert!(conflicts.iter().any(|conflict| conflict.path == CONFLICT_FILE));
+    assert!(conflicts.iter().any(|conflict| conflict.path == SECOND_CONFLICT_FILE));
+
+    let first_content = std::fs::read(fixture.path.join(CONFLICT_FILE))
+        .expect("first conflict file must be readable");
+    assert!(first_content.windows(CONFLICT_MARKER.len()).any(|window| window == CONFLICT_MARKER));
 }

@@ -69,14 +69,14 @@ pub fn resolve_merge_conflicts(
         }
     }
 
-    index.write().map_err(|err| git_err("index_write", err))?;
-
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force();
     for resolution in &prepared {
-        let mut checkout = CheckoutBuilder::new();
-        checkout.force().path(literal_checkout_pathspec(&resolution.path));
-        repo.checkout_index(Some(&mut index), Some(&mut checkout))
-            .map_err(|err| conflict_err(&resolution.path, "checkout_index", err.message()))?;
+        checkout.path(literal_checkout_pathspec(&resolution.path));
     }
+
+    repo.checkout_index(Some(&mut index), Some(&mut checkout))
+        .map_err(|err| git_err("checkout_index", err))?;
 
     index.write().map_err(|err| git_err("index_write", err))
 }

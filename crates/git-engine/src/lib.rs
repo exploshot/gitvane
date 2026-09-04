@@ -2,9 +2,11 @@ mod branches;
 mod commit_graph;
 mod diff;
 mod repository;
+mod staging;
 mod status;
 
 pub use branches::list_branches;
 pub use commit_graph::get_commit_graph;
 pub use diff::{diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff};
+pub use staging::{discard_hunk, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use status::get_repository_status;

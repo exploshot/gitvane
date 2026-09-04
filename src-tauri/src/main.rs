@@ -1,13 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod error;
-mod ipc;
-
-#[allow(dead_code)]
-struct AppState {
-    runtime: tokio::runtime::Runtime,
-}
-
 fn main() {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -17,12 +9,11 @@ fn main() {
         }
     };
 
-    let specta_builder =
-        tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![]);
+    let specta_builder = ngg::specta_builder();
 
     let result = tauri::Builder::default()
         .invoke_handler(specta_builder.invoke_handler())
-        .manage(AppState { runtime })
+        .manage(runtime)
         .run(tauri::generate_context!());
 
     if let Err(err) = result {

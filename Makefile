@@ -1,7 +1,8 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-DAGGER_ENGINE ?= tcp://internal-host.example:1234
+DAGGER_ENGINE_REMOTE := tcp://internal-host.example:1234
+DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(DAGGER_ENGINE_REMOTE))
 export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
 
 DAGGER_RUN := nix develop --command dagger call --progress plain -m ci

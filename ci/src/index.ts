@@ -2,6 +2,7 @@ import { Container, Directory, dag, func, object } from '@dagger.io/dagger'
 
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const NODE_IMAGE = 'node:22-bookworm'
+const GENERATED_TYPES_PATH = '/src/src/types/generated'
 
 @object()
 export class Ci {
@@ -15,15 +16,7 @@ export class Ci {
       .withMountedDirectory('/src', source)
   }
 
-  private buildDist(source: Directory): Directory {
-    return this.nodeContainer(source)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'build'])
-      .directory('/src/dist')
-  }
-
-  private rustContainer(source: Directory): Container {
-    const dist = this.buildDist(source)
+  private rustToolchainContainer(source: Directory): Container {
     return dag
       .container()
       .from(RUST_IMAGE)
@@ -45,7 +38,16 @@ export class Ci {
       .withMountedCache('/src/target', dag.cacheVolume('ngg-cargo-target'))
       .withWorkdir('/src')
       .withMountedDirectory('/src', source)
-      .withMountedDirectory('/src/dist', dist)
+  }
+
+  private generatedTypes(source: Directory): Directory {
+    return this.rustToolchainContainer(source)
+      .withExec(['cargo', 'run', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
+      .directory(GENERATED_TYPES_PATH)
+  }
+
+  private frontendContainer(source: Directory): Container {
+    return this.nodeContainer(source).withMountedDirectory(GENERATED_TYPES_PATH, this.generatedTypes(source))
   }
 
   @func()
@@ -57,29 +59,29 @@ export class Ci {
 
   @func()
   async fmtCheck(source: Directory): Promise<string> {
-    return this.rustContainer(source).withExec(['cargo', 'fmt', '--all', '--', '--check']).stdout()
+    return this.rustToolchainContainer(source).withExec(['cargo', 'fmt', '--all', '--', '--check']).stdout()
   }
 
   @func()
   fmt(source: Directory): Directory {
-    return this.rustContainer(source).withExec(['cargo', 'fmt', '--all']).directory('/src')
+    return this.rustToolchainContainer(source).withExec(['cargo', 'fmt', '--all']).directory('/src')
   }
 
   @func()
   async clippy(source: Directory): Promise<string> {
-    return this.rustContainer(source)
+    return this.rustToolchainContainer(source)
       .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
       .stdout()
   }
 
   @func()
   async test(source: Directory): Promise<string> {
-    return this.rustContainer(source).withExec(['cargo', 'test', '--workspace']).stdout()
+    return this.rustToolchainContainer(source).withExec(['cargo', 'test', '--workspace']).stdout()
   }
 
   @func()
   async vitest(source: Directory): Promise<string> {
-    return this.nodeContainer(source)
+    return this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'test'])
       .stdout()
@@ -87,15 +89,12 @@ export class Ci {
 
   @func()
   generateTypes(source: Directory): Directory {
-    return this.nodeContainer(source)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'generate:types'])
-      .directory('/src/src/types/generated')
+    return this.generatedTypes(source)
   }
 
   @func()
   tauriBuild(source: Directory, target: string): Directory {
-    return this.nodeContainer(source)
+    return this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
       .withExec(['pnpm', 'tauri', 'build', '--target', target])

@@ -1,0 +1,17 @@
+export const COMMIT_ROW_HEIGHT_PX = 28
+export const COMMIT_GRAPH_LANE_WIDTH_PX = 16
+export const COMMIT_GRAPH_NODE_RADIUS_PX = 4
+export const COMMIT_GRAPH_OVERSCAN_ROWS = 8
+export const COMMIT_GRAPH_MAX_LANES_RENDERED = 24
+export const COMMIT_GRAPH_SHORT_SHA_LENGTH = 7
+
+export const COMMIT_GRAPH_LANE_COLORS = [
+  '#60a5fa',
+  '#f472b6',
+  '#34d399',
+  '#fbbf24',
+  '#a78bfa',
+  '#f87171',
+  '#22d3ee',
+  '#fb923c',
+] as const

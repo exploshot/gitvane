@@ -1,0 +1,112 @@
+use git2::{Repository, Status, StatusOptions};
+use shared_errors::Error;
+use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+
+use crate::repository::{git_err, open_repository};
+
+pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
+    let repo = open_repository(repo_path)?;
+
+    let (head, head_sha, detached) = head_info(&repo)?;
+
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .renames_head_to_index(true)
+        .renames_index_to_workdir(true);
+
+    let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err("statuses", err))?;
+
+    let mut entries = Vec::with_capacity(statuses.len());
+    for entry in statuses.iter() {
+        let status = entry.status();
+        if status.contains(Status::CURRENT) {
+            continue;
+        }
+
+        let Some(path) = entry.path() else {
+            continue;
+        };
+        let path = path.to_string();
+
+        let orig_path = rename_source(&entry, &path);
+
+        entries.push(StatusEntry {
+            path,
+            orig_path,
+            index_status: index_status(status),
+            worktree_status: worktree_status(status),
+        });
+    }
+
+    Ok(RepositoryStatus { head, head_sha, detached, entries })
+}
+
+fn rename_source(entry: &git2::StatusEntry, current_path: &str) -> Option<String> {
+    let from_index: Option<std::path::PathBuf> =
+        entry.head_to_index().and_then(|delta| delta.old_file().path().map(|p| p.to_path_buf()));
+    let from_workdir: Option<std::path::PathBuf> =
+        entry.index_to_workdir().and_then(|delta| delta.old_file().path().map(|p| p.to_path_buf()));
+
+    from_index
+        .or(from_workdir)
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|old| old != current_path)
+}
+
+fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool), Error> {
+    match repo.head() {
+        Ok(reference) => {
+            let detached = repo.head_detached().map_err(|err| git_err("head_detached", err))?;
+            let head_sha = reference.target().map(|oid| oid.to_string());
+            let head = if detached { None } else { reference.shorthand().map(|s| s.to_string()) };
+            Ok((head, head_sha, detached))
+        }
+        Err(err)
+            if err.code() == git2::ErrorCode::UnbornBranch
+                || err.code() == git2::ErrorCode::NotFound =>
+        {
+            Ok((None, None, false))
+        }
+        Err(err) => Err(git_err("head", err)),
+    }
+}
+
+fn index_status(status: Status) -> WorkingTreeStatus {
+    if status.contains(Status::CONFLICTED) {
+        WorkingTreeStatus::Conflicted
+    } else if status.contains(Status::INDEX_NEW) {
+        WorkingTreeStatus::Added
+    } else if status.contains(Status::INDEX_MODIFIED) {
+        WorkingTreeStatus::Modified
+    } else if status.contains(Status::INDEX_DELETED) {
+        WorkingTreeStatus::Deleted
+    } else if status.contains(Status::INDEX_RENAMED) {
+        WorkingTreeStatus::Renamed
+    } else if status.contains(Status::INDEX_TYPECHANGE) {
+        WorkingTreeStatus::Modified
+    } else {
+        WorkingTreeStatus::Unmodified
+    }
+}
+
+fn worktree_status(status: Status) -> WorkingTreeStatus {
+    if status.contains(Status::CONFLICTED) {
+        WorkingTreeStatus::Conflicted
+    } else if status.contains(Status::WT_NEW) {
+        WorkingTreeStatus::Untracked
+    } else if status.contains(Status::WT_MODIFIED) {
+        WorkingTreeStatus::Modified
+    } else if status.contains(Status::WT_DELETED) {
+        WorkingTreeStatus::Deleted
+    } else if status.contains(Status::WT_RENAMED) {
+        WorkingTreeStatus::Renamed
+    } else if status.contains(Status::WT_TYPECHANGE) {
+        WorkingTreeStatus::Modified
+    } else if status.contains(Status::IGNORED) {
+        WorkingTreeStatus::Ignored
+    } else {
+        WorkingTreeStatus::Unmodified
+    }
+}

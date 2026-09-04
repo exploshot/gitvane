@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
-import CommitGraphView from '@/components/commit-graph/CommitGraphView.vue'
+import CommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError } from '@/types/generated/bindings'

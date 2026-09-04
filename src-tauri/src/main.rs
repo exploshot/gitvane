@@ -14,6 +14,7 @@ fn main() {
     let specta_builder = ngg::specta_builder();
 
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(specta_builder.invoke_handler())
         .manage(runtime)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {

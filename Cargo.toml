@@ -26,6 +26,7 @@ providers = { path = "crates/providers" }
 
 git2 = "0.19"
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "=2.2.2"
 tauri-build = { version = "2", features = [] }
 specta = { version = "2.0.0-rc.20", features = ["derive", "serde"] }
 specta-typescript = "0.0.7"

@@ -2,10 +2,10 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import SearchField from '@/components/molecules/SearchField.vue'
+import { useOpenRepository } from '@/composables/useOpenRepository'
 import { SHELL_COPY } from '@/constants/copy'
-import { useShellStore } from '@/stores/shell'
 
-const shell = useShellStore()
+const { openRepository, opening, error } = useOpenRepository()
 </script>
 
 <template>
@@ -13,7 +13,8 @@ const shell = useShellStore()
     <span class="text-gc-15 font-bold">{{ SHELL_COPY.brand }}</span>
     <div class="flex-1" />
     <SearchField class="hidden lg:flex" />
-    <GcButton class="!h-gc-36 !rounded-gc-9" @click="shell.setActiveView('repository')">
+    <span v-if="error" role="alert" class="text-gc-12 text-red">{{ error }}</span>
+    <GcButton class="!h-gc-36 !rounded-gc-9" :disabled="opening" @click="openRepository">
       <GcIcon name="folder" size="control" />
       {{ SHELL_COPY.open }}
     </GcButton>

@@ -1,7 +1,6 @@
 export const REPOSITORY_COPY = {
-  loaderAriaLabel: 'Repository path',
-  loaderPlaceholder: 'Path to a local repository',
-  loaderSubmit: 'Open',
+  pickerFailed: 'Could not open the directory chooser.',
+  invalidSelection: 'The directory chooser returned an invalid selection.',
   idle: 'Open a repository to see its commit graph.',
   loading: 'Loading repository…',
   emptyGraph: 'No commits to show yet.',

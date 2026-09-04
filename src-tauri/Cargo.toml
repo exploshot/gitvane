@@ -10,6 +10,7 @@ tauri-build = { workspace = true }
 
 [dependencies]
 tauri = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
 tauri-specta = { workspace = true }
 specta = { workspace = true }
 specta-typescript = { workspace = true }
@@ -20,3 +21,6 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }
 store = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

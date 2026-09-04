@@ -7,12 +7,31 @@ use shared_types::{
 
 use crate::error::IpcError;
 
+const VALIDATE_REPOSITORY_DIRECTORY_OPERATION: &str = "validate_repository_directory";
+const REPOSITORY_DIRECTORY_REQUIRED: &str = "repository path must identify a directory";
+
+fn validate_repository_directory(repo_path: &str) -> shared_errors::Result<()> {
+    let path = std::path::Path::new(repo_path);
+    let metadata = path.metadata().map_err(|err| shared_errors::Error::Repo {
+        operation: VALIDATE_REPOSITORY_DIRECTORY_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: err.to_string(),
+    })?;
+    if !metadata.is_dir() {
+        return Err(shared_errors::Error::Validation {
+            reason: REPOSITORY_DIRECTORY_REQUIRED.to_string(),
+        });
+    }
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_commit_graph(
     repo_path: String,
     store_handle: State<'_, store::StoreHandle>,
 ) -> Result<Vec<CommitNode>, IpcError> {
+    validate_repository_directory(&repo_path)?;
     let seed_tips = git_engine::get_commit_graph_seed_tips(&repo_path).map_err(IpcError::from)?;
     let cache_seed_tips: Vec<_> =
         seed_tips.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
@@ -27,12 +46,14 @@ pub fn get_commit_graph(
 #[tauri::command]
 #[specta::specta]
 pub fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
+    validate_repository_directory(&repo_path)?;
     git_engine::list_branches(&repo_path).map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn get_repository_status(repo_path: String) -> Result<RepositoryStatus, IpcError> {
+    validate_repository_directory(&repo_path)?;
     git_engine::get_repository_status(&repo_path).map_err(IpcError::from)
 }
 

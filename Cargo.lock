@@ -1993,6 +1993,7 @@ dependencies = [
  "shared-types",
  "specta",
  "specta-typescript",
+ "store",
  "tauri",
  "tauri-build",
  "tauri-specta",
@@ -3134,6 +3135,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "redb",
+ "sha2",
  "shared-errors",
  "shared-types",
 ]

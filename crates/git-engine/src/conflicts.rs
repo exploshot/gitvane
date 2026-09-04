@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
@@ -388,36 +387,17 @@ fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> 
         reason: format!("repository root cannot be canonicalized: {err}"),
     })?;
     let target = root.join(relative_path);
-    let existing_ancestor = nearest_existing_ancestor(&target, path)?;
-    let canonical_ancestor = existing_ancestor.canonicalize().map_err(|err| Error::Validation {
+    let canonical_target = target.canonicalize().map_err(|err| Error::Validation {
         reason: format!("conflict path '{path}' cannot be canonicalized: {err}"),
     })?;
 
-    if !canonical_ancestor.starts_with(&root) {
+    if !canonical_target.starts_with(&root) {
         return Err(Error::Validation {
             reason: format!("conflict path '{path}' resolves outside the repository root"),
         });
     }
 
-    Ok(target)
-}
-
-fn nearest_existing_ancestor(path: &Path, original_path: &str) -> Result<PathBuf, Error> {
-    let mut candidate = path.to_path_buf();
-    loop {
-        match std::fs::symlink_metadata(&candidate) {
-            Ok(_) => return Ok(candidate),
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => {
-                return Err(Error::Validation {
-                    reason: format!("conflict path '{original_path}' cannot be inspected: {err}"),
-                });
-            }
-        }
-        candidate = candidate.parent().map(Path::to_path_buf).ok_or_else(|| Error::Validation {
-            reason: format!("conflict path '{original_path}' has no existing repository ancestor"),
-        })?;
-    }
+    Ok(canonical_target)
 }
 
 fn conflict_error(path: &str, detail: &str) -> Error {

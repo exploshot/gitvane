@@ -1,3 +1,4 @@
+use std::os::unix::fs::symlink;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -17,15 +18,21 @@ const INITIAL_CONTENT: &str = "shared\n";
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
 const MERGED_CONTENT: &[u8] = b"merged\n";
+const NESTED_CONFLICT_FILE: &str = "nested/conflict.txt";
 
 struct Fixture {
     path: PathBuf,
     repo: Repository,
+    conflict_path: String,
+    outside_paths: Vec<PathBuf>,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+        for path in &self.outside_paths {
+            let _ = std::fs::remove_dir_all(path);
+        }
     }
 }
 
@@ -39,8 +46,11 @@ fn test_signature() -> Signature<'static> {
     Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
 }
 
-fn write_file(repo_path: &Path, content: &str) {
-    std::fs::write(repo_path.join(CONFLICT_FILE), content).expect("fixture file must be writable");
+fn write_file(repo_path: &Path, conflict_path: &str, content: &str) {
+    let path = repo_path.join(conflict_path);
+    let parent = path.parent().expect("fixture file must have a parent directory");
+    std::fs::create_dir_all(parent).expect("fixture parent directory must be creatable");
+    std::fs::write(path, content).expect("fixture file must be writable");
 }
 
 fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
@@ -75,9 +85,9 @@ impl Drop for ReadonlyDir {
     }
 }
 
-fn stage(repo: &Repository) {
+fn stage(repo: &Repository, conflict_path: &str) {
     let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(CONFLICT_FILE)).expect("path must be stageable");
+    index.add_path(Path::new(conflict_path)).expect("path must be stageable");
     index.write().expect("index must be writable");
 }
 
@@ -102,13 +112,17 @@ fn commit(
 }
 
 fn build_fixture(name: &str) -> Fixture {
+    build_fixture_with_conflict_path(name, CONFLICT_FILE)
+}
+
+fn build_fixture_with_conflict_path(name: &str, conflict_path: &str) -> Fixture {
     let path = scratch_repo_path(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
 
-    write_file(&path, INITIAL_CONTENT);
-    stage(&repo);
+    write_file(&path, conflict_path, INITIAL_CONTENT);
+    stage(&repo, conflict_path);
     let signature = test_signature();
     let mut index = repo.index().expect("index must be readable");
     let base_tree_oid = index.write_tree().expect("tree must be writable from index");
@@ -118,14 +132,14 @@ fn build_fixture(name: &str) -> Fixture {
         .expect("base commit must succeed");
     let base = repo.find_commit(base_oid).expect("base commit must be findable");
 
-    write_file(&path, OURS_CONTENT);
-    stage(&repo);
+    write_file(&path, conflict_path, OURS_CONTENT);
+    stage(&repo, conflict_path);
     commit(&repo, Some("HEAD"), "ours", &base);
     let ours =
         repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
 
-    write_file(&path, THEIRS_CONTENT);
-    stage(&repo);
+    write_file(&path, conflict_path, THEIRS_CONTENT);
+    stage(&repo, conflict_path);
     let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
     let theirs = repo.find_commit(theirs_oid).expect("their commit must be findable");
 
@@ -142,7 +156,19 @@ fn build_fixture(name: &str) -> Fixture {
     drop(base);
     drop(base_tree);
 
-    Fixture { path, repo }
+    Fixture { path, repo, conflict_path: conflict_path.to_string(), outside_paths: Vec::new() }
+}
+
+fn create_outside_path(fixture: &mut Fixture, name: &str) -> PathBuf {
+    let path = scratch_repo_path(&format!("{name}-outside"));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("outside scratch dir must be creatable");
+    fixture.outside_paths.push(path.clone());
+    path
+}
+
+fn conflict_marker_content() -> String {
+    format!("<<<<<<< ours\n{OURS_CONTENT}=======\n{THEIRS_CONTENT}>>>>>>> theirs\n")
 }
 
 fn build_two_conflict_fixture(name: &str) -> Fixture {
@@ -192,7 +218,7 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
     drop(base);
     drop(base_tree);
 
-    Fixture { path, repo }
+    Fixture { path, repo, conflict_path: CONFLICT_FILE.to_string(), outside_paths: Vec::new() }
 }
 
 fn repo_path(fixture: &Fixture) -> &str {
@@ -205,7 +231,9 @@ fn single_conflict(fixture: &Fixture) -> shared_types::MergeConflict {
     let population = conflicts.len();
     assert!(population >= 1, "expected at least one conflict, got {population}");
     assert_eq!(population, EXPECTED_CONFLICT_COUNT, "unexpected conflict count");
-    conflicts.into_iter().next().expect("fixture conflict must be present")
+    let conflict = conflicts.into_iter().next().expect("fixture conflict must be present");
+    assert_eq!(conflict.path, fixture.conflict_path, "fixture conflict path must match");
+    conflict
 }
 
 fn assert_resolved(fixture: &Fixture, expected_content: &[u8]) {
@@ -213,9 +241,15 @@ fn assert_resolved(fixture: &Fixture, expected_content: &[u8]) {
     index.read(true).expect("index must reload from disk");
     assert!(!index.has_conflicts(), "resolution must clear index conflict stages");
 
-    let content =
-        std::fs::read(fixture.path.join(CONFLICT_FILE)).expect("resolved file must be readable");
+    let content = std::fs::read(fixture.path.join(&fixture.conflict_path))
+        .expect("resolved file must be readable");
     assert_eq!(content, expected_content, "resolution must update the working file");
+}
+
+fn assert_validation_rejection(fixture: &Fixture) {
+    let err = git_engine::get_merge_conflicts(repo_path(fixture))
+        .expect_err("unsafe conflict path must be rejected");
+    assert!(matches!(err, shared_errors::Error::Validation { .. }));
 }
 
 #[test]
@@ -235,6 +269,53 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
     assert_eq!(hunk.ancestor, None, "normal merge conflicts omit a diff3 ancestor hunk");
     assert_eq!(hunk.ours, OURS_CONTENT.as_bytes());
     assert_eq!(hunk.theirs, THEIRS_CONTENT.as_bytes());
+}
+
+#[test]
+fn get_merge_conflicts_rejects_parent_symlink_outside_repository() {
+    let mut fixture = build_fixture_with_conflict_path("parent-symlink", NESTED_CONFLICT_FILE);
+    let outside_path = create_outside_path(&mut fixture, "parent-symlink");
+    write_file(&outside_path, CONFLICT_FILE, &conflict_marker_content());
+    std::fs::remove_dir_all(fixture.path.join("nested"))
+        .expect("fixture conflict parent directory must be removable");
+    symlink(&outside_path, fixture.path.join("nested"))
+        .expect("fixture conflict parent symlink must be creatable");
+
+    assert_validation_rejection(&fixture);
+}
+
+#[test]
+fn get_merge_conflicts_rejects_symlink_outside_repository() {
+    let mut fixture = build_fixture("file-symlink");
+    let outside_path = create_outside_path(&mut fixture, "file-symlink");
+    let outside_file = outside_path.join(CONFLICT_FILE);
+    std::fs::write(&outside_file, conflict_marker_content())
+        .expect("outside conflict file must be writable");
+    std::fs::remove_file(fixture.path.join(&fixture.conflict_path))
+        .expect("fixture conflict file must be removable");
+    symlink(&outside_file, fixture.path.join(&fixture.conflict_path))
+        .expect("fixture conflict symlink must be creatable");
+
+    assert_validation_rejection(&fixture);
+}
+
+#[test]
+fn get_merge_conflicts_reads_regular_conflict_path_inside_repository() {
+    let fixture = build_fixture("regular-file");
+    let conflicts =
+        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");
+    let population =
+        conflicts.iter().filter(|conflict| conflict.path == fixture.conflict_path).count();
+    assert!(population >= 1, "expected at least one in-repository conflict, got {population}");
+    assert_eq!(population, EXPECTED_CONFLICT_COUNT, "unexpected in-repository conflict count");
+    let conflict = conflicts.into_iter().next().expect("fixture conflict must be present");
+    let hunk_population = conflict.hunks.len();
+
+    assert!(
+        hunk_population >= 1,
+        "expected at least one regular conflict hunk, got {hunk_population}"
+    );
+    assert_eq!(hunk_population, EXPECTED_HUNK_COUNT, "regular conflict must be read");
 }
 
 #[test]
@@ -279,17 +360,32 @@ fn resolve_merge_conflicts_accepts_supplied_merged_content() {
 }
 
 #[test]
-fn resolve_merge_conflicts_rejects_path_traversal() {
-    let fixture = build_fixture("traversal");
-    let resolutions = vec![ConflictResolution {
-        path: "../escape.txt".to_string(),
-        choice: ConflictResolutionChoice::Ours,
-    }];
+fn resolve_merge_conflicts_rejects_traversal_absolute_and_nul_paths() {
+    let fixture = build_fixture_with_conflict_path("invalid-paths", NESTED_CONFLICT_FILE);
+    let rejected_paths = [
+        format!("../{}", fixture.conflict_path),
+        fixture.path.join("absolute.txt").to_string_lossy().into_owned(),
+        format!("{}\0", fixture.conflict_path),
+    ];
+    let rejected_population = rejected_paths
+        .iter()
+        .filter(|path| {
+            Path::new(path).is_absolute() || path.contains('\0') || path.starts_with("../")
+        })
+        .count();
+    let fixture_component_population = Path::new(&fixture.conflict_path).components().count();
+    assert!(
+        rejected_population > fixture_component_population,
+        "expected rejected inputs beyond fixture path components: {rejected_population} <= {fixture_component_population}"
+    );
 
-    let err = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
-        .expect_err("path traversal must be rejected");
+    for path in rejected_paths {
+        let resolutions = vec![ConflictResolution { path, choice: ConflictResolutionChoice::Ours }];
+        let err = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+            .expect_err("invalid conflict path must be rejected");
 
-    assert!(matches!(err, shared_errors::Error::Validation { .. }));
+        assert!(matches!(err, shared_errors::Error::Validation { .. }));
+    }
 }
 
 #[test]

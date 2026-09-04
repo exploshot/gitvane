@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ngg",
+  "productName": "GitVane",
   "version": "0.1.0",
-  "identifier": "dev.ngg.app",
+  "identifier": "dev.gitvane.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "beforeBuildCommand": "pnpm build",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "NGG",
+        "title": "GitVane",
         "width": 1280,
         "height": 800,
         "minWidth": 960,

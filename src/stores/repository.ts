@@ -9,6 +9,7 @@ import type { BranchRef, CommitNode, IpcError, RepositoryStatus, Result } from '
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 interface RepositoryStoreState {
+  loadGeneration: number
   repoPath: string | null
   loadState: RepositoryLoadState
   error: IpcError | null
@@ -66,6 +67,7 @@ function rejectedIpcError(reason: unknown): IpcError {
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
+    loadGeneration: 0,
     repoPath: null,
     loadState: 'idle',
     error: null,
@@ -89,6 +91,7 @@ export const useRepositoryStore = defineStore('repository', {
   },
   actions: {
     async loadRepository(repoPath: string): Promise<void> {
+      const generation = ++this.loadGeneration
       this.repoPath = repoPath
       this.loadState = 'loading'
       this.error = null
@@ -107,10 +110,13 @@ export const useRepositoryStore = defineStore('repository', {
           fetchRepositoryStatus(repoPath),
         ])
       } catch (reason: unknown) {
+        if (generation !== this.loadGeneration) return
         this.loadState = 'error'
         this.error = rejectedIpcError(reason)
         return
       }
+
+      if (generation !== this.loadGeneration) return
 
       if (graphResult.status === 'error') {
         this.loadState = 'error'

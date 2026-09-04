@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcPresenceDot from '@/components/atoms/GcPresenceDot.vue'
 import type { IconName } from '@/constants/shell'
 
 withDefaults(defineProps<{
@@ -8,8 +7,7 @@ withDefaults(defineProps<{
   label: string
   active?: boolean
   dimmed?: boolean
-  present?: boolean
-}>(), { active: false, dimmed: false, present: false })
+}>(), { active: false, dimmed: false })
 
 defineEmits<{ select: [] }>()
 </script>
@@ -24,8 +22,6 @@ defineEmits<{ select: [] }>()
     @click="$emit('select')"
   >
     <span v-if="active" class="absolute bottom-gc-10 left-0 top-gc-10 w-gc-2_5 rounded-gc-3 bg-ac" />
-    <span class="absolute right-gc-9 top-gc-5"><slot name="badge" /></span>
-    <GcPresenceDot v-if="present" class="absolute right-gc-13 top-gc-7" />
     <GcIcon :name="icon" size="rail" />
     <span :class="active ? 'font-semibold' : 'font-medium'" class="text-gc-9">{{ label }}</span>
   </button>

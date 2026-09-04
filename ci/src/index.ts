@@ -1,4 +1,4 @@
-import { Container, Directory, dag, func, object } from '@dagger.io/dagger'
+import { Container, Directory, File, argument, dag, func, object } from '@dagger.io/dagger'
 
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const NODE_IMAGE = 'node:22-bookworm'
@@ -63,7 +63,7 @@ export class Ci {
   }
 
   @func()
-  fmt(source: Directory): Directory {
+  fmt(@argument({ ignore: [".git", ".direnv", "**/target", "**/node_modules", "**/dist", ".env*", ".gate.*"] }) source: Directory): Directory {
     return this.rustToolchainContainer(source).withExec(['cargo', 'fmt', '--all']).directory('/src')
   }
 
@@ -80,7 +80,7 @@ export class Ci {
   }
 
   @func()
-  async verify(source: Directory, tests: boolean = true): Promise<string> {
+  async verify(@argument({ ignore: [".git", ".direnv", "**/target", "**/node_modules", "**/dist", ".env*", ".gate.*"] }) source: Directory, tests: boolean = true): Promise<string> {
     let rust = this.rustToolchainContainer(source)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])

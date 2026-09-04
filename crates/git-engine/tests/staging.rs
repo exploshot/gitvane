@@ -316,10 +316,26 @@ fn stage_file_rejects_path_traversal() {
     let escape_err = git_engine::stage_file(repo_path, "../evil.txt")
         .expect_err("path escaping the repo root must be rejected");
     assert!(matches!(escape_err, shared_errors::Error::Validation { .. }));
+}
 
-    let absolute_err = git_engine::stage_file(repo_path, "/etc/passwd")
+#[test]
+fn stage_file_rejects_absolute_path_outside_repository() {
+    let fixture = build_multi_hunk_fixture("path-absolute");
+    let repo_path = repo_path_str(&fixture);
+
+    let err = git_engine::stage_file(repo_path, "/etc/passwd")
         .expect_err("absolute path must be rejected");
-    assert!(matches!(absolute_err, shared_errors::Error::Validation { .. }));
+    assert!(matches!(err, shared_errors::Error::Validation { .. }));
+}
+
+#[test]
+fn stage_file_rejects_nul_path() {
+    let fixture = build_multi_hunk_fixture("path-nul");
+    let repo_path = repo_path_str(&fixture);
+
+    let err =
+        git_engine::stage_file(repo_path, "a.txt\0other").expect_err("NUL path must be rejected");
+    assert!(matches!(err, shared_errors::Error::Validation { .. }));
 }
 
 #[test]

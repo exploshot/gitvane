@@ -1,21 +1,23 @@
-use std::path::{Component, Path};
+use std::path::Path;
 
 use git2::{ApplyLocation, Commit, Diff as GitDiff, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffHunk, DiffLine, DiffLineOrigin};
 
-use crate::repository::{git_err, open_repository, repo_workdir};
+use crate::{
+    repository::{git_err, open_repository},
+    validation::validated_repo_path,
+};
 
 const DEV_NULL_PATH: &str = "/dev/null";
 const NO_NEWLINE_MARKER: &str = "\\ No newline at end of file\n";
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
-    validate_repo_relative_path(path)?;
     let repo = open_repository(repo_path)?;
-    let workdir = repo_workdir(&repo)?;
+    let target = validated_repo_path(&repo, path)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
 
-    if workdir.join(path).exists() {
+    if target.exists() {
         index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?;
     } else {
         index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?;
@@ -25,8 +27,8 @@ pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
 }
 
 pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
-    validate_repo_relative_path(path)?;
     let repo = open_repository(repo_path)?;
+    validated_repo_path(&repo, path)?;
     let head_commit = head_commit(&repo)?;
     let target = head_commit.as_ref().map(Commit::as_object);
 
@@ -35,19 +37,19 @@ pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
 
 pub fn stage_hunk(repo_path: &str, file: &DiffFile, hunk: &DiffHunk) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let patch = build_hunk_patch(file, hunk, false)?;
+    let patch = build_hunk_patch(&repo, file, hunk, false)?;
     apply_patch(&repo, &patch, ApplyLocation::Index)
 }
 
 pub fn unstage_hunk(repo_path: &str, file: &DiffFile, hunk: &DiffHunk) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let patch = build_hunk_patch(file, hunk, true)?;
+    let patch = build_hunk_patch(&repo, file, hunk, true)?;
     apply_patch(&repo, &patch, ApplyLocation::Index)
 }
 
 pub fn discard_hunk(repo_path: &str, file: &DiffFile, hunk: &DiffHunk) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let patch = build_hunk_patch(file, hunk, true)?;
+    let patch = build_hunk_patch(&repo, file, hunk, true)?;
     apply_patch(&repo, &patch, ApplyLocation::WorkDir)
 }
 
@@ -76,19 +78,27 @@ fn apply_patch(repo: &Repository, patch_text: &str, location: ApplyLocation) -> 
 
 // NGG-15: hunk identity assumes old_path == new_path; rename-aware
 // hunk patch headers are not implemented yet.
-fn build_hunk_patch(file: &DiffFile, hunk: &DiffHunk, reverse: bool) -> Result<String, Error> {
+fn build_hunk_patch(
+    repo: &Repository,
+    file: &DiffFile,
+    hunk: &DiffHunk,
+    reverse: bool,
+) -> Result<String, Error> {
     let git_path =
         file.new_path.as_deref().or(file.old_path.as_deref()).ok_or_else(|| Error::Staging {
             operation: "build_hunk_patch",
             detail: "diff file has neither old_path nor new_path".to_string(),
         })?;
-    validate_repo_relative_path(git_path)?;
+    validated_repo_path(repo, git_path)?;
+    validate_hunk(hunk)?;
 
     let (old_side, new_side) = if reverse {
         (file.new_path.as_deref(), file.old_path.as_deref())
     } else {
         (file.old_path.as_deref(), file.new_path.as_deref())
     };
+    validate_patch_path(repo, old_side)?;
+    validate_patch_path(repo, new_side)?;
     let old_header = side_header('a', old_side);
     let new_header = side_header('b', new_side);
 
@@ -182,28 +192,29 @@ fn staging_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Staging { operation, detail: err.message().to_string() }
 }
 
-fn validate_repo_relative_path(path: &str) -> Result<(), Error> {
-    if path.is_empty() {
-        return Err(Error::Validation { reason: "path must not be empty".to_string() });
+fn validate_patch_path(repo: &Repository, path: Option<&str>) -> Result<(), Error> {
+    if let Some(path) = path {
+        validated_repo_path(repo, path)?;
     }
+    Ok(())
+}
 
-    let candidate = Path::new(path);
-    if candidate.is_absolute() {
-        return Err(Error::Validation {
-            reason: format!("path '{path}' must be relative to the repository root"),
-        });
+fn validate_hunk(hunk: &DiffHunk) -> Result<(), Error> {
+    let header = match hunk.header.strip_suffix('\n') {
+        Some(header) => header,
+        None => &hunk.header,
+    };
+    if header.is_empty() || header.contains('\0') || header.contains(['\r', '\n']) {
+        return Err(Error::Validation { reason: "hunk header is invalid".to_string() });
     }
-
-    for component in candidate.components() {
-        match component {
-            Component::Normal(_) => {}
-            _ => {
-                return Err(Error::Validation {
-                    reason: format!("path '{path}' contains a disallowed path component"),
-                });
-            }
+    for line in &hunk.lines {
+        let newline_count = line.content.bytes().filter(|byte| *byte == b'\n').count();
+        if line.content.contains('\0')
+            || newline_count > 1
+            || (newline_count == 1 && !line.content.ends_with('\n'))
+        {
+            return Err(Error::Validation { reason: "hunk line content is invalid".to_string() });
         }
     }
-
     Ok(())
 }

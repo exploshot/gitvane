@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    BranchType, ErrorCode, Repository, Worktree as GitWorktree, WorktreeAddOptions,
+    BranchType, ErrorCode, Reference, Repository, Worktree as GitWorktree, WorktreeAddOptions,
     WorktreeLockStatus, WorktreePruneOptions,
 };
 use shared_errors::Error;
@@ -10,6 +10,7 @@ use shared_types::{Worktree, WorktreeState};
 use crate::{
     repository::{git_err, open_repository},
     status::get_repository_status,
+    validation::validated_repo_path,
 };
 
 const ADD_OPERATION: &str = "add";
@@ -281,24 +282,7 @@ fn resolve_worktree_path(
         return Ok(canonical_input);
     }
 
-    if has_parent_component(input_path) {
-        return Err(invalid_worktree(
-            operation,
-            "worktree path must be relative and cannot traverse outside the repository",
-        ));
-    }
-
-    let root = repository_workdir(repo)?;
-    let root = canonicalize_path(&root, operation)?;
-    let target = root.join(input_path);
-    let existing_ancestor = nearest_existing_ancestor(&target, operation)?;
-    let canonical_ancestor = canonicalize_path(&existing_ancestor, operation)?;
-
-    if !canonical_ancestor.starts_with(&root) {
-        return Err(invalid_worktree(operation, "worktree path resolves outside the repository"));
-    }
-
-    Ok(target)
+    validated_repo_path(repo, input).map_err(|err| invalid_worktree(operation, &err.to_string()))
 }
 
 fn ensure_worktree_within_repository(
@@ -366,19 +350,6 @@ fn repository_workdir(repo: &Repository) -> Result<PathBuf, Error> {
     })
 }
 
-fn nearest_existing_ancestor(path: &Path, operation: &'static str) -> Result<PathBuf, Error> {
-    let mut candidate = path.to_path_buf();
-    loop {
-        if candidate.exists() {
-            return Ok(candidate);
-        }
-        let parent = candidate.parent().ok_or_else(|| {
-            invalid_worktree(operation, "worktree path has no existing repository ancestor")
-        })?;
-        candidate = parent.to_path_buf();
-    }
-}
-
 fn canonicalize_path(path: &Path, operation: &'static str) -> Result<PathBuf, Error> {
     path.canonicalize().map_err(|err| worktree_err(operation, &err.to_string()))
 }
@@ -413,7 +384,12 @@ fn validate_worktree_name(name: &str) -> Result<(), Error> {
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {
-    validate_name(name, "branch name")
+    validate_name(name, "branch name")?;
+    let full_name = format!("refs/heads/{name}");
+    if !Reference::is_valid_name(&full_name) {
+        return Err(invalid_worktree(ADD_OPERATION, "branch name is invalid"));
+    }
+    Ok(())
 }
 
 fn validate_name(name: &str, kind: &str) -> Result<(), Error> {

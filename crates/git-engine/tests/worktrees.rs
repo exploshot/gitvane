@@ -435,3 +435,16 @@ fn worktree_names_reject_paths_and_control_characters() {
         assert!(matches!(err, Error::Worktree { .. }));
     }
 }
+
+#[test]
+fn add_worktree_rejects_malformed_branch_reference_name() {
+    let fixture = build_fixture("branch-reference-validation");
+    let err = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        "feature..invalid",
+    )
+    .expect_err("malformed branch reference name must be rejected");
+    assert!(matches!(err, Error::Worktree { operation: "add", .. }));
+}

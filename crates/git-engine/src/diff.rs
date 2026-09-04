@@ -5,7 +5,10 @@ use git2::{DiffOptions, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget};
 
-use crate::repository::{git_err, open_repository};
+use crate::{
+    repository::{git_err, open_repository},
+    validation::validated_oid,
+};
 
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
     let repo = open_repository(repo_path)?;
@@ -78,8 +81,8 @@ fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
 }
 
 fn resolve_tree<'repo>(repo: &'repo Repository, sha: &str) -> Result<Tree<'repo>, Error> {
-    let object = repo.revparse_single(sha).map_err(|err| git_err("revparse_single", err))?;
-    let commit = object.peel_to_commit().map_err(|err| git_err("peel_to_commit", err))?;
+    let oid = validated_oid(sha)?;
+    let commit = repo.find_commit(oid).map_err(|err| git_err("find_commit", err))?;
     commit.tree().map_err(|err| git_err("commit_tree", err))
 }
 

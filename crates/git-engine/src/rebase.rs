@@ -9,7 +9,7 @@ use shared_errors::Error;
 use shared_types::{RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseStep};
 use tempfile::TempDir;
 
-use crate::repository::open_repository;
+use crate::{repository::open_repository, validation::validated_oid};
 
 const DETACHED_HEAD_REF: &str = "HEAD";
 const REBASE_BUILD_STEP: &str = "build_plan";
@@ -85,8 +85,8 @@ pub fn build_rebase_plan(
     head_oid: &str,
 ) -> Result<RebasePlan, Error> {
     let repository = open_repository(repo_path)?;
-    let upstream = parse_oid(upstream_oid, REBASE_BUILD_STEP)?;
-    let head = parse_oid(head_oid, REBASE_BUILD_STEP)?;
+    let upstream = parse_oid(upstream_oid)?;
+    let head = parse_oid(head_oid)?;
     let range = commit_range(&repository, upstream, head, REBASE_BUILD_STEP)?;
     let steps = range
         .into_iter()
@@ -115,7 +115,7 @@ pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseEx
             persist_rebase_result(
                 &source_repository,
                 &sequencer.repository,
-                parse_oid(&execution.sequencer_head_oid, REBASE_EXECUTE_STEP)?,
+                parse_oid(&execution.sequencer_head_oid)?,
             )?;
             Ok(execution)
         }
@@ -171,7 +171,7 @@ pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<Rebas
             persist_rebase_result(
                 &source_repository,
                 &sequencer_repository,
-                parse_oid(&execution.sequencer_head_oid, REBASE_EXECUTE_STEP)?,
+                parse_oid(&execution.sequencer_head_oid)?,
             )?;
             drop(sequencer_repository);
             std::fs::remove_dir_all(&sequencer_path)
@@ -321,15 +321,15 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
         return Err(Error::RebasePlanEmpty);
     }
 
-    let upstream = parse_oid(&plan.upstream_oid, REBASE_PARSE_STEP)?;
-    let head = parse_oid(&plan.head_oid, REBASE_PARSE_STEP)?;
+    let upstream = parse_oid(&plan.upstream_oid)?;
+    let head = parse_oid(&plan.head_oid)?;
     let range = commit_range(repository, upstream, head, REBASE_PARSE_STEP)?;
     let positions: HashMap<Oid, usize> =
         range.iter().enumerate().map(|(position, commit)| (commit.oid, position)).collect();
     let mut seen_oids = HashSet::new();
     let mut applied_commit_count = NO_APPLIED_COMMITS;
     for step in &plan.steps {
-        let oid = parse_oid(&step.commit_oid, REBASE_PARSE_STEP)?;
+        let oid = parse_oid(&step.commit_oid)?;
         let source_position = match positions.get(&oid) {
             Some(position) => position,
             None => return Err(Error::RebasePlanCommitOutsideRange { oid: oid.to_string() }),
@@ -409,7 +409,7 @@ fn validate_merge_order(range: &[RangeCommit], steps: &[RebaseStep]) -> Result<(
         .iter()
         .enumerate()
         .map(|(position, step)| {
-            let oid = parse_oid(&step.commit_oid, REBASE_PARSE_STEP)?;
+            let oid = parse_oid(&step.commit_oid)?;
             Ok((oid, position))
         })
         .collect::<Result<_, Error>>()?;
@@ -460,7 +460,7 @@ fn replay_plan(
         if step.action == RebaseAction::Drop {
             continue;
         }
-        let oid = parse_oid(&step.commit_oid, REBASE_EXECUTE_STEP)?;
+        let oid = parse_oid(&step.commit_oid)?;
         let source_commit = repository
             .find_commit(oid)
             .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
@@ -565,6 +565,7 @@ fn validate_rebase_session(
     }
     let next_step_index = usize::try_from(pause.next_step_index)
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    parse_oid(&pause.edit_commit_oid)?;
     if next_step_index != session.next_step_index
         || pause.edit_commit_oid != session.edit_commit_oid
     {
@@ -585,20 +586,7 @@ fn canonical_repository_path(repository: &Repository) -> Result<PathBuf, Error> 
 }
 
 fn validate_sequencer_path(value: &str) -> Result<PathBuf, Error> {
-    let path = Path::new(value)
-        .canonicalize()
-        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-    let temp_directory = std::env::temp_dir()
-        .canonicalize()
-        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-    let valid_prefix = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with(SEQUENCER_DIRECTORY_PREFIX));
-    if !path.starts_with(&temp_directory) || !valid_prefix {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, "invalid rebase sequencer path"));
-    }
-    Ok(path)
+    validated_retained_sequencer_path(Path::new(value))
 }
 
 fn path_to_str(path: &Path) -> Result<&str, Error> {
@@ -779,11 +767,18 @@ fn amend_cherry_pick(
     Ok(())
 }
 
-fn parse_oid(value: &str, operation: &'static str) -> Result<Oid, Error> {
-    Oid::from_str(value).map_err(|err| rebase_git_error(operation, err))
+fn parse_oid(value: &str) -> Result<Oid, Error> {
+    validated_oid(value)
 }
 
 fn validate_step_message(step: &RebaseStep) -> Result<(), Error> {
+    if let Some(message) = step.message.as_deref() {
+        if message.contains('\0') {
+            return Err(Error::Validation {
+                reason: "rebase message must not contain NUL".to_string(),
+            });
+        }
+    }
     match step.action {
         RebaseAction::Reword => {
             let message = step

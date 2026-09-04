@@ -154,3 +154,16 @@ fn diff_tree_to_tree_reports_commit_to_commit_changes() {
     assert!(addition_count >= 1, "expected at least one addition line, got {addition_count}");
     assert_eq!(addition_count, EXPECTED_ADDITION_COUNT, "unexpected addition line count");
 }
+
+#[test]
+fn diff_tree_to_tree_rejects_malformed_commit_oid() {
+    let fixture = build_fixture("malformed-commit-oid");
+    let repo_path = fixture.path.to_str().expect("scratch path must be valid utf8");
+    let err = git_engine::diff_tree_to_tree(
+        repo_path,
+        "main^{tree}",
+        &fixture.initial_commit.to_string(),
+    )
+    .expect_err("revspec-like commit identifier must be rejected");
+    assert!(matches!(err, shared_errors::Error::Validation { .. }));
+}

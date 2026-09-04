@@ -6,6 +6,7 @@ mod rebase;
 mod repository;
 mod staging;
 mod status;
+mod validation;
 mod worktrees;
 
 pub use branches::list_branches;

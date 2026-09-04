@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
 use shared_errors::Error;
@@ -7,7 +7,10 @@ use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
 };
 
-use crate::repository::{git_err, open_repository, repo_workdir};
+use crate::{
+    repository::{git_err, open_repository},
+    validation::{canonical_existing_repo_path, validated_path},
+};
 
 const CONFLICT_START: &[u8] = b"<<<<<<<";
 const CONFLICT_ANCESTOR: &[u8] = b"|||||||";
@@ -216,7 +219,7 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
 }
 
 fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
-    let target = validated_repo_path(repo, path)?;
+    let target = canonical_existing_repo_path(repo, path)?;
 
     let content =
         std::fs::read(&target).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
@@ -331,40 +334,12 @@ fn validate_resolution_paths(
 ) -> Result<(), Error> {
     let mut paths = HashSet::with_capacity(resolutions.len());
     for resolution in resolutions {
-        validated_repo_path(repo, &resolution.path)?;
+        canonical_existing_repo_path(repo, &resolution.path)?;
         if !paths.insert(&resolution.path) {
             return Err(conflict_error(&resolution.path, "duplicate conflict resolution path"));
         }
     }
     Ok(())
-}
-
-fn validated_path(path: &str) -> Result<PathBuf, Error> {
-    if path.is_empty() || path.as_bytes().contains(&0) {
-        return Err(Error::Validation {
-            reason: "path must not be empty or contain NUL".to_string(),
-        });
-    }
-
-    let candidate = Path::new(path);
-    if candidate.is_absolute() {
-        return Err(Error::Validation {
-            reason: format!("path '{path}' must be relative to the repository root"),
-        });
-    }
-
-    for component in candidate.components() {
-        match component {
-            Component::Normal(_) => {}
-            _ => {
-                return Err(Error::Validation {
-                    reason: format!("path '{path}' contains a disallowed path component"),
-                });
-            }
-        }
-    }
-
-    Ok(candidate.to_path_buf())
 }
 
 fn literal_checkout_pathspec(path: &str) -> String {
@@ -378,26 +353,6 @@ fn literal_checkout_pathspec(path: &str) -> String {
     }
 
     escaped
-}
-
-fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
-    let relative_path = validated_path(path)?;
-    let workdir = repo_workdir(repo)?;
-    let root = workdir.canonicalize().map_err(|err| Error::Validation {
-        reason: format!("repository root cannot be canonicalized: {err}"),
-    })?;
-    let target = root.join(relative_path);
-    let canonical_target = target.canonicalize().map_err(|err| Error::Validation {
-        reason: format!("conflict path '{path}' cannot be canonicalized: {err}"),
-    })?;
-
-    if !canonical_target.starts_with(&root) {
-        return Err(Error::Validation {
-            reason: format!("conflict path '{path}' resolves outside the repository root"),
-        });
-    }
-
-    Ok(canonical_target)
 }
 
 fn conflict_error(path: &str, detail: &str) -> Error {

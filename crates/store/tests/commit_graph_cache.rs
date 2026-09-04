@@ -1,4 +1,6 @@
 use shared_types::{CommitNode, Signature};
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 fn scratch_path(name: &str) -> PathBuf {
@@ -35,6 +37,10 @@ fn sample_graph() -> Vec<CommitNode> {
     ]
 }
 
+fn seed_tips() -> [(&'static str, &'static str); 2] {
+    [("HEAD", "c3"), ("refs/remotes/origin/main", "c2")]
+}
+
 #[test]
 fn put_then_get_round_trips_commit_graph() {
     let path = scratch_path("roundtrip");
@@ -42,11 +48,12 @@ fn put_then_get_round_trips_commit_graph() {
     let database = store::open_or_create(&path).unwrap();
 
     let nodes = sample_graph();
+    let cache_key = store::commit_graph_cache_key("repo-a", &seed_tips());
     let population = nodes.len();
     assert!(population >= 2, "fixture must contain more than one commit, got {population}");
 
-    store::put_commit_graph(&database, "repo-a", &nodes).unwrap();
-    let fetched = store::get_commit_graph(&database, "repo-a").unwrap();
+    store::put_commit_graph(&database, &cache_key, &nodes).unwrap();
+    let fetched = store::get_commit_graph(&database, &cache_key).unwrap();
 
     match fetched {
         Some(fetched_nodes) => {
@@ -70,7 +77,8 @@ fn get_returns_none_on_cache_miss() {
     let _ = std::fs::remove_file(&path);
     let database = store::open_or_create(&path).unwrap();
 
-    let fetched = store::get_commit_graph(&database, "repo-never-cached").unwrap();
+    let cache_key = store::commit_graph_cache_key("repo-never-cached", &seed_tips());
+    let fetched = store::get_commit_graph(&database, &cache_key).unwrap();
     assert!(fetched.is_none());
 
     drop(database);
@@ -82,19 +90,19 @@ fn get_errors_on_corrupt_cache_value() {
     let path = scratch_path("corrupt");
     let _ = std::fs::remove_file(&path);
     let database = store::open_or_create(&path).unwrap();
+    let key = store::commit_graph_cache_key("repo-corrupt", &seed_tips());
 
     {
         let write_txn = database.begin_write().unwrap();
         {
             let mut table = write_txn.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
-            let key = store::commit_graph_snapshot_key("repo-corrupt");
             let garbage: &[u8] = b"\x01not-a-valid-bincode-payload";
             table.insert(key.as_slice(), garbage).unwrap();
         }
         write_txn.commit().unwrap();
     }
 
-    let result = store::get_commit_graph(&database, "repo-corrupt");
+    let result = store::get_commit_graph(&database, &key);
 
     match result {
         Err(shared_errors::Error::Store { operation, .. }) => {
@@ -108,8 +116,58 @@ fn get_errors_on_corrupt_cache_value() {
 }
 
 #[test]
-fn snapshot_key_never_collides_with_per_commit_key() {
-    let snapshot_key = store::commit_graph_snapshot_key("repo-a");
-    let per_commit_key = store::commit_graph_cache_key("repo-a", "deadbeef");
-    assert_ne!(snapshot_key, per_commit_key);
+fn cache_key_tracks_every_seed_tip_and_is_stable() {
+    let seed_tips = seed_tips();
+    let seed_tip_population = seed_tips.len();
+    let stable_key = store::commit_graph_cache_key("repo-a", &seed_tips);
+    let reordered_key = store::commit_graph_cache_key("repo-a", &[seed_tips[1], seed_tips[0]]);
+    assert_eq!(stable_key, reordered_key);
+
+    let mut key_set = HashSet::new();
+    assert!(key_set.insert(stable_key));
+    for tip_index in 0..seed_tip_population {
+        let mut changed_seed_tips = seed_tips;
+        changed_seed_tips[tip_index].1 = "changed-target";
+        let changed_key = store::commit_graph_cache_key("repo-a", &changed_seed_tips);
+        assert!(key_set.insert(changed_key));
+    }
+
+    let expected_key_population = seed_tip_population + 1;
+    let actual_key_population = key_set.len();
+    assert_eq!(actual_key_population, expected_key_population);
+}
+
+#[test]
+fn cache_miss_writes_through_then_hits() {
+    let path = scratch_path("write-through");
+    let _ = std::fs::remove_file(&path);
+    let database = store::open_or_create(&path).unwrap();
+    let nodes = sample_graph();
+    let node_population = nodes.len();
+    assert!(
+        node_population >= 2,
+        "fixture must contain more than one commit, got {node_population}"
+    );
+    let cache_key = store::commit_graph_cache_key("repo-a", &seed_tips());
+    let compute_calls = Cell::new(0);
+
+    let first = store::get_or_compute_commit_graph(&database, &cache_key, || {
+        compute_calls.set(compute_calls.get() + 1);
+        Ok(nodes.clone())
+    })
+    .unwrap();
+    let second = store::get_or_compute_commit_graph(&database, &cache_key, || {
+        compute_calls.set(compute_calls.get() + 1);
+        Ok(nodes.clone())
+    })
+    .unwrap();
+
+    let expected_compute_call_count = 1;
+    let actual_compute_call_count = compute_calls.get();
+    assert_eq!(actual_compute_call_count, expected_compute_call_count);
+    assert_eq!(first.len(), node_population);
+    assert_eq!(second.len(), node_population);
+
+    drop(database);
+    let _ = std::fs::remove_file(&path);
 }

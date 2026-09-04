@@ -18,3 +18,4 @@ tokio = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }
+store = { workspace = true }

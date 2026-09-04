@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "generate:types": "mkdir -p src/types/generated && printf 'export {}\\n' > src/types/generated/bindings.ts",
+    "generate:types": "cargo run --manifest-path src-tauri/Cargo.toml --bin generate_types",
     "lint": "eslint .",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run"

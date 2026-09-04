@@ -87,9 +87,8 @@ export class Ci {
 
   @func()
   generateTypes(source: Directory): Directory {
-    return this.nodeContainer(source)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'generate:types'])
+    return this.rustContainer(source)
+      .withExec(['cargo', 'run', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
       .directory('/src/src/types/generated')
   }
 

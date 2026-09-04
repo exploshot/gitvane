@@ -1,8 +1,9 @@
 #![allow(dead_code)]
 
 use serde::Serialize;
+use specta::Type;
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
     Repo,
@@ -21,7 +22,7 @@ pub enum IpcErrorCode {
     Unknown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Type)]
 pub struct IpcError {
     pub code: IpcErrorCode,
     pub message: String,

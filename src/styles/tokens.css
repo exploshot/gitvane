@@ -1,0 +1,106 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+
+:root {
+  --gc-bg: #0b0d12;
+  --gc-panel: #12141b;
+  --gc-elev: #171a22;
+  --gc-elev2: #1c2029;
+  --gc-bd: #232733;
+  --gc-bd2: #1a1e27;
+  --gc-tx: #e6e8ee;
+  --gc-tx2: #98a1b1;
+  --gc-tx3: #606978;
+  --gc-ac: #7c6cf5;
+  --gc-ac2: #a394ff;
+  --gc-acbg: rgba(124,108,245,0.14);
+  --gc-green: #3fb950;
+  --gc-red: #f85149;
+  --gc-amber: #d6a032;
+  --gc-blue: #4c8dff;
+  --gc-teal: #2dd4bf;
+  --gc-pink: #f472b6;
+  --gc-rail: #0e1015;
+  --gc-topbar: #0f1117;
+  --gc-scrollbar: #262b37;
+  --gc-on-accent: #fff;
+  --gc-agent-feature: #6d4bd1;
+  --gc-agent-reviewer: #2f7d55;
+  --gc-agent-conflict: #b06a2e;
+  --gc-running: rgba(214,160,50,0.12);
+  --gc-passed: rgba(63,185,80,0.12);
+  --gc-failed: rgba(248,81,73,0.12);
+  --gc-repo-card-border: rgba(124,108,245,0.45);
+  --gc-dispatch-border: rgba(124,108,245,0.3);
+  --gc-dispatch-button-border: rgba(124,108,245,0.5);
+  --gc-size-1: 1px;
+  --gc-size-2: 2px;
+  --gc-size-2_5: 2.5px;
+  --gc-size-3: 3px;
+  --gc-size-4: 4px;
+  --gc-size-5: 5px;
+  --gc-size-6: 6px;
+  --gc-size-7: 7px;
+  --gc-size-8: 8px;
+  --gc-size-9: 9px;
+  --gc-size-10: 10px;
+  --gc-size-10_5: 10.5px;
+  --gc-size-11: 11px;
+  --gc-size-11_5: 11.5px;
+  --gc-size-12: 12px;
+  --gc-size-12_5: 12.5px;
+  --gc-size-13: 13px;
+  --gc-size-14: 14px;
+  --gc-size-15: 15px;
+  --gc-size-16: 16px;
+  --gc-size-17: 17px;
+  --gc-size-18: 18px;
+  --gc-size-19: 19px;
+  --gc-size-20: 20px;
+  --gc-size-22: 22px;
+  --gc-size-24: 24px;
+  --gc-size-26: 26px;
+  --gc-size-28: 28px;
+  --gc-size-30: 30px;
+  --gc-size-32: 32px;
+  --gc-size-34: 34px;
+  --gc-size-36: 36px;
+  --gc-size-38: 38px;
+  --gc-size-60: 60px;
+  --gc-size-72: 72px;
+  --gc-size-300: 300px;
+  --gc-font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --gc-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --gc-avatar-gradient: linear-gradient(135deg, #7c6cf5, #4c8dff);
+  --gc-repo-card-active: linear-gradient(180deg, rgba(124,108,245,0.08), var(--gc-panel));
+  --gc-presence-ring: 0 0 0 2.5px var(--gc-rail);
+  --gc-round: 50%;
+  --gc-dimmed: .55;
+  --gc-heading-tracking: -.01em;
+  --gc-section-tracking: .08em;
+  --gc-line-body: 1.45;
+  --gc-line-description: 1.5;
+  --gc-dashboard-columns: 1.35fr 1fr;
+  --gc-icon-stroke: 1.7;
+  line-height: var(--gc-line-body);
+}
+
+body {
+  margin: 0;
+  background: var(--gc-bg);
+  color: var(--gc-tx);
+  font-family: var(--gc-font-sans);
+  font-size: var(--gc-size-13);
+  line-height: var(--gc-line-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+.scz::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.scz::-webkit-scrollbar-thumb {
+  background: var(--gc-scrollbar);
+  border-radius: 6px;
+  border: 2px solid var(--gc-bg);
+}

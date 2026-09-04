@@ -1,21 +1,33 @@
 <script setup lang="ts">
-import CommitGraphView from '@/components/commit-graph/CommitGraphView.vue'
-import RepositoryLoader from '@/components/RepositoryLoader.vue'
+import { storeToRefs } from 'pinia'
+import { watch } from 'vue'
+
+import NavigationRail from '@/components/organisms/NavigationRail.vue'
+import StatusBar from '@/components/organisms/StatusBar.vue'
+import TopBar from '@/components/organisms/TopBar.vue'
+import AppShell from '@/components/templates/AppShell.vue'
+import AgentsView from '@/components/views/AgentsView.vue'
+import DashboardView from '@/components/views/DashboardView.vue'
+import PullRequestsView from '@/components/views/PullRequestsView.vue'
+import RepositoryView from '@/components/views/RepositoryView.vue'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
-const store = useRepositoryStore()
+const shell = useShellStore()
+const { activeView } = storeToRefs(shell)
+const { loadState } = storeToRefs(useRepositoryStore())
+const views = { home: DashboardView, repository: RepositoryView, pullRequests: PullRequestsView, agents: AgentsView }
 
-function onSubmit(repoPath: string): void {
-  void store.loadRepository(repoPath)
-}
+watch(loadState, (state) => {
+  if (state === 'ready') shell.setActiveView('repository')
+})
 </script>
 
 <template>
-  <main class="flex h-screen flex-col gap-3 bg-neutral-950 p-4 text-neutral-100">
-    <h1 class="text-2xl font-semibold">NGG</h1>
-    <RepositoryLoader @submit="onSubmit" />
-    <div class="flex-1 overflow-hidden rounded border border-neutral-800">
-      <CommitGraphView />
-    </div>
-  </main>
+  <AppShell>
+    <template #rail><NavigationRail /></template>
+    <template #topbar><TopBar /></template>
+    <component :is="views[activeView]" />
+    <template #statusbar><StatusBar /></template>
+  </AppShell>
 </template>

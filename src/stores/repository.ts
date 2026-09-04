@@ -1,5 +1,8 @@
 import { defineStore } from 'pinia'
 
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { SHELL_COPY } from '@/constants/copy'
+
 import { fetchBranches, fetchCommitGraph, fetchRepositoryStatus } from '@/composables/useRepository'
 import type { BranchRef, CommitNode, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
@@ -23,7 +26,18 @@ function isCommitNode(value: unknown): value is CommitNode {
 }
 
 function isBranchRef(value: unknown): value is BranchRef {
-  return isRecord(value) && typeof value.name === 'string' && typeof value.targetSha === 'string'
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    typeof value.targetSha === 'string' &&
+    typeof value.isHead === 'boolean' &&
+    typeof value.ahead === 'number' &&
+    Number.isSafeInteger(value.ahead) &&
+    value.ahead >= 0 &&
+    typeof value.behind === 'number' &&
+    Number.isSafeInteger(value.behind) &&
+    value.behind >= 0
+  )
 }
 
 function isRepositoryStatus(value: unknown): value is RepositoryStatus {
@@ -47,7 +61,7 @@ function rejectedIpcError(reason: unknown): IpcError {
   if (reason instanceof Error) {
     return { code: 'ipc', message: reason.message }
   }
-  return { code: 'ipc', message: 'IPC invocation failed' }
+  return { code: 'ipc', message: SHELL_COPY.ipcFailed }
 }
 
 export const useRepositoryStore = defineStore('repository', {
@@ -60,6 +74,9 @@ export const useRepositoryStore = defineStore('repository', {
     status: null,
   }),
   getters: {
+    currentBranch(state): BranchRef | undefined {
+      return state.branches.find((branch) => branch.isHead === true)
+    },
     branchNamesBySha(state): Map<string, string[]> {
       const grouped = new Map<string, string[]>()
       state.branches.forEach((branch) => {
@@ -116,7 +133,7 @@ export const useRepositoryStore = defineStore('repository', {
         !isRepositoryStatus(statusResult.data)
       ) {
         this.loadState = 'error'
-        this.error = { code: 'validation', message: 'IPC response shape did not match the expected DTO' }
+        this.error = { code: 'validation', message: SHELL_COPY.invalidDto }
         return
       }
 
@@ -124,6 +141,7 @@ export const useRepositoryStore = defineStore('repository', {
       this.branches = branchesResult.data
       this.status = statusResult.data
       this.loadState = 'ready'
+      useRecentRepositories().recordRepository(repoPath)
     },
   },
 })

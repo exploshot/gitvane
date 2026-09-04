@@ -23,12 +23,12 @@ pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
     let mut worktrees = Vec::new();
 
-    let current = GitWorktree::open_from_repository(&repo)
-        .map_err(|err| worktree_err(LIST_OPERATION, err.message()))?;
-    push_worktree_record(&mut worktrees, &current)?;
+    push_repository_worktree_record(&mut worktrees, &repo)?;
 
-    let main = main_worktree(&repo)?;
-    push_worktree_record(&mut worktrees, &main)?;
+    if repo.is_worktree() {
+        let main = main_repository(&repo)?;
+        push_repository_worktree_record(&mut worktrees, &main)?;
+    }
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     for name in names.iter() {
@@ -112,6 +112,18 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION, true)?;
+
+    if paths_match(&repository_workdir(&repo)?, &target_path)? {
+        return repository_worktree_state(&repo, true);
+    }
+
+    if repo.is_worktree() {
+        let main = main_repository(&repo)?;
+        if paths_match(&repository_workdir(&main)?, &target_path)? {
+            return repository_worktree_state(&main, false);
+        }
+    }
+
     let worktree = find_worktree_at_path(&repo, &target_path)?;
     worktree_state(&repo, &worktree)
 }
@@ -132,17 +144,6 @@ fn find_or_create_branch<'repo>(
 }
 
 fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWorktree, Error> {
-    let current = GitWorktree::open_from_repository(repo)
-        .map_err(|err| worktree_err(FIND_OPERATION, err.message()))?;
-    if paths_match(current.path(), target_path)? {
-        return Ok(current);
-    }
-
-    let main = main_worktree(repo)?;
-    if paths_match(main.path(), target_path)? {
-        return Ok(main);
-    }
-
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     for name in names.iter() {
         let name =
@@ -197,6 +198,31 @@ fn worktree_record(worktree: &GitWorktree) -> Result<Worktree, Error> {
     })
 }
 
+fn repository_worktree_state(repo: &Repository, is_current: bool) -> Result<WorktreeState, Error> {
+    let path = path_as_string(
+        &canonicalize_path(&repository_workdir(repo)?, STATE_OPERATION)?,
+        STATE_OPERATION,
+    )?;
+    let status = get_repository_status(&path)?;
+
+    Ok(WorktreeState { worktree: repository_worktree_record(repo)?, is_current, status })
+}
+
+fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
+    let (branch_name, head_oid) = head_details(repo)?;
+
+    Ok(Worktree {
+        path: path_as_string(
+            &canonicalize_path(&repository_workdir(repo)?, STATE_OPERATION)?,
+            STATE_OPERATION,
+        )?,
+        branch_name,
+        head_oid,
+        locked: false,
+        prunable: false,
+    })
+}
+
 fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
     match repo.head() {
         Ok(head) => {
@@ -233,8 +259,16 @@ fn resolve_worktree_path(
             return Err(invalid_worktree(operation, "worktree record path must be canonical"));
         }
 
-        let worktree = find_worktree_at_path(repo, &canonical_input)?;
-        return canonicalize_path(worktree.path(), operation);
+        let canonical_input_string = path_as_string(&canonical_input, operation)?;
+        let repository_path = path_as_string(&repository_workdir(repo)?, operation)?;
+        let is_registered = list_worktrees(&repository_path)?
+            .iter()
+            .any(|worktree| worktree.path == canonical_input_string);
+        if !is_registered {
+            return Err(invalid_worktree(operation, "no worktree matches the requested path"));
+        }
+
+        return Ok(canonical_input);
     }
 
     if has_parent_component(input_path) {
@@ -272,22 +306,21 @@ fn ensure_worktree_within_repository(
     Ok(())
 }
 
-fn main_worktree(repo: &Repository) -> Result<GitWorktree, Error> {
-    if !repo.is_worktree() {
-        return GitWorktree::open_from_repository(repo)
-            .map_err(|err| worktree_err(LIST_OPERATION, err.message()));
-    }
-
+fn main_repository(repo: &Repository) -> Result<Repository, Error> {
     let git_dir = canonicalize_path(repo.path(), LIST_OPERATION)?;
     let commondir_path = git_dir.join(COMMONDIR_FILE);
     let commondir = std::fs::read_to_string(&commondir_path)
         .map_err(|err| worktree_err(LIST_OPERATION, &err.to_string()))?;
     let commondir = Path::new(commondir.trim_end_matches(['\r', '\n']));
-    if commondir.as_os_str().is_empty() || commondir.is_absolute() {
+    if commondir.as_os_str().is_empty() {
         return Err(invalid_worktree(LIST_OPERATION, "worktree common directory is invalid"));
     }
 
-    let common_dir = canonicalize_path(&git_dir.join(commondir), LIST_OPERATION)?;
+    let common_dir = if commondir.is_absolute() {
+        canonicalize_path(commondir, LIST_OPERATION)?
+    } else {
+        canonicalize_path(&git_dir.join(commondir), LIST_OPERATION)?
+    };
     if !git_dir.starts_with(&common_dir) {
         return Err(invalid_worktree(
             LIST_OPERATION,
@@ -295,13 +328,22 @@ fn main_worktree(repo: &Repository) -> Result<GitWorktree, Error> {
         ));
     }
 
-    let main_repo = Repository::open(&common_dir).map_err(|err| git_err(LIST_OPERATION, err))?;
-    GitWorktree::open_from_repository(&main_repo)
-        .map_err(|err| worktree_err(LIST_OPERATION, err.message()))
+    Repository::open(&common_dir).map_err(|err| git_err(LIST_OPERATION, err))
 }
 
 fn push_worktree_record(records: &mut Vec<Worktree>, worktree: &GitWorktree) -> Result<(), Error> {
     let record = worktree_record(worktree)?;
+    if !records.iter().any(|listed| listed.path == record.path) {
+        records.push(record);
+    }
+    Ok(())
+}
+
+fn push_repository_worktree_record(
+    records: &mut Vec<Worktree>,
+    repo: &Repository,
+) -> Result<(), Error> {
+    let record = repository_worktree_record(repo)?;
     if !records.iter().any(|listed| listed.path == record.path) {
         records.push(record);
     }

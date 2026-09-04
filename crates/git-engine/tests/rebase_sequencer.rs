@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -9,20 +11,15 @@ use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePlan};
 use tempfile::TempDir;
 
-#[cfg(unix)]
-use std::os::unix::fs::symlink;
-
 const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
 const EXPECTED_EXECUTED_STEP_COUNT: u32 = 4;
 const EXPECTED_CONFLICT_PATH_COUNT: usize = 1;
 const MINIMUM_CONFLICT_PATH_POPULATION: usize = 1;
 const EXPECTED_VALIDATION_REJECTION_CASE_COUNT: usize = 4;
-const EXPECTED_REORDER_REJECTION_CASE_COUNT: usize = 1;
 const FIRST_STEP_POSITION: usize = 0;
 const SECOND_STEP_POSITION: usize = 1;
 const THIRD_STEP_POSITION: usize = 2;
 const FOURTH_STEP_POSITION: usize = 3;
-const NEXT_POSITION: usize = 1;
 const MINIMUM_PLAN_POPULATION: usize = 1;
 const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
 const SEQUENCER_MARKER_FILE: &str = ".ngg-rebase-sequencer";
@@ -244,7 +241,6 @@ fn parse_rebase_plan_rejects_specific_invalid_plan_variants() {
 #[test]
 fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
     let fixture = linear_fixture("execute-plan");
-    let source_head = fixture.repository.head().expect("fixture head must exist").target();
     let mut plan = git_engine::build_rebase_plan(
         fixture_path(&fixture),
         &fixture.base.to_string(),
@@ -271,8 +267,8 @@ fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
         .expect("returned durable oid must resolve in a fresh source repository");
     assert_eq!(
         fixture.repository.head().expect("fixture head must remain readable").target(),
-        source_head,
-        "sequencer execution must not move the source checkout head"
+        Some(durable_oid),
+        "completed execution must move the source checkout head"
     );
 }
 
@@ -528,78 +524,47 @@ fn cleanup_rebase_sequencer_rejects_a_bare_repository_without_a_workdir() {
 }
 
 #[test]
-fn parse_rebase_plan_rejects_reordering_across_a_merge_commit() {
-    let fixture = linear_fixture("merge-reorder");
-    let branch = fixture
-        .repository
-        .branch(
-            "side",
-            &fixture.repository.find_commit(fixture.first).expect("first commit exists"),
-            false,
-        )
-        .expect("side branch must be creatable");
-    let side_target = branch.get().target().expect("side branch must target a commit");
-    fixture
-        .repository
-        .set_head_detached(side_target)
-        .expect("fixture head must detach to side branch");
-    let side_tree = fixture
-        .repository
-        .find_commit(side_target)
-        .expect("side target commit must exist")
-        .tree()
-        .expect("side target tree must exist");
-    fixture
-        .repository
-        .checkout_tree(side_tree.as_object(), None)
-        .expect("side target must check out");
-    write_file(&fixture.path, "file.txt", "side\n");
-    let side = commit(&fixture.repository, "side", Some(side_target));
-    let main = fixture.repository.find_commit(fixture.head).expect("main head must exist");
-    fixture.repository.set_head_detached(main.id()).expect("fixture head must detach to main");
-    let side_commit = fixture.repository.find_commit(side).expect("side commit must exist");
-    let mut index = fixture.repository.index().expect("fixture index must be readable");
-    index
-        .read_tree(&main.tree().expect("main tree must exist"))
-        .expect("main tree must load into index");
-    let tree_oid = index.write_tree().expect("merge tree must be writable");
-    let tree = fixture.repository.find_tree(tree_oid).expect("merge tree must exist");
+fn build_rebase_plan_rejects_unsupported_merge_semantics() {
+    let fixture = linear_fixture("merge-rejection");
+    let first = fixture.repository.find_commit(fixture.first).unwrap();
+    let main = fixture.repository.find_commit(fixture.head).unwrap();
     let signature = signature();
+    let side = fixture
+        .repository
+        .commit(None, &signature, &signature, "side", &first.tree().unwrap(), &[&first])
+        .unwrap();
+    let side = fixture.repository.find_commit(side).unwrap();
     let merge = fixture
         .repository
-        .commit(Some("HEAD"), &signature, &signature, "merge", &tree, &[&main, &side_commit])
-        .expect("merge commit must succeed");
-    write_file(&fixture.path, "file.txt", "after merge\n");
-    let after_merge = commit(&fixture.repository, "after merge", Some(merge));
-
+        .commit(None, &signature, &signature, "merge", &main.tree().unwrap(), &[&main, &side])
+        .unwrap();
+    let error = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &merge.to_string(),
+    )
+    .expect_err("merge-containing ranges must be rejected explicitly");
+    assert!(matches!(error, Error::Rebase { detail, .. }
+        if detail.contains("merge commit replay is unsupported") && detail.contains(&merge.to_string())));
     let mut plan = git_engine::build_rebase_plan(
         fixture_path(&fixture),
         &fixture.base.to_string(),
-        &after_merge.to_string(),
+        &fixture.head.to_string(),
     )
-    .expect("merge-containing plan must build");
+    .unwrap();
     assert_plan_population(&plan);
-    let merge_position = plan
-        .steps
-        .iter()
-        .position(|step| step.commit_oid == merge.to_string())
-        .expect("merge commit must appear in the plan");
-    assert_eq!(plan.steps[merge_position].action, RebaseAction::Drop);
-    let after_position = merge_position + NEXT_POSITION;
-    let post_merge_population = plan.steps.iter().skip(after_position).count();
-    assert!(
-        post_merge_population >= MINIMUM_PLAN_POPULATION,
-        "expected a commit after the merge, got {post_merge_population}"
-    );
-    let after_step = plan.steps.remove(after_position);
-    plan.steps.insert(FIRST_STEP_POSITION, after_step);
-
-    let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan)
-        .expect_err("reordering across a merge commit must fail");
-    let reorder_rejection_case_count =
-        usize::from(matches!(&error, Error::RebasePlanIllegalReorder { .. }));
-    assert_eq!(
-        reorder_rejection_case_count, EXPECTED_REORDER_REJECTION_CASE_COUNT,
-        "unexpected illegal reorder rejection count"
-    );
+    plan.head_oid = merge.to_string();
+    plan.steps.push(shared_types::RebaseStep {
+        action: RebaseAction::Pick,
+        commit_oid: side.id().to_string(),
+        message: None,
+    });
+    plan.steps.push(shared_types::RebaseStep {
+        action: RebaseAction::Drop,
+        commit_oid: merge.to_string(),
+        message: None,
+    });
+    let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan).unwrap_err();
+    assert!(matches!(error, Error::Rebase { detail, .. }
+        if detail.contains("merge commit replay is unsupported") && detail.contains(&merge.to_string())));
 }

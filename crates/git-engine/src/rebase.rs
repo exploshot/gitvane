@@ -1,6 +1,7 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs,
+    io::Write,
     path::{Component, Path, PathBuf},
 };
 
@@ -24,7 +25,25 @@ const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
 const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
 const INVALID_RANGE_DETAIL: &str = "the upstream commit must be an ancestor of the rebase head";
-const MERGE_ACTION_DETAIL: &str = "merge commits must use the drop action";
+const MERGE_ACTION_DETAIL: &str = "merge commit replay is unsupported";
+const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
+const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
+const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local changes";
+const SESSION_VERSION: u32 = 1;
+const INTERRUPTED_PICK_DETAIL: &str =
+    "interrupted cherry-pick requires inspection of retained sequencer";
+const SOURCE_INDEX_LOCK: &str = "index.lock";
+const SOURCE_INDEX_LOCK_DETAIL: &str = "the source index is locked";
+const RETAINED_SEQUENCER_HINT: &str = "retained sequencer";
+const SESSION_VERSION_DETAIL: &str = "unsupported rebase session version";
+const SESSION_MISMATCH_DETAIL: &str = "rebase pause does not match its session";
+const SESSION_REPOSITORY_DETAIL: &str = "rebase session belongs to another repository";
+const REBASE_CAS_STEP: &str = "compare_and_swap";
+const REBASE_CHECKOUT_STEP: &str = "checkout";
+const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
+const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase";
+const RECOVERY_OLD_SUFFIX: &str = "original";
+const RECOVERY_NEW_SUFFIX: &str = "result";
 const SQUASH_POSITION_DETAIL: &str = "squash and fixup steps require a preceding applied commit";
 const REWORD_MESSAGE_DETAIL: &str = "reword steps require a non-empty replacement message";
 const UNEXPECTED_MESSAGE_DETAIL: &str = "only reword steps may include a replacement message";
@@ -41,7 +60,6 @@ const INITIAL_APPLIED_STEP_COUNT: u32 = 0;
 
 struct RangeCommit {
     oid: Oid,
-    is_merge: bool,
 }
 
 struct SequencerRepository {
@@ -56,21 +74,29 @@ enum ReplayFailure {
 
 enum ReplayResult {
     Completed(RebaseExecution),
-    Paused {
-        sequencer_head_oid: String,
-        applied_step_count: u32,
-        edit_commit_oid: String,
-        next_step_index: usize,
-    },
+    Paused,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct RebaseSession {
+    version: u32,
+    source_branch: String,
+    phase: SessionPhase,
     source_git_dir: PathBuf,
     plan: RebasePlan,
     next_step_index: usize,
     applied_step_count: u32,
     edit_commit_oid: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum SessionPhase {
+    Replay,
+    Applying,
+    Committing { head_oid: String },
+    Conflict,
+    Edit,
+    Complete { head_oid: String },
 }
 
 impl From<Error> for ReplayFailure {
@@ -91,7 +117,7 @@ pub fn build_rebase_plan(
     let steps = range
         .into_iter()
         .map(|commit| RebaseStep {
-            action: if commit.is_merge { RebaseAction::Drop } else { RebaseAction::Pick },
+            action: RebaseAction::Pick,
             commit_oid: commit.oid.to_string(),
             message: None,
         })
@@ -107,107 +133,161 @@ pub fn parse_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebasePlan
 }
 
 pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseExecution, Error> {
-    let source_repository = open_repository(repo_path)?;
-    let upstream = validate_rebase_plan(&source_repository, &plan)?;
-    let sequencer = SequencerRepository::new(&source_repository, upstream)?;
-    match replay_plan(&sequencer.repository, &plan, 0, INITIAL_APPLIED_STEP_COUNT) {
-        Ok(ReplayResult::Completed(execution)) => {
-            persist_rebase_result(
-                &source_repository,
-                &sequencer.repository,
-                parse_oid(&execution.sequencer_head_oid)?,
-            )?;
-            Ok(execution)
-        }
-        Ok(ReplayResult::Paused {
-            sequencer_head_oid,
-            applied_step_count,
-            edit_commit_oid,
-            next_step_index,
-        }) => {
-            let pause_next_step_index = rebase_step_index(next_step_index)?;
-            let session = RebaseSession {
-                source_git_dir: canonical_repository_path(&source_repository)?,
-                plan,
-                next_step_index,
-                applied_step_count,
-                edit_commit_oid: edit_commit_oid.clone(),
-            };
-            write_rebase_session(&sequencer.repository, &session)?;
-            let sequencer_path = sequencer.retain_for_pause()?;
-            Ok(RebaseExecution {
-                sequencer_head_oid,
-                applied_step_count,
-                pause: Some(RebasePause {
-                    sequencer_path: path_to_string(&sequencer_path)?,
-                    edit_commit_oid,
-                    next_step_index: pause_next_step_index,
-                }),
-            })
-        }
-        Err(ReplayFailure::Conflict { commit_oid, paths }) => {
-            let sequencer_path = sequencer.retain_for_conflict();
-            Err(Error::RebaseConflict { commit_oid, paths, sequencer_path })
-        }
-        Err(ReplayFailure::Error(error)) => Err(error),
-    }
+    let source = open_repository(repo_path)?;
+    let upstream = validate_rebase_plan(&source, &plan)?;
+    let source_branch = source_branch(&source)?;
+    validate_source_tip(&source, &source_branch, parse_oid(&plan.head_oid)?)?;
+    require_clean_source(&source)?;
+    let sequencer = SequencerRepository::new(&source, upstream)?;
+    let mut session = RebaseSession {
+        version: SESSION_VERSION,
+        source_branch,
+        phase: SessionPhase::Replay,
+        source_git_dir: canonical_repository_path(&source)?,
+        edit_commit_oid: plan.head_oid.clone(),
+        plan,
+        next_step_index: 0,
+        applied_step_count: INITIAL_APPLIED_STEP_COUNT,
+    };
+    write_rebase_session(&sequencer.repository, &session)?;
+    let path = sequencer.retain_for_pause()?;
+    let repository = open_repository(path_to_str(&path)?)?;
+    let result = run_session(&source, &repository, &path, &mut session);
+    drop(repository);
+    finish_session(result, &path)
 }
 
 pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<RebaseExecution, Error> {
-    let source_repository = open_repository(repo_path)?;
-    let sequencer_path = validate_sequencer_path(&pause.sequencer_path)?;
-    let sequencer_repository = open_repository(path_to_str(&sequencer_path)?)?;
-    let session = read_rebase_session(&sequencer_repository)?;
-    validate_rebase_session(&source_repository, &pause, &session)?;
+    let source = open_repository(repo_path)?;
+    let path = validate_sequencer_path(&pause.sequencer_path)?;
+    let repository = open_repository(path_to_str(&path)?)?;
+    let mut session = read_rebase_session(&repository)?;
+    validate_rebase_session(&source, &repository, &pause, &session)?;
+    match session.phase {
+        SessionPhase::Edit => {
+            amend_edit_commit(&repository)?;
+            session.phase = SessionPhase::Replay;
+            write_rebase_session(&repository, &session)?;
+        }
+        SessionPhase::Conflict => {
+            let index =
+                repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+            if index.has_conflicts() {
+                return Err(Error::RebaseConflict {
+                    commit_oid: session.edit_commit_oid.clone(),
+                    paths: conflict_paths(&index)?,
+                    sequencer_path: path,
+                });
+            }
+            let step = session
+                .plan
+                .steps
+                .get(session.next_step_index)
+                .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+            let commit = repository
+                .find_commit(parse_oid(&step.commit_oid)?)
+                .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+            let head = apply_index(&repository, step, &commit)?;
+            checkpoint_commit(&repository, &mut session, head)?;
+            if matches!(session.phase, SessionPhase::Edit) {
+                return paused_execution(&repository, &path, &session);
+            }
+        }
+        SessionPhase::Committing { ref head_oid } => {
+            let head = parse_oid(head_oid)?;
+            finish_commit(&repository, &mut session, head)?;
+            if matches!(session.phase, SessionPhase::Edit) {
+                return paused_execution(&repository, &path, &session);
+            }
+        }
+        SessionPhase::Applying => {
+            return Err(rebase_error(REBASE_EXECUTE_STEP, INTERRUPTED_PICK_DETAIL));
+        }
+        SessionPhase::Replay | SessionPhase::Complete { .. } => {}
+    }
+    let result = run_session(&source, &repository, &path, &mut session);
+    drop(repository);
+    finish_session(result, &path)
+}
 
-    amend_edit_commit(&sequencer_repository)?;
-    match replay_plan(
-        &sequencer_repository,
-        &session.plan,
-        session.next_step_index,
-        session.applied_step_count,
-    ) {
-        Ok(ReplayResult::Completed(execution)) => {
+fn run_session(
+    source: &Repository,
+    repository: &Repository,
+    path: &Path,
+    session: &mut RebaseSession,
+) -> Result<RebaseExecution, Error> {
+    let result = match &session.phase {
+        SessionPhase::Complete { head_oid } => ReplayResult::Completed(RebaseExecution {
+            sequencer_head_oid: head_oid.clone(),
+            applied_step_count: session.applied_step_count,
+            pause: None,
+        }),
+        _ => match replay_plan(repository, session) {
+            Ok(result) => result,
+            Err(ReplayFailure::Conflict { commit_oid, paths }) => {
+                return Err(Error::RebaseConflict {
+                    commit_oid,
+                    paths,
+                    sequencer_path: path.to_path_buf(),
+                });
+            }
+            Err(ReplayFailure::Error(error)) => return Err(error),
+        },
+    };
+    match result {
+        ReplayResult::Completed(execution) => {
+            session.phase =
+                SessionPhase::Complete { head_oid: execution.sequencer_head_oid.clone() };
+            write_rebase_session(repository, session)?;
             persist_rebase_result(
-                &source_repository,
-                &sequencer_repository,
+                source,
+                repository,
+                session,
                 parse_oid(&execution.sequencer_head_oid)?,
             )?;
-            drop(sequencer_repository);
-            std::fs::remove_dir_all(&sequencer_path)
-                .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
             Ok(execution)
         }
-        Ok(ReplayResult::Paused {
-            sequencer_head_oid,
-            applied_step_count,
-            edit_commit_oid,
-            next_step_index,
-        }) => {
-            let pause_next_step_index = rebase_step_index(next_step_index)?;
-            let next_session = RebaseSession {
-                source_git_dir: canonical_repository_path(&source_repository)?,
-                plan: session.plan,
-                next_step_index,
-                applied_step_count,
-                edit_commit_oid: edit_commit_oid.clone(),
-            };
-            write_rebase_session(&sequencer_repository, &next_session)?;
-            Ok(RebaseExecution {
-                sequencer_head_oid,
-                applied_step_count,
-                pause: Some(RebasePause {
-                    sequencer_path: path_to_string(&sequencer_path)?,
-                    edit_commit_oid,
-                    next_step_index: pause_next_step_index,
-                }),
-            })
-        }
-        Err(ReplayFailure::Conflict { commit_oid, paths }) => {
-            Err(Error::RebaseConflict { commit_oid, paths, sequencer_path })
-        }
-        Err(ReplayFailure::Error(error)) => Err(error),
+        ReplayResult::Paused => paused_execution(repository, path, session),
     }
+}
+
+fn finish_session(
+    result: Result<RebaseExecution, Error>,
+    path: &Path,
+) -> Result<RebaseExecution, Error> {
+    let execution = result.map_err(|error| match error {
+        Error::Rebase { step, detail } => Error::Rebase {
+            step,
+            detail: format!("{detail}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
+        },
+        other => other,
+    })?;
+    if execution.pause.is_none() {
+        fs::remove_dir_all(path)
+            .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    }
+    Ok(execution)
+}
+
+fn paused_execution(
+    repository: &Repository,
+    path: &Path,
+    session: &RebaseSession,
+) -> Result<RebaseExecution, Error> {
+    let head = repository
+        .head()
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
+        .peel_to_commit()
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    Ok(RebaseExecution {
+        sequencer_head_oid: head.id().to_string(),
+        applied_step_count: session.applied_step_count,
+        pause: Some(RebasePause {
+            sequencer_path: path_to_string(path)?,
+            edit_commit_oid: session.edit_commit_oid.clone(),
+            next_step_index: rebase_step_index(session.next_step_index)?,
+        }),
+    })
 }
 
 pub fn cleanup_rebase_sequencer(sequencer_path: &Path) -> Result<(), Error> {
@@ -246,12 +326,6 @@ impl SequencerRepository {
         write_sequencer_marker(directory.path())?;
 
         Ok(Self { repository, directory })
-    }
-
-    fn retain_for_conflict(self) -> PathBuf {
-        let Self { repository, directory } = self;
-        drop(repository);
-        directory.keep()
     }
 
     fn retain_for_pause(self) -> Result<PathBuf, Error> {
@@ -324,26 +398,18 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
     let upstream = parse_oid(&plan.upstream_oid)?;
     let head = parse_oid(&plan.head_oid)?;
     let range = commit_range(repository, upstream, head, REBASE_PARSE_STEP)?;
-    let positions: HashMap<Oid, usize> =
-        range.iter().enumerate().map(|(position, commit)| (commit.oid, position)).collect();
+    let range_oids: HashSet<Oid> = range.iter().map(|commit| commit.oid).collect();
     let mut seen_oids = HashSet::new();
     let mut applied_commit_count = NO_APPLIED_COMMITS;
     for step in &plan.steps {
         let oid = parse_oid(&step.commit_oid)?;
-        let source_position = match positions.get(&oid) {
-            Some(position) => position,
-            None => return Err(Error::RebasePlanCommitOutsideRange { oid: oid.to_string() }),
-        };
+        if !range_oids.contains(&oid) {
+            return Err(Error::RebasePlanCommitOutsideRange { oid: oid.to_string() });
+        }
         if !seen_oids.insert(oid) {
             return Err(Error::RebasePlanDuplicateCommit { oid: oid.to_string() });
         }
 
-        let source_commit = range
-            .get(*source_position)
-            .ok_or_else(|| Error::RebasePlanCommitOutsideRange { oid: oid.to_string() })?;
-        if source_commit.is_merge && step.action != RebaseAction::Drop {
-            return Err(rebase_error(REBASE_PARSE_STEP, MERGE_ACTION_DETAIL));
-        }
         validate_step_message(step)?;
         if requires_source_message(step.action) {
             let commit = repository
@@ -367,7 +433,6 @@ fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oi
         }
     }
 
-    validate_merge_order(&range, &plan.steps)?;
     Ok(upstream)
 }
 
@@ -396,7 +461,10 @@ fn commit_range(
     for oid in walk {
         let oid = oid.map_err(|err| rebase_git_error(operation, err))?;
         let commit = repository.find_commit(oid).map_err(|err| rebase_git_error(operation, err))?;
-        range.push(RangeCommit { oid, is_merge: commit.parent_count() > MERGE_PARENT_THRESHOLD });
+        if commit.parent_count() > MERGE_PARENT_THRESHOLD {
+            return Err(rebase_error(operation, format!("{MERGE_ACTION_DETAIL}: {oid}")));
+        }
+        range.push(RangeCommit { oid });
     }
     if range.is_empty() {
         return Err(rebase_error(operation, EMPTY_RANGE_DETAIL));
@@ -404,114 +472,44 @@ fn commit_range(
     Ok(range)
 }
 
-fn validate_merge_order(range: &[RangeCommit], steps: &[RebaseStep]) -> Result<(), Error> {
-    let plan_positions: HashMap<Oid, usize> = steps
-        .iter()
-        .enumerate()
-        .map(|(position, step)| {
-            let oid = parse_oid(&step.commit_oid)?;
-            Ok((oid, position))
-        })
-        .collect::<Result<_, Error>>()?;
-
-    for (merge_position, commit) in range.iter().enumerate() {
-        if !commit.is_merge {
-            continue;
-        }
-        let before_positions = range
-            .iter()
-            .take(merge_position + NEXT_RANGE_POSITION)
-            .map(|candidate| {
-                plan_positions.get(&candidate.oid).copied().ok_or_else(|| {
-                    Error::RebasePlanMissingCommit { oid: candidate.oid.to_string() }
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        let after_positions = range
-            .iter()
-            .skip(merge_position + NEXT_RANGE_POSITION)
-            .map(|candidate| {
-                plan_positions.get(&candidate.oid).copied().ok_or_else(|| {
-                    Error::RebasePlanMissingCommit { oid: candidate.oid.to_string() }
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        let latest_before = before_positions
-            .into_iter()
-            .max()
-            .ok_or_else(|| Error::RebasePlanMissingCommit { oid: commit.oid.to_string() })?;
-        let earliest_after = after_positions.into_iter().min();
-        if let Some(earliest_after) = earliest_after {
-            if latest_before > earliest_after {
-                return Err(Error::RebasePlanIllegalReorder { merge_oid: commit.oid.to_string() });
-            }
-        }
-    }
-    Ok(())
-}
-
 fn replay_plan(
     repository: &Repository,
-    plan: &RebasePlan,
-    start_step_index: usize,
-    mut applied_step_count: u32,
+    session: &mut RebaseSession,
 ) -> Result<ReplayResult, ReplayFailure> {
-    for (step_index, step) in plan.steps.iter().enumerate().skip(start_step_index) {
+    while session.next_step_index < session.plan.steps.len() {
+        let step = session.plan.steps[session.next_step_index].clone();
         if step.action == RebaseAction::Drop {
+            session.next_step_index += NEXT_RANGE_POSITION;
+            write_rebase_session(repository, session)?;
             continue;
         }
         let oid = parse_oid(&step.commit_oid)?;
         let source_commit = repository
             .find_commit(oid)
             .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+        session.phase = SessionPhase::Applying;
+        session.edit_commit_oid = oid.to_string();
+        write_rebase_session(repository, session)?;
         repository
             .cherrypick(&source_commit, None)
             .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
         let index =
             repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
         if index.has_conflicts() {
+            session.phase = SessionPhase::Conflict;
+            session.edit_commit_oid = oid.to_string();
+            write_rebase_session(repository, session)?;
             return Err(ReplayFailure::Conflict {
                 commit_oid: oid.to_string(),
                 paths: conflict_paths(&index)?,
             });
         }
-
-        match step.action {
-            RebaseAction::Pick | RebaseAction::Reword => {
-                let message = step_message(step, &source_commit)?;
-                commit_cherry_pick(repository, &source_commit, message)?;
-            }
-            RebaseAction::Edit => {
-                let message = step_message(step, &source_commit)?;
-                commit_cherry_pick(repository, &source_commit, message)?;
-            }
-            RebaseAction::Squash | RebaseAction::Fixup => {
-                amend_cherry_pick(repository, &source_commit, step.action)?;
-            }
-            RebaseAction::Drop => {}
-        }
-        repository.cleanup_state().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
-        applied_step_count = applied_step_count
-            .checked_add(1)
-            .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, APPLIED_STEP_COUNT_DETAIL))?;
-        if step.action == RebaseAction::Edit {
-            let head = repository
-                .head()
-                .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
-                .peel_to_commit()
-                .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
-            let next_step_index = step_index
-                .checked_add(NEXT_RANGE_POSITION)
-                .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, APPLIED_STEP_COUNT_DETAIL))?;
-            return Ok(ReplayResult::Paused {
-                sequencer_head_oid: head.id().to_string(),
-                applied_step_count,
-                edit_commit_oid: oid.to_string(),
-                next_step_index,
-            });
+        let head = apply_index(repository, &step, &source_commit)?;
+        checkpoint_commit(repository, session, head)?;
+        if matches!(session.phase, SessionPhase::Edit) {
+            return Ok(ReplayResult::Paused);
         }
     }
-
     let head = repository
         .head()
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
@@ -519,9 +517,59 @@ fn replay_plan(
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     Ok(ReplayResult::Completed(RebaseExecution {
         sequencer_head_oid: head.id().to_string(),
-        applied_step_count,
+        applied_step_count: session.applied_step_count,
         pause: None,
     }))
+}
+
+fn increment_applied(count: u32) -> Result<u32, Error> {
+    count.checked_add(1).ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, APPLIED_STEP_COUNT_DETAIL))
+}
+
+fn apply_index(
+    repository: &Repository,
+    step: &RebaseStep,
+    commit: &Commit<'_>,
+) -> Result<Oid, Error> {
+    match step.action {
+        RebaseAction::Pick | RebaseAction::Reword | RebaseAction::Edit => {
+            commit_cherry_pick(repository, commit, step_message(step, commit)?)
+        }
+        RebaseAction::Squash | RebaseAction::Fixup => {
+            amend_cherry_pick(repository, commit, step.action)
+        }
+        RebaseAction::Drop => Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL)),
+    }
+}
+
+fn checkpoint_commit(
+    repository: &Repository,
+    session: &mut RebaseSession,
+    head: Oid,
+) -> Result<(), Error> {
+    session.phase = SessionPhase::Committing { head_oid: head.to_string() };
+    write_rebase_session(repository, session)?;
+    finish_commit(repository, session, head)
+}
+
+fn finish_commit(
+    repository: &Repository,
+    session: &mut RebaseSession,
+    head: Oid,
+) -> Result<(), Error> {
+    let step = session
+        .plan
+        .steps
+        .get(session.next_step_index)
+        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+    repository.set_head_detached(head).map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    repository.cleanup_state().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    session.phase =
+        if step.action == RebaseAction::Edit { SessionPhase::Edit } else { SessionPhase::Replay };
+    session.edit_commit_oid = step.commit_oid.clone();
+    session.next_step_index += NEXT_RANGE_POSITION;
+    session.applied_step_count = increment_applied(session.applied_step_count)?;
+    write_rebase_session(repository, session)
 }
 
 fn amend_edit_commit(repository: &Repository) -> Result<(), Error> {
@@ -542,8 +590,23 @@ fn amend_edit_commit(repository: &Repository) -> Result<(), Error> {
 fn write_rebase_session(repository: &Repository, session: &RebaseSession) -> Result<(), Error> {
     let state = serde_json::to_vec(session)
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-    std::fs::write(rebase_session_path(repository), state)
-        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+    let mut temporary = tempfile::NamedTempFile::new_in(repository.path())
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    temporary
+        .write_all(&state)
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    temporary
+        .persist(rebase_session_path(repository))
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    #[cfg(unix)]
+    fs::File::open(repository.path())
+        .and_then(|directory| directory.sync_all())
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    Ok(())
 }
 
 fn read_rebase_session(repository: &Repository) -> Result<RebaseSession, Error> {
@@ -554,22 +617,84 @@ fn read_rebase_session(repository: &Repository) -> Result<RebaseSession, Error> 
 
 fn validate_rebase_session(
     source_repository: &Repository,
+    sequencer_repository: &Repository,
     pause: &RebasePause,
     session: &RebaseSession,
 ) -> Result<(), Error> {
+    if session.version != SESSION_VERSION {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_VERSION_DETAIL));
+    }
+    validate_rebase_plan(source_repository, &session.plan)?;
     if canonical_repository_path(source_repository)? != session.source_git_dir {
-        return Err(rebase_error(
-            REBASE_EXECUTE_STEP,
-            "rebase session belongs to another repository",
-        ));
+        return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_REPOSITORY_DETAIL));
+    }
+    let applied = session
+        .plan
+        .steps
+        .iter()
+        .take(session.next_step_index)
+        .filter(|step| step.action != RebaseAction::Drop)
+        .count();
+    if session.next_step_index > session.plan.steps.len()
+        || rebase_step_index(applied)? != session.applied_step_count
+    {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
+    }
+    match &session.phase {
+        SessionPhase::Conflict | SessionPhase::Applying | SessionPhase::Committing { .. } => {
+            let step = session
+                .plan
+                .steps
+                .get(session.next_step_index)
+                .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+            if step.commit_oid != session.edit_commit_oid || step.action == RebaseAction::Drop {
+                return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
+            }
+        }
+        SessionPhase::Complete { head_oid } => {
+            if session.next_step_index != session.plan.steps.len()
+                || sequencer_repository
+                    .refname_to_id(DETACHED_HEAD_REF)
+                    .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
+                    != parse_oid(head_oid)?
+            {
+                return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
+            }
+        }
+        SessionPhase::Edit => {
+            let previous = session
+                .next_step_index
+                .checked_sub(NEXT_RANGE_POSITION)
+                .and_then(|position| session.plan.steps.get(position))
+                .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+            if previous.action != RebaseAction::Edit
+                || previous.commit_oid != session.edit_commit_oid
+            {
+                return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
+            }
+        }
+        SessionPhase::Replay => {}
     }
     let next_step_index = usize::try_from(pause.next_step_index)
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
     parse_oid(&pause.edit_commit_oid)?;
+    if matches!(session.phase, SessionPhase::Complete { .. }) {
+        let position = session
+            .plan
+            .steps
+            .iter()
+            .position(|step| step.commit_oid == pause.edit_commit_oid)
+            .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
+        if next_step_index <= session.next_step_index
+            && (next_step_index == position || next_step_index == position + NEXT_RANGE_POSITION)
+        {
+            return Ok(());
+        }
+    }
     if next_step_index != session.next_step_index
         || pause.edit_commit_oid != session.edit_commit_oid
     {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, "rebase pause does not match its session"));
+        return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
     }
     Ok(())
 }
@@ -631,16 +756,151 @@ fn insert_conflict_path(
     Ok(())
 }
 
+fn source_branch(repository: &Repository) -> Result<String, Error> {
+    let head = repository.head().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    if !head.is_branch() {
+        return Err(rebase_error(REBASE_CAS_STEP, DETACHED_HEAD_DETAIL));
+    }
+    head.name()
+        .map(str::to_string)
+        .ok_or_else(|| rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL))
+}
+
+fn validate_source_tip(repository: &Repository, branch: &str, expected: Oid) -> Result<(), Error> {
+    if source_branch(repository)? != branch
+        || repository.refname_to_id(branch).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?
+            != expected
+    {
+        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
+    }
+    Ok(())
+}
+
+fn require_clean_source(repository: &Repository) -> Result<(), Error> {
+    let mut options = git2::StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(true);
+    let statuses = repository
+        .statuses(Some(&mut options))
+        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+    if !statuses.is_empty() || repository.state() != git2::RepositoryState::Clean {
+        return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
+    }
+    Ok(())
+}
+
+fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bool, Error> {
+    let mut options = git2::DiffOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(true);
+    let index_diff = repository
+        .diff_tree_to_index(Some(tree), None, None)
+        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+    let workdir_diff = repository
+        .diff_index_to_workdir(None, Some(&mut options))
+        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+    Ok(index_diff.deltas().len() == 0 && workdir_diff.deltas().len() == 0)
+}
+
+fn recovery_ref(repository: &Repository, suffix: &str) -> Result<String, Error> {
+    let directory = repository.workdir().ok_or_else(invalid_sequencer_path)?;
+    let name =
+        directory.file_name().and_then(|name| name.to_str()).ok_or_else(invalid_sequencer_path)?;
+    Ok(format!("{RECOVERY_REF_PREFIX}/{name}/{suffix}"))
+}
+
 fn persist_rebase_result(
     source_repository: &Repository,
     sequencer_repository: &Repository,
+    session: &RebaseSession,
     head: Oid,
 ) -> Result<(), Error> {
+    let expected = parse_oid(&session.plan.head_oid)?;
+    if source_branch(source_repository)? != session.source_branch {
+        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
+    }
+    let mut transaction =
+        source_repository.transaction().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    transaction
+        .lock_ref(DETACHED_HEAD_REF)
+        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    transaction
+        .lock_ref(&session.source_branch)
+        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    if source_branch(source_repository)? != session.source_branch {
+        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
+    }
+    let result_ref = recovery_ref(sequencer_repository, RECOVERY_NEW_SUFFIX)?;
+    let original_ref = recovery_ref(sequencer_repository, RECOVERY_OLD_SUFFIX)?;
+    let recovering = match source_repository.find_reference(&result_ref) {
+        Ok(reference) => {
+            if reference.target() != Some(head)
+                || source_repository
+                    .refname_to_id(&original_ref)
+                    .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?
+                    != expected
+            {
+                return Err(rebase_error(REBASE_CAS_STEP, SESSION_MISMATCH_DETAIL));
+            }
+            true
+        }
+        Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+        Err(error) => return Err(rebase_git_error(REBASE_CAS_STEP, error)),
+    };
+    let already_checked_out = if recovering {
+        let tree = source_repository
+            .find_commit(head)
+            .and_then(|commit| commit.tree())
+            .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+        checkout_matches(source_repository, &tree)?
+    } else {
+        false
+    };
+    let actual = source_repository
+        .refname_to_id(&session.source_branch)
+        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    if recovering && actual == head && already_checked_out {
+        return require_clean_source(source_repository);
+    }
+    validate_source_tip(source_repository, &session.source_branch, expected)?;
+    if !already_checked_out {
+        require_clean_source(source_repository)?;
+    }
     let source_objects =
         source_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     let sequencer_objects =
         sequencer_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
-    persist_commit(&source_objects, &sequencer_objects, sequencer_repository, head)
+    persist_commit(&source_objects, &sequencer_objects, sequencer_repository, head)?;
+    source_repository
+        .reference(&original_ref, expected, true, REBASE_REFLOG)
+        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    source_repository
+        .reference(&result_ref, head, true, REBASE_REFLOG)
+        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    let result_commit = source_repository
+        .find_commit(head)
+        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+    let result_tree =
+        result_commit.tree().map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+    transaction
+        .set_target(&session.source_branch, head, Some(&result_commit.committer()), REBASE_REFLOG)
+        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    if !already_checked_out {
+        match fs::symlink_metadata(source_repository.path().join(SOURCE_INDEX_LOCK)) {
+            Ok(_) => return Err(rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(rebase_error(REBASE_CHECKOUT_STEP, error.to_string())),
+        }
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.safe();
+        source_repository
+            .checkout_tree(result_tree.as_object(), Some(&mut checkout))
+            .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+    }
+    if !checkout_matches(source_repository, &result_tree)? {
+        return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
+    }
+    transaction.commit().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+    validate_source_tip(source_repository, &session.source_branch, head)?;
+    require_clean_source(source_repository)
 }
 
 fn persist_commit(
@@ -711,7 +971,7 @@ fn commit_cherry_pick(
     repository: &Repository,
     source_commit: &Commit<'_>,
     message: &str,
-) -> Result<(), Error> {
+) -> Result<Oid, Error> {
     let mut index =
         repository.index().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
     let tree_oid =
@@ -726,22 +986,21 @@ fn commit_cherry_pick(
         .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
     repository
         .commit(
-            Some(DETACHED_HEAD_REF),
+            None,
             &source_commit.author(),
             &source_commit.committer(),
             message,
             &tree,
             &[&parent],
         )
-        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-    Ok(())
+        .map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))
 }
 
 fn amend_cherry_pick(
     repository: &Repository,
     source_commit: &Commit<'_>,
     action: RebaseAction,
-) -> Result<(), Error> {
+) -> Result<Oid, Error> {
     let mut index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let tree_oid = index.write_tree().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
     let tree =
@@ -762,9 +1021,8 @@ fn amend_cherry_pick(
             return Err(rebase_error(REBASE_AMEND_STEP, SQUASH_POSITION_DETAIL));
         }
     };
-    head.amend(Some(DETACHED_HEAD_REF), None, None, None, Some(&message), Some(&tree))
-        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
-    Ok(())
+    head.amend(None, None, None, None, Some(&message), Some(&tree))
+        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))
 }
 
 fn parse_oid(value: &str) -> Result<Oid, Error> {

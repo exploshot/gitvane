@@ -9,6 +9,10 @@ const REMOTE_CONTENT: &str = "remote\n";
 const TAG_CONTENT: &str = "tag\n";
 const HEALTHY_CONTENT: &str = "healthy\n";
 const DETACHED_CONTENT: &str = "detached\n";
+const LINKED_WORKTREE_BRANCH: &str = "linked-worktree";
+const LINKED_WORKTREE_CONTENT: &str = "linked worktree\n";
+const LINKED_WORKTREE_NAME: &str = "linked-worktree";
+const LINKED_WORKTREE_PATH: &str = "linked-worktree";
 const REMOTE_FEATURE_REF: &str = "refs/remotes/origin/feature";
 const ANNOTATED_COMMIT_TAG: &str = "annotated-commit";
 const BLOB_TAG: &str = "release-archive";
@@ -54,7 +58,7 @@ fn commit(
     message: &str,
     parents: &[&git2::Commit<'_>],
 ) -> Oid {
-    write_file(repo.path().parent().expect("repository workdir must exist"), content);
+    write_file(repo.workdir().expect("repository workdir must exist"), content);
     stage(repo);
 
     let mut index = repo.index().expect("index must be readable");
@@ -219,6 +223,52 @@ fn get_commit_graph_includes_a_detached_head_tip() {
     assert!(
         nodes.iter().any(|node| node.sha == detached_sha),
         "commit graph must contain the detached HEAD commit"
+    );
+}
+
+#[test]
+fn get_commit_graph_includes_a_detached_linked_worktree_head_tip() {
+    let fixture = build_fixture("detached-linked-worktree-head");
+    let base_oid = commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
+    let base = fixture.repo.find_commit(base_oid).expect("base commit must be findable");
+    let linked_branch = fixture
+        .repo
+        .branch(LINKED_WORKTREE_BRANCH, &base, false)
+        .expect("linked worktree branch must be creatable");
+    let linked_path = fixture.path.join(LINKED_WORKTREE_PATH);
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(linked_branch.get()));
+    fixture
+        .repo
+        .worktree(LINKED_WORKTREE_NAME, &linked_path, Some(&options))
+        .expect("linked worktree must be creatable");
+
+    let linked_repo = Repository::open(&linked_path).expect("linked repository must be openable");
+    linked_repo
+        .set_head_detached(base_oid)
+        .expect("linked worktree HEAD must detach at the base commit");
+    let linked_base =
+        linked_repo.find_commit(base_oid).expect("linked base commit must be findable");
+    let linked_oid = commit(
+        &linked_repo,
+        Some("HEAD"),
+        LINKED_WORKTREE_CONTENT,
+        "linked worktree detached",
+        &[&linked_base],
+    );
+    let expected_commits = [base_oid, linked_oid];
+    let fixture_population = expected_commits.len();
+    assert!(
+        fixture_population >= MINIMUM_FIXTURE_COMMIT_COUNT,
+        "expected a populated linked-worktree fixture, got {fixture_population} commits"
+    );
+
+    let nodes = assert_graph_population(&fixture, &expected_commits);
+    let linked_sha = linked_oid.to_string();
+
+    assert!(
+        nodes.iter().any(|node| node.sha == linked_sha),
+        "commit graph must contain the detached linked-worktree commit"
     );
 }
 

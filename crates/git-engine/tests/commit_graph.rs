@@ -279,8 +279,9 @@ fn get_commit_graph_returns_an_empty_graph_for_an_empty_repository() {
         .repo
         .references()
         .expect("empty repository references must be readable")
-        .map(|reference| reference.expect("empty repository reference must be readable"))
-        .count();
+        .collect::<Result<Vec<_>, _>>()
+        .expect("empty repository references must be valid")
+        .len();
     assert_eq!(
         reference_count, EXPECTED_EMPTY_REFERENCE_COUNT,
         "empty repository fixture must not contain references"

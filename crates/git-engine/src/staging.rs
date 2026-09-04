@@ -4,7 +4,7 @@ use git2::{ApplyLocation, Commit, Diff as GitDiff, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffHunk, DiffLine, DiffLineOrigin};
 
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_repository, repo_workdir};
 
 const DEV_NULL_PATH: &str = "/dev/null";
 const NO_NEWLINE_MARKER: &str = "\\ No newline at end of file\n";
@@ -49,14 +49,6 @@ pub fn discard_hunk(repo_path: &str, file: &DiffFile, hunk: &DiffHunk) -> Result
     let repo = open_repository(repo_path)?;
     let patch = build_hunk_patch(file, hunk, true)?;
     apply_patch(&repo, &patch, ApplyLocation::WorkDir)
-}
-
-fn repo_workdir(repo: &Repository) -> Result<&Path, Error> {
-    repo.workdir().ok_or_else(|| Error::Repo {
-        operation: "workdir",
-        path: None,
-        detail: "repository has no working directory (bare repo)".to_string(),
-    })
 }
 
 fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {

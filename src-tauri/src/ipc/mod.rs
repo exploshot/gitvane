@@ -1,6 +1,6 @@
 use shared_types::{
-    BranchRef, CommitNode, DiffFile, DiffHunk, DiffTarget, RebaseExecution, RebasePause,
-    RebasePlan, RepositoryStatus,
+    BranchRef, CommitNode, ConflictResolution, DiffFile, DiffHunk, DiffTarget, MergeConflict,
+    RebaseExecution, RebasePause, RebasePlan, RepositoryStatus,
 };
 
 use crate::error::IpcError;
@@ -91,4 +91,19 @@ pub fn continue_rebase_plan(
     pause: RebasePause,
 ) -> Result<RebaseExecution, IpcError> {
     git_engine::continue_rebase_plan(&repo_path, pause).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_merge_conflicts(repo_path: String) -> Result<Vec<MergeConflict>, IpcError> {
+    git_engine::get_merge_conflicts(&repo_path).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn resolve_merge_conflicts(
+    repo_path: String,
+    resolutions: Vec<ConflictResolution>,
+) -> Result<(), IpcError> {
+    git_engine::resolve_merge_conflicts(&repo_path, &resolutions).map_err(IpcError::from)
 }

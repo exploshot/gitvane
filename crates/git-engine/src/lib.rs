@@ -1,5 +1,6 @@
 mod branches;
 mod commit_graph;
+mod conflicts;
 mod diff;
 mod rebase;
 mod repository;
@@ -8,6 +9,7 @@ mod status;
 
 pub use branches::list_branches;
 pub use commit_graph::get_commit_graph;
+pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use diff::{diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff};
 pub use rebase::{build_rebase_plan, continue_rebase_plan, execute_rebase_plan, parse_rebase_plan};
 pub use staging::{discard_hunk, stage_file, stage_hunk, unstage_file, unstage_hunk};

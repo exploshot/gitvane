@@ -169,3 +169,44 @@ pub struct RebasePause {
     pub edit_commit_oid: String,
     pub next_step_index: u32,
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictBlob {
+    pub oid: String,
+    pub mode: u32,
+    pub content: Vec<u8>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictHunk {
+    pub ancestor: Option<Vec<u8>>,
+    pub ours: Vec<u8>,
+    pub theirs: Vec<u8>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeConflict {
+    pub path: String,
+    pub ancestor: Option<ConflictBlob>,
+    pub ours: Option<ConflictBlob>,
+    pub theirs: Option<ConflictBlob>,
+    pub hunks: Vec<ConflictHunk>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ConflictResolutionChoice {
+    Ours,
+    Theirs,
+    Merged { content: Vec<u8> },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictResolution {
+    pub path: String,
+    pub choice: ConflictResolutionChoice,
+}

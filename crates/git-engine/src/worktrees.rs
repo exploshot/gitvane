@@ -263,7 +263,18 @@ fn has_parent_component(path: &Path) -> bool {
 }
 
 fn validate_worktree_name(name: &str) -> Result<(), Error> {
-    validate_name(name, "worktree name")
+    let name_path = Path::new(name);
+    if name.is_empty()
+        || name.chars().any(char::is_control)
+        || name.contains("..")
+        || name.contains(['/', '\\'])
+        || name_path.is_absolute()
+        || has_parent_component(name_path)
+        || !name_path.components().all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(invalid_worktree(ADD_OPERATION, "worktree name is invalid"));
+    }
+    Ok(())
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {

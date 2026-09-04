@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{build::CheckoutBuilder, IndexConflict, IndexEntry, Repository};
@@ -36,7 +37,7 @@ pub fn resolve_merge_conflicts(
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    validate_resolution_paths(resolutions)?;
+    validate_resolution_paths(&repo, resolutions)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
     let conflicts = index.conflicts().map_err(|err| git_err("index_conflicts", err))?;
     let mut conflicts_by_path = HashMap::new();
@@ -50,7 +51,6 @@ pub fn resolve_merge_conflicts(
     let mut prepared = Vec::with_capacity(resolutions.len());
 
     for resolution in resolutions {
-        validated_path(&resolution.path)?;
         let conflict = conflicts_by_path
             .get(&resolution.path)
             .ok_or_else(|| conflict_error(&resolution.path, "no conflict at path"))?;
@@ -217,19 +217,7 @@ fn blob_content(repo: &Repository, entry: &IndexEntry, path: &str) -> Result<Vec
 }
 
 fn workdir_conflict_hunks(repo: &Repository, path: &str) -> Result<Vec<ConflictHunk>, Error> {
-    let workdir = repo_workdir(repo)?;
-    let root =
-        workdir.canonicalize().map_err(|err| conflict_io_err(path, "canonicalize_workdir", err))?;
-    let candidate = root.join(path);
-    let target = candidate
-        .canonicalize()
-        .map_err(|err| conflict_io_err(path, "canonicalize_conflict", err))?;
-
-    if !target.starts_with(&root) {
-        return Err(Error::Validation {
-            reason: format!("conflict path '{path}' resolves outside the repository root"),
-        });
-    }
+    let target = validated_repo_path(repo, path)?;
 
     let content =
         std::fs::read(&target).map_err(|err| conflict_io_err(path, "read_conflict", err))?;
@@ -338,10 +326,13 @@ impl ConflictHunkParser {
     }
 }
 
-fn validate_resolution_paths(resolutions: &[ConflictResolution]) -> Result<(), Error> {
+fn validate_resolution_paths(
+    repo: &Repository,
+    resolutions: &[ConflictResolution],
+) -> Result<(), Error> {
     let mut paths = HashSet::with_capacity(resolutions.len());
     for resolution in resolutions {
-        validated_path(&resolution.path)?;
+        validated_repo_path(repo, &resolution.path)?;
         if !paths.insert(&resolution.path) {
             return Err(conflict_error(&resolution.path, "duplicate conflict resolution path"));
         }
@@ -388,6 +379,45 @@ fn literal_checkout_pathspec(path: &str) -> String {
     }
 
     escaped
+}
+
+fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
+    let relative_path = validated_path(path)?;
+    let workdir = repo_workdir(repo)?;
+    let root = workdir.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("repository root cannot be canonicalized: {err}"),
+    })?;
+    let target = root.join(relative_path);
+    let existing_ancestor = nearest_existing_ancestor(&target, path)?;
+    let canonical_ancestor = existing_ancestor.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("conflict path '{path}' cannot be canonicalized: {err}"),
+    })?;
+
+    if !canonical_ancestor.starts_with(&root) {
+        return Err(Error::Validation {
+            reason: format!("conflict path '{path}' resolves outside the repository root"),
+        });
+    }
+
+    Ok(target)
+}
+
+fn nearest_existing_ancestor(path: &Path, original_path: &str) -> Result<PathBuf, Error> {
+    let mut candidate = path.to_path_buf();
+    loop {
+        match std::fs::symlink_metadata(&candidate) {
+            Ok(_) => return Ok(candidate),
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(Error::Validation {
+                    reason: format!("conflict path '{original_path}' cannot be inspected: {err}"),
+                });
+            }
+        }
+        candidate = candidate.parent().map(Path::to_path_buf).ok_or_else(|| Error::Validation {
+            reason: format!("conflict path '{original_path}' has no existing repository ancestor"),
+        })?;
+    }
 }
 
 fn conflict_error(path: &str, detail: &str) -> Error {

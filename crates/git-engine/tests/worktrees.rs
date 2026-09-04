@@ -13,6 +13,7 @@ const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const PRUNABLE_BRANCH: &str = "prunable";
 const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
+const REJECTED_WORKTREE_NAME_COUNT: usize = 6;
 
 struct Fixture {
     path: PathBuf,
@@ -199,4 +200,31 @@ fn worktree_paths_reject_traversal_and_absolute_escapes() {
         EXPECTED_PRIMARY_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
+}
+
+#[test]
+fn worktree_names_reject_paths_and_control_characters() {
+    let fixture = build_fixture("name-validation");
+    let rejected_names = [
+        "../escape",
+        "feature..escape",
+        "/private/tmp/escape",
+        "nested/name",
+        "nested\\name",
+        "control\u{7f}name",
+    ];
+    let population = rejected_names.len();
+    assert!(population > 0, "rejected worktree-name cases must be populated");
+    assert_eq!(population, REJECTED_WORKTREE_NAME_COUNT, "unexpected rejected-name count");
+
+    for name in rejected_names {
+        let err = git_engine::add_worktree(
+            repo_path(&fixture),
+            name,
+            FEATURE_WORKTREE_PATH,
+            FEATURE_BRANCH,
+        )
+        .expect_err("invalid worktree name must be rejected");
+        assert!(matches!(err, Error::Worktree { .. }));
+    }
 }

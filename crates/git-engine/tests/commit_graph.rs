@@ -5,11 +5,16 @@ use git2::{Oid, Repository, Signature};
 
 const COMMIT_FILE: &str = "commit-graph.txt";
 const BASE_CONTENT: &str = "base\n";
-const HEAD_CONTENT: &str = "head\n";
-const OFF_HEAD_CONTENT: &str = "off-head\n";
-const TAG_ONLY_CONTENT: &str = "tag-only\n";
-const OFF_HEAD_REF: &str = "refs/heads/off-head";
-const TAG_ONLY_REF: &str = "refs/tags/tag-only";
+const REMOTE_CONTENT: &str = "remote\n";
+const TAG_CONTENT: &str = "tag\n";
+const HEALTHY_CONTENT: &str = "healthy\n";
+const DETACHED_CONTENT: &str = "detached\n";
+const REMOTE_FEATURE_REF: &str = "refs/remotes/origin/feature";
+const ANNOTATED_COMMIT_TAG: &str = "annotated-commit";
+const BLOB_TAG: &str = "release-archive";
+const HEALTHY_BRANCH: &str = "healthy";
+const MINIMUM_FIXTURE_COMMIT_COUNT: usize = 1;
+const EXPECTED_EMPTY_REFERENCE_COUNT: usize = 0;
 
 struct Fixture {
     path: PathBuf,
@@ -44,7 +49,7 @@ fn stage(repo: &Repository) {
 
 fn commit(
     repo: &Repository,
-    update_ref: &str,
+    update_ref: Option<&str>,
     content: &str,
     message: &str,
     parents: &[&git2::Commit<'_>],
@@ -56,7 +61,7 @@ fn commit(
     let tree_oid = index.write_tree().expect("tree must be writable from index");
     let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
     let signature = test_signature();
-    repo.commit(Some(update_ref), &signature, &signature, message, &tree, parents)
+    repo.commit(update_ref, &signature, &signature, message, &tree, parents)
         .expect("commit must succeed")
 }
 
@@ -80,7 +85,6 @@ fn assert_graph_population(
     let nodes = git_engine::get_commit_graph(repo_path(fixture)).expect("commit graph must load");
     let returned_population = nodes.len();
     let expected_population = expected_commits.len();
-
     assert_eq!(
         returned_population, expected_population,
         "commit graph must include every distinct fixture commit"
@@ -90,38 +94,153 @@ fn assert_graph_population(
 }
 
 #[test]
-fn get_commit_graph_includes_an_off_head_branch_tip() {
-    let fixture = build_fixture("off-head");
-    let base_oid = commit(&fixture.repo, "HEAD", BASE_CONTENT, "base", &[]);
+fn get_commit_graph_includes_a_remote_tracking_ref_tip() {
+    let fixture = build_fixture("remote-tracking-ref");
+    let base_oid = commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
     let base = fixture.repo.find_commit(base_oid).expect("base commit must be findable");
-    let head_oid = commit(&fixture.repo, "HEAD", HEAD_CONTENT, "head", &[&base]);
-    let off_head_oid = commit(&fixture.repo, OFF_HEAD_REF, OFF_HEAD_CONTENT, "off-head", &[&base]);
-    let expected_commits = [base_oid, head_oid, off_head_oid];
+    let remote_oid = commit(&fixture.repo, None, REMOTE_CONTENT, "remote", &[&base]);
+    fixture
+        .repo
+        .reference(REMOTE_FEATURE_REF, remote_oid, true, "create remote tracking ref")
+        .expect("remote tracking ref must be creatable");
+    let expected_commits = [base_oid, remote_oid];
+    let fixture_population = expected_commits.len();
+    assert!(
+        fixture_population >= MINIMUM_FIXTURE_COMMIT_COUNT,
+        "expected a populated remote-tracking fixture, got {fixture_population} commits"
+    );
 
     let nodes = assert_graph_population(&fixture, &expected_commits);
-    let off_head_sha = off_head_oid.to_string();
+    let remote_sha = remote_oid.to_string();
 
     assert!(
-        nodes.iter().any(|node| node.sha == off_head_sha),
-        "commit graph must contain the off-HEAD branch commit"
+        nodes.iter().any(|node| node.sha == remote_sha),
+        "commit graph must contain the remote-tracking commit"
     );
 }
 
 #[test]
-fn get_commit_graph_includes_a_tag_only_tip() {
-    let fixture = build_fixture("tag-only");
-    let base_oid = commit(&fixture.repo, "HEAD", BASE_CONTENT, "base", &[]);
+fn get_commit_graph_dereferences_an_annotated_commit_tag() {
+    let fixture = build_fixture("annotated-commit-tag");
+    let base_oid = commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
     let base = fixture.repo.find_commit(base_oid).expect("base commit must be findable");
-    let head_oid = commit(&fixture.repo, "HEAD", HEAD_CONTENT, "head", &[&base]);
-    let head = fixture.repo.find_commit(head_oid).expect("HEAD commit must be findable");
-    let tag_only_oid = commit(&fixture.repo, TAG_ONLY_REF, TAG_ONLY_CONTENT, "tag-only", &[&head]);
-    let expected_commits = [base_oid, head_oid, tag_only_oid];
+    let tagged_oid = commit(&fixture.repo, None, TAG_CONTENT, "tagged", &[&base]);
+    let tagged_commit =
+        fixture.repo.find_commit(tagged_oid).expect("tagged commit must be findable");
+    let signature = test_signature();
+    fixture
+        .repo
+        .tag(
+            ANNOTATED_COMMIT_TAG,
+            tagged_commit.as_object(),
+            &signature,
+            "annotated commit tag",
+            false,
+        )
+        .expect("annotated commit tag must be creatable");
+    let expected_commits = [base_oid, tagged_oid];
+    let fixture_population = expected_commits.len();
+    assert!(
+        fixture_population >= MINIMUM_FIXTURE_COMMIT_COUNT,
+        "expected a populated annotated-tag fixture, got {fixture_population} commits"
+    );
 
     let nodes = assert_graph_population(&fixture, &expected_commits);
-    let tag_only_sha = tag_only_oid.to_string();
+    let tagged_sha = tagged_oid.to_string();
 
     assert!(
-        nodes.iter().any(|node| node.sha == tag_only_sha),
-        "commit graph must contain the tag-only commit"
+        nodes.iter().any(|node| node.sha == tagged_sha),
+        "commit graph must contain the annotated tag commit"
     );
+}
+
+#[test]
+fn get_commit_graph_skips_an_annotated_blob_tag() {
+    let fixture = build_fixture("annotated-blob-tag");
+    let head_oid = commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
+    let head = fixture.repo.find_commit(head_oid).expect("head commit must be findable");
+    let healthy_oid = commit(&fixture.repo, None, HEALTHY_CONTENT, "healthy", &[&head]);
+    let healthy_commit =
+        fixture.repo.find_commit(healthy_oid).expect("healthy commit must be findable");
+    fixture
+        .repo
+        .branch(HEALTHY_BRANCH, &healthy_commit, false)
+        .expect("healthy branch must be creatable");
+    let blob_oid = fixture.repo.blob(b"release archive").expect("blob must be creatable");
+    let blob = fixture.repo.find_blob(blob_oid).expect("blob must be findable");
+    let signature = test_signature();
+    fixture
+        .repo
+        .tag(BLOB_TAG, blob.as_object(), &signature, "release archive tag", false)
+        .expect("annotated blob tag must be creatable");
+    let healthy_commits = [head_oid, healthy_oid];
+    let fixture_population = healthy_commits.len();
+    assert!(
+        fixture_population >= MINIMUM_FIXTURE_COMMIT_COUNT,
+        "expected populated healthy branches, got {fixture_population} commits"
+    );
+
+    let nodes = assert_graph_population(&fixture, &healthy_commits);
+    let head_sha = head_oid.to_string();
+    let healthy_sha = healthy_oid.to_string();
+    let blob_sha = blob_oid.to_string();
+
+    assert!(
+        nodes.iter().any(|node| node.sha == head_sha),
+        "commit graph must contain the HEAD branch commit"
+    );
+    assert!(
+        nodes.iter().any(|node| node.sha == healthy_sha),
+        "commit graph must contain the healthy branch commit"
+    );
+    assert!(
+        !nodes.iter().any(|node| node.sha == blob_sha),
+        "commit graph must not create a node for the blob tag"
+    );
+}
+
+#[test]
+fn get_commit_graph_includes_a_detached_head_tip() {
+    let fixture = build_fixture("detached-head");
+    let base_oid = commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
+    fixture.repo.set_head_detached(base_oid).expect("HEAD must detach at the base commit");
+    let base = fixture.repo.find_commit(base_oid).expect("base commit must be findable");
+    let detached_oid = commit(&fixture.repo, Some("HEAD"), DETACHED_CONTENT, "detached", &[&base]);
+    let expected_commits = [base_oid, detached_oid];
+    let fixture_population = expected_commits.len();
+    assert!(
+        fixture_population >= MINIMUM_FIXTURE_COMMIT_COUNT,
+        "expected a populated detached-HEAD fixture, got {fixture_population} commits"
+    );
+
+    let nodes = assert_graph_population(&fixture, &expected_commits);
+    let detached_sha = detached_oid.to_string();
+
+    assert!(
+        nodes.iter().any(|node| node.sha == detached_sha),
+        "commit graph must contain the detached HEAD commit"
+    );
+}
+
+#[test]
+fn get_commit_graph_returns_an_empty_graph_for_an_empty_repository() {
+    let fixture = build_fixture("empty-repository");
+    let reference_count = fixture
+        .repo
+        .references()
+        .expect("empty repository references must be readable")
+        .map(|reference| reference.expect("empty repository reference must be readable"))
+        .count();
+    assert_eq!(
+        reference_count, EXPECTED_EMPTY_REFERENCE_COUNT,
+        "empty repository fixture must not contain references"
+    );
+
+    let nodes = git_engine::get_commit_graph(repo_path(&fixture)).expect("empty graph must load");
+    let graph_population = nodes.len();
+    assert_eq!(
+        graph_population, reference_count,
+        "empty repository graph population must match its reference population"
+    );
+    assert!(nodes.is_empty(), "empty repository graph must contain no nodes");
 }

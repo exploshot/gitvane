@@ -1,12 +1,15 @@
 use std::collections::HashSet;
 
-use git2::{Oid, Repository, Sort};
+use git2::{ObjectType, Oid, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
 
 use crate::repository::{git_err, open_repository};
 
 const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
+const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
+const PEEL_REFERENCE_OBJECT_OPERATION: &str = "peel_ref_object";
+const REFERENCE_OBJECT_KIND_OPERATION: &str = "reference_object_kind";
 
 pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
     let repo = open_repository(repo_path)?;
@@ -26,7 +29,7 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
     let references = repo.references().map_err(|err| git_err("references", err))?;
     for reference_result in references {
         let reference = reference_result.map_err(|err| git_err("reference", err))?;
-        if reference.is_branch() || reference.is_tag() {
+        if reference.is_branch() || reference.is_remote() || reference.is_tag() {
             push_reference_tip(&mut revwalk, &reference, &mut pushed)?;
         }
     }
@@ -44,8 +47,26 @@ fn push_reference_tip(
     reference: &git2::Reference<'_>,
     pushed: &mut HashSet<Oid>,
 ) -> Result<(), Error> {
-    let commit = reference.peel_to_commit().map_err(|err| git_err("resolve_ref_tip", err))?;
-    let oid = commit.id();
+    let referenced_object = reference
+        .peel(ObjectType::Any)
+        .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
+    let peeled_object = referenced_object
+        .peel(ObjectType::Any)
+        .map_err(|err| git_err(PEEL_REFERENCE_OBJECT_OPERATION, err))?;
+    let oid = match peeled_object.kind() {
+        Some(ObjectType::Commit) => peeled_object.id(),
+        Some(ObjectType::Blob | ObjectType::Tree) => return Ok(()),
+        Some(ObjectType::Any | ObjectType::Tag) | None => {
+            return Err(Error::Git {
+                operation: REFERENCE_OBJECT_KIND_OPERATION,
+                detail: format!(
+                    "reference {:?} resolved to unsupported object kind {:?}",
+                    reference.name(),
+                    peeled_object.kind()
+                ),
+            });
+        }
+    };
 
     if pushed.insert(oid) {
         revwalk.push(oid).map_err(|err| git_err("revwalk_push", err))?;

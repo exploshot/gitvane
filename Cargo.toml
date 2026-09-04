@@ -26,7 +26,7 @@ providers = { path = "crates/providers" }
 
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
-specta = "2.0.0-rc.20"
+specta = { version = "2.0.0-rc.20", features = ["derive", "serde"] }
 tauri-specta = { version = "2.0.0-rc.20", features = ["derive", "typescript"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { version = "1", features = ["derive"] }

@@ -16,7 +16,7 @@ export default defineConfig({
     strictPort: true,
   },
   test: {
-    environment: 'node',
+    environment: 'jsdom',
     include: ['src/**/*.spec.ts', 'src/**/*.test.ts'],
   },
 })

@@ -160,7 +160,7 @@ describe('GcRepositoryStatusPanel', () => {
     const wrapper = mount(RepositoryView, {
       global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
     })
-    expect(wrapper.getComponent(GcRepositoryStatusPanel).exists()).toBe(true)
+    expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
     store.$patch({
       loadState: 'ready',
       status: changedStatus,

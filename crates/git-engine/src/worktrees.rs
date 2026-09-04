@@ -7,8 +7,10 @@ use git2::{
 use shared_errors::Error;
 use shared_types::{Worktree, WorktreeState};
 
-use crate::repository::{git_err, open_repository};
-use crate::status::get_repository_status;
+use crate::{
+    repository::{git_err, open_repository},
+    status::get_repository_status,
+};
 
 const ADD_OPERATION: &str = "add";
 const BRANCH_OPERATION: &str = "branch";
@@ -21,12 +23,18 @@ const STATE_OPERATION: &str = "state";
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
+    worktree_records(&repo)
+}
+
+fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
     let mut worktrees = Vec::new();
 
-    push_repository_worktree_record(&mut worktrees, &repo)?;
+    if repo.workdir().is_some() {
+        push_repository_worktree_record(&mut worktrees, repo)?;
+    }
 
     if repo.is_worktree() {
-        let main = main_repository(&repo)?;
+        let main = main_repository(repo)?;
         push_repository_worktree_record(&mut worktrees, &main)?;
     }
 
@@ -113,8 +121,10 @@ pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<Worktr
     let repo = open_repository(repo_path)?;
     let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION, true)?;
 
-    if paths_match(&repository_workdir(&repo)?, &target_path)? {
-        return repository_worktree_state(&repo, true);
+    if let Some(current_path) = repo.workdir() {
+        if paths_match(current_path, &target_path)? {
+            return repository_worktree_state(&repo, true);
+        }
     }
 
     if repo.is_worktree() {
@@ -159,8 +169,10 @@ fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWor
 
 fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeState, Error> {
     let worktree_path = worktree.path();
-    let current_path = repository_workdir(repo)?;
-    let is_current = paths_match(worktree_path, &current_path)?;
+    let is_current = match repo.workdir() {
+        Some(current_path) => paths_match(worktree_path, current_path)?,
+        None => false,
+    };
     let path = path_as_string(worktree_path, STATE_OPERATION)?;
     let status = get_repository_status(&path)?;
 
@@ -260,10 +272,8 @@ fn resolve_worktree_path(
         }
 
         let canonical_input_string = path_as_string(&canonical_input, operation)?;
-        let repository_path = path_as_string(&repository_workdir(repo)?, operation)?;
-        let is_registered = list_worktrees(&repository_path)?
-            .iter()
-            .any(|worktree| worktree.path == canonical_input_string);
+        let is_registered =
+            worktree_records(repo)?.iter().any(|worktree| worktree.path == canonical_input_string);
         if !is_registered {
             return Err(invalid_worktree(operation, "no worktree matches the requested path"));
         }

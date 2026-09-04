@@ -1,8 +1,12 @@
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
 use git2::{Commit, Oid, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseStep};
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::repository::open_repository;
@@ -15,6 +19,8 @@ const REBASE_CHERRY_PICK_STEP: &str = "cherry_pick";
 const REBASE_AMEND_STEP: &str = "amend";
 const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
 const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
+const SEQUENCER_MARKER_FILE: &str = ".ngg-rebase-sequencer";
+const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
 const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
 const INVALID_RANGE_DETAIL: &str = "the upstream commit must be an ancestor of the rebase head";
@@ -27,6 +33,7 @@ const CONFLICT_PATH_DETAIL: &str = "cherry-pick conflict did not identify a path
 const NON_UTF8_PATH_DETAIL: &str = "the repository git directory must be valid UTF-8";
 const APPLIED_STEP_COUNT_DETAIL: &str = "the applied rebase step count exceeds the supported range";
 const DURABLE_OBJECT_DETAIL: &str = "the durable object database returned an unexpected object id";
+const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
 const NO_APPLIED_COMMITS: usize = 0;
 const MERGE_PARENT_THRESHOLD: usize = 1;
 const NEXT_RANGE_POSITION: usize = 1;
@@ -203,6 +210,12 @@ pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<Rebas
     }
 }
 
+pub fn cleanup_rebase_sequencer(sequencer_path: &Path) -> Result<(), Error> {
+    let sequencer_path = validated_retained_sequencer_path(sequencer_path)?;
+    fs::remove_dir_all(sequencer_path)
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+}
+
 impl SequencerRepository {
     fn new(source_repository: &Repository, upstream: Oid) -> Result<Self, Error> {
         let directory = tempfile::Builder::new()
@@ -230,6 +243,7 @@ impl SequencerRepository {
                 .checkout_tree(upstream_tree.as_object(), Some(&mut checkout))
                 .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
         }
+        write_sequencer_marker(directory.path())?;
 
         Ok(Self { repository, directory })
     }
@@ -246,6 +260,49 @@ impl SequencerRepository {
         let path = directory.keep();
         validate_sequencer_path(path_to_str(&path)?)
     }
+}
+
+fn write_sequencer_marker(directory: &Path) -> Result<(), Error> {
+    fs::write(directory.join(SEQUENCER_MARKER_FILE), SEQUENCER_MARKER_CONTENT)
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+}
+
+fn validated_retained_sequencer_path(sequencer_path: &Path) -> Result<PathBuf, Error> {
+    let temporary_root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    let sequencer_path = sequencer_path
+        .canonicalize()
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    let parent = sequencer_path
+        .parent()
+        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL))?;
+    if parent != temporary_root {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+    }
+    let name = sequencer_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL))?;
+    if !name.starts_with(SEQUENCER_DIRECTORY_PREFIX) {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+    }
+    let marker = fs::read_to_string(sequencer_path.join(SEQUENCER_MARKER_FILE))
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    if marker != SEQUENCER_MARKER_CONTENT {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+    }
+    let repository = Repository::open(&sequencer_path)
+        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+    let workdir = repository
+        .workdir()
+        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL))?;
+    let workdir =
+        workdir.canonicalize().map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    if workdir != sequencer_path {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+    }
+    Ok(sequencer_path)
 }
 
 fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {

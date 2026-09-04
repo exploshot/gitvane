@@ -1,7 +1,9 @@
-use std::path::{Path, PathBuf};
-use std::process;
+use std::{
+    path::{Path, PathBuf},
+    process,
+};
 
-use git2::{Repository, Signature};
+use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
 
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
@@ -16,12 +18,25 @@ const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
 const ESCAPE_LINK: &str = "escape-link";
 const ESCAPE_TARGET: &str = "escape-target";
-const REJECTED_WORKTREE_NAME_COUNT: usize = 6;
 const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
+const MINIMUM_LINKED_WORKTREE_POPULATION: usize = 1;
 
 struct Fixture {
     path: PathBuf,
     repo: Repository,
+}
+
+struct BareFixture {
+    root: PathBuf,
+    bare_path: PathBuf,
+    linked_path: PathBuf,
+    repo: Repository,
+}
+
+impl Drop for BareFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
 }
 
 impl Drop for Fixture {
@@ -59,7 +74,43 @@ fn build_fixture(name: &str) -> Fixture {
     drop(tree);
     drop(index);
 
+    let path = path.canonicalize().expect("fixture path must be canonicalizable");
+
     Fixture { path, repo }
+}
+
+fn build_bare_fixture(name: &str) -> BareFixture {
+    let root = scratch_repo_path(name);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("bare fixture root must be creatable");
+    let bare_path = root.join("main.git");
+    let linked_path = root.join(FEATURE_WORKTREE_PATH);
+    let repo = Repository::init_bare(&bare_path).expect("bare repository must be initializable");
+    let blob = repo.blob(b"fixture\n").expect("bare fixture blob must be writable");
+    let mut builder = repo.treebuilder(None).expect("bare fixture tree must be creatable");
+    builder.insert("README.md", blob, 0o100644).expect("bare fixture file must be insertable");
+    let tree_oid = builder.write().expect("bare fixture tree must be writable");
+    let tree = repo.find_tree(tree_oid).expect("bare fixture tree must be findable");
+    let signature = test_signature();
+    let commit_oid = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "initial commit", &tree, &[])
+        .expect("bare fixture commit must succeed");
+    repo.set_head("refs/heads/main").expect("bare fixture head must be set");
+    let commit = repo.find_commit(commit_oid).expect("bare fixture commit must be findable");
+    let branch =
+        repo.branch(FEATURE_BRANCH, &commit, false).expect("bare fixture branch must be creatable");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repo.worktree(FEATURE_WORKTREE_NAME, &linked_path, Some(&options))
+        .expect("bare fixture linked worktree must be creatable");
+    let root = root.canonicalize().expect("bare fixture root must be canonicalizable");
+
+    BareFixture {
+        bare_path: root.join("main.git"),
+        linked_path: root.join(FEATURE_WORKTREE_PATH),
+        root,
+        repo,
+    }
 }
 
 fn repo_path(fixture: &Fixture) -> &str {
@@ -229,6 +280,30 @@ fn list_worktrees_from_linked_worktree_includes_main_worktree() {
 }
 
 #[test]
+fn list_worktrees_from_bare_repository_includes_linked_worktree() {
+    let fixture = build_bare_fixture("bare-list");
+    let registered_worktree_population =
+        fixture.repo.worktrees().expect("bare fixture worktrees must enumerate").iter().count();
+    assert!(
+        registered_worktree_population >= MINIMUM_LINKED_WORKTREE_POPULATION,
+        "expected a linked worktree in the bare fixture, got {registered_worktree_population}"
+    );
+
+    let bare_path = fixture.bare_path.to_str().expect("bare path must be valid UTF-8");
+    let worktrees = git_engine::list_worktrees(bare_path).expect("bare worktrees must list");
+    assert_eq!(
+        worktrees.len(),
+        registered_worktree_population,
+        "bare worktree listing must include every registered linked worktree"
+    );
+    let expected_linked_path = fixture.linked_path.to_string_lossy().into_owned();
+    assert!(
+        worktrees.iter().any(|worktree| worktree.path == expected_linked_path),
+        "bare worktree listing must include the linked worktree"
+    );
+}
+
+#[test]
 fn prune_worktrees_removes_prunable_worktree_metadata() {
     let fixture = build_fixture("prune");
     git_engine::add_worktree(
@@ -324,9 +399,30 @@ fn worktree_names_reject_paths_and_control_characters() {
         "nested\\name",
         "control\u{7f}name",
     ];
-    let population = rejected_names.len();
-    assert!(population > 0, "rejected worktree-name cases must be populated");
-    assert_eq!(population, REJECTED_WORKTREE_NAME_COUNT, "unexpected rejected-name count");
+    let rejection_categories: [fn(&str) -> bool; 5] = [
+        |name| {
+            Path::new(name)
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir))
+        },
+        |name| name.contains(".."),
+        |name| Path::new(name).is_absolute(),
+        |name| name.contains(['/', '\\']),
+        |name| name.chars().any(char::is_control),
+    ];
+    let category_population = rejection_categories
+        .iter()
+        .filter(|category| rejected_names.iter().any(|name| category(name)))
+        .count();
+    assert_eq!(
+        category_population,
+        rejection_categories.len(),
+        "every rejected worktree-name category must be represented"
+    );
+    assert!(
+        rejected_names.len() >= category_population,
+        "rejected worktree-name cases must cover every represented category"
+    );
 
     for name in rejected_names {
         let err = git_engine::add_worktree(

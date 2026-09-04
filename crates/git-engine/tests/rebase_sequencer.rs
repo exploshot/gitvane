@@ -1,5 +1,7 @@
-use std::path::{Path, PathBuf};
-use std::process;
+use std::{
+    path::{Path, PathBuf},
+    process,
+};
 
 use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
@@ -8,6 +10,7 @@ use shared_types::{RebaseAction, RebasePlan};
 const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
 const EXPECTED_EXECUTED_STEP_COUNT: u32 = 4;
 const EXPECTED_CONFLICT_PATH_COUNT: usize = 1;
+const MINIMUM_CONFLICT_PATH_POPULATION: usize = 1;
 const EXPECTED_VALIDATION_REJECTION_CASE_COUNT: usize = 4;
 const EXPECTED_REORDER_REJECTION_CASE_COUNT: usize = 1;
 const FIRST_STEP_POSITION: usize = 0;
@@ -266,7 +269,7 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
 }
 
 #[test]
-fn execute_rebase_plan_preserves_conflict_state_with_paths() {
+fn execute_rebase_plan_retains_a_conflict_sequencer_until_cleanup() {
     let fixture = linear_fixture("conflict-state");
     let mut plan = git_engine::build_rebase_plan(
         fixture_path(&fixture),
@@ -287,6 +290,10 @@ fn execute_rebase_plan_preserves_conflict_state_with_paths() {
         Error::RebaseConflict { commit_oid, paths, sequencer_path } => {
             assert_eq!(commit_oid, conflicting_oid, "conflict must identify the applied commit");
             let conflict_path_count = paths.len();
+            assert!(
+                conflict_path_count >= MINIMUM_CONFLICT_PATH_POPULATION,
+                "expected a populated conflict path set, got {conflict_path_count} paths"
+            );
             assert_eq!(
                 conflict_path_count, EXPECTED_CONFLICT_PATH_COUNT,
                 "unexpected conflicting path count"
@@ -301,8 +308,9 @@ fn execute_rebase_plan_preserves_conflict_state_with_paths() {
                 sequencer_index.has_conflicts(),
                 "retained sequencer index must report conflicts"
             );
-            std::fs::remove_dir_all(&sequencer_path)
-                .expect("test must remove retained sequencer repository");
+            git_engine::cleanup_rebase_sequencer(&sequencer_path)
+                .expect("retained sequencer repository must be cleanable");
+            assert!(!sequencer_path.exists(), "cleaned sequencer directory must no longer exist");
         }
         other => panic!("expected durable rebase conflict, got {other:?}"),
     }

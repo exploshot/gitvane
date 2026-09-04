@@ -73,7 +73,7 @@ pub fn resolve_merge_conflicts(
 
     for resolution in &prepared {
         let mut checkout = CheckoutBuilder::new();
-        checkout.force().path(resolution.path.as_str());
+        checkout.force().path(literal_checkout_pathspec(&resolution.path));
         repo.checkout_index(Some(&mut index), Some(&mut checkout))
             .map_err(|err| conflict_err(&resolution.path, "checkout_index", err.message()))?;
     }
@@ -375,6 +375,19 @@ fn validated_path(path: &str) -> Result<PathBuf, Error> {
     }
 
     Ok(candidate.to_path_buf())
+}
+
+fn literal_checkout_pathspec(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len());
+
+    for (offset, character) in path.char_indices() {
+        if matches!(character, '\\' | '*' | '?' | '[' | ']') || (offset == 0 && character == ':') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+
+    escaped
 }
 
 fn conflict_error(path: &str, detail: &str) -> Error {

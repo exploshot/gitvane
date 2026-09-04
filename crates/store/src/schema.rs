@@ -16,3 +16,12 @@ pub fn commit_graph_cache_key(repo_id: &str, commit_oid: &str) -> Vec<u8> {
     key.extend_from_slice(commit_oid.as_bytes());
     key
 }
+
+const COMMIT_GRAPH_SNAPSHOT_KEY_PREFIX: u8 = 0xFF;
+
+pub fn commit_graph_snapshot_key(repo_key: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(1 + repo_key.len());
+    key.push(COMMIT_GRAPH_SNAPSHOT_KEY_PREFIX);
+    key.extend_from_slice(repo_key.as_bytes());
+    key
+}

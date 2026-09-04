@@ -10,8 +10,11 @@ path = "src/lib.rs"
 
 [dependencies]
 shared-errors = { workspace = true }
+shared-types = { workspace = true }
 redb = { workspace = true }
+bincode = { workspace = true }
 
 [dev-dependencies]
 redb = { workspace = true }
 shared-errors = { workspace = true }
+shared-types = { workspace = true }

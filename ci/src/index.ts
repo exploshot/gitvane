@@ -42,7 +42,7 @@ export class Ci {
 
   private generatedTypes(source: Directory): Directory {
     return this.rustToolchainContainer(source)
-      .withExec(['cargo', 'run', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
+      .withExec(['cargo', 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
       .directory(GENERATED_TYPES_PATH)
   }
 

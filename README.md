@@ -1,0 +1,28 @@
+# GitVane
+
+## Generated IPC bindings (NGG-32)
+
+`src/types/generated/` stays out of Git. Rust commands registered in
+`src-tauri/src/lib.rs` are the source of truth; never edit generated bindings.
+This resolves the earlier committed-artifact expectation in favor of the existing
+Dagger generation pipeline and `.gitignore` policy.
+
+From the repository root, contributors run `make generate-types` to export fresh
+bindings for their editor. The `generate:types` package script delegates to that
+same target. Make uses the Nix toolchain and pinned remote Dagger engine; the Rust
+generator runs inside Dagger with `--locked`, with no local Cargo build.
+
+Dagger mounts freshly generated bindings before each frontend typecheck, lint,
+Vitest run and Tauri build. Package scripts for those steps are container entry
+points. Use the Make targets for workstation execution.
+
+The full gate executes `src/tests/bindings-coverage.spec.ts` through
+`Ci.verify` → `Ci.vitest` → `pnpm test`. It parses the Rust registration macro,
+Rust command signatures and the generated TypeScript AST, checks both command
+populations, argument names, arity and types, and return types. Injected Tauri
+`State` parameters are excluded from the IPC signature. Unsupported Rust type
+syntax fails explicitly and requires extending the checker. Named DTOs are
+compared by type name; their internal fields remain the generator's responsibility.
+Fixture cases detect omitted commands and signature changes. `verify-fast` only
+checks Rust formatting and Clippy; the orchestrator runs the full gate on a clean
+tree to execute this coverage check.

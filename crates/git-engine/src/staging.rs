@@ -2,11 +2,12 @@ use std::path::{Component, Path};
 
 use git2::{ApplyLocation, Commit, Diff as GitDiff, Repository};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffHunk, DiffLineOrigin};
+use shared_types::{DiffFile, DiffHunk, DiffLine, DiffLineOrigin};
 
 use crate::repository::{git_err, open_repository};
 
 const DEV_NULL_PATH: &str = "/dev/null";
+const NO_NEWLINE_MARKER: &str = "\\ No newline at end of file\n";
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     validate_repo_relative_path(path)?;
@@ -111,11 +112,7 @@ fn build_hunk_patch(file: &DiffFile, hunk: &DiffHunk, reverse: bool) -> Result<S
     patch.push_str(&format!("+++ {new_header}\n"));
     patch.push_str(&format!("@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"));
 
-    for line in &hunk.lines {
-        let origin = if reverse { reverse_origin(line.origin) } else { line.origin };
-        patch.push(origin_prefix(origin));
-        patch.push_str(&ensure_trailing_newline(&line.content));
-    }
+    append_hunk_lines(&mut patch, hunk, reverse);
 
     Ok(patch)
 }
@@ -143,11 +140,49 @@ fn reverse_origin(origin: DiffLineOrigin) -> DiffLineOrigin {
     }
 }
 
-fn ensure_trailing_newline(content: &str) -> String {
-    if content.ends_with('\n') {
-        content.to_string()
+fn append_hunk_lines(patch: &mut String, hunk: &DiffHunk, reverse: bool) {
+    if reverse {
+        append_reversed_hunk_lines(patch, hunk);
     } else {
-        format!("{content}\n")
+        for line in &hunk.lines {
+            append_patch_line(patch, line.origin, &line.content);
+        }
+    }
+}
+
+fn append_reversed_hunk_lines(patch: &mut String, hunk: &DiffHunk) {
+    let mut changes = Vec::new();
+
+    for line in &hunk.lines {
+        if line.origin == DiffLineOrigin::Context {
+            append_reversed_changes(patch, &changes);
+            changes.clear();
+            append_patch_line(patch, line.origin, &line.content);
+        } else {
+            changes.push(line);
+        }
+    }
+
+    append_reversed_changes(patch, &changes);
+}
+
+fn append_reversed_changes(patch: &mut String, changes: &[&DiffLine]) {
+    for origin in [DiffLineOrigin::Addition, DiffLineOrigin::Deletion] {
+        for line in changes {
+            if line.origin == origin {
+                append_patch_line(patch, reverse_origin(origin), &line.content);
+            }
+        }
+    }
+}
+
+fn append_patch_line(patch: &mut String, origin: DiffLineOrigin, content: &str) {
+    patch.push(origin_prefix(origin));
+    patch.push_str(content);
+
+    if !content.ends_with('\n') {
+        patch.push('\n');
+        patch.push_str(NO_NEWLINE_MARKER);
     }
 }
 

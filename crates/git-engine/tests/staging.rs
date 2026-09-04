@@ -79,12 +79,70 @@ fn build_multi_hunk_fixture(name: &str) -> Fixture {
     Fixture { path, repo }
 }
 
+fn build_missing_newline_fixture(name: &str) -> Fixture {
+    let path = scratch_repo_path(name);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
+    let repo = Repository::init(&path).expect("repository must be initializable");
+
+    write_file(&path, "a.txt", "first\nsecond");
+    stage(&repo, "a.txt");
+    commit_all(&repo, "initial commit", None);
+
+    write_file(&path, "a.txt", "first\nsecond-changed");
+
+    Fixture { path, repo }
+}
+
 fn repo_path_str(fixture: &Fixture) -> &str {
     fixture.path.to_str().expect("scratch path must be valid utf8")
 }
 
 fn count_hunks(files: &[shared_types::DiffFile]) -> usize {
     files.iter().map(|file| file.hunks.len()).sum()
+}
+
+fn index_file_content(repo_path: &Path, path: &str) -> Vec<u8> {
+    let repo = Repository::open(repo_path).expect("repository must be reopenable");
+    let index = repo.index().expect("index must be readable");
+    let entry = index.get_path(Path::new(path), 0).expect("index entry must exist");
+    let blob = repo.find_blob(entry.id).expect("index blob must be readable");
+    blob.content().to_vec()
+}
+
+#[test]
+fn stage_hunk_preserves_a_missing_final_newline() {
+    let fixture = build_missing_newline_fixture("stage-hunk-missing-final-newline");
+    let repo_path = repo_path_str(&fixture);
+
+    let unstaged = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let file = unstaged
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some("a.txt"))
+        .expect("a.txt must appear in the workdir diff");
+    let hunk = file.hunks.first().expect("a.txt must have one hunk");
+
+    git_engine::stage_hunk(repo_path, file, hunk).expect("stage_hunk must succeed");
+
+    assert_eq!(index_file_content(&fixture.path, "a.txt"), b"first\nsecond-changed");
+}
+
+#[test]
+fn discard_hunk_preserves_a_missing_final_newline() {
+    let fixture = build_missing_newline_fixture("discard-hunk-missing-final-newline");
+    let repo_path = repo_path_str(&fixture);
+
+    let unstaged = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
+    let file = unstaged
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some("a.txt"))
+        .expect("a.txt must appear in the workdir diff");
+    let hunk = file.hunks.first().expect("a.txt must have one hunk");
+
+    git_engine::discard_hunk(repo_path, file, hunk).expect("discard_hunk must succeed");
+
+    let content = std::fs::read(fixture.path.join("a.txt")).expect("workdir file must be readable");
+    assert_eq!(content, b"first\nsecond");
 }
 
 #[test]

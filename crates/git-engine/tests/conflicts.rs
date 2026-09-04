@@ -1,5 +1,4 @@
 use std::os::unix::fs::symlink;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -9,11 +8,7 @@ use shared_types::{ConflictResolution, ConflictResolutionChoice};
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
 const CONFLICT_FILE: &str = "conflict.txt";
-const SECOND_CONFLICT_DIR: &str = "conflict-dir";
 const SECOND_CONFLICT_FILE: &str = "conflict-dir/second-conflict.txt";
-const READONLY_DIR_MODE: u32 = 0o555;
-const WRITABLE_DIR_MODE: u32 = 0o755;
-const CONFLICT_MARKER: &[u8] = b"<<<<<<<";
 const INITIAL_CONTENT: &str = "shared\n";
 const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
@@ -59,30 +54,6 @@ fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
         std::fs::create_dir_all(parent).expect("fixture directory must be creatable");
     }
     std::fs::write(file_path, content).expect("fixture file must be writable");
-}
-
-struct ReadonlyDir {
-    path: PathBuf,
-}
-
-impl ReadonlyDir {
-    fn lock(path: PathBuf) -> Self {
-        let mut permissions =
-            std::fs::metadata(&path).expect("blocked directory must be readable").permissions();
-        permissions.set_mode(READONLY_DIR_MODE);
-        std::fs::set_permissions(&path, permissions).expect("blocked directory must be lockable");
-        Self { path }
-    }
-}
-
-impl Drop for ReadonlyDir {
-    fn drop(&mut self) {
-        if let Ok(metadata) = std::fs::metadata(&self.path) {
-            let mut permissions = metadata.permissions();
-            permissions.set_mode(WRITABLE_DIR_MODE);
-            let _ = std::fs::set_permissions(&self.path, permissions);
-        }
-    }
 }
 
 fn stage(repo: &Repository, conflict_path: &str) {
@@ -391,10 +362,13 @@ fn resolve_merge_conflicts_rejects_traversal_absolute_and_nul_paths() {
 #[test]
 fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
     let fixture = build_two_conflict_fixture("atomic-checkout-failure");
-    let blocked_dir = fixture.path.join(SECOND_CONFLICT_DIR);
     let blocked_path = fixture.path.join(SECOND_CONFLICT_FILE);
     std::fs::remove_file(&blocked_path).expect("second conflict file must be removable");
-    let readonly_dir = ReadonlyDir::lock(blocked_dir);
+    std::fs::create_dir(&blocked_path).expect("blocking directory must be creatable");
+    let blocker = blocked_path.join("untracked.txt");
+    std::fs::write(&blocker, INITIAL_CONTENT).expect("blocker must be writable");
+    let index_path = fixture.repo.path().join("index");
+    let original_index = std::fs::read(&index_path).expect("index must be readable");
 
     let resolutions = vec![
         ConflictResolution {
@@ -407,19 +381,17 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
         },
     ];
 
-    let result = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions);
-    assert!(result.is_err(), "checkout must fail when the target directory is read-only");
+    let error = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect_err("checkout must reject a nonempty directory blocking a file");
+    assert!(matches!(error, shared_errors::Error::Git { operation: "checkout_index", .. }));
 
-    drop(readonly_dir);
-
-    let conflicts =
-        git_engine::get_merge_conflicts(repo_path(&fixture)).expect("conflicts must enumerate");
-    let population = conflicts.len();
-    assert!(population >= 2, "expected at least two conflicts, got {population}");
-    assert!(conflicts.iter().any(|conflict| conflict.path == CONFLICT_FILE));
-    assert!(conflicts.iter().any(|conflict| conflict.path == SECOND_CONFLICT_FILE));
-
-    let first_content = std::fs::read(fixture.path.join(CONFLICT_FILE))
-        .expect("first conflict file must be readable");
-    assert!(first_content.windows(CONFLICT_MARKER.len()).any(|window| window == CONFLICT_MARKER));
+    let index = fixture.repo.index().expect("index must be readable after failure");
+    let conflicts = index
+        .conflicts()
+        .expect("conflicts must enumerate")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conflict entries must be valid");
+    assert_eq!(conflicts.len(), 2, "both conflicts must remain in the index");
+    assert_eq!(std::fs::read(index_path).expect("index must remain readable"), original_index);
+    assert_eq!(std::fs::read_to_string(blocker).expect("blocker must survive"), INITIAL_CONTENT);
 }

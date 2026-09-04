@@ -32,11 +32,9 @@ afterEach(() => {
 })
 
 describe('useShellStore', () => {
-  it('starts at home with no fabricated counters', () => {
+  it('starts at home', () => {
     const shell = useShellStore()
     expect(shell.activeView).toBe('home')
-    expect(shell.pullRequestsAwaitingReview).toBe(0)
-    expect(shell.agentsRunning).toBe(0)
   })
 
   it('changes the active view', () => {

@@ -5,10 +5,8 @@ import AheadBehind from '@/components/molecules/AheadBehind.vue'
 import BranchChip from '@/components/molecules/BranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
-import { useShellStore } from '@/stores/shell'
 
 const { repoPath, loadState, status, currentBranch } = storeToRefs(useRepositoryStore())
-const { agentsRunning } = storeToRefs(useShellStore())
 </script>
 
 <template>
@@ -20,10 +18,6 @@ const { agentsRunning } = storeToRefs(useShellStore())
       <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
     </template>
     <span v-else class="truncate font-mono">{{ repoPath ?? SHELL_COPY.noRepository }}</span>
-    <span class="ml-auto flex items-center gap-gc-5 text-ac2">
-      <span v-if="agentsRunning > 0" class="h-gc-6 w-gc-6 rounded-[var(--gc-round)] bg-ac" />
-      {{ SHELL_COPY.agentsActive(agentsRunning) }}
-    </span>
-    <span class="font-mono">{{ SHELL_COPY.encoding }}</span>
+    <span class="ml-auto font-mono">{{ SHELL_COPY.encoding }}</span>
   </footer>
 </template>

@@ -12,11 +12,14 @@ const EXPECTED_ADDITION_COUNT: usize = 2;
 struct Fixture {
     path: PathBuf,
     repo: Repository,
+    unselected_entry: String,
     initial_commit: Oid,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
+        assert_eq!(std::fs::read(self.path.join("sentinel.txt")).unwrap(), b"sentinel\xff");
+        assert_eq!(sentinel_entry(&self.repo), self.unselected_entry);
         let _ = std::fs::remove_dir_all(&self.path);
     }
 }
@@ -63,11 +66,13 @@ fn build_fixture(name: &str) -> Fixture {
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
 
+    std::fs::write(path.join("sentinel.txt"), b"sentinel\xff").unwrap();
+    stage(&repo, "sentinel.txt");
     write_file(&path, "a.txt", "hello\n");
     stage(&repo, "a.txt");
     let initial_commit = commit_all(&repo, "initial commit", None);
 
-    Fixture { path, repo, initial_commit }
+    Fixture { unselected_entry: sentinel_entry(&repo), path, repo, initial_commit }
 }
 
 fn assert_expected_shape(files: &[DiffFile]) {
@@ -166,4 +171,39 @@ fn diff_tree_to_tree_rejects_malformed_commit_oid() {
     )
     .expect_err("revspec-like commit identifier must be rejected");
     assert!(matches!(err, shared_errors::Error::Validation { .. }));
+}
+
+fn sentinel_entry(repo: &Repository) -> String {
+    let index = repo.index().unwrap();
+    assert!(index.len() >= 2, "selected and unselected index population");
+    let entry = index.get_path(Path::new("sentinel.txt"), 0).unwrap();
+    assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"sentinel\xff");
+    format!(
+        "{:?}",
+        (
+            entry.path,
+            entry.id,
+            entry.mode,
+            entry.flags,
+            entry.flags_extended,
+            (entry.ctime.seconds(), entry.ctime.nanoseconds()),
+            (entry.mtime.seconds(), entry.mtime.nanoseconds()),
+            (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
+        )
+    )
+}
+
+#[test]
+fn diff_exposes_exact_non_utf8_line_bytes() {
+    let fixture = build_fixture("raw-line-bytes");
+    std::fs::write(fixture.path.join("a.txt"), b"changed\xff\r\n").unwrap();
+    let files = git_engine::diff_workdir_to_index(fixture.path.to_str().unwrap()).unwrap();
+    assert_eq!(files.len(), 1);
+    let lines: Vec<_> = files[0].hunks.iter().flat_map(|hunk| &hunk.lines).collect();
+    assert!(!lines.is_empty(), "diff line population");
+    let additions: Vec<_> =
+        lines.iter().filter(|line| line.origin == DiffLineOrigin::Addition).collect();
+    assert_eq!(additions.len(), 1);
+    assert_eq!(additions[0].raw_content, b"changed\xff\r\n");
+    assert_eq!(std::fs::read(fixture.path.join("a.txt")).unwrap(), b"changed\xff\r\n");
 }

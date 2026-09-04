@@ -11,28 +11,71 @@ use crate::{
 };
 
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    let repo = open_repository(repo_path)?;
-
-    let mut options = DiffOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
-
-    let diff = repo
-        .diff_index_to_workdir(None, Some(&mut options))
-        .map_err(|err| git_err("diff_index_to_workdir", err))?;
-
-    collect_diff_files(&diff)
+    selectable_diff(repo_path, false)
 }
 
 pub fn diff_index_to_head(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
+    selectable_diff(repo_path, true)
+}
+
+fn selectable_diff(repo_path: &str, staged: bool) -> Result<Vec<DiffFile>, Error> {
     let repo = open_repository(repo_path)?;
-    let head_tree = head_tree(&repo)?;
+    let snapshot = crate::staging::snapshot(&repo)?;
+    let diff = live_diff(&repo, staged, false, None)?;
+    let mut files = collect_diff_files(&diff)?;
+    for (file_index, file) in files.iter_mut().enumerate() {
+        for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
+            hunk.selection = Some(shared_types::HunkSelection {
+                id: selection_id(&snapshot, &diff, file_index, hunk_index, staged)?,
+            });
+        }
+    }
+    if snapshot != crate::staging::snapshot(&repo)? {
+        return Err(crate::staging::selection_error());
+    }
+    Ok(files)
+}
+
+pub(crate) fn live_diff<'repo>(
+    repo: &'repo Repository,
+    staged: bool,
+    reverse: bool,
+    path: Option<&str>,
+) -> Result<Diff<'repo>, Error> {
     let mut options = DiffOptions::new();
+    options.reverse(reverse).disable_pathspec_match(true).show_binary(true);
+    if let Some(path) = path {
+        options.pathspec(path);
+    }
+    if staged {
+        let tree = head_tree(repo)?;
+        repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
+            .map_err(|err| git_err("diff_tree_to_index", err))
+    } else {
+        options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
+        repo.diff_index_to_workdir(None, Some(&mut options))
+            .map_err(|err| git_err("diff_index_to_workdir", err))
+    }
+}
 
-    let diff = repo
-        .diff_tree_to_index(head_tree.as_ref(), None, Some(&mut options))
-        .map_err(|err| git_err("diff_tree_to_index", err))?;
-
-    collect_diff_files(&diff)
+pub(crate) fn selection_id(
+    snapshot: &git2::Oid,
+    diff: &Diff<'_>,
+    file_index: usize,
+    hunk_index: usize,
+    staged: bool,
+) -> Result<String, Error> {
+    let mut patch = git2::Patch::from_diff(diff, file_index)
+        .map_err(|err| git_err("selection_patch", err))?
+        .ok_or_else(crate::staging::selection_error)?;
+    let bytes = patch.to_buf().map_err(|err| git_err("selection_patch_bytes", err))?;
+    let mut identity = snapshot.as_bytes().to_vec();
+    identity.push(u8::from(staged));
+    identity.extend_from_slice(&hunk_index.to_le_bytes());
+    identity.extend_from_slice(&bytes);
+    git2::Oid::hash_object(git2::ObjectType::Blob, &identity)
+        .map(|oid| oid.to_string())
+        .map_err(|err| git_err("selection_identity", err))
 }
 
 pub fn diff_tree_to_tree(
@@ -111,6 +154,7 @@ impl DiffAccumulator {
     fn push_hunk(&mut self, hunk: &GitDiffHunk<'_>) {
         let header = String::from_utf8_lossy(hunk.header()).into_owned();
         let new_hunk = DiffHunk {
+            selection: None,
             header,
             old_start: hunk.old_start(),
             old_lines: hunk.old_lines(),
@@ -136,6 +180,7 @@ impl DiffAccumulator {
             old_lineno: line.old_lineno(),
             new_lineno: line.new_lineno(),
             content,
+            raw_content: line.content().to_vec(),
         };
 
         match self.files.last_mut().and_then(|file| file.hunks.last_mut()) {

@@ -12,10 +12,13 @@ const LINE_COUNT: usize = 20;
 struct Fixture {
     path: PathBuf,
     repo: Repository,
+    unselected_entry: String,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
+        assert_eq!(std::fs::read(self.path.join("sentinel.txt")).unwrap(), b"sentinel\xff");
+        assert_eq!(sentinel_entry(&self.repo), self.unselected_entry);
         let _ = std::fs::remove_dir_all(&self.path);
     }
 }
@@ -66,6 +69,8 @@ fn build_multi_hunk_fixture(name: &str) -> Fixture {
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
 
+    std::fs::write(path.join("sentinel.txt"), b"sentinel\xff").unwrap();
+    stage(&repo, "sentinel.txt");
     write_file(&path, "a.txt", &numbered_lines());
     stage(&repo, "a.txt");
     commit_all(&repo, "initial commit", None);
@@ -76,7 +81,7 @@ fn build_multi_hunk_fixture(name: &str) -> Fixture {
     let modified = lines.into_iter().map(|line| format!("{line}\n")).collect::<String>();
     write_file(&path, "a.txt", &modified);
 
-    Fixture { path, repo }
+    Fixture { unselected_entry: sentinel_entry(&repo), path, repo }
 }
 
 fn build_missing_newline_fixture(name: &str) -> Fixture {
@@ -85,13 +90,15 @@ fn build_missing_newline_fixture(name: &str) -> Fixture {
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
 
+    std::fs::write(path.join("sentinel.txt"), b"sentinel\xff").unwrap();
+    stage(&repo, "sentinel.txt");
     write_file(&path, "a.txt", "first\nsecond");
     stage(&repo, "a.txt");
     commit_all(&repo, "initial commit", None);
 
     write_file(&path, "a.txt", "first\nsecond-changed");
 
-    Fixture { path, repo }
+    Fixture { unselected_entry: sentinel_entry(&repo), path, repo }
 }
 
 fn repo_path_str(fixture: &Fixture) -> &str {
@@ -122,7 +129,8 @@ fn stage_hunk_preserves_a_missing_final_newline() {
         .expect("a.txt must appear in the workdir diff");
     let hunk = file.hunks.first().expect("a.txt must have one hunk");
 
-    git_engine::stage_hunk(repo_path, file, hunk).expect("stage_hunk must succeed");
+    git_engine::stage_hunk(repo_path, hunk.selection.as_ref().expect("selection"))
+        .expect("stage_hunk must succeed");
 
     assert_eq!(index_file_content(&fixture.path, "a.txt"), b"first\nsecond-changed");
 }
@@ -139,7 +147,8 @@ fn discard_hunk_preserves_a_missing_final_newline() {
         .expect("a.txt must appear in the workdir diff");
     let hunk = file.hunks.first().expect("a.txt must have one hunk");
 
-    git_engine::discard_hunk(repo_path, file, hunk).expect("discard_hunk must succeed");
+    git_engine::discard_hunk(repo_path, hunk.selection.as_ref().expect("selection"))
+        .expect("discard_hunk must succeed");
 
     let content = std::fs::read(fixture.path.join("a.txt")).expect("workdir file must be readable");
     assert_eq!(content, b"first\nsecond");
@@ -165,7 +174,8 @@ fn stage_hunk_moves_only_the_selected_hunk_into_the_index() {
     assert_eq!(file.status, DiffFileStatus::Modified);
 
     let first_hunk = file.hunks.first().expect("a.txt must have at least one hunk");
-    git_engine::stage_hunk(repo_path, file, first_hunk).expect("stage_hunk must succeed");
+    git_engine::stage_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"))
+        .expect("stage_hunk must succeed");
 
     let staged_after = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
     let staged_hunk_count = count_hunks(&staged_after);
@@ -231,7 +241,8 @@ fn unstage_hunk_reverts_only_the_selected_hunk_in_the_index() {
         .find(|file| file.new_path.as_deref() == Some("a.txt"))
         .expect("a.txt must appear in the staged diff");
     let first_hunk = file.hunks.first().expect("a.txt must have at least one staged hunk");
-    git_engine::unstage_hunk(repo_path, file, first_hunk).expect("unstage_hunk must succeed");
+    git_engine::unstage_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"))
+        .expect("unstage_hunk must succeed");
 
     let staged_after = git_engine::diff_index_to_head(repo_path).expect("diff must parse");
     let remaining_staged_hunk_count = count_hunks(&staged_after);
@@ -264,7 +275,8 @@ fn discard_hunk_reverts_only_the_selected_hunk_in_the_workdir() {
         .find(|file| file.new_path.as_deref() == Some("a.txt"))
         .expect("a.txt must appear in the workdir diff");
     let first_hunk = file.hunks.first().expect("a.txt must have at least one hunk");
-    git_engine::discard_hunk(repo_path, file, first_hunk).expect("discard_hunk must succeed");
+    git_engine::discard_hunk(repo_path, first_hunk.selection.as_ref().expect("selection"))
+        .expect("discard_hunk must succeed");
 
     let remaining = git_engine::diff_workdir_to_index(repo_path).expect("diff must parse");
     let remaining_hunk_count = count_hunks(&remaining);
@@ -347,5 +359,42 @@ fn get_diff_dispatches_to_index_to_head_target() {
     let via_target = git_engine::get_diff(repo_path, &DiffTarget::IndexToHead)
         .expect("diff must parse via get_diff");
     let via_direct = git_engine::diff_index_to_head(repo_path).expect("diff must parse directly");
+    assert!(count_hunks(&via_direct) > 0, "direct diff hunk population");
     assert_eq!(count_hunks(&via_target), count_hunks(&via_direct));
+}
+
+fn sentinel_entry(repo: &Repository) -> String {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.len() >= 2, "selected and unselected index population");
+    let entry = index.get_path(Path::new("sentinel.txt"), 0).unwrap();
+    assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"sentinel\xff");
+    format!(
+        "{:?}",
+        (
+            entry.path,
+            entry.id,
+            entry.mode,
+            entry.flags,
+            entry.flags_extended,
+            (entry.ctime.seconds(), entry.ctime.nanoseconds()),
+            (entry.mtime.seconds(), entry.mtime.nanoseconds()),
+            (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
+        )
+    )
+}
+
+#[test]
+fn sentinel_guard_detects_external_index_changes() {
+    let fixture = build_multi_hunk_fixture("sentinel-external-index");
+    let path = fixture.path.clone();
+    let repo = Repository::open(&path).unwrap();
+    let mut index = repo.index().unwrap();
+    let mut entry = index.get_path(Path::new("sentinel.txt"), 0).unwrap();
+    entry.id = repo.blob(b"changed sentinel\n").unwrap();
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fixture)));
+    std::fs::remove_dir_all(path).unwrap();
+    assert!(result.is_err(), "sentinel guard must detect writes by another repository handle");
 }

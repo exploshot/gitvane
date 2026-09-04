@@ -164,8 +164,40 @@ fn apply_selection(
     if before != snapshot(&repo)? {
         return Err(selection_error());
     }
+    if matches!(location, ApplyLocation::WorkDir) {
+        return discard_selected_diff(&repo, path, &selected_diff, &mut options, &before);
+    }
     repo.apply(&selected_diff, location, Some(&mut options))
         .map_err(|err| staging_err("apply_selected_hunk", err))
+}
+
+fn discard_selected_diff(
+    repo: &Repository,
+    path: &str,
+    diff: &Diff<'_>,
+    options: &mut ApplyOptions<'_>,
+    before: &Oid,
+) -> Result<(), Error> {
+    let target = validated_repo_path(repo, path)?;
+    let content = std::fs::read(&target).map_err(snapshot_io)?;
+    let index = repo.index().map_err(|err| staging_err("repo_index", err))?;
+    let mut entry = index.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    entry.id = repo.blob(&content).map_err(|err| staging_err("discard_preimage", err))?;
+    let mut preimage = git2::Index::new().map_err(|err| staging_err("index_new", err))?;
+    preimage.add(&entry).map_err(|err| staging_err("index_add", err))?;
+    let tree_id =
+        preimage.write_tree_to(repo).map_err(|err| staging_err("discard_preimage_tree", err))?;
+    let tree = repo.find_tree(tree_id).map_err(|err| staging_err("find_tree", err))?;
+    let postimage = repo
+        .apply_to_tree(&tree, diff, Some(options))
+        .map_err(|err| staging_err("apply_selected_hunk", err))?;
+    let entry = postimage.get_path(Path::new(path), 0).ok_or_else(unsupported_partial)?;
+    let blob = repo.find_blob(entry.id).map_err(|err| staging_err("discard_postimage", err))?;
+    if *before != snapshot(repo)? {
+        return Err(selection_error());
+    }
+    validate_partial_path(repo, path)?;
+    std::fs::write(target, blob.content()).map_err(snapshot_io)
 }
 
 fn find_selection(

@@ -364,7 +364,8 @@ fn get_diff_dispatches_to_index_to_head_target() {
 }
 
 fn sentinel_entry(repo: &Repository) -> String {
-    let index = repo.index().unwrap();
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
     assert!(index.len() >= 2, "selected and unselected index population");
     let entry = index.get_path(Path::new("sentinel.txt"), 0).unwrap();
     assert_eq!(repo.find_blob(entry.id).unwrap().content(), b"sentinel\xff");
@@ -381,4 +382,19 @@ fn sentinel_entry(repo: &Repository) -> String {
             (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
         )
     )
+}
+
+#[test]
+fn sentinel_guard_detects_external_index_changes() {
+    let fixture = build_multi_hunk_fixture("sentinel-external-index");
+    let path = fixture.path.clone();
+    let repo = Repository::open(&path).unwrap();
+    let mut index = repo.index().unwrap();
+    let mut entry = index.get_path(Path::new("sentinel.txt"), 0).unwrap();
+    entry.id = repo.blob(b"changed sentinel\n").unwrap();
+    index.add(&entry).unwrap();
+    index.write().unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fixture)));
+    std::fs::remove_dir_all(path).unwrap();
+    assert!(result.is_err(), "sentinel guard must detect writes by another repository handle");
 }

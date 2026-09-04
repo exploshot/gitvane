@@ -219,6 +219,54 @@ fn selection_preserves_literal_filename_bytes() {
     round_trip("space quote\" back\\ dollar$;`&[ab]*?.txt", b"old\n", b"new\n");
 }
 
+fn discard_bytes(name: &str, old: &[u8], new: &[u8]) {
+    let fixture = Fixture::new(name, old, new);
+    let untouched = fixture.unselected();
+    let entries = fixture.index_entries();
+    let index = std::fs::read(fixture.repo.path().join("index")).unwrap();
+    let selection = fixture.selection(false);
+    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
+    assert_eq!(std::fs::read(fixture.directory.path().join(name)).unwrap(), old);
+    assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
+    assert_eq!(fixture.index_entries(), entries);
+    assert_eq!(fixture.unselected(), untouched);
+}
+
+#[test]
+fn discard_preserves_literal_filename_bytes_without_staging() {
+    discard_bytes("space quote\" back\\ dollar$;`&[ab]*?.txt", b"old\n", b"new\n");
+}
+
+#[test]
+fn discard_preserves_non_utf8_bytes_without_staging() {
+    discard_bytes("bytes.txt", b"before\xff\n", b"after\xfe\n");
+}
+
+#[test]
+fn discard_preserves_crlf_bytes_without_staging() {
+    discard_bytes("crlf.txt", b"first\r\nold\r\n", b"first\r\nnew\r\n");
+}
+
+#[test]
+fn discard_preserves_missing_final_newline_bytes_without_staging() {
+    discard_bytes("eof.txt", b"first\nold\xff", b"first\nnew\xfe");
+}
+
+#[test]
+fn unstage_preserves_literal_filename_bytes_without_discard() {
+    let fixture = Fixture::new("literal\\[ab]*?.txt", b"old\n", b"new\n");
+    fixture.write("literal[ab]*?.txt", b"neighbor\n");
+    fixture.stage("literal[ab]*?.txt");
+    fixture.stage(&fixture.selected);
+    let untouched = fixture.unselected();
+    let worktree = fixture.worktree();
+    let selection = fixture.selection(true);
+    git_engine::unstage_hunk(fixture.path(), &selection).unwrap();
+    assert_eq!(fixture.index_content(&fixture.selected), b"old\n");
+    assert_eq!(fixture.worktree(), worktree);
+    assert_eq!(fixture.unselected(), untouched);
+}
+
 #[test]
 fn selection_rejects_stale_index_for_all_operations() {
     let fixture = Fixture::new("selected.txt", b"old\n", b"new\n");

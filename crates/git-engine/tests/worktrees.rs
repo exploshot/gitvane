@@ -103,7 +103,6 @@ fn build_bare_fixture(name: &str) -> BareFixture {
     options.reference(Some(branch.get()));
     repo.worktree(FEATURE_WORKTREE_NAME, &linked_path, Some(&options))
         .expect("bare fixture linked worktree must be creatable");
-    drop(options);
     drop(branch);
     drop(commit);
     drop(tree);

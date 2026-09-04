@@ -17,9 +17,45 @@ const COMMIT_SUMMARY_FIELD: &str = "summary";
 const WORKTREE_HEAD_OPERATION: &str = "worktree_head";
 const WORKTREE_NAME_OPERATION: &str = "worktree_name";
 const WORKTREE_OPEN_OPERATION: &str = "open_worktree";
+const REFERENCE_NAME_OPERATION: &str = "reference_name";
+const REPOSITORY_ID_OPERATION: &str = "repository_id";
+const HEAD_REF_NAME: &str = "HEAD";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitGraphSeedTip {
+    name: String,
+    target_oid: String,
+}
+
+impl CommitGraphSeedTip {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn target_oid(&self) -> &str {
+        &self.target_oid
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitGraphSeedTips {
+    repository_id: String,
+    tips: Vec<CommitGraphSeedTip>,
+}
+
+impl CommitGraphSeedTips {
+    pub fn repository_id(&self) -> &str {
+        &self.repository_id
+    }
+
+    pub fn tips(&self) -> &[CommitGraphSeedTip] {
+        &self.tips
+    }
+}
 
 pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
     let repo = open_repository(repo_path)?;
+    let seed_tips = collect_seed_tips(&repo)?;
 
     let mut revwalk = repo.revwalk().map_err(|err| git_err("revwalk", err))?;
     revwalk
@@ -27,13 +63,55 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
         .map_err(|err| git_err("revwalk_sort", err))?;
 
     let mut pushed = HashSet::new();
-    push_repository_head(&mut revwalk, &repo, &mut pushed, "head")?;
+    for seed_tip in seed_tips {
+        if pushed.insert(seed_tip.target_oid) {
+            revwalk.push(seed_tip.target_oid).map_err(|err| git_err("revwalk_push", err))?;
+        }
+    }
+
+    let mut nodes = Vec::new();
+    for oid_result in revwalk.take(MAX_COMMIT_GRAPH_NODES) {
+        let oid = oid_result.map_err(|err| git_err("revwalk_next", err))?;
+        nodes.push(commit_node(&repo, oid)?);
+    }
+    Ok(nodes)
+}
+
+pub fn get_commit_graph_seed_tips(repo_path: &str) -> Result<CommitGraphSeedTips, Error> {
+    let repo = open_repository(repo_path)?;
+    let repository_id = repo.path().to_str().map(str::to_string).ok_or_else(|| Error::Git {
+        operation: REPOSITORY_ID_OPERATION,
+        detail: "repository path is not UTF-8".to_string(),
+    })?;
+    let tips = collect_seed_tips(&repo)?
+        .into_iter()
+        .map(|seed_tip| CommitGraphSeedTip {
+            name: seed_tip.name,
+            target_oid: seed_tip.target_oid.to_string(),
+        })
+        .collect();
+
+    Ok(CommitGraphSeedTips { repository_id, tips })
+}
+
+struct SeedTip {
+    name: String,
+    target_oid: Oid,
+}
+
+fn collect_seed_tips(repo: &Repository) -> Result<Vec<SeedTip>, Error> {
+    let mut seed_tips = Vec::new();
+    collect_repository_head_seed(repo, HEAD_REF_NAME, &mut seed_tips, "head")?;
 
     let references = repo.references().map_err(|err| git_err("references", err))?;
     for reference_result in references {
         let reference = reference_result.map_err(|err| git_err("reference", err))?;
         if reference.is_branch() || reference.is_remote() || reference.is_tag() {
-            push_reference_tip(&mut revwalk, &reference, &mut pushed)?;
+            let name = reference.name().ok_or_else(|| Error::Git {
+                operation: REFERENCE_NAME_OPERATION,
+                detail: "reference name is not UTF-8".to_string(),
+            })?;
+            collect_reference_seed(&reference, name, &mut seed_tips)?;
         }
     }
 
@@ -48,34 +126,35 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
         let worktree_repo = Repository::open_from_worktree(&worktree)
             .map_err(|err| git_err(WORKTREE_OPEN_OPERATION, err))?;
-        push_repository_head(&mut revwalk, &worktree_repo, &mut pushed, WORKTREE_HEAD_OPERATION)?;
+        let seed_name = format!("worktree:{worktree_name}:{HEAD_REF_NAME}");
+        collect_repository_head_seed(
+            &worktree_repo,
+            &seed_name,
+            &mut seed_tips,
+            WORKTREE_HEAD_OPERATION,
+        )?;
     }
 
-    let mut nodes = Vec::new();
-    for oid_result in revwalk.take(MAX_COMMIT_GRAPH_NODES) {
-        let oid = oid_result.map_err(|err| git_err("revwalk_next", err))?;
-        nodes.push(commit_node(&repo, oid)?);
-    }
-    Ok(nodes)
+    Ok(seed_tips)
 }
 
-fn push_repository_head(
-    revwalk: &mut git2::Revwalk<'_>,
+fn collect_repository_head_seed(
     repo: &Repository,
-    pushed: &mut HashSet<Oid>,
+    seed_name: &str,
+    seed_tips: &mut Vec<SeedTip>,
     operation: &'static str,
 ) -> Result<(), Error> {
     match repo.head() {
-        Ok(head) => push_reference_tip(revwalk, &head, pushed),
+        Ok(head) => collect_reference_seed(&head, seed_name, seed_tips),
         Err(err) if err.code() == git2::ErrorCode::UnbornBranch => Ok(()),
         Err(err) => Err(git_err(operation, err)),
     }
 }
 
-fn push_reference_tip(
-    revwalk: &mut git2::Revwalk<'_>,
+fn collect_reference_seed(
     reference: &git2::Reference<'_>,
-    pushed: &mut HashSet<Oid>,
+    name: &str,
+    seed_tips: &mut Vec<SeedTip>,
 ) -> Result<(), Error> {
     let peeled_object = reference
         .peel(ObjectType::Any)
@@ -86,11 +165,7 @@ fn push_reference_tip(
             return Ok(())
         }
     };
-
-    if pushed.insert(oid) {
-        revwalk.push(oid).map_err(|err| git_err("revwalk_push", err))?;
-    }
-
+    seed_tips.push(SeedTip { name: name.to_string(), target_oid: oid });
     Ok(())
 }
 

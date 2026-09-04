@@ -1,3 +1,5 @@
+use tauri::State;
+
 use shared_types::{
     BranchRef, CommitNode, ConflictResolution, DiffFile, DiffHunk, DiffTarget, MergeConflict,
     RebaseExecution, RebasePause, RebasePlan, RepositoryStatus, Worktree, WorktreeState,
@@ -7,8 +9,19 @@ use crate::error::IpcError;
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_commit_graph(repo_path: String) -> Result<Vec<CommitNode>, IpcError> {
-    git_engine::get_commit_graph(&repo_path).map_err(IpcError::from)
+pub fn get_commit_graph(
+    repo_path: String,
+    store_handle: State<'_, store::StoreHandle>,
+) -> Result<Vec<CommitNode>, IpcError> {
+    let seed_tips = git_engine::get_commit_graph_seed_tips(&repo_path).map_err(IpcError::from)?;
+    let cache_seed_tips: Vec<_> =
+        seed_tips.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
+    let cache_key = store::commit_graph_cache_key(seed_tips.repository_id(), &cache_seed_tips);
+
+    store::get_or_compute_commit_graph(store_handle.inner(), &cache_key, || {
+        git_engine::get_commit_graph(&repo_path)
+    })
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

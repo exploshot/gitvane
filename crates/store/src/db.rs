@@ -1,12 +1,22 @@
 use std::fmt::Display;
 use std::path::Path;
 
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
 use crate::schema::{COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY};
 
-pub fn open_or_create(path: &Path) -> Result<Database, Error> {
+pub type StoreHandle = Database;
+
+const STORE_FILE_NAME: &str = "state.redb";
+
+pub fn open_app_store(app_data_dir: &Path) -> Result<StoreHandle, Error> {
+    std::fs::create_dir_all(app_data_dir)
+        .map_err(store_err("create_directory", META_TABLE.name()))?;
+    open_or_create(&app_data_dir.join(STORE_FILE_NAME))
+}
+
+pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
     let database = Database::create(path).map_err(store_err("create", META_TABLE.name()))?;
     ensure_schema_version(&database)?;
     Ok(database)
@@ -15,24 +25,19 @@ pub fn open_or_create(path: &Path) -> Result<Database, Error> {
 fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     let write_txn = database.begin_write().map_err(store_err("begin_write", META_TABLE.name()))?;
 
-    {
-        let mut table =
+    let version_found = {
+        let table =
             write_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
-
-        let version_found = table
+        table
             .get(SCHEMA_VERSION_KEY)
             .map_err(store_err("get", META_TABLE.name()))?
-            .map(|guard| guard.value());
+            .map(|guard| guard.value())
+    };
 
-        match version_found {
-            None => {
-                table
-                    .insert(SCHEMA_VERSION_KEY, SCHEMA_VERSION)
-                    .map_err(store_err("insert", META_TABLE.name()))?;
-            }
-            Some(found) if found == SCHEMA_VERSION => {}
-            Some(found) => migrate(found, SCHEMA_VERSION)?,
-        }
+    match version_found {
+        None => set_schema_version(&write_txn, SCHEMA_VERSION)?,
+        Some(found) if found == SCHEMA_VERSION => {}
+        Some(found) => migrate(&write_txn, found, SCHEMA_VERSION)?,
     }
 
     write_txn
@@ -43,13 +48,36 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     Ok(())
 }
 
-fn migrate(from: u32, to: u32) -> Result<(), Error> {
+fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error> {
     match (from, to) {
         (found, expected) if found == expected => Ok(()),
+        (1, 2) => {
+            let removed = write_txn
+                .delete_table(COMMIT_GRAPH_CACHE_TABLE)
+                .map_err(store_err("delete_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+            if !removed {
+                return Err(Error::Store {
+                    operation: "delete_table",
+                    table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
+                    detail: "commit graph cache table is missing for schema migration".to_string(),
+                });
+            }
+            write_txn
+                .open_table(COMMIT_GRAPH_CACHE_TABLE)
+                .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+            set_schema_version(write_txn, to)
+        }
         (found, expected) => {
             Err(Error::Migration { version_found: found, version_expected: expected })
         }
     }
+}
+
+fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), Error> {
+    let mut table =
+        write_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
+    table.insert(SCHEMA_VERSION_KEY, version).map_err(store_err("insert", META_TABLE.name()))?;
+    Ok(())
 }
 
 fn store_err<E: Display>(operation: &'static str, table: &str) -> impl FnOnce(E) -> Error {

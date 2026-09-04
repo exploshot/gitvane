@@ -4,13 +4,13 @@ use redb::{Database, TableHandle};
 use shared_errors::Error;
 use shared_types::CommitNode;
 
-use crate::schema::{commit_graph_snapshot_key, COMMIT_GRAPH_CACHE_TABLE};
+use crate::schema::COMMIT_GRAPH_CACHE_TABLE;
 
 const CACHE_VALUE_ENCODING_VERSION: u8 = 1;
 
 pub fn put_commit_graph(
     database: &Database,
-    repo_key: &str,
+    cache_key: &[u8],
     nodes: &[CommitNode],
 ) -> Result<(), Error> {
     let encoded = encode_commit_graph(nodes)?;
@@ -19,8 +19,7 @@ pub fn put_commit_graph(
     {
         let mut table =
             write_txn.open_table(COMMIT_GRAPH_CACHE_TABLE).map_err(cache_err("open_table"))?;
-        let key = commit_graph_snapshot_key(repo_key);
-        table.insert(key.as_slice(), encoded.as_slice()).map_err(cache_err("insert"))?;
+        table.insert(cache_key, encoded.as_slice()).map_err(cache_err("insert"))?;
     }
 
     write_txn.commit().map_err(cache_err("commit"))?;
@@ -29,16 +28,31 @@ pub fn put_commit_graph(
 
 pub fn get_commit_graph(
     database: &Database,
-    repo_key: &str,
+    cache_key: &[u8],
 ) -> Result<Option<Vec<CommitNode>>, Error> {
     let read_txn = database.begin_read().map_err(cache_err("begin_read"))?;
     let table = read_txn.open_table(COMMIT_GRAPH_CACHE_TABLE).map_err(cache_err("open_table"))?;
-    let key = commit_graph_snapshot_key(repo_key);
-
-    match table.get(key.as_slice()).map_err(cache_err("get"))? {
+    match table.get(cache_key).map_err(cache_err("get"))? {
         None => Ok(None),
         Some(guard) => decode_commit_graph(guard.value()).map(Some),
     }
+}
+
+pub fn get_or_compute_commit_graph<F>(
+    database: &Database,
+    cache_key: &[u8],
+    compute: F,
+) -> Result<Vec<CommitNode>, Error>
+where
+    F: FnOnce() -> Result<Vec<CommitNode>, Error>,
+{
+    if let Some(nodes) = get_commit_graph(database, cache_key)? {
+        return Ok(nodes);
+    }
+
+    let nodes = compute()?;
+    put_commit_graph(database, cache_key, &nodes)?;
+    Ok(nodes)
 }
 
 fn encode_commit_graph(nodes: &[CommitNode]) -> Result<Vec<u8>, Error> {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
-import CommitGraphCanvas from '@/components/commit-graph/CommitGraphCanvas.vue'
-import CommitGraphRow from '@/components/commit-graph/CommitGraphRow.vue'
+import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import { computeCommitGraphLayout, countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import {
   COMMIT_GRAPH_LANE_WIDTH_PX,
@@ -60,7 +60,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="containerRef" class="h-full overflow-y-auto" @scroll="onScroll">
     <div class="relative" :style="{ height: `${totalHeightPx}px` }">
-      <CommitGraphCanvas
+      <GcCommitGraphCanvas
         :rows="visibleRows"
         :row-height="COMMIT_ROW_HEIGHT_PX"
         :row-offset="visibleRange.first"
@@ -68,7 +68,7 @@ onBeforeUnmount(() => {
         class="absolute left-0"
         :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, width: `${railWidthPx}px` }"
       />
-      <CommitGraphRow
+      <GcCommitGraphRow
         v-for="graphRow in visibleRows"
         :key="graphRow.sha"
         :commit="commits[graphRow.row]!"

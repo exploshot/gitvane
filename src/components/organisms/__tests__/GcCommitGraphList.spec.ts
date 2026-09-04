@@ -2,8 +2,8 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import CommitGraphList from '@/components/commit-graph/CommitGraphList.vue'
-import CommitGraphRow from '@/components/commit-graph/CommitGraphRow.vue'
+import CommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
+import CommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import { COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { CommitNode } from '@/types/generated/bindings'
 
@@ -45,7 +45,7 @@ describe('CommitGraphList', () => {
     const commits = Array.from({ length: VIEWPORT_ROW_COUNT * FIXTURE_VIEWPORT_COUNT }, (_, index) => makeCommit(index))
     const wrapper = mount(CommitGraphList, {
       props: { commits, refNamesBySha: new Map<string, string[]>() },
-      global: { stubs: { CommitGraphCanvas: true } },
+      global: { stubs: { GcCommitGraphCanvas: true } },
     })
     await nextTick()
 

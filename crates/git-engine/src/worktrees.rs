@@ -22,19 +22,19 @@ pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
     let mut worktrees = Vec::new();
 
-    let primary = GitWorktree::open_from_repository(&repo)
+    let current = GitWorktree::open_from_repository(&repo)
         .map_err(|err| worktree_err(LIST_OPERATION, err.message()))?;
-    worktrees.push(worktree_record(&primary)?);
+    push_worktree_record(&mut worktrees, &current)?;
+
+    let main = main_worktree(&repo)?;
+    push_worktree_record(&mut worktrees, &main)?;
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     for name in names.iter() {
         let name =
             name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
-        let record = worktree_record(&worktree)?;
-        if !worktrees.iter().any(|listed| listed.path == record.path) {
-            worktrees.push(record);
-        }
+        push_worktree_record(&mut worktrees, &worktree)?;
     }
 
     Ok(worktrees)
@@ -50,20 +50,21 @@ pub fn add_worktree(
     validate_branch_name(branch_name)?;
 
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, ADD_OPERATION)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, ADD_OPERATION, false)?;
     let branch = find_or_create_branch(&repo, branch_name)?;
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
     let worktree = repo
         .worktree(name, &target_path, Some(&options))
         .map_err(|err| git_err(ADD_OPERATION, err))?;
+    ensure_worktree_within_repository(&repo, &worktree, ADD_OPERATION)?;
 
     worktree_state(&repo, &worktree)
 }
 
 pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, PRUNE_OPERATION)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, PRUNE_OPERATION, true)?;
     let worktree = find_worktree_at_path(&repo, &target_path)?;
     let state = worktree_state(&repo, &worktree)?;
 
@@ -76,6 +77,10 @@ pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeS
 
     if state.worktree.locked {
         return Err(invalid_worktree(PRUNE_OPERATION, "locked worktrees cannot be removed"));
+    }
+
+    if !state.status.entries.is_empty() {
+        return Err(invalid_worktree(PRUNE_OPERATION, "dirty worktrees cannot be removed"));
     }
 
     let mut options = WorktreePruneOptions::new();
@@ -105,7 +110,7 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
 
 pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION, true)?;
     let worktree = find_worktree_at_path(&repo, &target_path)?;
     worktree_state(&repo, &worktree)
 }
@@ -126,10 +131,15 @@ fn find_or_create_branch<'repo>(
 }
 
 fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWorktree, Error> {
-    let primary = GitWorktree::open_from_repository(repo)
+    let current = GitWorktree::open_from_repository(repo)
         .map_err(|err| worktree_err(FIND_OPERATION, err.message()))?;
-    if paths_match(primary.path(), target_path)? {
-        return Ok(primary);
+    if paths_match(current.path(), target_path)? {
+        return Ok(current);
+    }
+
+    let main = main_worktree(repo)?;
+    if paths_match(main.path(), target_path)? {
+        return Ok(main);
     }
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
@@ -175,7 +185,10 @@ fn worktree_record(worktree: &GitWorktree) -> Result<Worktree, Error> {
     let (branch_name, head_oid) = head_details(&repo)?;
 
     Ok(Worktree {
-        path: path_as_string(worktree.path(), STATE_OPERATION)?,
+        path: path_as_string(
+            &canonicalize_path(worktree.path(), STATE_OPERATION)?,
+            STATE_OPERATION,
+        )?,
         branch_name,
         head_oid,
         locked,
@@ -199,13 +212,31 @@ fn resolve_worktree_path(
     repo: &Repository,
     input: &str,
     operation: &'static str,
+    accepts_record_path: bool,
 ) -> Result<PathBuf, Error> {
-    let relative_path = Path::new(input);
-    if relative_path.as_os_str().is_empty() || input.contains('\0') {
+    let input_path = Path::new(input);
+    if input_path.as_os_str().is_empty() || input.contains('\0') {
         return Err(invalid_worktree(operation, "worktree path cannot be empty"));
     }
 
-    if relative_path.is_absolute() || has_parent_component(relative_path) {
+    if input_path.is_absolute() {
+        if !accepts_record_path {
+            return Err(invalid_worktree(
+                operation,
+                "worktree path must be relative and cannot traverse outside the repository",
+            ));
+        }
+
+        let canonical_input = canonicalize_path(input_path, operation)?;
+        if path_as_string(&canonical_input, operation)? != input {
+            return Err(invalid_worktree(operation, "worktree record path must be canonical"));
+        }
+
+        let worktree = find_worktree_at_path(repo, &canonical_input)?;
+        return canonicalize_path(worktree.path(), operation);
+    }
+
+    if has_parent_component(input_path) {
         return Err(invalid_worktree(
             operation,
             "worktree path must be relative and cannot traverse outside the repository",
@@ -214,7 +245,7 @@ fn resolve_worktree_path(
 
     let root = repository_workdir(repo)?;
     let root = canonicalize_path(&root, operation)?;
-    let target = root.join(relative_path);
+    let target = root.join(input_path);
     let existing_ancestor = nearest_existing_ancestor(&target, operation)?;
     let canonical_ancestor = canonicalize_path(&existing_ancestor, operation)?;
 
@@ -223,6 +254,36 @@ fn resolve_worktree_path(
     }
 
     Ok(target)
+}
+
+fn ensure_worktree_within_repository(
+    repo: &Repository,
+    worktree: &GitWorktree,
+    operation: &'static str,
+) -> Result<(), Error> {
+    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
+    let target = canonicalize_path(worktree.path(), operation)?;
+
+    if !target.starts_with(&root) {
+        return Err(invalid_worktree(operation, "worktree path resolves outside the repository"));
+    }
+
+    Ok(())
+}
+
+fn main_worktree(repo: &Repository) -> Result<GitWorktree, Error> {
+    let main_repo =
+        Repository::open(repo.commondir()).map_err(|err| git_err(LIST_OPERATION, err))?;
+    GitWorktree::open_from_repository(&main_repo)
+        .map_err(|err| worktree_err(LIST_OPERATION, err.message()))
+}
+
+fn push_worktree_record(records: &mut Vec<Worktree>, worktree: &GitWorktree) -> Result<(), Error> {
+    let record = worktree_record(worktree)?;
+    if !records.iter().any(|listed| listed.path == record.path) {
+        records.push(record);
+    }
+    Ok(())
 }
 
 fn repository_workdir(repo: &Repository) -> Result<PathBuf, Error> {

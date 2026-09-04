@@ -13,6 +13,9 @@ const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const PRUNABLE_BRANCH: &str = "prunable";
 const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
+const DIRTY_FILE: &str = "dirty.txt";
+const ESCAPE_LINK: &str = "escape-link";
+const ESCAPE_TARGET: &str = "escape-target";
 const REJECTED_WORKTREE_NAME_COUNT: usize = 6;
 
 struct Fixture {
@@ -66,6 +69,17 @@ fn worktree_path(fixture: &Fixture, relative_path: &str) -> PathBuf {
     fixture.path.join(relative_path)
 }
 
+#[cfg(unix)]
+fn create_directory_symlink(source: &Path, destination: &Path) {
+    std::os::unix::fs::symlink(source, destination).expect("directory symlink must be creatable");
+}
+
+#[cfg(windows)]
+fn create_directory_symlink(source: &Path, destination: &Path) {
+    std::os::windows::fs::symlink_dir(source, destination)
+        .expect("directory symlink must be creatable");
+}
+
 fn assert_population_and_count(actual: usize, expected: usize, minimum_population: usize) {
     assert!(
         actual >= minimum_population,
@@ -96,6 +110,7 @@ fn add_list_and_get_state_report_the_created_worktree() {
     assert_eq!(state.worktree.head_oid.as_deref(), Some(expected_head_oid.as_str()));
     assert!(!state.is_current, "new worktree must not be current");
     assert!(!state.worktree.locked, "new worktree must not be locked");
+    let added_path = state.worktree.path;
 
     let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert_population_and_count(
@@ -103,14 +118,12 @@ fn add_list_and_get_state_report_the_created_worktree() {
         EXPECTED_WORKTREE_COUNT_AFTER_ADD,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
-    let expected_worktree_path =
-        worktree_path(&fixture, FEATURE_WORKTREE_PATH).to_string_lossy().into_owned();
-    assert!(
-        worktrees.iter().any(|worktree| worktree.path == expected_worktree_path),
-        "created worktree must be listed"
-    );
+    let listed = worktrees
+        .iter()
+        .find(|worktree| worktree.path == added_path)
+        .expect("created worktree must be listed");
 
-    let selected = git_engine::get_worktree_state(repo_path(&fixture), FEATURE_WORKTREE_PATH)
+    let selected = git_engine::get_worktree_state(repo_path(&fixture), &listed.path)
         .expect("worktree state must be available");
     assert_eq!(selected.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!selected.is_current, "selected linked worktree must not be current");
@@ -119,7 +132,7 @@ fn add_list_and_get_state_report_the_created_worktree() {
 #[test]
 fn remove_worktree_deletes_a_repository_relative_worktree() {
     let fixture = build_fixture("remove");
-    git_engine::add_worktree(
+    let added = git_engine::add_worktree(
         repo_path(&fixture),
         FEATURE_WORKTREE_NAME,
         FEATURE_WORKTREE_PATH,
@@ -127,7 +140,7 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
     )
     .expect("worktree must be created");
 
-    let removed = git_engine::remove_worktree(repo_path(&fixture), FEATURE_WORKTREE_PATH)
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path)
         .expect("worktree must be removed");
     assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
@@ -137,6 +150,60 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
         worktrees.len(),
         EXPECTED_PRIMARY_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}
+
+#[test]
+fn remove_worktree_rejects_dirty_files_and_preserves_them() {
+    let fixture = build_fixture("remove-dirty");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("worktree must be created");
+    let linked_path = worktree_path(&fixture, FEATURE_WORKTREE_PATH);
+    std::fs::write(linked_path.join("README.md"), "changed\n")
+        .expect("tracked file must be writable");
+    std::fs::write(linked_path.join(DIRTY_FILE), "untracked\n")
+        .expect("untracked file must be writable");
+
+    let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path)
+        .expect_err("dirty worktree removal must be rejected");
+    assert!(matches!(err, Error::Worktree { operation: "prune", .. }));
+    assert_eq!(
+        std::fs::read_to_string(linked_path.join("README.md")).expect("tracked file must survive"),
+        "changed\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(linked_path.join(DIRTY_FILE)).expect("untracked file must survive"),
+        "untracked\n"
+    );
+}
+
+#[test]
+fn list_worktrees_from_linked_worktree_includes_main_worktree() {
+    let fixture = build_fixture("linked-list");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("worktree must be created");
+
+    let worktrees =
+        git_engine::list_worktrees(&added.worktree.path).expect("worktrees must list from link");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    let main_path = fixture.path.to_string_lossy().into_owned();
+    assert!(
+        worktrees.iter().any(|worktree| worktree.path == main_path),
+        "main worktree must be listed"
     );
 }
 
@@ -200,6 +267,29 @@ fn worktree_paths_reject_traversal_and_absolute_escapes() {
         EXPECTED_PRIMARY_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
+}
+
+#[test]
+fn worktree_paths_reject_symlink_escapes() {
+    let fixture = build_fixture("symlink-escape");
+    let escape_target = std::env::temp_dir()
+        .join(format!("ngg-git-engine-test-worktrees-{ESCAPE_TARGET}-{}", process::id()));
+    let _ = std::fs::remove_dir_all(&escape_target);
+    std::fs::create_dir_all(&escape_target).expect("escape target must be creatable");
+    let link_path = worktree_path(&fixture, ESCAPE_LINK);
+    create_directory_symlink(&escape_target, &link_path);
+
+    let err = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        &format!("{ESCAPE_LINK}/child"),
+        FEATURE_BRANCH,
+    )
+    .expect_err("symlink escape must be rejected");
+    assert!(matches!(err, Error::Worktree { .. }));
+    assert!(!escape_target.join("child").exists(), "escape target must remain unchanged");
+
+    std::fs::remove_dir_all(&escape_target).expect("escape target must be removable");
 }
 
 #[test]

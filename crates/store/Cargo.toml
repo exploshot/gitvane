@@ -7,3 +7,11 @@ license.workspace = true
 [lib]
 name = "store"
 path = "src/lib.rs"
+
+[dependencies]
+shared-errors = { workspace = true }
+redb = { workspace = true }
+
+[dev-dependencies]
+redb = { workspace = true }
+shared-errors = { workspace = true }

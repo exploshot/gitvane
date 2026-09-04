@@ -1,7 +1,7 @@
 use tauri::State;
 
 use shared_types::{
-    BranchRef, CommitNode, ConflictResolution, DiffFile, DiffHunk, DiffTarget, MergeConflict,
+    BranchRef, CommitNode, ConflictResolution, DiffFile, DiffTarget, HunkSelection, MergeConflict,
     RebaseExecution, RebasePause, RebasePlan, RepositoryStatus, Worktree, WorktreeState,
 };
 
@@ -77,20 +77,20 @@ pub fn unstage_file(repo_path: String, path: String) -> Result<(), IpcError> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn stage_hunk(repo_path: String, file: DiffFile, hunk: DiffHunk) -> Result<(), IpcError> {
-    git_engine::stage_hunk(&repo_path, &file, &hunk).map_err(IpcError::from)
+pub fn stage_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
+    git_engine::stage_hunk(&repo_path, &selection).map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn unstage_hunk(repo_path: String, file: DiffFile, hunk: DiffHunk) -> Result<(), IpcError> {
-    git_engine::unstage_hunk(&repo_path, &file, &hunk).map_err(IpcError::from)
+pub fn unstage_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
+    git_engine::unstage_hunk(&repo_path, &selection).map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn discard_hunk(repo_path: String, file: DiffFile, hunk: DiffHunk) -> Result<(), IpcError> {
-    git_engine::discard_hunk(&repo_path, &file, &hunk).map_err(IpcError::from)
+pub fn discard_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
+    git_engine::discard_hunk(&repo_path, &selection).map_err(IpcError::from)
 }
 
 #[tauri::command]

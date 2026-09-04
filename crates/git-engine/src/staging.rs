@@ -1,26 +1,33 @@
 use std::path::Path;
 
-use git2::{ApplyLocation, Commit, Diff as GitDiff, Repository};
+use git2::{ApplyLocation, ApplyOptions, Commit, Delta, Diff, FileMode, Oid, Patch, Repository};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffHunk, DiffLine, DiffLineOrigin};
+use shared_types::HunkSelection;
 
 use crate::{
+    diff::{live_diff, selection_id},
     repository::{git_err, open_repository},
     validation::validated_repo_path,
 };
 
-const DEV_NULL_PATH: &str = "/dev/null";
-const NO_NEWLINE_MARKER: &str = "\\ No newline at end of file\n";
+const SELECTION_ID_BYTES: usize = 40;
+const STALE_SELECTION: &str = "selection is stale, forged, or from another diff target";
+const UNSUPPORTED_PARTIAL: &str =
+    "partial operations require a modified regular text file with unchanged mode and path";
+const SNAPSHOT_IO: &str = "selection_snapshot";
+const INVALID_PAYLOAD: &str = "selection must contain exactly 40 lowercase hexadecimal bytes";
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let target = validated_repo_path(&repo, path)?;
     let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
 
-    if target.exists() {
-        index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?;
-    } else {
-        index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?;
+    match std::fs::symlink_metadata(target) {
+        Ok(_) => index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?;
+        }
+        Err(err) => return Err(snapshot_io(err)),
     }
 
     index.write().map_err(|err| staging_err("index_write", err))
@@ -29,28 +36,32 @@ pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
 pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     validated_repo_path(&repo, path)?;
-    let head_commit = head_commit(&repo)?;
-    let target = head_commit.as_ref().map(Commit::as_object);
-
-    repo.reset_default(target, [path]).map_err(|err| staging_err("reset_default", err))
+    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+    let commit = head_commit(&repo)?;
+    let mut original = git2::Index::new().map_err(|err| staging_err("index_new", err))?;
+    if let Some(commit) = commit {
+        let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
+        original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
+    }
+    match original.get_path(Path::new(path), 0) {
+        Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
+        None => {
+            index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?
+        }
+    }
+    index.write().map_err(|err| staging_err("index_write", err))
 }
 
-pub fn stage_hunk(repo_path: &str, file: &DiffFile, hunk: &DiffHunk) -> Result<(), Error> {
-    let repo = open_repository(repo_path)?;
-    let patch = build_hunk_patch(&repo, file, hunk, false)?;
-    apply_patch(&repo, &patch, ApplyLocation::Index)
+pub fn stage_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
+    apply_selection(repo_path, selection, false, false, ApplyLocation::Index)
 }
 
-pub fn unstage_hunk(repo_path: &str, file: &DiffFile, hunk: &DiffHunk) -> Result<(), Error> {
-    let repo = open_repository(repo_path)?;
-    let patch = build_hunk_patch(&repo, file, hunk, true)?;
-    apply_patch(&repo, &patch, ApplyLocation::Index)
+pub fn unstage_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
+    apply_selection(repo_path, selection, true, true, ApplyLocation::Index)
 }
 
-pub fn discard_hunk(repo_path: &str, file: &DiffFile, hunk: &DiffHunk) -> Result<(), Error> {
-    let repo = open_repository(repo_path)?;
-    let patch = build_hunk_patch(&repo, file, hunk, true)?;
-    apply_patch(&repo, &patch, ApplyLocation::WorkDir)
+pub fn discard_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
+    apply_selection(repo_path, selection, false, true, ApplyLocation::WorkDir)
 }
 
 fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
@@ -70,151 +81,212 @@ fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
     }
 }
 
-fn apply_patch(repo: &Repository, patch_text: &str, location: ApplyLocation) -> Result<(), Error> {
-    let diff = GitDiff::from_buffer(patch_text.as_bytes())
-        .map_err(|err| staging_err("diff_from_buffer", err))?;
-    repo.apply(&diff, location, None).map_err(|err| staging_err("repository_apply", err))
+pub(crate) fn selection_error() -> Error {
+    Error::Staging { operation: "validate_selection", detail: STALE_SELECTION.to_string() }
 }
 
-// NGG-15: hunk identity assumes old_path == new_path; rename-aware
-// hunk patch headers are not implemented yet.
-fn build_hunk_patch(
-    repo: &Repository,
-    file: &DiffFile,
-    hunk: &DiffHunk,
+fn unsupported_partial() -> Error {
+    Error::Staging { operation: "unsupported_partial", detail: UNSUPPORTED_PARTIAL.to_string() }
+}
+
+fn apply_selection(
+    repo_path: &str,
+    selection: &HunkSelection,
+    staged: bool,
     reverse: bool,
-) -> Result<String, Error> {
-    let git_path =
-        file.new_path.as_deref().or(file.old_path.as_deref()).ok_or_else(|| Error::Staging {
-            operation: "build_hunk_patch",
-            detail: "diff file has neither old_path nor new_path".to_string(),
-        })?;
-    validated_repo_path(repo, git_path)?;
-    validate_hunk(hunk)?;
-
-    let (old_side, new_side) = if reverse {
-        (file.new_path.as_deref(), file.old_path.as_deref())
+    location: ApplyLocation,
+) -> Result<(), Error> {
+    if selection.id.len() != SELECTION_ID_BYTES
+        || !selection.id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(Error::Validation { reason: INVALID_PAYLOAD.to_string() });
+    }
+    let repo = open_repository(repo_path)?;
+    let before = snapshot(&repo)?;
+    let diff = live_diff(&repo, staged, false, None)?;
+    let (file_index, hunk_index) = find_selection(&before, &diff, selection, staged)?;
+    let delta = diff.get_delta(file_index).ok_or_else(selection_error)?;
+    if delta.status() != Delta::Modified
+        || delta.old_file().path_bytes() != delta.new_file().path_bytes()
+        || delta.old_file().mode() != delta.new_file().mode()
+        || !matches!(delta.old_file().mode(), FileMode::Blob | FileMode::BlobExecutable)
+        || delta.old_file().is_binary()
+        || delta.new_file().is_binary()
+    {
+        return Err(unsupported_partial());
+    }
+    let path = delta.new_file().path().and_then(Path::to_str).ok_or_else(unsupported_partial)?;
+    validated_repo_path(&repo, path)?;
+    validate_partial_path(&repo, path)?;
+    let patch = Patch::from_diff(&diff, file_index)
+        .map_err(|err| staging_err("selection_patch", err))?
+        .ok_or_else(unsupported_partial)?;
+    let (hunk, _) = patch.hunk(hunk_index).map_err(|err| staging_err("selection_hunk", err))?;
+    let selected_range = if reverse {
+        (hunk.new_start(), hunk.new_lines(), hunk.old_start(), hunk.old_lines())
     } else {
-        (file.old_path.as_deref(), file.new_path.as_deref())
+        (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
     };
-    validate_patch_path(repo, old_side)?;
-    validate_patch_path(repo, new_side)?;
-    let old_header = side_header('a', old_side);
-    let new_header = side_header('b', new_side);
-
-    let (old_start, old_lines, new_start, new_lines) = if reverse {
-        (hunk.new_start, hunk.new_lines, hunk.old_start, hunk.old_lines)
-    } else {
-        (hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines)
-    };
-
-    let mut patch = String::new();
-    patch.push_str(&format!("diff --git a/{git_path} b/{git_path}\n"));
-    patch.push_str(&format!("--- {old_header}\n"));
-    patch.push_str(&format!("+++ {new_header}\n"));
-    patch.push_str(&format!("@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"));
-
-    append_hunk_lines(&mut patch, hunk, reverse);
-
-    Ok(patch)
-}
-
-fn side_header(prefix: char, path: Option<&str>) -> String {
-    match path {
-        Some(path) => format!("{prefix}/{path}"),
-        None => DEV_NULL_PATH.to_string(),
+    // NGG-15 / NGG-52: native deltas own headers; partial renames are refused.
+    let selected_diff = live_diff(&repo, staged, reverse, Some(path))?;
+    if selected_diff.deltas().len() != 1 {
+        return Err(unsupported_partial());
     }
-}
-
-fn origin_prefix(origin: DiffLineOrigin) -> char {
-    match origin {
-        DiffLineOrigin::Context => ' ',
-        DiffLineOrigin::Addition => '+',
-        DiffLineOrigin::Deletion => '-',
+    let selected_delta = selected_diff.get_delta(0).ok_or_else(unsupported_partial)?;
+    if selected_delta.old_file().path_bytes() != delta.old_file().path_bytes()
+        || selected_delta.new_file().path_bytes() != delta.new_file().path_bytes()
+    {
+        return Err(unsupported_partial());
     }
-}
-
-fn reverse_origin(origin: DiffLineOrigin) -> DiffLineOrigin {
-    match origin {
-        DiffLineOrigin::Addition => DiffLineOrigin::Deletion,
-        DiffLineOrigin::Deletion => DiffLineOrigin::Addition,
-        DiffLineOrigin::Context => DiffLineOrigin::Context,
-    }
-}
-
-fn append_hunk_lines(patch: &mut String, hunk: &DiffHunk, reverse: bool) {
-    if reverse {
-        append_reversed_hunk_lines(patch, hunk);
-    } else {
-        for line in &hunk.lines {
-            append_patch_line(patch, line.origin, &line.content);
+    let selected_patch = Patch::from_diff(&selected_diff, 0)
+        .map_err(|err| staging_err("selected_patch", err))?
+        .ok_or_else(unsupported_partial)?;
+    let mut matching_hunks = 0;
+    for index in 0..selected_patch.num_hunks() {
+        let (hunk, _) =
+            selected_patch.hunk(index).map_err(|err| staging_err("selected_hunk", err))?;
+        if (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
+            == selected_range
+        {
+            matching_hunks += 1;
         }
     }
-}
-
-fn append_reversed_hunk_lines(patch: &mut String, hunk: &DiffHunk) {
-    let mut changes = Vec::new();
-
-    for line in &hunk.lines {
-        if line.origin == DiffLineOrigin::Context {
-            append_reversed_changes(patch, &changes);
-            changes.clear();
-            append_patch_line(patch, line.origin, &line.content);
-        } else {
-            changes.push(line);
-        }
+    if matching_hunks != 1 {
+        return Err(unsupported_partial());
     }
-
-    append_reversed_changes(patch, &changes);
+    let mut options = ApplyOptions::new();
+    options.hunk_callback(|hunk| {
+        hunk.is_some_and(|hunk| {
+            (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines())
+                == selected_range
+        })
+    });
+    if before != snapshot(&repo)? {
+        return Err(selection_error());
+    }
+    repo.apply(&selected_diff, location, Some(&mut options))
+        .map_err(|err| staging_err("apply_selected_hunk", err))
 }
 
-fn append_reversed_changes(patch: &mut String, changes: &[&DiffLine]) {
-    for origin in [DiffLineOrigin::Addition, DiffLineOrigin::Deletion] {
-        for line in changes {
-            if line.origin == origin {
-                append_patch_line(patch, reverse_origin(origin), &line.content);
+fn find_selection(
+    snapshot: &Oid,
+    diff: &Diff<'_>,
+    selection: &HunkSelection,
+    staged: bool,
+) -> Result<(usize, usize), Error> {
+    for file_index in 0..diff.deltas().len() {
+        let patch = Patch::from_diff(diff, file_index)
+            .map_err(|err| staging_err("selection_patch", err))?;
+        if let Some(patch) = patch {
+            for hunk_index in 0..patch.num_hunks() {
+                if selection_id(snapshot, diff, file_index, hunk_index, staged)? == selection.id {
+                    return Ok((file_index, hunk_index));
+                }
             }
         }
     }
+    Err(selection_error())
 }
 
-fn append_patch_line(patch: &mut String, origin: DiffLineOrigin, content: &str) {
-    patch.push(origin_prefix(origin));
-    patch.push_str(content);
-
-    if !content.ends_with('\n') {
-        patch.push('\n');
-        patch.push_str(NO_NEWLINE_MARKER);
+pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
+    let mut bytes = Vec::new();
+    let root = repo.workdir().ok_or_else(unsupported_partial)?;
+    append_digest(&mut bytes, root.as_os_str().as_encoded_bytes())?;
+    let mut index = repo.index().map_err(|err| staging_err("snapshot_index", err))?;
+    index.read(true).map_err(|err| staging_err("snapshot_index_read", err))?;
+    let index_path = index.path().ok_or_else(unsupported_partial)?;
+    match std::fs::read(index_path) {
+        Ok(content) => {
+            bytes.push(1);
+            append_digest(&mut bytes, &content)?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => bytes.push(0),
+        Err(err) => return Err(snapshot_io(err)),
     }
+    match head_commit(repo)? {
+        Some(commit) => {
+            bytes.push(1);
+            bytes.extend_from_slice(commit.id().as_bytes());
+        }
+        None => bytes.push(0),
+    }
+    snapshot_directory(root, root, &mut bytes)?;
+    Oid::hash_object(git2::ObjectType::Blob, &bytes).map_err(|err| staging_err(SNAPSHOT_IO, err))
+}
+
+fn snapshot_directory(root: &Path, directory: &Path, bytes: &mut Vec<u8>) -> Result<(), Error> {
+    let mut entries = std::fs::read_dir(directory)
+        .map_err(snapshot_io)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(snapshot_io)?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        if directory == root && entry.file_name() == ".git" {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path).map_err(snapshot_io)?;
+        append_digest(bytes, path.as_os_str().as_encoded_bytes())?;
+        append_permissions(bytes, &metadata);
+        if metadata.is_symlink() {
+            bytes.push(b'l');
+            let target = std::fs::read_link(&path).map_err(snapshot_io)?;
+            append_digest(bytes, target.as_os_str().as_encoded_bytes())?;
+        } else if metadata.is_dir() {
+            bytes.push(b'd');
+            snapshot_directory(root, &path, bytes)?;
+        } else if metadata.is_file() {
+            bytes.push(b'f');
+            let oid = Oid::hash_file(git2::ObjectType::Blob, &path)
+                .map_err(|err| staging_err(SNAPSHOT_IO, err))?;
+            bytes.extend_from_slice(oid.as_bytes());
+        } else {
+            return Err(unsupported_partial());
+        }
+    }
+    Ok(())
+}
+
+fn append_digest(bytes: &mut Vec<u8>, content: &[u8]) -> Result<(), Error> {
+    let oid = Oid::hash_object(git2::ObjectType::Blob, content)
+        .map_err(|err| staging_err(SNAPSHOT_IO, err))?;
+    bytes.extend_from_slice(oid.as_bytes());
+    Ok(())
+}
+
+fn snapshot_io(err: std::io::Error) -> Error {
+    Error::Staging { operation: SNAPSHOT_IO, detail: err.to_string() }
 }
 
 fn staging_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Staging { operation, detail: err.message().to_string() }
 }
 
-fn validate_patch_path(repo: &Repository, path: Option<&str>) -> Result<(), Error> {
-    if let Some(path) = path {
-        validated_repo_path(repo, path)?;
+fn validate_partial_path(repo: &Repository, path: &str) -> Result<(), Error> {
+    let mut target = repo.workdir().ok_or_else(unsupported_partial)?.to_path_buf();
+    for component in Path::new(path).components() {
+        let name = component.as_os_str().to_str().ok_or_else(unsupported_partial)?;
+        if name.eq_ignore_ascii_case(".git") {
+            return Err(unsupported_partial());
+        }
+        target.push(component);
+        if std::fs::symlink_metadata(&target).map_err(snapshot_io)?.is_symlink() {
+            return Err(unsupported_partial());
+        }
+    }
+    if !std::fs::symlink_metadata(target).map_err(snapshot_io)?.is_file() {
+        return Err(unsupported_partial());
     }
     Ok(())
 }
 
-fn validate_hunk(hunk: &DiffHunk) -> Result<(), Error> {
-    let header = match hunk.header.strip_suffix('\n') {
-        Some(header) => header,
-        None => &hunk.header,
-    };
-    if header.is_empty() || header.contains('\0') || header.contains(['\r', '\n']) {
-        return Err(Error::Validation { reason: "hunk header is invalid".to_string() });
-    }
-    for line in &hunk.lines {
-        let newline_count = line.content.bytes().filter(|byte| *byte == b'\n').count();
-        if line.content.contains('\0')
-            || newline_count > 1
-            || (newline_count == 1 && !line.content.ends_with('\n'))
-        {
-            return Err(Error::Validation { reason: "hunk line content is invalid".to_string() });
-        }
-    }
-    Ok(())
+#[cfg(unix)]
+fn append_permissions(bytes: &mut Vec<u8>, metadata: &std::fs::Metadata) {
+    use std::os::unix::fs::PermissionsExt;
+    bytes.extend_from_slice(&metadata.permissions().mode().to_le_bytes());
+}
+
+#[cfg(not(unix))]
+fn append_permissions(bytes: &mut Vec<u8>, metadata: &std::fs::Metadata) {
+    bytes.push(u8::from(metadata.permissions().readonly()));
 }

@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable};
+use redb::Database;
 use std::path::PathBuf;
 
 fn scratch_path(name: &str) -> PathBuf {

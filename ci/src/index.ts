@@ -1,6 +1,6 @@
 import { Container, Directory, dag, func, object } from '@dagger.io/dagger'
 
-const RUST_IMAGE = 'rust:1.82-bookworm'
+const RUST_IMAGE = 'rust:1.98-bookworm'
 const NODE_IMAGE = 'node:22-bookworm'
 
 @object()

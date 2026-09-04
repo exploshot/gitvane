@@ -33,7 +33,6 @@ export const SHELL_COPY = {
   ipcFailed: 'IPC invocation failed',
   invalidDto: 'IPC response shape did not match the expected DTO',
   changes: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`,
-  agentsActive: (count: number) => `${count} ${count === 1 ? 'agent' : 'agents'} active`,
 } as const
 
 export const DASHBOARD_COPY = {
@@ -52,6 +51,5 @@ export const DASHBOARD_COPY = {
   dispatch: 'Dispatch an agent',
   dispatchDescription: 'Describe a task in natural language — it branches into a worktree and opens a local PR when done.',
   dispatchAction: 'New agent task',
-  reviewsNeeded: (count: number) => `${count} ${count === 1 ? 'pull request needs' : 'pull requests need'} you`,
   storageUnavailable: 'Recent repositories could not be saved on this device.',
 } as const

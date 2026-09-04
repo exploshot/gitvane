@@ -5,15 +5,11 @@ import { useRepositoryStore } from '@/stores/repository'
 
 interface ShellState {
   activeView: ShellView
-  pullRequestsAwaitingReview: number
-  agentsRunning: number
 }
 
 export const useShellStore = defineStore('shell', {
   state: (): ShellState => ({
     activeView: 'home',
-    pullRequestsAwaitingReview: 0,
-    agentsRunning: 0,
   }),
   getters: {
     repositoryOpen(): boolean {

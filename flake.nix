@@ -90,7 +90,7 @@
             ] ++ linuxTauriDeps ++ darwinTauriDeps;
 
             shellHook = ''
-              export PATH="$HOME/.local/bin:$PATH"
+              export PATH="$PWD/tools/agent-queue:$HOME/.local/bin:$PATH"
             '';
           };
         });

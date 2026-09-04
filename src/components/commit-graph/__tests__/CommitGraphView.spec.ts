@@ -41,6 +41,8 @@ describe('CommitGraphView', () => {
     await nextTick()
 
     expect(wrapper.get('p.font-medium').text()).toBe(REPOSITORY_COPY.errorHeading)
+    expect(wrapper.get('p.font-medium').element.parentElement?.parentElement?.classList.contains('text-red')).toBe(true)
+    expect(wrapper.get('p.text-sm').classes()).toContain('text-red')
     expect(wrapper.get('p.text-sm').text()).toBe(`${REPOSITORY_ERROR.code}: ${REPOSITORY_ERROR.message}`)
   })
 

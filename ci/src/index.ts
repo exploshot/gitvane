@@ -111,6 +111,18 @@ export class Ci {
   }
 
   @func()
+  async agentqTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return dag.container()
+      .from('python:3.13-trixie')
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git', 'make'])
+      .withMountedDirectory('/src', source)
+      .withWorkdir('/src')
+      .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/agent-queue/tests'); assert suite.countTestCases() > 0, 'no AgentQ tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
+      .stdout()
+  }
+
+  @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true): Promise<string> {
     let rust = this.rustToolchainContainer(source)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
@@ -128,7 +140,8 @@ export class Ci {
     const typecheckOutput = await this.typecheck(source)
     const eslintOutput = await this.eslint(source)
     const frontendOutput = await this.vitest(source)
-    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}`
+    const agentqOutput = await this.agentqTests(source)
+    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}\n${agentqOutput}`
   }
 
   @func()

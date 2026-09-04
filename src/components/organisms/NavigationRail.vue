@@ -2,7 +2,6 @@
 import { storeToRefs } from 'pinia'
 
 import GcBrandMark from '@/components/atoms/GcBrandMark.vue'
-import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import RailItem from '@/components/molecules/RailItem.vue'
@@ -12,7 +11,7 @@ import type { ShellView } from '@/constants/shell'
 import { useShellStore } from '@/stores/shell'
 
 const shell = useShellStore()
-const { activeView, repositoryOpen, pullRequestsAwaitingReview, agentsRunning } = storeToRefs(shell)
+const { activeView, repositoryOpen } = storeToRefs(shell)
 
 function navigate(view: ShellView): void {
   if (view === 'home' || repositoryOpen.value) shell.setActiveView(view)
@@ -30,13 +29,8 @@ function navigate(view: ShellView): void {
         :label="SHELL_COPY[destination.view]"
         :active="activeView === destination.view"
         :dimmed="destination.view !== 'home' && !repositoryOpen"
-        :present="destination.view === 'agents' && agentsRunning > 0"
         @select="navigate(destination.view)"
-      >
-        <template #badge>
-          <GcCountBadge v-if="destination.view === 'pullRequests' && pullRequestsAwaitingReview > 0" :count="pullRequestsAwaitingReview" />
-        </template>
-      </RailItem>
+      />
     </div>
     <div class="mt-auto flex flex-col items-center gap-gc-14 pb-gc-4">
       <button type="button" disabled :title="SHELL_COPY.searchUnavailable" :aria-label="SHELL_COPY.searchUnavailable" class="text-tx3">

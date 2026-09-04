@@ -1,0 +1,202 @@
+use std::cell::RefCell;
+
+use git2::{Delta, Diff, DiffBinary, DiffDelta, DiffHunk as GitDiffHunk, DiffLine as GitDiffLine};
+use git2::{DiffOptions, Repository, Tree};
+use shared_errors::Error;
+use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget};
+
+use crate::repository::{git_err, open_repository};
+
+pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
+    let repo = open_repository(repo_path)?;
+
+    let mut options = DiffOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
+
+    let diff = repo
+        .diff_index_to_workdir(None, Some(&mut options))
+        .map_err(|err| git_err("diff_index_to_workdir", err))?;
+
+    collect_diff_files(&diff)
+}
+
+pub fn diff_index_to_head(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
+    let repo = open_repository(repo_path)?;
+    let head_tree = head_tree(&repo)?;
+    let mut options = DiffOptions::new();
+
+    let diff = repo
+        .diff_tree_to_index(head_tree.as_ref(), None, Some(&mut options))
+        .map_err(|err| git_err("diff_tree_to_index", err))?;
+
+    collect_diff_files(&diff)
+}
+
+pub fn diff_tree_to_tree(
+    repo_path: &str,
+    old_sha: &str,
+    new_sha: &str,
+) -> Result<Vec<DiffFile>, Error> {
+    let repo = open_repository(repo_path)?;
+    let old_tree = resolve_tree(&repo, old_sha)?;
+    let new_tree = resolve_tree(&repo, new_sha)?;
+    let mut options = DiffOptions::new();
+
+    let diff = repo
+        .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
+        .map_err(|err| git_err("diff_tree_to_tree", err))?;
+
+    collect_diff_files(&diff)
+}
+
+pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, Error> {
+    match target {
+        DiffTarget::WorkdirToIndex => diff_workdir_to_index(repo_path),
+        DiffTarget::IndexToHead => diff_index_to_head(repo_path),
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            diff_tree_to_tree(repo_path, old_sha, new_sha)
+        }
+    }
+}
+
+fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
+    match repo.head() {
+        Ok(reference) => {
+            let commit =
+                reference.peel_to_commit().map_err(|err| git_err("head_peel_to_commit", err))?;
+            let tree = commit.tree().map_err(|err| git_err("head_commit_tree", err))?;
+            Ok(Some(tree))
+        }
+        Err(err)
+            if err.code() == git2::ErrorCode::UnbornBranch
+                || err.code() == git2::ErrorCode::NotFound =>
+        {
+            Ok(None)
+        }
+        Err(err) => Err(git_err("head", err)),
+    }
+}
+
+fn resolve_tree<'repo>(repo: &'repo Repository, sha: &str) -> Result<Tree<'repo>, Error> {
+    let object = repo.revparse_single(sha).map_err(|err| git_err("revparse_single", err))?;
+    let commit = object.peel_to_commit().map_err(|err| git_err("peel_to_commit", err))?;
+    commit.tree().map_err(|err| git_err("commit_tree", err))
+}
+
+#[derive(Default)]
+struct DiffAccumulator {
+    files: Vec<DiffFile>,
+    error: Option<Error>,
+}
+
+impl DiffAccumulator {
+    fn push_file(&mut self, delta: &DiffDelta<'_>) {
+        let old_path = delta.old_file().path().map(|p| p.to_string_lossy().into_owned());
+        let new_path = delta.new_file().path().map(|p| p.to_string_lossy().into_owned());
+        let status = file_status(delta.status());
+
+        self.files.push(DiffFile { old_path, new_path, status, binary: false, hunks: Vec::new() });
+    }
+
+    fn mark_binary(&mut self) {
+        match self.files.last_mut() {
+            Some(file) => file.binary = true,
+            None => self.error = Some(unexpected_callback_order("binary")),
+        }
+    }
+
+    fn push_hunk(&mut self, hunk: &GitDiffHunk<'_>) {
+        let header = String::from_utf8_lossy(hunk.header()).into_owned();
+        let new_hunk = DiffHunk {
+            header,
+            old_start: hunk.old_start(),
+            old_lines: hunk.old_lines(),
+            new_start: hunk.new_start(),
+            new_lines: hunk.new_lines(),
+            lines: Vec::new(),
+        };
+
+        match self.files.last_mut() {
+            Some(file) => file.hunks.push(new_hunk),
+            None => self.error = Some(unexpected_callback_order("hunk")),
+        }
+    }
+
+    fn push_line(&mut self, line: &GitDiffLine<'_>) {
+        let Some(origin) = line_origin(line.origin()) else {
+            return;
+        };
+
+        let content = String::from_utf8_lossy(line.content()).into_owned();
+        let new_line = DiffLine {
+            origin,
+            old_lineno: line.old_lineno(),
+            new_lineno: line.new_lineno(),
+            content,
+        };
+
+        match self.files.last_mut().and_then(|file| file.hunks.last_mut()) {
+            Some(hunk) => hunk.lines.push(new_line),
+            None => self.error = Some(unexpected_callback_order("line")),
+        }
+    }
+}
+
+fn unexpected_callback_order(callback: &'static str) -> Error {
+    Error::Diff { detail: format!("git2 diff callback order violated at {callback} callback") }
+}
+
+fn file_status(status: Delta) -> DiffFileStatus {
+    match status {
+        Delta::Added | Delta::Untracked => DiffFileStatus::Added,
+        Delta::Deleted => DiffFileStatus::Deleted,
+        Delta::Renamed => DiffFileStatus::Renamed,
+        Delta::Copied => DiffFileStatus::Copied,
+        Delta::Modified
+        | Delta::Typechange
+        | Delta::Unmodified
+        | Delta::Ignored
+        | Delta::Unreadable
+        | Delta::Conflicted => DiffFileStatus::Modified,
+    }
+}
+
+fn line_origin(origin: char) -> Option<DiffLineOrigin> {
+    match origin {
+        ' ' => Some(DiffLineOrigin::Context),
+        '+' => Some(DiffLineOrigin::Addition),
+        '-' => Some(DiffLineOrigin::Deletion),
+        _ => None,
+    }
+}
+
+fn collect_diff_files(diff: &Diff<'_>) -> Result<Vec<DiffFile>, Error> {
+    let accumulator = RefCell::new(DiffAccumulator::default());
+
+    let mut file_cb = |delta: DiffDelta<'_>, _progress: f32| -> bool {
+        accumulator.borrow_mut().push_file(&delta);
+        true
+    };
+    let mut binary_cb = |_delta: DiffDelta<'_>, _binary: DiffBinary<'_>| -> bool {
+        accumulator.borrow_mut().mark_binary();
+        true
+    };
+    let mut hunk_cb = |_delta: DiffDelta<'_>, hunk: GitDiffHunk<'_>| -> bool {
+        accumulator.borrow_mut().push_hunk(&hunk);
+        true
+    };
+    let mut line_cb =
+        |_delta: DiffDelta<'_>, _hunk: Option<GitDiffHunk<'_>>, line: GitDiffLine<'_>| -> bool {
+            accumulator.borrow_mut().push_line(&line);
+            true
+        };
+
+    diff.foreach(&mut file_cb, Some(&mut binary_cb), Some(&mut hunk_cb), Some(&mut line_cb))
+        .map_err(|err| git_err("diff_foreach", err))?;
+
+    let DiffAccumulator { files, error } = accumulator.into_inner();
+    match error {
+        Some(err) => Err(err),
+        None => Ok(files),
+    }
+}

@@ -6,5 +6,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::get_commit_graph,
         ipc::list_branches,
         ipc::get_repository_status,
+        ipc::get_diff,
     ])
 }

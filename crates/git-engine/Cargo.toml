@@ -12,3 +12,8 @@ path = "src/lib.rs"
 git2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+
+[dev-dependencies]
+git2 = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }

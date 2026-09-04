@@ -80,6 +80,28 @@ export class Ci {
   }
 
   @func()
+  async verify(source: Directory, tests: boolean = true): Promise<string> {
+    let rust = this.rustToolchainContainer(source)
+      .withExec(['cargo', 'fmt', '--all', '--', '--check'])
+      .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
+
+    if (tests) {
+      rust = rust.withExec(['cargo', 'test', '--workspace'])
+    }
+
+    const rustOutput = await rust.stdout()
+    if (!tests) {
+      return rustOutput
+    }
+
+    const frontendOutput = await this.frontendContainer(source)
+      .withExec(['pnpm', 'install', '--frozen-lockfile'])
+      .withExec(['pnpm', 'test'])
+      .stdout()
+    return `${rustOutput}\n${frontendOutput}`
+  }
+
+  @func()
   async vitest(source: Directory): Promise<string> {
     return this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])

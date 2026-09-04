@@ -126,3 +126,46 @@ pub enum DiffTarget {
     IndexToHead,
     TreeToTree { old_sha: String, new_sha: String },
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RebaseAction {
+    Pick,
+    Reword,
+    Edit,
+    Squash,
+    Fixup,
+    Drop,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseStep {
+    pub action: RebaseAction,
+    pub commit_oid: String,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RebasePlan {
+    pub upstream_oid: String,
+    pub head_oid: String,
+    pub steps: Vec<RebaseStep>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseExecution {
+    pub sequencer_head_oid: String,
+    pub applied_step_count: u32,
+    pub pause: Option<RebasePause>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RebasePause {
+    pub sequencer_path: String,
+    pub edit_commit_oid: String,
+    pub next_step_index: u32,
+}

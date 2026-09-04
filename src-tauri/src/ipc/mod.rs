@@ -1,4 +1,7 @@
-use shared_types::{BranchRef, CommitNode, DiffFile, DiffHunk, DiffTarget, RepositoryStatus};
+use shared_types::{
+    BranchRef, CommitNode, DiffFile, DiffHunk, DiffTarget, RebaseExecution, RebasePause,
+    RebasePlan, RepositoryStatus,
+};
 
 use crate::error::IpcError;
 
@@ -54,4 +57,38 @@ pub fn unstage_hunk(repo_path: String, file: DiffFile, hunk: DiffHunk) -> Result
 #[specta::specta]
 pub fn discard_hunk(repo_path: String, file: DiffFile, hunk: DiffHunk) -> Result<(), IpcError> {
     git_engine::discard_hunk(&repo_path, &file, &hunk).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn build_rebase_plan(
+    repo_path: String,
+    upstream_oid: String,
+    head_oid: String,
+) -> Result<RebasePlan, IpcError> {
+    git_engine::build_rebase_plan(&repo_path, &upstream_oid, &head_oid).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn parse_rebase_plan(repo_path: String, plan: RebasePlan) -> Result<RebasePlan, IpcError> {
+    git_engine::parse_rebase_plan(&repo_path, plan).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn execute_rebase_plan(
+    repo_path: String,
+    plan: RebasePlan,
+) -> Result<RebaseExecution, IpcError> {
+    git_engine::execute_rebase_plan(&repo_path, plan).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn continue_rebase_plan(
+    repo_path: String,
+    pause: RebasePause,
+) -> Result<RebaseExecution, IpcError> {
+    git_engine::continue_rebase_plan(&repo_path, pause).map_err(IpcError::from)
 }

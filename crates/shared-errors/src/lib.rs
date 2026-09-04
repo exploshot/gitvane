@@ -18,6 +18,24 @@ pub enum Error {
     #[error("rebase step '{step}' failed: {detail}")]
     Rebase { step: String, detail: String },
 
+    #[error("rebase plan must contain at least one step")]
+    RebasePlanEmpty,
+
+    #[error("rebase plan references commit outside its range: {oid}")]
+    RebasePlanCommitOutsideRange { oid: String },
+
+    #[error("rebase plan repeats commit: {oid}")]
+    RebasePlanDuplicateCommit { oid: String },
+
+    #[error("rebase plan omits commit from its range: {oid}")]
+    RebasePlanMissingCommit { oid: String },
+
+    #[error("rebase plan illegally reorders commits around merge: {merge_oid}")]
+    RebasePlanIllegalReorder { merge_oid: String },
+
+    #[error("rebase conflict while applying {commit_oid} in {sequencer_path:?}: {paths:?}")]
+    RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
+
     #[error("conflict resolution failed for {path}: {detail}")]
     Conflict { path: PathBuf, detail: String },
 

@@ -41,8 +41,7 @@ gate-lock-release:
 
 verify-fast: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	$(DAGGER_RUN) fmt-check --source=. && \
-	$(DAGGER_RUN) clippy --source=.
+	$(DAGGER_RUN) verify --source=. --tests=false
 
 verify: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
@@ -51,7 +50,7 @@ verify: gate-lock-acquire
 		exit 1; \
 	fi; \
 	rm -f .gate.log .gate.sha; \
-	if { $(DAGGER_RUN) fmt-check --source=. && $(DAGGER_RUN) clippy --source=. && $(DAGGER_RUN) test --source=. && $(DAGGER_RUN) vitest --source=.; } > .gate.raw.log 2>&1; then \
+	if $(DAGGER_RUN) verify --source=. > .gate.raw.log 2>&1; then \
 		{ echo "GATE GREEN"; echo "failing tests: none"; cat .gate.raw.log; } > .gate.log; \
 		rm -f .gate.raw.log; \
 		git rev-parse HEAD > .gate.sha; \

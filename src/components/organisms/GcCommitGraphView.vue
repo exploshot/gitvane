@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 
-import CommitGraphList from '@/components/commit-graph/CommitGraphList.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 
 const store = useRepositoryStore()
-const { loadState, error, commitGraph, branchNamesBySha } = storeToRefs(store)
+const { loadState, error, commitGraph } = storeToRefs(store)
 </script>
 
 <template>
@@ -26,6 +25,6 @@ const { loadState, error, commitGraph, branchNamesBySha } = storeToRefs(store)
     <div v-else-if="commitGraph.length === 0" class="flex flex-1 items-center justify-center text-neutral-500">
       {{ REPOSITORY_COPY.emptyGraph }}
     </div>
-    <CommitGraphList v-else :commits="commitGraph" :ref-names-by-sha="branchNamesBySha" class="flex-1" />
+    <slot v-else />
   </div>
 </template>

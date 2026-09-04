@@ -191,6 +191,7 @@ fn parse_rebase_plan_rejects_reordering_across_a_merge_commit() {
     write_file(&fixture.path, "file.txt", "side\n");
     let side = commit(&fixture.repository, "side", Some(side_target));
     let main = fixture.repository.find_commit(fixture.head).expect("main head must exist");
+    fixture.repository.set_head_detached(main.id()).expect("fixture head must detach to main");
     let side_commit = fixture.repository.find_commit(side).expect("side commit must exist");
     let mut index = fixture.repository.index().expect("fixture index must be readable");
     index

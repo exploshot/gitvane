@@ -1,0 +1,97 @@
+{
+  description = "NGG dev shell: Rust, node/pnpm, Tauri deps, Dagger, watchexec";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
+    rust-overlay.url = "github:oxalica/rust-overlay";
+    rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+
+  outputs = { self, nixpkgs, rust-overlay, flake-utils }:
+    flake-utils.lib.eachSystem
+      [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]
+      (system:
+        let
+          overlays = [ rust-overlay.overlays.default ];
+          pkgs = import nixpkgs { inherit system overlays; };
+          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+
+          daggerVersion = "0.21.9";
+          daggerSources = {
+            x86_64-linux = {
+              url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_linux_amd64.tar.gz";
+              sha256 = "33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982";
+            };
+            aarch64-linux = {
+              url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_linux_arm64.tar.gz";
+              sha256 = "3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a";
+            };
+            x86_64-darwin = {
+              url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_darwin_amd64.tar.gz";
+              sha256 = "2ed6e998d820bfb4800ed5644e1b9586f03078b14243c7fdf3bdd9e0eb0d5bfe";
+            };
+            aarch64-darwin = {
+              url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_darwin_arm64.tar.gz";
+              sha256 = "551a4d5432860547bf4f088181cbd0902668289171959de97568ea0f0ecb35ee";
+            };
+          };
+          daggerSrc = daggerSources.${system} or (throw "dagger-cli: unsupported system ${system}");
+          daggerCli = pkgs.stdenv.mkDerivation {
+            pname = "dagger-cli";
+            version = daggerVersion;
+            src = pkgs.fetchurl { inherit (daggerSrc) url sha256; };
+            sourceRoot = ".";
+            dontBuild = true;
+            dontConfigure = true;
+            installPhase = ''
+              mkdir -p $out/bin
+              install -m755 dagger $out/bin/dagger
+            '';
+          };
+
+          linuxTauriDeps = with pkgs;
+            lib.optionals stdenv.isLinux [
+              webkitgtk_4_1
+              gtk3
+              cairo
+              gdk-pixbuf
+              glib
+              dbus
+              openssl
+              librsvg
+              libsoup_3
+              patchelf
+            ];
+
+          darwinTauriDeps = with pkgs;
+            lib.optionals stdenv.isDarwin (
+              with pkgs.darwin.apple_sdk.frameworks; [
+                WebKit
+                AppKit
+                Security
+                CoreServices
+                Carbon
+                IOKit
+              ]
+            );
+        in
+        {
+          devShells.default = pkgs.mkShell {
+            buildInputs = [
+              rustToolchain
+              pkgs.nodejs_22
+              pkgs.nodePackages.pnpm
+              daggerCli
+              pkgs.watchexec
+              pkgs.pkg-config
+              pkgs.openssl
+              pkgs.direnv
+            ] ++ linuxTauriDeps ++ darwinTauriDeps;
+
+            shellHook = ''
+              export PATH="$HOME/.local/bin:$PATH"
+            '';
+          };
+        });
+}

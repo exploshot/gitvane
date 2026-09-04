@@ -1,0 +1,63 @@
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+
+DAGGER_ENGINE ?= tcp://internal-host.example:1234
+export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
+
+DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
+GATE_LOCK := .gate.lock
+TE_GATE_LOCK_WAIT ?= 0
+
+.PHONY: fmt lint test verify-fast verify generate-types gate-lock-acquire gate-lock-release
+
+fmt:
+	$(DAGGER_RUN) fmt --source=. export --path=.
+
+lint:
+	$(DAGGER_RUN) fmt-check --source=.
+	$(DAGGER_RUN) clippy --source=.
+
+test:
+	$(DAGGER_RUN) test --source=.
+	$(DAGGER_RUN) vitest --source=.
+
+generate-types:
+	$(DAGGER_RUN) generate-types --source=. export --path=src/types/generated
+
+gate-lock-acquire:
+	@command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
+	@waited=0; \
+	until mkdir "$(GATE_LOCK)" 2>/dev/null; do \
+		if [ "$$waited" -ge "$(TE_GATE_LOCK_WAIT)" ]; then \
+			echo "gate-lock: busy after $${waited}s, not retrying" >&2; \
+			exit 17; \
+		fi; \
+		sleep 1; waited=$$((waited + 1)); \
+	done
+
+gate-lock-release:
+	@rmdir "$(GATE_LOCK)" 2>/dev/null || true
+
+verify-fast: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) fmt-check --source=. && \
+	$(DAGGER_RUN) clippy --source=.
+
+verify: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	if [ -n "$$(git status --porcelain)" ]; then \
+		echo "verify refuses a dirty tree: commit or stash first" >&2; \
+		exit 1; \
+	fi; \
+	rm -f .gate.log .gate.sha; \
+	if { $(DAGGER_RUN) fmt-check --source=. && $(DAGGER_RUN) clippy --source=. && $(DAGGER_RUN) test --source=. && $(DAGGER_RUN) vitest --source=.; } > .gate.raw.log 2>&1; then \
+		{ echo "GATE GREEN"; echo "failing tests: none"; cat .gate.raw.log; } > .gate.log; \
+		rm -f .gate.raw.log; \
+		git rev-parse HEAD > .gate.sha; \
+		echo "GATE GREEN"; \
+	else \
+		{ echo "GATE RED"; echo "failing tests:"; grep -E "FAILED|^FAIL |Error: exit code:" .gate.raw.log || echo "  (see log below)"; echo "---"; cat .gate.raw.log; } > .gate.log; \
+		rm -f .gate.raw.log; \
+		echo "GATE RED"; \
+		exit 1; \
+	fi

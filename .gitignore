@@ -1,3 +1,17 @@
 master-plan.md
 __pycache__/
 *.pyc
+
+/target
+node_modules
+.env.dagger
+src/types/generated
+.gate.log
+.gate.sha
+dist
+.direnv
+ci/node_modules
+ci/dist
+src-tauri/target
+src-tauri/gen
+

@@ -12,6 +12,7 @@ use crate::status::get_repository_status;
 
 const ADD_OPERATION: &str = "add";
 const BRANCH_OPERATION: &str = "branch";
+const COMMONDIR_FILE: &str = "commondir";
 const CURRENT_WORKTREE_OPERATION: &str = "current_worktree";
 const FIND_OPERATION: &str = "find";
 const LIST_OPERATION: &str = "list";
@@ -272,8 +273,29 @@ fn ensure_worktree_within_repository(
 }
 
 fn main_worktree(repo: &Repository) -> Result<GitWorktree, Error> {
-    let main_repo =
-        Repository::open(repo.commondir()).map_err(|err| git_err(LIST_OPERATION, err))?;
+    if !repo.is_worktree() {
+        return GitWorktree::open_from_repository(repo)
+            .map_err(|err| worktree_err(LIST_OPERATION, err.message()));
+    }
+
+    let git_dir = canonicalize_path(repo.path(), LIST_OPERATION)?;
+    let commondir_path = git_dir.join(COMMONDIR_FILE);
+    let commondir = std::fs::read_to_string(&commondir_path)
+        .map_err(|err| worktree_err(LIST_OPERATION, &err.to_string()))?;
+    let commondir = Path::new(commondir.trim_end_matches(['\r', '\n']));
+    if commondir.as_os_str().is_empty() || commondir.is_absolute() {
+        return Err(invalid_worktree(LIST_OPERATION, "worktree common directory is invalid"));
+    }
+
+    let common_dir = canonicalize_path(&git_dir.join(commondir), LIST_OPERATION)?;
+    if !git_dir.starts_with(&common_dir) {
+        return Err(invalid_worktree(
+            LIST_OPERATION,
+            "worktree common directory resolves outside the git directory",
+        ));
+    }
+
+    let main_repo = Repository::open(&common_dir).map_err(|err| git_err(LIST_OPERATION, err))?;
     GitWorktree::open_from_repository(&main_repo)
         .map_err(|err| worktree_err(LIST_OPERATION, err.message()))
 }

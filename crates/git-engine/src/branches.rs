@@ -1,4 +1,4 @@
-use git2::{Branch, BranchType, ErrorCode, Oid, Repository};
+use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
@@ -71,9 +71,14 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
         let full_name = format!("refs/tags/{name}");
         let reference =
             repo.find_reference(&full_name).map_err(|err| git_err("find_tag_reference", err))?;
-        let Some(target) = reference.target() else {
-            continue;
+        let object = reference.peel(ObjectType::Any).map_err(|err| git_err("tag_peel", err))?;
+        let Some(commit) = object.as_commit() else {
+            return Err(Error::Git {
+                operation: "tag_target_not_commit",
+                detail: format!("tag {name} resolves to {:?}", object.kind()),
+            });
         };
+        let target = commit.id();
 
         out.push(BranchRef {
             name: name.to_string(),

@@ -82,4 +82,16 @@ describe('useRepositoryStore', () => {
     expect(store.error).toEqual({ code: 'repo', message: 'not a git repository' })
     expect(store.commitGraph).toEqual([])
   })
+
+  it('surfaces rejected IPC invocations as typed errors', async () => {
+    fetchCommitGraph.mockRejectedValue(new Error('backend disconnected'))
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+
+    const store = useRepositoryStore()
+    await store.loadRepository('/repo')
+
+    expect(store.loadState).toBe('error')
+    expect(store.error).toEqual({ code: 'ipc', message: 'backend disconnected' })
+  })
 })

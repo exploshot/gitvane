@@ -1,10 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[allow(dead_code)]
-struct AppState {
-    runtime: tokio::runtime::Runtime,
-}
-
 fn main() {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -18,7 +13,7 @@ fn main() {
 
     let result = tauri::Builder::default()
         .invoke_handler(specta_builder.invoke_handler())
-        .manage(AppState { runtime })
+        .manage(runtime)
         .run(tauri::generate_context!());
 
     if let Err(err) = result {

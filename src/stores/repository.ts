@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { fetchBranches, fetchCommitGraph, fetchRepositoryStatus } from '@/composables/useRepository'
-import type { BranchRef, CommitNode, IpcError, RepositoryStatus } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -43,6 +43,13 @@ function isBranchRefArray(value: unknown): value is BranchRef[] {
   return Array.isArray(value) && value.every(isBranchRef)
 }
 
+function rejectedIpcError(reason: unknown): IpcError {
+  if (reason instanceof Error) {
+    return { code: 'ipc', message: reason.message }
+  }
+  return { code: 'ipc', message: 'IPC invocation failed' }
+}
+
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
     repoPath: null,
@@ -72,11 +79,21 @@ export const useRepositoryStore = defineStore('repository', {
       this.branches = []
       this.status = null
 
-      const [graphResult, branchesResult, statusResult] = await Promise.all([
-        fetchCommitGraph(repoPath),
-        fetchBranches(repoPath),
-        fetchRepositoryStatus(repoPath),
-      ])
+      let graphResult: Result<CommitNode[], IpcError>
+      let branchesResult: Result<BranchRef[], IpcError>
+      let statusResult: Result<RepositoryStatus, IpcError>
+
+      try {
+        [graphResult, branchesResult, statusResult] = await Promise.all([
+          fetchCommitGraph(repoPath),
+          fetchBranches(repoPath),
+          fetchRepositoryStatus(repoPath),
+        ])
+      } catch (reason: unknown) {
+        this.loadState = 'error'
+        this.error = rejectedIpcError(reason)
+        return
+      }
 
       if (graphResult.status === 'error') {
         this.loadState = 'error'

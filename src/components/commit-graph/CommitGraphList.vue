@@ -1,0 +1,81 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+
+import CommitGraphCanvas from '@/components/commit-graph/CommitGraphCanvas.vue'
+import CommitGraphRow from '@/components/commit-graph/CommitGraphRow.vue'
+import { computeCommitGraphLayout, countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
+import {
+  COMMIT_GRAPH_LANE_WIDTH_PX,
+  COMMIT_GRAPH_MAX_LANES_RENDERED,
+  COMMIT_GRAPH_OVERSCAN_ROWS,
+  COMMIT_ROW_HEIGHT_PX,
+} from '@/constants/graph'
+import type { CommitNode } from '@/types/generated/bindings'
+
+const props = defineProps<{
+  commits: readonly CommitNode[]
+  refNamesBySha: ReadonlyMap<string, string[]>
+}>()
+
+const containerRef = ref<HTMLDivElement | null>(null)
+const scrollTop = ref(0)
+const viewportHeight = ref(0)
+let resizeObserver: ResizeObserver | null = null
+
+const layout = computed(() => computeCommitGraphLayout(props.commits))
+const laneCount = computed(() => Math.min(COMMIT_GRAPH_MAX_LANES_RENDERED, countCommitGraphLanes(layout.value)))
+const railWidthPx = computed(() => laneCount.value * COMMIT_GRAPH_LANE_WIDTH_PX)
+const totalHeightPx = computed(() => props.commits.length * COMMIT_ROW_HEIGHT_PX)
+
+const visibleRange = computed(() => {
+  const first = Math.max(0, Math.floor(scrollTop.value / COMMIT_ROW_HEIGHT_PX) - COMMIT_GRAPH_OVERSCAN_ROWS)
+  const visibleCount = Math.ceil(viewportHeight.value / COMMIT_ROW_HEIGHT_PX) + COMMIT_GRAPH_OVERSCAN_ROWS * 2
+  const last = Math.min(props.commits.length, first + visibleCount)
+  return { first, last }
+})
+
+const visibleRows = computed(() => layout.value.slice(visibleRange.value.first, visibleRange.value.last))
+
+function onScroll(event: Event): void {
+  scrollTop.value = (event.target as HTMLDivElement).scrollTop
+}
+
+watch(containerRef, (el) => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  if (el === null) return
+  viewportHeight.value = el.clientHeight
+  resizeObserver = new ResizeObserver((entries) => {
+    const entry = entries[0]
+    if (entry !== undefined) viewportHeight.value = entry.contentRect.height
+  })
+  resizeObserver.observe(el)
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+})
+</script>
+
+<template>
+  <div ref="containerRef" class="h-full overflow-y-auto" @scroll="onScroll">
+    <div class="relative" :style="{ height: `${totalHeightPx}px` }">
+      <CommitGraphCanvas
+        :rows="visibleRows"
+        :row-height="COMMIT_ROW_HEIGHT_PX"
+        :row-offset="visibleRange.first"
+        :lane-count="laneCount"
+        class="absolute left-0"
+        :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, width: `${railWidthPx}px` }"
+      />
+      <CommitGraphRow
+        v-for="graphRow in visibleRows"
+        :key="graphRow.sha"
+        :commit="commits[graphRow.row]!"
+        :ref-names="refNamesBySha.get(graphRow.sha) ?? []"
+        class="absolute right-0"
+        :style="{ top: `${graphRow.row * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px`, left: `${railWidthPx}px` }"
+      />
+    </div>
+  </div>
+</template>

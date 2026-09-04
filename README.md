@@ -1,5 +1,9 @@
 # GitVane
 
+Desktop Git client; **NGG** is the repository name.
+[Current architecture and open decisions](CLAUDE.md#2-target-architecture-from-master-planmd) ·
+[Proposed maintained plan](docs/architecture-plan.md) (NGG-49).
+
 ## Generated IPC bindings (NGG-32)
 
 `src/types/generated/` stays out of Git. Rust commands registered in

@@ -1,0 +1,291 @@
+use std::path::{Component, Path, PathBuf};
+
+use git2::{
+    BranchType, ErrorCode, Repository, Worktree as GitWorktree, WorktreeAddOptions,
+    WorktreeLockStatus, WorktreePruneOptions,
+};
+use shared_errors::Error;
+use shared_types::{Worktree, WorktreeState};
+
+use crate::repository::{git_err, open_repository};
+use crate::status::get_repository_status;
+
+const ADD_OPERATION: &str = "add";
+const BRANCH_OPERATION: &str = "branch";
+const CURRENT_WORKTREE_OPERATION: &str = "current_worktree";
+const FIND_OPERATION: &str = "find";
+const LIST_OPERATION: &str = "list";
+const PRUNE_OPERATION: &str = "prune";
+const STATE_OPERATION: &str = "state";
+
+pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut worktrees = Vec::new();
+
+    let primary = GitWorktree::open_from_repository(&repo)
+        .map_err(|err| worktree_err(LIST_OPERATION, err.message()))?;
+    worktrees.push(worktree_record(&primary)?);
+
+    let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
+    for name in names.iter() {
+        let name =
+            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        let record = worktree_record(&worktree)?;
+        if !worktrees.iter().any(|listed| listed.path == record.path) {
+            worktrees.push(record);
+        }
+    }
+
+    Ok(worktrees)
+}
+
+pub fn add_worktree(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+) -> Result<WorktreeState, Error> {
+    validate_worktree_name(name)?;
+    validate_branch_name(branch_name)?;
+
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, ADD_OPERATION)?;
+    let branch = find_or_create_branch(&repo, branch_name)?;
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let worktree = repo
+        .worktree(name, &target_path, Some(&options))
+        .map_err(|err| git_err(ADD_OPERATION, err))?;
+
+    worktree_state(&repo, &worktree)
+}
+
+pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, PRUNE_OPERATION)?;
+    let worktree = find_worktree_at_path(&repo, &target_path)?;
+    let state = worktree_state(&repo, &worktree)?;
+
+    if state.is_current {
+        return Err(invalid_worktree(
+            PRUNE_OPERATION,
+            "the repository's current worktree cannot be removed",
+        ));
+    }
+
+    if state.worktree.locked {
+        return Err(invalid_worktree(PRUNE_OPERATION, "locked worktrees cannot be removed"));
+    }
+
+    let mut options = WorktreePruneOptions::new();
+    options.valid(true).working_tree(true);
+    worktree.prune(Some(&mut options)).map_err(|err| git_err(PRUNE_OPERATION, err))?;
+    Ok(state)
+}
+
+pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
+    let repo = open_repository(repo_path)?;
+    let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
+    let mut pruned = Vec::new();
+
+    for name in names.iter() {
+        let name =
+            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
+            let record = worktree_record(&worktree)?;
+            worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
+            pruned.push(record);
+        }
+    }
+
+    Ok(pruned)
+}
+
+pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, worktree_path, STATE_OPERATION)?;
+    let worktree = find_worktree_at_path(&repo, &target_path)?;
+    worktree_state(&repo, &worktree)
+}
+
+fn find_or_create_branch<'repo>(
+    repo: &'repo Repository,
+    branch_name: &str,
+) -> Result<git2::Branch<'repo>, Error> {
+    match repo.find_branch(branch_name, BranchType::Local) {
+        Ok(branch) => Ok(branch),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            let head = repo.head().map_err(|err| git_err(BRANCH_OPERATION, err))?;
+            let commit = head.peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?;
+            repo.branch(branch_name, &commit, false).map_err(|err| git_err(BRANCH_OPERATION, err))
+        }
+        Err(err) => Err(git_err(BRANCH_OPERATION, err)),
+    }
+}
+
+fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWorktree, Error> {
+    let primary = GitWorktree::open_from_repository(repo)
+        .map_err(|err| worktree_err(FIND_OPERATION, err.message()))?;
+    if paths_match(primary.path(), target_path)? {
+        return Ok(primary);
+    }
+
+    let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
+    for name in names.iter() {
+        let name =
+            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        if paths_match(worktree.path(), target_path)? {
+            return Ok(worktree);
+        }
+    }
+
+    Err(invalid_worktree(FIND_OPERATION, "no worktree matches the requested path"))
+}
+
+fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeState, Error> {
+    let worktree_path = worktree.path();
+    let current_path = repository_workdir(repo)?;
+    let is_current = paths_match(worktree_path, &current_path)?;
+    let path = path_as_string(worktree_path, STATE_OPERATION)?;
+    let status = get_repository_status(&path)?;
+
+    Ok(WorktreeState { worktree: worktree_record(worktree)?, is_current, status })
+}
+
+fn worktree_record(worktree: &GitWorktree) -> Result<Worktree, Error> {
+    let locked = match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
+        WorktreeLockStatus::Unlocked => false,
+        WorktreeLockStatus::Locked(_) => true,
+    };
+    let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
+    if prunable {
+        return Ok(Worktree {
+            path: path_as_string(worktree.path(), STATE_OPERATION)?,
+            branch_name: None,
+            head_oid: None,
+            locked,
+            prunable,
+        });
+    }
+
+    let repo = Repository::open(worktree.path()).map_err(|err| git_err(STATE_OPERATION, err))?;
+    let (branch_name, head_oid) = head_details(&repo)?;
+
+    Ok(Worktree {
+        path: path_as_string(worktree.path(), STATE_OPERATION)?,
+        branch_name,
+        head_oid,
+        locked,
+        prunable,
+    })
+}
+
+fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
+    match repo.head() {
+        Ok(head) => {
+            Ok((head.shorthand().map(str::to_string), head.target().map(|oid| oid.to_string())))
+        }
+        Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
+            Ok((None, None))
+        }
+        Err(err) => Err(git_err(STATE_OPERATION, err)),
+    }
+}
+
+fn resolve_worktree_path(
+    repo: &Repository,
+    input: &str,
+    operation: &'static str,
+) -> Result<PathBuf, Error> {
+    let relative_path = Path::new(input);
+    if relative_path.as_os_str().is_empty() || input.contains('\0') {
+        return Err(invalid_worktree(operation, "worktree path cannot be empty"));
+    }
+
+    if relative_path.is_absolute() || has_parent_component(relative_path) {
+        return Err(invalid_worktree(
+            operation,
+            "worktree path must be relative and cannot traverse outside the repository",
+        ));
+    }
+
+    let root = repository_workdir(repo)?;
+    let root = canonicalize_path(&root, operation)?;
+    let target = root.join(relative_path);
+    let existing_ancestor = nearest_existing_ancestor(&target, operation)?;
+    let canonical_ancestor = canonicalize_path(&existing_ancestor, operation)?;
+
+    if !canonical_ancestor.starts_with(&root) {
+        return Err(invalid_worktree(operation, "worktree path resolves outside the repository"));
+    }
+
+    Ok(target)
+}
+
+fn repository_workdir(repo: &Repository) -> Result<PathBuf, Error> {
+    repo.workdir().map(Path::to_path_buf).ok_or_else(|| {
+        worktree_err(CURRENT_WORKTREE_OPERATION, "bare repositories have no worktree")
+    })
+}
+
+fn nearest_existing_ancestor(path: &Path, operation: &'static str) -> Result<PathBuf, Error> {
+    let mut candidate = path.to_path_buf();
+    loop {
+        if candidate.exists() {
+            return Ok(candidate);
+        }
+        let parent = candidate.parent().ok_or_else(|| {
+            invalid_worktree(operation, "worktree path has no existing repository ancestor")
+        })?;
+        candidate = parent.to_path_buf();
+    }
+}
+
+fn canonicalize_path(path: &Path, operation: &'static str) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|err| worktree_err(operation, &err.to_string()))
+}
+
+fn paths_match(first: &Path, second: &Path) -> Result<bool, Error> {
+    Ok(canonicalize_path(first, FIND_OPERATION)? == canonicalize_path(second, FIND_OPERATION)?)
+}
+
+fn path_as_string(path: &Path, operation: &'static str) -> Result<String, Error> {
+    path.to_str()
+        .map(str::to_string)
+        .ok_or_else(|| worktree_err(operation, "worktree path is not UTF-8"))
+}
+
+fn has_parent_component(path: &Path) -> bool {
+    path.components().any(|component| matches!(component, Component::ParentDir))
+}
+
+fn validate_worktree_name(name: &str) -> Result<(), Error> {
+    validate_name(name, "worktree name")
+}
+
+fn validate_branch_name(name: &str) -> Result<(), Error> {
+    validate_name(name, "branch name")
+}
+
+fn validate_name(name: &str, kind: &str) -> Result<(), Error> {
+    let name_path = Path::new(name);
+    if name.is_empty()
+        || name.contains('\0')
+        || name_path.is_absolute()
+        || has_parent_component(name_path)
+    {
+        return Err(invalid_worktree(ADD_OPERATION, &format!("{kind} is invalid")));
+    }
+    Ok(())
+}
+
+fn invalid_worktree(operation: &'static str, reason: &str) -> Error {
+    Error::Worktree { operation, detail: reason.to_string() }
+}
+
+fn worktree_err(operation: &'static str, detail: &str) -> Error {
+    Error::Worktree { operation, detail: detail.to_string() }
+}

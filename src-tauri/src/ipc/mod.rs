@@ -1,6 +1,6 @@
 use shared_types::{
     BranchRef, CommitNode, ConflictResolution, DiffFile, DiffHunk, DiffTarget, MergeConflict,
-    RebaseExecution, RebasePause, RebasePlan, RepositoryStatus,
+    RebaseExecution, RebasePause, RebasePlan, RepositoryStatus, Worktree, WorktreeState,
 };
 
 use crate::error::IpcError;
@@ -106,4 +106,46 @@ pub fn resolve_merge_conflicts(
     resolutions: Vec<ConflictResolution>,
 ) -> Result<(), IpcError> {
     git_engine::resolve_merge_conflicts(&repo_path, &resolutions).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcError> {
+    git_engine::list_worktrees(&repo_path).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn add_worktree(
+    repo_path: String,
+    name: String,
+    worktree_path: String,
+    branch_name: String,
+) -> Result<WorktreeState, IpcError> {
+    git_engine::add_worktree(&repo_path, &name, &worktree_path, &branch_name)
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn remove_worktree(
+    repo_path: String,
+    worktree_path: String,
+) -> Result<WorktreeState, IpcError> {
+    git_engine::remove_worktree(&repo_path, &worktree_path).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn prune_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcError> {
+    git_engine::prune_worktrees(&repo_path).map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_worktree_state(
+    repo_path: String,
+    worktree_path: String,
+) -> Result<WorktreeState, IpcError> {
+    git_engine::get_worktree_state(&repo_path, &worktree_path).map_err(IpcError::from)
 }

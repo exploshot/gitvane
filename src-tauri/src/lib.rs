@@ -18,5 +18,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::continue_rebase_plan,
         ipc::get_merge_conflicts,
         ipc::resolve_merge_conflicts,
+        ipc::list_worktrees,
+        ipc::add_worktree,
+        ipc::remove_worktree,
+        ipc::prune_worktrees,
+        ipc::get_worktree_state,
     ])
 }

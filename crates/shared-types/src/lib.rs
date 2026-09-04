@@ -210,3 +210,21 @@ pub struct ConflictResolution {
     pub path: String,
     pub choice: ConflictResolutionChoice,
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Worktree {
+    pub path: String,
+    pub branch_name: Option<String>,
+    pub head_oid: Option<String>,
+    pub locked: bool,
+    pub prunable: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeState {
+    pub worktree: Worktree,
+    pub is_current: bool,
+    pub status: RepositoryStatus,
+}

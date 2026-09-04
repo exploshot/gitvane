@@ -1,0 +1,202 @@
+use std::path::{Path, PathBuf};
+use std::process;
+
+use git2::{Repository, Signature};
+use shared_errors::Error;
+
+const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
+const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
+const EXPECTED_PRUNED_WORKTREE_COUNT: usize = 1;
+const FEATURE_BRANCH: &str = "feature";
+const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
+const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
+const PRUNABLE_BRANCH: &str = "prunable";
+const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
+const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
+
+struct Fixture {
+    path: PathBuf,
+    repo: Repository,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn scratch_repo_path(name: &str) -> PathBuf {
+    let mut path = std::env::temp_dir();
+    path.push(format!("ngg-git-engine-test-worktrees-{name}-{}", process::id()));
+    path
+}
+
+fn test_signature() -> Signature<'static> {
+    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
+}
+
+fn build_fixture(name: &str) -> Fixture {
+    let path = scratch_repo_path(name);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
+    let repo = Repository::init(&path).expect("repository must be initializable");
+    std::fs::write(path.join("README.md"), "fixture\n").expect("fixture file must be writable");
+
+    let mut index = repo.index().expect("index must be readable");
+    index.add_path(Path::new("README.md")).expect("fixture file must be stageable");
+    index.write().expect("index must be writable");
+
+    let tree_oid = index.write_tree().expect("tree must be writable from index");
+    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
+    let signature = test_signature();
+    repo.commit(Some("HEAD"), &signature, &signature, "initial commit", &tree, &[])
+        .expect("initial commit must succeed");
+    drop(tree);
+    drop(index);
+
+    Fixture { path, repo }
+}
+
+fn repo_path(fixture: &Fixture) -> &str {
+    fixture.path.to_str().expect("scratch path must be valid UTF-8")
+}
+
+fn worktree_path(fixture: &Fixture, relative_path: &str) -> PathBuf {
+    fixture.path.join(relative_path)
+}
+
+fn assert_population_and_count(actual: usize, expected: usize, minimum_population: usize) {
+    assert!(
+        actual >= minimum_population,
+        "expected a runtime population of at least {minimum_population}, got {actual}"
+    );
+    assert_eq!(actual, expected, "unexpected worktree count");
+}
+
+#[test]
+fn add_list_and_get_state_report_the_created_worktree() {
+    let fixture = build_fixture("add-list-state");
+    let state = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("worktree must be created");
+
+    assert_eq!(state.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
+    let expected_head_oid = fixture
+        .repo
+        .head()
+        .expect("fixture head must be readable")
+        .target()
+        .expect("fixture head must have a target")
+        .to_string();
+    assert_eq!(state.worktree.head_oid.as_deref(), Some(expected_head_oid.as_str()));
+    assert!(!state.is_current, "new worktree must not be current");
+    assert!(!state.worktree.locked, "new worktree must not be locked");
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    let expected_worktree_path =
+        worktree_path(&fixture, FEATURE_WORKTREE_PATH).to_string_lossy().into_owned();
+    assert!(
+        worktrees.iter().any(|worktree| worktree.path == expected_worktree_path),
+        "created worktree must be listed"
+    );
+
+    let selected = git_engine::get_worktree_state(repo_path(&fixture), FEATURE_WORKTREE_PATH)
+        .expect("worktree state must be available");
+    assert_eq!(selected.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
+    assert!(!selected.is_current, "selected linked worktree must not be current");
+}
+
+#[test]
+fn remove_worktree_deletes_a_repository_relative_worktree() {
+    let fixture = build_fixture("remove");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("worktree must be created");
+
+    let removed = git_engine::remove_worktree(repo_path(&fixture), FEATURE_WORKTREE_PATH)
+        .expect("worktree must be removed");
+    assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
+    assert!(!worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}
+
+#[test]
+fn prune_worktrees_removes_prunable_worktree_metadata() {
+    let fixture = build_fixture("prune");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+    )
+    .expect("worktree must be created");
+    std::fs::remove_dir_all(worktree_path(&fixture, PRUNABLE_WORKTREE_PATH))
+        .expect("worktree directory must be removable");
+
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("worktrees must prune");
+    assert_population_and_count(
+        pruned.len(),
+        EXPECTED_PRUNED_WORKTREE_COUNT,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    assert_eq!(
+        pruned[0].path,
+        worktree_path(&fixture, PRUNABLE_WORKTREE_PATH).to_string_lossy().into_owned()
+    );
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}
+
+#[test]
+fn worktree_paths_reject_traversal_and_absolute_escapes() {
+    let fixture = build_fixture("path-validation");
+
+    let traversal = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "../escape",
+        FEATURE_BRANCH,
+    )
+    .expect_err("traversal must be rejected");
+    assert!(matches!(traversal, Error::Worktree { .. }));
+
+    let absolute = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "/private/tmp/escape",
+        FEATURE_BRANCH,
+    )
+    .expect_err("absolute escape must be rejected");
+    assert!(matches!(absolute, Error::Worktree { .. }));
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}

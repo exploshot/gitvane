@@ -1,7 +1,8 @@
 use git2::{Commit, Oid, Repository, Sort};
 use shared_errors::Error;
-use shared_types::{RebaseAction, RebaseExecution, RebasePlan, RebaseStep};
+use shared_types::{RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseStep};
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::repository::open_repository;
@@ -13,6 +14,7 @@ const REBASE_EXECUTE_STEP: &str = "execute_plan";
 const REBASE_CHERRY_PICK_STEP: &str = "cherry_pick";
 const REBASE_AMEND_STEP: &str = "amend";
 const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
+const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
 const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
 const INVALID_RANGE_DETAIL: &str = "the upstream commit must be an ancestor of the rebase head";
@@ -43,6 +45,25 @@ struct SequencerRepository {
 enum ReplayFailure {
     Conflict { commit_oid: String, paths: Vec<String> },
     Error(Error),
+}
+
+enum ReplayResult {
+    Completed(RebaseExecution),
+    Paused {
+        sequencer_head_oid: String,
+        applied_step_count: u32,
+        edit_commit_oid: String,
+        next_step_index: usize,
+    },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RebaseSession {
+    source_git_dir: PathBuf,
+    plan: RebasePlan,
+    next_step_index: usize,
+    applied_step_count: u32,
+    edit_commit_oid: String,
 }
 
 impl From<Error> for ReplayFailure {
@@ -82,8 +103,8 @@ pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseEx
     let source_repository = open_repository(repo_path)?;
     let upstream = validate_rebase_plan(&source_repository, &plan)?;
     let sequencer = SequencerRepository::new(&source_repository, upstream)?;
-    match replay_plan(&sequencer.repository, &plan) {
-        Ok(execution) => {
+    match replay_plan(&sequencer.repository, &plan, 0, INITIAL_APPLIED_STEP_COUNT) {
+        Ok(ReplayResult::Completed(execution)) => {
             persist_rebase_result(
                 &source_repository,
                 &sequencer.repository,
@@ -91,8 +112,91 @@ pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseEx
             )?;
             Ok(execution)
         }
+        Ok(ReplayResult::Paused {
+            sequencer_head_oid,
+            applied_step_count,
+            edit_commit_oid,
+            next_step_index,
+        }) => {
+            let pause_next_step_index = rebase_step_index(next_step_index)?;
+            let session = RebaseSession {
+                source_git_dir: canonical_repository_path(&source_repository)?,
+                plan,
+                next_step_index,
+                applied_step_count,
+                edit_commit_oid: edit_commit_oid.clone(),
+            };
+            write_rebase_session(&sequencer.repository, &session)?;
+            let sequencer_path = sequencer.retain_for_pause()?;
+            Ok(RebaseExecution {
+                sequencer_head_oid,
+                applied_step_count,
+                pause: Some(RebasePause {
+                    sequencer_path: path_to_string(&sequencer_path)?,
+                    edit_commit_oid,
+                    next_step_index: pause_next_step_index,
+                }),
+            })
+        }
         Err(ReplayFailure::Conflict { commit_oid, paths }) => {
             let sequencer_path = sequencer.retain_for_conflict();
+            Err(Error::RebaseConflict { commit_oid, paths, sequencer_path })
+        }
+        Err(ReplayFailure::Error(error)) => Err(error),
+    }
+}
+
+pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<RebaseExecution, Error> {
+    let source_repository = open_repository(repo_path)?;
+    let sequencer_path = validate_sequencer_path(&pause.sequencer_path)?;
+    let sequencer_repository = open_repository(path_to_str(&sequencer_path)?)?;
+    let session = read_rebase_session(&sequencer_repository)?;
+    validate_rebase_session(&source_repository, &pause, &session)?;
+
+    amend_edit_commit(&sequencer_repository)?;
+    match replay_plan(
+        &sequencer_repository,
+        &session.plan,
+        session.next_step_index,
+        session.applied_step_count,
+    ) {
+        Ok(ReplayResult::Completed(execution)) => {
+            persist_rebase_result(
+                &source_repository,
+                &sequencer_repository,
+                parse_oid(&execution.sequencer_head_oid, REBASE_EXECUTE_STEP)?,
+            )?;
+            drop(sequencer_repository);
+            std::fs::remove_dir_all(&sequencer_path)
+                .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+            Ok(execution)
+        }
+        Ok(ReplayResult::Paused {
+            sequencer_head_oid,
+            applied_step_count,
+            edit_commit_oid,
+            next_step_index,
+        }) => {
+            let pause_next_step_index = rebase_step_index(next_step_index)?;
+            let next_session = RebaseSession {
+                source_git_dir: canonical_repository_path(&source_repository)?,
+                plan: session.plan,
+                next_step_index,
+                applied_step_count,
+                edit_commit_oid: edit_commit_oid.clone(),
+            };
+            write_rebase_session(&sequencer_repository, &next_session)?;
+            Ok(RebaseExecution {
+                sequencer_head_oid,
+                applied_step_count,
+                pause: Some(RebasePause {
+                    sequencer_path: path_to_string(&sequencer_path)?,
+                    edit_commit_oid,
+                    next_step_index: pause_next_step_index,
+                }),
+            })
+        }
+        Err(ReplayFailure::Conflict { commit_oid, paths }) => {
             Err(Error::RebaseConflict { commit_oid, paths, sequencer_path })
         }
         Err(ReplayFailure::Error(error)) => Err(error),
@@ -130,10 +234,17 @@ impl SequencerRepository {
         Ok(Self { repository, directory })
     }
 
-    fn retain_for_conflict(self) -> std::path::PathBuf {
+    fn retain_for_conflict(self) -> PathBuf {
         let Self { repository, directory } = self;
         drop(repository);
         directory.keep()
+    }
+
+    fn retain_for_pause(self) -> Result<PathBuf, Error> {
+        let Self { repository, directory } = self;
+        drop(repository);
+        let path = directory.keep();
+        validate_sequencer_path(path_to_str(&path)?)
     }
 }
 
@@ -274,9 +385,10 @@ fn validate_merge_order(range: &[RangeCommit], steps: &[RebaseStep]) -> Result<(
 fn replay_plan(
     repository: &Repository,
     plan: &RebasePlan,
-) -> Result<RebaseExecution, ReplayFailure> {
-    let mut applied_step_count = INITIAL_APPLIED_STEP_COUNT;
-    for step in &plan.steps {
+    start_step_index: usize,
+    mut applied_step_count: u32,
+) -> Result<ReplayResult, ReplayFailure> {
+    for (step_index, step) in plan.steps.iter().enumerate().skip(start_step_index) {
         if step.action == RebaseAction::Drop {
             continue;
         }
@@ -297,7 +409,11 @@ fn replay_plan(
         }
 
         match step.action {
-            RebaseAction::Pick | RebaseAction::Edit | RebaseAction::Reword => {
+            RebaseAction::Pick | RebaseAction::Reword => {
+                let message = step_message(step, &source_commit)?;
+                commit_cherry_pick(repository, &source_commit, message)?;
+            }
+            RebaseAction::Edit => {
                 let message = step_message(step, &source_commit)?;
                 commit_cherry_pick(repository, &source_commit, message)?;
             }
@@ -310,6 +426,22 @@ fn replay_plan(
         applied_step_count = applied_step_count
             .checked_add(1)
             .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, APPLIED_STEP_COUNT_DETAIL))?;
+        if step.action == RebaseAction::Edit {
+            let head = repository
+                .head()
+                .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
+                .peel_to_commit()
+                .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
+            let next_step_index = step_index
+                .checked_add(NEXT_RANGE_POSITION)
+                .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, APPLIED_STEP_COUNT_DETAIL))?;
+            return Ok(ReplayResult::Paused {
+                sequencer_head_oid: head.id().to_string(),
+                applied_step_count,
+                edit_commit_oid: oid.to_string(),
+                next_step_index,
+            });
+        }
     }
 
     let head = repository
@@ -317,7 +449,100 @@ fn replay_plan(
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?
         .peel_to_commit()
         .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
-    Ok(RebaseExecution { sequencer_head_oid: head.id().to_string(), applied_step_count })
+    Ok(ReplayResult::Completed(RebaseExecution {
+        sequencer_head_oid: head.id().to_string(),
+        applied_step_count,
+        pause: None,
+    }))
+}
+
+fn amend_edit_commit(repository: &Repository) -> Result<(), Error> {
+    let mut index = repository.index().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let tree_oid = index.write_tree().map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let tree =
+        repository.find_tree(tree_oid).map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    let head = repository
+        .head()
+        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?
+        .peel_to_commit()
+        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    head.amend(Some(DETACHED_HEAD_REF), None, None, None, None, Some(&tree))
+        .map_err(|err| rebase_git_error(REBASE_AMEND_STEP, err))?;
+    Ok(())
+}
+
+fn write_rebase_session(repository: &Repository, session: &RebaseSession) -> Result<(), Error> {
+    let state = serde_json::to_vec(session)
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    std::fs::write(rebase_session_path(repository), state)
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+}
+
+fn read_rebase_session(repository: &Repository) -> Result<RebaseSession, Error> {
+    let state = std::fs::read(rebase_session_path(repository))
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    serde_json::from_slice(&state).map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+}
+
+fn validate_rebase_session(
+    source_repository: &Repository,
+    pause: &RebasePause,
+    session: &RebaseSession,
+) -> Result<(), Error> {
+    if canonical_repository_path(source_repository)? != session.source_git_dir {
+        return Err(rebase_error(
+            REBASE_EXECUTE_STEP,
+            "rebase session belongs to another repository",
+        ));
+    }
+    let next_step_index = usize::try_from(pause.next_step_index)
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    if next_step_index != session.next_step_index
+        || pause.edit_commit_oid != session.edit_commit_oid
+    {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, "rebase pause does not match its session"));
+    }
+    Ok(())
+}
+
+fn rebase_session_path(repository: &Repository) -> PathBuf {
+    repository.path().join(REBASE_SESSION_FILE)
+}
+
+fn canonical_repository_path(repository: &Repository) -> Result<PathBuf, Error> {
+    repository
+        .path()
+        .canonicalize()
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+}
+
+fn validate_sequencer_path(value: &str) -> Result<PathBuf, Error> {
+    let path = Path::new(value)
+        .canonicalize()
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    let temp_directory = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    let valid_prefix = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(SEQUENCER_DIRECTORY_PREFIX));
+    if !path.starts_with(&temp_directory) || !valid_prefix {
+        return Err(rebase_error(REBASE_EXECUTE_STEP, "invalid rebase sequencer path"));
+    }
+    Ok(path)
+}
+
+fn path_to_str(path: &Path) -> Result<&str, Error> {
+    path.to_str().ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, NON_UTF8_PATH_DETAIL))
+}
+
+fn path_to_string(path: &Path) -> Result<String, Error> {
+    Ok(path_to_str(path)?.to_string())
+}
+
+fn rebase_step_index(value: usize) -> Result<u32, Error> {
+    u32::try_from(value).map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
 }
 
 fn conflict_paths(index: &git2::Index) -> Result<Vec<String>, Error> {

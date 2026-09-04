@@ -159,4 +159,13 @@ pub struct RebasePlan {
 pub struct RebaseExecution {
     pub sequencer_head_oid: String,
     pub applied_step_count: u32,
+    pub pause: Option<RebasePause>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RebasePause {
+    pub sequencer_path: String,
+    pub edit_commit_oid: String,
+    pub next_step_index: u32,
 }

@@ -45,10 +45,15 @@ fn write_file(path: &Path, name: &str, contents: &str) {
     std::fs::write(path.join(name), contents).expect("fixture file must be writable");
 }
 
-fn commit(repository: &Repository, message: &str, parent: Option<Oid>) -> Oid {
-    let mut index = repository.index().expect("index must be readable");
-    index.add_path(Path::new("file.txt")).expect("fixture file must be stageable");
+fn stage_file(repository: &Repository, name: &str) {
+    let mut index = repository.index().expect("fixture index must be readable");
+    index.add_path(Path::new(name)).expect("fixture file must be stageable");
     index.write().expect("fixture index must be writable");
+}
+
+fn commit(repository: &Repository, message: &str, parent: Option<Oid>) -> Oid {
+    stage_file(repository, "file.txt");
+    let mut index = repository.index().expect("index must be readable");
     let tree_oid = index.write_tree().expect("fixture tree must be writable");
     let tree = repository.find_tree(tree_oid).expect("fixture tree must be findable");
     let signature = signature();
@@ -89,6 +94,13 @@ fn assert_plan_population(plan: &RebasePlan) {
         population >= MINIMUM_PLAN_POPULATION,
         "expected a non-empty rebase plan, got {population} steps"
     );
+}
+
+fn blob_contents(repository: &Repository, commit_oid: Oid, path: &str) -> Vec<u8> {
+    let commit = repository.find_commit(commit_oid).expect("commit must exist");
+    let tree = commit.tree().expect("commit tree must exist");
+    let entry = tree.get_name(path).expect("tree entry must exist");
+    repository.find_blob(entry.id()).expect("tree entry must be a blob").content().to_vec()
 }
 
 #[test]
@@ -194,6 +206,62 @@ fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
         fixture.repository.head().expect("fixture head must remain readable").target(),
         source_head,
         "sequencer execution must not move the source checkout head"
+    );
+}
+
+#[test]
+fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session() {
+    let fixture = linear_fixture("edit-pause");
+    let source_head = fixture.repository.head().expect("fixture head must exist").target();
+    let mut plan = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &fixture.head.to_string(),
+    )
+    .expect("edit plan must build");
+    let edit_commit_oid = plan.steps[FIRST_STEP_POSITION].commit_oid.clone();
+    plan.steps[FIRST_STEP_POSITION].action = RebaseAction::Edit;
+
+    let paused = git_engine::execute_rebase_plan(fixture_path(&fixture), plan)
+        .expect("edit action must pause the rebase");
+    assert_eq!(paused.applied_step_count, 1, "only the edit step may be applied before pause");
+    let pause = paused.pause.expect("edit action must return a continuation pause");
+    assert_eq!(pause.edit_commit_oid, edit_commit_oid, "pause must identify the edited commit");
+    assert_eq!(pause.next_step_index, 1, "continuation must start after the edit step");
+    assert!(
+        Path::new(&pause.sequencer_path).is_dir(),
+        "pause must retain an editable sequencer repository"
+    );
+    assert_eq!(
+        fixture.repository.head().expect("source head must remain readable").target(),
+        source_head,
+        "pausing must not move the source checkout head"
+    );
+
+    let sequencer =
+        Repository::open(&pause.sequencer_path).expect("sequencer must remain openable");
+    let sequencer_workdir = sequencer.workdir().expect("sequencer must have a workdir");
+    write_file(sequencer_workdir, "edited.txt", "amended during edit pause\n");
+    stage_file(&sequencer, "edited.txt");
+
+    let completed = git_engine::continue_rebase_plan(fixture_path(&fixture), pause.clone())
+        .expect("continuation must replay the remaining steps");
+    assert!(completed.pause.is_none(), "completed continuation must not retain a pause");
+    assert_eq!(
+        completed.applied_step_count, EXPECTED_EXECUTED_STEP_COUNT,
+        "continuation must apply every non-drop step"
+    );
+    assert!(
+        !Path::new(&pause.sequencer_path).exists(),
+        "completed continuation must remove its temporary sequencer repository"
+    );
+    let durable_oid = Oid::from_str(&completed.sequencer_head_oid)
+        .expect("completed sequencer head must be a valid oid");
+    let source = Repository::open(fixture_path(&fixture)).expect("source repository must reopen");
+    assert_eq!(
+        blob_contents(&source, durable_oid, "edited.txt"),
+        b"amended during edit pause\n",
+        "continuation must persist the amended edit commit into the source object database"
     );
 }
 

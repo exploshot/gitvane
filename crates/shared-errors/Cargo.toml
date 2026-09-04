@@ -1,0 +1,9 @@
+[package]
+name = "shared-errors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "shared_errors"
+path = "src/lib.rs"

@@ -1,4 +1,5 @@
 use std::{
+    fs,
     path::{Path, PathBuf},
     process,
 };
@@ -6,6 +7,10 @@ use std::{
 use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePlan};
+use tempfile::TempDir;
+
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 
 const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
 const EXPECTED_EXECUTED_STEP_COUNT: u32 = 4;
@@ -19,6 +24,10 @@ const THIRD_STEP_POSITION: usize = 2;
 const FOURTH_STEP_POSITION: usize = 3;
 const NEXT_POSITION: usize = 1;
 const MINIMUM_PLAN_POPULATION: usize = 1;
+const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
+const SEQUENCER_MARKER_FILE: &str = ".ngg-rebase-sequencer";
+const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
+const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
 
 struct Fixture {
     path: PathBuf,
@@ -104,6 +113,61 @@ fn blob_contents(repository: &Repository, commit_oid: Oid, path: &str) -> Vec<u8
     let tree = commit.tree().expect("commit tree must exist");
     let entry = tree.get_name(path).expect("tree entry must exist");
     repository.find_blob(entry.id()).expect("tree entry must be a blob").content().to_vec()
+}
+
+fn retained_sequencer_directory() -> TempDir {
+    tempfile::Builder::new()
+        .prefix(SEQUENCER_DIRECTORY_PREFIX)
+        .tempdir()
+        .expect("retained sequencer directory must be creatable")
+}
+
+fn retained_sequencer_directory_with_prefix(prefix: &str) -> TempDir {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir()
+        .expect("retained sequencer directory must be creatable")
+}
+
+fn write_sequencer_marker(path: &Path, contents: &str) {
+    fs::write(path.join(SEQUENCER_MARKER_FILE), contents)
+        .expect("sequencer marker must be writable");
+}
+
+fn initialize_sequencer_repository(path: &Path) {
+    Repository::init(path).expect("sequencer repository must initialize");
+    write_sequencer_marker(path, SEQUENCER_MARKER_CONTENT);
+}
+
+fn assert_cleanup_rejected_and_target_retained(input: &Path, target: &Path) {
+    let error = git_engine::cleanup_rebase_sequencer(input)
+        .expect_err("invalid retained sequencer path must be rejected");
+    match error {
+        Error::Validation { reason } => {
+            assert_eq!(reason, INVALID_SEQUENCER_DIRECTORY_DETAIL);
+        }
+        other => panic!("expected sequencer validation rejection, got {other:?}"),
+    }
+    assert!(target.exists(), "rejected cleanup must preserve the target directory");
+}
+
+fn test_output_directory() -> TempDir {
+    let current_executable = std::env::current_exe().expect("test executable path must resolve");
+    let output_directory =
+        current_executable.parent().expect("test executable must have an output directory");
+    let directory = tempfile::Builder::new()
+        .prefix(SEQUENCER_DIRECTORY_PREFIX)
+        .tempdir_in(output_directory)
+        .expect("external target directory must be creatable");
+    let temporary_root =
+        std::env::temp_dir().canonicalize().expect("OS temporary root must canonicalize");
+    let external_path =
+        directory.path().canonicalize().expect("external target directory must canonicalize");
+    assert!(
+        !external_path.starts_with(&temporary_root),
+        "test output directory must be outside the OS temporary root"
+    );
+    directory
 }
 
 #[test]
@@ -314,6 +378,153 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_cleanup() {
         }
         other => panic!("expected durable rebase conflict, got {other:?}"),
     }
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_directory_outside_the_os_temp_root() {
+    let external_directory = test_output_directory();
+    initialize_sequencer_repository(external_directory.path());
+
+    assert_cleanup_rejected_and_target_retained(
+        external_directory.path(),
+        external_directory.path(),
+    );
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_nested_temp_directory() {
+    let outer_directory = tempfile::tempdir().expect("outer directory must be creatable");
+    let nested_directory = outer_directory.path().join(SEQUENCER_DIRECTORY_PREFIX);
+    fs::create_dir(&nested_directory).expect("nested sequencer directory must be creatable");
+    initialize_sequencer_repository(&nested_directory);
+
+    assert_cleanup_rejected_and_target_retained(&nested_directory, &nested_directory);
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_temp_root_symlink_to_an_external_target() {
+    let external_directory = test_output_directory();
+    initialize_sequencer_repository(external_directory.path());
+    let replacement = retained_sequencer_directory();
+    let replacement_path = replacement.path().to_path_buf();
+    fs::remove_dir_all(&replacement_path).expect("replacement directory must be removable");
+    symlink(external_directory.path(), &replacement_path)
+        .expect("replacement symlink must be creatable");
+
+    assert_cleanup_rejected_and_target_retained(&replacement_path, external_directory.path());
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_rebase_sequencer_rejects_an_escaping_target_through_a_temp_root_parent_symlink() {
+    let temporary_root =
+        std::env::temp_dir().canonicalize().expect("OS temporary root must canonicalize");
+    let external_directory = test_output_directory();
+    initialize_sequencer_repository(external_directory.path());
+    let target_link = retained_sequencer_directory();
+    let target_link_path = target_link.path().to_path_buf();
+    let target_name =
+        target_link_path.file_name().expect("target symlink must have a name").to_os_string();
+    fs::remove_dir_all(&target_link_path).expect("target link directory must be removable");
+    symlink(external_directory.path(), &target_link_path)
+        .expect("target symlink must be creatable");
+    let parent_link = retained_sequencer_directory();
+    let parent_link_path = parent_link.path().to_path_buf();
+    fs::remove_dir_all(&parent_link_path).expect("parent link directory must be removable");
+    symlink(&temporary_root, &parent_link_path).expect("parent symlink must be creatable");
+    let input = parent_link_path.join(target_name);
+
+    assert_cleanup_rejected_and_target_retained(&input, external_directory.path());
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_prefixed_directory_without_a_marker() {
+    let directory = retained_sequencer_directory();
+
+    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_marker_with_wrong_content() {
+    let directory = retained_sequencer_directory();
+    Repository::init(directory.path()).expect("sequencer repository must initialize");
+    write_sequencer_marker(directory.path(), "wrong-marker-content");
+
+    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_marker_symlink() {
+    let external_directory = test_output_directory();
+    let marker_target = external_directory.path().join(SEQUENCER_MARKER_FILE);
+    fs::write(&marker_target, SEQUENCER_MARKER_CONTENT)
+        .expect("external marker target must be writable");
+    let directory = retained_sequencer_directory();
+    initialize_sequencer_repository(directory.path());
+    let marker_path = directory.path().join(SEQUENCER_MARKER_FILE);
+    fs::remove_file(&marker_path).expect("sequencer marker must be removable");
+    symlink(&marker_target, &marker_path).expect("marker symlink must be creatable");
+
+    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+    assert!(marker_target.exists(), "rejected cleanup must preserve the marker target");
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_directory_with_a_substring_prefix() {
+    let directory = retained_sequencer_directory_with_prefix("retained-ngg-rebase-sequencer-");
+    initialize_sequencer_repository(directory.path());
+
+    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_an_absolute_parent_traversal_path() {
+    let directory = retained_sequencer_directory();
+    initialize_sequencer_repository(directory.path());
+    let sibling_directory = tempfile::tempdir().expect("sibling directory must be creatable");
+    let directory_name =
+        directory.path().file_name().expect("sequencer directory must have a name");
+    let input = sibling_directory.path().join("..").join(directory_name);
+
+    assert_cleanup_rejected_and_target_retained(&input, directory.path());
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_relative_path_with_parent_traversal() {
+    let directory = retained_sequencer_directory();
+    initialize_sequencer_repository(directory.path());
+    let input = Path::new(SEQUENCER_DIRECTORY_PREFIX).join("..");
+
+    assert_cleanup_rejected_and_target_retained(&input, directory.path());
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_path_containing_a_nul_byte() {
+    let directory = retained_sequencer_directory();
+    initialize_sequencer_repository(directory.path());
+    let directory_path = directory.path().to_str().expect("sequencer directory path must be UTF-8");
+    let input = PathBuf::from(format!("{directory_path}\0"));
+
+    assert_cleanup_rejected_and_target_retained(&input, directory.path());
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_marked_non_repository() {
+    let directory = retained_sequencer_directory();
+    write_sequencer_marker(directory.path(), SEQUENCER_MARKER_CONTENT);
+
+    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+}
+
+#[test]
+fn cleanup_rebase_sequencer_rejects_a_bare_repository_without_a_workdir() {
+    let directory = retained_sequencer_directory();
+    Repository::init_bare(directory.path()).expect("bare sequencer repository must initialize");
+    write_sequencer_marker(directory.path(), SEQUENCER_MARKER_CONTENT);
+
+    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
 }
 
 #[test]

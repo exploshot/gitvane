@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use git2::{Commit, Oid, Repository, Sort};
@@ -271,38 +271,49 @@ fn validated_retained_sequencer_path(sequencer_path: &Path) -> Result<PathBuf, E
     let temporary_root = std::env::temp_dir()
         .canonicalize()
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-    let sequencer_path = sequencer_path
-        .canonicalize()
-        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-    let parent = sequencer_path
-        .parent()
-        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL))?;
+    if !sequencer_path.is_absolute()
+        || sequencer_path.components().any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(invalid_sequencer_path());
+    }
+    let sequencer_metadata =
+        fs::symlink_metadata(sequencer_path).map_err(|_| invalid_sequencer_path())?;
+    if !sequencer_metadata.is_dir() || sequencer_metadata.file_type().is_symlink() {
+        return Err(invalid_sequencer_path());
+    }
+    let sequencer_path = sequencer_path.canonicalize().map_err(|_| invalid_sequencer_path())?;
+    let parent = sequencer_path.parent().ok_or_else(invalid_sequencer_path)?;
     if parent != temporary_root {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+        return Err(invalid_sequencer_path());
     }
     let name = sequencer_path
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL))?;
+        .ok_or_else(invalid_sequencer_path)?;
     if !name.starts_with(SEQUENCER_DIRECTORY_PREFIX) {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+        return Err(invalid_sequencer_path());
     }
-    let marker = fs::read_to_string(sequencer_path.join(SEQUENCER_MARKER_FILE))
-        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    let marker_path = sequencer_path.join(SEQUENCER_MARKER_FILE);
+    let marker_metadata =
+        fs::symlink_metadata(&marker_path).map_err(|_| invalid_sequencer_path())?;
+    if !marker_metadata.is_file() || marker_metadata.file_type().is_symlink() {
+        return Err(invalid_sequencer_path());
+    }
+    let marker = fs::read_to_string(marker_path).map_err(|_| invalid_sequencer_path())?;
     if marker != SEQUENCER_MARKER_CONTENT {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+        return Err(invalid_sequencer_path());
     }
-    let repository = Repository::open(&sequencer_path)
-        .map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
-    let workdir = repository
-        .workdir()
-        .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL))?;
-    let workdir =
-        workdir.canonicalize().map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+    let repository = Repository::open(&sequencer_path).map_err(|_| invalid_sequencer_path())?;
+    let workdir = repository.workdir().ok_or_else(invalid_sequencer_path)?;
+    let workdir = workdir.canonicalize().map_err(|_| invalid_sequencer_path())?;
     if workdir != sequencer_path {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, INVALID_SEQUENCER_DIRECTORY_DETAIL));
+        return Err(invalid_sequencer_path());
     }
     Ok(sequencer_path)
+}
+
+fn invalid_sequencer_path() -> Error {
+    Error::Validation { reason: INVALID_SEQUENCER_DIRECTORY_DETAIL.to_string() }
 }
 
 fn validate_rebase_plan(repository: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {

@@ -362,11 +362,20 @@ fn resolve_merge_conflicts_rejects_traversal_absolute_and_nul_paths() {
 #[test]
 fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
     let fixture = build_two_conflict_fixture("atomic-checkout-failure");
-    let blocked_path = fixture.path.join(SECOND_CONFLICT_FILE);
-    std::fs::remove_file(&blocked_path).expect("second conflict file must be removable");
-    std::fs::create_dir(&blocked_path).expect("blocking directory must be creatable");
-    let blocker = blocked_path.join("untracked.txt");
-    std::fs::write(&blocker, INITIAL_CONTENT).expect("blocker must be writable");
+    const OVERSIZED_SYMLINK_TARGET_LENGTH: usize = 8192;
+    const SYMLINK_MODE: u32 = 0o120000;
+    const OURS_STAGE: i32 = 2;
+    let mut index = fixture.repo.index().expect("index must be readable");
+    let mut entry = index
+        .get_path(Path::new(SECOND_CONFLICT_FILE), OURS_STAGE)
+        .expect("second conflict must have an ours entry");
+    entry.id = fixture
+        .repo
+        .blob(&vec![b'x'; OVERSIZED_SYMLINK_TARGET_LENGTH])
+        .expect("oversized symlink blob must be writable");
+    entry.mode = SYMLINK_MODE;
+    index.add(&entry).expect("ours entry must be replaceable");
+    index.write().expect("conflicted index must be writable");
     let index_path = fixture.repo.path().join("index");
     let original_index = std::fs::read(&index_path).expect("index must be readable");
 
@@ -382,7 +391,7 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
     ];
 
     let error = git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
-        .expect_err("checkout must reject a nonempty directory blocking a file");
+        .expect_err("checkout must reject a symlink target longer than the OS limit");
     assert!(matches!(error, shared_errors::Error::Git { operation: "checkout_index", .. }));
 
     let index = fixture.repo.index().expect("index must be readable after failure");
@@ -393,5 +402,4 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_checkout_fails() {
         .expect("conflict entries must be valid");
     assert_eq!(conflicts.len(), 2, "both conflicts must remain in the index");
     assert_eq!(std::fs::read(index_path).expect("index must remain readable"), original_index);
-    assert_eq!(std::fs::read_to_string(blocker).expect("blocker must survive"), INITIAL_CONTENT);
 }

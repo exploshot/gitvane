@@ -12,5 +12,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::stage_hunk,
         ipc::unstage_hunk,
         ipc::discard_hunk,
+        ipc::build_rebase_plan,
+        ipc::parse_rebase_plan,
+        ipc::execute_rebase_plan,
     ])
 }

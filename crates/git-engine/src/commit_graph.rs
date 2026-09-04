@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use git2::{Oid, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
@@ -14,10 +16,19 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
         .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
         .map_err(|err| git_err("revwalk_sort", err))?;
 
-    match revwalk.push_head() {
-        Ok(()) => {}
-        Err(err) if err.code() == git2::ErrorCode::UnbornBranch => return Ok(Vec::new()),
-        Err(err) => return Err(git_err("revwalk_push_head", err)),
+    let mut pushed = HashSet::new();
+    match repo.head() {
+        Ok(head) => push_reference_tip(&mut revwalk, &head, &mut pushed)?,
+        Err(err) if err.code() == git2::ErrorCode::UnbornBranch => {}
+        Err(err) => return Err(git_err("head", err)),
+    }
+
+    let references = repo.references().map_err(|err| git_err("references", err))?;
+    for reference_result in references {
+        let reference = reference_result.map_err(|err| git_err("reference", err))?;
+        if reference.is_branch() || reference.is_tag() {
+            push_reference_tip(&mut revwalk, &reference, &mut pushed)?;
+        }
     }
 
     let mut nodes = Vec::new();
@@ -26,6 +37,21 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
         nodes.push(commit_node(&repo, oid)?);
     }
     Ok(nodes)
+}
+
+fn push_reference_tip(
+    revwalk: &mut git2::Revwalk<'_>,
+    reference: &git2::Reference<'_>,
+    pushed: &mut HashSet<Oid>,
+) -> Result<(), Error> {
+    let commit = reference.peel_to_commit().map_err(|err| git_err("resolve_ref_tip", err))?;
+    let oid = commit.id();
+
+    if pushed.insert(oid) {
+        revwalk.push(oid).map_err(|err| git_err("revwalk_push", err))?;
+    }
+
+    Ok(())
 }
 
 fn commit_node(repo: &Repository, oid: Oid) -> Result<CommitNode, Error> {

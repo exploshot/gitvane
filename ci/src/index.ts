@@ -27,6 +27,20 @@ export class Ci {
     return dag
       .container()
       .from(RUST_IMAGE)
+      .withExec(['apt-get', 'update'])
+      .withExec([
+        'apt-get',
+        'install',
+        '-y',
+        'libwebkit2gtk-4.1-dev',
+        'libjavascriptcoregtk-4.1-dev',
+        'libgtk-3-dev',
+        'libayatana-appindicator3-dev',
+        'librsvg2-dev',
+        'libsoup-3.0-dev',
+        'libssl-dev',
+        'pkg-config',
+      ])
       .withMountedCache('/usr/local/cargo/registry', dag.cacheVolume('ngg-cargo-registry'))
       .withMountedCache('/src/target', dag.cacheVolume('ngg-cargo-target'))
       .withWorkdir('/src')

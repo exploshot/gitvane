@@ -40,7 +40,7 @@ gate-lock-release:
 
 verify-fast: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	$(DAGGER_RUN) fmt-check --source=.; \
+	$(DAGGER_RUN) fmt-check --source=. && \
 	$(DAGGER_RUN) clippy --source=.
 
 verify: gate-lock-acquire

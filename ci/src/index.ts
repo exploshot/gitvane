@@ -94,11 +94,10 @@ export class Ci {
       return rustOutput
     }
 
-    const frontendOutput = await this.frontendContainer(source)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['pnpm', 'test'])
-      .stdout()
-    return `${rustOutput}\n${frontendOutput}`
+    const typecheckOutput = await this.typecheck(source)
+    const eslintOutput = await this.eslint(source)
+    const frontendOutput = await this.vitest(source)
+    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}`
   }
 
   @func()

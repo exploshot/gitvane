@@ -7,5 +7,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::list_branches,
         ipc::get_repository_status,
         ipc::get_diff,
+        ipc::stage_file,
+        ipc::unstage_file,
+        ipc::stage_hunk,
+        ipc::unstage_hunk,
+        ipc::discard_hunk,
     ])
 }

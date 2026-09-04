@@ -86,3 +86,8 @@ verify: gate-lock-acquire
 .PHONY: test-agentq
 test-agentq:
 	$(DAGGER_RUN) agentq-tests --source=.
+
+.PHONY: test-agentq-web
+test-agentq-web: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) agentq-web --source=.

@@ -25,6 +25,7 @@ export default [
       'src/types/generated/**',
       'src-tauri/**',
       'ci/**',
+      'tools/agent-queue/web/**',
     ],
   },
 ]

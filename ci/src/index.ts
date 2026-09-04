@@ -2,13 +2,30 @@ import { Container, Directory, File, argument, dag, func, object } from '@dagger
 
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const NODE_IMAGE = 'node:22-bookworm'
-const SOURCE_IGNORE = ['.git', '.direnv', '**/target', '**/node_modules', '**/dist', '.env*', '.gate.*']
+const SOURCE_IGNORE = ['.git', '.direnv', '**/target', '**/node_modules', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
 const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
 
 @object()
 export class Ci {
+  @func()
+  async agentqWeb(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    const web = source.directory('tools/agent-queue/web')
+    return dag.container()
+      .from('node:24-bookworm')
+      .withDirectory('/app', dag.directory().withFile('package.json', web.file('package.json')).withFile('package-lock.json', web.file('package-lock.json')))
+      .withWorkdir('/app')
+      .withEnvVariable('CI', 'true')
+      .withExec(['npm', 'ci', '--no-audit', '--no-fund'])
+      .withDirectory('/app', web)
+      .withExec(['npm', 'run', 'build'])
+      .withExec(['npx', 'tsc', '--noEmit', '--incremental', 'false'])
+      .withExec(['npx', 'eslint', 'app/page.tsx', 'components/organisms/AgentWorkspace.tsx', 'components/organisms/WorkPackageIntake.tsx', 'components/organisms/GlobalCanvas.tsx', 'lib/request.ts', 'components/molecules/PanelDivider.tsx', 'components/organisms/AgentGraph.tsx', 'components/atoms/WorkspaceIcon.tsx', 'lib/workspace.ts', 'lib/flows.ts', 'components/organisms/FlowsWorkspace.tsx', 'components/molecules/AgentsNavigation.tsx', 'components/templates/MetricsTemplate.tsx', 'components/organisms/MetricsOverview.tsx', 'server/flow-store.ts', 'server/live-flow-proxy.ts', 'components/organisms/LiveFlowPanel.tsx'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'tests/flows.test.mjs', 'tests/flow-store.test.mjs'])
+      .stdout()
+  }
+
   private nodeContainer(source: Directory): Container {
     return dag
       .container()
@@ -141,7 +158,8 @@ export class Ci {
     const eslintOutput = await this.eslint(source)
     const frontendOutput = await this.vitest(source)
     const agentqOutput = await this.agentqTests(source)
-    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}\n${agentqOutput}`
+    const agentqWebOutput = await this.agentqWeb(source)
+    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}\n${agentqOutput}\n${agentqWebOutput}`
   }
 
   @func()

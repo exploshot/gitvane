@@ -71,3 +71,7 @@ verify: gate-lock-acquire
 		echo "GATE RED"; \
 		exit 1; \
 	fi
+
+.PHONY: test-agentq
+test-agentq:
+	$(DAGGER_RUN) agentq-tests --source=.

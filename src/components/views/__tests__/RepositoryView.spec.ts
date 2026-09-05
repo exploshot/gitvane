@@ -38,6 +38,29 @@ function mountView() {
 }
 
 describe('RepositoryView', () => {
+  it('issues a fresh reveal on every sidebar click and clears a hiding history filter', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit] })
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [] })
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('no matching commit')
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
+    await nextTick()
+    const graph = wrapper.getComponent(GcCommitGraphPanel)
+    const first = graph.props('revealTarget')
+    expect(first).toEqual({ kind: 'commit', sha: childCommit.sha })
+    expect(graph.props('query')).toBe('')
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
+    await nextTick()
+    expect(graph.props('revealTarget')).toEqual(first)
+    expect(graph.props('revealTarget')).not.toBe(first)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await nextTick()
+    expect(graph.props('revealTarget')).toEqual({ kind: 'worktree', path: '/linked' })
+    graph.vm.$emit('select', childCommit.sha)
+    await nextTick()
+    expect(graph.props('revealTarget')).toBeNull()
+  })
+
   it('lays the workspace, graph and working-tree columns side by side', () => {
     const { wrapper } = mountView()
     expect(wrapper.findComponent(GcWorkspaceSidebar).exists()).toBe(true)

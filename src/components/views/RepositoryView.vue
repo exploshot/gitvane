@@ -17,6 +17,7 @@ import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vu
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
+import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { useClock } from '@/composables/useClock'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -49,6 +50,7 @@ const rightCollapsed = ref(false)
 const settingsOpen = ref(false)
 const tab = ref<'history' | 'changes'>('history')
 const search = ref('')
+const graphReveal = ref<GraphRevealTarget | null>(null)
 const focused = ref(false)
 const diffClosed = ref(false)
 const workingPath = ref<string | null>(null)
@@ -69,6 +71,7 @@ const inspectedFiles = computed(() => inspectionFiles.value.flatMap(entry => {
 const changeCount = computed(() => status.value?.entries.filter(entry => entry.indexStatus !== 'ignored' && entry.worktreeStatus !== 'ignored').length ?? 0)
 
 async function showChanges(): Promise<void> {
+  graphReveal.value = null
   inspection.close()
   repository.selectUncommitted()
   tab.value = 'changes'
@@ -77,7 +80,9 @@ async function showChanges(): Promise<void> {
   await repository.loadDiff()
 }
 function showHistory(): void { tab.value = 'history'; focused.value = false }
-async function inspectWorktree(path: string): Promise<void> {
+async function inspectWorktree(path: string, reveal = false): Promise<void> {
+  graphReveal.value = reveal ? { kind: 'worktree', path } : null
+  if (reveal) search.value = ''
   tab.value = 'history'
   focused.value = false
   diffClosed.value = false
@@ -97,7 +102,15 @@ async function selectWorkingComparison(kind: WorkingComparison): Promise<void> {
   else { repository.setDiffTarget({ kind }); await repository.loadDiff() }
 }
 function selectInspectedFile(path: string): void { inspectionSelectedPath.value = path; diffClosed.value = false }
-function selectRef(sha: string): void { inspection.close(); tab.value = 'history'; diffClosed.value = false; void repository.selectCommit(sha) }
+function selectRef(sha: string): void {
+  inspection.close()
+  tab.value = 'history'
+  focused.value = false
+  diffClosed.value = false
+  search.value = ''
+  graphReveal.value = { kind: 'commit', sha }
+  void repository.selectCommit(sha)
+}
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
 async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
 watch(selectedSha, sha => { if (sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false } })
@@ -106,7 +119,7 @@ watch(() => repository.refreshRevision, () => {
   else if (selectedSha.value === null && diffLoadState.value !== 'idle') void repository.loadDiff(true)
 })
 watch(selectedPath, () => { diffClosed.value = false })
-watch(repoPath, () => { settingsOpen.value = false; tab.value = 'history'; focused.value = false; workingPath.value = null; diffClosed.value = false })
+watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; tab.value = 'history'; focused.value = false; workingPath.value = null; diffClosed.value = false })
 </script>
 
 <template>
@@ -133,7 +146,7 @@ watch(repoPath, () => { settingsOpen.value = false; tab.value = 'history'; focus
         <div class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
           <GcWorkspaceSidebar :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees"
             @toggle-collapsed="leftCollapsed = !leftCollapsed" @changes="showChanges" @settings="settingsOpen = true"
-            @inspect-worktree="inspectWorktree" @select-ref="selectRef" @manage-worktrees="managingWorktrees = !managingWorktrees">
+            @inspect-worktree="inspectWorktree($event, true)" @select-ref="selectRef" @manage-worktrees="managingWorktrees = !managingWorktrees">
             <template v-if="managingWorktrees" #worktrees><GcWorktreeManager /></template>
           </GcWorkspaceSidebar>
         </div>
@@ -144,7 +157,7 @@ watch(repoPath, () => { settingsOpen.value = false; tab.value = 'history'; focus
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :selected-worktree="inspectionPath" @inspect-worktree="inspectWorktree" @select="inspection.close(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel @select="selectStatusFile" />
           </div>

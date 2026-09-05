@@ -3,6 +3,8 @@ import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
+export type GraphRevealTarget = { kind: 'commit'; sha: string } | { kind: 'worktree'; path: string }
+
 export type GraphDisplayRow =
   | { kind: 'commit'; key: string; graph: CommitGraphRow; commit: CommitNode }
   | { kind: 'worktree'; key: string; graph: CommitGraphRow; worktree: GraphWorktree }

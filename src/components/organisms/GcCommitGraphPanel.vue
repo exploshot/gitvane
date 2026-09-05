@@ -5,11 +5,12 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphMinimumWidth, useGraphColumns } from '@/composables/useGraphColumns'
 import { collectGraphWorktrees } from '@/composables/useGraphWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
 
-withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null }>(), { query: '', selectedWorktree: null })
+withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
 const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
 const store = useRepositoryStore()
 const { commitGraph, refsBySha, selectedSha, loadState, status, repoPath, worktreeRows, worktreeLoadState, stagingError } = storeToRefs(store)
@@ -43,7 +44,7 @@ function onSelect(sha: string): void {
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcCommitGraphView class="min-h-0 flex-1">
         <GcCommitGraphList :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
-          :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
+          :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
           @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
       </GcCommitGraphView>
     </div>

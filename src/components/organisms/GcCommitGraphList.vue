@@ -5,6 +5,7 @@ import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
+import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -14,12 +15,14 @@ import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
-  worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
-}>(), { worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }) })
+  revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
+}>(), { revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }) })
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number] }>()
 const containerRef = ref<HTMLDivElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
+let pendingReveal = false
+const revealUnavailable = ref(false)
 let resizeObserver: ResizeObserver | null = null
 const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.query))
 const worktreePathsByHead = computed(() => {
@@ -31,6 +34,26 @@ const worktreePathsByHead = computed(() => {
   }
   return byHead
 })
+const selectedWorktreeHead = computed(() => props.worktrees.find(tree => tree.path === props.selectedWorktree)?.headOid)
+const selectedWorktreeHasRow = computed(() => displayRows.value.some(row => row.kind === 'worktree' && row.worktree.path === props.selectedWorktree))
+function revealSelection(): void {
+  if (!pendingReveal || props.revealTarget === null) return
+  const target = props.revealTarget
+  let index = displayRows.value.findIndex(row => target.kind === 'commit'
+    ? row.kind === 'commit' && row.commit.sha === target.sha
+    : row.kind === 'worktree' && row.worktree.path === target.path)
+  if (index < 0 && target.kind === 'worktree') {
+    const head = props.worktrees.find(tree => tree.path === target.path)?.headOid
+    index = displayRows.value.findIndex(row => row.kind === 'commit' && row.commit.sha === head)
+  }
+  revealUnavailable.value = index < 0
+  if (index < 0 || viewportHeight.value <= 0 || containerRef.value === null) return
+  pendingReveal = false
+  const contextAbove = Math.min(COMMIT_ROW_HEIGHT_PX, Math.max(0, (viewportHeight.value - COMMIT_ROW_HEIGHT_PX) / 2))
+  const targetTop = index * COMMIT_ROW_HEIGHT_PX - contextAbove
+  scrollTop.value = Math.max(0, Math.min(targetTop, totalHeightPx.value - viewportHeight.value))
+  containerRef.value.scrollTop = scrollTop.value
+}
 const layout = computed(() => displayRows.value.map((row) => row.graph))
 const laneCount = computed(() => countCommitGraphLanes(layout.value))
 const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, laneCount.value * COMMIT_GRAPH_LANE_WIDTH_PX))
@@ -54,6 +77,12 @@ watch(() => props.query, () => {
   scrollTop.value = 0
   if (containerRef.value !== null) containerRef.value.scrollTop = 0
 })
+watch(() => props.revealTarget, target => {
+  pendingReveal = target !== null
+  revealUnavailable.value = false
+  revealSelection()
+}, { flush: 'post', immediate: true })
+watch([displayRows, viewportHeight], revealSelection, { flush: 'post' })
 function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLDivElement).scrollTop }
 watch(containerRef, (el) => {
   resizeObserver?.disconnect()
@@ -72,14 +101,15 @@ onBeforeUnmount(() => { resizeObserver?.disconnect() })
 </script>
 
 <template>
-  <div ref="containerRef" class="h-full overflow-y-auto" @scroll="onScroll">
+  <div ref="containerRef" data-ui="history-scroll" class="relative h-full overflow-y-auto" @scroll="onScroll">
+    <p v-if="revealUnavailable" role="status" class="sticky top-0 z-10 h-0 text-gc-12 text-tx2"><span class="absolute bg-panel p-gc-8">{{ GRAPH_WORKSPACE_COPY.revealUnavailable }}</span></p>
     <p v-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
-    <div class="relative" :style="{ height: `${totalHeightPx}px` }">
+    <div data-ui="history-content" class="relative" :style="{ height: `${totalHeightPx}px` }">
       <GcCommitGraphCanvas :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"
         class="absolute z-[1]" :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs}px` }" />
       <template v-for="row in visibleRows" :key="row.key">
         <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :refs="refsBySha.get(row.commit.sha) ?? []"
-          :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="row.commit.sha === selectedSha && selectedWorktree === null" :now="now" :widths="widths" class="absolute inset-x-0"
+          :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :now="now" :widths="widths" class="absolute inset-x-0"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />
         <GcUncommittedRow v-else :path="row.worktree.path" :branch-name="row.worktree.branchName" :change-count="row.worktree.changeCount"
           :current="row.worktree.isCurrent" :selected="row.worktree.path === selectedWorktree" :widths="widths" class="absolute inset-x-0"

@@ -22,9 +22,9 @@ describe('computeCommitGraphLayout', () => {
 
   it('keeps a linear chain on a single lane', () => {
     const commits = [makeCommit('c3', ['c2']), makeCommit('c2', ['c1']), makeCommit('c1', [])]
-    expect(commits.length).toBeGreaterThanOrEqual(3)
 
     const layout = computeCommitGraphLayout(commits)
+    expect(layout).toHaveLength(commits.length)
 
     expect(layout.every((row) => row.lane === 0)).toBe(true)
     expect(countCommitGraphLanes(layout)).toBe(1)
@@ -37,21 +37,22 @@ describe('computeCommitGraphLayout', () => {
       makeCommit('B', ['Root']),
       makeCommit('Root', []),
     ]
-    expect(commits.length).toBeGreaterThanOrEqual(4)
 
     const layout = computeCommitGraphLayout(commits)
+    expect(layout).toHaveLength(commits.length)
     const laneOf = (sha: string) => layout.find((row) => row.sha === sha)?.lane
 
     expect(laneOf('A')).not.toBe(laneOf('B'))
     expect(countCommitGraphLanes(layout)).toBeGreaterThanOrEqual(2)
 
     const mergeRow = layout.find((row) => row.sha === 'M')
-    expect(mergeRow?.edges).toHaveLength(2)
+    expect(mergeRow?.edges).toHaveLength(commits[0]!.parents.length)
     expect(mergeRow?.edges.map((edge) => edge.parentSha).sort()).toEqual(['A', 'B'])
 
     const rootRow = layout.find((row) => row.sha === 'Root')
     const edgesIntoRoot = layout.flatMap((row) => row.edges).filter((edge) => edge.parentSha === 'Root')
-    expect(edgesIntoRoot).toHaveLength(2)
+    expect(edgesIntoRoot).toHaveLength(commits.filter((commit) => commit.parents.includes('Root')).length)
+    expect(edgesIntoRoot.length).toBeGreaterThan(0)
     edgesIntoRoot.forEach((edge) => {
       expect(edge.parentLane).toBe(rootRow?.lane)
       expect(edge.parentRow).toBe(rootRow?.row)
@@ -62,6 +63,7 @@ describe('computeCommitGraphLayout', () => {
     const commits = [makeCommit('tip', ['missing-ancestor'])]
 
     const layout = computeCommitGraphLayout(commits)
+    expect(layout).toHaveLength(commits.length)
 
     expect(layout).toHaveLength(1)
     expect(layout[0]?.edges).toEqual([])

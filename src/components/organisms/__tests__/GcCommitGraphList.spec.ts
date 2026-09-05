@@ -1,26 +1,43 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import CommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
-import CommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
-import { COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
+import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
+import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
 
-const VIEWPORT_ROW_COUNT = 10
-const FIXTURE_VIEWPORT_COUNT = 100
-const SCROLL_VIEWPORT_COUNT = 3
-const VIEWPORT_HEIGHT_PX = VIEWPORT_ROW_COUNT * COMMIT_ROW_HEIGHT_PX
+const VIEWPORT_HEIGHT_PX = 280
+const FIXTURE_SIZE = 100
+const FORMER_LANE_LIMIT = 24
+const observers: RecordingResizeObserver[] = []
+
+class RecordingResizeObserver {
+  observe = vi.fn()
+  unobserve = vi.fn()
+  disconnect = vi.fn()
+
+  constructor(readonly callback: ResizeObserverCallback) {
+    observers.push(this)
+  }
+
+  resize(target: Element, height: number): void {
+    const entry = { target, contentRect: new DOMRect(0, 0, 0, height) } as ResizeObserverEntry
+    this.callback([entry], this)
+  }
+
+  empty(): void {
+    this.callback([], this)
+  }
+}
 
 beforeEach(() => {
+  observers.length = 0
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(VIEWPORT_HEIGHT_PX)
-  vi.stubGlobal('ResizeObserver', class {
-    observe = vi.fn()
-    unobserve = vi.fn()
-    disconnect = vi.fn()
-  })
+  vi.stubGlobal('ResizeObserver', RecordingResizeObserver)
 })
 
 afterEach(() => {
@@ -29,9 +46,8 @@ afterEach(() => {
 })
 
 function makeCommit(index: number): CommitNode {
-  const sha = index.toString(16).padStart(40, '0')
   return {
-    sha,
+    sha: index.toString(16).padStart(40, '0'),
     parents: [],
     author: { name: 'DOM Test Author', email: 'dom@example.com', timestamp: 0, offsetMinutes: 0 },
     committer: { name: 'DOM Test Author', email: 'dom@example.com', timestamp: 0, offsetMinutes: 0 },
@@ -40,41 +56,180 @@ function makeCommit(index: number): CommitNode {
   }
 }
 
-describe('CommitGraphList', () => {
-  it('bounds rendered rows by the viewport and advances the first row on scroll', async () => {
-    const commits = Array.from({ length: VIEWPORT_ROW_COUNT * FIXTURE_VIEWPORT_COUNT }, (_, index) => makeCommit(index))
-    const wrapper = mount(CommitGraphList, {
-      props: { commits, refNamesBySha: new Map<string, string[]>() },
-      global: { stubs: { GcCommitGraphCanvas: true } },
-    })
+function mountList(commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index)), refNamesBySha = new Map<string, string[]>()) {
+  return mount(GcCommitGraphList, {
+    props: { commits, refNamesBySha },
+    global: { stubs: { GcCommitGraphCanvas: true } },
+  })
+}
+
+function renderedIndices(wrapper: ReturnType<typeof mountList>): number[] {
+  return wrapper.findAllComponents(GcCommitGraphRow).map((row: VueWrapper<InstanceType<typeof GcCommitGraphRow>>) =>
+    wrapper.props('commits').findIndex((commit: CommitNode) => commit.sha === row.props('commit').sha),
+  )
+}
+
+function expectCoverage(wrapper: ReturnType<typeof mountList>, top: number, height: number): void {
+  const rendered = renderedIndices(wrapper)
+  const intersecting = wrapper.props('commits').flatMap((_: CommitNode, index: number) =>
+    index * COMMIT_ROW_HEIGHT_PX < top + height && (index + 1) * COMMIT_ROW_HEIGHT_PX > top ? [index] : [],
+  )
+  expect(intersecting.length).toBeGreaterThan(0)
+  expect(rendered.length).toBeGreaterThanOrEqual(intersecting.length)
+  for (const index of intersecting) expect(rendered).toContain(index)
+}
+
+describe('GcCommitGraphList', () => {
+  it.each([1, 13, 27, 853])('covers every intersecting row and forward overscan at scrollTop %i', async (top) => {
+    const wrapper = mountList()
     await nextTick()
-
-    const viewport = wrapper.get('div').element
-    const visibleCount = Math.ceil(viewport.clientHeight / COMMIT_ROW_HEIGHT_PX)
-    const windowBound = visibleCount + COMMIT_GRAPH_OVERSCAN_ROWS * 2
-    expect(viewport.clientHeight).toBeGreaterThan(0)
-    expect(commits.length).toBeGreaterThan(windowBound * SCROLL_VIEWPORT_COUNT)
-
-    const initialRows = wrapper.findAllComponents(CommitGraphRow)
-    expect(initialRows.length).toBeGreaterThan(0)
-    expect(initialRows).toHaveLength(windowBound)
-    expect(initialRows.length).toBeLessThan(commits.length)
-    const initialCommit = wrapper.getComponent(CommitGraphRow).props('commit')
-    const initialIndex = commits.findIndex((commit) => commit.sha === initialCommit.sha)
-    expect(initialIndex).toBe(0)
-
-    viewport.scrollTop = viewport.clientHeight * SCROLL_VIEWPORT_COUNT
+    wrapper.element.scrollTop = top
     await wrapper.trigger('scroll')
 
-    const expectedFirstIndex = Math.max(0, Math.floor(viewport.scrollTop / COMMIT_ROW_HEIGHT_PX) - COMMIT_GRAPH_OVERSCAN_ROWS)
-    const scrolledRows = wrapper.findAllComponents(CommitGraphRow)
-    expect(scrolledRows.length).toBeGreaterThan(0)
-    expect(scrolledRows).toHaveLength(Math.min(windowBound, commits.length - expectedFirstIndex))
-    expect(scrolledRows.length).toBeLessThan(commits.length)
-    const firstRow = wrapper.getComponent(CommitGraphRow)
-    const scrolledIndex = commits.findIndex((commit) => commit.sha === firstRow.props('commit').sha)
-    expect(scrolledIndex).toBeGreaterThan(initialIndex)
-    expect(scrolledIndex).toBe(expectedFirstIndex)
-    expect(firstRow.attributes('style')).toContain(`top: ${expectedFirstIndex * COMMIT_ROW_HEIGHT_PX}px`)
+    expectCoverage(wrapper, top, VIEWPORT_HEIGHT_PX)
+    const rendered = renderedIndices(wrapper)
+    expect(rendered.length).toBeLessThan(wrapper.props('commits').length)
+    const viewportEnd = top + VIEWPORT_HEIGHT_PX
+    const forwardRows = wrapper.props('commits').flatMap((_: CommitNode, index: number) =>
+      index * COMMIT_ROW_HEIGHT_PX >= viewportEnd
+        && index * COMMIT_ROW_HEIGHT_PX < viewportEnd + COMMIT_GRAPH_OVERSCAN_ROWS * COMMIT_ROW_HEIGHT_PX ? [index] : [],
+    )
+    expect(forwardRows.length).toBeGreaterThan(0)
+    expect(forwardRows).toHaveLength(COMMIT_GRAPH_OVERSCAN_ROWS)
+    for (const index of forwardRows) expect(rendered).toContain(index)
+  })
+
+  it('renders an empty graph with zero total height', async () => {
+    const wrapper = mountList([])
+    await nextTick()
+    expect(wrapper.findAllComponents(GcCommitGraphRow)).toHaveLength(wrapper.props('commits').length)
+    expect(wrapper.get('.relative').attributes('style')).toContain('height: 0px')
+    expect(wrapper.getComponent(GcCommitGraphCanvas).props('rows')).toHaveLength(0)
+  })
+
+  it.each([1, 4])('renders every row of a short graph of %i commits', async (length) => {
+    const commits = Array.from({ length }, (_, index) => makeCommit(index))
+    const wrapper = mountList(commits)
+    await nextTick()
+    const indices = renderedIndices(wrapper)
+    expect(indices).toHaveLength(commits.length)
+    expect(indices.length).toBeGreaterThan(0)
+    expect(indices).toEqual(commits.map((_, index) => index))
+    expect(wrapper.get('.relative').attributes('style')).toContain(`height: ${commits.length * COMMIT_ROW_HEIGHT_PX}px`)
+  })
+
+  it('clamps the initial window at the first row and the last page at the final row', async () => {
+    const wrapper = mountList()
+    await nextTick()
+    expectCoverage(wrapper, 0, VIEWPORT_HEIGHT_PX)
+    expect(renderedIndices(wrapper)[0]).toBe(0)
+    const top = wrapper.props('commits').length * COMMIT_ROW_HEIGHT_PX - VIEWPORT_HEIGHT_PX
+    wrapper.element.scrollTop = top
+    await wrapper.trigger('scroll')
+    expectCoverage(wrapper, top, VIEWPORT_HEIGHT_PX)
+    const indices = renderedIndices(wrapper)
+    expect(indices.at(-1)).toBe(wrapper.props('commits').length - 1)
+    expect(indices.length).toBeGreaterThan(0)
+    for (const index of indices) expect(index).toBeLessThan(wrapper.props('commits').length)
+  })
+
+  it('updates viewport coverage on resize and ignores an empty observer delivery', async () => {
+    const wrapper = mountList()
+    await nextTick()
+    expect(observers).toHaveLength(1)
+    const observer = observers[0]!
+    expect(observer.observe).toHaveBeenCalledWith(wrapper.element)
+    const before = renderedIndices(wrapper)
+    expect(before.length).toBeGreaterThan(0)
+    const height = VIEWPORT_HEIGHT_PX * 3
+    observer.resize(wrapper.element, height)
+    await nextTick()
+    expectCoverage(wrapper, 0, height)
+    const resized = renderedIndices(wrapper)
+    expect(resized.length).toBeGreaterThan(before.length)
+    observer.empty()
+    await nextTick()
+    expect(renderedIndices(wrapper)).toEqual(resized)
+  })
+
+  it('disconnects the previous observer on container replacement and the active observer on unmount', async () => {
+    const wrapper = mountList()
+    await nextTick()
+    expect(observers).toHaveLength(1)
+    const previous = observers[0]!
+    const replacement = document.createElement('div')
+    const instance = wrapper.vm as unknown as { containerRef: HTMLDivElement | null }
+    instance.containerRef = replacement
+    await nextTick()
+    expect(previous.disconnect).toHaveBeenCalledTimes(1)
+    expect(observers).toHaveLength(2)
+    const current = observers[1]!
+    expect(current.observe).toHaveBeenCalledWith(replacement)
+    wrapper.unmount()
+    expect(current.disconnect).toHaveBeenCalled()
+  })
+
+  it('renders supplied ref names and leaves unnamed commits without badges', async () => {
+    const commits = [makeCommit(0), makeCommit(1)]
+    const names = ['main', 'origin/main']
+    const wrapper = mountList(commits, new Map([[commits[0]!.sha, names]]))
+    await nextTick()
+    const rows = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(rows).toHaveLength(commits.length)
+    const badges = rows[0]!.findAll('.text-emerald-400')
+    expect(badges).toHaveLength(wrapper.props('refNamesBySha').get(commits[0]!.sha)!.length)
+    expect(badges.length).toBeGreaterThan(0)
+    expect(badges.map((badge: DOMWrapper<Element>) => badge.text())).toEqual(names)
+    expect(rows[1]!.props('refNames')).toEqual([])
+    expect(rows[1]!.findAll('.text-emerald-400')).toHaveLength(0)
+  })
+
+  it('clamps a mounted scrolled list when commits shrink and preserves position on append', async () => {
+    const wrapper = mountList()
+    await nextTick()
+    const top = VIEWPORT_HEIGHT_PX * 5
+    wrapper.element.scrollTop = top
+    await wrapper.trigger('scroll')
+    expectCoverage(wrapper, top, VIEWPORT_HEIGHT_PX)
+    await wrapper.setProps({ commits: [...wrapper.props('commits'), makeCommit(FIXTURE_SIZE)] })
+    expect(wrapper.element.scrollTop).toBe(top)
+    expectCoverage(wrapper, top, VIEWPORT_HEIGHT_PX)
+    const shorter = [makeCommit(0), makeCommit(1)]
+    await wrapper.setProps({ commits: shorter })
+    expect(wrapper.element.scrollTop).toBe(0)
+    expect(renderedIndices(wrapper)).toHaveLength(shorter.length)
+    expectCoverage(wrapper, 0, VIEWPORT_HEIGHT_PX)
+  })
+
+  it('passes edges whose child precedes the window while keeping node rows windowed', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    commits[0]!.parents = [commits.at(-1)!.sha]
+    const wrapper = mountList(commits)
+    await nextTick()
+    wrapper.element.scrollTop = VIEWPORT_HEIGHT_PX * 4
+    await wrapper.trigger('scroll')
+    const canvas = wrapper.getComponent(GcCommitGraphCanvas)
+    const rows = canvas.props('rows')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows[0]!.row).toBeGreaterThan(COMMIT_GRAPH_OVERSCAN_ROWS)
+    const edgeRows = canvas.props('edgeRows')
+    expect(edgeRows).toHaveLength(commits.filter((commit) => commit.parents.length > 0).length)
+    expect(edgeRows.length).toBeGreaterThan(0)
+    expect(edgeRows[0]!.sha).toBe(commits[0]!.sha)
+    expect(edgeRows[0]!.row).toBeLessThan(canvas.props('rowOffset'))
+  })
+
+  it('allocates rail width for lanes beyond the former rendering limit', async () => {
+    const parents = Array.from({ length: FORMER_LANE_LIMIT + 2 }, (_, index) => makeCommit(index + 1))
+    const merge = makeCommit(0)
+    merge.parents = parents.map((parent) => parent.sha)
+    const wrapper = mountList([merge, ...parents])
+    await nextTick()
+    const canvas = wrapper.getComponent(GcCommitGraphCanvas)
+    expect(canvas.props('laneCount')).toBe(parents.length)
+    expect(canvas.props('laneCount')).toBeGreaterThan(FORMER_LANE_LIMIT)
+    const rows = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(row.attributes('style')).toContain(`left: ${parents.length * COMMIT_GRAPH_LANE_WIDTH_PX}px`)
   })
 })

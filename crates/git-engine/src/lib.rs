@@ -1,4 +1,5 @@
 mod branches;
+mod change_token;
 mod checkout;
 mod commit;
 mod commit_graph;
@@ -13,6 +14,7 @@ mod validation;
 mod worktrees;
 
 pub use branches::list_branches;
+pub use change_token::get_repository_change_token;
 pub use checkout::{checkout_branch, create_branch, delete_branch};
 pub use commit::{amend_commit, create_commit};
 pub use commit_graph::{

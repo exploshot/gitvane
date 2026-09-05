@@ -17,6 +17,6 @@ defineProps<{ file: DiffFile; path: string }>()
     </header>
     <p v-if="file.binary" class="px-gc-12 py-gc-8 text-gc-11 text-tx3">{{ DIFF_COPY.binary }}</p>
     <p v-else-if="file.hunks.length === 0" class="px-gc-12 py-gc-8 text-gc-11 text-tx3">{{ DIFF_COPY.noHunks }}</p>
-    <GcVirtualDiff v-else :key="path" :hunks="file.hunks" bounded />
+    <GcVirtualDiff v-else :key="path" :hunks="file.hunks" :context-key="path" bounded />
   </section>
 </template>

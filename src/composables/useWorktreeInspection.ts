@@ -28,15 +28,14 @@ export function useWorktreeInspection() {
     error.value = null
     loading.value = false
   }
-  async function load(): Promise<void> {
+  async function load(preserve = false): Promise<void> {
     const requestedPath = path.value
     if (requestedPath === null) return
     const request = ++generation
     const repository = store.repoPath
     const repositoryGeneration = store.loadGeneration
     const worktreeGeneration = store.worktreeGeneration
-    files.value = []
-    selectedPath.value = null
+    if (!preserve) { files.value = []; selectedPath.value = null }
     error.value = null
     loading.value = true
     if (row.value === undefined || row.value.state === null || row.value.error !== null) {
@@ -62,8 +61,10 @@ export function useWorktreeInspection() {
       }
       if (!valid) error.value = { code: 'ipc', message: WORKBENCH_COPY.invalidDiff }
       else {
+        const previousPath = preserve ? selectedPath.value : null
         files.value = result.data
-        selectedPath.value = result.data.length > 0 ? diffFilePath(result.data[0]) : null
+        selectedPath.value = previousPath !== null && result.data.some(file => diffFilePath(file) === previousPath)
+          ? previousPath : result.data.length > 0 ? diffFilePath(result.data[0]) : null
       }
     } catch (reason: unknown) {
       if (request === generation && repository === store.repoPath) error.value = worktreeError(reason)

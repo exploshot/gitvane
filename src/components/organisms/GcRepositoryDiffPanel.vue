@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { DIFF_COPY } from '@/constants/diff'
@@ -7,7 +7,8 @@ import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffFile, DiffHunk } from '@/types/generated/bindings'
 
-defineProps<{ file: DiffFile; path: string; comparison: string; focused: boolean }>()
+const props = defineProps<{ file: DiffFile; path: string; comparison: string; focused: boolean; contextKey?: string }>()
+const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
 const emit = defineEmits<{ close: []; focus: [] }>()
 const mode = ref<DiffMode>('unified')
 defineSlots<{ actions(props: { hunk: DiffHunk }): unknown }>()
@@ -25,7 +26,7 @@ defineSlots<{ actions(props: { hunk: DiffHunk }): unknown }>()
     <div class="code-scroll">
       <p v-if="file.binary" class="p-gc-12 text-tx3">{{ DIFF_COPY.binary }}</p>
       <p v-else-if="file.hunks.length === 0" class="p-gc-12 text-tx3">{{ DIFF_COPY.noHunks }}</p>
-      <GcVirtualDiff v-else :key="path" :hunks="file.hunks" :mode="mode"><template #actions="{ hunk }"><slot name="actions" :hunk="hunk" /></template></GcVirtualDiff>
+      <GcVirtualDiff v-else :key="path" :hunks="file.hunks" :mode="mode" :context-key="diffContextKey"><template #actions="{ hunk }"><slot name="actions" :hunk="hunk" /></template></GcVirtualDiff>
     </div>
   </section>
 </template>

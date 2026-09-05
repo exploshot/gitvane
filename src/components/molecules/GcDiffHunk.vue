@@ -10,6 +10,6 @@ const hunks = computed(() => [props.hunk])
 
 <template>
   <section :aria-label="hunk.header" tabindex="0" class="min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-ac">
-    <GcVirtualDiff :hunks="hunks" bounded><template #actions><slot name="actions" /></template></GcVirtualDiff>
+    <GcVirtualDiff :hunks="hunks" :context-key="hunk.header" bounded><template #actions><slot name="actions" /></template></GcVirtualDiff>
   </section>
 </template>

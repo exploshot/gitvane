@@ -13,6 +13,7 @@ import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 
 import { fetchBranches, fetchCommitGraph, fetchDiff, fetchRepositoryStatus } from '@/composables/useRepository'
 import { diffFilePath } from '@/composables/useDiffStats'
@@ -22,7 +23,13 @@ import type { BranchRef, CommitNode, DiffFile, DiffTarget, IpcError, RepositoryS
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
+const repositoryRefreshes = new WeakMap<object, { repoPath: string; loadGeneration: number; refreshGeneration: number; promise: Promise<boolean> }>()
+
 interface RepositoryStoreState {
+  refreshState: RepositoryLoadState
+  refreshError: IpcError | null
+  refreshGeneration: number
+  refreshRevision: number
   stagingPending: Record<string, boolean>
   stagingError: IpcError | null
   discardConfirmation: DiscardConfirmation | null
@@ -85,6 +92,33 @@ function isRepositoryStatus(value: unknown): value is RepositoryStatus {
   )
 }
 
+function isRefreshStatus(value: unknown): value is RepositoryStatus {
+  return isRepositoryStatus(value) && (value.headSha === null || typeof value.headSha === 'string')
+    && value.entries.every((entry: unknown) => isRecord(entry) && typeof entry.path === 'string'
+      && (entry.origPath === null || typeof entry.origPath === 'string')
+      && typeof entry.indexStatus === 'string' && Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.indexStatus)
+      && typeof entry.worktreeStatus === 'string' && Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.worktreeStatus))
+}
+
+function isRefreshGraph(value: unknown): value is CommitNode[] {
+  const signature = (item: unknown) => isRecord(item) && typeof item.name === 'string' && typeof item.email === 'string'
+    && typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
+    && typeof item.offsetMinutes === 'number' && Number.isFinite(item.offsetMinutes)
+  return isCommitNodeArray(value) && value.every(commit => commit.parents.every(parent => typeof parent === 'string')
+    && signature(commit.author) && signature(commit.committer) && typeof commit.summary === 'string'
+    && (commit.body === null || typeof commit.body === 'string'))
+}
+
+function isRefreshBranches(value: unknown): value is BranchRef[] {
+  return isBranchRefArray(value) && value.every(branch => typeof branch.fullName === 'string'
+    && (branch.upstream === null || typeof branch.upstream === 'string')
+    && (branch.kind === 'localBranch' || branch.kind === 'remoteBranch' || branch.kind === 'tag'))
+}
+
+function sameMetadata(previous: unknown, next: unknown): boolean {
+  return JSON.stringify(previous) === JSON.stringify(next)
+}
+
 function isCommitNodeArray(value: unknown): value is CommitNode[] {
   return Array.isArray(value) && value.every(isCommitNode)
 }
@@ -102,6 +136,10 @@ function rejectedIpcError(reason: unknown): IpcError {
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
+    refreshState: 'idle',
+    refreshError: null,
+    refreshGeneration: 0,
+    refreshRevision: 0,
     stagingPending: {},
     stagingError: null,
     discardConfirmation: null,
@@ -178,8 +216,98 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
+    cancelRepositoryRefresh(): void {
+      ++this.refreshGeneration
+      if (this.refreshState === 'loading') this.refreshState = 'idle'
+    },
+    refreshRepository(): Promise<boolean> {
+      const repoPath = this.repoPath
+      const loadGeneration = this.loadGeneration
+      if (repoPath === null || this.loadState !== 'ready' || this.worktreeMutationPending
+        || Object.values(this.stagingPending).some(Boolean)) return Promise.resolve(false)
+      const pending = repositoryRefreshes.get(this)
+      if (pending?.repoPath === repoPath && pending.loadGeneration === loadGeneration
+        && pending.refreshGeneration === this.refreshGeneration) return pending.promise
+      const generation = ++this.refreshGeneration
+      const statusGeneration = this.statusGeneration
+      const worktreeGeneration = this.worktreeGeneration
+      const current = () => generation === this.refreshGeneration && repoPath === this.repoPath
+        && loadGeneration === this.loadGeneration && this.loadState === 'ready'
+        && statusGeneration === this.statusGeneration && worktreeGeneration === this.worktreeGeneration
+        && !this.worktreeMutationPending && !Object.values(this.stagingPending).some(Boolean)
+      this.refreshState = 'loading'
+      this.refreshError = null
+      const promise = (async (): Promise<boolean> => {
+        try {
+          const [graph, branches, status, worktrees] = await Promise.all([
+            fetchCommitGraph(repoPath), fetchBranches(repoPath), fetchRepositoryStatus(repoPath), commands.listWorktrees(repoPath),
+          ])
+          if (!current()) return false
+          if (graph.status === 'error') { this.refreshError = graph.error; this.refreshState = 'error'; return false }
+          if (branches.status === 'error') { this.refreshError = branches.error; this.refreshState = 'error'; return false }
+          if (status.status === 'error') { this.refreshError = status.error; this.refreshState = 'error'; return false }
+          if (worktrees.status === 'error') { this.refreshError = worktrees.error; this.refreshState = 'error'; return false }
+          if (!isRefreshGraph(graph.data) || !isRefreshBranches(branches.data) || !isRefreshStatus(status.data)
+            || !isWorktreeList(worktrees.data)) {
+            this.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
+            this.refreshState = 'error'
+            return false
+          }
+          const rows = await Promise.all(worktrees.data.map(async (worktree): Promise<WorktreeRow> => {
+            try {
+              const result = await commands.getWorktreeState(repoPath, worktree.path)
+              if (result.status === 'error') return { worktree, state: null, error: result.error }
+              if (!isWorktreeState(result.data) || result.data.worktree.path !== worktree.path) {
+                return { worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } }
+              }
+              return { worktree, state: result.data, error: null }
+            } catch (reason: unknown) {
+              return { worktree, state: null, error: worktreeError(reason) }
+            }
+          }))
+          if (!current()) return false
+          const sameGraph = this.commitGraph.length === graph.data.length
+            && this.commitGraph.every((commit, index) => commit.sha === graph.data[index]!.sha)
+          const sameBranches = sameMetadata(this.branches, branches.data)
+          const sameStatus = sameMetadata(this.status, status.data)
+          const sameWorktrees = sameMetadata(this.worktreeRows, rows)
+          if (!sameGraph) this.commitGraph = graph.data
+          if (!sameBranches) this.branches = branches.data
+          if (!sameStatus) this.status = status.data
+          if (!sameWorktrees) this.worktreeRows = rows
+          this.worktreeLoadState = 'ready'
+          this.worktreeError = null
+          ++this.worktreeGeneration
+          ++this.statusGeneration
+          this.worktreeConfirmation = null
+          this.discardConfirmation = null
+          if (this.selectedSha !== null && !graph.data.some(commit => commit.sha === this.selectedSha)) {
+            this.selectedSha = null
+            this.resetCommitDiff()
+            this.commitDiffLoadState = 'error'
+            this.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownCommit }
+          }
+          this.refreshState = 'ready'
+          ++this.refreshRevision
+          return true
+        } catch (reason: unknown) {
+          if (!current()) return false
+          this.refreshError = rejectedIpcError(reason)
+          this.refreshState = 'error'
+          return false
+        } finally {
+          if (generation === this.refreshGeneration && this.refreshState === 'loading') this.refreshState = 'idle'
+        }
+      })()
+      repositoryRefreshes.set(this, { repoPath, loadGeneration, refreshGeneration: generation, promise })
+      void promise.then(() => {
+        if (repositoryRefreshes.get(this)?.promise === promise) repositoryRefreshes.delete(this)
+      })
+      return promise
+    },
     async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>): Promise<void> {
       if (this.stagingPending[key]) return
+      this.cancelRepositoryRefresh()
       const repoPath = this.repoPath
       const generation = this.loadGeneration
       if (repoPath === null) {
@@ -396,6 +524,7 @@ export const useRepositoryStore = defineStore('repository', {
       valid: (data: unknown) => boolean,
     ): Promise<boolean> {
       if (this.worktreeMutationPending) return false
+      this.cancelRepositoryRefresh()
       const repoPath = this.repoPath
       const generation = ++this.worktreeGeneration
       this.worktreeMutationPending = true
@@ -509,12 +638,12 @@ export const useRepositoryStore = defineStore('repository', {
       this.resetDiff()
       this.diffTarget = { ...target }
     },
-    async loadDiff(): Promise<void> {
+    async loadDiff(preserve = false): Promise<void> {
       this.discardConfirmation = null
       const generation = ++this.diffGeneration
       const repoPath = this.repoPath
       const target = { ...this.diffTarget }
-      this.diffFiles = []
+      if (!preserve) this.diffFiles = []
       this.diffError = null
       this.diffLoadState = 'loading'
       if (repoPath === null || (target.kind === 'treeToTree' && (!target.old_sha.trim() || !target.new_sha.trim()))) {
@@ -546,6 +675,9 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     async loadRepository(repoPath: string): Promise<void> {
+      this.cancelRepositoryRefresh()
+      this.refreshState = 'idle'
+      this.refreshError = null
       this.stagingPending = {}
       this.stagingError = null
       ++this.statusGeneration

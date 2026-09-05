@@ -9,6 +9,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import RepositoryView from '@/components/views/RepositoryView.vue'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
+import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { useRepositoryStore } from '@/stores/repository'
 
 const { getDiff } = vi.hoisted(() => ({ getDiff: vi.fn() }))
@@ -25,6 +26,30 @@ function mountViewer() {
 }
 
 describe('GcDiffViewer', () => {
+  it('keeps the selected viewport mounted and scrolled throughout a background comparison refresh', async () => {
+    const source = diffFile.hunks[0]!
+    const file = { ...diffFile, hunks: [{ ...source, lines: Array.from({ length: 2_000 }, (_, index) => ({ ...source.lines[0]!, oldLineno: index + 1, newLineno: index + 1 })) }] }
+    const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
+    store.diffFiles = [file]
+    store.diffLoadState = 'ready'
+    await nextTick()
+    const viewport = wrapper.get('.diff-viewport')
+    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * 100
+    await viewport.trigger('scroll')
+    let resolve!: (result: unknown) => void
+    getDiff.mockReturnValue(new Promise(done => { resolve = done }))
+    const refresh = store.loadDiff(true)
+    await nextTick()
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport.element)
+    expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
+    resolve({ status: 'ok', data: [{ ...file, hunks: [{ ...source, lines: file.hunks[0]!.lines.slice() }] }] })
+    await refresh
+    await nextTick()
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport.element)
+    expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100)
+  })
+
   it('mounts only the chosen file and retains its selection across diff refreshes', async () => {
     const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection' } })) }
     const { store, wrapper } = mountViewer()

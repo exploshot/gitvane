@@ -27,6 +27,7 @@ import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
+import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -56,6 +57,8 @@ const file = computed(() => inspectionPath.value !== null ? inspection.selectedF
 const filePath = computed(() => file.value === undefined ? null : diffFilePath(file.value))
 const showDiff = computed(() => !diffClosed.value && file.value !== undefined && filePath.value !== null)
 const canStage = computed(() => inspectionPath.value === null && selectedSha.value === null && diffTarget.value.kind !== 'treeToTree')
+const diffContextKey = computed(() => JSON.stringify([repoPath.value, inspectionPath.value, selectedSha.value,
+  inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value]))
 const comparisonLabel = computed(() => inspectionPath.value !== null
   ? `${inspectionRow.value?.worktree.branchName ?? inspectionPath.value} · ${DIFF_COPY[inspectionComparison.value]}`
   : selectedSha.value !== null ? `${selectedSha.value} · ${copy.history}` : DIFF_COPY[diffTarget.value.kind])
@@ -96,8 +99,12 @@ async function selectWorkingComparison(kind: WorkingComparison): Promise<void> {
 function selectInspectedFile(path: string): void { inspectionSelectedPath.value = path; diffClosed.value = false }
 function selectRef(sha: string): void { inspection.close(); tab.value = 'history'; diffClosed.value = false; void repository.selectCommit(sha) }
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
-async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.loadRepository(repoPath.value) }
+async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
 watch(selectedSha, sha => { if (sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false } })
+watch(() => repository.refreshRevision, () => {
+  if (inspectionPath.value !== null) void inspection.load(true)
+  else if (selectedSha.value === null && diffLoadState.value !== 'idle') void repository.loadDiff(true)
+})
 watch(selectedPath, () => { diffClosed.value = false })
 watch(repoPath, () => { settingsOpen.value = false; tab.value = 'history'; focused.value = false; workingPath.value = null; diffClosed.value = false })
 </script>
@@ -112,6 +119,8 @@ watch(repoPath, () => { settingsOpen.value = false; tab.value = 'history'; focus
         <button v-for="action in ['fetch', 'pull', 'push'] as const" :key="action" disabled :title="copy.transportUnavailable">{{ copy[action] }}</button>
       </div>
       <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ remoteNames.join(', ') || copy.noRemotes }}</button>
+      <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
+      <button v-if="repository.refreshError" role="alert" class="refresh-note text-red" :title="repository.refreshError.message" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </header>
     <GcRepositorySettings v-if="settingsOpen" @back="settingsOpen = false" />
@@ -141,10 +150,10 @@ watch(repoPath, () => { settingsOpen.value = false; tab.value = 'history'; focus
           </div>
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff && file !== undefined && filePath !== null" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :file="file" :path="filePath" :comparison="comparisonLabel" :focused="focused" @close="closeDiff" @focus="focused = !focused">
+            <GcRepositoryDiffPanel :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" @close="closeDiff" @focus="focused = !focused">
               <template #actions="{ hunk }">
                 <div v-if="canStage && hunk.selection !== null" class="hunk-actions">
-                  <GcButton :disabled="stagingPending[stagingKey('hunk', hunk.selection.id)]" @click="repository.mutateHunk(hunk.selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage')">{{ diffTarget.kind === 'indexToHead' ? STAGING_COPY.unstage : STAGING_COPY.stage }}</GcButton>
+                  <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', hunk.selection.id)]" @click="repository.mutateHunk(hunk.selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage')">{{ diffTarget.kind === 'indexToHead' ? STAGING_COPY.unstage : STAGING_COPY.stage }}</GcButton>
                 </div>
               </template>
             </GcRepositoryDiffPanel>
@@ -196,6 +205,7 @@ watch(repoPath, () => { settingsOpen.value = false; tab.value = 'history'; focus
 .repo-toolbar { min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 5px 12px; border-bottom: 1px solid #2b303d; flex: none; }
 .repo-toolbar strong { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .current-branch { display: flex; align-items: center; gap: 5px; color: #76d6c5; max-width: 220px; overflow: hidden; white-space: nowrap; }
+.refresh-note { font-size: 11px; color: #a6afbf; white-space: nowrap; }
 .repo-tools { display: flex; margin: 0 auto; }
 button { padding: 4px 8px; border-radius: 3px; }
 button:hover:not(:disabled), button[aria-pressed=true] { background: #302b48; color: #d2c6ff; }

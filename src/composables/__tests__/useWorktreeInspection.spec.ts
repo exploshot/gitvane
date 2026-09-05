@@ -81,6 +81,20 @@ describe('worktree inspection', () => {
     expect(inspection.comparison.value).toBe('indexToHead')
     expect(inspection.files.value).toEqual([])
   })
+  it('keeps the file selected while a background diff refresh is pending', async () => {
+    const { inspection } = setup()
+    const second = { ...diffFile, newPath: 'second.ts', oldPath: 'second.ts' }
+    getDiff.mockResolvedValueOnce({ status: 'ok', data: [diffFile, second] })
+    await inspection.inspect('/worktree')
+    const pending = deferred()
+    getDiff.mockReturnValueOnce(pending.promise)
+    const refresh = inspection.load(true)
+    expect(inspection.files.value).toHaveLength(2)
+    inspection.selectedPath.value = 'second.ts'
+    pending.resolve({ status: 'ok', data: [diffFile, second] })
+    await refresh
+    expect(inspection.selectedFile.value).toEqual(second)
+  })
   it('reports a refresh invalidating an inspection during cooperative validation', async () => {
     const { store, inspection } = setup()
     const hunk = diffFile.hunks[0]

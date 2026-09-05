@@ -258,12 +258,12 @@ pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
 }
 
 #[derive(Default)]
-struct SnapshotPaths {
-    children: BTreeMap<OsString, SnapshotPaths>,
+pub(crate) struct SnapshotPaths {
+    pub(crate) children: BTreeMap<OsString, SnapshotPaths>,
 }
 
 impl SnapshotPaths {
-    fn add_index(&mut self, index: &git2::Index) -> Result<(), Error> {
+    pub(crate) fn add_index(&mut self, index: &git2::Index) -> Result<(), Error> {
         for entry in index.iter() {
             let path = snapshot_index_path(&entry.path)?;
             let mut node = &mut *self;

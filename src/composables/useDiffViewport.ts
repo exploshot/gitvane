@@ -84,13 +84,13 @@ export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last:
   return result
 }
 
-export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>) {
+export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>, contextKey: Readonly<Ref<string>>) {
   const spans = shallowRef<DiffSpan[]>([])
   const preparing = shallowRef(false)
   let generation = 0
-  watch([hunks, mode], () => {
+  watch([hunks, mode, contextKey], ([, nextMode, nextKey], previous) => {
     const current = ++generation
-    spans.value = []
+    if (previous?.[1] !== nextMode || previous?.[2] !== nextKey) spans.value = []
     preparing.value = true
     const iterator = diffSpans(hunks.value, mode.value)
     const nextSpans: DiffSpan[] = []

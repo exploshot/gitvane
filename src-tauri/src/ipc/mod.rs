@@ -71,6 +71,16 @@ pub async fn get_repository_status(repo_path: String) -> Result<RepositoryStatus
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
+    run_git_operation(GitOperationKind::Read, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::get_repository_change_token(&repo_path)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_diff(repo_path: String, target: DiffTarget) -> Result<Vec<DiffFile>, IpcError> {
     run_git_operation(GitOperationKind::HeavyRead, move || {
         git_engine::get_diff(&repo_path, &target)

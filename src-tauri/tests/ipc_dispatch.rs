@@ -9,7 +9,7 @@ use ngg::{
     error::IpcErrorCode,
     ipc::{
         dispatch::{run_git_operation, GitOperationKind},
-        list_branches,
+        get_repository_change_token, list_branches,
     },
 };
 
@@ -35,6 +35,11 @@ async fn a_heavy_read_leaves_the_runtime_and_ordinary_commands_responsive() {
     let error = tokio::time::timeout(TEST_DEADLINE, list_branches(String::new()))
         .await
         .expect("ordinary IPC must respond while a heavy read is held")
+        .expect_err("empty repository is rejected");
+    assert!(matches!(error.code, IpcErrorCode::Repo));
+    let error = tokio::time::timeout(TEST_DEADLINE, get_repository_change_token(String::new()))
+        .await
+        .expect("change-token IPC must respond while a heavy read is held")
         .expect_err("empty repository is rejected");
     assert!(matches!(error.code, IpcErrorCode::Repo));
     release_tx.send(()).expect("worker still awaiting release");

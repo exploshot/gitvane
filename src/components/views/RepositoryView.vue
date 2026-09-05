@@ -13,6 +13,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
@@ -34,7 +35,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 
 const repository = useRepositoryStore()
-const { repoPath, repositoryName, selectedSha, selectedPath, selectedDiffFile, currentBranch, remoteNames, status,
+const { repoPath, selectedSha, selectedPath, selectedDiffFile, remoteNames, status,
   diffFiles, diffTarget, diffLoadState, diffError, stagingError, stagingPending } = storeToRefs(repository)
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(useShellStore())
 const navigation = useRepositoryNavigation()
@@ -127,8 +128,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
 <template>
   <div class="repo-workspace" data-ui="repo.workspace">
     <header class="repo-toolbar">
-      <strong :title="repoPath ?? ''">{{ repositoryName ?? copy.noRepository }}</strong>
-      <span class="current-branch"><GcIcon name="branch" size="branch" />{{ currentBranch?.name ?? copy.detached }}</span>
+      <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       <div class="repo-tools">
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
         <button v-for="action in ['fetch', 'pull', 'push'] as const" :key="action" disabled :title="copy.transportUnavailable">{{ copy[action] }}</button>
@@ -218,8 +218,6 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
 <style scoped>
 .repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; background: #11151d; font-size: 12px; }
 .repo-toolbar { min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 5px 12px; border-bottom: 1px solid #2b303d; flex: none; }
-.repo-toolbar strong { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.current-branch { display: flex; align-items: center; gap: 5px; color: #76d6c5; max-width: 220px; overflow: hidden; white-space: nowrap; }
 .refresh-note { font-size: 11px; color: #a6afbf; white-space: nowrap; }
 .repo-tools { display: flex; margin: 0 auto; }
 button { padding: 4px 8px; border-radius: 3px; }

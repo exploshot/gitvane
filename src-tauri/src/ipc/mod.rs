@@ -4,8 +4,9 @@ pub mod dispatch;
 
 use dispatch::{run_git_operation, GitOperationKind};
 use shared_types::{
-    BranchRef, CommitNode, ConflictResolution, DiffFile, DiffTarget, HunkSelection, MergeConflict,
-    RebaseExecution, RebasePause, RebasePlan, RepositoryStatus, Worktree, WorktreeState,
+    BranchRef, CheckoutOutcome, CheckoutRequest, CommitNode, ConflictResolution, DiffFile,
+    DiffTarget, HunkSelection, MergeConflict, RebaseExecution, RebasePause, RebasePlan,
+    RepositoryStatus, Worktree, WorktreeState,
 };
 use tauri::State;
 
@@ -55,6 +56,19 @@ pub async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError
     run_git_operation(GitOperationKind::Read, move || {
         validate_repository_directory(&repo_path)?;
         git_engine::list_branches(&repo_path)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn checkout_branch(
+    repo_path: String,
+    request: CheckoutRequest,
+) -> Result<CheckoutOutcome, IpcError> {
+    run_git_operation(GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::checkout_branch(&repo_path, &request)
     })
     .await
 }

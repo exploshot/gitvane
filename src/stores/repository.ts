@@ -1,3 +1,4 @@
+import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
@@ -26,6 +27,8 @@ export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 const repositoryRefreshes = new WeakMap<object, { repoPath: string; loadGeneration: number; refreshGeneration: number; promise: Promise<boolean> }>()
 
 interface RepositoryStoreState {
+  branchCheckoutPending: boolean
+  branchCheckoutError: IpcError | null
   refreshState: RepositoryLoadState
   refreshError: IpcError | null
   refreshGeneration: number
@@ -136,6 +139,8 @@ function rejectedIpcError(reason: unknown): IpcError {
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
+    branchCheckoutPending: false,
+    branchCheckoutError: null,
     refreshState: 'idle',
     refreshError: null,
     refreshGeneration: 0,
@@ -216,6 +221,56 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
+    async checkoutBranch(target: string): Promise<boolean> {
+      if (this.branchCheckoutPending || this.loadState !== 'ready' || this.worktreeMutationPending
+        || Object.values(this.stagingPending).some(Boolean)) return false
+      const repoPath = this.repoPath
+      const generation = this.loadGeneration
+      const branch = this.localBranches.find(item => item.fullName === target)
+      if (repoPath === null || branch === undefined) {
+        this.branchCheckoutError = { code: 'validation', message: SWITCHER_COPY.invalid }
+        return false
+      }
+      if (branch.isHead) return true
+      this.cancelRepositoryRefresh()
+      this.branchCheckoutPending = true
+      this.branchCheckoutError = null
+      try {
+        const result = await commands.checkoutBranch(repoPath, { target })
+        if (generation !== this.loadGeneration || repoPath !== this.repoPath) return false
+        if (result.status === 'error') { this.branchCheckoutError = result.error; return false }
+        if (result.data.refusalReason === 'dirtyWorktree') {
+          this.branchCheckoutError = { code: 'git', message: SWITCHER_COPY.dirty }
+          return false
+        }
+        if (result.data.refusalReason !== null || result.data.branchName !== branch.name
+          || typeof result.data.headOid !== 'string' || !/^[a-f0-9]{40}$/i.test(result.data.headOid)) {
+          this.branchCheckoutError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          return false
+        }
+        const reloadGeneration = this.loadGeneration + 1
+        await this.loadRepository(repoPath)
+        if (repoPath !== this.repoPath || this.loadGeneration !== reloadGeneration) return false
+        if (this.loadState !== 'ready') {
+          this.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
+          return false
+        }
+        await this.loadWorktrees()
+        if (repoPath !== this.repoPath || this.loadGeneration !== reloadGeneration) return false
+        if (this.worktreeLoadState !== 'ready') {
+          this.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.worktreeRefreshFailed }
+          return false
+        }
+        if (this.currentBranch?.fullName !== target) {
+          this.branchCheckoutError = { code: 'git', message: SWITCHER_COPY.changedDuringReload }
+          return false
+        }
+        return true
+      } catch (reason: unknown) {
+        if (generation === this.loadGeneration && repoPath === this.repoPath) this.branchCheckoutError = rejectedIpcError(reason)
+        return false
+      } finally { this.branchCheckoutPending = false }
+    },
     cancelRepositoryRefresh(): void {
       ++this.refreshGeneration
       if (this.refreshState === 'loading') this.refreshState = 'idle'
@@ -223,7 +278,7 @@ export const useRepositoryStore = defineStore('repository', {
     refreshRepository(): Promise<boolean> {
       const repoPath = this.repoPath
       const loadGeneration = this.loadGeneration
-      if (repoPath === null || this.loadState !== 'ready' || this.worktreeMutationPending
+      if (repoPath === null || this.loadState !== 'ready' || this.branchCheckoutPending || this.worktreeMutationPending
         || Object.values(this.stagingPending).some(Boolean)) return Promise.resolve(false)
       const pending = repositoryRefreshes.get(this)
       if (pending?.repoPath === repoPath && pending.loadGeneration === loadGeneration
@@ -234,7 +289,7 @@ export const useRepositoryStore = defineStore('repository', {
       const current = () => generation === this.refreshGeneration && repoPath === this.repoPath
         && loadGeneration === this.loadGeneration && this.loadState === 'ready'
         && statusGeneration === this.statusGeneration && worktreeGeneration === this.worktreeGeneration
-        && !this.worktreeMutationPending && !Object.values(this.stagingPending).some(Boolean)
+        && !this.branchCheckoutPending && !this.worktreeMutationPending && !Object.values(this.stagingPending).some(Boolean)
       this.refreshState = 'loading'
       this.refreshError = null
       const promise = (async (): Promise<boolean> => {
@@ -306,7 +361,7 @@ export const useRepositoryStore = defineStore('repository', {
       return promise
     },
     async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>): Promise<void> {
-      if (this.stagingPending[key]) return
+      if (this.branchCheckoutPending || this.stagingPending[key]) return
       this.cancelRepositoryRefresh()
       const repoPath = this.repoPath
       const generation = this.loadGeneration
@@ -523,7 +578,7 @@ export const useRepositoryStore = defineStore('repository', {
       operation: () => Promise<Result<unknown, IpcError>>,
       valid: (data: unknown) => boolean,
     ): Promise<boolean> {
-      if (this.worktreeMutationPending) return false
+      if (this.branchCheckoutPending || this.worktreeMutationPending) return false
       this.cancelRepositoryRefresh()
       const repoPath = this.repoPath
       const generation = ++this.worktreeGeneration
@@ -675,6 +730,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     async loadRepository(repoPath: string): Promise<void> {
+      this.branchCheckoutError = null
       this.cancelRepositoryRefresh()
       this.refreshState = 'idle'
       this.refreshError = null

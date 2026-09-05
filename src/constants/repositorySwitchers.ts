@@ -1,0 +1,25 @@
+export const SWITCHER_COPY = {
+  repositories: 'Switch repository',
+  branches: 'Switch branch',
+  repositorySearch: 'Search recent repositories…',
+  branchSearch: 'Search local branches…',
+  open: 'Open another repository…',
+  current: 'Current',
+  checkout: 'Check out branch',
+  openWorktree: 'Open worktree',
+  noRepositories: 'No matching recent repositories.',
+  noBranches: 'No matching local branches.',
+  localOnly: 'Local branches · branches in use open their worktree.',
+  switching: 'Switching branch…',
+  invalid: 'Select an available local branch.',
+  busy: 'Wait for the current repository operation to finish.',
+  failed: 'Could not switch branch.',
+  dirty: 'Local changes prevent this checkout. Commit or stash them before switching.',
+  worktreeRefreshFailed: 'Branch switched, but worktree information could not be refreshed. Refresh before switching again.',
+  changedDuringReload: 'The branch changed again while refreshing. Review the current branch before continuing.',
+  refreshFailed: 'Branch switched, but the repository could not be reloaded. Refresh to see its current state.',
+  detached: 'Detached HEAD',
+  noRepository: 'Open repository',
+} as const
+
+export const SWITCHER_GEOMETRY = { width: 440, margin: 12, gap: 4, maximumHeight: 480 } as const

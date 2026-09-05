@@ -5,6 +5,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         ipc::get_commit_graph,
         ipc::list_branches,
+        ipc::checkout_branch,
         ipc::get_repository_status,
         ipc::get_repository_change_token,
         ipc::get_diff,

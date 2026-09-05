@@ -6,7 +6,7 @@ export function useRepositoryNavigation() {
   const shell = useShellStore()
 
   async function openPath(path: string): Promise<void> {
-    if (repository.loadState === 'loading') return
+    if (repository.loadState === 'loading' || repository.branchCheckoutPending) return
     shell.setActiveView('repository')
     if (repository.repoPath === path && repository.loadState === 'ready') return
     shell.repositorySurface = 'graph'

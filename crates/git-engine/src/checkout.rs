@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use git2::{
     build::CheckoutBuilder, Branch, BranchType, CheckoutNotificationType, ErrorCode, Repository,
 };
@@ -7,6 +9,7 @@ use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, Ch
 use crate::{
     repository::{git_err, open_repository},
     validation::validated_oid,
+    worktrees::list_worktrees,
 };
 
 const LOCAL_PREFIX: &str = "refs/heads/";
@@ -26,6 +29,8 @@ const INVALID_STATE: &str =
 const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
 const UNMERGED_BRANCH: &str = "branch is not merged into HEAD; explicit opt-in required";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
+const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
+const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 
 pub fn checkout_branch(
     repo_path: &str,
@@ -44,6 +49,7 @@ pub fn checkout_branch(
             .to_string(),
     };
     let full_name = format!("{LOCAL_PREFIX}{branch_name}");
+    require_available_worktree_branch(&repo, repo_path, &branch_name)?;
     safe_checkout(&repo, commit.as_object(), &request.target, true)?;
     let mut created = match remote {
         Some((local_name, upstream)) => {
@@ -181,6 +187,31 @@ fn resolve_branch<'repo>(
         .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE.into() })?;
     validate_branch_name(local)?;
     Ok((branch, Some((local.to_string(), remote_name.to_string()))))
+}
+
+fn require_available_worktree_branch(
+    repo: &Repository,
+    repo_path: &str,
+    branch_name: &str,
+) -> Result<(), Error> {
+    let current =
+        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.into() })?;
+    let current = current.canonicalize().map_err(|err| Error::Repo {
+        operation: CHECKOUT,
+        path: Some(current.to_path_buf()),
+        detail: err.to_string(),
+    })?;
+    for worktree in list_worktrees(repo_path)? {
+        if worktree.branch_name.as_deref() == Some(branch_name)
+            && Path::new(&worktree.path) != current.as_path()
+        {
+            return Err(Error::Git {
+                operation: CHECKOUT_REFUSED,
+                detail: format!("{OCCUPIED_BRANCH}: {branch_name} ({})", worktree.path),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn safe_checkout(

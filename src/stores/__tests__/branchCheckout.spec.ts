@@ -1,0 +1,222 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { markRaw } from 'vue'
+
+import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
+import { SHELL_COPY } from '@/constants/copy'
+import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryStatus } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getDiff: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const repoPath = '/repo'
+const main = { ...makeBranch('main', rootCommit.sha), fullName: 'refs/heads/main', isHead: true }
+const topic = { ...makeBranch('topic', childCommit.sha), fullName: 'refs/heads/topic' }
+const status: RepositoryStatus = { head: 'main', headSha: rootCommit.sha, detached: false, entries: [] }
+const outcome = { headOid: childCommit.sha, branchName: 'topic', refusalReason: null }
+const worktree = { path: repoPath, branchName: 'topic', headOid: childCommit.sha, locked: false, prunable: false }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  localStorage.clear()
+  commands.checkoutBranch.mockResolvedValue({ status: 'ok', data: outcome })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit, rootCommit] })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [{ ...main, isHead: false }, { ...topic, isHead: true }] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { ...status, head: 'topic', headSha: childCommit.sha } })
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [worktree] })
+  commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree, isCurrent: true, status: { ...status, head: 'topic', headSha: childCommit.sha } } })
+  commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+})
+
+function ready() {
+  const store = useRepositoryStore()
+  store.$patch({ repoPath, loadState: 'ready', branches: [main, topic], commitGraph: [childCommit, rootCommit], status,
+    selectedSha: rootCommit.sha, selectedPath: 'after.ts', commitDiffFiles: markRaw([diffFile]), commitDiffLoadState: 'ready',
+    diffFiles: markRaw([diffFile]), diffLoadState: 'ready',
+  })
+  return store
+}
+
+describe('branch checkout store action', () => {
+  it('checks out a local ref and adopts a fresh repository snapshot on success', async () => {
+    const store = ready()
+    const generation = store.loadGeneration
+    expect(store.localBranches.length).toBeGreaterThan(0)
+    expect(await store.checkoutBranch(topic.fullName)).toBe(true)
+    expect(commands.checkoutBranch).toHaveBeenCalledTimes(1)
+    expect(commands.checkoutBranch).toHaveBeenCalledWith(repoPath, { target: topic.fullName })
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath)
+    expect(commands.listBranches).toHaveBeenCalledTimes(1)
+    expect(commands.listBranches).toHaveBeenCalledWith(repoPath)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledWith(repoPath)
+    expect(store.loadGeneration).toBeGreaterThan(generation)
+    expect(store.currentBranch?.name).toBe('topic')
+    expect(store.status?.headSha).toBe(childCommit.sha)
+    expect(store.selectedSha).toBeNull()
+    expect(store.selectedPath).toBeNull()
+    expect(store.commitDiffFiles).toHaveLength(0)
+    expect(store.worktreeRows).toHaveLength(1)
+    expect(store.worktreeRows[0]!.state?.worktree.branchName).toBe('topic')
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.length)
+    expect(store.branchCheckoutError).toBeNull()
+    expect(store.branchCheckoutPending).toBe(false)
+  })
+
+  it.each(['typed refusal', 'rejection', 'outcome refusal'] as const)('preserves selection and diff on %s', async failure => {
+    const store = ready()
+    const graph = store.commitGraph
+    const commitDiff = store.commitDiffFiles
+    const workingDiff = store.diffFiles
+    if (failure === 'typed refusal') commands.checkoutBranch.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'checkout_refused: dirty files' } })
+    if (failure === 'rejection') commands.checkoutBranch.mockRejectedValue(new Error('IPC disconnected'))
+    if (failure === 'outcome refusal') commands.checkoutBranch.mockResolvedValue({ status: 'ok', data: { ...outcome, refusalReason: 'dirtyWorktree' } })
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(store.branchCheckoutError?.code).toBe(failure === 'rejection' ? 'ipc' : 'git')
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(store.selectedPath).toBe('after.ts')
+    expect(store.commitGraph).toBe(graph)
+    expect(store.commitDiffFiles).toBe(commitDiff)
+    expect(store.diffFiles).toBe(workingDiff)
+    expect(store.currentBranch?.name).toBe('main')
+    expect(store.branchCheckoutPending).toBe(false)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  })
+
+  it('rejects duplicate pending requests without dispatching another checkout', async () => {
+    const store = ready()
+    const request = deferred<unknown>()
+    commands.checkoutBranch.mockReturnValue(request.promise)
+    const first = store.checkoutBranch(topic.fullName)
+    expect(store.branchCheckoutPending).toBe(true)
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(commands.checkoutBranch).toHaveBeenCalledTimes(1)
+    request.resolve({ status: 'error', error: { code: 'git', message: 'Refused' } })
+    expect(await first).toBe(false)
+    expect(store.branchCheckoutPending).toBe(false)
+  })
+
+  it.each(['', 'topic', 'refs/heads/missing', 'refs/remotes/origin/topic', 'refs/tags/topic'])('refuses unavailable or non-local target %s before IPC', async target => {
+    const store = ready()
+    store.branches.push({ ...topic, name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch' },
+      { ...topic, fullName: 'refs/tags/topic', kind: 'tag' })
+    expect(store.branches.length).toBeGreaterThan(store.localBranches.length)
+    expect(await store.checkoutBranch(target)).toBe(false)
+    expect(store.branchCheckoutError).toEqual({ code: 'validation', message: SWITCHER_COPY.invalid })
+    expect(commands.checkoutBranch).not.toHaveBeenCalled()
+    expect(store.selectedSha).toBe(rootCommit.sha)
+  })
+
+  it('clears a previous repository checkout failure when opening another repository', async () => {
+    const store = ready()
+    commands.checkoutBranch.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Refusal in old repository' } })
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(store.branchCheckoutError).not.toBeNull()
+    await store.loadRepository('/another-repository')
+    expect(store.repoPath).toBe('/another-repository')
+    expect(store.branchCheckoutError).toBeNull()
+  })
+
+  it('leaves the current branch and its selection unchanged without IPC', async () => {
+    const store = ready()
+    expect(await store.checkoutBranch(main.fullName)).toBe(true)
+    expect(commands.checkoutBranch).not.toHaveBeenCalled()
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(store.selectedPath).toBe('after.ts')
+  })
+
+  it('ignores a completion after another repository has loaded', async () => {
+    const store = ready()
+    const request = deferred<unknown>()
+    commands.checkoutBranch.mockReturnValue(request.promise)
+    const checkout = store.checkoutBranch(topic.fullName)
+    await store.loadRepository('/new-repo')
+    store.selectedSha = childCommit.sha
+    store.selectedPath = 'new-file.ts'
+    const graph = store.commitGraph
+    request.resolve({ status: 'ok', data: outcome })
+    expect(await checkout).toBe(false)
+    expect(store.repoPath).toBe('/new-repo')
+    expect(store.commitGraph).toBe(graph)
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('new-file.ts')
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith('/new-repo')
+  })
+
+  it('does not report success when a newer load of the same repository supersedes its reload', async () => {
+    const store = ready()
+    const oldReload = deferred<unknown>()
+    commands.getCommitGraph.mockReturnValueOnce(oldReload.promise)
+    const checkout = store.checkoutBranch(topic.fullName)
+    await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
+    await store.loadRepository(repoPath)
+    store.selectedSha = childCommit.sha
+    const generation = store.loadGeneration
+    oldReload.resolve({ status: 'ok', data: [rootCommit] })
+    expect(await checkout).toBe(false)
+    expect(store.loadGeneration).toBe(generation)
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.commitGraph).toEqual([childCommit, rootCommit])
+  })
+
+  it('reports that checkout succeeded but the subsequent refresh failed', async () => {
+    const store = ready()
+    commands.getCommitGraph.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Graph unavailable after checkout' } })
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(commands.checkoutBranch).toHaveBeenCalledTimes(1)
+    expect(store.loadState).toBe('error')
+    expect(store.error?.message).toBe('Graph unavailable after checkout')
+    expect(store.branchCheckoutError).toEqual({ code: 'ipc', message: SWITCHER_COPY.refreshFailed })
+    expect(store.branchCheckoutPending).toBe(false)
+  })
+
+  it.each([
+    { ...outcome, branchName: 'unexpected-branch' },
+    { ...outcome, headOid: null },
+    { ...outcome, headOid: 'invalid' },
+  ])('rejects an invalid successful outcome before clearing the current view', async data => {
+    const store = ready()
+    const graph = store.commitGraph
+    commands.checkoutBranch.mockResolvedValue({ status: 'ok', data })
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(store.branchCheckoutError).toEqual({ code: 'validation', message: SHELL_COPY.invalidDto })
+    expect(store.commitGraph).toBe(graph)
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  })
+
+  it('reports unavailable worktree metadata after the branch has already switched', async () => {
+    const store = ready()
+    commands.listWorktrees.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Worktree metadata unavailable' } })
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(store.loadState).toBe('ready')
+    expect(store.currentBranch?.name).toBe('topic')
+    expect(store.worktreeLoadState).toBe('error')
+    expect(store.branchCheckoutError?.message).toBe(SWITCHER_COPY.worktreeRefreshFailed)
+    expect(store.branchCheckoutPending).toBe(false)
+  })
+
+  it('reports a branch changed again during reload instead of claiming the requested branch is active', async () => {
+    const store = ready()
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [main, topic] })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(store.currentBranch?.name).toBe('main')
+    expect(store.branchCheckoutError).toEqual({ code: 'git', message: SWITCHER_COPY.changedDuringReload })
+  })
+})

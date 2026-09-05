@@ -1,0 +1,163 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
+import { makeBranch, childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { useRepositoryStore } from '@/stores/repository'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
+
+const { open } = vi.hoisted(() => ({ open: vi.fn() }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open }))
+
+enableAutoUnmount(afterEach)
+beforeEach(() => { localStorage.clear(); vi.clearAllMocks() })
+afterEach(() => { vi.restoreAllMocks() })
+
+function mountSwitchers() {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  const recent = useRecentRepositories(pinia)
+  const current = { ...makeBranch('main', childCommit.sha), isHead: true }
+  const feature = { ...makeBranch('feature', childCommit.sha), isHead: false }
+  store.$patch({ repoPath: '/repos/current', loadState: 'ready', branches: [current, feature] })
+  recent.recordRepository('/repos/current')
+  recent.recordRepository('/another/same name ')
+  const wrapper = mount(GcRepositorySwitchers, { attachTo: document.body, global: { plugins: [pinia] } })
+  return { wrapper, store, feature }
+}
+function popup(): HTMLElement {
+  const panel = document.querySelector<HTMLElement>('.repository-switch-menu')
+  if (panel === null) throw new Error('Expected open switcher')
+  return panel
+}
+async function search(value: string) {
+  const input = popup().querySelector('input')!
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await flushPromises()
+}
+
+describe('GcRepositorySwitchers', () => {
+  it('searches recent repositories by full path and opens the exact selected path', async () => {
+    const { wrapper, store } = mountSwitchers()
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    await wrapper.get('[data-ui="repo.switch"]').trigger('click')
+    expect(document.activeElement).toBe(popup().querySelector('input'))
+    expect(popup().querySelectorAll('[data-repository-path]')).toHaveLength(2)
+    await search('another')
+    expect(popup().querySelectorAll('[data-repository-path]')).toHaveLength(1)
+    popup().querySelector<HTMLButtonElement>('[data-repository-path]')!.click()
+    await flushPromises()
+    expect(load).toHaveBeenCalledWith('/another/same name ')
+    expect(document.querySelector('.repository-switch-menu')).toBeNull()
+  })
+
+  it('keeps current repository context and dismisses with Escape or an outside click', async () => {
+    const { wrapper, store } = mountSwitchers()
+    const load = vi.spyOn(store, 'loadRepository')
+    await wrapper.get('[data-ui="repo.switch"]').trigger('click')
+    popup().querySelector<HTMLButtonElement>('[data-repository-path="/repos/current"]')!.click()
+    await flushPromises()
+    expect(load).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="repo.switch"]').trigger('click')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector('.repository-switch-menu')).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get('[data-ui="repo.switch"]').element)
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(document.querySelector('.repository-switch-menu')).toBeNull()
+  })
+
+  it('offers the folder picker and preserves state on cancellation', async () => {
+    const { wrapper, store } = mountSwitchers()
+    open.mockResolvedValue(null)
+    const load = vi.spyOn(store, 'loadRepository')
+    await wrapper.get('[data-ui="repo.switch"]').trigger('click')
+    popup().querySelector<HTMLButtonElement>('footer button')!.click()
+    await flushPromises()
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('navigates results with arrow keys and checks out the full local reference', async () => {
+    const { wrapper, store, feature } = mountSwitchers()
+    const checkout = vi.spyOn(store, 'checkoutBranch').mockResolvedValue(true)
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    await search('feature')
+    popup().querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(document.activeElement).toBe(popup().querySelector('[data-branch-target]'))
+    popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
+    await flushPromises()
+    expect(checkout).toHaveBeenCalledWith(feature.fullName)
+    expect(wrapper.emitted('switched')).toHaveLength(1)
+  })
+
+  it('opens the occupying worktree without issuing a checkout', async () => {
+    const { wrapper, store, feature } = mountSwitchers()
+    store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, prunable: false }, state: null, error: null }]
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    const checkout = vi.spyOn(store, 'checkoutBranch')
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    await search('feature')
+    expect(popup().textContent).toContain(SWITCHER_COPY.openWorktree)
+    popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
+    await flushPromises()
+    expect(load).toHaveBeenCalledWith('/linked worktree')
+    expect(checkout).not.toHaveBeenCalled()
+  })
+
+  it('retains a refused checkout error and does not announce a switch', async () => {
+    const { wrapper, store } = mountSwitchers()
+    vi.spyOn(store, 'checkoutBranch').mockImplementation(async () => {
+      store.branchCheckoutError = { code: 'git', message: 'Local changes would be overwritten' }
+      return false
+    })
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    await search('feature')
+    popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
+    await flushPromises()
+    expect(popup().querySelector('[role="alert"]')?.textContent).toContain('Local changes would be overwritten')
+    expect(wrapper.emitted('switched')).toBeUndefined()
+    expect(store.currentBranch?.name).toBe('main')
+  })
+
+  it('keeps a delayed checkout failure visible after Escape and when reopened', async () => {
+    const { wrapper, store } = mountSwitchers()
+    let finish!: () => void
+    vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise<boolean>(resolve => {
+      store.branchCheckoutPending = true
+      finish = () => {
+        store.branchCheckoutPending = false
+        store.branchCheckoutError = { code: 'git', message: 'Checkout refused' }
+        resolve(false)
+      }
+    }))
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    await search('feature')
+    popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    finish()
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Checkout refused')
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    expect(popup().querySelector('[role="alert"]')?.textContent).toBe('Checkout refused')
+  })
+
+  it('disables switching while a mutation runs and reports an empty search', async () => {
+    const { wrapper, store } = mountSwitchers()
+    await wrapper.get('[data-ui="branch.switch"]').trigger('click')
+    await search('absent branch')
+    expect(popup().textContent).toContain(SWITCHER_COPY.noBranches)
+    await search('')
+    store.branchCheckoutPending = true
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.switch"]').attributes('disabled')).toBeDefined()
+    expect(popup().querySelectorAll('[data-switch-option]:not(:disabled)')).toHaveLength(0)
+    expect(popup().textContent).toContain(SWITCHER_COPY.switching)
+  })
+})

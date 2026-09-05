@@ -13,7 +13,7 @@ export function useOpenRepository() {
   const error = ref<string | null>(null)
 
   async function openRepository(): Promise<void> {
-    if (opening.value || repository.loadState === 'loading') return
+    if (opening.value || repository.loadState === 'loading' || repository.branchCheckoutPending) return
     opening.value = true
     error.value = null
 

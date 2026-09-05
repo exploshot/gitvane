@@ -1,43 +1,32 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import GcRepositoryStatusGroup from '@/components/molecules/GcRepositoryStatusGroup.vue'
-import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
-import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
-import type { RepositoryStatus, StatusEntry, WorkingTreeStatus } from '@/types/generated/bindings'
+import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
+import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
+import { workingTreeRows } from '@/composables/useWorkingTreeRows'
+import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const props = defineProps<{ status: RepositoryStatus }>()
 
-function isTrackedChange(status: WorkingTreeStatus): boolean {
-  return status !== 'unmodified' && status !== 'ignored' && status !== 'untracked'
-}
-
-function belongsToGroup(entry: StatusEntry, group: RepositoryStatusGroup): boolean {
-  switch (group) {
-    case 'staged':
-      return isTrackedChange(entry.indexStatus) && entry.indexStatus !== 'conflicted'
-    case 'unstaged':
-      return isTrackedChange(entry.worktreeStatus) || entry.indexStatus === 'conflicted'
-    case 'untracked':
-      return entry.worktreeStatus === 'untracked'
-  }
-}
-
-const groups = computed(() => REPOSITORY_STATUS_GROUPS.map((id) => ({
-  id,
-  label: REPOSITORY_STATUS_COPY.groups[id],
-  entries: props.status.entries.filter((entry) => belongsToGroup(entry, id)),
-})))
+const rows = computed(() => workingTreeRows(props.status.entries))
 </script>
 
 <template>
-  <div>
-    <GcRepositoryStatusGroup
-      v-for="group in groups"
-      :key="group.id"
-      :group="group.id"
-      :label="group.label"
-      :entries="group.entries"
-    />
-  </div>
+  <section :aria-label="REPOSITORY_STATUS_COPY.heading" class="flex min-w-0 flex-col">
+    <GcWorkingTreeHeader />
+    <p v-if="rows.length === 0" class="px-gc-8 py-gc-6 text-gc-11_5 text-tx3">{{ REPOSITORY_STATUS_COPY.clean }}</p>
+    <ul v-else>
+      <GcWorkingTreeRow
+        v-for="row in rows"
+        :key="row.key"
+        :group="row.group"
+        :entry="row.entry"
+        :status="row.status"
+        :label="row.label"
+        :selected="false"
+        :interactive="false"
+      />
+    </ul>
+  </section>
 </template>

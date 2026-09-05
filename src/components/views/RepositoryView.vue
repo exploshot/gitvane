@@ -22,6 +22,7 @@ import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { useClock } from '@/composables/useClock'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { DIFF_COPY } from '@/constants/diff'
@@ -55,6 +56,8 @@ const graphReveal = ref<GraphRevealTarget | null>(null)
 const focused = ref(false)
 const diffClosed = ref(false)
 const workingPath = ref<string | null>(null)
+const workingRowKey = ref<string | null>(null)
+const { rows: statusRows } = useWorkingTreeRows()
 const workingFile = computed(() => workingPath.value === null ? diffFiles.value[0] : diffFiles.value.find(file => diffFilePath(file) === workingPath.value))
 const file = computed(() => inspectionPath.value !== null ? inspection.selectedFile.value : selectedSha.value !== null ? selectedDiffFile.value : workingFile.value)
 const filePath = computed(() => file.value === undefined ? null : diffFilePath(file.value))
@@ -93,12 +96,21 @@ async function inspectWorktree(path: string, reveal = false): Promise<void> {
 async function selectStatusFile(path: string, group: RepositoryStatusGroup): Promise<void> {
   repository.setDiffTarget({ kind: group === 'staged' ? 'indexToHead' : 'workdirToIndex' })
   workingPath.value = path
+  workingRowKey.value = workingTreeRowKey(group, path)
   diffClosed.value = false
   await repository.loadDiff()
+}
+function selectWorkingFile(path: string): void {
+  const staged = diffTarget.value.kind === 'indexToHead'
+  workingPath.value = path
+  workingRowKey.value = statusRows.value
+    .find(row => row.entry.path === path && (row.group === 'staged') === staged)?.key ?? null
+  diffClosed.value = false
 }
 async function selectWorkingComparison(kind: WorkingComparison): Promise<void> {
   diffClosed.value = false
   workingPath.value = null
+  workingRowKey.value = null
   if (inspectionPath.value !== null) { inspectionComparison.value = kind; await inspection.load() }
   else { repository.setDiffTarget({ kind }); await repository.loadDiff() }
 }
@@ -122,7 +134,7 @@ watch(() => repository.refreshRevision, () => {
   else if (selectedSha.value === null && diffLoadState.value !== 'idle') void repository.loadDiff(true)
 })
 watch(selectedPath, () => { diffClosed.value = false })
-watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; tab.value = 'history'; focused.value = false; workingPath.value = null; diffClosed.value = false })
+watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; tab.value = 'history'; focused.value = false; workingPath.value = null; workingRowKey.value = null; diffClosed.value = false })
 </script>
 
 <template>
@@ -161,7 +173,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
-            <GcRepositoryStatusPanel @select="selectStatusFile" />
+            <GcRepositoryStatusPanel :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff && file !== undefined && filePath !== null" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
@@ -196,7 +208,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
               </template>
               <template v-else>
                 <template v-for="(entry, index) in diffFiles" :key="index">
-                  <GcCommitFileRow v-if="diffFilePath(entry) !== null" :file="entry" :path="diffFilePath(entry)!" :selected="entry === workingFile" @select="workingPath = $event; diffClosed = false" />
+                  <GcCommitFileRow v-if="diffFilePath(entry) !== null" :file="entry" :path="diffFilePath(entry)!" :selected="entry === workingFile" @select="selectWorkingFile" />
                 </template>
                 <p v-if="diffLoadState === 'idle'" class="inspection-note">{{ copy.chooseFile }}</p>
                 <p v-else-if="diffLoadState === 'ready' && !diffFiles.length" class="inspection-note">{{ copy.empty }}</p>
@@ -232,8 +244,7 @@ button:disabled { opacity: .4; cursor: default; }
 .repo-viewbar { height: 36px; display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-bottom: 1px solid #2b303d; flex: none; }
 .repo-viewbar input { margin-left: auto; background: #141924; border: 1px solid #333a48; padding: 3px 8px; width: min(260px,45%); min-width: 90px; border-radius: 3px; font-size: 11px; }
 .repo-viewbar small { padding: 0 4px; background: #313142; border-radius: 3px; }
-.working-changes { min-height: 0; flex: 1; overflow: auto; }
-.working-changes :deep(article) { border: 0; border-radius: 0; }
+.working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: 140px; max-height: calc(100% - 75px); }
 .repo-diff-slot.focused { flex: 1; max-height: none; }
 .repo-inspector { display: flex; flex-direction: column; background: #1a1f2a; }

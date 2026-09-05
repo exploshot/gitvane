@@ -13,12 +13,8 @@ import { diffFilePath, diffStatBar, fileDiffStats } from '@/composables/useDiffS
 import { relativeLong } from '@/composables/useRelativeTime'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
-import {
-  DIFF_STAT_BAR_SEGMENTS,
-  DIFF_STAT_BAR_TONES,
-  DIFF_STATUS_LETTERS,
-  DIFF_STATUS_TONES,
-} from '@/constants/repositoryView'
+import { DIFF_STAT_BAR_SEGMENTS, DIFF_STAT_BAR_TONES } from '@/constants/repositoryView'
+import { STATUS_CODE_LETTERS, STATUS_CODE_TONES } from '@/constants/repositoryStatus'
 import type { DiffFile } from '@/types/generated/bindings'
 import { diffFile, mixedHunk } from './diffFixtures'
 import { authorSignature, FIXTURE_NOW_MS } from './repositoryFixtures'
@@ -84,8 +80,8 @@ describe('GcCommitFileRow', () => {
     expect(stats.additions + stats.deletions).toBeGreaterThan(0)
     const wrapper = mount(GcCommitFileRow, { props: { file: diffFile, path: filePath, selected: false } })
     expect(wrapper.attributes('data-selected')).toBe('false')
-    expect(wrapper.text()).toContain(DIFF_STATUS_LETTERS[diffFile.status])
-    expect(wrapper.get(`.${DIFF_STATUS_TONES[diffFile.status]}`).text()).toBe(DIFF_STATUS_LETTERS[diffFile.status])
+    expect(wrapper.text()).toContain(STATUS_CODE_LETTERS[diffFile.status])
+    expect(wrapper.get(`.${STATUS_CODE_TONES[diffFile.status]}`).text()).toBe(STATUS_CODE_LETTERS[diffFile.status])
     expect(wrapper.get(`[title="${filePath}"]`).text()).toBe(filePath)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.additions(stats.additions))
     expect(wrapper.text()).toContain(REPOSITORY_COPY.deletions(stats.deletions))

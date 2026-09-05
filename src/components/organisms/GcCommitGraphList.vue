@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
@@ -8,6 +8,7 @@ import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
+import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
@@ -18,12 +19,11 @@ const props = withDefaults(defineProps<{
   revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
 }>(), { revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }) })
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number] }>()
-const containerRef = ref<HTMLDivElement | null>(null)
+const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
 let pendingReveal = false
 const revealUnavailable = ref(false)
-let resizeObserver: ResizeObserver | null = null
 const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.query))
 const worktreePathsByHead = computed(() => {
   const byHead = new Map<string, string[]>()
@@ -84,20 +84,15 @@ watch(() => props.revealTarget, target => {
 }, { flush: 'post', immediate: true })
 watch([displayRows, viewportHeight], revealSelection, { flush: 'post' })
 function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLDivElement).scrollTop }
-watch(containerRef, (el) => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
-  if (el === null) return
-  viewportHeight.value = el.clientHeight
-  emit('scrollbarWidth', Math.max(0, el.offsetWidth - el.clientWidth))
-  resizeObserver = new ResizeObserver((entries) => {
-    const entry = entries[0]
-    if (entry !== undefined) viewportHeight.value = entry.contentRect.height
-    emit('scrollbarWidth', Math.max(0, el.offsetWidth - el.clientWidth))
-  })
-  resizeObserver.observe(el)
+const scrollbarWidth = useScrollbarWidth(containerRef, (element, entries) => {
+  if (entries === null) {
+    viewportHeight.value = element.clientHeight
+    return
+  }
+  const entry = entries[0]
+  if (entry !== undefined) viewportHeight.value = entry.contentRect.height
 })
-onBeforeUnmount(() => { resizeObserver?.disconnect() })
+watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: true })
 </script>
 
 <template>

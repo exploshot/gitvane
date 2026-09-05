@@ -23,6 +23,11 @@ export const RAIL_DESTINATIONS = [
 
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 
+export const BUTTON_SIZES = {
+  default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13',
+  row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5',
+} as const
+
 export const BUTTON_VARIANTS = {
   primary: 'border-transparent bg-ac text-on-accent',
   secondary: 'border-bd bg-elev text-tx2',

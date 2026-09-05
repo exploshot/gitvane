@@ -1,0 +1,119 @@
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import type { Ref } from 'vue'
+
+import { DIFF_VIEWPORT } from '@/constants/diffViewport'
+import type { DiffMode } from '@/constants/repositoryWorkbench'
+import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+
+export interface DiffSpan {
+  start: number
+  count: number
+  hunk: DiffHunk
+  kind: 'header' | 'unified' | 'split'
+  oldStart: number | null
+  nextStart: number | null
+  oldCount: number
+  nextCount: number
+}
+
+export interface VisibleDiffRow {
+  index: number
+  hunk: DiffHunk
+  kind: DiffSpan['kind']
+  line: DiffLine | null
+  old: DiffLine | null
+  next: DiffLine | null
+}
+
+export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode): Generator<DiffSpan | null> {
+  let start = 0
+  for (const hunk of hunks) {
+    yield { start, count: DIFF_VIEWPORT.headerRows, hunk, kind: 'header', oldStart: null, nextStart: null, oldCount: 0, nextCount: 0 }
+    start += DIFF_VIEWPORT.headerRows
+    if (mode === 'unified') {
+      yield { start, count: hunk.lines.length, hunk, kind: 'unified', oldStart: 0, nextStart: null, oldCount: hunk.lines.length, nextCount: 0 }
+      start += hunk.lines.length
+      continue
+    }
+    let cursor = 0
+    while (cursor < hunk.lines.length) {
+      const first = cursor
+      if (hunk.lines[cursor]!.origin === 'context') {
+        while (cursor < hunk.lines.length && hunk.lines[cursor]!.origin === 'context') { cursor += 1; yield null }
+        const count = cursor - first
+        yield { start, count, hunk, kind: 'split', oldStart: first, nextStart: first, oldCount: count, nextCount: count }
+        start += count
+      } else {
+        while (cursor < hunk.lines.length && hunk.lines[cursor]!.origin === 'deletion') { cursor += 1; yield null }
+        const nextStart = cursor
+        while (cursor < hunk.lines.length && hunk.lines[cursor]!.origin === 'addition') { cursor += 1; yield null }
+        const oldCount = nextStart - first
+        const nextCount = cursor - nextStart
+        const count = Math.max(oldCount, nextCount)
+        yield { start, count, hunk, kind: 'split', oldStart: first, nextStart, oldCount, nextCount }
+        start += count
+      }
+    }
+  }
+}
+
+export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last: number): VisibleDiffRow[] {
+  let low = 0
+  let high = spans.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const span = spans[middle]!
+    if (span.start + span.count <= first) low = middle + 1
+    else high = middle
+  }
+  const result: VisibleDiffRow[] = []
+  for (let position = low; position < spans.length; position += 1) {
+    const span = spans[position]!
+    if (span.start >= last) break
+    if (span.kind === 'header') {
+      result.push({ index: span.start, hunk: span.hunk, kind: span.kind, line: null, old: null, next: null })
+      continue
+    }
+    const end = Math.min(span.count, last - span.start)
+    for (let offset = Math.max(0, first - span.start); offset < end; offset += 1) {
+      const old = span.oldStart !== null && offset < span.oldCount ? span.hunk.lines[span.oldStart + offset]! : null
+      const next = span.nextStart !== null && offset < span.nextCount ? span.hunk.lines[span.nextStart + offset]! : null
+      result.push({ index: span.start + offset, hunk: span.hunk, kind: span.kind, line: span.kind === 'unified' ? old : null, old, next })
+    }
+  }
+  return result
+}
+
+export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>) {
+  const spans = shallowRef<DiffSpan[]>([])
+  const preparing = shallowRef(false)
+  let generation = 0
+  watch([hunks, mode], () => {
+    const current = ++generation
+    spans.value = []
+    preparing.value = true
+    const iterator = diffSpans(hunks.value, mode.value)
+    const nextSpans: DiffSpan[] = []
+    async function build(): Promise<void> {
+      while (current === generation) {
+        for (let step = 0; step < DIFF_VIEWPORT.indexBatchSize; step += 1) {
+          const next = iterator.next()
+          if (next.done) {
+            spans.value = nextSpans
+            preparing.value = false
+            return
+          }
+          if (next.value !== null && next.value.count > 0) nextSpans.push(next.value)
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, DIFF_VIEWPORT.yieldDelay))
+      }
+    }
+    void build()
+  }, { immediate: true })
+  onBeforeUnmount(() => { generation += 1 })
+  const rowCount = computed(() => {
+    const last = spans.value.at(-1)
+    return last === undefined ? 0 : last.start + last.count
+  })
+  return { spans, preparing, rowCount }
+}

@@ -7,10 +7,15 @@ export interface DiffStats {
 }
 
 export function fileDiffStats(file: DiffFile): DiffStats {
-  return file.hunks.reduce<DiffStats>((totals, hunk) => hunk.lines.reduce<DiffStats>((counts, line) => ({
-    additions: counts.additions + (line.origin === 'addition' ? 1 : 0),
-    deletions: counts.deletions + (line.origin === 'deletion' ? 1 : 0),
-  }), totals), { additions: 0, deletions: 0 })
+  let additions = 0
+  let deletions = 0
+  for (const hunk of file.hunks) {
+    for (const line of hunk.lines) {
+      if (line.origin === 'addition') additions += 1
+      else if (line.origin === 'deletion') deletions += 1
+    }
+  }
+  return { additions, deletions }
 }
 
 export function totalDiffStats(files: readonly DiffFile[]): DiffStats {

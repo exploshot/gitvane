@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
+import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
@@ -193,9 +194,10 @@ describe('GcCommitGraphList', () => {
     const rows = wrapper.findAllComponents(GcCommitGraphRow)
     expect(rows).toHaveLength(commits.length)
     const chips = rows[0]!.findAllComponents(GcRefChip)
-    expect(chips).toHaveLength(wrapper.props('refsBySha').get(commits[0]!.sha)!.length)
+    expect(chips).toHaveLength(1)
     expect(chips.length).toBeGreaterThan(0)
-    expect(chips.map((chip: VueWrapper<InstanceType<typeof GcRefChip>>) => chip.props('label'))).toEqual(names)
+    expect(chips.map((chip: VueWrapper<InstanceType<typeof GcRefChip>>) => chip.props('label'))).toEqual(names.slice(0, 1))
+    expect(rows[0]!.get('[data-ref-column]').attributes('title')).toContain(names[1])
     expect(rows[1]!.props('refs')).toEqual([])
     expect(rows[1]!.findAllComponents(GcRefChip)).toHaveLength(0)
   })
@@ -259,6 +261,59 @@ describe('GcCommitGraphList', () => {
     expect(canvas.props('laneCount')).toBeGreaterThan(FORMER_LANE_LIMIT)
     const rows = wrapper.findAllComponents(GcCommitGraphRow)
     expect(rows.length).toBeGreaterThan(0)
-    for (const row of rows) expect(row.attributes('style')).toContain(`left: ${parents.length * COMMIT_GRAPH_LANE_WIDTH_PX}px`)
+    for (const row of rows) expect(row.props('widths')).toMatchObject({ graph: parents.length * COMMIT_GRAPH_LANE_WIDTH_PX })
   })
+  it('includes WIP in virtual heights and keeps its head connection when scrolling', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    const worktrees = Array.from({ length: 40 }, (_, index) => ({ path: `/work/${index}`, headOid: commits[0]!.sha, branchName: `feature-${index}`, changeCount: index + 1, isCurrent: false }))
+    const wrapper = mountList(commits)
+    await wrapper.setProps({ worktrees })
+    const population = commits.length + worktrees.length
+    expect(population).toBeGreaterThan(FIXTURE_SIZE)
+    expect(wrapper.get('.relative').attributes('style')).toContain(`height: ${population * COMMIT_ROW_HEIGHT_PX}px`)
+    const top = COMMIT_ROW_HEIGHT_PX * 35
+    wrapper.element.scrollTop = top
+    await wrapper.trigger('scroll')
+    const wip = wrapper.findAllComponents(GcUncommittedRow)
+    expect(wip.length).toBeGreaterThan(0)
+    expect(wip.length).toBeLessThan(worktrees.length)
+    const canvas = wrapper.getComponent(GcCommitGraphCanvas)
+    expect(canvas.props('rows').length).toBeLessThan(population)
+    const edgeRows = canvas.props('edgeRows')
+    expect(edgeRows.length).toBeGreaterThan(0)
+    for (const row of edgeRows) expect(row.edges[0]!.parentRow).toBe(worktrees.length)
+  })
+
+  it('selects WIP through inspection without emitting a commit selection', async () => {
+    const commits = [makeCommit(0)]
+    const wrapper = mountList(commits)
+    await wrapper.setProps({ worktrees: [{ path: '/work/feature', headOid: commits[0]!.sha, branchName: 'feature', changeCount: 2, isCurrent: false }], selectedWorktree: '/work/feature' })
+    const row = wrapper.getComponent(GcUncommittedRow)
+    expect(row.props('selected')).toBe(true)
+    await row.trigger('click')
+    expect(wrapper.emitted('inspectWorktree')).toEqual([['/work/feature']])
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
+  it('resets scroll for a new query and renders the filtered commit rather than its old source index', async () => {
+    const wrapper = mountList()
+    await nextTick()
+    wrapper.element.scrollTop = COMMIT_ROW_HEIGHT_PX * 30
+    await wrapper.trigger('scroll')
+    await wrapper.setProps({ query: 'Commit 99' })
+    expect(wrapper.element.scrollTop).toBe(0)
+    const rows = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.props('commit').summary).toBe('Commit 99')
+  })
+
+  it('marks clean worktree heads without fabricating WIP rows', async () => {
+    const commits = [makeCommit(0)]
+    const wrapper = mountList(commits)
+    await wrapper.setProps({ worktrees: [{ path: '/work/clean', headOid: commits[0]!.sha, branchName: 'main', changeCount: 0, isCurrent: false }] })
+    expect(wrapper.findAllComponents(GcCommitGraphRow)).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcUncommittedRow)).toHaveLength(0)
+    expect(wrapper.get('[data-worktree-marker]').attributes('title')).toBe('/work/clean')
+  })
+
 })

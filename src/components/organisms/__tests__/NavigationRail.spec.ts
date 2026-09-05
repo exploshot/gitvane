@@ -12,6 +12,8 @@ import PullRequestsView from '@/components/views/PullRequestsView.vue'
 import AgentsView from '@/components/views/AgentsView.vue'
 import RailItem from '@/components/molecules/RailItem.vue'
 import NavigationRail from '@/components/organisms/NavigationRail.vue'
+import StatusBar from '@/components/organisms/StatusBar.vue'
+import TopBar from '@/components/organisms/TopBar.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { RAIL_DESTINATIONS } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
@@ -62,22 +64,22 @@ describe('NavigationRail', () => {
       },
     })
     const views = { home: DashboardView, repository: RepositoryView, pullRequests: PullRequestsView, agents: AgentsView }
-    const header = wrapper.get('header').element
-    const footer = wrapper.get('footer').element
+    const header = wrapper.getComponent(TopBar).element
+    const footer = wrapper.getComponent(StatusBar).element
     const destinations = wrapper.findAllComponents(RailItem)
     expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
     expect(destinations.length).toBeGreaterThan(0)
     expect(wrapper.findAll('main')).toHaveLength(1)
-    expect(wrapper.findAll('header')).toHaveLength(1)
-    expect(wrapper.findAll('footer')).toHaveLength(1)
+    expect(wrapper.findAllComponents(TopBar)).toHaveLength(1)
+    expect(wrapper.findAllComponents(StatusBar)).toHaveLength(1)
     for (const destination of RAIL_DESTINATIONS) {
       const item = destinations.find((candidate: VueWrapper<InstanceType<typeof RailItem>>) => candidate.props('label') === SHELL_COPY[destination.view])
       expect(item).toBeDefined()
       await item!.get('button').trigger('click')
       expect(wrapper.get('main').findComponent(views[destination.view]).exists()).toBe(true)
       expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
-      expect(wrapper.get('header').element).toBe(header)
-      expect(wrapper.get('footer').element).toBe(footer)
+      expect(wrapper.getComponent(TopBar).element).toBe(header)
+      expect(wrapper.getComponent(StatusBar).element).toBe(footer)
     }
     const home = destinations.find((candidate: VueWrapper<InstanceType<typeof RailItem>>) => candidate.props('label') === SHELL_COPY.home)
     expect(home).toBeDefined()
@@ -103,7 +105,7 @@ describe('NavigationRail', () => {
         stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
       },
     })
-    const buttons = wrapper.get('header').findAll('button')
+    const buttons = wrapper.getComponent(TopBar).findAll('button')
     expect(buttons.length).toBeGreaterThan(0)
     const openButton = buttons.find((button) => button.text().includes(SHELL_COPY.open))
     expect(openButton).toBeDefined()
@@ -112,9 +114,9 @@ describe('NavigationRail', () => {
     expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
     expect(load).toHaveBeenCalledWith('/selected-repository')
     expect(wrapper.get('main').findComponent(RepositoryView).exists()).toBe(true)
-    expect(wrapper.get('footer').text()).toContain('main')
-    expect(wrapper.get('footer').text()).toContain(SHELL_COPY.clean)
-    expect(wrapper.get('footer').text()).toContain(SHELL_COPY.encoding)
+    expect(wrapper.getComponent(StatusBar).text()).toContain('main')
+    expect(wrapper.getComponent(StatusBar).text()).toContain(SHELL_COPY.clean)
+    expect(wrapper.getComponent(StatusBar).text()).toContain(SHELL_COPY.encoding)
     const cloneButton = buttons.find((button) => button.text().includes(SHELL_COPY.clone))
     expect(cloneButton).toBeDefined()
     expect(cloneButton!.element.disabled).toBe(true)

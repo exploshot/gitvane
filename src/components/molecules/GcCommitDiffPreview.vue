@@ -1,15 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcCommitDiffLine from '@/components/molecules/GcCommitDiffLine.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_COPY } from '@/constants/diff'
 import type { DiffFile } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile; path: string }>()
-
-const lines = computed(() => props.file.hunks.flatMap((hunk) => hunk.lines))
+defineProps<{ file: DiffFile; path: string }>()
 </script>
 
 <template>
@@ -20,9 +16,7 @@ const lines = computed(() => props.file.hunks.flatMap((hunk) => hunk.lines))
       <span class="shrink-0 text-gc-10 uppercase tracking-gc-column text-tx3">{{ REPOSITORY_COPY.unified }}</span>
     </header>
     <p v-if="file.binary" class="px-gc-12 py-gc-8 text-gc-11 text-tx3">{{ DIFF_COPY.binary }}</p>
-    <p v-else-if="lines.length === 0" class="px-gc-12 py-gc-8 text-gc-11 text-tx3">{{ DIFF_COPY.noHunks }}</p>
-    <div v-else class="overflow-x-auto py-gc-8">
-      <GcCommitDiffLine v-for="(line, index) in lines" :key="index" :line="line" />
-    </div>
+    <p v-else-if="file.hunks.length === 0" class="px-gc-12 py-gc-8 text-gc-11 text-tx3">{{ DIFF_COPY.noHunks }}</p>
+    <GcVirtualDiff v-else :key="path" :hunks="file.hunks" bounded />
   </section>
 </template>

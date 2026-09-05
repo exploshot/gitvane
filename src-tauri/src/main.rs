@@ -70,7 +70,7 @@ fn main() {
                 .app_data_dir()
                 .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
             let store_handle = store::open_app_store(&app_data_dir)?;
-            let store_managed = app.manage(store_handle);
+            let store_managed = app.manage(std::sync::Arc::new(store_handle));
             if !store_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {
                     detail: "commit graph store state is already managed".to_string(),

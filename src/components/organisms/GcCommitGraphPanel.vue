@@ -1,43 +1,51 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
-import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import { graphMinimumWidth, useGraphColumns } from '@/composables/useGraphColumns'
+import { collectGraphWorktrees } from '@/composables/useGraphWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
 
-defineProps<{ now: number }>()
-
+withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null }>(), { query: '', selectedWorktree: null })
+const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
 const store = useRepositoryStore()
-const { commitGraph, refsBySha, selectedSha, loadState, status } = storeToRefs(store)
-
-const changeCount = computed(() => status.value?.entries.length ?? 0)
-
+const { commitGraph, refsBySha, selectedSha, loadState, status, repoPath, worktreeRows, worktreeLoadState, stagingError } = storeToRefs(store)
+const { widths, requiredRail, availableWidth, resize } = useGraphColumns()
+const panelRef = ref<HTMLElement | null>(null)
+let resizeObserver: ResizeObserver | null = null
+const scrollbarWidth = ref(0)
+watch([panelRef, scrollbarWidth], ([panel]) => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  if (panel === null) return
+  const measure = () => { availableWidth.value = Math.max(0, panel.clientWidth - scrollbarWidth.value) }
+  measure()
+  if (typeof ResizeObserver !== 'function') return
+  resizeObserver = new ResizeObserver(measure)
+  resizeObserver.observe(panel)
+})
+onBeforeUnmount(() => { resizeObserver?.disconnect() })
+const worktrees = computed(() => loadState.value === 'ready' ? collectGraphWorktrees(
+  worktreeLoadState.value === 'ready' ? worktreeRows.value : [], repoPath.value, stagingError.value === null ? status.value : null,
+) : [])
 function onSelect(sha: string): void {
+  emit('select', sha)
   void store.selectCommit(sha)
 }
 </script>
 
 <template>
-  <section class="flex min-w-0 flex-1 flex-col bg-bg">
-    <GcCommitGraphHeader />
-    <GcUncommittedRow
-      v-if="loadState === 'ready'"
-      :change-count="changeCount"
-      :selected="selectedSha === null"
-      @select="store.selectUncommitted()"
-    />
-    <GcCommitGraphView class="min-h-0 flex-1">
-      <GcCommitGraphList
-        :commits="commitGraph"
-        :refs-by-sha="refsBySha"
-        :selected-sha="selectedSha"
-        :now="now"
-        class="min-h-0 flex-1"
-        @select="onSelect"
-      />
-    </GcCommitGraphView>
+  <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg">
+    <div class="flex h-full min-h-0 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
+      <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
+      <GcCommitGraphView class="min-h-0 flex-1">
+        <GcCommitGraphList :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
+          :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
+          @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
+      </GcCommitGraphView>
+    </div>
   </section>
 </template>

@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 
 use git2::{ApplyLocation, ApplyOptions, Commit, Delta, Diff, FileMode, Oid, Patch, Repository};
 use shared_errors::Error;
@@ -15,6 +17,7 @@ const STALE_SELECTION: &str = "selection is stale, forged, or from another diff 
 const UNSUPPORTED_PARTIAL: &str =
     "partial operations require a modified regular text file with unchanged mode and path";
 const SNAPSHOT_IO: &str = "selection_snapshot";
+const INVALID_SNAPSHOT_PATH: &str = "index path is not a safe repository-relative path";
 const INVALID_PAYLOAD: &str = "selection must contain exactly 40 lowercase hexadecimal bytes";
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
@@ -209,9 +212,10 @@ fn find_selection(
     for file_index in 0..diff.deltas().len() {
         let patch = Patch::from_diff(diff, file_index)
             .map_err(|err| staging_err("selection_patch", err))?;
-        if let Some(patch) = patch {
+        if let Some(mut patch) = patch {
+            let bytes = patch.to_buf().map_err(|err| staging_err("selection_patch_bytes", err))?;
             for hunk_index in 0..patch.num_hunks() {
-                if selection_id(snapshot, diff, file_index, hunk_index, staged)? == selection.id {
+                if selection_id(snapshot, &bytes, hunk_index, staged)? == selection.id {
                     return Ok((file_index, hunk_index));
                 }
             }
@@ -235,30 +239,116 @@ pub(crate) fn snapshot(repo: &Repository) -> Result<Oid, Error> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => bytes.push(0),
         Err(err) => return Err(snapshot_io(err)),
     }
+    let mut tracked = SnapshotPaths::default();
+    tracked.add_index(&index)?;
     match head_commit(repo)? {
         Some(commit) => {
             bytes.push(1);
             bytes.extend_from_slice(commit.id().as_bytes());
+            let tree = commit.tree().map_err(|err| staging_err("snapshot_head_tree", err))?;
+            let mut head_index =
+                git2::Index::new().map_err(|err| staging_err("snapshot_head_index", err))?;
+            head_index.read_tree(&tree).map_err(|err| staging_err("snapshot_head_entries", err))?;
+            tracked.add_index(&head_index)?;
         }
         None => bytes.push(0),
     }
-    snapshot_directory(root, root, &mut bytes)?;
+    snapshot_directory(repo, root, root, Some(&tracked), false, &mut bytes)?;
     Oid::hash_object(git2::ObjectType::Blob, &bytes).map_err(|err| staging_err(SNAPSHOT_IO, err))
 }
 
-fn snapshot_directory(root: &Path, directory: &Path, bytes: &mut Vec<u8>) -> Result<(), Error> {
-    let mut entries = std::fs::read_dir(directory)
-        .map_err(snapshot_io)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(snapshot_io)?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        if directory == root && entry.file_name() == ".git" {
+#[derive(Default)]
+struct SnapshotPaths {
+    children: BTreeMap<OsString, SnapshotPaths>,
+}
+
+impl SnapshotPaths {
+    fn add_index(&mut self, index: &git2::Index) -> Result<(), Error> {
+        for entry in index.iter() {
+            let path = snapshot_index_path(&entry.path)?;
+            let mut node = &mut *self;
+            for component in path.components() {
+                let Component::Normal(name) = component else {
+                    return Err(invalid_snapshot_path());
+                };
+                if name.as_encoded_bytes().eq_ignore_ascii_case(b".git") {
+                    return Err(invalid_snapshot_path());
+                }
+                node = node.children.entry(name.to_os_string()).or_default();
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn snapshot_index_path(bytes: &[u8]) -> Result<PathBuf, Error> {
+    use std::os::unix::ffi::OsStrExt;
+    if bytes.is_empty() || bytes.contains(&0) {
+        return Err(invalid_snapshot_path());
+    }
+    Ok(Path::new(std::ffi::OsStr::from_bytes(bytes)).to_path_buf())
+}
+
+#[cfg(not(unix))]
+fn snapshot_index_path(bytes: &[u8]) -> Result<PathBuf, Error> {
+    let value = std::str::from_utf8(bytes).map_err(|_| invalid_snapshot_path())?;
+    if value.is_empty() || value.as_bytes().contains(&0) {
+        return Err(invalid_snapshot_path());
+    }
+    Ok(PathBuf::from(value))
+}
+
+fn invalid_snapshot_path() -> Error {
+    Error::Validation { reason: INVALID_SNAPSHOT_PATH.to_string() }
+}
+
+fn snapshot_directory(
+    repo: &Repository,
+    root: &Path,
+    directory: &Path,
+    tracked: Option<&SnapshotPaths>,
+    ignored: bool,
+    bytes: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let nested_owns_paths = match tracked {
+        Some(paths) => paths.children.is_empty(),
+        None => true,
+    };
+    if directory != root && nested_owns_paths && snapshot_nested_repository(directory, bytes)? {
+        return Ok(());
+    }
+    let mut names = std::collections::BTreeSet::new();
+    if let Some(tracked) = tracked {
+        names.extend(tracked.children.keys().cloned());
+    }
+    if !ignored {
+        for entry in std::fs::read_dir(directory).map_err(snapshot_io)? {
+            names.insert(entry.map_err(snapshot_io)?.file_name());
+        }
+    }
+    for name in names {
+        if name == ".git" {
             continue;
         }
-        let path = entry.path();
-        let metadata = std::fs::symlink_metadata(&path).map_err(snapshot_io)?;
+        let path = directory.join(&name);
+        let relative = path.strip_prefix(root).map_err(|_| invalid_snapshot_path())?;
+        let tracked_child = tracked.and_then(|node| node.children.get(&name));
+        let ignored_child = repo
+            .status_should_ignore(relative)
+            .map_err(|err| staging_err("snapshot_ignore", err))?;
+        if ignored_child && tracked_child.is_none() {
+            continue;
+        }
         append_digest(bytes, path.as_os_str().as_encoded_bytes())?;
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && tracked_child.is_some() => {
+                bytes.push(b'x');
+                continue;
+            }
+            Err(err) => return Err(snapshot_io(err)),
+        };
         append_permissions(bytes, &metadata);
         if metadata.is_symlink() {
             bytes.push(b'l');
@@ -266,7 +356,7 @@ fn snapshot_directory(root: &Path, directory: &Path, bytes: &mut Vec<u8>) -> Res
             append_digest(bytes, target.as_os_str().as_encoded_bytes())?;
         } else if metadata.is_dir() {
             bytes.push(b'd');
-            snapshot_directory(root, &path, bytes)?;
+            snapshot_directory(repo, root, &path, tracked_child, ignored_child, bytes)?;
         } else if metadata.is_file() {
             bytes.push(b'f');
             let oid = Oid::hash_file(git2::ObjectType::Blob, &path)
@@ -277,6 +367,28 @@ fn snapshot_directory(root: &Path, directory: &Path, bytes: &mut Vec<u8>) -> Res
         }
     }
     Ok(())
+}
+
+fn snapshot_nested_repository(directory: &Path, bytes: &mut Vec<u8>) -> Result<bool, Error> {
+    let metadata = match std::fs::symlink_metadata(directory.join(".git")) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(snapshot_io(err)),
+    };
+    if metadata.is_symlink() {
+        return Err(unsupported_partial());
+    }
+    let nested = Repository::open(directory)
+        .map_err(|err| staging_err("snapshot_nested_repository", err))?;
+    let nested_root = nested.workdir().ok_or_else(unsupported_partial)?;
+    if nested_root.canonicalize().map_err(snapshot_io)?
+        != directory.canonicalize().map_err(snapshot_io)?
+    {
+        return Err(unsupported_partial());
+    }
+    bytes.push(b'g');
+    bytes.extend_from_slice(snapshot(&nested)?.as_bytes());
+    Ok(true)
 }
 
 fn append_digest(bytes: &mut Vec<u8>, content: &[u8]) -> Result<(), Error> {

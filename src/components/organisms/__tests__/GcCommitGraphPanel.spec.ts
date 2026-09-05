@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
-import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import type { RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
@@ -45,22 +44,19 @@ function mountPanel() {
 }
 
 describe('GcCommitGraphPanel', () => {
-  it('always heads the table and withholds the working-tree row until the graph is ready', async () => {
+  it('passes real WIP snapshots into the virtualized list only when ready', async () => {
     const { store, wrapper } = mountPanel()
     expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)
-    expect(wrapper.findComponent(GcUncommittedRow).exists()).toBe(false)
-
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
     store.$patch({ loadState: 'loading' })
     await nextTick()
-    expect(wrapper.findComponent(GcUncommittedRow).exists()).toBe(false)
-
-    store.$patch({ loadState: 'ready', status })
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit, rootCommit], loadState: 'ready', status })
     await nextTick()
     expect(status.entries.length).toBeGreaterThan(0)
-    const uncommitted = wrapper.findComponent(GcUncommittedRow)
-    expect(uncommitted.exists()).toBe(true)
-    expect(uncommitted.props('changeCount')).toBe(status.entries.length)
-    expect(uncommitted.props('selected')).toBe(true)
+    const rows = wrapper.getComponent({ name: LIST_NAME }).props('worktrees')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ path: REPO_PATH, headOid: childCommit.sha, changeCount: status.entries.length, isCurrent: true })
   })
 
   it('feeds the virtualized list the graph, its refs and the selection', async () => {
@@ -94,21 +90,40 @@ describe('GcCommitGraphPanel', () => {
     expect(wrapper.getComponent({ name: LIST_NAME }).props('selectedSha')).toBe(childCommit.sha)
   })
 
-  it('returns to the working tree when the pinned row is chosen', async () => {
+  it('inspects worktree WIP without loading a different repository or clearing commit context', async () => {
     const { store, wrapper } = mountPanel()
-    store.$patch({
-      repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready', status,
-      selectedSha: childCommit.sha, selectedPath: 'src/main.ts',
-    })
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready', status, selectedSha: childCommit.sha, selectedPath: 'src/main.ts' })
+    const load = vi.spyOn(store, 'loadRepository')
     await nextTick()
-
-    const uncommitted = wrapper.findComponent(GcUncommittedRow)
-    expect(uncommitted.props('selected')).toBe(false)
-    await uncommitted.trigger('click')
-
-    expect(store.selectedSha).toBeNull()
-    expect(store.selectedPath).toBeNull()
-    expect(store.commitDiffFiles).toHaveLength(0)
+    wrapper.getComponent({ name: LIST_NAME }).vm.$emit('inspectWorktree', '/work/another')
+    expect(wrapper.emitted('inspectWorktree')).toEqual([['/work/another']])
+    expect(store.repoPath).toBe(REPO_PATH)
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('src/main.ts')
+    expect(load).not.toHaveBeenCalled()
     expect(commands.getDiff).not.toHaveBeenCalled()
+  })
+
+  it('forwards search and worktree selection into the same graph list', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    await wrapper.setProps({ query: 'feature', selectedWorktree: '/work/feature' })
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    expect(list.props('query')).toBe('feature')
+    expect(list.props('selectedWorktree')).toBe('/work/feature')
+  })
+
+  it('keeps header and virtualized rows aligned after resizing a column', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    await nextTick()
+    const header = wrapper.getComponent(GcCommitGraphHeader)
+    header.vm.$emit('resize', 'refs', 240)
+    await nextTick()
+    const widths = header.props('widths')
+    expect(widths).toBeDefined()
+    if (widths === undefined) throw new Error('The graph header must receive shared widths')
+    expect(widths.refs).toBe(240)
+    expect(wrapper.getComponent({ name: LIST_NAME }).props('widths')).toEqual(widths)
   })
 })

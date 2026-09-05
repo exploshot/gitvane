@@ -1,0 +1,34 @@
+export const REPO_LAYOUT = {
+  explorer: 220, inspector: 320, diff: 300, rail: 44,
+  minExplorer: 160, maxExplorer: 420, minInspector: 230, maxInspector: 520,
+  minDiff: 140, maxDiff: 640, resizeStep: 12,
+} as const
+
+export const WORKBENCH_COPY = {
+  history: 'History', changes: 'Changes', search: 'Search commits, author, SHA…',
+  refresh: 'Refresh', fetch: 'Fetch', pull: 'Pull', push: 'Push',
+  transportUnavailable: 'Remote operations are not connected yet.',
+  inspector: 'Selection', collapseInspector: 'Collapse inspector', expandInspector: 'Expand inspector',
+  resizeExplorer: 'Resize Explorer', resizeInspector: 'Resize inspector', resizeDiff: 'Resize diff',
+  closeDiff: 'Close diff', focusDiff: 'Expand diff', restoreDiff: 'Restore graph',
+  unified: 'Unified', split: 'Split', staged: 'Staged', unstaged: 'Unstaged',
+  loading: 'Loading changes…', retry: 'Retry', empty: 'No changes in this comparison.',
+  chooseFile: 'Select a file to inspect its diff.', worktree: 'Worktree changes',
+  openWorktree: 'Open worktree', inspecting: 'Inspection only · active workspace unchanged',
+  settings: 'Repository settings', back: 'Back to repository', general: 'General', integrations: 'Integrations',
+  agents: 'Agent accounts', rules: 'Rules, skills & MCP', path: 'Repository path', branch: 'Current branch',
+  detached: 'Detached HEAD', remotes: 'Remotes', noRemotes: 'No remote branches available',
+  providerUnknown: 'Provider not available',
+  integrationUnavailable: 'Forge URLs, issue connections and account configuration are not exposed by the application yet.',
+  agentUnavailable: 'AgentQ remains a separate prototype. Agent accounts and verified run links are not connected to this repository view yet.',
+  rulesUnavailable: 'Repository rules, skills and MCP settings do not have a storage interface yet.',
+  noRepository: 'Open a repository to inspect its settings.',
+  worktreeMissing: 'This worktree is no longer available. Refresh the worktree list.',
+  invalidDiff: 'The application returned invalid diff data.',
+  diffFailed: 'Could not load the worktree diff.',
+  compactNotice: 'Appearance is shared across the application.',
+} as const
+export const REPO_SETTINGS_TABS = ['general', 'integrations', 'agents', 'rules'] as const
+export type RepoSettingsTab = typeof REPO_SETTINGS_TABS[number]
+export type WorkingComparison = 'workdirToIndex' | 'indexToHead'
+export type DiffMode = 'unified' | 'split'

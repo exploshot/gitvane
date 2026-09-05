@@ -3,7 +3,8 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import RepositoryView from '@/components/views/RepositoryView.vue'
@@ -24,6 +25,46 @@ function mountViewer() {
 }
 
 describe('GcDiffViewer', () => {
+  it('mounts only the chosen file and retains its selection across diff refreshes', async () => {
+    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection' } })) }
+    const { store, wrapper } = mountViewer()
+    store.repoPath = '/repo'
+    store.diffLoadState = 'ready'
+    store.diffFiles = [diffFile, second]
+    await nextTick()
+    const options = wrapper.findAll('[data-diff-file-select] option')
+    expect(options.length).toBeGreaterThan(0)
+    expect(options).toHaveLength(store.diffFiles.length)
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(1)
+    expect(wrapper.findAll('article')).toHaveLength(1)
+    await wrapper.get('[data-diff-file-select]').setValue('second.ts')
+    expect(wrapper.getComponent(GcVirtualDiff).props('hunks')).toEqual(second.hunks)
+    expect(wrapper.get('article').text()).toContain('second.ts')
+    store.diffFiles = []
+    store.diffLoadState = 'loading'
+    await nextTick()
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(0)
+    store.diffFiles = [diffFile, second]
+    store.diffLoadState = 'ready'
+    await nextTick()
+    expect(wrapper.getComponent(GcVirtualDiff).props('hunks')).toEqual(second.hunks)
+  })
+
+  it('bounds rows for a large selected file while leaving other files unrendered', async () => {
+    const firstHunk = diffFile.hunks[0]!
+    const big = { ...diffFile, hunks: [{ ...firstHunk, lines: Array.from({ length: 20_000 }, () => firstHunk.lines[0]!) }] }
+    const files = Array.from({ length: 50 }, (_, index) => ({ ...big, oldPath: `file-${index}.ts`, newPath: `file-${index}.ts` }))
+    const { store, wrapper } = mountViewer()
+    store.diffFiles = files
+    store.diffLoadState = 'ready'
+    await nextTick()
+    const lines = wrapper.findAllComponents(GcDiffLine)
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.length).toBeLessThan(firstHunk.lines.length * files.length)
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(1)
+    expect(wrapper.findAll('[data-diff-file-select] option')).toHaveLength(files.length)
+  })
+
   it.each(DIFF_TARGET_KINDS)('selects and renders %s through getDiff', async (kind) => {
     getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
     const { store, wrapper } = mountViewer()
@@ -43,9 +84,10 @@ describe('GcDiffViewer', () => {
     expect(getDiff).toHaveBeenCalledTimes(1)
     expect(getDiff).toHaveBeenCalledWith('/repo', kind === 'treeToTree'
       ? { kind, old_sha: 'old-sha', new_sha: 'new-sha' } : { kind })
-    const hunks = wrapper.findAllComponents(GcDiffHunk)
+    const hunks = wrapper.findAllComponents(GcVirtualDiff)
     expect(hunks.length).toBeGreaterThan(0)
-    expect(hunks).toHaveLength(diffFile.hunks.length)
+    expect(hunks).toHaveLength(1)
+    expect(hunks[0]!.props('hunks')).toEqual(diffFile.hunks)
     expect(wrapper.text()).toContain(diffFile.newPath)
     expect(wrapper.text()).toContain('removed')
   })
@@ -80,7 +122,7 @@ describe('GcDiffViewer', () => {
     expect(getDiff).toHaveBeenCalledTimes(1)
     expect(wrapper.find('article').exists()).toBe(true)
     expect(wrapper.get('[data-diff-binary]').text()).toBe(DIFF_COPY.binary)
-    expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(false)
+    expect(wrapper.findComponent(GcVirtualDiff).exists()).toBe(false)
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
   })
 
@@ -116,11 +158,18 @@ describe('GcDiffViewer', () => {
     expect(wrapper.find('[data-diff-empty]').exists()).toBe(false)
   })
 
-  it('mounts the diff alongside repository status', () => {
+  it('opens the explicit comparison tool and restores repository status on return', async () => {
     const wrapper = mount(RepositoryView, {
       global: { plugins: [createPinia()], stubs: { GcCommitGraphList: true, GcRepositoryStatusPanel: true } },
     })
+    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(true)
+    await wrapper.get('[data-repository-surface="compare"]').trigger('click')
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(true)
+    expect(wrapper.get('[data-repository-surface="compare"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(false)
+    await wrapper.get('[data-repository-surface="graph"]').trigger('click')
+    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'GcRepositoryStatusPanel' }).exists()).toBe(true)
   })
 })

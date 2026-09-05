@@ -1,15 +1,11 @@
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
 
-import AheadBehind from '@/components/molecules/AheadBehind.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
-import GcWorkspaceRow from '@/components/molecules/GcWorkspaceRow.vue'
-import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
-import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { EXPLORER_COPY } from '@/constants/explorer'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import type { BranchRef, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -22,138 +18,222 @@ const { useRepositoryStore } = await import('@/stores/repository')
 
 enableAutoUnmount(afterEach)
 
-type RowWrapper = VueWrapper<InstanceType<typeof GcWorkspaceRow>>
-type SectionWrapper = VueWrapper<InstanceType<typeof GcWorkspaceSection>>
-type EmptyWrapper = VueWrapper<InstanceType<typeof EmptyState>>
-
 const REPO_PATH = '/tmp/next-git-gui'
-const REPO_NAME = 'next-git-gui'
+const LINKED_PATH = '/tmp/next-git-gui-linked'
 const HEAD_SHA = 'a'.repeat(40)
-const AHEAD = 2
-const BEHIND = 1
+const FEATURE_SHA = 'b'.repeat(40)
 const ROOT_BRANCH = 'main'
-const LINKED_BRANCH = 'feature/pool'
-const REMOTE_NAME = 'origin'
-const SECTION_LABELS = [
-  REPOSITORY_COPY.local, REPOSITORY_COPY.remotes, REPOSITORY_COPY.worktrees,
-  REPOSITORY_COPY.tags, REPOSITORY_COPY.stashes,
+const LINKED_BRANCH = 'agentq/credential-boundary'
+const status: RepositoryStatus = {
+  head: ROOT_BRANCH, headSha: HEAD_SHA, detached: false,
+  entries: [
+    { path: 'src/main.ts', origPath: null, indexStatus: 'modified', worktreeStatus: 'modified' },
+    { path: 'ignored.log', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'ignored' },
+  ],
+}
+const linkedStatus: RepositoryStatus = {
+  ...status, head: LINKED_BRANCH,
+  entries: [
+    { path: 'src/credentials.rs', origPath: null, indexStatus: 'modified', worktreeStatus: 'unmodified' },
+    { path: 'tests/credentials.rs', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'untracked' },
+  ],
+}
+const worktrees: Worktree[] = [
+  { path: REPO_PATH, branchName: ROOT_BRANCH, headOid: HEAD_SHA, locked: false, prunable: false },
+  { path: LINKED_PATH, branchName: LINKED_BRANCH, headOid: FEATURE_SHA, locked: false, prunable: false },
 ]
-
-const status: RepositoryStatus = { head: ROOT_BRANCH, headSha: HEAD_SHA, detached: false, entries: [] }
-const rootWorktree: Worktree = {
-  path: REPO_PATH, branchName: ROOT_BRANCH, headOid: HEAD_SHA, locked: false, prunable: false,
-}
-const linkedWorktree: Worktree = { ...rootWorktree, path: `${REPO_PATH}/pool`, branchName: LINKED_BRANCH }
-const worktrees = [rootWorktree, linkedWorktree]
-const worktreeState = (worktree: Worktree): WorktreeState => ({
-  worktree, isCurrent: worktree.path === REPO_PATH, status,
-})
-
-const head: BranchRef = {
-  ...makeBranch(ROOT_BRANCH, HEAD_SHA), isHead: true, upstream: `${REMOTE_NAME}/${ROOT_BRANCH}`,
-  ahead: AHEAD, behind: BEHIND,
-}
-const feature: BranchRef = makeBranch('feature/detail-panel', HEAD_SHA)
-const remote: BranchRef = makeBranch(`${REMOTE_NAME}/${ROOT_BRANCH}`, HEAD_SHA, 'remoteBranch')
-const tag: BranchRef = makeBranch('v0.1.0', HEAD_SHA, 'tag')
+const head: BranchRef = { ...makeBranch(ROOT_BRANCH, HEAD_SHA), isHead: true, ahead: 2, behind: 1 }
+const feature = makeBranch(LINKED_BRANCH, FEATURE_SHA)
+const remote = makeBranch('origin/main', HEAD_SHA, 'remoteBranch')
+const tag = makeBranch('v0.1.0', FEATURE_SHA, 'tag')
 
 beforeEach(() => {
   vi.resetAllMocks()
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: worktrees })
   commands.getWorktreeState.mockImplementation(async (_repoPath: string, path: string) => {
     const worktree = worktrees.find((candidate) => candidate.path === path)
-    if (worktree === undefined) throw new Error('The worktree fixture is missing')
-    return { status: 'ok', data: worktreeState(worktree) }
+    if (worktree === undefined) throw new Error('Missing worktree fixture')
+    const state: WorktreeState = {
+      worktree, isCurrent: path === REPO_PATH, status: path === REPO_PATH ? status : linkedStatus,
+    }
+    return { status: 'ok', data: state }
   })
   localStorage.clear()
 })
 
-function mountSidebar() {
+function mountSidebar(open = false, options: { collapsed?: boolean; managingWorktrees?: boolean; slot?: string } = {}) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
-  const wrapper = mount(GcWorkspaceSidebar, { global: { plugins: [pinia] } })
+  if (open) store.$patch({ repoPath: REPO_PATH, branches: [feature, head, remote, tag], status, loadState: 'ready' })
+  const wrapper = mount(GcWorkspaceSidebar, {
+    props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees },
+    slots: options.slot === undefined ? {} : { worktrees: options.slot },
+    global: { plugins: [pinia] },
+  })
   return { store, wrapper }
 }
 
-describe('GcWorkspaceSidebar', () => {
-  it('shows every section empty before a repository is open, without inventing data', () => {
+const ui = (name: string): string => `[data-ui="${name}"]`
+
+describe('GcWorkspaceSidebar Explorer', () => {
+  it('keeps empty and unavailable data explicit without invoking IPC before a repository opens', () => {
     const { wrapper } = mountSidebar()
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.workspace)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRepositoryOpen)
-    const labels = wrapper.findAllComponents(GcWorkspaceSection)
-      .map((section: SectionWrapper) => section.props('label'))
-    expect(labels.length).toBeGreaterThan(0)
-    expect(labels).toEqual(SECTION_LABELS)
-    const empties = wrapper.findAllComponents(EmptyState)
-    expect(empties.length).toBeGreaterThan(0)
-    expect(empties).toHaveLength(SECTION_LABELS.length)
-    expect(wrapper.findAllComponents(GcWorkspaceRow)).toHaveLength(0)
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.noBranches)
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.noRemotes)
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.noWorktrees)
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.noStashCommand)
+    expect(wrapper.get(ui('explorer-changes')).attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll(ui('explorer-ref'))).toHaveLength(0)
     expect(commands.listWorktrees).not.toHaveBeenCalled()
   })
 
-  it('always reports stashes as unavailable and names the missing command', () => {
-    const { wrapper } = mountSidebar()
-    const stashes = wrapper.findAllComponents(EmptyState)
-      .filter((empty: EmptyWrapper) => empty.props('icon') === 'stash')
-    expect(stashes).toHaveLength(1)
-    expect(stashes[0]!.props('line')).toBe(REPOSITORY_COPY.noStashes)
-    expect(stashes[0]!.props('detail')).toBe(REPOSITORY_COPY.noStashCommand)
+  it('pins HEAD above filtered branches and emits its target without changing checkout', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    await flushPromises()
+    const references = wrapper.findAll(ui('explorer-ref'))
+    expect(references.length).toBeGreaterThan(0)
+    expect(references).toHaveLength(store.branches.length)
+    expect(references[0]!.attributes('data-ref')).toBe(head.fullName)
+    expect(wrapper.get(ui('explorer-pinned-ref')).text()).toContain('↑2')
+    await wrapper.get(ui('explorer-filter')).setValue('credential')
+    expect(wrapper.findAll(ui('explorer-ref'))).toHaveLength(2)
+    await wrapper.get(`${ui('explorer-pinned-ref')} ${ui('explorer-select-ref')}`).trigger('click')
+    expect(wrapper.emitted('selectRef')).toEqual([[HEAD_SHA]])
+    expect(store.repoPath).toBe(REPO_PATH)
   })
 
-  it('splits branches into local, remote and tag sections and highlights HEAD', async () => {
-    const { store, wrapper } = mountSidebar()
-    store.$patch({ repoPath: REPO_PATH, branches: [head, feature, remote, tag], loadState: 'ready' })
-    await nextTick()
+  it('toggles worktrees inline while retaining the filter, references and width ownership', async () => {
+    const { wrapper } = mountSidebar(true)
     await flushPromises()
-
-    expect(wrapper.text()).toContain(REPO_NAME)
-    const rows = wrapper.findAllComponents(GcWorkspaceRow)
-    const labels = rows.map((row: RowWrapper) => row.props('label'))
-    expect(labels.length).toBeGreaterThan(0)
-    expect(labels).toEqual([
-      head.name, feature.name, remote.name, ROOT_BRANCH, LINKED_BRANCH, tag.name,
-    ])
-
-    const headRow = rows.find((row: RowWrapper) => row.props('icon') === 'branch' && row.props('label') === head.name)
-    expect(headRow).toBeDefined()
-    expect(headRow!.props('state')).toBe('current')
-    expect(headRow!.text()).toContain(`${SHELL_COPY.ahead}${AHEAD}`)
-    expect(headRow!.text()).toContain(`${SHELL_COPY.behind}${BEHIND}`)
-    expect(wrapper.findAllComponents(AheadBehind).length).toBeGreaterThan(0)
-
-    const remoteSection = wrapper.findAllComponents(GcWorkspaceSection)
-      .find((section: SectionWrapper) => section.props('label') === REPOSITORY_COPY.remotes)
-    expect(remoteSection).toBeDefined()
-    expect(remoteSection!.props('meta')).toBe(REPOSITORY_COPY.remoteMeta([REMOTE_NAME]))
+    await wrapper.get(ui('explorer-filter')).setValue('main')
+    const reference = wrapper.get(ui('explorer-pinned-ref')).element
+    const sidebarClasses = wrapper.classes()
+    const list = wrapper.get<HTMLElement>(ui('explorer-worktrees-list'))
+    expect(list.element.style.display).not.toBe('none')
+    expect(wrapper.get(ui('explorer-worktrees-toggle')).attributes('aria-expanded')).toBe('true')
+    await wrapper.get(ui('explorer-worktrees-toggle')).trigger('click')
+    expect(list.element.style.display).toBe('none')
+    expect(wrapper.get(ui('explorer-worktrees-toggle')).attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get(ui('explorer-pinned-ref')).element).toBe(reference)
+    expect(wrapper.get<HTMLInputElement>(ui('explorer-filter')).element.value).toBe('main')
+    expect(wrapper.classes()).toEqual(sidebarClasses)
+    expect(wrapper.classes()).toContain('w-full')
+    expect(wrapper.attributes('style')).toBeUndefined()
+    expect(wrapper.emitted('manageWorktrees')).toBeUndefined()
+    await wrapper.get(ui('explorer-worktrees-toggle')).trigger('click')
+    expect(list.element.style.display).not.toBe('none')
+    expect(wrapper.get(ui('explorer-worktrees-toggle')).attributes('aria-expanded')).toBe('true')
   })
 
-  it('loads worktrees for the open repository and marks the current one', async () => {
-    const { store, wrapper } = mountSidebar()
-    store.repoPath = REPO_PATH
-    await nextTick()
+  it('retains rail actions while collapsed and asks the parent to expand locally', async () => {
+    const { wrapper } = mountSidebar(true, { collapsed: true })
     await flushPromises()
+    expect(wrapper.get<HTMLElement>(ui('explorer-content')).element.style.display).toBe('none')
+    expect(wrapper.get(ui('explorer-toggle-collapse')).attributes('aria-label')).toBe(EXPLORER_COPY.expand)
+    const actions = ['explorer-toggle-collapse', 'explorer-changes', 'explorer-issues', 'explorer-worktrees-toggle', 'explorer-settings']
+      .map((name) => wrapper.get(ui(name)))
+    expect(actions.length).toBeGreaterThan(0)
+    expect(actions.filter((action) => action.isVisible())).toHaveLength(actions.length)
+    await wrapper.get(ui('explorer-worktrees-toggle')).trigger('click')
+    expect(wrapper.emitted('toggleCollapsed')).toEqual([[]])
+    await wrapper.setProps({ collapsed: false })
+    expect(wrapper.get<HTMLElement>(ui('explorer-content')).element.style.display).not.toBe('none')
+    expect(wrapper.get(ui('explorer-toggle-collapse')).attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get<HTMLElement>(ui('explorer-worktrees-list')).element.style.display).not.toBe('none')
+    await wrapper.get(ui('explorer-toggle-collapse')).trigger('click')
+    expect(wrapper.emitted('toggleCollapsed')).toHaveLength(2)
+  })
 
-    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+  it('emits working-tree and settings actions and exposes an inline issue connection state', async () => {
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+    await wrapper.get(ui('explorer-changes')).trigger('click')
+    expect(wrapper.emitted('changes')).toEqual([[]])
+    expect(wrapper.get(ui('explorer-changes')).text()).toContain('1')
+    await wrapper.get(ui('explorer-issues')).trigger('click')
+    expect(wrapper.get(ui('explorer-issues-panel')).text()).toContain(EXPLORER_COPY.issuesUnavailable)
+    expect(wrapper.get(ui('explorer-pinned-ref')).isVisible()).toBe(true)
+    await wrapper.get(ui('explorer-issues-configure')).trigger('click')
+    await wrapper.get(ui('explorer-settings')).trigger('click')
+    expect(wrapper.emitted('settings')).toEqual([[], []])
+  })
+
+  it('maps real branch worktrees and inspects dirty paths without switching or inventing agents', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    await flushPromises()
     expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
-    expect(store.worktreeRows.length).toBeGreaterThan(0)
-    const rows = wrapper.findAllComponents(GcWorkspaceRow)
-      .filter((row: RowWrapper) => row.props('icon') === 'worktree')
-    expect(rows).toHaveLength(worktrees.length)
-    expect(rows.map((row: RowWrapper) => row.props('state'))).toEqual(['current', 'default'])
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(worktrees.length)
+    const badges = wrapper.findAll(ui('explorer-worktree-badge'))
+    expect(badges.length).toBeGreaterThan(0)
+    expect(badges).toHaveLength(worktrees.length * 2)
+    const badge = wrapper.get(`${ui('explorer-ref')} [data-worktree-path="${LINKED_PATH}"]`)
+    expect(badge.text()).toContain('2 changes')
+    expect(wrapper.get(`${ui('explorer-pinned-ref')} ${ui('explorer-worktree-badge')}`).text()).toContain('1 change')
+    await badge.trigger('click')
+    expect(wrapper.emitted('inspectWorktree')).toEqual([[LINKED_PATH]])
+    expect(wrapper.emitted('selectRef')).toBeUndefined()
+    expect(store.repoPath).toBe(REPO_PATH)
+    expect(store.status).toEqual(status)
+    expect(wrapper.find('[data-ui="explorer-agent-chip"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Claude')
   })
 
-  it('keeps the worktree section empty when the core rejects the listing', async () => {
-    commands.listWorktrees.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'No worktrees' } })
-    const { store, wrapper } = mountSidebar()
-    store.repoPath = REPO_PATH
-    await nextTick()
+  it('does not call a failed worktree status clean', async () => {
+    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Permission denied' } })
+    const { wrapper } = mountSidebar(true)
     await flushPromises()
+    const rows = wrapper.findAll(ui('explorer-worktree'))
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(worktrees.length)
+    for (const row of rows) {
+      expect(row.text()).toContain(EXPLORER_COPY.statusUnknown)
+      expect(row.text()).toContain('Permission denied')
+      expect(row.text()).not.toContain(EXPLORER_COPY.clean)
+    }
+  })
 
-    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
-    expect(store.worktreeError?.code).toBe('worktree')
-    const empties = wrapper.findAllComponents(EmptyState)
-      .filter((empty: EmptyWrapper) => empty.props('icon') === 'worktree')
-    expect(empties).toHaveLength(1)
-    expect(empties[0]!.props('line')).toBe(REPOSITORY_COPY.noWorktrees)
+  it('renders a listing failure as an error instead of claiming no worktrees', async () => {
+    commands.listWorktrees.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Listing rejected' } })
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Listing rejected')
+    expect(wrapper.findAll(ui('explorer-worktree'))).toHaveLength(0)
+    expect(wrapper.get(ui('explorer-worktrees-list')).text()).not.toContain(REPOSITORY_COPY.noWorktrees)
+  })
+
+  it('groups remotes by their actual names without guessing forge or host', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    store.branches.push(makeBranch('upstream/main', FEATURE_SHA, 'remoteBranch'))
+    await flushPromises()
+    const groups = wrapper.findAll(ui('explorer-remote-group'))
+    expect(groups.length).toBeGreaterThan(0)
+    expect(groups).toHaveLength(2)
+    expect(groups.map((group) => group.text())).toEqual(expect.arrayContaining([
+      expect.stringContaining('origin'), expect.stringContaining('upstream'),
+    ]))
+    for (const group of groups) {
+      expect(group.text()).toContain(EXPLORER_COPY.providerUnknown)
+      expect(group.text()).not.toContain('GitHub')
+    }
+  })
+
+  it('preserves the explicit management event and slotted manager', async () => {
+    const { wrapper } = mountSidebar(true, { managingWorktrees: true, slot: '<div data-ui="test-manager">Manager</div>' })
+    await flushPromises()
+    expect(wrapper.get(ui('test-manager')).isVisible()).toBe(true)
+    await wrapper.get(ui('explorer-manage-worktrees')).trigger('click')
+    expect(wrapper.emitted('manageWorktrees')).toEqual([[]])
+    expect(wrapper.get(ui('explorer-manage-worktrees')).attributes('aria-expanded')).toBe('true')
+  })
+
+  it('renders branch content as text and emits tag targets rather than interpreting names', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    store.branches.push(makeBranch('<img src=x onerror=alert(1)>', FEATURE_SHA))
+    await flushPromises()
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
+    await wrapper.get(`[data-ref="${tag.fullName}"] ${ui('explorer-select-ref')}`).trigger('click')
+    expect(wrapper.emitted('selectRef')).toEqual([[FEATURE_SHA]])
   })
 })

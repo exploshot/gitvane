@@ -1,0 +1,99 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, nextTick } from 'vue'
+
+import { DIFF_VALIDATION } from '@/constants/diffValidation'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
+import { useRepositoryStore } from '@/stores/repository'
+import type { WorktreeRow } from '@/composables/useWorktrees'
+import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
+
+const { getDiff } = vi.hoisted(() => ({ getDiff: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getDiff } }))
+enableAutoUnmount(afterEach)
+beforeEach(() => { getDiff.mockReset(); localStorage.clear() })
+const tree = { path: '/worktree', branchName: 'feature', headOid: 'sha', locked: false, prunable: false }
+function row(): WorktreeRow {
+  return { worktree: tree, state: { worktree: tree, isCurrent: false,
+    status: { head: 'feature', headSha: 'sha', detached: false, entries: [{ path: 'after.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] } }, error: null }
+}
+function setup() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useRepositoryStore()
+  store.$patch({ repoPath: '/repo', worktreeRows: [row()] })
+  let inspection!: ReturnType<typeof useWorktreeInspection>
+  mount(defineComponent({ setup() { inspection = useWorktreeInspection(); return () => null } }), { global: { plugins: [pinia] } })
+  return { store, inspection }
+}
+function deferred() {
+  let resolve!: (result: Result<DiffFile[], IpcError>) => void
+  const promise = new Promise<Result<DiffFile[], IpcError>>(done => { resolve = done })
+  return { resolve, promise }
+}
+
+describe('worktree inspection', () => {
+  it('reads a known checkout without changing the active repository or staging', async () => {
+    const { store, inspection } = setup()
+    getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await inspection.inspect('/worktree')
+    expect(getDiff).toHaveBeenCalledWith('/worktree', { kind: 'workdirToIndex' })
+    expect(inspection.files.value.length).toBeGreaterThan(0)
+    expect(inspection.selectedFile.value).toEqual(diffFile)
+    expect(store.repoPath).toBe('/repo')
+    expect(store.diffFiles).toEqual([])
+    expect(store.stagingPending).toEqual({})
+  })
+  it.each(['missing', 'unavailable'] as const)('refuses a %s worktree before IPC', async mode => {
+    const { store, inspection } = setup()
+    if (mode === 'unavailable') store.worktreeRows[0].state = null
+    await inspection.inspect(mode === 'missing' ? '/unknown' : '/worktree')
+    expect(getDiff).not.toHaveBeenCalled()
+    expect(inspection.error.value?.code).toBe('worktree')
+  })
+  it.each(['reload', 'removed', 'close'] as const)('rejects stale results after %s', async action => {
+    const { store, inspection } = setup()
+    const pending = deferred()
+    getDiff.mockReturnValue(pending.promise)
+    const load = inspection.inspect('/worktree')
+    if (action === 'reload') store.loadGeneration += 1
+    else if (action === 'removed') store.worktreeRows = []
+    else inspection.close()
+    await nextTick()
+    pending.resolve({ status: 'ok', data: [diffFile] })
+    await load
+    expect(getDiff).toHaveBeenCalledTimes(1)
+    expect(inspection.files.value).toEqual([])
+    expect(inspection.loading.value).toBe(false)
+  })
+  it('keeps the newer comparison when responses finish out of order', async () => {
+    const { inspection } = setup()
+    const old = deferred()
+    getDiff.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ status: 'ok', data: [] })
+    const first = inspection.inspect('/worktree')
+    inspection.comparison.value = 'indexToHead'
+    await inspection.load()
+    old.resolve({ status: 'ok', data: [diffFile] })
+    await first
+    expect(getDiff).toHaveBeenCalledTimes(2)
+    expect(inspection.comparison.value).toBe('indexToHead')
+    expect(inspection.files.value).toEqual([])
+  })
+  it('reports a refresh invalidating an inspection during cooperative validation', async () => {
+    const { store, inspection } = setup()
+    const hunk = diffFile.hunks[0]
+    const line = { ...hunk.lines[0], rawContent: Array<number>(DIFF_VALIDATION.workPerYield * 2).fill(97) }
+    getDiff.mockResolvedValue({ status: 'ok', data: [{ ...diffFile, hunks: [{ ...hunk, lines: [line] }] }] })
+    const refresh = new Promise<void>(resolve => setTimeout(() => { store.worktreeGeneration += 1; resolve() }, 0))
+    await inspection.inspect('/worktree')
+    await refresh
+    expect(getDiff).toHaveBeenCalledTimes(1)
+    expect(inspection.path.value).toBe('/worktree')
+    expect(inspection.files.value).toEqual([])
+    expect(inspection.error.value?.code).toBe('worktree')
+    expect(inspection.loading.value).toBe(false)
+  })
+
+})

@@ -39,6 +39,37 @@ function setup() {
 }
 
 describe('NGG-80 staging surfaces', () => {
+  it.each(['stage', 'unstage'] as const)('dispatches %s for the selected file hunk only', async (verb) => {
+    const { store, global } = setup()
+    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection' } })) }
+    store.diffFiles = [diffFile, second]
+    store.diffTarget = { kind: verb === 'stage' ? 'workdirToIndex' : 'indexToHead' }
+    const mutate = vi.spyOn(store, 'mutateHunk').mockImplementation(async () => {})
+    const wrapper = mount(GcDiffViewer, { global })
+    await wrapper.get('[data-diff-file-select]').setValue('second.ts')
+    expect(wrapper.findAll('[data-staging-verb]').length).toBeGreaterThan(0)
+    await wrapper.get(`[data-staging-verb="${verb}"]`).trigger('click')
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('second-selection', verb)
+  })
+
+  it('keeps discard confirmation bound to the selected file when another file is opened', async () => {
+    const { store, global } = setup()
+    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection' } })) }
+    store.diffFiles = [diffFile, second]
+    const wrapper = mount(GcDiffViewer, { global })
+    await wrapper.get('[data-diff-file-select]').setValue('second.ts')
+    await wrapper.get('[data-staging-verb="discard"]').trigger('click')
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain('second.ts')
+    await wrapper.get('[data-diff-file-select]').setValue('after.ts')
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain('second.ts')
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+    await wrapper.get('[data-confirm-discard]').trigger('click')
+    await flushPromises()
+    expect(commands.discardHunk).toHaveBeenCalledTimes(1)
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'second-selection' })
+  })
+
   it('untracked and unstaged files offer stage; staged files offer unstage', async () => {
     const { store, global } = setup()
     const wrapper = mount(GcRepositoryStatusPanel, { global })
@@ -52,7 +83,7 @@ describe('NGG-80 staging surfaces', () => {
     expect(wrapper.get('[data-status-group="unstaged"] [data-staging-verb]').attributes('data-staging-verb')).toBe('stage')
     expect(wrapper.get('[data-status-group="staged"] [data-staging-verb]').attributes('data-staging-verb')).toBe('unstage')
     commands.stageFile.mockResolvedValue({ status: 'error', error: { code: 'staging', message: 'Locked' } })
-    await wrapper.get('[data-status-group="untracked"] button').trigger('click')
+    await wrapper.get('[data-status-group="untracked"] [data-staging-verb="stage"]').trigger('click')
     await flushPromises()
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'new.ts')

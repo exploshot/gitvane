@@ -52,14 +52,16 @@ describe('repository tools', () => {
   it('reaches worktree management in the workspace and renders the delivered organism', async () => {
     const { wrapper, repository } = mountView()
     repository.repoPath = '/repo'
-    await wrapper.get('[data-manage-worktrees]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="explorer-manage-worktrees"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
     await flushPromises()
     const panel = wrapper.getComponent(GcWorktreeManager)
     expect(panel.isVisible()).toBe(true)
     expect(panel.get('section').attributes('aria-label')).toBe(WORKTREE_COPY.heading)
     expect(panel.find('form').exists()).toBe(true)
     expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
-    await wrapper.get('[data-manage-worktrees]').trigger('click')
+    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
     expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(false)
   })
 

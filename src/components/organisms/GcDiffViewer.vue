@@ -1,17 +1,32 @@
 <script setup lang="ts">
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { storeToRefs } from 'pinia'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
-import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import { diffFilePath } from '@/composables/useDiffStats'
+import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 
 const store = useRepositoryStore()
 const { repoPath, diffTarget, diffFiles, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
+const selectedPath = ref<string | null>(null)
+watch(diffFiles, (files) => {
+  if (files.length === 0 || files.some((file) => diffFilePath(file) === selectedPath.value)) return
+  selectedPath.value = diffFilePath(files[0]!)
+}, { immediate: true })
+const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
+
+function selectFile(event: Event): void {
+  if (!(event.target instanceof HTMLSelectElement)) return
+  const path = event.target.value
+  if (diffFiles.value.some((file) => diffFilePath(file) === path)) selectedPath.value = path
+}
 
 function selectTarget(event: Event): void {
   if (!(event.target instanceof HTMLSelectElement)) return
@@ -67,22 +82,27 @@ function updateSha(event: Event, field: 'old_sha' | 'new_sha'): void {
         </div>
         <p v-else-if="diffFiles.length === 0" data-diff-empty class="text-gc-13 text-tx3">{{ DIFF_COPY.empty }}</p>
         <div v-else class="flex min-w-0 flex-col gap-gc-12">
-          <article v-for="(file, index) in diffFiles" :key="index" class="min-w-0 overflow-hidden rounded-gc-6 border border-bd">
-            <GcDiffFileHeader :file="file" />
-            <p v-if="file.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
-            <p v-else-if="file.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
-            <template v-else>
-              <GcDiffHunk v-for="(hunk, hunkIndex) in file.hunks" :key="hunkIndex" :hunk="hunk">
-                <template v-if="hunk.selection !== null && diffTarget.kind !== 'treeToTree'" #actions>
-                  <div class="flex gap-gc-8 p-gc-6">
+          <label class="flex min-w-0 items-center gap-gc-8 text-gc-12">
+            {{ DIFF_VIEWPORT_COPY.file }}
+            <select data-diff-file-select :value="selectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @change="selectFile">
+              <option v-for="(file, index) in diffFiles" :key="index" :value="diffFilePath(file) ?? ''">{{ diffFilePath(file) }}</option>
+            </select>
+            <span class="shrink-0 text-tx3">{{ diffFiles.length }}</span>
+          </label>
+          <article v-if="selectedFile" class="min-w-0 overflow-hidden rounded-gc-6 border border-bd">
+            <GcDiffFileHeader :file="selectedFile" />
+            <p v-if="selectedFile.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
+            <p v-else-if="selectedFile.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
+            <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" bounded>
+                <template #actions="{ hunk }">
+                  <div v-if="hunk.selection !== null && diffTarget.kind !== 'treeToTree'" class="flex gap-gc-8 p-gc-6">
                     <GcButton :disabled="stagingPending[stagingKey('hunk', hunk.selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="hunk.selection !== null && store.mutateHunk(hunk.selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage')">
                       {{ diffTarget.kind === 'indexToHead' ? STAGING_COPY.unstage : STAGING_COPY.stage }}
                     </GcButton>
                     <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="stagingPending[stagingKey('hunk', hunk.selection.id)]" data-staging-verb="discard" @click="hunk.selection !== null && store.requestDiscard(hunk.selection.id)">{{ STAGING_COPY.discard }}</GcButton>
                   </div>
                 </template>
-              </GcDiffHunk>
-            </template>
+            </GcVirtualDiff>
           </article>
         </div>
       </div>

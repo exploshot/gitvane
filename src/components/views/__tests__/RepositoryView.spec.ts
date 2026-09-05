@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
@@ -41,7 +43,7 @@ describe('RepositoryView', () => {
     expect(wrapper.findComponent(GcWorkspaceSidebar).exists()).toBe(true)
     expect(wrapper.findComponent(GcCommitGraphPanel).exists()).toBe(true)
     expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
-    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(true)
+    expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
     expect(wrapper.findComponent(GcCommitDetailPanel).exists()).toBe(false)
   })
 
@@ -51,7 +53,7 @@ describe('RepositoryView', () => {
     await nextTick()
 
     expect(wrapper.findComponent(GcCommitDetailPanel).exists()).toBe(true)
-    expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(false)
+    expect(wrapper.findComponent(GcRepositoryStatusPanel).isVisible()).toBe(false)
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
 
     store.selectUncommitted()
@@ -77,4 +79,33 @@ describe('RepositoryView', () => {
     expect(commands.listBranches).not.toHaveBeenCalled()
     expect(commands.listWorktrees).not.toHaveBeenCalled()
   })
+  it('keeps both pane expand buttons inside their collapsed columns', async () => {
+    const { wrapper } = mountView()
+    await wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('toggleCollapsed')
+    await nextTick()
+    expect(wrapper.get('.explorer-column').attributes('style')).toContain('44px')
+    expect(wrapper.getComponent(GcWorkspaceSidebar).props('collapsed')).toBe(true)
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain('44px')
+    expect(wrapper.get('[data-ui="repo.inspector.toggle"]').attributes('aria-label')).toBe('Expand inspector')
+    await wrapper.get('[data-ui="repo.inspector.toggle"]').trigger('click')
+    expect(wrapper.get('.repo-inspector').attributes('style')).toContain('320px')
+  })
+
+  it('preserves selected commit, file and graph search when returning from settings', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit], selectedSha: childCommit.sha, commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
+    await nextTick()
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('credential')
+    expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(true)
+    await wrapper.get('[data-ui="repo.settings.open"]').trigger('click')
+    expect(wrapper.get('[data-ui="repo.settings"]').isVisible()).toBe(true)
+    expect(wrapper.get('.repo-body').attributes('style')).toContain('display: none')
+    await wrapper.get('[data-ui="repo.settings.back"]').trigger('click')
+    expect(wrapper.get('.repo-body').attributes('style') ?? '').not.toContain('display: none')
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('after.ts')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('credential')
+  })
+
 })

@@ -13,7 +13,7 @@ import { DIFF_COPY } from '@/constants/diff'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
 
-defineProps<{ now: number }>()
+withDefaults(defineProps<{ now: number; inlineDiff?: boolean }>(), { inlineDiff: true })
 
 const store = useRepositoryStore()
 const {
@@ -80,11 +80,11 @@ const selectedFilePath = computed(() => {
           />
         </div>
         <GcCommitDiffPreview
-          v-if="selectedDiffFile !== undefined && selectedFilePath !== null"
+          v-if="inlineDiff && selectedDiffFile !== undefined && selectedFilePath !== null"
           :file="selectedDiffFile"
           :path="selectedFilePath"
         />
-        <EmptyState v-else icon="file" :line="REPOSITORY_COPY.noFileSelection" />
+        <EmptyState v-else-if="inlineDiff" icon="file" :line="REPOSITORY_COPY.noFileSelection" />
       </template>
     </template>
   </aside>

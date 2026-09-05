@@ -24,9 +24,16 @@ fn selectable_diff(repo_path: &str, staged: bool) -> Result<Vec<DiffFile>, Error
     let diff = live_diff(&repo, staged, false, None)?;
     let mut files = collect_diff_files(&diff)?;
     for (file_index, file) in files.iter_mut().enumerate() {
+        if file.hunks.is_empty() {
+            continue;
+        }
+        let mut patch = git2::Patch::from_diff(&diff, file_index)
+            .map_err(|err| git_err("selection_patch", err))?
+            .ok_or_else(crate::staging::selection_error)?;
+        let bytes = patch.to_buf().map_err(|err| git_err("selection_patch_bytes", err))?;
         for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
             hunk.selection = Some(shared_types::HunkSelection {
-                id: selection_id(&snapshot, &diff, file_index, hunk_index, staged)?,
+                id: selection_id(&snapshot, &bytes, hunk_index, staged)?,
             });
         }
     }
@@ -60,19 +67,14 @@ pub(crate) fn live_diff<'repo>(
 
 pub(crate) fn selection_id(
     snapshot: &git2::Oid,
-    diff: &Diff<'_>,
-    file_index: usize,
+    patch_bytes: &[u8],
     hunk_index: usize,
     staged: bool,
 ) -> Result<String, Error> {
-    let mut patch = git2::Patch::from_diff(diff, file_index)
-        .map_err(|err| git_err("selection_patch", err))?
-        .ok_or_else(crate::staging::selection_error)?;
-    let bytes = patch.to_buf().map_err(|err| git_err("selection_patch_bytes", err))?;
     let mut identity = snapshot.as_bytes().to_vec();
     identity.push(u8::from(staged));
     identity.extend_from_slice(&hunk_index.to_le_bytes());
-    identity.extend_from_slice(&bytes);
+    identity.extend_from_slice(patch_bytes);
     git2::Oid::hash_object(git2::ObjectType::Blob, &identity)
         .map(|oid| oid.to_string())
         .map_err(|err| git_err("selection_identity", err))

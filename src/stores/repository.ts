@@ -2,6 +2,7 @@ import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 
 import { commands } from '@/types/generated/bindings'
 import { WORKTREE_COPY } from '@/constants/worktrees'
@@ -9,7 +10,7 @@ import { isWorktreeList, isWorktreeState, worktreeError } from '@/composables/us
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
-import { isDiffFileArray } from '@/composables/useDiffValidation'
+import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 
@@ -480,12 +481,14 @@ export const useRepositoryStore = defineStore('repository', {
           this.commitDiffError = result.error
           return
         }
-        if (!isDiffFileArray(result.data)) {
+        const valid = await validateDiffFiles(result.data, () => generation === this.commitDiffGeneration)
+        if (generation !== this.commitDiffGeneration) return
+        if (!valid) {
           this.commitDiffLoadState = 'error'
           this.commitDiffError = { code: 'validation', message: SHELL_COPY.invalidDto }
           return
         }
-        this.commitDiffFiles = result.data
+        this.commitDiffFiles = markRaw(result.data)
         const [first] = result.data
         this.selectedPath = first === undefined ? null : diffFilePath(first)
         this.commitDiffLoadState = 'ready'
@@ -527,12 +530,14 @@ export const useRepositoryStore = defineStore('repository', {
           this.diffError = result.error
           return
         }
-        if (!isDiffFileArray(result.data)) {
+        const valid = await validateDiffFiles(result.data, () => generation === this.diffGeneration)
+        if (generation !== this.diffGeneration) return
+        if (!valid) {
           this.diffLoadState = 'error'
           this.diffError = { code: 'validation', message: SHELL_COPY.invalidDto }
           return
         }
-        this.diffFiles = result.data
+        this.diffFiles = markRaw(result.data)
         this.diffLoadState = 'ready'
       } catch (reason: unknown) {
         if (generation !== this.diffGeneration) return

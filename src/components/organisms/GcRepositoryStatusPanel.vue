@@ -9,8 +9,11 @@ import EmptyState from '@/components/molecules/EmptyState.vue'
 import GcRepositoryStatusGroup from '@/components/molecules/GcRepositoryStatusGroup.vue'
 import { useRepositoryStatusGroups } from '@/composables/useRepositoryStatusGroups'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { useRepositoryStore } from '@/stores/repository'
+
+const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup] }>()
 
 const store = useRepositoryStore()
 const { loadState, error, stagingPending, stagingError } = storeToRefs(store)
@@ -33,7 +36,7 @@ const { valid, groups, clean } = useRepositoryStatusGroups()
       <EmptyState v-else-if="!valid" role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="SHELL_COPY.invalidDto" />
       <template v-else>
         <EmptyState v-if="clean" icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
-        <GcRepositoryStatusGroup v-for="group in groups" :key="group.id" :group="group.id" :label="group.label" :entries="group.entries">
+        <GcRepositoryStatusGroup v-for="group in groups" :key="group.id" :group="group.id" :label="group.label" :entries="group.entries" @select="emit('select', $event, group.id)">
           <template #actions="{ entry }">
             <GcButton :disabled="stagingPending[stagingKey('file', entry.path)]" :data-staging-verb="group.id === 'staged' ? 'unstage' : 'stage'" @click="store.mutateFile(entry.path, group.id === 'staged' ? 'unstage' : 'stage')">
               {{ group.id === 'staged' ? STAGING_COPY.unstage : STAGING_COPY.stage }}

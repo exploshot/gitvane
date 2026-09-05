@@ -110,6 +110,7 @@ export const REPOSITORY_SURFACES = [
   { id: 'graph', label: 'Commit graph', icon: 'repository' },
   { id: 'rebase', label: REBASE_COPY.heading, icon: 'branch' },
   { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
+  { id: 'compare', label: 'Compare revisions', icon: 'file' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']

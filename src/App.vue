@@ -18,7 +18,7 @@ const views = { home: DashboardView, repository: RepositoryView, pullRequests: P
 </script>
 
 <template>
-  <AppShell>
+  <AppShell :edge-to-edge="activeView === 'repository'">
     <template #rail><NavigationRail /></template>
     <template #topbar><TopBar /></template>
     <component :is="views[activeView]" />

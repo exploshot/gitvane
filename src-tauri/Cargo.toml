@@ -23,7 +23,7 @@ specta = { workspace = true }
 specta-typescript = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }
@@ -31,6 +31,7 @@ store = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
 tokio-tungstenite = { workspace = true }
 
 [[test]]

@@ -1,0 +1,38 @@
+import type { DiffFileStatus, DiffLineOrigin, DiffTarget } from '@/types/generated/bindings'
+
+export const DIFF_COPY = {
+  heading: 'Diff',
+  target: 'Compare',
+  workdirToIndex: 'Working tree to index',
+  indexToHead: 'Index to HEAD',
+  treeToTree: 'Commit to commit',
+  oldSha: 'Old commit SHA',
+  newSha: 'New commit SHA',
+  load: 'Load diff',
+  idle: 'Choose a comparison and load its diff.',
+  loading: 'Loading diff…',
+  error: 'Unable to load diff',
+  empty: 'No changes in this comparison.',
+  binary: 'Binary file — text diff unavailable.',
+  noHunks: 'No text hunks for this file.',
+  noRepository: 'Open a repository before loading a diff.',
+  invalidTarget: 'Enter both commit SHAs to compare commits.',
+  oldPath: 'Old path',
+  newPath: 'New path',
+  oldLine: 'Old line',
+  newLine: 'New line',
+  statuses: {
+    added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed', copied: 'Copied',
+  } satisfies Record<DiffFileStatus, string>,
+  origins: { context: 'Context', addition: 'Added', deletion: 'Deleted' } satisfies Record<DiffLineOrigin, string>,
+} as const
+
+export const DIFF_TARGET_KINDS = ['workdirToIndex', 'indexToHead', 'treeToTree'] as const satisfies readonly DiffTarget['kind'][]
+export const DIFF_ORIGINS = {
+  context: { marker: ' ', classes: 'text-tx' },
+  addition: { marker: '+', classes: 'bg-passed text-green' },
+  deletion: { marker: '−', classes: 'bg-failed text-red' },
+} as const satisfies Record<DiffLineOrigin, { marker: string; classes: string }>
+
+export const MAX_BYTE = 255
+export const MAX_LINE_NUMBER = 4_294_967_295

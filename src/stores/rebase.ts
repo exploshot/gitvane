@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
+import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { REBASE_COPY } from '@/constants/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
@@ -20,7 +21,7 @@ interface RebaseSession {
 function rejectedError(reason: unknown): IpcError {
   if (typeof reason === 'object' && reason !== null && 'code' in reason &&
     'message' in reason && typeof reason.code === 'string' && typeof reason.message === 'string') {
-    return { code: reason.code, message: reason.message }
+    return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
   }
   return { code: 'ipc', message: reason instanceof Error ? reason.message : REBASE_COPY.failed }
 }

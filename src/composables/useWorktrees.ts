@@ -2,12 +2,12 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
-const IPC_ERROR_CODES = [
+export const IPC_ERROR_CODES = [
   'repo', 'git', 'diff', 'staging', 'rebase', 'conflict', 'worktree',
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'unknown',
 ] as const satisfies readonly IpcErrorCode[]
 
-function isIpcErrorCode(value: string): value is IpcErrorCode {
+export function isIpcErrorCode(value: string): value is IpcErrorCode {
   return (IPC_ERROR_CODES as readonly string[]).includes(value)
 }
 

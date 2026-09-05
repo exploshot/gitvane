@@ -1,4 +1,5 @@
 mod branches;
+mod checkout;
 mod commit;
 mod commit_graph;
 mod conflicts;
@@ -12,6 +13,7 @@ mod validation;
 mod worktrees;
 
 pub use branches::list_branches;
+pub use checkout::{checkout_branch, create_branch, delete_branch};
 pub use commit::{amend_commit, create_commit};
 pub use commit_graph::{
     capture_commit_graph_refs, get_commit_graph, get_commit_graph_from_snapshot,

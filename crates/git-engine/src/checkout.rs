@@ -1,0 +1,216 @@
+use git2::{
+    build::CheckoutBuilder, Branch, BranchType, CheckoutNotificationType, ErrorCode, Repository,
+};
+use shared_errors::Error;
+use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest};
+
+use crate::{
+    repository::{git_err, open_repository},
+    validation::validated_oid,
+};
+
+const LOCAL_PREFIX: &str = "refs/heads/";
+const REMOTE_PREFIX: &str = "refs/remotes/";
+const REF_PREFIX: &str = "refs/";
+const HEAD: &str = "HEAD";
+const OID_HEX_LENGTH: usize = 40;
+const CHECKOUT: &str = "checkout";
+const CHECKOUT_REFUSED: &str = "checkout_refused";
+const CREATE: &str = "create_branch";
+const DELETE: &str = "delete_branch";
+const INVALID_BRANCH: &str = "invalid local branch name";
+const INVALID_START: &str = "start point must be a commit OID or a reference name";
+const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
+const INVALID_STATE: &str =
+    "branch mutation requires a repository without an operation in progress";
+const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
+const UNMERGED_BRANCH: &str = "branch is not merged into HEAD; explicit opt-in required";
+const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
+
+pub fn checkout_branch(
+    repo_path: &str,
+    request: &CheckoutRequest,
+) -> Result<CheckoutOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    require_clean_operation(&repo)?;
+    let (branch, remote) = resolve_branch(&repo, &request.target)?;
+    let commit = branch.get().peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
+    let branch_name = match &remote {
+        Some((local_name, _)) => local_name.clone(),
+        None => branch
+            .name()
+            .map_err(|err| git_err(CHECKOUT, err))?
+            .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH.into() })?
+            .to_string(),
+    };
+    let full_name = format!("{LOCAL_PREFIX}{branch_name}");
+    safe_checkout(&repo, commit.as_object(), &request.target, true)?;
+    let mut created = match remote {
+        Some((local_name, upstream)) => {
+            let mut local =
+                repo.branch(&local_name, &commit, false).map_err(|err| git_err(CREATE, err))?;
+            if let Err(err) = local.set_upstream(Some(&upstream)) {
+                local.delete().map_err(|cleanup| git_err(DELETE, cleanup))?;
+                return Err(git_err(CHECKOUT, err));
+            }
+            Some(local)
+        }
+        None => None,
+    };
+    if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target, false) {
+        if let Some(local) = created.as_mut() {
+            local.delete().map_err(|cleanup| git_err(DELETE, cleanup))?;
+        }
+        return Err(err);
+    }
+    repo.set_head(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
+    Ok(CheckoutOutcome {
+        head_oid: Some(commit.id().to_string()),
+        branch_name: Some(branch_name),
+        refusal_reason: None,
+    })
+}
+
+pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(), Error> {
+    validate_branch_name(&request.branch_name)?;
+    let repo = open_repository(repo_path)?;
+    require_clean_operation(&repo)?;
+    let start = &request.start_point;
+    let commit =
+        if start.len() == OID_HEX_LENGTH && start.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            let oid = validated_oid(start)?;
+            repo.find_commit(oid).map_err(|err| git_err(CREATE, err))?
+        } else {
+            if start != HEAD
+                && !git2::Reference::is_valid_name(start)
+                && !Branch::name_is_valid(start).map_err(|err| git_err(CREATE, err))?
+            {
+                return Err(Error::Validation { reason: INVALID_START.into() });
+            }
+            repo.resolve_reference_from_short_name(start)
+                .map_err(|err| git_err(CREATE, err))?
+                .peel_to_commit()
+                .map_err(|err| git_err(CREATE, err))?
+        };
+    repo.branch(&request.branch_name, &commit, false).map_err(|err| git_err(CREATE, err))?;
+    Ok(())
+}
+
+pub fn delete_branch(
+    repo_path: &str,
+    request: &BranchDeleteRequest,
+    allow_unmerged: bool,
+) -> Result<(), Error> {
+    validate_branch_name(&request.branch_name)?;
+    let repo = open_repository(repo_path)?;
+    require_clean_operation(&repo)?;
+    let mut branch = repo
+        .find_branch(&request.branch_name, BranchType::Local)
+        .map_err(|err| git_err(DELETE, err))?;
+    if branch.is_head() {
+        return Err(Error::Git { operation: DELETE, detail: CURRENT_BRANCH.into() });
+    }
+    if !allow_unmerged {
+        let head = repo
+            .head()
+            .map_err(|err| git_err(DELETE, err))?
+            .peel_to_commit()
+            .map_err(|err| git_err(DELETE, err))?;
+        let target = branch.get().peel_to_commit().map_err(|err| git_err(DELETE, err))?;
+        if head.id() != target.id()
+            && !repo
+                .graph_descendant_of(head.id(), target.id())
+                .map_err(|err| git_err(DELETE, err))?
+        {
+            return Err(Error::Git { operation: DELETE, detail: UNMERGED_BRANCH.into() });
+        }
+    }
+    branch.delete().map_err(|err| git_err(DELETE, err))
+}
+
+fn validate_branch_name(name: &str) -> Result<(), Error> {
+    if name.starts_with(REF_PREFIX)
+        || !Branch::name_is_valid(name).map_err(|err| git_err(CREATE, err))?
+    {
+        return Err(Error::Validation { reason: INVALID_BRANCH.into() });
+    }
+    Ok(())
+}
+
+fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
+    if repo.state() != git2::RepositoryState::Clean {
+        return Err(Error::Validation { reason: INVALID_STATE.into() });
+    }
+    Ok(())
+}
+
+type ResolvedBranch<'repo> = (Branch<'repo>, Option<(String, String)>);
+
+fn resolve_branch<'repo>(
+    repo: &'repo Repository,
+    target: &str,
+) -> Result<ResolvedBranch<'repo>, Error> {
+    if let Some(name) = target.strip_prefix(LOCAL_PREFIX) {
+        validate_branch_name(name)?;
+        let branch =
+            repo.find_branch(name, BranchType::Local).map_err(|err| git_err(CHECKOUT, err))?;
+        return Ok((branch, None));
+    }
+    let remote_name = if let Some(name) = target.strip_prefix(REMOTE_PREFIX) {
+        name
+    } else {
+        validate_branch_name(target)?;
+        match repo.find_branch(target, BranchType::Local) {
+            Ok(branch) => return Ok((branch, None)),
+            Err(err) if err.code() == ErrorCode::NotFound => target,
+            Err(err) => return Err(git_err(CHECKOUT, err)),
+        }
+    };
+    let branch =
+        repo.find_branch(remote_name, BranchType::Remote).map_err(|err| git_err(CHECKOUT, err))?;
+    if branch.get().symbolic_target().is_some() {
+        return Err(Error::Validation { reason: INVALID_REMOTE.into() });
+    }
+    let full_name = format!("{REMOTE_PREFIX}{remote_name}");
+    let remote = repo.branch_remote_name(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
+    let remote =
+        remote.as_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE.into() })?;
+    let prefix = format!("{remote}/");
+    let local = remote_name
+        .strip_prefix(&prefix)
+        .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE.into() })?;
+    validate_branch_name(local)?;
+    Ok((branch, Some((local.to_string(), remote_name.to_string()))))
+}
+
+fn safe_checkout(
+    repo: &Repository,
+    object: &git2::Object<'_>,
+    target: &str,
+    dry_run: bool,
+) -> Result<(), Error> {
+    let mut paths = Vec::new();
+    let mut checkout = CheckoutBuilder::new();
+    checkout.safe().overwrite_ignored(false).notify_on(CheckoutNotificationType::CONFLICT);
+    checkout.notify(|_, path, _, _, _| {
+        if let Some(path) = path {
+            paths.push(path.to_path_buf());
+        }
+        true
+    });
+    if dry_run {
+        checkout.dry_run();
+    }
+    let result = repo.checkout_tree(object, Some(&mut checkout));
+    drop(checkout);
+    result.map_err(|err| {
+        if err.code() == ErrorCode::Conflict || !paths.is_empty() {
+            Error::Git {
+                operation: CHECKOUT_REFUSED,
+                detail: format!("{target}: {paths:?}: {}", err.message()),
+            }
+        } else {
+            git_err(CHECKOUT, err)
+        }
+    })
+}

@@ -5,6 +5,7 @@ import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { useRepositoryStore } from '@/stores/repository'
 
 const { commitGraph, branchNamesBySha } = storeToRefs(useRepositoryStore())
@@ -18,6 +19,9 @@ const { commitGraph, branchNamesBySha } = storeToRefs(useRepositoryStore())
       </GcCommitGraphView>
     </div>
     <GcDiffViewer />
-    <GcRepositoryStatusPanel class="min-h-0 flex-1 overflow-y-auto lg:w-gc-300 lg:flex-none" />
+    <div class="flex min-h-0 flex-1 flex-col gap-gc-12 overflow-y-auto lg:w-gc-300 lg:flex-none">
+      <GcRepositoryStatusPanel />
+      <GcWorktreeManager />
+    </div>
   </div>
 </template>

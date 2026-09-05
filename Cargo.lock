@@ -1255,6 +1255,7 @@ dependencies = [
  "serde_json",
  "shared-errors",
  "shared-types",
+ "store",
  "tempfile",
 ]
 

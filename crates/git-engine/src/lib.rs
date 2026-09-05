@@ -11,7 +11,8 @@ mod worktrees;
 
 pub use branches::list_branches;
 pub use commit_graph::{
-    get_commit_graph, get_commit_graph_seed_tips, CommitGraphSeedTip, CommitGraphSeedTips,
+    capture_commit_graph_refs, get_commit_graph, get_commit_graph_from_snapshot,
+    CommitGraphRefSnapshot, CommitGraphSeedTip,
 };
 pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use diff::{diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff};

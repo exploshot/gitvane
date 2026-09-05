@@ -57,6 +57,24 @@ pub enum Error {
     #[error("IPC boundary error: {detail}")]
     Ipc { detail: String },
 
+    #[error("transport to '{host}' failed")]
+    Transport { host: String, username: Option<String> },
+
+    #[error("authentication for '{host}' failed")]
+    Authentication { host: String, username: Option<String> },
+
+    #[error("checkout of '{target}' refused: dirty worktree")]
+    CheckoutRefused { target: String },
+
+    #[error("commit failed: {detail}")]
+    Commit { detail: String },
+
+    #[error("push of '{branch_name}' to '{remote_name}' refused: non-fast-forward")]
+    PushNonFastForward { remote_name: String, branch_name: String },
+
+    #[error("credential for '{host}' is missing")]
+    MissingCredential { host: String, username: Option<String> },
+
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 }

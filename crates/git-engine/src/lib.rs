@@ -1,6 +1,7 @@
 mod branches;
 mod commit_graph;
 mod conflicts;
+mod credentials;
 mod diff;
 mod rebase;
 mod repository;
@@ -15,6 +16,10 @@ pub use commit_graph::{
     CommitGraphRefSnapshot, CommitGraphSeedTip,
 };
 pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
+pub use credentials::{
+    AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
+    RemoteIntent, RemoteScheme, SecretBytes,
+};
 pub use diff::{diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff};
 pub use rebase::{
     build_rebase_plan, cleanup_rebase_sequencer, continue_rebase_plan, execute_rebase_plan,

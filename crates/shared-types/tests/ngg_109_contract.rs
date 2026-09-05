@@ -1,0 +1,449 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{
+    de::{value::Error, DeserializeOwned, IntoDeserializer, Visitor},
+    ser::{Impossible, SerializeSeq, SerializeStruct},
+    Deserializer, Serialize, Serializer,
+};
+use shared_types::*;
+
+#[derive(Debug, PartialEq)]
+enum WireValue {
+    String(String),
+    Bool(bool),
+    Integer(i64),
+    None,
+    Sequence(Vec<WireValue>),
+    Object(BTreeMap<String, WireValue>),
+}
+
+struct WireSerializer;
+struct WireSequence(Vec<WireValue>);
+struct WireStruct(BTreeMap<String, WireValue>);
+
+macro_rules! unsupported_scalar {
+    ($($method:ident($ty:ty)),* $(,)?) => {
+        $(fn $method(self, _value: $ty) -> Result<Self::Ok, Self::Error> {
+            Err(serde::ser::Error::custom(stringify!($method)))
+        })*
+    };
+}
+
+impl Serializer for WireSerializer {
+    type Ok = WireValue;
+    type Error = Error;
+    type SerializeSeq = WireSequence;
+    type SerializeTuple = Impossible<WireValue, Error>;
+    type SerializeTupleStruct = Impossible<WireValue, Error>;
+    type SerializeTupleVariant = Impossible<WireValue, Error>;
+    type SerializeMap = Impossible<WireValue, Error>;
+    type SerializeStruct = WireStruct;
+    type SerializeStructVariant = Impossible<WireValue, Error>;
+
+    unsupported_scalar!(
+        serialize_i8(i8),
+        serialize_i16(i16),
+        serialize_u8(u8),
+        serialize_u16(u16),
+        serialize_u32(u32),
+        serialize_u64(u64),
+        serialize_f32(f32),
+        serialize_f64(f64),
+        serialize_char(char),
+        serialize_bytes(&[u8])
+    );
+
+    fn serialize_bool(self, value: bool) -> Result<WireValue, Error> {
+        Ok(WireValue::Bool(value))
+    }
+
+    fn serialize_i32(self, value: i32) -> Result<WireValue, Error> {
+        self.serialize_i64(i64::from(value))
+    }
+
+    fn serialize_i64(self, value: i64) -> Result<WireValue, Error> {
+        Ok(WireValue::Integer(value))
+    }
+
+    fn serialize_str(self, value: &str) -> Result<WireValue, Error> {
+        Ok(WireValue::String(value.to_owned()))
+    }
+
+    fn serialize_none(self) -> Result<WireValue, Error> {
+        Ok(WireValue::None)
+    }
+
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<WireValue, Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<WireValue, Error> {
+        Err(serde::ser::Error::custom("unexpected unit"))
+    }
+
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<WireValue, Error> {
+        self.serialize_unit()
+    }
+
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+    ) -> Result<WireValue, Error> {
+        self.serialize_str(variant)
+    }
+
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        _value: &T,
+    ) -> Result<WireValue, Error> {
+        self.serialize_unit()
+    }
+
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<WireValue, Error> {
+        self.serialize_unit()
+    }
+
+    fn serialize_seq(self, _len: Option<usize>) -> Result<WireSequence, Error> {
+        Ok(WireSequence(Vec::new()))
+    }
+
+    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, Error> {
+        Err(serde::ser::Error::custom("unexpected tuple"))
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Error> {
+        Err(serde::ser::Error::custom("unexpected tuple struct"))
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Error> {
+        Err(serde::ser::Error::custom("unexpected tuple variant"))
+    }
+
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, Error> {
+        Err(serde::ser::Error::custom("unexpected map"))
+    }
+
+    fn serialize_struct(self, _name: &'static str, _len: usize) -> Result<WireStruct, Error> {
+        Ok(WireStruct(BTreeMap::new()))
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, Error> {
+        Err(serde::ser::Error::custom("unexpected struct variant"))
+    }
+}
+
+impl SerializeSeq for WireSequence {
+    type Ok = WireValue;
+    type Error = Error;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+        self.0.push(value.serialize(WireSerializer)?);
+        Ok(())
+    }
+
+    fn end(self) -> Result<WireValue, Error> {
+        Ok(WireValue::Sequence(self.0))
+    }
+}
+
+impl SerializeStruct for WireStruct {
+    type Ok = WireValue;
+    type Error = Error;
+
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Error> {
+        assert!(self.0.insert(key.to_owned(), value.serialize(WireSerializer)?).is_none());
+        Ok(())
+    }
+
+    fn end(self) -> Result<WireValue, Error> {
+        Ok(WireValue::Object(self.0))
+    }
+}
+
+impl<'de> IntoDeserializer<'de, Error> for WireValue {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
+impl<'de> Deserializer<'de> for WireValue {
+    type Error = Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        match self {
+            Self::String(value) => visitor.visit_string(value),
+            Self::Bool(value) => visitor.visit_bool(value),
+            Self::Integer(value) => visitor.visit_i64(value),
+            Self::None => visitor.visit_none(),
+            Self::Sequence(values) => {
+                visitor.visit_seq(serde::de::value::SeqDeserializer::new(values.into_iter()))
+            }
+            Self::Object(values) => {
+                visitor.visit_map(serde::de::value::MapDeserializer::new(values.into_iter()))
+            }
+        }
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        match self {
+            Self::None => visitor.visit_none(),
+            value => visitor.visit_some(value),
+        }
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Error> {
+        match self {
+            Self::String(value) => visitor.visit_enum(value.into_deserializer()),
+            _ => Err(serde::de::Error::custom("expected enum string")),
+        }
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes
+        byte_buf unit unit_struct newtype_struct seq tuple tuple_struct map struct
+        identifier ignored_any
+    }
+}
+
+fn round_trip<T: Serialize + DeserializeOwned>(value: T, fields: &[&str]) {
+    let wire = value.serialize(WireSerializer).unwrap();
+    if let WireValue::Object(ref object) = wire {
+        assert!(!object.is_empty());
+        assert_eq!(object.keys().map(String::as_str).collect::<Vec<_>>(), fields);
+    } else {
+        assert!(fields.is_empty());
+    }
+    let decoded = T::deserialize(value.serialize(WireSerializer).unwrap()).unwrap();
+    assert_eq!(decoded.serialize(WireSerializer).unwrap(), wire);
+}
+
+fn rejects_unknown_field<T: Serialize + DeserializeOwned>(value: T) {
+    let WireValue::Object(mut fields) = value.serialize(WireSerializer).unwrap() else {
+        panic!("expected input object");
+    };
+    assert!(!fields.is_empty());
+    fields.insert("unexpectedField".to_owned(), WireValue::Bool(true));
+    assert!(T::deserialize(WireValue::Object(fields)).is_err());
+}
+
+fn signature() -> Signature {
+    Signature {
+        name: "Author".into(),
+        email: "author@example.test".into(),
+        timestamp: 1,
+        offset_minutes: 60,
+    }
+}
+
+#[test]
+fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
+    let mut checked = BTreeSet::new();
+    macro_rules! check {
+        ($ty:ident, $value:expr, [$($field:literal),*]) => {{
+            round_trip::<$ty>($value, &[$($field),*]);
+            checked.insert(stringify!($ty));
+        }};
+    }
+    check!(
+        CommitRequest,
+        CommitRequest { message: "subject\n\nbody".into(), author: signature() },
+        ["author", "message"]
+    );
+    check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
+    check!(CheckoutRequest, CheckoutRequest { target: "main".into() }, ["target"]);
+    check!(CheckoutRefusalReason, CheckoutRefusalReason::DirtyWorktree, []);
+    check!(
+        CheckoutOutcome,
+        CheckoutOutcome {
+            head_oid: Some("oid".into()),
+            branch_name: Some("main".into()),
+            refusal_reason: None
+        },
+        ["branchName", "headOid", "refusalReason"]
+    );
+    check!(
+        CheckoutOutcome,
+        CheckoutOutcome {
+            head_oid: None,
+            branch_name: None,
+            refusal_reason: Some(CheckoutRefusalReason::DirtyWorktree)
+        },
+        ["branchName", "headOid", "refusalReason"]
+    );
+    check!(
+        RemoteDescriptor,
+        RemoteDescriptor {
+            name: "origin".into(),
+            fetch_url: Some("https://example.test/repo".into()),
+            push_url: None
+        },
+        ["fetchUrl", "name", "pushUrl"]
+    );
+    check!(
+        FetchOutcome,
+        FetchOutcome {
+            remote_name: "origin".into(),
+            updated_refs: vec!["refs/remotes/origin/main".into()]
+        },
+        ["remoteName", "updatedRefs"]
+    );
+    check!(
+        PushRequest,
+        PushRequest {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            set_upstream: true
+        },
+        ["branchName", "remoteName", "setUpstream"]
+    );
+    check!(PushRefusalReason, PushRefusalReason::NonFastForward, []);
+    check!(
+        PushOutcome,
+        PushOutcome {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            refusal_reason: Some(PushRefusalReason::NonFastForward)
+        },
+        ["branchName", "refusalReason", "remoteName"]
+    );
+    check!(
+        PushOutcome,
+        PushOutcome {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            refusal_reason: None
+        },
+        ["branchName", "refusalReason", "remoteName"]
+    );
+    check!(
+        BranchCreateRequest,
+        BranchCreateRequest { branch_name: "topic".into(), start_point: "HEAD".into() },
+        ["branchName", "startPoint"]
+    );
+    check!(
+        BranchDeleteRequest,
+        BranchDeleteRequest { branch_name: "topic".into() },
+        ["branchName"]
+    );
+
+    assert_eq!(
+        CheckoutRefusalReason::DirtyWorktree.serialize(WireSerializer).unwrap(),
+        WireValue::String("dirtyWorktree".into())
+    );
+    assert_eq!(
+        PushRefusalReason::NonFastForward.serialize(WireSerializer).unwrap(),
+        WireValue::String("nonFastForward".into())
+    );
+
+    let baseline: BTreeSet<_> = [
+        "Signature",
+        "CommitNode",
+        "RefKind",
+        "BranchRef",
+        "WorkingTreeStatus",
+        "StatusEntry",
+        "RepositoryStatus",
+        "DiffFileStatus",
+        "DiffLineOrigin",
+        "DiffLine",
+        "HunkSelection",
+        "DiffHunk",
+        "DiffFile",
+        "DiffTarget",
+        "RebaseAction",
+        "RebaseStep",
+        "RebasePlan",
+        "RebaseExecution",
+        "RebasePause",
+        "ConflictBlob",
+        "ConflictHunk",
+        "MergeConflict",
+        "ConflictResolutionChoice",
+        "ConflictResolution",
+        "Worktree",
+        "WorktreeState",
+    ]
+    .into_iter()
+    .collect();
+    let source =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs")).unwrap();
+    let declarations: BTreeSet<_> = source
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("pub struct ")
+                .or_else(|| line.strip_prefix("pub enum "))
+                .map(|declaration| declaration.split_whitespace().next().unwrap())
+        })
+        .collect();
+    assert!(declarations.len() > baseline.len());
+    assert!(baseline.is_subset(&declarations));
+    let new_dtos: BTreeSet<_> = declarations.difference(&baseline).copied().collect();
+    assert!(!new_dtos.is_empty());
+    let dtos_checked = checked.len();
+    assert!(dtos_checked >= new_dtos.len());
+    assert_eq!(checked, new_dtos);
+
+    let mut inputs_checked = BTreeSet::new();
+    macro_rules! check_input {
+        ($ty:ident, $value:expr) => {{
+            rejects_unknown_field::<$ty>($value);
+            inputs_checked.insert(stringify!($ty));
+        }};
+    }
+    check_input!(CommitRequest, CommitRequest { message: "subject".into(), author: signature() });
+    check_input!(CheckoutRequest, CheckoutRequest { target: "main".into() });
+    check_input!(
+        PushRequest,
+        PushRequest {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            set_upstream: false,
+        }
+    );
+    check_input!(
+        BranchCreateRequest,
+        BranchCreateRequest { branch_name: "topic".into(), start_point: "HEAD".into() }
+    );
+    check_input!(BranchDeleteRequest, BranchDeleteRequest { branch_name: "topic".into() });
+    let declared_inputs: BTreeSet<_> =
+        new_dtos.iter().copied().filter(|name| name.ends_with("Request")).collect();
+    assert!(!declared_inputs.is_empty());
+    assert!(inputs_checked.len() >= declared_inputs.len());
+    assert_eq!(inputs_checked, declared_inputs);
+}

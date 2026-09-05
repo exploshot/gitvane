@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Diff, ObjectType, Oid, Repository};
+use git2::{Diff, ErrorCode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffContext, DiffContextRequest, DiffFile, DiffFileStatus, DiffLine, DiffLineOrigin, DiffTarget,
@@ -22,6 +22,7 @@ const EXECUTABLE_FILE_MODE: i32 = 0o100755;
 const BINARY_REASON: &str = "Unchanged context is unavailable for binary files.";
 const SIZE_REASON: &str = "Unchanged context is limited to files of at most 4 MiB per side.";
 const TYPE_REASON: &str = "Unchanged context requires regular files without symlink ancestors.";
+const ENTRY_REASON: &str = "Unchanged context is unavailable for this diff entry.";
 const STALE_REASON: &str = "Diff source changed. Reload the comparison before expanding context.";
 const RANGE_REASON: &str = "Context range must contain 1–200 existing, aligned unchanged lines.";
 const RESPONSE_REASON: &str = "Requested context exceeds the 256 KiB response limit.";
@@ -60,7 +61,10 @@ pub(crate) fn attach_context(
             file.context_unavailable_reason = Some(BINARY_REASON.to_string());
             continue;
         }
-        let delta = diff.get_delta(position).ok_or_else(|| context_error(MISSING_REASON))?;
+        let Some(delta) = diff.get_delta(position) else {
+            file.context_unavailable_reason = Some(ENTRY_REASON.to_string());
+            continue;
+        };
         let old_path_bytes = if file.status == DiffFileStatus::Added {
             None
         } else {
@@ -231,27 +235,44 @@ fn source(
     let Some(bytes) = bytes else {
         return Ok(Source::Bytes(Vec::new()));
     };
-    let path = context_path(bytes)?;
+    let Some(path) = checked_path(bytes) else {
+        return Ok(Source::Unavailable(ENTRY_REASON));
+    };
     match (target, old) {
         (DiffTarget::WorkdirToIndex, false) => read_workdir(repo, &path),
         (DiffTarget::WorkdirToIndex, true) | (DiffTarget::IndexToHead, false) => {
             let mut index = repo.index().map_err(|error| git_err("context_index", error))?;
             index.read(true).map_err(|error| git_err("context_index_read", error))?;
-            let entry = index.get_path(&path, 0).ok_or_else(|| context_error(MISSING_REASON))?;
+            let Some(entry) = index.get_path(&path, 0) else {
+                return Ok(Source::Unavailable(MISSING_REASON));
+            };
             read_blob(repo, entry.id, entry.mode as i32)
         }
         (DiffTarget::IndexToHead, true) => {
-            let tree = head_tree(repo)?.ok_or_else(|| context_error(MISSING_REASON))?;
-            let entry =
-                tree.get_path(&path).map_err(|error| git_err("context_head_path", error))?;
-            read_blob(repo, entry.id(), entry.filemode())
+            let Some(tree) = head_tree(repo)? else {
+                return Ok(Source::Unavailable(MISSING_REASON));
+            };
+            tree_source(repo, &tree, &path, "context_head_path")
         }
         (DiffTarget::TreeToTree { old_sha, new_sha }, _) => {
             let tree = resolve_tree(repo, if old { old_sha } else { new_sha })?;
-            let entry =
-                tree.get_path(&path).map_err(|error| git_err("context_tree_path", error))?;
-            read_blob(repo, entry.id(), entry.filemode())
+            tree_source(repo, &tree, &path, "context_tree_path")
         }
+    }
+}
+
+fn tree_source(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    path: &Path,
+    operation: &'static str,
+) -> Result<Source, Error> {
+    match tree.get_path(path) {
+        Ok(entry) => read_blob(repo, entry.id(), entry.filemode()),
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Ok(Source::Unavailable(MISSING_REASON))
+        }
+        Err(error) => Err(git_err(operation, error)),
     }
 }
 
@@ -276,14 +297,18 @@ fn read_blob(repo: &Repository, oid: Oid, mode: i32) -> Result<Source, Error> {
 }
 
 fn context_path(bytes: &[u8]) -> Result<PathBuf, Error> {
+    checked_path(bytes).ok_or_else(|| context_error(PATH_REASON))
+}
+
+fn checked_path(bytes: &[u8]) -> Option<PathBuf> {
     if bytes.is_empty() || bytes.len() > MAX_PATH_BYTES || bytes.contains(&0) {
-        return Err(context_error(PATH_REASON));
+        return None;
     }
     if bytes
         .split(|byte| *byte == b'/')
         .any(|part| part.is_empty() || part == b"." || part == b"..")
     {
-        return Err(context_error(PATH_REASON));
+        return None;
     }
     #[cfg(unix)]
     let path = {
@@ -291,16 +316,16 @@ fn context_path(bytes: &[u8]) -> Result<PathBuf, Error> {
         PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
     };
     #[cfg(not(unix))]
-    let path = PathBuf::from(std::str::from_utf8(bytes).map_err(|_| context_error(PATH_REASON))?);
+    let path = PathBuf::from(std::str::from_utf8(bytes).ok()?);
     for component in path.components() {
         let Component::Normal(name) = component else {
-            return Err(context_error(PATH_REASON));
+            return None;
         };
         if name.as_encoded_bytes().eq_ignore_ascii_case(b".git") {
-            return Err(context_error(PATH_REASON));
+            return None;
         }
     }
-    Ok(path)
+    Some(path)
 }
 
 #[cfg(unix)]

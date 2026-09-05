@@ -2,15 +2,30 @@ pub mod common;
 
 use std::path::Path;
 
+#[cfg(unix)]
+use common::test_signature;
 use common::{commit_all, scratch_repo_path};
+#[cfg(unix)]
+use git2::build::CheckoutBuilder;
 use git2::{Oid, Repository};
 #[cfg(unix)]
 use shared_types::DiffLineOrigin;
-use shared_types::{DiffContext, DiffContextRequest, DiffTarget};
+use shared_types::{DiffContext, DiffContextRequest, DiffFile, DiffTarget};
 
 const FILE: &str = "context.txt";
 const LINE_COUNT: usize = 80;
 const CHANGE_LINE: usize = 40;
+#[cfg(unix)]
+const NESTED: &str = "nested";
+#[cfg(unix)]
+const NESTED_DELTA_PATH: &str = "nested/";
+#[cfg(unix)]
+const ENTRY_REASON: &str = "Unchanged context is unavailable for this diff entry.";
+const MISSING_REASON: &str = "Diff source is no longer available. Reload the comparison.";
+#[cfg(unix)]
+const CONFLICT_FILE: &str = "conflict.txt";
+#[cfg(unix)]
+const CLEAN_FILE: &str = "clean.txt";
 
 struct Fixture {
     directory: std::path::PathBuf,
@@ -36,11 +51,25 @@ impl Fixture {
     fn path(&self) -> &str {
         self.directory.to_str().unwrap()
     }
-    fn context(&self, target: &DiffTarget) -> DiffContext {
+    fn diff_files(&self, target: &DiffTarget, expected_files: usize) -> Vec<DiffFile> {
         let files = git_engine::get_diff(self.path(), target).unwrap();
         assert!(!files.is_empty());
-        assert_eq!(files.len(), 1);
+        assert_eq!(files.len(), expected_files);
+        files
+    }
+    fn context(&self, target: &DiffTarget) -> DiffContext {
+        let files = self.diff_files(target, 1);
         files[0].context.clone().unwrap()
+    }
+    fn file_context(&self, target: &DiffTarget, expected_files: usize, path: &str) -> DiffContext {
+        let files = self.diff_files(target, expected_files);
+        files
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some(path))
+            .expect("expected file present in diff")
+            .context
+            .clone()
+            .expect("expected file context present")
     }
 }
 fn text(changed: bool) -> String {
@@ -175,6 +204,8 @@ fn context_denies_absolute_parent_dot_and_git_metadata_paths() {
         b"dir/../../outside",
         b"./context.txt",
         b"dir//file",
+        b"nested/",
+        b"nested/inner/",
     ];
     assert!(!paths.is_empty());
     for path in paths {
@@ -283,6 +314,34 @@ fn context_never_follows_workdir_symlinks_or_replaced_parent_directories() {
 
 #[cfg(unix)]
 #[test]
+fn nested_repository_entry_is_unsupported_while_every_other_file_keeps_context() {
+    let fixture = Fixture::new("context-nested-repository");
+    let nested = fixture.directory.join(NESTED);
+    Repository::init(&nested).unwrap();
+    std::fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+    let files = git_engine::get_diff(fixture.path(), &DiffTarget::WorkdirToIndex).unwrap();
+    assert_eq!(files.len(), 2, "workdir diff population");
+    let nested_entry = files
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(NESTED_DELTA_PATH))
+        .expect("untracked nested repository delta");
+    assert!(nested_entry.context.is_none());
+    assert_eq!(nested_entry.context_unavailable_reason.as_deref(), Some(ENTRY_REASON));
+    let changed = files
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(FILE))
+        .expect("modified file delta");
+    assert!(changed.context_unavailable_reason.is_none());
+    let context = changed.context.clone().expect("modified file context");
+    assert_eq!(context.old_line_count, LINE_COUNT as u32);
+    assert_eq!(context.new_line_count, LINE_COUNT as u32);
+    let lines = git_engine::get_diff_context(fixture.path(), &request(context, 1, 1, 3)).unwrap();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0].content, "line 1\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn context_uses_non_utf8_git_path_bytes_without_lossy_reconstruction() {
     use std::os::unix::ffi::OsStrExt;
     let fixture = Fixture::new("context-path-bytes");
@@ -309,4 +368,93 @@ fn non_unix_workdir_expansion_reports_unsupported_safe_reads() {
         files[0].context_unavailable_reason.as_deref(),
         Some("Safe worktree context reads are unavailable on this platform.")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn conflicted_index_entry_reports_missing_source_while_other_entries_stay_intact() {
+    let directory = scratch_repo_path("context-conflict");
+    std::fs::create_dir_all(&directory).unwrap();
+    let repo = Repository::init(&directory).unwrap();
+
+    std::fs::write(directory.join(CONFLICT_FILE), "shared\n").unwrap();
+    std::fs::write(directory.join(CLEAN_FILE), text(false)).unwrap();
+    stage(&repo, Path::new(CONFLICT_FILE));
+    stage(&repo, Path::new(CLEAN_FILE));
+    let base = commit_all(&repo, "base", None);
+    let base_commit = repo.find_commit(base).unwrap();
+
+    std::fs::write(directory.join(CONFLICT_FILE), "ours\n").unwrap();
+    stage(&repo, Path::new(CONFLICT_FILE));
+    let ours = commit_all(&repo, "ours", Some(base));
+    let ours_commit = repo.find_commit(ours).unwrap();
+
+    std::fs::write(directory.join(CONFLICT_FILE), "theirs\n").unwrap();
+    stage(&repo, Path::new(CONFLICT_FILE));
+    let mut index = repo.index().unwrap();
+    let theirs_tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = test_signature();
+    let theirs = repo
+        .commit(
+            Some("refs/heads/theirs"),
+            &signature,
+            &signature,
+            "theirs",
+            &theirs_tree,
+            &[&base_commit],
+        )
+        .unwrap();
+
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force();
+    repo.checkout_tree(ours_commit.as_object(), Some(&mut checkout)).unwrap();
+    let annotated = repo.find_annotated_commit(theirs).unwrap();
+    repo.merge(&[&annotated], None, None).unwrap();
+
+    std::fs::write(directory.join(CLEAN_FILE), text(true)).unwrap();
+
+    let repo_path = directory.to_str().unwrap();
+    let files = git_engine::get_diff(repo_path, &DiffTarget::WorkdirToIndex).unwrap();
+    assert_eq!(files.len(), 2, "workdir diff population");
+    let conflicted = files
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(CONFLICT_FILE))
+        .expect("conflicted delta");
+    assert!(conflicted.context.is_none());
+    assert_eq!(conflicted.context_unavailable_reason.as_deref(), Some(MISSING_REASON));
+    let clean = files
+        .iter()
+        .find(|file| file.new_path.as_deref() == Some(CLEAN_FILE))
+        .expect("clean delta");
+    assert!(clean.context_unavailable_reason.is_none());
+    let clean_context = clean.context.clone().expect("clean file context");
+    assert_eq!(clean_context.old_line_count, LINE_COUNT as u32);
+    assert_eq!(clean_context.new_line_count, LINE_COUNT as u32);
+    let lines = git_engine::get_diff_context(repo_path, &request(clean_context, 1, 1, 3)).unwrap();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0].content, "line 1\n");
+
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn unborn_head_index_to_head_reports_missing_source_and_other_entries_stay_intact() {
+    let fixture = Fixture::new("context-unborn-head");
+    std::fs::write(fixture.directory.join("second.txt"), "second\n").unwrap();
+    stage(&fixture.repo, Path::new("second.txt"));
+    stage(&fixture.repo, Path::new(FILE));
+    let context = fixture.file_context(&DiffTarget::IndexToHead, 2, FILE);
+
+    fixture.repo.set_head("refs/heads/orphan").unwrap();
+
+    let files = git_engine::get_diff(fixture.path(), &DiffTarget::IndexToHead).unwrap();
+    assert_eq!(files.len(), 2, "unborn head diff population");
+    for file in &files {
+        assert!(file.context_unavailable_reason.is_none());
+        assert!(file.context.is_some());
+    }
+
+    let error =
+        git_engine::get_diff_context(fixture.path(), &request(context, 1, 1, 1)).unwrap_err();
+    assert!(error.to_string().contains("no longer available"));
 }

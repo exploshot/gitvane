@@ -43,9 +43,7 @@ impl Serializer for WireSerializer {
     unsupported_scalar!(
         serialize_i8(i8),
         serialize_i16(i16),
-        serialize_u8(u8),
         serialize_u16(u16),
-        serialize_u32(u32),
         serialize_u64(u64),
         serialize_f32(f32),
         serialize_f64(f64),
@@ -63,6 +61,14 @@ impl Serializer for WireSerializer {
 
     fn serialize_i64(self, value: i64) -> Result<WireValue, Error> {
         Ok(WireValue::Integer(value))
+    }
+
+    fn serialize_u8(self, value: u8) -> Result<WireValue, Error> {
+        self.serialize_i64(i64::from(value))
+    }
+
+    fn serialize_u32(self, value: u32) -> Result<WireValue, Error> {
+        self.serialize_i64(i64::from(value))
     }
 
     fn serialize_str(self, value: &str) -> Result<WireValue, Error> {
@@ -361,6 +367,38 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         BranchDeleteRequest { branch_name: "topic".into() },
         ["branchName"]
     );
+    check!(
+        DiffContext,
+        DiffContext {
+            id: "ctx-1".into(),
+            target: DiffTarget::TreeToTree {
+                old_sha: "a1b2c3d4e5f6".into(),
+                new_sha: "f6e5d4c3b2a1".into(),
+            },
+            old_path_bytes: Some(b"src/old_name.rs".to_vec()),
+            new_path_bytes: Some(b"src/new_name.rs".to_vec()),
+            old_line_count: 42,
+            new_line_count: 57,
+        },
+        ["id", "newLineCount", "newPathBytes", "oldLineCount", "oldPathBytes", "target"]
+    );
+    check!(
+        DiffContextRequest,
+        DiffContextRequest {
+            context: DiffContext {
+                id: "ctx-2".into(),
+                target: DiffTarget::WorkdirToIndex,
+                old_path_bytes: Some(b"src/lib.rs".to_vec()),
+                new_path_bytes: Some(b"src/lib.rs".to_vec()),
+                old_line_count: 10,
+                new_line_count: 12,
+            },
+            old_start: 3,
+            new_start: 5,
+            count: 8,
+        },
+        ["context", "count", "newStart", "oldStart"]
+    );
 
     assert_eq!(
         CheckoutRefusalReason::DirtyWorktree.serialize(WireSerializer).unwrap(),
@@ -441,6 +479,22 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         BranchCreateRequest { branch_name: "topic".into(), start_point: "HEAD".into() }
     );
     check_input!(BranchDeleteRequest, BranchDeleteRequest { branch_name: "topic".into() });
+    check_input!(
+        DiffContextRequest,
+        DiffContextRequest {
+            context: DiffContext {
+                id: "ctx-3".into(),
+                target: DiffTarget::IndexToHead,
+                old_path_bytes: Some(b"src/main.rs".to_vec()),
+                new_path_bytes: Some(b"src/main.rs".to_vec()),
+                old_line_count: 20,
+                new_line_count: 25,
+            },
+            old_start: 1,
+            new_start: 2,
+            count: 4,
+        }
+    );
     let declared_inputs: BTreeSet<_> =
         new_dtos.iter().copied().filter(|name| name.ends_with("Request")).collect();
     assert!(!declared_inputs.is_empty());

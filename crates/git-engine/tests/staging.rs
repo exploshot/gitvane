@@ -1,7 +1,9 @@
-use std::path::{Path, PathBuf};
-use std::process;
+pub mod common;
 
-use git2::{Oid, Repository, Signature};
+use std::path::{Path, PathBuf};
+
+use common::{commit_all, scratch_repo_path, write_file};
+use git2::Repository;
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
 
 const EXPECTED_UNSTAGED_HUNK_COUNT: usize = 2;
@@ -23,44 +25,14 @@ impl Drop for Fixture {
     }
 }
 
-fn scratch_repo_path(name: &str) -> PathBuf {
-    let mut path = std::env::temp_dir();
-    path.push(format!("ngg-git-engine-test-staging-{name}-{}", process::id()));
-    path
-}
-
-fn test_signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
-}
-
 fn numbered_lines() -> String {
     (1..=LINE_COUNT).map(|n| format!("line{n}\n")).collect()
-}
-
-fn write_file(repo_path: &Path, relative: &str, content: &str) {
-    std::fs::write(repo_path.join(relative), content).expect("fixture file must be writable");
 }
 
 fn stage(repo: &Repository, relative: &str) {
     let mut index = repo.index().expect("index must be readable");
     index.add_path(Path::new(relative)).expect("path must be stageable");
     index.write().expect("index must be writable");
-}
-
-fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {
-    let mut index = repo.index().expect("index must be readable");
-    let tree_oid = index.write_tree().expect("tree must be writable from index");
-    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-    let signature = test_signature();
-
-    let parent_commits: Vec<_> = parent
-        .into_iter()
-        .map(|oid| repo.find_commit(oid).expect("parent commit must be findable"))
-        .collect();
-    let parent_refs: Vec<&git2::Commit> = parent_commits.iter().collect();
-
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parent_refs)
-        .expect("commit must succeed")
 }
 
 fn build_multi_hunk_fixture(name: &str) -> Fixture {

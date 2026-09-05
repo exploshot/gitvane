@@ -32,13 +32,13 @@ pub fn get_commit_graph(
     store_handle: State<'_, store::StoreHandle>,
 ) -> Result<Vec<CommitNode>, IpcError> {
     validate_repository_directory(&repo_path)?;
-    let seed_tips = git_engine::get_commit_graph_seed_tips(&repo_path).map_err(IpcError::from)?;
+    let snapshot = git_engine::capture_commit_graph_refs(&repo_path).map_err(IpcError::from)?;
     let cache_seed_tips: Vec<_> =
-        seed_tips.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
-    let cache_key = store::commit_graph_cache_key(seed_tips.repository_id(), &cache_seed_tips);
+        snapshot.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
+    let cache_key = store::commit_graph_cache_key(snapshot.repository_id(), &cache_seed_tips);
 
     store::get_or_compute_commit_graph(store_handle.inner(), &cache_key, || {
-        git_engine::get_commit_graph(&repo_path)
+        git_engine::get_commit_graph_from_snapshot(&snapshot)
     })
     .map_err(IpcError::from)
 }

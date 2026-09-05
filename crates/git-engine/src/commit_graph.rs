@@ -38,12 +38,12 @@ impl CommitGraphSeedTip {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommitGraphSeedTips {
+pub struct CommitGraphRefSnapshot {
     repository_id: String,
     tips: Vec<CommitGraphSeedTip>,
 }
 
-impl CommitGraphSeedTips {
+impl CommitGraphRefSnapshot {
     pub fn repository_id(&self) -> &str {
         &self.repository_id
     }
@@ -54,8 +54,15 @@ impl CommitGraphSeedTips {
 }
 
 pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
-    let repo = open_repository(repo_path)?;
-    let seed_tips = collect_seed_tips(&repo)?;
+    let snapshot = capture_commit_graph_refs(repo_path)?;
+    get_commit_graph_from_snapshot(&snapshot)
+}
+
+pub fn get_commit_graph_from_snapshot(
+    snapshot: &CommitGraphRefSnapshot,
+) -> Result<Vec<CommitNode>, Error> {
+    let repo = Repository::open(snapshot.repository_id())
+        .map_err(|err| git_err(REPOSITORY_ID_OPERATION, err))?;
 
     let mut revwalk = repo.revwalk().map_err(|err| git_err("revwalk", err))?;
     revwalk
@@ -63,9 +70,11 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
         .map_err(|err| git_err("revwalk_sort", err))?;
 
     let mut pushed = HashSet::new();
-    for seed_tip in seed_tips {
-        if pushed.insert(seed_tip.target_oid) {
-            revwalk.push(seed_tip.target_oid).map_err(|err| git_err("revwalk_push", err))?;
+    for seed_tip in snapshot.tips() {
+        let oid = Oid::from_str(seed_tip.target_oid())
+            .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
+        if pushed.insert(oid) {
+            revwalk.push(oid).map_err(|err| git_err("revwalk_push", err))?;
         }
     }
 
@@ -77,7 +86,7 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
     Ok(nodes)
 }
 
-pub fn get_commit_graph_seed_tips(repo_path: &str) -> Result<CommitGraphSeedTips, Error> {
+pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapshot, Error> {
     let repo = open_repository(repo_path)?;
     let repository_id = repo.path().to_str().map(str::to_string).ok_or_else(|| Error::Git {
         operation: REPOSITORY_ID_OPERATION,
@@ -91,7 +100,7 @@ pub fn get_commit_graph_seed_tips(repo_path: &str) -> Result<CommitGraphSeedTips
         })
         .collect();
 
-    Ok(CommitGraphSeedTips { repository_id, tips })
+    Ok(CommitGraphRefSnapshot { repository_id, tips })
 }
 
 struct SeedTip {
@@ -135,6 +144,9 @@ fn collect_seed_tips(repo: &Repository) -> Result<Vec<SeedTip>, Error> {
         )?;
     }
 
+    seed_tips.sort_unstable_by(|left, right| {
+        (&left.name, left.target_oid).cmp(&(&right.name, right.target_oid))
+    });
     Ok(seed_tips)
 }
 

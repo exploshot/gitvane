@@ -2,14 +2,14 @@
 import { onMounted, ref, watch } from 'vue'
 
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
-import { COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX } from '@/constants/graph'
 
-const CANVAS_TOP_Y_PX = 0
 const MINIMUM_CANVAS_DIMENSION_PX = 1
 const COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX = 2
 
 const props = defineProps<{
   rows: readonly CommitGraphRow[]
+  edgeRows: readonly CommitGraphRow[]
   rowHeight: number
   rowOffset: number
   laneCount: number
@@ -18,7 +18,9 @@ const props = defineProps<{
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 
 function laneColor(lane: number): string {
-  return COMMIT_GRAPH_LANE_COLORS[lane % COMMIT_GRAPH_LANE_COLORS.length] ?? COMMIT_GRAPH_LANE_COLORS[0]
+  const color = COMMIT_GRAPH_LANE_COLORS[lane % COMMIT_GRAPH_LANE_COLORS.length]
+  if (color === undefined) throw new RangeError(COMMIT_GRAPH_INVALID_LANE)
+  return color
 }
 
 function laneX(lane: number): number {
@@ -27,10 +29,6 @@ function laneX(lane: number): number {
 
 function rowY(row: number): number {
   return (row - props.rowOffset) * props.rowHeight + props.rowHeight / 2
-}
-
-function canvasY(y: number, height: number): number {
-  return Math.min(Math.max(y, CANVAS_TOP_Y_PX), height)
 }
 
 function draw(): void {
@@ -49,20 +47,19 @@ function draw(): void {
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
   ctx.clearRect(0, 0, width, height)
 
-  props.rows.forEach((row) => {
+  props.edgeRows.forEach((row) => {
     const y = rowY(row.row)
     row.edges.forEach((edge) => {
-      const parentY = (edge.parentRow - props.rowOffset) * props.rowHeight + props.rowHeight / 2
-      const visibleParentY = canvasY(parentY, height)
+      const parentY = rowY(edge.parentRow)
       ctx.strokeStyle = laneColor(row.lane)
       ctx.lineWidth = COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX
       ctx.beginPath()
       ctx.moveTo(laneX(row.lane), y)
       if (edge.parentLane === row.lane) {
-        ctx.lineTo(laneX(edge.parentLane), visibleParentY)
+        ctx.lineTo(laneX(edge.parentLane), parentY)
       } else {
-        const midY = (y + visibleParentY) / 2
-        ctx.bezierCurveTo(laneX(row.lane), midY, laneX(edge.parentLane), midY, laneX(edge.parentLane), visibleParentY)
+        const midY = (y + parentY) / 2
+        ctx.bezierCurveTo(laneX(row.lane), midY, laneX(edge.parentLane), midY, laneX(edge.parentLane), parentY)
       }
       ctx.stroke()
     })
@@ -78,7 +75,7 @@ function draw(): void {
 }
 
 onMounted(draw)
-watch(() => [props.rows, props.rowOffset, props.laneCount], draw)
+watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props.laneCount], draw)
 </script>
 
 <template>

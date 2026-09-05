@@ -1,0 +1,134 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import { computeCommitGraphLayout, countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
+import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import type { CommitNode } from '@/types/generated/bindings'
+
+enableAutoUnmount(afterEach)
+
+const FORMER_LANE_LIMIT = 24
+const PIXEL_RATIO = 2
+const context = {
+  setTransform: vi.fn<CanvasRenderingContext2D['setTransform']>(),
+  clearRect: vi.fn<CanvasRenderingContext2D['clearRect']>(),
+  beginPath: vi.fn<CanvasRenderingContext2D['beginPath']>(),
+  moveTo: vi.fn<CanvasRenderingContext2D['moveTo']>(),
+  lineTo: vi.fn<CanvasRenderingContext2D['lineTo']>(),
+  bezierCurveTo: vi.fn<CanvasRenderingContext2D['bezierCurveTo']>(),
+  stroke: vi.fn<CanvasRenderingContext2D['stroke']>(),
+  arc: vi.fn<CanvasRenderingContext2D['arc']>(),
+  fill: vi.fn<CanvasRenderingContext2D['fill']>(),
+  strokeStyle: '',
+  fillStyle: '',
+  lineWidth: 0,
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('devicePixelRatio', PIXEL_RATIO)
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function mountCanvas(rows: CommitGraphRow[], edgeRows = rows, rowOffset = 0, laneCount = countCommitGraphLanes(rows)) {
+  const wrapper = mount(GcCommitGraphCanvas, {
+    props: { rows, edgeRows, rowOffset, laneCount, rowHeight: COMMIT_ROW_HEIGHT_PX },
+  })
+  expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith('2d')
+  expect(context.setTransform).toHaveBeenCalledWith(PIXEL_RATIO, 0, 0, PIXEL_RATIO, 0, 0)
+  expect(context.clearRect).toHaveBeenCalledTimes(1)
+  return wrapper
+}
+
+function makeCommit(sha: string, parents: string[] = []): CommitNode {
+  return {
+    sha,
+    parents,
+    author: { name: 'Author', email: 'author@example.com', timestamp: 0, offsetMinutes: 0 },
+    committer: { name: 'Author', email: 'author@example.com', timestamp: 0, offsetMinutes: 0 },
+    summary: sha,
+    body: null,
+  }
+}
+
+describe('GcCommitGraphCanvas', () => {
+  it('offsets node and parent coordinates from the first window row', async () => {
+    const rows: CommitGraphRow[] = [
+      { sha: 'child', row: 10, lane: 0, edges: [{ parentSha: 'parent', parentRow: 11, parentLane: 0 }] },
+      { sha: 'parent', row: 11, lane: 0, edges: [] },
+    ]
+    const wrapper = mountCanvas(rows, rows, 10)
+    const x = COMMIT_GRAPH_LANE_WIDTH_PX / 2
+    expect(context.arc.mock.calls).toHaveLength(wrapper.props('rows').length)
+    expect(context.stroke.mock.calls).toHaveLength(rows.flatMap((row) => row.edges).length)
+    expect(context.moveTo).toHaveBeenCalledWith(x, COMMIT_ROW_HEIGHT_PX / 2)
+    expect(context.lineTo).toHaveBeenCalledWith(x, COMMIT_ROW_HEIGHT_PX * 1.5)
+    expect(context.arc).toHaveBeenNthCalledWith(1, x, COMMIT_ROW_HEIGHT_PX / 2, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
+    expect(context.arc).toHaveBeenNthCalledWith(2, x, COMMIT_ROW_HEIGHT_PX * 1.5, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
+    await wrapper.setProps({ rowOffset: 9 })
+    expect(context.moveTo).toHaveBeenLastCalledWith(x, COMMIT_ROW_HEIGHT_PX * 1.5)
+    await wrapper.setProps({ rowHeight: COMMIT_ROW_HEIGHT_PX * 2 })
+    expect(context.moveTo).toHaveBeenLastCalledWith(x, COMMIT_ROW_HEIGHT_PX * 3)
+  })
+
+  it('keeps empty canvas backing dimensions nonzero', () => {
+    const wrapper = mountCanvas([])
+    expect(wrapper.props('rows')).toHaveLength(0)
+    expect(wrapper.get('canvas').element.width).toBe(COMMIT_GRAPH_LANE_WIDTH_PX * PIXEL_RATIO)
+    expect(wrapper.get('canvas').element.height).toBe(COMMIT_ROW_HEIGHT_PX * PIXEL_RATIO)
+    expect(context.clearRect).toHaveBeenCalledWith(0, 0, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_ROW_HEIGHT_PX)
+    expect(context.arc).not.toHaveBeenCalled()
+  })
+
+  it('draws a spanning edge from an off-window child without clamping either endpoint', async () => {
+    const rows: CommitGraphRow[] = [{ sha: 'visible', row: 20, lane: 0, edges: [] }]
+    const edgeRows: CommitGraphRow[] = [
+      { sha: 'child', row: 0, lane: 0, edges: [{ parentSha: 'parent', parentRow: 40, parentLane: 1 }] },
+    ]
+    const wrapper = mountCanvas(rows, edgeRows, 20, 2)
+    const startY = -COMMIT_ROW_HEIGHT_PX * 19.5
+    const endY = COMMIT_ROW_HEIGHT_PX * 20.5
+    const startX = COMMIT_GRAPH_LANE_WIDTH_PX / 2
+    const endX = COMMIT_GRAPH_LANE_WIDTH_PX * 1.5
+    const midY = (startY + endY) / 2
+    expect(context.stroke.mock.calls).toHaveLength(edgeRows.flatMap((row) => row.edges).length)
+    expect(context.stroke.mock.calls.length).toBeGreaterThan(0)
+    expect(context.moveTo).toHaveBeenLastCalledWith(startX, startY)
+    expect(context.bezierCurveTo).toHaveBeenLastCalledWith(startX, midY, endX, midY, endX, endY)
+    expect(context.arc.mock.calls).toHaveLength(wrapper.props('rows').length)
+    expect(context.arc).toHaveBeenCalledWith(startX, COMMIT_ROW_HEIGHT_PX / 2, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
+    await wrapper.setProps({ rowOffset: 21 })
+    expect(context.bezierCurveTo).toHaveBeenLastCalledWith(
+      startX, midY - COMMIT_ROW_HEIGHT_PX, endX, midY - COMMIT_ROW_HEIGHT_PX, endX, endY - COMMIT_ROW_HEIGHT_PX,
+    )
+  })
+
+  it('draws every generated lane inside the canvas beyond the former lane limit', () => {
+    const parents = Array.from({ length: FORMER_LANE_LIMIT + 2 }, (_, index) => makeCommit(`parent-${index}`))
+    const commits = [makeCommit('merge', parents.map((parent) => parent.sha)), ...parents]
+    const rows = computeCommitGraphLayout(commits)
+    expect(rows).toHaveLength(commits.length)
+    const wrapper = mountCanvas(rows)
+    const calls = context.arc.mock.calls
+    expect(calls).toHaveLength(wrapper.props('rows').length)
+    expect(calls.length).toBeGreaterThan(FORMER_LANE_LIMIT)
+    const width = Number.parseFloat(wrapper.get('canvas').element.style.width)
+    expect(width).toBe(parents.length * COMMIT_GRAPH_LANE_WIDTH_PX)
+    for (const [x] of calls) {
+      expect(x - COMMIT_GRAPH_NODE_RADIUS_PX).toBeGreaterThanOrEqual(0)
+      expect(x + COMMIT_GRAPH_NODE_RADIUS_PX).toBeLessThan(width)
+    }
+  })
+
+  it('fails a missing lane color lookup instead of substituting a color', () => {
+    const rows: CommitGraphRow[] = [{ sha: 'invalid', row: 0, lane: -1, edges: [] }]
+    expect(() => mountCanvas(rows)).toThrow(COMMIT_GRAPH_INVALID_LANE)
+    expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith('2d')
+  })
+})

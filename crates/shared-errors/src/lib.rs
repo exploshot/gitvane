@@ -1,5 +1,11 @@
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushRejection {
+    pub ref_name: String,
+    pub reason: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -78,6 +84,9 @@ pub enum Error {
         remote_oid: String,
         local_oid: String,
     },
+
+    #[error("push to '{remote_name}' was rejected by the remote: {rejections:?}")]
+    PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },

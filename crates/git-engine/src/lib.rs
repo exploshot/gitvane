@@ -8,6 +8,8 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod rebase;
+mod remote_guard;
+mod remotes;
 mod repository;
 mod staging;
 mod status;
@@ -32,6 +34,10 @@ pub use diff_context::get_diff_context;
 pub use rebase::{
     build_rebase_plan, cleanup_rebase_sequencer, continue_rebase_plan, execute_rebase_plan,
     parse_rebase_plan,
+};
+pub use remotes::{
+    fetch_remote, list_remotes, push_branch, FetchOutcome, FetchRequest, PushOutcome, PushRequest,
+    RefUpdate, RemoteEntry,
 };
 pub use staging::{discard_hunk, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use status::get_repository_status;

@@ -1,8 +1,27 @@
 use std::path::PathBuf;
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
+const SCHEME_SEPARATOR: &str = "://";
+const HTTPS_SCHEME: &str = "https";
+const SSH_SCHEME: &str = "ssh";
+const HTTPS_DEFAULT_PORT: u16 = 443;
+const SSH_DEFAULT_PORT: u16 = 22;
+const USERINFO_SEPARATOR: char = '@';
+const PORT_SEPARATOR: char = ':';
+const PATH_SEPARATOR: char = '/';
+const HOST_LABEL_SEPARATOR: char = '.';
+const HOST_LABEL_HYPHEN: char = '-';
+const MIN_PORT: u16 = 1;
+const MAX_HOST_LENGTH: usize = 253;
+const MAX_HOST_LABEL_LENGTH: usize = 63;
+const MALFORMED_REMOTE_URL: &str =
+    "remote URL must not be empty or contain NUL or control characters";
+const UNSUPPORTED_REMOTE_SCHEME: &str =
+    "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
+const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
+const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
 
 pub struct SecretBytes(Vec<u8>);
 
@@ -27,6 +46,9 @@ impl Drop for SecretBytes {
 
 pub enum GitCredential {
     DefaultHelper,
+    Username {
+        username: String,
+    },
     SshAgent {
         username: String,
     },
@@ -60,6 +82,30 @@ impl RemoteIdentity {
         Self { scheme, host, port }
     }
 
+    pub(crate) fn parse(url: &str) -> Result<Self> {
+        if url.is_empty() || url.as_bytes().contains(&0) || url.chars().any(char::is_control) {
+            return Err(Error::Validation { reason: MALFORMED_REMOTE_URL.to_string() });
+        }
+        match url.split_once(SCHEME_SEPARATOR) {
+            Some((scheme_name, remainder)) => {
+                let scheme = scheme_from_name(scheme_name)?;
+                let authority = up_to(remainder, PATH_SEPARATOR);
+                let (host, port) =
+                    split_host_and_port(after_userinfo(authority), default_port(scheme))?;
+                Ok(Self::new(scheme, validated_host(host)?, port))
+            }
+            None => {
+                if !url.contains(PORT_SEPARATOR) {
+                    return Err(Error::Validation {
+                        reason: UNSUPPORTED_REMOTE_SCHEME.to_string(),
+                    });
+                }
+                let host = after_userinfo(up_to(url, PORT_SEPARATOR));
+                Ok(Self::new(RemoteScheme::Ssh, validated_host(host)?, SSH_DEFAULT_PORT))
+            }
+        }
+    }
+
     pub fn scheme(&self) -> RemoteScheme {
         self.scheme
     }
@@ -82,6 +128,7 @@ pub enum RemoteIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AllowedCredentialKinds {
     pub default_helper: bool,
+    pub username: bool,
     pub ssh_agent: bool,
     pub ssh_key: bool,
     pub user_pass_plaintext: bool,
@@ -123,4 +170,67 @@ impl CredentialRequest {
 
 pub trait CredentialSource: Send + Sync {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
+}
+
+fn scheme_from_name(name: &str) -> Result<RemoteScheme> {
+    match name {
+        HTTPS_SCHEME => Ok(RemoteScheme::Https),
+        SSH_SCHEME => Ok(RemoteScheme::Ssh),
+        _ => Err(Error::Validation { reason: UNSUPPORTED_REMOTE_SCHEME.to_string() }),
+    }
+}
+
+fn default_port(scheme: RemoteScheme) -> u16 {
+    match scheme {
+        RemoteScheme::Https => HTTPS_DEFAULT_PORT,
+        RemoteScheme::Ssh => SSH_DEFAULT_PORT,
+    }
+}
+
+fn up_to(value: &str, separator: char) -> &str {
+    match value.find(separator) {
+        Some(index) => &value[..index],
+        None => value,
+    }
+}
+
+fn after_userinfo(authority: &str) -> &str {
+    match authority.rsplit_once(USERINFO_SEPARATOR) {
+        Some((_, remainder)) => remainder,
+        None => authority,
+    }
+}
+
+fn split_host_and_port(host_and_port: &str, fallback: u16) -> Result<(&str, u16)> {
+    match host_and_port.rsplit_once(PORT_SEPARATOR) {
+        Some((host, port_text)) => {
+            let port = port_text
+                .parse::<u16>()
+                .map_err(|_| Error::Validation { reason: MALFORMED_REMOTE_PORT.to_string() })?;
+            if port < MIN_PORT {
+                return Err(Error::Validation { reason: MALFORMED_REMOTE_PORT.to_string() });
+            }
+            Ok((host, port))
+        }
+        None => Ok((host_and_port, fallback)),
+    }
+}
+
+fn validated_host(host: &str) -> Result<String> {
+    if host.is_empty() || host.len() > MAX_HOST_LENGTH {
+        return Err(Error::Validation { reason: MALFORMED_REMOTE_HOST.to_string() });
+    }
+    for label in host.split(HOST_LABEL_SEPARATOR) {
+        let accepted = !label.is_empty()
+            && label.len() <= MAX_HOST_LABEL_LENGTH
+            && !label.starts_with(HOST_LABEL_HYPHEN)
+            && !label.ends_with(HOST_LABEL_HYPHEN)
+            && label
+                .chars()
+                .all(|value| value.is_ascii_alphanumeric() || value == HOST_LABEL_HYPHEN);
+        if !accepted {
+            return Err(Error::Validation { reason: MALFORMED_REMOTE_HOST.to_string() });
+        }
+    }
+    Ok(host.to_ascii_lowercase())
 }

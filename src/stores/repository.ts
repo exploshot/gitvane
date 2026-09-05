@@ -1,14 +1,21 @@
 import { defineStore } from 'pinia'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { isDiffFileArray } from '@/composables/useDiffValidation'
+import { DIFF_COPY } from '@/constants/diff'
 import { SHELL_COPY } from '@/constants/copy'
 
-import { fetchBranches, fetchCommitGraph, fetchRepositoryStatus } from '@/composables/useRepository'
-import type { BranchRef, CommitNode, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
+import { fetchBranches, fetchCommitGraph, fetchDiff, fetchRepositoryStatus } from '@/composables/useRepository'
+import type { BranchRef, CommitNode, DiffFile, DiffTarget, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 interface RepositoryStoreState {
+  diffGeneration: number
+  diffTarget: DiffTarget
+  diffFiles: DiffFile[]
+  diffLoadState: RepositoryLoadState
+  diffError: IpcError | null
   loadGeneration: number
   repoPath: string | null
   loadState: RepositoryLoadState
@@ -67,6 +74,11 @@ function rejectedIpcError(reason: unknown): IpcError {
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
+    diffGeneration: 0,
+    diffTarget: { kind: 'workdirToIndex' },
+    diffFiles: [],
+    diffLoadState: 'idle',
+    diffError: null,
     loadGeneration: 0,
     repoPath: null,
     loadState: 'idle',
@@ -90,7 +102,51 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
+    resetDiff(): void {
+      ++this.diffGeneration
+      this.diffFiles = []
+      this.diffError = null
+      this.diffLoadState = 'idle'
+    },
+    setDiffTarget(target: DiffTarget): void {
+      this.resetDiff()
+      this.diffTarget = { ...target }
+    },
+    async loadDiff(): Promise<void> {
+      const generation = ++this.diffGeneration
+      const repoPath = this.repoPath
+      const target = { ...this.diffTarget }
+      this.diffFiles = []
+      this.diffError = null
+      this.diffLoadState = 'loading'
+      if (repoPath === null || (target.kind === 'treeToTree' && (!target.old_sha.trim() || !target.new_sha.trim()))) {
+        this.diffLoadState = 'error'
+        this.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
+        return
+      }
+      try {
+        const result = await fetchDiff(repoPath, target)
+        if (generation !== this.diffGeneration) return
+        if (result.status === 'error') {
+          this.diffLoadState = 'error'
+          this.diffError = result.error
+          return
+        }
+        if (!isDiffFileArray(result.data)) {
+          this.diffLoadState = 'error'
+          this.diffError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          return
+        }
+        this.diffFiles = result.data
+        this.diffLoadState = 'ready'
+      } catch (reason: unknown) {
+        if (generation !== this.diffGeneration) return
+        this.diffLoadState = 'error'
+        this.diffError = rejectedIpcError(reason)
+      }
+    },
     async loadRepository(repoPath: string): Promise<void> {
+      this.resetDiff()
       const generation = ++this.loadGeneration
       this.repoPath = repoPath
       this.loadState = 'loading'

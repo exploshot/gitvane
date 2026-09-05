@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -16,6 +17,7 @@ const { commitGraph, branchNamesBySha } = storeToRefs(useRepositoryStore())
         <GcCommitGraphList :commits="commitGraph" :ref-names-by-sha="branchNamesBySha" class="min-h-0 flex-1" />
       </GcCommitGraphView>
     </div>
+    <GcDiffViewer />
     <GcRepositoryStatusPanel class="min-h-0 flex-1 overflow-y-auto lg:w-gc-300 lg:flex-none" />
   </div>
 </template>

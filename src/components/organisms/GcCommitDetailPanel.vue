@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import EmptyState from '@/components/molecules/EmptyState.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
@@ -10,6 +11,7 @@ import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
 import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
 import { diffFilePath, totalDiffStats } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { COMMIT_HASH_COPY } from '@/constants/commitHash'
 import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -46,15 +48,22 @@ const selectedFilePath = computed(() => {
             <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.commitLabel }}</dt>
             <dd data-commit-sha><GcCommitHash :sha="selectedCommit.sha" @navigate="emit('navigate', $event)" /></dd>
           </div>
-          <div v-for="parent in selectedCommit.parents" :key="parent" class="flex items-center gap-gc-8">
-            <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.parentLabel }}</dt>
-            <dd data-parent-sha><GcCommitHash :sha="parent" @navigate="emit('navigate', $event)" /></dd>
+          <div v-for="(parent, index) in selectedCommit.parents" :key="parent" class="flex items-center gap-gc-8">
+            <dt class="shrink-0 text-tx3">
+              <GcTooltip :text="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint">
+                <span class="cursor-help underline decoration-dotted underline-offset-2">{{ index === 0 ? COMMIT_HASH_COPY.previous : COMMIT_HASH_COPY.merged }}</span>
+              </GcTooltip>
+            </dt>
+            <dd data-parent-sha><GcCommitHash :sha="parent" :explanation="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint" @navigate="emit('navigate', $event)" /></dd>
           </div>
           <div v-if="selectedCommit.parents.length === 0" class="flex items-center gap-gc-8">
             <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.parentLabel }}</dt>
             <dd data-parent-sha class="text-tx2">{{ REPOSITORY_COPY.rootCommit }}</dd>
           </div>
         </dl>
+        <p v-if="selectedCommit.parents.length > 1" class="mt-gc-8 text-gc-11_5 text-tx2">
+          {{ COMMIT_HASH_COPY.mergeExplanation }}
+        </p>
         <p class="my-gc-12 whitespace-pre-wrap text-gc-12_5 leading-gc-commit-body text-tx2">
           {{ selectedCommit.body ?? REPOSITORY_COPY.noBody }}
         </p>

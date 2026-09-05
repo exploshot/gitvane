@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { COMMIT_HASH_COPY as copy } from '@/constants/commitHash'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 
-const props = defineProps<{ sha: string }>()
+const props = defineProps<{ sha: string; explanation?: string }>()
 const emit = defineEmits<{ navigate: [sha: string] }>()
 const feedback = ref<'idle' | 'copied' | 'failed'>('idle')
 let copyRequest = 0
@@ -26,14 +27,18 @@ async function copyHash(): Promise<void> {
 
 <template>
   <span class="inline-flex flex-wrap items-center gap-gc-4">
-    <button type="button" data-ui="commit-hash.reveal" class="rounded text-ac2 underline decoration-dotted underline-offset-2 hover:text-tx focus-visible:outline focus-visible:outline-ac"
-      :title="`${copy.reveal}: ${sha}`" :aria-label="`${copy.reveal}: ${sha}`" @click="emit('navigate', sha)">
-      {{ sha.slice(0, DETAIL_SHA_LENGTH) }}
-    </button>
-    <button type="button" data-ui="commit-hash.copy" class="rounded p-gc-4 text-tx3 hover:bg-elev hover:text-tx focus-visible:outline focus-visible:outline-ac"
-      :title="`${copy.copy}: ${sha}`" :aria-label="`${copy.copy}: ${sha}`" @click="copyHash">
-      <GcIcon :name="feedback === 'copied' ? 'check' : 'copy'" size="branch" />
-    </button>
+    <GcTooltip v-slot="{ describedBy }" :text="[explanation, copy.reveal, sha].filter(Boolean).join('\n')">
+      <button type="button" data-ui="commit-hash.reveal" class="rounded text-ac2 underline decoration-dotted underline-offset-2 hover:text-tx focus-visible:outline focus-visible:outline-ac"
+        :aria-describedby="describedBy" :aria-label="`${copy.reveal}: ${sha}`" @click="emit('navigate', sha)">
+        {{ sha.slice(0, DETAIL_SHA_LENGTH) }}
+      </button>
+    </GcTooltip>
+    <GcTooltip v-slot="{ describedBy }" :text="`${copy.copy}\n${sha}`">
+      <button type="button" data-ui="commit-hash.copy" class="rounded p-gc-4 text-tx3 hover:bg-elev hover:text-tx focus-visible:outline focus-visible:outline-ac"
+        :aria-describedby="describedBy" :aria-label="`${copy.copy}: ${sha}`" @click="copyHash">
+        <GcIcon :name="feedback === 'copied' ? 'check' : 'copy'" size="branch" />
+      </button>
+    </GcTooltip>
     <span role="status" :class="feedback === 'failed' ? 'text-red' : 'text-green'">{{ feedback === 'idle' ? '' : copy[feedback] }}</span>
   </span>
 </template>

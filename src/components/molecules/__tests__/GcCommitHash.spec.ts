@@ -23,6 +23,20 @@ describe('GcCommitHash', () => {
     expect(wrapper.emitted('navigate')).toEqual([[childCommit.sha]])
   })
 
+  it('explains the commit relationship and full hash on focus', async () => {
+    const wrapper = mount(GcCommitHash, { props: { sha: childCommit.sha, explanation: COMMIT_HASH_COPY.previousHint } })
+    const button = wrapper.get('[data-ui="commit-hash.reveal"]')
+    await button.trigger('focusin')
+    await flushPromises()
+    const id = button.attributes('aria-describedby')
+    expect(id).toBeTruthy()
+    const tooltip = document.getElementById(id!)
+    expect(tooltip?.getAttribute('role')).toBe('tooltip')
+    expect(tooltip?.textContent).toContain(COMMIT_HASH_COPY.previousHint)
+    expect(tooltip?.textContent).toContain(childCommit.sha)
+    expect(wrapper.emitted('navigate')).toBeUndefined()
+  })
+
   it('copies the full SHA without navigating and confirms completion', async () => {
     const writeText = mockClipboard()
     const wrapper = mount(GcCommitHash, { props: { sha: childCommit.sha } })

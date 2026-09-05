@@ -13,6 +13,7 @@ import { childCommit, FIXTURE_NOW_MS, rootCommit } from '@/components/molecules/
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import { totalDiffStats } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { COMMIT_HASH_COPY } from '@/constants/commitHash'
 import { DIFF_COPY } from '@/constants/diff'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import type { DiffFile, IpcError } from '@/types/generated/bindings'
@@ -69,6 +70,9 @@ describe('GcCommitDetailPanel', () => {
     await nextTick()
     const controls = wrapper.findAll('[data-parent-sha] [data-ui="commit-hash.reveal"]')
     expect(controls).toHaveLength(2)
+    expect(wrapper.text()).toContain(COMMIT_HASH_COPY.previous)
+    expect(wrapper.text()).toContain(COMMIT_HASH_COPY.merged)
+    expect(wrapper.text()).toContain(COMMIT_HASH_COPY.mergeExplanation)
     for (const control of controls) await control.trigger('click')
     await wrapper.get('[data-commit-sha] [data-ui="commit-hash.reveal"]').trigger('click')
     expect(wrapper.emitted('navigate')).toEqual([...parents.map(sha => [sha]), [childCommit.sha]])

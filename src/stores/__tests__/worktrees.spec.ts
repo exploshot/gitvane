@@ -1,0 +1,256 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRepositoryStore } from '@/stores/repository'
+import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), addWorktree: vi.fn(),
+  removeWorktree: vi.fn(), pruneWorktrees: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const status: RepositoryStatus = { head: 'main', headSha: null, detached: false, entries: [] }
+const current: Worktree = { path: '/repo', branchName: 'main', headOid: null, locked: false, prunable: false }
+const linked: Worktree = { ...current, path: '/repo/linked', branchName: 'feature' }
+const stale: Worktree = { ...linked, path: '/repo/stale', prunable: true }
+const records = [current, linked, stale]
+const failure: IpcError = { code: 'worktree', message: 'Worktree is dirty' }
+const state = (worktree: Worktree): WorktreeState => ({ worktree, isCurrent: worktree.path === current.path, status })
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: records })
+  commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+    const worktree = records.find((record) => record.path === path)
+    if (worktree === undefined) throw new Error('Missing test worktree')
+    return { status: 'ok', data: state(worktree) }
+  })
+  commands.addWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
+  commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
+  commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [stale] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
+  localStorage.clear()
+})
+
+async function readyStore() {
+  const store = useRepositoryStore()
+  store.repoPath = current.path
+  await store.loadWorktrees()
+  expect(store.worktreeRows.length).toBeGreaterThan(0)
+  expect(store.worktreeRows).toHaveLength(records.length)
+  expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.length)
+  return store
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+describe('repository worktree slice', () => {
+  it('loads every worktree and its current status through IPC', async () => {
+    const store = await readyStore()
+    expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
+    for (const row of store.worktreeRows) {
+      expect(commands.getWorktreeState).toHaveBeenCalledWith(current.path, row.worktree.path)
+      expect(row.state).toEqual(state(row.worktree))
+    }
+  })
+
+  it('sends name, relative path and branch to add_worktree', async () => {
+    const store = await readyStore()
+    await store.addWorktree('linked', 'linked', 'feature')
+    expect(commands.addWorktree).toHaveBeenCalledTimes(1)
+    expect(commands.addWorktree).toHaveBeenCalledWith('/repo', 'linked', 'linked', 'feature')
+  })
+
+  it.each([
+    ['empty name', '', 'linked', 'feature'],
+    ['empty path', 'linked', '', 'feature'],
+    ['empty branch', 'linked', 'linked', ''],
+    ['whitespace name', '  ', 'linked', 'feature'],
+    ['whitespace path', 'linked', '  ', 'feature'],
+    ['whitespace branch', 'linked', 'linked', '  '],
+  ])('rejects %s before calling add_worktree', async (_case, name, path, branch) => {
+    const store = await readyStore()
+    expect(await store.addWorktree(name, path, branch)).toBe(false)
+    expect(commands.addWorktree).not.toHaveBeenCalled()
+    expect(store.worktreeError).toEqual({ code: 'validation', message: WORKTREE_COPY.required })
+  })
+
+  it.each(['remove', 'prune'] as const)('%s requires confirmation and cancel issues no mutation IPC', async (kind) => {
+    const store = await readyStore()
+    if (kind === 'remove') store.requestWorktreeRemoval(linked.path)
+    else store.requestWorktreePrune()
+    expect(store.worktreeConfirmation?.kind).toBe(kind)
+    expect(store.worktreeConfirmation?.paths.length).toBeGreaterThan(0)
+    expect(store.worktreeConfirmation?.paths).toEqual([kind === 'remove' ? linked.path : stale.path])
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+    expect(commands.pruneWorktrees).not.toHaveBeenCalled()
+    store.cancelWorktreeConfirmation()
+    expect(await store.confirmWorktreeMutation()).toBe(false)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+    expect(commands.pruneWorktrees).not.toHaveBeenCalled()
+  })
+
+  it('refuses removal of the current worktree', async () => {
+    const store = await readyStore()
+    store.requestWorktreeRemoval(current.path)
+    expect(store.worktreeConfirmation).toBeNull()
+    expect(store.worktreeError?.message).toBe(WORKTREE_COPY.protected)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it.each(['add', 'remove', 'prune'] as const)('refetches the list and states after successful %s', async (kind) => {
+    const store = await readyStore()
+    const before = commands.listWorktrees.mock.calls.length
+    let succeeded: boolean
+    if (kind === 'add') succeeded = await store.addWorktree('linked', 'linked', 'feature')
+    else {
+      if (kind === 'remove') store.requestWorktreeRemoval(linked.path)
+      else store.requestWorktreePrune()
+      succeeded = await store.confirmWorktreeMutation()
+    }
+    expect(succeeded).toBe(true)
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(before + 1)
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.length * (before + 1))
+    if (kind === 'remove') {
+      expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
+      expect(commands.removeWorktree).toHaveBeenCalledWith('/repo', linked.path)
+    }
+    if (kind === 'prune') {
+      expect(commands.pruneWorktrees).toHaveBeenCalledTimes(1)
+      expect(commands.pruneWorktrees).toHaveBeenCalledWith('/repo')
+    }
+  })
+
+  it.each(['add', 'remove', 'prune'] as const)('surfaces typed %s failure without optimistic list mutation', async (kind) => {
+    const store = await readyStore()
+    const before = structuredClone(records)
+    const result = { status: 'error', error: failure }
+    commands.addWorktree.mockResolvedValue(result)
+    commands.removeWorktree.mockResolvedValue(result)
+    commands.pruneWorktrees.mockResolvedValue(result)
+    if (kind === 'add') await store.addWorktree('linked', 'linked', 'feature')
+    else {
+      if (kind === 'remove') store.requestWorktreeRemoval(linked.path)
+      else store.requestWorktreePrune()
+      await store.confirmWorktreeMutation()
+    }
+    expect(store.worktreeError).toEqual(failure)
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    expect(store.worktreeRows.map((row) => row.worktree)).toEqual(before)
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(store.worktreeMutationPending).toBe(false)
+  })
+
+  it('preserves typed rejected mutation errors', async () => {
+    const store = await readyStore()
+    commands.addWorktree.mockRejectedValue(failure)
+    expect(await store.addWorktree('linked', 'linked', 'feature')).toBe(false)
+    expect(store.worktreeError).toEqual(failure)
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
+  })
+
+  it('keeps prunable records visible when their missing directory prevents status loading', async () => {
+    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
+    const store = await readyStore()
+    for (const row of store.worktreeRows) {
+      expect(row.error).toEqual(failure)
+      expect(row.state).toBeNull()
+    }
+    store.requestWorktreePrune()
+    expect(store.worktreeConfirmation?.paths).toEqual([stale.path])
+  })
+
+  it('rejects malformed list data rather than treating it as empty', async () => {
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [{ path: '/bad' }] })
+    const store = useRepositoryStore()
+    store.repoPath = '/repo'
+    await store.loadWorktrees()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+    expect(store.worktreeLoadState).toBe('error')
+    expect(store.worktreeError?.code).toBe('validation')
+    expect(commands.getWorktreeState).not.toHaveBeenCalled()
+  })
+
+  it('rejects a state for a different path and malformed status entries', async () => {
+    commands.getWorktreeState.mockResolvedValue({
+      status: 'ok', data: { ...state(current), status: { ...status, entries: [{ path: 'broken' }] } },
+    })
+    const store = await readyStore()
+    for (const row of store.worktreeRows) {
+      expect(row.state).toBeNull()
+      expect(row.error?.code).toBe('validation')
+    }
+  })
+
+  it.each(['success', 'error', 'rejection'] as const)('ignores superseded list %s', async (outcome) => {
+    const slow = deferred<Result<Worktree[], IpcError>>()
+    commands.listWorktrees.mockReturnValueOnce(slow.promise)
+    const store = useRepositoryStore()
+    store.repoPath = '/old'
+    const oldLoad = store.loadWorktrees()
+    store.repoPath = '/repo'
+    await store.loadWorktrees()
+    if (outcome === 'rejection') slow.reject(new Error('Old failure'))
+    else slow.resolve(outcome === 'error' ? { status: 'error', error: failure } : { status: 'ok', data: [] })
+    await oldLoad
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeError).toBeNull()
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)
+  })
+
+  it('ignores superseded per-worktree state responses', async () => {
+    const slow = deferred<Result<WorktreeState, IpcError>>()
+    commands.getWorktreeState.mockReturnValueOnce(slow.promise)
+    const store = useRepositoryStore()
+    store.repoPath = '/repo'
+    const oldLoad = store.loadWorktrees()
+    await Promise.resolve()
+    await store.loadWorktrees()
+    slow.resolve({ status: 'error', error: failure })
+    await oldLoad
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    for (const row of store.worktreeRows) expect(row.error).toBeNull()
+  })
+
+  it('invalidates confirmations when the repository changes', async () => {
+    const store = await readyStore()
+    store.requestWorktreeRemoval(linked.path)
+    await store.loadRepository('/other')
+    expect(await store.confirmWorktreeMutation()).toBe(false)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it.each(['success', 'error', 'rejection'] as const)('ignores stale mutation %s after switching repositories', async (outcome) => {
+    const store = await readyStore()
+    const slow = deferred<Result<WorktreeState, IpcError>>()
+    commands.addWorktree.mockReturnValueOnce(slow.promise)
+    const mutation = store.addWorktree('linked', 'linked', 'feature')
+    await store.loadRepository('/other')
+    await store.loadWorktrees()
+    const before = commands.listWorktrees.mock.calls.length
+    if (outcome === 'rejection') slow.reject(new Error('Old mutation failed'))
+    else slow.resolve(outcome === 'error' ? { status: 'error', error: failure } : { status: 'ok', data: state(linked) })
+    expect(await mutation).toBe(false)
+    expect(store.worktreeError).toBeNull()
+    expect(store.repoPath).toBe('/other')
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(before)
+    expect(store.worktreeMutationPending).toBe(false)
+  })
+})

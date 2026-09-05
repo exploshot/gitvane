@@ -1,4 +1,4 @@
-import { Container, Directory, ExecError, File, argument, dag, func, object } from '@dagger.io/dagger'
+import { Container, Directory, File, argument, dag, func, object } from '@dagger.io/dagger'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
@@ -31,6 +31,15 @@ const AGENTQ_WEB_LOCKFILE_INVALID = 'tools/agent-queue/web/pnpm-lock.yaml: lockf
 const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
+
+function isExecFailure(value: unknown): value is { stdout: string; stderr: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { stdout?: unknown }).stdout === 'string' &&
+    typeof (value as { stderr?: unknown }).stderr === 'string'
+  )
+}
 
 @object()
 export class Ci {
@@ -234,7 +243,7 @@ export class Ci {
       try {
         return `[${name}]\n${await run()}`
       } catch (cause) {
-        const detail = cause instanceof ExecError
+        const detail = isExecFailure(cause)
           ? [String(cause), cause.stdout, cause.stderr].join(VERIFY_OUTPUT_SEPARATOR)
           : String(cause)
         throw new Error(`[${name}] ${VERIFY_FAILED}\n${detail}`, { cause })

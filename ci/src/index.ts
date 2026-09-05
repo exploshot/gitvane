@@ -21,8 +21,8 @@ export class Ci {
       .withDirectory('/app', web)
       .withExec(['npm', 'run', 'build'])
       .withExec(['npx', 'tsc', '--noEmit', '--incremental', 'false'])
-      .withExec(['npx', 'eslint', 'app/page.tsx', 'components/organisms/AgentWorkspace.tsx', 'components/organisms/WorkPackageIntake.tsx', 'components/organisms/GlobalCanvas.tsx', 'lib/request.ts', 'components/molecules/PanelDivider.tsx', 'components/organisms/AgentGraph.tsx', 'components/atoms/WorkspaceIcon.tsx', 'lib/workspace.ts', 'lib/flows.ts', 'components/organisms/FlowsWorkspace.tsx', 'components/organisms/FlowCanvas.tsx', 'components/molecules/AgentsNavigation.tsx', 'components/templates/MetricsTemplate.tsx', 'components/organisms/MetricsOverview.tsx', 'server/flow-store.ts', 'server/live-flow-proxy.ts', 'components/organisms/LiveFlowPanel.tsx'])
-      .withExec(['node', '--experimental-strip-types', '--test', 'tests/flows.test.mjs', 'tests/flow-store.test.mjs'])
+      .withExec(['npx', 'eslint', 'app/page.tsx', 'components/organisms/AgentWorkspace.tsx', 'components/organisms/WorkPackageIntake.tsx', 'components/organisms/GlobalCanvas.tsx', 'lib/request.ts', 'components/molecules/PanelDivider.tsx', 'components/organisms/AgentGraph.tsx', 'components/atoms/WorkspaceIcon.tsx', 'lib/workspace.ts', 'lib/flows.ts', 'lib/flow-library.ts', 'lib/flow-navigation.ts', 'components/organisms/FlowsLibrary.tsx', 'components/organisms/FlowsWorkspace.tsx', 'components/organisms/FlowCanvas.tsx', 'components/molecules/AgentsNavigation.tsx', 'components/templates/MetricsTemplate.tsx', 'components/organisms/MetricsOverview.tsx', 'server/flow-store.ts', 'server/live-flow-proxy.ts', 'components/organisms/LiveFlowPanel.tsx'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'tests/flows.test.mjs', 'tests/flow-store.test.mjs', 'tests/flow-navigation.test.mjs'])
       .stdout()
   }
 

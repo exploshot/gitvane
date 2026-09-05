@@ -11,9 +11,12 @@ import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktre
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { isDiffFileArray } from '@/composables/useDiffValidation'
 import { DIFF_COPY } from '@/constants/diff'
-import { SHELL_COPY } from '@/constants/copy'
+import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 
 import { fetchBranches, fetchCommitGraph, fetchDiff, fetchRepositoryStatus } from '@/composables/useRepository'
+import { diffFilePath } from '@/composables/useDiffStats'
+import { remoteNameOf } from '@/composables/useRefTone'
+import { FIRST_PARENT_INDEX, NO_STASHES, PATH_SEPARATOR_PATTERN } from '@/constants/repositoryView'
 import type { BranchRef, CommitNode, DiffFile, DiffTarget, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -34,6 +37,12 @@ interface RepositoryStoreState {
   diffFiles: DiffFile[]
   diffLoadState: RepositoryLoadState
   diffError: IpcError | null
+  selectedSha: string | null
+  selectedPath: string | null
+  commitDiffGeneration: number
+  commitDiffFiles: DiffFile[]
+  commitDiffLoadState: RepositoryLoadState
+  commitDiffError: IpcError | null
   loadGeneration: number
   repoPath: string | null
   loadState: RepositoryLoadState
@@ -107,6 +116,12 @@ export const useRepositoryStore = defineStore('repository', {
     diffFiles: [],
     diffLoadState: 'idle',
     diffError: null,
+    selectedSha: null,
+    selectedPath: null,
+    commitDiffGeneration: 0,
+    commitDiffFiles: [],
+    commitDiffLoadState: 'idle',
+    commitDiffError: null,
     loadGeneration: 0,
     repoPath: null,
     loadState: 'idle',
@@ -119,14 +134,46 @@ export const useRepositoryStore = defineStore('repository', {
     currentBranch(state): BranchRef | undefined {
       return state.branches.find((branch) => branch.isHead === true)
     },
-    branchNamesBySha(state): Map<string, string[]> {
-      const grouped = new Map<string, string[]>()
+    refsBySha(state): Map<string, BranchRef[]> {
+      const grouped = new Map<string, BranchRef[]>()
       state.branches.forEach((branch) => {
-        const names = grouped.get(branch.targetSha) ?? []
-        names.push(branch.name)
-        grouped.set(branch.targetSha, names)
+        const refs = grouped.get(branch.targetSha) ?? []
+        refs.push(branch)
+        grouped.set(branch.targetSha, refs)
       })
       return grouped
+    },
+    localBranches(state): BranchRef[] {
+      return state.branches.filter((branch) => branch.kind === 'localBranch')
+    },
+    remoteBranches(state): BranchRef[] {
+      return state.branches.filter((branch) => branch.kind === 'remoteBranch')
+    },
+    tags(state): BranchRef[] {
+      return state.branches.filter((branch) => branch.kind === 'tag')
+    },
+    remoteNames(): string[] {
+      return [...new Set(this.remoteBranches.flatMap((branch) => {
+        const remote = remoteNameOf(branch)
+        return remote === null ? [] : [remote]
+      }))]
+    },
+    stashes(): readonly string[] {
+      return NO_STASHES
+    },
+    repositoryName(state): string | null {
+      if (state.repoPath === null) return null
+      const segments = state.repoPath.split(PATH_SEPARATOR_PATTERN).filter((segment) => segment.length > 0)
+      return segments.at(-1) ?? null
+    },
+    selectedCommit(state): CommitNode | undefined {
+      return state.commitGraph.find((commit) => commit.sha === state.selectedSha)
+    },
+    selectedParentSha(): string | null {
+      return this.selectedCommit?.parents[FIRST_PARENT_INDEX] ?? null
+    },
+    selectedDiffFile(state): DiffFile | undefined {
+      return state.commitDiffFiles.find((file) => diffFilePath(file) === state.selectedPath)
     },
   },
   actions: {
@@ -378,6 +425,76 @@ export const useRepositoryStore = defineStore('repository', {
         }
       }
     },
+    resetCommitDiff(): void {
+      ++this.commitDiffGeneration
+      this.commitDiffFiles = []
+      this.commitDiffLoadState = 'idle'
+      this.commitDiffError = null
+      this.selectedPath = null
+    },
+    selectUncommitted(): void {
+      this.selectedSha = null
+      this.resetCommitDiff()
+    },
+    async selectCommit(sha: string): Promise<void> {
+      if (!this.commitGraph.some((commit) => commit.sha === sha)) {
+        this.resetCommitDiff()
+        this.commitDiffLoadState = 'error'
+        this.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownCommit }
+        return
+      }
+      this.selectedSha = sha
+      await this.loadCommitDiff()
+    },
+    selectPath(path: string): void {
+      if (!this.commitDiffFiles.some((file) => diffFilePath(file) === path)) {
+        this.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
+        return
+      }
+      this.commitDiffError = null
+      this.selectedPath = path
+    },
+    async loadCommitDiff(): Promise<void> {
+      const generation = ++this.commitDiffGeneration
+      const repoPath = this.repoPath
+      const commit = this.selectedCommit
+      this.commitDiffFiles = []
+      this.commitDiffError = null
+      this.selectedPath = null
+      if (repoPath === null || commit === undefined) {
+        this.commitDiffLoadState = 'idle'
+        return
+      }
+      const parent = commit.parents[FIRST_PARENT_INDEX]
+      if (parent === undefined) {
+        this.commitDiffLoadState = 'error'
+        this.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.rootCommitDiff }
+        return
+      }
+      this.commitDiffLoadState = 'loading'
+      try {
+        const result = await fetchDiff(repoPath, { kind: 'treeToTree', old_sha: parent, new_sha: commit.sha })
+        if (generation !== this.commitDiffGeneration) return
+        if (result.status === 'error') {
+          this.commitDiffLoadState = 'error'
+          this.commitDiffError = result.error
+          return
+        }
+        if (!isDiffFileArray(result.data)) {
+          this.commitDiffLoadState = 'error'
+          this.commitDiffError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          return
+        }
+        this.commitDiffFiles = result.data
+        const [first] = result.data
+        this.selectedPath = first === undefined ? null : diffFilePath(first)
+        this.commitDiffLoadState = 'ready'
+      } catch (reason: unknown) {
+        if (generation !== this.commitDiffGeneration) return
+        this.commitDiffLoadState = 'error'
+        this.commitDiffError = rejectedIpcError(reason)
+      }
+    },
     resetDiff(): void {
       this.discardConfirmation = null
       ++this.diffGeneration
@@ -429,6 +546,8 @@ export const useRepositoryStore = defineStore('repository', {
       ++this.statusGeneration
       this.resetWorktrees()
       this.resetDiff()
+      this.selectedSha = null
+      this.resetCommitDiff()
       const generation = ++this.loadGeneration
       this.repoPath = repoPath
       this.loadState = 'loading'

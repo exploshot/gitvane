@@ -1,5 +1,5 @@
 export type ShellView = 'home' | 'repository' | 'pullRequests' | 'agents'
-export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed'
+export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'chevron'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
 export type AgentTone = 'feature' | 'reviewer' | 'conflict'
 
@@ -21,6 +21,8 @@ export const RAIL_DESTINATIONS = [
   { view: 'pullRequests', icon: 'pullRequests' },
   { view: 'agents', icon: 'agents' },
 ] as const satisfies readonly { view: ShellView; icon: IconName }[]
+
+export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 
 export const BUTTON_VARIANTS = {
   primary: 'border-transparent bg-ac text-on-accent',
@@ -48,8 +50,11 @@ export const IDENTITY_SIZES = {
 } as const
 
 export const ICON_SIZES = {
+  chip: 'h-gc-10 w-gc-10',
+  tiny: 'h-gc-11 w-gc-11',
   branch: 'h-gc-12 w-gc-12',
   status: 'h-gc-13 w-gc-13',
+  nav: 'h-gc-14 w-gc-14',
   control: 'h-gc-15 w-gc-15',
   default: 'h-gc-16 w-gc-16',
   row: 'h-gc-17 w-gc-17',

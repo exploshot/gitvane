@@ -42,8 +42,8 @@ describe('CommitGraphView', () => {
 
     expect(wrapper.get('p.font-medium').text()).toBe(REPOSITORY_COPY.errorHeading)
     expect(wrapper.get('p.font-medium').element.parentElement?.parentElement?.classList.contains('text-red')).toBe(true)
-    expect(wrapper.get('p.text-sm').classes()).toContain('text-red')
-    expect(wrapper.get('p.text-sm').text()).toBe(`${REPOSITORY_ERROR.code}: ${REPOSITORY_ERROR.message}`)
+    expect(wrapper.get('p.text-gc-11_5').classes()).toContain('text-red')
+    expect(wrapper.get('p.text-gc-11_5').text()).toBe(`${REPOSITORY_ERROR.code}: ${REPOSITORY_ERROR.message}`)
   })
 
   it('renders empty graph copy after an empty repository becomes ready', async () => {

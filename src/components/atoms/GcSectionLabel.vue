@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { SECTION_LABEL_CLASSES } from '@/constants/shell'
+
 defineProps<{ label: string }>()
 </script>
 
 <template>
-  <h2 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ label }}</h2>
+  <h2 :class="SECTION_LABEL_CLASSES">{{ label }}</h2>
 </template>

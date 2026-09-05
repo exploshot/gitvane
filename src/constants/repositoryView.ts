@@ -1,0 +1,105 @@
+import type { IconName } from '@/constants/shell'
+import type { DiffFileStatus, DiffLineOrigin } from '@/types/generated/bindings'
+
+export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending'
+export type WorkspaceTone = 'muted' | 'current' | 'accent' | 'tag'
+export type WorkspaceRowState = 'default' | 'active' | 'current'
+
+export const REF_TONES = {
+  head: 'border-ref-teal-edge bg-ref-teal text-teal',
+  tracked: 'border-ref-blue-edge bg-ref-blue text-blue',
+  untracked: 'border-ref-pink-edge bg-ref-pink text-pink',
+  remote: 'border-ref-accent-edge bg-ref-accent text-ac2',
+  tag: 'border-ref-amber-edge bg-ref-amber text-amber',
+  pending: 'border-ref-green-edge bg-ref-green text-green',
+} as const satisfies Record<RefTone, string>
+
+export const REF_ICONS = {
+  head: 'branch',
+  tracked: 'branch',
+  untracked: 'branch',
+  remote: 'remote',
+  tag: 'tag',
+  pending: 'plus',
+} as const satisfies Record<RefTone, IconName>
+
+export const WORKSPACE_ICON_TONES = {
+  muted: 'text-tx3',
+  current: 'text-teal',
+  accent: 'text-ac',
+  tag: 'text-amber',
+} as const satisfies Record<WorkspaceTone, string>
+
+export const WORKSPACE_ROW_STATES = {
+  default: 'text-tx2',
+  active: 'bg-acbg text-tx',
+  current: 'bg-branch-current text-tx',
+} as const satisfies Record<WorkspaceRowState, string>
+
+export const GRAPH_COLUMNS = {
+  rail: 'w-gc-150 shrink-0',
+  commit: 'min-w-0 flex-1',
+  author: 'w-gc-150 shrink-0',
+  when: 'w-gc-96 shrink-0',
+  sha: 'w-gc-74 shrink-0',
+} as const
+
+export const AVATAR_SIZES = {
+  row: 'h-gc-22 w-gc-22 text-gc-10',
+  detail: 'h-gc-26 w-gc-26 text-gc-10',
+  rail: 'h-gc-30 w-gc-30 text-gc-11',
+} as const
+
+export const DIFF_STATUS_LETTERS = {
+  added: 'A', modified: 'M', deleted: 'D', renamed: 'R', copied: 'C',
+} as const satisfies Record<DiffFileStatus, string>
+
+export const DIFF_STATUS_TONES = {
+  added: 'text-green', modified: 'text-amber', deleted: 'text-red', renamed: 'text-blue', copied: 'text-ac2',
+} as const satisfies Record<DiffFileStatus, string>
+
+export const DIFF_ORIGIN_TONES = {
+  context: 'text-tx2',
+  addition: 'bg-diff-addition-bg text-diff-addition',
+  deletion: 'bg-diff-deletion-bg text-diff-deletion',
+} as const satisfies Record<DiffLineOrigin, string>
+
+export const DIFF_GUTTER_TONES = {
+  context: 'text-tx3',
+  addition: 'text-green',
+  deletion: 'text-red',
+} as const satisfies Record<DiffLineOrigin, string>
+
+export const DIFF_STAT_BAR_TONES = {
+  context: 'bg-elev2',
+  addition: 'bg-green',
+  deletion: 'bg-red',
+} as const satisfies Record<DiffLineOrigin, string>
+
+export const NO_STASHES: readonly string[] = []
+
+export const DIFF_STAT_BAR_SEGMENTS = 5
+export const MILLISECONDS_PER_SECOND = 1000
+export const RELATIVE_TIME_NOW_SECONDS = 45
+export const REMOTE_NAME_SEPARATOR = '/'
+export const FIRST_PARENT_INDEX = 0
+export const DETAIL_SHA_LENGTH = 8
+export const INITIALS_LENGTH = 2
+export const PATH_SEPARATOR_PATTERN = /[\\/]+/
+
+interface RelativeTimeUnit {
+  limitSeconds: number
+  divisorSeconds: number
+  suffix: string
+  unit: Intl.RelativeTimeFormatUnit
+}
+
+export const RELATIVE_TIME_UNITS = [
+  { limitSeconds: 60, divisorSeconds: 1, suffix: 's', unit: 'second' },
+  { limitSeconds: 3_600, divisorSeconds: 60, suffix: 'm', unit: 'minute' },
+  { limitSeconds: 86_400, divisorSeconds: 3_600, suffix: 'h', unit: 'hour' },
+] as const satisfies readonly RelativeTimeUnit[]
+
+export const RELATIVE_TIME_LONGEST_UNIT: RelativeTimeUnit = {
+  limitSeconds: Number.POSITIVE_INFINITY, divisorSeconds: 86_400, suffix: 'd', unit: 'day',
+}

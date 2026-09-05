@@ -55,7 +55,9 @@ describe('useRepositoryStore', () => {
     expect(store.error).toBeNull()
     expect(store.commitGraph.length).toBeGreaterThan(0)
     expect(store.commitGraph).toEqual(commits)
-    expect(store.branchNamesBySha.get('c2')).toEqual(['main'])
+    const refs = store.refsBySha.get('c2')
+    expect(refs).toHaveLength(1)
+    expect(refs?.map((branch) => branch.name)).toEqual(['main'])
   })
 
   it.each(['success', 'graph error', 'branches error', 'status error', 'invalid data', 'rejection'] as const)(

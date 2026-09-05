@@ -1,4 +1,5 @@
-export const COMMIT_ROW_HEIGHT_PX = 28
+export const COMMIT_ROW_HEIGHT_PX = 44
+export const COMMIT_GRAPH_RAIL_WIDTH_PX = 150
 export const COMMIT_GRAPH_LANE_WIDTH_PX = 16
 export const COMMIT_GRAPH_NODE_RADIUS_PX = 4
 export const COMMIT_GRAPH_OVERSCAN_ROWS = 8

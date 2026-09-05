@@ -8,14 +8,19 @@ import {
   COMMIT_GRAPH_LANE_WIDTH_PX,
   COMMIT_GRAPH_OVERSCAN_ROWS,
   COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS,
+  COMMIT_GRAPH_RAIL_WIDTH_PX,
   COMMIT_ROW_HEIGHT_PX,
 } from '@/constants/graph'
-import type { CommitNode } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
 const props = defineProps<{
   commits: readonly CommitNode[]
-  refNamesBySha: ReadonlyMap<string, string[]>
+  refsBySha: ReadonlyMap<string, BranchRef[]>
+  selectedSha: string | null
+  now: number
 }>()
+
+const emit = defineEmits<{ select: [sha: string] }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
 const scrollTop = ref(0)
@@ -24,7 +29,7 @@ let resizeObserver: ResizeObserver | null = null
 
 const layout = computed(() => computeCommitGraphLayout(props.commits))
 const laneCount = computed(() => countCommitGraphLanes(layout.value))
-const railWidthPx = computed(() => laneCount.value * COMMIT_GRAPH_LANE_WIDTH_PX)
+const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, laneCount.value * COMMIT_GRAPH_LANE_WIDTH_PX))
 const totalHeightPx = computed(() => props.commits.length * COMMIT_ROW_HEIGHT_PX)
 
 const visibleRange = computed(() => {
@@ -84,9 +89,12 @@ onBeforeUnmount(() => {
         v-for="graphRow in visibleRows"
         :key="graphRow.sha"
         :commit="commits[graphRow.row]!"
-        :ref-names="refNamesBySha.get(graphRow.sha) ?? []"
+        :refs="refsBySha.get(graphRow.sha) ?? []"
+        :selected="graphRow.sha === selectedSha"
+        :now="now"
         class="absolute right-0"
         :style="{ top: `${graphRow.row * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px`, left: `${railWidthPx}px` }"
+        @select="emit('select', $event)"
       />
     </div>
   </div>

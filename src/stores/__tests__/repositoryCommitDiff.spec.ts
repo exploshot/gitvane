@@ -1,0 +1,168 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { diffFilePath } from '@/composables/useDiffStats'
+import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { NO_STASHES } from '@/constants/repositoryView'
+import type { DiffFile } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const { useRepositoryStore } = await import('@/stores/repository')
+
+const REPO_PATH = '/Volumes/repos/next-git-gui'
+const REPO_NAME = 'next-git-gui'
+const SECOND_PATH = 'second.ts'
+const secondFile: DiffFile = { ...diffFile, oldPath: SECOND_PATH, newPath: SECOND_PATH, status: 'modified' }
+const firstPath = diffFilePath(diffFile)
+if (firstPath === null) throw new Error('The diff fixture must carry a path')
+
+const localBranch = makeBranch('main', childCommit.sha)
+const remoteBranch = makeBranch('origin/main', childCommit.sha, 'remoteBranch')
+const otherRemoteBranch = makeBranch('upstream/main', rootCommit.sha, 'remoteBranch')
+const tagRef = makeBranch('v0.1.0', rootCommit.sha, 'tag')
+
+function openStore() {
+  const store = useRepositoryStore()
+  store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit, rootCommit], loadState: 'ready' })
+  return store
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  localStorage.clear()
+})
+
+describe('repository store commit selection', () => {
+  it('groups refs by target and splits them by kind', () => {
+    const store = useRepositoryStore()
+    store.$patch({ repoPath: REPO_PATH, branches: [localBranch, remoteBranch, otherRemoteBranch, tagRef] })
+
+    expect(store.branches.length).toBeGreaterThan(0)
+    expect(store.localBranches).toEqual([localBranch])
+    expect(store.remoteBranches).toEqual([remoteBranch, otherRemoteBranch])
+    expect(store.tags).toEqual([tagRef])
+    expect(store.remoteNames).toEqual(['origin', 'upstream'])
+    expect(store.refsBySha.get(childCommit.sha)).toEqual([localBranch, remoteBranch])
+    expect(store.refsBySha.get(rootCommit.sha)).toEqual([otherRemoteBranch, tagRef])
+    expect(store.repositoryName).toBe(REPO_NAME)
+  })
+
+  it('reports no repository name and no stashes before a repository is open', () => {
+    const store = useRepositoryStore()
+    expect(store.repositoryName).toBeNull()
+    expect(store.stashes).toBe(NO_STASHES)
+    expect(store.stashes).toHaveLength(0)
+  })
+
+  it('loads the diff between a commit and its first parent and selects the first file', async () => {
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
+    const store = openStore()
+
+    await store.selectCommit(childCommit.sha)
+
+    expect(commands.getDiff).toHaveBeenCalledTimes(1)
+    expect(commands.getDiff).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'treeToTree', old_sha: rootCommit.sha, new_sha: childCommit.sha,
+    })
+    expect(store.selectedCommit).toEqual(childCommit)
+    expect(store.selectedParentSha).toBe(rootCommit.sha)
+    expect(store.commitDiffFiles).toHaveLength(2)
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(store.selectedPath).toBe(firstPath)
+    expect(store.selectedDiffFile).toEqual(diffFile)
+  })
+
+  it('refuses a sha that is not in the loaded graph without calling the core', async () => {
+    const store = openStore()
+    await store.selectCommit('f'.repeat(40))
+
+    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(store.selectedSha).toBeNull()
+    expect(store.commitDiffLoadState).toBe('error')
+    expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownCommit)
+  })
+
+  it('explains that a root commit has no parent to diff against', async () => {
+    const store = openStore()
+    await store.selectCommit(rootCommit.sha)
+
+    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(store.selectedParentSha).toBeNull()
+    expect(store.commitDiffLoadState).toBe('error')
+    expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.rootCommitDiff)
+  })
+
+  it('surfaces a rejected diff and a malformed payload as typed errors', async () => {
+    commands.getDiff.mockResolvedValue({ status: 'error', error: { code: 'diff', message: 'no such object' } })
+    const store = openStore()
+    await store.selectCommit(childCommit.sha)
+    expect(store.commitDiffLoadState).toBe('error')
+    expect(store.commitDiffError?.code).toBe('diff')
+    expect(store.commitDiffFiles).toHaveLength(0)
+
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [{ unexpected: true }] })
+    await store.selectCommit(childCommit.sha)
+    expect(store.commitDiffLoadState).toBe('error')
+    expect(store.commitDiffError?.message).toBe(SHELL_COPY.invalidDto)
+    expect(store.commitDiffFiles).toHaveLength(0)
+  })
+
+  it('ignores a diff whose selection was superseded while it was in flight', async () => {
+    const store = openStore()
+    const gate = { release: (): void => undefined }
+    const opened = new Promise<void>((resolve) => { gate.release = resolve })
+    commands.getDiff.mockImplementation(async () => {
+      await opened
+      return { status: 'ok', data: [diffFile] }
+    })
+
+    const pending = store.selectCommit(childCommit.sha)
+    store.selectUncommitted()
+    gate.release()
+    await pending
+
+    expect(store.selectedSha).toBeNull()
+    expect(store.commitDiffFiles).toHaveLength(0)
+    expect(store.commitDiffLoadState).toBe('idle')
+    expect(store.selectedPath).toBeNull()
+  })
+
+  it('selects only a file the loaded diff carries', async () => {
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
+    const store = openStore()
+    await store.selectCommit(childCommit.sha)
+
+    store.selectPath(SECOND_PATH)
+    expect(store.selectedPath).toBe(SECOND_PATH)
+    expect(store.selectedDiffFile).toEqual(secondFile)
+    expect(store.commitDiffError).toBeNull()
+
+    store.selectPath('never/committed.ts')
+    expect(store.selectedPath).toBe(SECOND_PATH)
+    expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownFile)
+  })
+
+  it('clears the commit surface when the working tree is selected', async () => {
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    const store = openStore()
+    await store.selectCommit(childCommit.sha)
+    expect(store.commitDiffFiles.length).toBeGreaterThan(0)
+
+    store.selectUncommitted()
+
+    expect(store.selectedSha).toBeNull()
+    expect(store.selectedCommit).toBeUndefined()
+    expect(store.selectedPath).toBeNull()
+    expect(store.commitDiffFiles).toHaveLength(0)
+    expect(store.commitDiffLoadState).toBe('idle')
+    expect(store.commitDiffError).toBeNull()
+  })
+})

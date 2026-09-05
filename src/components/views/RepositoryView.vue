@@ -1,31 +1,26 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 
-import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
-import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
+import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
-import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
-import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
+import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import { useClock } from '@/composables/useClock'
 import { useRepositoryStore } from '@/stores/repository'
 
-const { commitGraph, branchNamesBySha } = storeToRefs(useRepositoryStore())
+const { selectedSha } = storeToRefs(useRepositoryStore())
+const now = useClock()
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col gap-gc-12 lg:flex-row">
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-gc-12 overflow-y-auto">
-      <GcRebasePanel />
-      <div class="min-h-gc-300 flex-1 shrink-0 overflow-hidden rounded-gc-13 border border-bd">
-        <GcCommitGraphView>
-          <GcCommitGraphList :commits="commitGraph" :ref-names-by-sha="branchNamesBySha" class="min-h-0 flex-1" />
-        </GcCommitGraphView>
-      </div>
-    </div>
-    <GcDiffViewer />
-    <div class="flex min-h-0 flex-1 flex-col gap-gc-12 overflow-y-auto lg:w-gc-300 lg:flex-none">
+  <div class="flex h-full min-h-0 w-full">
+    <GcWorkspaceSidebar />
+    <GcCommitGraphPanel :now="now" />
+    <GcCommitDetailPanel v-if="selectedSha !== null" :now="now" />
+    <aside v-else class="flex w-gc-392 shrink-0 flex-col gap-gc-12 overflow-y-auto border-l border-bd bg-panel p-gc-12">
       <GcRepositoryStatusPanel />
-      <GcWorktreeManager />
-    </div>
+      <GcDiffViewer />
+    </aside>
   </div>
 </template>

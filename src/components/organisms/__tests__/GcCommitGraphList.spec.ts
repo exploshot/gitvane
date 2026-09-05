@@ -1,18 +1,20 @@
-import { enableAutoUnmount, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import type { CommitNode } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
 
 const VIEWPORT_HEIGHT_PX = 280
 const FIXTURE_SIZE = 100
 const FORMER_LANE_LIMIT = 24
+const FIXTURE_NOW_MS = 1_700_000_000_000
 const observers: RecordingResizeObserver[] = []
 
 class RecordingResizeObserver {
@@ -56,9 +58,22 @@ function makeCommit(index: number): CommitNode {
   }
 }
 
-function mountList(commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index)), refNamesBySha = new Map<string, string[]>()) {
+function makeBranch(name: string, targetSha: string): BranchRef {
+  return {
+    name,
+    fullName: `refs/heads/${name}`,
+    kind: 'localBranch',
+    targetSha,
+    isHead: false,
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+  }
+}
+
+function mountList(commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index)), refsBySha = new Map<string, BranchRef[]>()) {
   return mount(GcCommitGraphList, {
-    props: { commits, refNamesBySha },
+    props: { commits, refsBySha, selectedSha: null, now: FIXTURE_NOW_MS },
     global: { stubs: { GcCommitGraphCanvas: true } },
   })
 }
@@ -169,19 +184,33 @@ describe('GcCommitGraphList', () => {
     expect(current.disconnect).toHaveBeenCalled()
   })
 
-  it('renders supplied ref names and leaves unnamed commits without badges', async () => {
+  it('renders supplied refs as chips and leaves unreferenced commits without chips', async () => {
     const commits = [makeCommit(0), makeCommit(1)]
-    const names = ['main', 'origin/main']
-    const wrapper = mountList(commits, new Map([[commits[0]!.sha, names]]))
+    const names = ['main', 'release']
+    const refs = names.map((name) => makeBranch(name, commits[0]!.sha))
+    const wrapper = mountList(commits, new Map([[commits[0]!.sha, refs]]))
     await nextTick()
     const rows = wrapper.findAllComponents(GcCommitGraphRow)
     expect(rows).toHaveLength(commits.length)
-    const badges = rows[0]!.findAll('.text-emerald-400')
-    expect(badges).toHaveLength(wrapper.props('refNamesBySha').get(commits[0]!.sha)!.length)
-    expect(badges.length).toBeGreaterThan(0)
-    expect(badges.map((badge: DOMWrapper<Element>) => badge.text())).toEqual(names)
-    expect(rows[1]!.props('refNames')).toEqual([])
-    expect(rows[1]!.findAll('.text-emerald-400')).toHaveLength(0)
+    const chips = rows[0]!.findAllComponents(GcRefChip)
+    expect(chips).toHaveLength(wrapper.props('refsBySha').get(commits[0]!.sha)!.length)
+    expect(chips.length).toBeGreaterThan(0)
+    expect(chips.map((chip: VueWrapper<InstanceType<typeof GcRefChip>>) => chip.props('label'))).toEqual(names)
+    expect(rows[1]!.props('refs')).toEqual([])
+    expect(rows[1]!.findAllComponents(GcRefChip)).toHaveLength(0)
+  })
+
+  it('emits the clicked commit sha and marks the selected row', async () => {
+    const commits = [makeCommit(0), makeCommit(1)]
+    const wrapper = mountList(commits)
+    await nextTick()
+    const rows = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(rows).toHaveLength(commits.length)
+    await rows[1]!.trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[commits[1]!.sha]])
+    await wrapper.setProps({ selectedSha: commits[1]!.sha })
+    expect(rows[0]!.attributes('data-selected')).toBe('false')
+    expect(rows[1]!.attributes('data-selected')).toBe('true')
   })
 
   it('clamps a mounted scrolled list when commits shrink and preserves position on append', async () => {

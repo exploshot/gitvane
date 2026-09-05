@@ -109,7 +109,9 @@ function selectRef(sha: string): void {
   diffClosed.value = false
   search.value = ''
   graphReveal.value = { kind: 'commit', sha }
-  void repository.selectCommit(sha)
+  if (repository.selectedSha !== sha || repository.commitDiffLoadState === 'error' || repository.commitDiffLoadState === 'idle') {
+    void repository.selectCommit(sha)
+  }
 }
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
 async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
@@ -179,7 +181,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><button :disabled="repository.loadState === 'loading'" @click="navigation.openPath(inspectionPath)">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small></div>
             </template>
-            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" />
+            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
               <div class="comparison-tabs">
                 <button :aria-pressed="(inspectionPath ? inspectionComparison : diffTarget.kind) === 'workdirToIndex'" @click="selectWorkingComparison('workdirToIndex')">{{ copy.unstaged }}</button>

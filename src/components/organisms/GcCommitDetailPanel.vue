@@ -5,24 +5,24 @@ import { computed } from 'vue'
 import EmptyState from '@/components/molecules/EmptyState.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
+import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
 import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
 import { diffFilePath, totalDiffStats } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_COPY } from '@/constants/diff'
-import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
 
 withDefaults(defineProps<{ now: number; inlineDiff?: boolean }>(), { inlineDiff: true })
 
+const emit = defineEmits<{ navigate: [sha: string] }>()
+
 const store = useRepositoryStore()
 const {
-  selectedCommit, selectedParentSha, selectedPath, selectedDiffFile,
+  selectedCommit, selectedPath, selectedDiffFile,
   commitDiffFiles, commitDiffLoadState, commitDiffError,
 } = storeToRefs(store)
 
-const shortSha = computed(() => selectedCommit.value?.sha.slice(0, DETAIL_SHA_LENGTH) ?? null)
-const shortParentSha = computed(() => selectedParentSha.value?.slice(0, DETAIL_SHA_LENGTH) ?? null)
 const pathedFiles = computed(() => commitDiffFiles.value.flatMap((file) => {
   const path = diffFilePath(file)
   return path === null ? [] : [{ file, path }]
@@ -44,11 +44,15 @@ const selectedFilePath = computed(() => {
         <dl class="mt-gc-12 flex flex-col gap-gc-4 font-mono text-gc-11_5">
           <div class="flex items-center gap-gc-8">
             <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.commitLabel }}</dt>
-            <dd data-commit-sha class="text-tx2">{{ shortSha }}</dd>
+            <dd data-commit-sha><GcCommitHash :sha="selectedCommit.sha" @navigate="emit('navigate', $event)" /></dd>
           </div>
-          <div class="flex items-center gap-gc-8">
+          <div v-for="parent in selectedCommit.parents" :key="parent" class="flex items-center gap-gc-8">
             <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.parentLabel }}</dt>
-            <dd data-parent-sha class="text-tx2">{{ shortParentSha ?? REPOSITORY_COPY.rootCommit }}</dd>
+            <dd data-parent-sha><GcCommitHash :sha="parent" @navigate="emit('navigate', $event)" /></dd>
+          </div>
+          <div v-if="selectedCommit.parents.length === 0" class="flex items-center gap-gc-8">
+            <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.parentLabel }}</dt>
+            <dd data-parent-sha class="text-tx2">{{ REPOSITORY_COPY.rootCommit }}</dd>
           </div>
         </dl>
         <p class="my-gc-12 whitespace-pre-wrap text-gc-12_5 leading-gc-commit-body text-tx2">

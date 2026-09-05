@@ -1,9 +1,9 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
@@ -59,6 +59,37 @@ describe('RepositoryView', () => {
     graph.vm.$emit('select', childCommit.sha)
     await nextTick()
     expect(graph.props('revealTarget')).toBeNull()
+  })
+
+  it('reveals the current hash without discarding its diff and navigates to a parent', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha,
+      commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
+    await nextTick()
+    const select = vi.spyOn(store, 'selectCommit')
+    await wrapper.get('[data-commit-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
+    expect(store.selectedPath).toBe('after.ts')
+    expect(select).not.toHaveBeenCalled()
+    await wrapper.get('[data-parent-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(select).toHaveBeenCalledWith(rootCommit.sha)
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: rootCommit.sha })
+  })
+
+  it('retries the current commit after an unavailable parent cleared its diff', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], selectedSha: childCommit.sha,
+      commitDiffFiles: [diffFile], commitDiffLoadState: 'ready' })
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await nextTick()
+    await wrapper.get('[data-parent-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(store.commitDiffLoadState).toBe('error')
+    expect(store.selectedSha).toBe(childCommit.sha)
+    await wrapper.get('[data-commit-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    await flushPromises()
+    expect(commands.getDiff).toHaveBeenCalledOnce()
+    expect(store.commitDiffLoadState).toBe('ready')
   })
 
   it('lays the workspace, graph and working-tree columns side by side', () => {

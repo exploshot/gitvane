@@ -62,12 +62,25 @@ describe('GcCommitDetailPanel', () => {
     expect(wrapper.text()).toContain(childCommit.body)
   })
 
+  it('offers navigation to every merge parent using full SHAs', async () => {
+    const { store, wrapper } = mountPanel()
+    const parents = [rootCommit.sha, 'c'.repeat(40)]
+    store.$patch({ commitGraph: [{ ...childCommit, parents }], selectedSha: childCommit.sha })
+    await nextTick()
+    const controls = wrapper.findAll('[data-parent-sha] [data-ui="commit-hash.reveal"]')
+    expect(controls).toHaveLength(2)
+    for (const control of controls) await control.trigger('click')
+    await wrapper.get('[data-commit-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([...parents.map(sha => [sha]), [childCommit.sha]])
+  })
+
   it('names a root commit as parentless and explains a missing body', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ commitGraph: [rootCommit], selectedSha: rootCommit.sha })
     await nextTick()
 
     expect(wrapper.get('[data-parent-sha]').text()).toBe(REPOSITORY_COPY.rootCommit)
+    expect(wrapper.get('[data-parent-sha]').find('button').exists()).toBe(false)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noBody)
   })
 

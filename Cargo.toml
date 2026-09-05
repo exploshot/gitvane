@@ -25,6 +25,7 @@ agents = { path = "crates/agents" }
 providers = { path = "crates/providers" }
 
 git2 = "0.19"
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "=2.2.2"
 tauri-build = { version = "2", features = [] }

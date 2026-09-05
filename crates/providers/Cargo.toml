@@ -7,3 +7,8 @@ license.workspace = true
 [lib]
 name = "providers"
 path = "src/lib.rs"
+
+[dependencies]
+git-engine = { workspace = true }
+shared-errors = { workspace = true }
+keyring = { workspace = true }

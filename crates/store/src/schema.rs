@@ -1,4 +1,4 @@
-use redb::TableDefinition;
+use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 
 pub const SCHEMA_VERSION: u32 = 2;
@@ -32,4 +32,27 @@ pub fn commit_graph_cache_key(repo_id: &str, seed_tips: &[(&str, &str)]) -> Vec<
     key.push(COMMIT_GRAPH_CACHE_KEY_FIELD_SEPARATOR);
     key.extend_from_slice(digest.as_slice());
     key
+}
+
+const CACHE_KEY_DIGEST_BYTES: usize = 32;
+const CACHE_KEY_FRAMING_BYTES: usize = 2;
+const CACHE_KEY_VALIDATION_OPERATION: &str = "cache_key_validation";
+const INVALID_CACHE_KEY_DETAIL: &str = "invalid versioned repository cache key";
+
+pub(crate) fn cache_repository_prefix(key: &[u8]) -> Result<&[u8], shared_errors::Error> {
+    let invalid_key = || shared_errors::Error::Store {
+        operation: CACHE_KEY_VALIDATION_OPERATION,
+        table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
+        detail: INVALID_CACHE_KEY_DETAIL.to_string(),
+    };
+    if key.len() < CACHE_KEY_DIGEST_BYTES + CACHE_KEY_FRAMING_BYTES {
+        return Err(invalid_key());
+    }
+    let separator = key.len() - CACHE_KEY_DIGEST_BYTES - 1;
+    if key[0] != COMMIT_GRAPH_CACHE_KEY_VERSION
+        || key[separator] != COMMIT_GRAPH_CACHE_KEY_FIELD_SEPARATOR
+    {
+        return Err(invalid_key());
+    }
+    Ok(&key[..separator])
 }

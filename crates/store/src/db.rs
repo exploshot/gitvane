@@ -9,6 +9,10 @@ use crate::schema::{COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA
 pub type StoreHandle = Database;
 
 const STORE_FILE_NAME: &str = "state.redb";
+const LIST_TABLES_OPERATION: &str = "list_tables";
+const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
+const MISSING_SCHEMA_DETAIL: &str =
+    "nonempty store has no schema version; recovery requires review";
 
 pub fn open_app_store(app_data_dir: &Path) -> Result<StoreHandle, Error> {
     std::fs::create_dir_all(app_data_dir)
@@ -25,6 +29,15 @@ pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
 fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     let write_txn = database.begin_write().map_err(store_err("begin_write", META_TABLE.name()))?;
 
+    let existing_tables = write_txn
+        .list_tables()
+        .map_err(store_err(LIST_TABLES_OPERATION, META_TABLE.name()))?
+        .count()
+        + write_txn
+            .list_multimap_tables()
+            .map_err(store_err(LIST_TABLES_OPERATION, META_TABLE.name()))?
+            .count();
+
     let version_found = {
         let table =
             write_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
@@ -36,7 +49,14 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     };
 
     match version_found {
-        None => set_schema_version(&write_txn, SCHEMA_VERSION)?,
+        None if existing_tables == 0 => set_schema_version(&write_txn, SCHEMA_VERSION)?,
+        None => {
+            return Err(Error::Store {
+                operation: MISSING_SCHEMA_OPERATION,
+                table: META_TABLE.name().to_string(),
+                detail: MISSING_SCHEMA_DETAIL.to_string(),
+            });
+        }
         Some(found) if found == SCHEMA_VERSION => {}
         Some(found) => migrate(&write_txn, found, SCHEMA_VERSION)?,
     }

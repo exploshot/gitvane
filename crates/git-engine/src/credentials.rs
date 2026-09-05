@@ -56,6 +56,10 @@ pub struct RemoteIdentity {
 }
 
 impl RemoteIdentity {
+    pub(crate) fn new(scheme: RemoteScheme, host: String, port: u16) -> Self {
+        Self { scheme, host, port }
+    }
+
     pub fn scheme(&self) -> RemoteScheme {
         self.scheme
     }
@@ -91,6 +95,15 @@ pub struct CredentialRequest {
 }
 
 impl CredentialRequest {
+    pub(crate) fn new(
+        remote: RemoteIdentity,
+        username_from_url: Option<String>,
+        allowed: AllowedCredentialKinds,
+        intent: RemoteIntent,
+    ) -> Self {
+        Self { remote, username_from_url, allowed, intent }
+    }
+
     pub fn remote(&self) -> &RemoteIdentity {
         &self.remote
     }

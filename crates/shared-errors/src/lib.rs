@@ -69,8 +69,15 @@ pub enum Error {
     #[error("commit failed: {detail}")]
     Commit { detail: String },
 
-    #[error("push of '{branch_name}' to '{remote_name}' refused: non-fast-forward")]
-    PushNonFastForward { remote_name: String, branch_name: String },
+    #[error(
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {remote_oid}, local {local_oid})"
+    )]
+    PushNonFastForward {
+        remote_name: String,
+        branch_name: String,
+        remote_oid: String,
+        local_oid: String,
+    },
 
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },

@@ -1,0 +1,171 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
+import { stagingKey } from '@/constants/staging'
+import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryStatus } from '@/types/generated/bindings'
+
+const { commands } = vi.hoisted(() => ({ commands: {
+  stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
+  unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+} }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const status: RepositoryStatus = {
+  head: 'main', headSha: null, detached: false,
+  entries: [{ path: 'after.ts', origPath: null, indexStatus: 'modified', worktreeStatus: 'modified' }],
+}
+
+function readyStore() {
+  const store = useRepositoryStore()
+  store.repoPath = '/repo'
+  store.loadState = 'ready'
+  store.status = structuredClone(status)
+  store.diffLoadState = 'ready'
+  store.diffFiles = structuredClone([diffFile])
+  return store
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  commands.stageFile.mockResolvedValue({ status: 'ok', data: null })
+  commands.unstageFile.mockResolvedValue({ status: 'ok', data: null })
+  commands.stageHunk.mockResolvedValue({ status: 'ok', data: null })
+  commands.unstageHunk.mockResolvedValue({ status: 'ok', data: null })
+  commands.discardHunk.mockResolvedValue({ status: 'ok', data: null })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
+  commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+})
+
+describe('NGG-80 staging', () => {
+  it('stage file sends the exact command payload', async () => {
+    await readyStore().mutateFile('after.ts', 'stage')
+    expect(commands.stageFile).toHaveBeenCalledTimes(1)
+    expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'after.ts')
+  })
+
+  it('unstage file sends the exact command payload', async () => {
+    await readyStore().mutateFile('after.ts', 'unstage')
+    expect(commands.unstageFile).toHaveBeenCalledTimes(1)
+    expect(commands.unstageFile).toHaveBeenCalledWith('/repo', 'after.ts')
+  })
+
+  it('stage hunk sends only the selection id', async () => {
+    await readyStore().mutateHunk('opaque-selection', 'stage')
+    expect(commands.stageHunk).toHaveBeenCalledTimes(1)
+    expect(commands.stageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+  })
+
+  it('unstage hunk sends only the selection id', async () => {
+    const store = readyStore()
+    store.diffTarget = { kind: 'indexToHead' }
+    await store.mutateHunk('opaque-selection', 'unstage')
+    expect(commands.unstageHunk).toHaveBeenCalledTimes(1)
+    expect(commands.unstageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+  })
+
+  it('discard sends only the selection id after confirmation', async () => {
+    const store = readyStore()
+    store.requestDiscard('opaque-selection')
+    expect(store.discardConfirmation?.path).toBe(diffFile.newPath)
+    expect(store.discardConfirmation?.header).toBe(mixedHunk.header)
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+    await store.confirmDiscard()
+    expect(commands.discardHunk).toHaveBeenCalledTimes(1)
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+  })
+
+  it('discard without confirmation and cancellation issue zero IPC calls', async () => {
+    const store = readyStore()
+    await store.confirmDiscard()
+    store.requestDiscard('opaque-selection')
+    expect(store.discardConfirmation).not.toBeNull()
+    store.cancelDiscard()
+    await store.confirmDiscard()
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+    expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
+    expect(commands.getDiff).not.toHaveBeenCalled()
+  })
+
+  it('failed mutation preserves prior status and diff and surfaces the typed error', async () => {
+    const store = readyStore()
+    const error = { code: 'staging', message: 'Stale selection' }
+    commands.stageHunk.mockResolvedValue({ status: 'error', error })
+    await store.mutateHunk('opaque-selection', 'stage')
+    expect(commands.stageHunk).toHaveBeenCalledTimes(1)
+    expect(store.stagingError).toEqual(error)
+    expect(store.status?.entries.length).toBeGreaterThan(0)
+    expect(store.status).toEqual(status)
+    expect(store.diffFiles.length).toBeGreaterThan(0)
+    expect(store.diffFiles).toEqual([diffFile])
+    expect(store.diffLoadState).toBe('ready')
+    expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
+    expect(commands.getDiff).not.toHaveBeenCalled()
+  })
+
+  it('narrows typed rejected IPC errors without losing their code', async () => {
+    commands.stageFile.mockRejectedValue({ code: 'staging', message: 'Index locked' })
+    const store = readyStore()
+    await store.mutateFile('after.ts', 'stage')
+    expect(store.stagingError).toEqual({ code: 'staging', message: 'Index locked' })
+  })
+
+  it('status and open diff both refetch after every successful mutation', async () => {
+    const store = readyStore()
+    await store.mutateFile('after.ts', 'stage')
+    await store.mutateFile('after.ts', 'unstage')
+    await store.mutateHunk('opaque-selection', 'stage')
+    store.diffTarget = { kind: 'indexToHead' }
+    await store.mutateHunk('opaque-selection', 'unstage')
+    store.diffTarget = { kind: 'workdirToIndex' }
+    store.requestDiscard('opaque-selection')
+    await store.confirmDiscard()
+    const mutationCount = commands.stageFile.mock.calls.length + commands.unstageFile.mock.calls.length
+      + commands.stageHunk.mock.calls.length + commands.unstageHunk.mock.calls.length + commands.discardHunk.mock.calls.length
+    expect(mutationCount).toBeGreaterThan(0)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(mutationCount)
+    expect(commands.getDiff).toHaveBeenCalledTimes(mutationCount)
+    expect(commands.getRepositoryStatus).toHaveBeenLastCalledWith('/repo')
+    expect(commands.getDiff).toHaveBeenLastCalledWith('/repo', { kind: 'workdirToIndex' })
+  })
+
+  it('second click during a pending mutation does not issue another call', async () => {
+    let resolve!: (value: unknown) => void
+    commands.stageFile.mockReturnValue(new Promise((done) => { resolve = done }))
+    const store = readyStore()
+    const pending = store.mutateFile('after.ts', 'stage')
+    expect(store.stagingPending[stagingKey('file', 'after.ts')]).toBe(true)
+    await store.mutateFile('after.ts', 'stage')
+    await store.mutateFile('after.ts', 'unstage')
+    expect(commands.stageFile).toHaveBeenCalledTimes(1)
+    expect(commands.unstageFile).not.toHaveBeenCalled()
+    resolve({ status: 'ok', data: null })
+    await pending
+    expect(store.stagingPending[stagingKey('file', 'after.ts')]).toBeUndefined()
+  })
+
+  it('repository generation rejects late mutation results', async () => {
+    let resolve!: (value: unknown) => void
+    commands.stageFile.mockReturnValue(new Promise((done) => { resolve = done }))
+    const store = readyStore()
+    const pending = store.mutateFile('after.ts', 'stage')
+    ++store.loadGeneration
+    store.repoPath = '/other'
+    resolve({ status: 'ok', data: null })
+    await pending
+    expect(commands.stageFile).toHaveBeenCalledTimes(1)
+    expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
+    expect(commands.getDiff).not.toHaveBeenCalled()
+  })
+
+  it('diff target changes invalidate discard confirmation', async () => {
+    const store = readyStore()
+    store.requestDiscard('opaque-selection')
+    expect(store.discardConfirmation).not.toBeNull()
+    store.setDiffTarget({ kind: 'indexToHead' })
+    await store.confirmDiscard()
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+  })
+})

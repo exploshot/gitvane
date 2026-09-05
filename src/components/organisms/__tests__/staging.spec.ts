@@ -1,0 +1,143 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
+import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import { STAGING_COPY } from '@/constants/staging'
+import { useRepositoryStore } from '@/stores/repository'
+import type { DiffTarget } from '@/types/generated/bindings'
+
+const { commands } = vi.hoisted(() => ({ commands: {
+  stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
+  unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+} }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+enableAutoUnmount(afterEach)
+beforeEach(() => { vi.resetAllMocks() })
+
+function setup() {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  store.repoPath = '/repo'
+  store.loadState = 'ready'
+  store.status = { head: 'main', headSha: null, detached: false, entries: [
+    { path: 'staged.ts', origPath: null, indexStatus: 'modified', worktreeStatus: 'unmodified' },
+    { path: 'unstaged.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' },
+    { path: 'new.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'untracked' },
+  ] }
+  store.diffLoadState = 'ready'
+  store.diffFiles = structuredClone([diffFile])
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: store.status })
+  commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+  commands.discardHunk.mockResolvedValue({ status: 'ok', data: null })
+  return { store, global: { plugins: [pinia] } }
+}
+
+describe('NGG-80 staging surfaces', () => {
+  it('untracked and unstaged files offer stage; staged files offer unstage', async () => {
+    const { store, global } = setup()
+    const wrapper = mount(GcRepositoryStatusPanel, { global })
+    const groups = wrapper.findAll('[data-status-group]')
+    expect(groups.length).toBeGreaterThan(0)
+    const status = store.status
+    assert(status !== null)
+    expect(groups).toHaveLength(status.entries.length)
+    expect(wrapper.get('[data-status-group="untracked"]').findAll('[data-staging-verb]')).toHaveLength(1)
+    expect(wrapper.get('[data-status-group="untracked"] [data-staging-verb]').attributes('data-staging-verb')).toBe('stage')
+    expect(wrapper.get('[data-status-group="unstaged"] [data-staging-verb]').attributes('data-staging-verb')).toBe('stage')
+    expect(wrapper.get('[data-status-group="staged"] [data-staging-verb]').attributes('data-staging-verb')).toBe('unstage')
+    commands.stageFile.mockResolvedValue({ status: 'error', error: { code: 'staging', message: 'Locked' } })
+    await wrapper.get('[data-status-group="untracked"] button').trigger('click')
+    await flushPromises()
+    expect(commands.stageFile).toHaveBeenCalledTimes(1)
+    expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'new.ts')
+    expect(wrapper.get('[role="alert"]').text()).toContain('staging: Locked')
+    expect(store.status?.entries.length).toBeGreaterThan(0)
+    expect(wrapper.get('[data-status-group="untracked"]').text()).toContain('new.ts')
+  })
+
+  it.each<{ target: DiffTarget; verbs: string[] }>([
+    { target: { kind: 'workdirToIndex' }, verbs: ['stage', 'discard'] },
+    { target: { kind: 'indexToHead' }, verbs: ['unstage'] },
+    { target: { kind: 'treeToTree', old_sha: 'old', new_sha: 'new' }, verbs: [] },
+  ])('offers only valid hunk verbs for $target.kind', ({ target, verbs }) => {
+    const { store, global } = setup()
+    store.diffTarget = target
+    const wrapper = mount(GcDiffViewer, { global })
+    expect(wrapper.findAll('article').length).toBeGreaterThan(0)
+    const actions = wrapper.findAll('[data-staging-verb]')
+    if (target.kind !== 'treeToTree') expect(actions.length).toBeGreaterThan(0)
+    expect(actions.map((action) => action.attributes('data-staging-verb'))).toEqual(verbs)
+  })
+
+  it('confirmation names file and hunk, defaults to cancel, and cancellation sends zero IPC', async () => {
+    const { global } = setup()
+    const wrapper = mount(GcDiffViewer, { global })
+    await wrapper.get('[data-staging-verb="discard"]').trigger('click')
+    const dialog = wrapper.get('[role="alertdialog"]')
+    expect(dialog.text()).toContain('after.ts')
+    expect(dialog.text()).toContain('@@ -8,3 +8,3 @@')
+    expect(dialog.get('[data-cancel-discard]').attributes('autofocus')).toBeDefined()
+    expect(dialog.get('[data-confirm-discard]').attributes('autofocus')).toBeUndefined()
+    expect(dialog.text()).toContain(STAGING_COPY.warning)
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+    await dialog.get('[data-cancel-discard]').trigger('click')
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
+    const ipcMocks = Object.values(commands)
+    expect(ipcMocks.length).toBeGreaterThan(0)
+    expect(ipcMocks.every((command) => command.mock.calls.length === 0)).toBe(true)
+    await wrapper.get('[data-staging-verb="discard"]').trigger('click')
+    await wrapper.get('[data-confirm-discard]').trigger('click')
+    await flushPromises()
+    expect(commands.discardHunk).toHaveBeenCalledTimes(1)
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+  })
+
+  it('pending hunk disables both actions and failed mutation retains rendered content', async () => {
+    let resolve!: (value: unknown) => void
+    commands.stageHunk.mockReturnValue(new Promise((done) => { resolve = done }))
+    const { store, global } = setup()
+    const wrapper = mount(GcDiffViewer, { global })
+    await wrapper.get('[data-staging-verb="stage"]').trigger('click')
+    await nextTick()
+    const actions = wrapper.findAll('[data-staging-verb]')
+    expect(actions.length).toBeGreaterThan(0)
+    expect(actions.every((action) => action.attributes('disabled') !== undefined)).toBe(true)
+    await wrapper.get('[data-staging-verb="stage"]').trigger('click')
+    expect(commands.stageHunk).toHaveBeenCalledTimes(1)
+    resolve({ status: 'error', error: { code: 'staging', message: 'Stale hunk' } })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('staging: Stale hunk')
+    expect(wrapper.get('article').text()).toContain('removed')
+    expect(store.diffFiles.length).toBeGreaterThan(0)
+  })
+
+  it('uses Gc atomic components and design tokens without raw palette colours', () => {
+    const paths = [
+      '../GcDiffViewer.vue', '../GcRepositoryStatusPanel.vue',
+      '../../molecules/GcDiffHunk.vue', '../../molecules/GcRepositoryStatusGroup.vue',
+    ]
+    const sources = paths.map((path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8'))
+    expect(sources.length).toBeGreaterThan(0)
+    for (const source of sources) {
+      const components = source.match(/<Gc[A-Z]\w*/g)
+      expect(components?.length).toBeGreaterThan(0)
+      const classes = source.match(/class="[^"]+"/g)
+      expect(classes?.length).toBeGreaterThan(0)
+      expect(source).not.toMatch(/#[\da-fA-F]{3,8}\b|(?:bg|text|border)-(?:neutral|emerald|red|slate|zinc)-\d/)
+      expect(source).not.toContain('<style')
+      expect(source).not.toMatch(/<!--|\/\//)
+    }
+    const molecules = sources.slice(2)
+    expect(molecules.length).toBeGreaterThan(0)
+    expect(molecules.every((source) => !source.includes('@/stores/') && !source.includes('@/composables/useRepository') && !/import\s*\{[^}]*commands[^}]*\}/.test(source))).toBe(true)
+  })
+})

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -10,7 +11,7 @@ import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 
 const store = useRepositoryStore()
-const { repoPath, diffTarget, diffFiles, diffLoadState, diffError } = storeToRefs(store)
+const { repoPath, diffTarget, diffFiles, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
 
 function selectTarget(event: Event): void {
   if (!(event.target instanceof HTMLSelectElement)) return
@@ -48,6 +49,15 @@ function updateSha(event: Event, field: 'old_sha' | 'new_sha'): void {
         </template>
         <GcButton :disabled="repoPath === null" @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>
       </form>
+      <p v-if="stagingError" role="alert" class="p-gc-12 text-gc-13 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
+      <GcCard v-if="discardConfirmation" role="alertdialog" :aria-label="STAGING_COPY.discard" class="p-gc-12">
+        <p class="text-gc-13 text-tx">{{ discardConfirmation.path }} — {{ discardConfirmation.header }}</p>
+        <p class="text-gc-13 text-red">{{ STAGING_COPY.warning }}</p>
+        <div class="flex gap-gc-8" @keydown.esc="store.cancelDiscard()">
+          <GcButton autofocus variant="primary" data-cancel-discard @click="store.cancelDiscard()">{{ STAGING_COPY.cancel }}</GcButton>
+          <GcButton data-confirm-discard @click="store.confirmDiscard()">{{ STAGING_COPY.confirm }}</GcButton>
+        </div>
+      </GcCard>
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <p v-if="diffLoadState === 'idle'" class="text-gc-13 text-tx3">{{ DIFF_COPY.idle }}</p>
         <p v-else-if="diffLoadState === 'loading'" role="status" class="text-gc-13 text-tx3">{{ DIFF_COPY.loading }}</p>
@@ -62,7 +72,16 @@ function updateSha(event: Event, field: 'old_sha' | 'new_sha'): void {
             <p v-if="file.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
             <p v-else-if="file.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
             <template v-else>
-              <GcDiffHunk v-for="(hunk, hunkIndex) in file.hunks" :key="hunkIndex" :hunk="hunk" />
+              <GcDiffHunk v-for="(hunk, hunkIndex) in file.hunks" :key="hunkIndex" :hunk="hunk">
+                <template v-if="hunk.selection !== null && diffTarget.kind !== 'treeToTree'" #actions>
+                  <div class="flex gap-gc-8 p-gc-6">
+                    <GcButton :disabled="stagingPending[stagingKey('hunk', hunk.selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="hunk.selection !== null && store.mutateHunk(hunk.selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage')">
+                      {{ diffTarget.kind === 'indexToHead' ? STAGING_COPY.unstage : STAGING_COPY.stage }}
+                    </GcButton>
+                    <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="stagingPending[stagingKey('hunk', hunk.selection.id)]" data-staging-verb="discard" @click="hunk.selection !== null && store.requestDiscard(hunk.selection.id)">{{ STAGING_COPY.discard }}</GcButton>
+                  </div>
+                </template>
+              </GcDiffHunk>
             </template>
           </article>
         </div>

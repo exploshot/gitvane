@@ -1,3 +1,5 @@
+import { CONFLICT_COPY } from '@/constants/conflict'
+import { REBASE_COPY } from '@/constants/rebase'
 import type { IconName } from '@/constants/shell'
 import type { DiffFileStatus, DiffLineOrigin } from '@/types/generated/bindings'
 
@@ -103,3 +105,18 @@ export const RELATIVE_TIME_UNITS = [
 export const RELATIVE_TIME_LONGEST_UNIT: RelativeTimeUnit = {
   limitSeconds: Number.POSITIVE_INFINITY, divisorSeconds: 86_400, suffix: 'd', unit: 'day',
 }
+
+export const REPOSITORY_SURFACES = [
+  { id: 'graph', label: 'Commit graph', icon: 'repository' },
+  { id: 'rebase', label: REBASE_COPY.heading, icon: 'branch' },
+  { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
+] as const satisfies readonly { id: string; label: string; icon: IconName }[]
+
+export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']
+export const REPOSITORY_SURFACE_COPY = {
+  navigation: 'Repository tools',
+  manageWorktrees: 'Manage worktrees',
+  hideWorktrees: 'Back to worktree list',
+  preview: 'Result preview',
+  noPreview: 'Prepare a rebase plan to preview the resulting commits.',
+} as const

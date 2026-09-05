@@ -98,19 +98,19 @@ export const CONFLICT_SIDE_TONES = {
     accent: 'bg-elev2 text-tx2',
   },
   ours: {
-    header: 'bg-[color:color-mix(in_srgb,var(--gc-blue)_10%,transparent)] text-blue',
-    accent: 'bg-[color:color-mix(in_srgb,var(--gc-blue)_10%,transparent)] text-blue',
+    header: 'bg-ours-bg text-blue',
+    accent: 'bg-ours-bg text-blue',
   },
   theirs: {
-    header: 'bg-[color:color-mix(in_srgb,var(--gc-green)_10%,transparent)] text-green',
-    accent: 'bg-[color:color-mix(in_srgb,var(--gc-green)_10%,transparent)] text-green',
+    header: 'bg-theirs-bg text-green',
+    accent: 'bg-theirs-bg text-green',
   },
 } as const satisfies Record<ConflictSide, { header: string; accent: string }>
 
 export const CONFLICT_LAYOUT = {
-  bar: 'h-[56px]',
-  sidebar: 'w-[238px]',
-  progressTrack: 'h-gc-6 w-[120px]',
+  bar: 'h-gc-56',
+  sidebar: 'w-gc-238',
+  progressTrack: 'h-gc-6 w-gc-120',
   paneHeader: 'h-gc-34',
   gutter: 'w-gc-30',
   sidePane: 'flex-1',

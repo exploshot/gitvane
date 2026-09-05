@@ -2,13 +2,18 @@
 import { storeToRefs } from 'pinia'
 import { watch } from 'vue'
 
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import AheadBehind from '@/components/molecules/AheadBehind.vue'
 import EmptyState from '@/components/molecules/EmptyState.vue'
 import GcWorkspaceRow from '@/components/molecules/GcWorkspaceRow.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
+import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
+
+withDefaults(defineProps<{ managingWorktrees?: boolean }>(), { managingWorktrees: false })
+const emit = defineEmits<{ manageWorktrees: [] }>()
 
 const store = useRepositoryStore()
 const {
@@ -60,15 +65,20 @@ watch(repoPath, () => { void store.loadWorktrees() }, { immediate: true })
       :meta="REPOSITORY_COPY.countMeta(worktreeRows.length)"
       emphasis
     >
-      <EmptyState v-if="worktreeRows.length === 0" icon="worktree" :line="REPOSITORY_COPY.noWorktrees" />
-      <GcWorkspaceRow
-        v-for="row in worktreeRows"
-        :key="row.worktree.path"
-        :label="row.worktree.branchName ?? row.worktree.path"
-        icon="worktree"
-        :tone="row.state?.isCurrent === true ? 'current' : 'muted'"
-        :state="row.state?.isCurrent === true ? 'current' : 'default'"
-      />
+      <GcButton :aria-expanded="managingWorktrees === true" data-manage-worktrees @click="emit('manageWorktrees')">
+        {{ managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees }}
+      </GcButton>
+      <slot name="worktrees">
+        <EmptyState v-if="worktreeRows.length === 0" icon="worktree" :line="REPOSITORY_COPY.noWorktrees" />
+        <GcWorkspaceRow
+          v-for="row in worktreeRows"
+          :key="row.worktree.path"
+          :label="row.worktree.branchName ?? row.worktree.path"
+          icon="worktree"
+          :tone="row.state?.isCurrent === true ? 'current' : 'muted'"
+          :state="row.state?.isCurrent === true ? 'current' : 'default'"
+        />
+      </slot>
     </GcWorkspaceSection>
 
     <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(tags.length)">

@@ -19,7 +19,7 @@ const emit = defineEmits<{ select: [path: string] }>()
     class="flex w-full items-center gap-gc-8 border-l-2 px-gc-12 py-gc-8 text-left"
     @click="emit('select', row.conflict.path)"
   >
-    <GcIcon :name="resolved ? 'check' : 'failed'" size="status" :class="resolved ? 'text-green' : 'text-amber'" />
+    <GcIcon :name="resolved ? 'check' : 'file'" size="status" :class="resolved ? 'text-green' : 'text-amber'" />
     <span :title="row.conflict.path" :class="resolved ? 'text-tx3 line-through' : 'text-tx'" class="min-w-0 flex-1 truncate font-mono text-gc-12">{{ row.conflict.path }}</span>
     <GcStatusPill :tone="CONFLICT_CASE_TONES[row.kind]" :label="CONFLICT_COPY.hunkCount(row.conflict.hunks.length)" />
   </button>

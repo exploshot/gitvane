@@ -68,7 +68,7 @@ watch(() => props.repoPath, (repoPath) => {
 <template>
   <section :aria-label="CONFLICT_COPY.heading" :aria-busy="loadState === 'loading'" class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg text-tx">
     <header :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-12 border-b border-bd bg-topbar px-gc-16">
-      <GcIcon name="failed" size="utility" class="text-amber" />
+      <GcIcon name="warning" size="utility" class="text-amber" />
       <h1 class="shrink-0 text-gc-15 font-semibold tracking-gc-heading text-tx">{{ CONFLICT_COPY.heading }}</h1>
       <p v-if="mergingLabel !== null" data-merging class="min-w-0 truncate font-mono text-gc-12 text-tx2">{{ mergingLabel }}</p>
       <div class="ml-auto flex shrink-0 items-center gap-gc-8">

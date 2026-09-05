@@ -1,0 +1,119 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
+import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
+import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
+import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
+import RepositoryView from '@/components/views/RepositoryView.vue'
+import { CONFLICT_COPY } from '@/constants/conflict'
+import { REBASE_COPY } from '@/constants/rebase'
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRebaseStore } from '@/stores/rebase'
+import { useRepositoryStore } from '@/stores/repository'
+
+const commands = vi.hoisted(() => ({
+  listWorktrees: vi.fn(), getMergeConflicts: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] })
+})
+
+function mountView() {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const wrapper = mount(RepositoryView, {
+    global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
+  })
+  return { wrapper, repository, rebase: useRebaseStore(pinia) }
+}
+
+describe('repository tools', () => {
+  it('reaches interactive rebase and renders the delivered organism', async () => {
+    const { wrapper, repository } = mountView()
+    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
+    await wrapper.get('[data-repository-surface="rebase"]').trigger('click')
+    const panel = wrapper.getComponent(GcRebasePanel)
+    expect(panel.isVisible()).toBe(true)
+    expect(panel.get('h2').text()).toBe(REBASE_COPY.heading)
+    expect(panel.find('fieldset').exists()).toBe(true)
+    expect(wrapper.getComponent(GcRebasePreview).isVisible()).toBe(true)
+  })
+
+  it('reaches worktree management in the workspace and renders the delivered organism', async () => {
+    const { wrapper, repository } = mountView()
+    repository.repoPath = '/repo'
+    await wrapper.get('[data-manage-worktrees]').trigger('click')
+    await flushPromises()
+    const panel = wrapper.getComponent(GcWorktreeManager)
+    expect(panel.isVisible()).toBe(true)
+    expect(panel.get('section').attributes('aria-label')).toBe(WORKTREE_COPY.heading)
+    expect(panel.find('form').exists()).toBe(true)
+    expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
+    await wrapper.get('[data-manage-worktrees]').trigger('click')
+    expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(false)
+  })
+
+  it('reaches conflict resolution and renders the delivered organism with store context', async () => {
+    const { wrapper, repository } = mountView()
+    repository.repoPath = '/repo'
+    await wrapper.get('[data-repository-surface="conflicts"]').trigger('click')
+    await flushPromises()
+    const panel = wrapper.getComponent(GcConflictResolutionPanel)
+    expect(panel.isVisible()).toBe(true)
+    expect(panel.props()).toMatchObject({
+      repoPath: '/repo', ourLabel: CONFLICT_COPY.sides.ours, theirLabel: CONFLICT_COPY.sides.theirs,
+    })
+    expect(panel.get('h1').text()).toBe(CONFLICT_COPY.heading)
+    expect(panel.getComponent(GcIcon).props('name')).toBe('warning')
+    expect(commands.getMergeConflicts).toHaveBeenCalledWith('/repo')
+    repository.repoPath = '/other'
+    await flushPromises()
+    expect(panel.props('repoPath')).toBe('/other')
+    expect(commands.getMergeConflicts).toHaveBeenLastCalledWith('/other')
+    await wrapper.get('[data-repository-surface="graph"]').trigger('click')
+    expect(wrapper.findComponent(GcConflictResolutionPanel).exists()).toBe(false)
+  })
+
+  it('keeps conflict resolution idle when no repository is open', async () => {
+    const { wrapper } = mountView()
+    await wrapper.get('[data-repository-surface="conflicts"]').trigger('click')
+    expect(wrapper.get('[data-conflict-idle]').text()).toBe(CONFLICT_COPY.idle)
+    expect(commands.getMergeConflicts).not.toHaveBeenCalled()
+  })
+
+  it('previews kept rebase steps and reacts to edits without changing the plan', async () => {
+    const { wrapper, repository, rebase } = mountView()
+    repository.repoPath = '/repo'
+    const session = rebase.sessionFor('/repo')
+    session.plan = { upstreamOid: 'base', headOid: 'head', steps: [
+      { action: 'reword', commitOid: 'one', message: 'First message' },
+      { action: 'squash', commitOid: 'two', message: null },
+      { action: 'fixup', commitOid: 'three', message: null },
+      { action: 'drop', commitOid: 'four', message: null },
+      { action: 'reword', commitOid: 'five', message: 'Last message' },
+    ] }
+    await wrapper.get('[data-repository-surface="rebase"]').trigger('click')
+    const preview = wrapper.getComponent(GcRebasePreview)
+    const rows = preview.findAll('li')
+    expect(session.plan.steps.length).toBeGreaterThan(0)
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.map((row) => row.text())).toEqual(['Last message', 'First message'])
+    session.plan.steps[0].message = 'Updated message'
+    await nextTick()
+    expect(preview.text()).toContain('Updated message')
+    expect(session.plan.steps).toHaveLength(5)
+    repository.repoPath = '/other'
+    await nextTick()
+    expect(preview.find('ol').exists()).toBe(false)
+  })
+})

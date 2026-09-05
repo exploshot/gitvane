@@ -1,0 +1,24 @@
+export const STAGING_COPY = {
+  stage: 'Stage',
+  unstage: 'Unstage',
+  discard: 'Discard hunk',
+  cancel: 'Cancel',
+  confirm: 'Permanently discard hunk',
+  warning: 'This destroys uncommitted work and cannot be undone here.',
+  invalid: 'The staging item is unavailable or has changed. Refresh and try again.',
+  failed: 'The staging operation failed.',
+} as const
+
+export type StagingVerb = 'stage' | 'unstage'
+
+export interface DiscardConfirmation {
+  id: string
+  path: string
+  header: string
+  repoPath: string
+  generation: number
+}
+
+export function stagingKey(kind: 'file' | 'hunk', id: string): string {
+  return JSON.stringify([kind, id])
+}

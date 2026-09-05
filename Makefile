@@ -43,6 +43,18 @@ generate-web-lockfile:
 generate-cargo-lockfile:
 	$(call export-lockfile,Cargo.lock,cargo-lock)
 
+generate-tauri-mcp-lockfile:
+	$(call export-lockfile,tools/tauri-mcp/pnpm-lock.yaml,tauri-mcp-lock)
+
+generate-tauri-mcp-cargo-lockfile:
+	$(call export-lockfile,Cargo.lock,tauri-mcp-cargo-lock)
+
+test-tauri-mcp:
+	$(DAGGER_RUN) tauri-mcp-tests --source=.
+
+check-tauri-mcp:
+	$(DAGGER_RUN) tauri-mcp-rust --source=.
+
 typecheck:
 	$(DAGGER_RUN) typecheck --source=.
 

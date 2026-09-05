@@ -18,3 +18,5 @@ src-tauri/gen
 
 
 /qa/output/
+
+.pnpm-store/

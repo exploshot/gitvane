@@ -2,7 +2,7 @@
   "name": "gitvane",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@9.12.0",
+  "packageManager": "pnpm@11.25.0",
   "scripts": {
     "dev": "vite",
     "dev:qa": "vite --mode qa",
@@ -10,7 +10,8 @@
     "generate:types": "make generate-types",
     "lint": "eslint .",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:mcp": "node tools/tauri-mcp/dev.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.0",

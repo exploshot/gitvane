@@ -12,17 +12,17 @@ const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
 const CARGO_TARGET_PATH = '/src/target'
 const CARGO_TARGET_VOLUME = 'ngg-cargo-target'
 const GENERATED_TYPES_TARGET_VOLUME = 'ngg-cargo-target-generated-types'
-const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**']
+const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'src-tauri/src/**', 'index.html']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
-const ESLINT_SOURCE_IGNORE = ['dist/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', '.claude/**']
+const ESLINT_SOURCE_IGNORE = ['dist/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**']
 const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py']
 const VERIFY_OUTPUT_SEPARATOR = '\n\n'
 const VERIFY_FAILED = 'FAILED'
-const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
+const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
 const AGENTQ_WEB_SOURCE = 'tools/agent-queue/web'
 const AGENTQ_WEB_WORKDIR = '/app'
 const AGENTQ_WEB_LOCKFILE = '/app/pnpm-lock.yaml'
@@ -44,11 +44,49 @@ function isExecFailure(value: unknown): value is { stdout: string; stderr: strin
 @object()
 export class Ci {
   @func()
+  tauriMcpLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
+    return this.nodeContainer(source.directory('tools/tauri-mcp'))
+      .withEnvVariable('CI', 'true')
+      .withExec(['pnpm', 'install', '--lockfile-only', '--ignore-scripts', '--no-frozen-lockfile'])
+      .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'])
+      .file('/src/pnpm-lock.yaml')
+  }
+
+  @func()
+  tauriMcpCargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
+    return this.rustToolchainContainer(source)
+      .withExec(['cargo', 'update', '--workspace'])
+      .withExec(['sh', '-ec', 'cargo metadata --locked --format-version 1 > /dev/null'])
+      .file(CARGO_LOCKFILE)
+  }
+
+  @func()
+  async tauriMcpTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.nodeContainer(source)
+      .withWorkdir('/src/tools/tauri-mcp')
+      .withEnvVariable('CI', 'true')
+      .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'])
+      .withExec(['node', '--test', 'tests/runtime.test.mjs'])
+      .stdout()
+  }
+
+  @func()
+  async tauriMcpRust(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    const overlay = await source.file('src-tauri/tauri.mcp.conf.json').contents()
+    return this.rustToolchainContainer(source)
+      .withExec(['cargo', 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
+      .withExec(['cargo', 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
+      .withEnvVariable('TAURI_CONFIG', overlay)
+      .withExec(['cargo', 'check', '--locked', '-p', 'ngg', '--bin', 'ngg', '--features', 'mcp-bridge'])
+      .stdout()
+  }
+
+  @func()
   async agentqWeb(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     const web = source.directory(AGENTQ_WEB_SOURCE)
     return dag.container()
       .from(AGENTQ_WEB_IMAGE)
-      .withDirectory('/app', dag.directory().withFile('package.json', web.file('package.json')).withFile('pnpm-lock.yaml', web.file('pnpm-lock.yaml')))
+      .withDirectory('/app', dag.directory().withFile('package.json', web.file('package.json')).withFile('pnpm-lock.yaml', web.file('pnpm-lock.yaml')).withFile('pnpm-workspace.yaml', web.file('pnpm-workspace.yaml')))
       .withWorkdir('/app')
       .withEnvVariable('CI', 'true')
       .withExec(['corepack', 'enable'])
@@ -225,6 +263,7 @@ export class Ci {
 
     if (tests) {
       rust = rust.withExec(['cargo', 'test', '--workspace'])
+        .withExec(['cargo', 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }
 
     const lanes = [{ name: 'rust', run: () => rust.stdout() }]
@@ -236,6 +275,7 @@ export class Ci {
         { name: 'agentqTests', run: () => this.agentqTests(source) },
         { name: 'youtrackTests', run: () => this.youtrackTests(source) },
         { name: 'agentqWeb', run: () => this.agentqWeb(source) },
+        { name: 'tauriMcp', run: () => this.tauriMcpTests(source) },
       )
     }
 

@@ -16,6 +16,33 @@
           overlays = [ rust-overlay.overlays.default ];
           pkgs = import nixpkgs { inherit system overlays; };
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          nodeRuntime =
+            if pkgs.lib.versionAtLeast pkgs.nodejs_22.version "22.13"
+            then pkgs.nodejs_22
+            else throw "pnpm 11 requires Node.js >=22.13; pinned nixpkgs provides ${pkgs.nodejs_22.version}";
+          pnpmVersion = "11.25.0";
+          pnpmCli = pkgs.stdenvNoCC.mkDerivation {
+            pname = "pnpm";
+            version = pnpmVersion;
+            src = pkgs.fetchurl {
+              url = "https://registry.npmjs.org/pnpm/-/pnpm-${pnpmVersion}.tgz";
+              hash = "sha512-XN6SW08HX3Jetx+64YpC/+eEUkeJ8ZthxzHLhyHsKKruFg4BqNWvT+2ypCzb8wDv4j2zVrDUoXtNY+EfirfJVg==";
+            };
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            dontConfigure = true;
+            dontBuild = true;
+            dontPatchShebangs = true;
+            installPhase = ''
+              mkdir -p $out/lib/node_modules/pnpm $out/bin
+              cp -R . $out/lib/node_modules/pnpm/
+              makeWrapper ${nodeRuntime}/bin/node $out/bin/pnpm \
+                --add-flags "$out/lib/node_modules/pnpm/bin/pnpm.mjs"
+              makeWrapper ${nodeRuntime}/bin/node $out/bin/pnpx \
+                --add-flags "$out/lib/node_modules/pnpm/bin/pnpx.mjs"
+              ln -s pnpm $out/bin/pn
+              ln -s pnpx $out/bin/pnx
+            '';
+          };
 
           daggerVersion = "0.21.9";
           daggerSources = {
@@ -80,8 +107,8 @@
           devShells.default = pkgs.mkShell {
             buildInputs = [
               rustToolchain
-              pkgs.nodejs_22
-              pkgs.nodePackages.pnpm
+              nodeRuntime
+              pnpmCli
               daggerCli
               pkgs.watchexec
               pkgs.pkg-config
@@ -91,7 +118,7 @@
             ] ++ linuxTauriDeps ++ darwinTauriDeps;
 
             shellHook = ''
-              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$HOME/.local/bin:$PATH"
+              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:${nodeRuntime}/bin:${pnpmCli}/bin:$HOME/.local/bin:$PATH"
             '';
           };
         });

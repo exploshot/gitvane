@@ -1,0 +1,22 @@
+{
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": [
+        "default",
+        {
+          "identifier": "mcp-development",
+          "description": "MCP development bridge callbacks for the main window",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "mcp-bridge:allow-script-result",
+            "mcp-bridge:allow-request-script-injection",
+            "mcp-bridge:allow-report-ipc-event"
+          ]
+        }
+      ]
+    }
+  }
+}

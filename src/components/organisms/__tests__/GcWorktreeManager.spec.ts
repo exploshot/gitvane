@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -104,7 +104,7 @@ describe('GcWorktreeManager', () => {
     for (const row of rows) {
       const groups = row.findAllComponents(GcRepositoryStatusGroup)
       expect(groups.length).toBeGreaterThan(0)
-      expect(groups.map((group) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
+      expect(groups.map((group: VueWrapper<InstanceType<typeof GcRepositoryStatusGroup>>) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
       for (const group of groups) {
         expect(group.props('entries').length).toBeGreaterThan(0)
         expect(group.findAll('li')).toHaveLength(group.props('entries').length)

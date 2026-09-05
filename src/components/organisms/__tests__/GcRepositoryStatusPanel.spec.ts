@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -80,7 +80,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.text()).toContain(REPOSITORY_STATUS_COPY.clean)
     const groups = wrapper.findAllComponents(GcRepositoryStatusGroup)
     expect(groups.length).toBeGreaterThan(0)
-    expect(groups.map((group) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
+    expect(groups.map((group: VueWrapper<InstanceType<typeof GcRepositoryStatusGroup>>) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
     for (const group of groups) {
       expect(group.get('h2').text()).toBe(REPOSITORY_STATUS_COPY.groups[group.props('group')])
       expect(group.text()).toContain(REPOSITORY_STATUS_COPY.emptyGroup)
@@ -96,7 +96,7 @@ describe('GcRepositoryStatusPanel', () => {
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     const groups = wrapper.findAllComponents(GcRepositoryStatusGroup)
     expect(groups.length).toBeGreaterThan(0)
-    expect(groups.map((group) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
+    expect(groups.map((group: VueWrapper<InstanceType<typeof GcRepositoryStatusGroup>>) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
     const staged = wrapper.get('[data-status-group="staged"]')
     const unstaged = wrapper.get('[data-status-group="unstaged"]')
     const untracked = wrapper.get('[data-status-group="untracked"]')

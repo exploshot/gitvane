@@ -1,6 +1,15 @@
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
-import type { IpcError, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
+import type { IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
+
+const IPC_ERROR_CODES = [
+  'repo', 'git', 'diff', 'staging', 'rebase', 'conflict', 'worktree',
+  'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'unknown',
+] as const satisfies readonly IpcErrorCode[]
+
+function isIpcErrorCode(value: string): value is IpcErrorCode {
+  return (IPC_ERROR_CODES as readonly string[]).includes(value)
+}
 
 export interface WorktreeRow {
   worktree: Worktree
@@ -50,7 +59,7 @@ export function isWorktreeState(value: unknown): value is WorktreeState {
 
 export function worktreeError(reason: unknown): IpcError {
   if (isRecord(reason) && typeof reason.code === 'string' && typeof reason.message === 'string') {
-    return { code: reason.code, message: reason.message }
+    return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
   }
   return { code: 'ipc', message: reason instanceof Error ? reason.message : WORKTREE_COPY.failed }
 }

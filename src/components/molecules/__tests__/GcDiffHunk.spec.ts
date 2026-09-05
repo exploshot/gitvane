@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
@@ -13,7 +13,7 @@ describe('diff molecules', () => {
     const lines = wrapper.findAllComponents(GcDiffLine)
     expect(lines.length).toBeGreaterThan(0)
     expect(lines).toHaveLength(mixedHunk.lines.length)
-    expect(lines.map((line) => [
+    expect(lines.map((line: VueWrapper<InstanceType<typeof GcDiffLine>>) => [
       line.attributes('data-origin'), line.get('[data-old-line]').text(),
       line.get('[data-new-line]').text(), line.get('[data-origin-marker]').text(),
     ])).toEqual([

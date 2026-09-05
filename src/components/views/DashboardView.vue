@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
-import AgentActivity from '@/components/organisms/AgentActivity.vue'
-import DispatchAgentCard from '@/components/organisms/DispatchAgentCard.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
+import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
 import RecentRepositories from '@/components/organisms/RecentRepositories.vue'
-import WaitingOnYou from '@/components/organisms/WaitingOnYou.vue'
+import GcDashboardTemplate from '@/components/templates/GcDashboardTemplate.vue'
+import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useRepositoryStore } from '@/stores/repository'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { AFTERNOON_END_HOUR, CLOCK_REFRESH_MS, DATE_FORMAT, HOUR_FORMAT, HOUR_LOCALE, MORNING_END_HOUR } from '@/constants/shell'
 
+const { openRepository, opening, error } = useOpenRepository()
+const repository = useRepositoryStore()
 const now = ref(new Date())
 const dateFormatter = new Intl.DateTimeFormat(undefined, DATE_FORMAT)
 const hourFormatter = new Intl.DateTimeFormat(HOUR_LOCALE, HOUR_FORMAT)
@@ -26,18 +33,17 @@ onUnmounted(() => { clearInterval(clock) })
 </script>
 
 <template>
-  <div>
-    <h1 class="text-gc-22 font-bold tracking-gc-heading">{{ greeting }}</h1>
-    <p class="mt-gc-4 text-gc-13 text-tx2">
-      {{ date }}
-    </p>
-    <RecentRepositories />
-    <div class="mt-gc-26 grid grid-cols-1 gap-gc-16 lg:grid-cols-[var(--gc-dashboard-columns)]">
-      <WaitingOnYou />
-      <div class="flex flex-col gap-gc-16">
-        <AgentActivity />
-        <DispatchAgentCard />
+  <GcDashboardTemplate>
+    <template #header>
+      <div>
+        <h1 class="text-gc-22 font-bold tracking-gc-heading">{{ WORKSPACE_COPY.title }}</h1>
+        <p class="mt-gc-4 text-gc-12 text-tx2">{{ greeting }} · {{ date }}</p>
       </div>
-    </div>
-  </div>
+      <GcButton :disabled="opening || repository.loadState === 'loading'" @click="openRepository"><GcIcon name="folder" size="control" />{{ WORKSPACE_COPY.open }}</GcButton>
+      <p v-if="error" role="alert" class="w-full text-gc-12 text-red">{{ error }}</p>
+    </template>
+    <template #repositories><RecentRepositories /></template>
+    <template #attention><GcAttentionQueue /></template>
+    <template #connections><GcDashboardConnections /></template>
+  </GcDashboardTemplate>
 </template>

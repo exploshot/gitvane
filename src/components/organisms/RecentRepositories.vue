@@ -2,67 +2,75 @@
 import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
 
+import GcCard from '@/components/atoms/GcCard.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import AheadBehind from '@/components/molecules/AheadBehind.vue'
 import BranchChip from '@/components/molecules/BranchChip.vue'
 import EmptyState from '@/components/molecules/EmptyState.vue'
 import RepoCard from '@/components/molecules/RepoCard.vue'
+import { useRepositoryStatusGroups } from '@/composables/useRepositoryStatusGroups'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY, SHELL_COPY } from '@/constants/copy'
-import { FIRST_REPOSITORY_INDEX, OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
+import { OPENED_DATE_FORMAT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
-import { useShellStore } from '@/stores/shell'
 
 const repository = useRepositoryStore()
-const shell = useShellStore()
-const { repoPath, loadState, status, currentBranch } = storeToRefs(repository)
+const { openPath } = useRepositoryNavigation()
+const { valid } = useRepositoryStatusGroups()
+const { repoPath, loadState, status, currentBranch, stagingError } = storeToRefs(repository)
 const { repositories, storageUnavailable } = storeToRefs(useRecentRepositories())
 const showAll = ref(false)
-const visibleRepositories = computed(() => showAll.value ? repositories.value : repositories.value.slice(0, RECENT_REPOSITORIES_PREVIEW))
+const query = ref('')
+const filteredRepositories = computed(() => repositories.value.filter((recent) => recent.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
+const visibleRepositories = computed(() => (showAll.value || query.value.length > 0) ? filteredRepositories.value : filteredRepositories.value.slice(0, RECENT_REPOSITORIES_PREVIEW))
 const dateFormatter = new Intl.DateTimeFormat(undefined, OPENED_DATE_FORMAT)
 
 function repositoryName(path: string): string {
   const segments = path.split(/[/\\]/).filter(Boolean)
   return segments.at(-1) ?? path
 }
-
-function openRepository(path: string): void {
-  if (loadState.value === 'loading') return
-  shell.setActiveView('repository')
-  void repository.loadRepository(path)
-}
 </script>
 
 <template>
-  <section class="mt-gc-26">
-    <div class="mb-gc-13 flex items-center">
-      <GcSectionLabel :label="DASHBOARD_COPY.recent" />
+  <GcCard class="overflow-hidden">
+    <div class="flex items-center border-b border-bd px-gc-14 py-gc-12">
+      <GcSectionLabel :label="WORKSPACE_COPY.recent" />
       <button v-if="repositories.length > RECENT_REPOSITORIES_PREVIEW && !showAll" type="button" class="ml-auto text-gc-12 text-ac2 focus-visible:outline focus-visible:outline-ac" @click="showAll = true">
         {{ DASHBOARD_COPY.allRepositories }}
       </button>
     </div>
+    <div v-if="repositories.length > 0" class="border-b border-bd p-gc-10">
+      <input v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" class="h-gc-30 w-full rounded-gc-6 border border-bd bg-bg px-gc-10 text-gc-12 outline-none focus:border-ac">
+    </div>
     <EmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
-    <div v-else class="grid grid-cols-1 gap-gc-14 md:grid-cols-3">
+    <p v-else-if="visibleRepositories.length === 0" class="p-gc-14 text-gc-12 text-tx2">{{ WORKSPACE_COPY.noMatches }}</p>
+    <div v-else class="divide-y divide-bd">
       <RepoCard
-        v-for="(recent, index) in visibleRepositories"
+        v-for="recent in visibleRepositories"
         :key="recent.path"
         :path="recent.path"
         :name="repositoryName(recent.path)"
         :opened-at="dateFormatter.format(recent.openedAt)"
         :opened-at-iso="new Date(recent.openedAt).toISOString()"
-        :active="index === FIRST_REPOSITORY_INDEX && recent.path === repoPath && loadState === 'ready'"
+        :active="recent.path === repoPath && loadState === 'ready'"
         :disabled="loadState === 'loading'"
-        @open="openRepository(recent.path)"
+        @open="openPath(recent.path)"
       >
         <template v-if="recent.path === repoPath && loadState === 'ready' && status?.head" #branch>
           <BranchChip :name="status.head" />
         </template>
-        <template v-if="recent.path === repoPath && loadState === 'ready' && status" #status>
+        <template v-if="recent.path === repoPath && loadState === 'ready' && status && valid && !stagingError" #status>
           <AheadBehind :ahead="currentBranch?.ahead" :behind="currentBranch?.behind" :changes="status.entries.length" />
           <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
         </template>
+        <template v-else-if="recent.path === repoPath && loadState === 'ready'" #status>
+          <span class="text-amber">{{ WORKSPACE_COPY.unavailable }}</span>
+        </template>
       </RepoCard>
     </div>
+    <p class="border-t border-bd px-gc-14 py-gc-10 text-gc-10_5 text-tx3">{{ WORKSPACE_COPY.sourceScope }}</p>
     <p v-if="storageUnavailable" role="status" class="mt-gc-12 text-gc-11_5 text-amber">{{ DASHBOARD_COPY.storageUnavailable }}</p>
-  </section>
+  </GcCard>
 </template>

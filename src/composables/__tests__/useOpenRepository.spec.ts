@@ -111,4 +111,19 @@ describe('useOpenRepository', () => {
     expect(setView).toHaveBeenCalledTimes(0)
     expect(picker.opening.value).toBe(false)
   })
+
+  it('shares the pending dialog guard between dashboard and topbar controls', async () => {
+    let cancel: (path: null) => void = () => { throw new Error('Dialog was not invoked') }
+    open.mockImplementation(() => new Promise<null>((resolve) => { cancel = resolve }))
+    const dashboard = useOpenRepository()
+    const topbar = useOpenRepository()
+    const pending = dashboard.openRepository()
+    expect(topbar.opening.value).toBe(true)
+    await topbar.openRepository()
+    expect(open).toHaveBeenCalledTimes(1)
+    cancel(null)
+    await pending
+    expect(dashboard.opening.value).toBe(false)
+    expect(topbar.opening.value).toBe(false)
+  })
 })

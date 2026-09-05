@@ -2,55 +2,91 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import AgentActivity from '@/components/organisms/AgentActivity.vue'
-import DispatchAgentCard from '@/components/organisms/DispatchAgentCard.vue'
-import RecentRepositories from '@/components/organisms/RecentRepositories.vue'
-import WaitingOnYou from '@/components/organisms/WaitingOnYou.vue'
+import RepoCard from '@/components/molecules/RepoCard.vue'
 import DashboardView from '@/components/views/DashboardView.vue'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
+import { DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
 import { CLOCK_REFRESH_MS, DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/constants/shell'
+import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { localStorage.removeItem(RECENT_REPOSITORIES_KEY) })
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+function mountDashboard() {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const shell = useShellStore(pinia)
+  const recent = useRecentRepositories(pinia)
+  const wrapper = mount(DashboardView, { global: { plugins: [pinia] } })
+  return { wrapper, repository, shell, recent }
+}
 
 describe('DashboardView', () => {
-  it('shows the date and honest integration empty states without counters', () => {
+  it('shows local scope and explicit unavailable integrations without fabricated counts', () => {
     vi.useFakeTimers()
     const now = new Date(2026, 8, 4, 9)
     vi.setSystemTime(now)
-    const wrapper = mount(DashboardView, { global: { plugins: [createPinia()] } })
+    const { wrapper } = mountDashboard()
 
-    expect(wrapper.get('h1').text()).toBe(DASHBOARD_COPY.morning)
-    expect(wrapper.get('h1 + p').text()).toBe(new Intl.DateTimeFormat(undefined, DATE_FORMAT).format(now))
-    const regions = [
-      wrapper.getComponent(RecentRepositories),
-      wrapper.getComponent(WaitingOnYou),
-      wrapper.getComponent(AgentActivity),
-      wrapper.getComponent(DispatchAgentCard),
-    ]
-    const headings = wrapper.findAll('h2')
-    expect(headings).toHaveLength(regions.length)
-    expect(headings.length).toBeGreaterThan(0)
-    expect(headings.map((heading) => heading.text())).toEqual([
-      DASHBOARD_COPY.recent, DASHBOARD_COPY.waiting, DASHBOARD_COPY.activity, DASHBOARD_COPY.dispatch,
+    expect(wrapper.get('h1').text()).toBe(WORKSPACE_COPY.title)
+    expect(wrapper.get('h1 + p').text()).toContain(new Intl.DateTimeFormat(undefined, DATE_FORMAT).format(now))
+    expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
+      WORKSPACE_COPY.recent, WORKSPACE_COPY.attention, WORKSPACE_COPY.connections,
     ])
-    expect(regions[0]!.text()).toContain(DASHBOARD_COPY.noRecent)
-    expect(regions[1]!.text()).toContain(DASHBOARD_COPY.reviewEmpty)
-    expect(regions[2]!.text()).toContain(DASHBOARD_COPY.activityEmpty)
-    expect(regions[3]!.get('button').element.disabled).toBe(true)
+    expect(DASHBOARD_CONNECTIONS).toHaveLength(3)
+    for (const connection of DASHBOARD_CONNECTIONS) {
+      expect(wrapper.text()).toContain(connection.title)
+      expect(wrapper.text()).toContain(connection.detail)
+    }
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.idle)
+    expect(wrapper.text()).not.toContain(WORKSPACE_COPY.clear)
+    expect(wrapper.text()).toContain(DASHBOARD_COPY.noRecent)
   })
 
   it('refreshes the greeting and removes its clock on unmount', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 8, 4, 11, 59, 59))
     const baselineTimers = vi.getTimerCount()
-    const wrapper = mount(DashboardView, { global: { plugins: [createPinia()] } })
+    const { wrapper } = mountDashboard()
     expect(vi.getTimerCount()).toBe(baselineTimers + 1)
-    expect(wrapper.get('h1').text()).toBe(DASHBOARD_COPY.morning)
+    expect(wrapper.get('h1 + p').text()).toContain(DASHBOARD_COPY.morning)
     await vi.advanceTimersByTimeAsync(CLOCK_REFRESH_MS)
-    expect(wrapper.get('h1').text()).toBe(DASHBOARD_COPY.afternoon)
+    expect(wrapper.get('h1 + p').text()).toContain(DASHBOARD_COPY.afternoon)
     wrapper.unmount()
     expect(vi.getTimerCount()).toBe(baselineTimers)
+  })
+
+  it('filters all saved paths and resumes an active repository even when it is not first', async () => {
+    const { wrapper, recent, repository, shell } = mountDashboard()
+    recent.recordRepository('/work/active', 1)
+    recent.recordRepository('/work/other', 2)
+    repository.$patch({ repoPath: '/work/active', loadState: 'ready', selectedSha: 'selected', selectedPath: 'file.rs' })
+    const load = vi.spyOn(repository, 'loadRepository')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findAllComponents(RepoCard)).toHaveLength(2)
+    await wrapper.get('input[type="search"]').setValue('ACTIVE')
+    expect(wrapper.findAllComponents(RepoCard)).toHaveLength(1)
+    await wrapper.get('button[aria-label="Resume: active"]').trigger('click')
+    expect(load).not.toHaveBeenCalled()
+    expect(shell.activeView).toBe('repository')
+    expect(repository.selectedSha).toBe('selected')
+    expect(repository.selectedPath).toBe('file.rs')
+    await wrapper.get('input[type="search"]').setValue('absent')
+    expect(wrapper.findAllComponents(RepoCard)).toHaveLength(0)
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
+  })
+
+  it('does not show a stale clean badge on the current repository after a refresh failure', async () => {
+    const { wrapper, recent, repository } = mountDashboard()
+    recent.recordRepository('/work/repo', 1)
+    repository.$patch({ repoPath: '/work/repo', loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [] }, stagingError: { code: 'ipc', message: 'Refresh unavailable' } })
+    await wrapper.vm.$nextTick()
+    const card = wrapper.getComponent(RepoCard)
+    expect(card.text()).toContain(WORKSPACE_COPY.unavailable)
+    expect(card.text()).not.toContain('clean')
   })
 })

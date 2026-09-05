@@ -1,20 +1,19 @@
 import { open } from '@tauri-apps/plugin-dialog'
-import { ref } from 'vue'
+import { ref, toRef } from 'vue'
 
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
-
-const REPOSITORY_VIEW = 'repository'
 
 export function useOpenRepository() {
   const repository = useRepositoryStore()
-  const shell = useShellStore()
-  const opening = ref(false)
+  const { openPath } = useRepositoryNavigation()
+  const opening = toRef(useShellStore(), 'repositoryPickerOpen')
   const error = ref<string | null>(null)
 
   async function openRepository(): Promise<void> {
-    if (opening.value) return
+    if (opening.value || repository.loadState === 'loading') return
     opening.value = true
     error.value = null
 
@@ -25,8 +24,7 @@ export function useOpenRepository() {
         error.value = REPOSITORY_COPY.invalidSelection
         return
       }
-      await repository.loadRepository(path)
-      shell.setActiveView(REPOSITORY_VIEW)
+      await openPath(path)
     } catch (reason: unknown) {
       error.value = reason instanceof Error ? reason.message : REPOSITORY_COPY.pickerFailed
     } finally {

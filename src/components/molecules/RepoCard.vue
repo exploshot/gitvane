@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GcCard from '@/components/atoms/GcCard.vue'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 
 withDefaults(defineProps<{
@@ -15,22 +15,16 @@ defineEmits<{ open: [] }>()
 </script>
 
 <template>
-  <GcCard :class="{ '!border-repo-card-border bg-[image:var(--gc-repo-card-active)]': active }">
-    <button type="button" :disabled="disabled" class="w-full rounded-gc-13 p-gc-16 text-left focus-visible:outline focus-visible:outline-ac disabled:cursor-wait" @click="$emit('open')">
-      <span class="flex items-center gap-gc-10">
-        <span :class="active ? 'bg-acbg text-ac2' : 'bg-elev2 text-tx3'" class="flex h-gc-34 w-gc-34 shrink-0 items-center justify-center rounded-gc-9">
-          <GcIcon name="folder" size="card" />
-        </span>
-        <span class="min-w-0 flex-1">
-          <span class="block truncate text-gc-14 font-semibold">{{ name }}</span>
-          <span :title="path" class="block truncate font-mono text-gc-10_5 text-tx3">{{ path }}</span>
-        </span>
-      </span>
-      <span v-if="$slots.branch" class="mt-gc-14 flex items-center gap-gc-8"><slot name="branch" /></span>
-      <span class="mt-gc-11 flex items-center gap-gc-12 text-gc-11 text-tx3">
-        <slot name="status" />
-        <time :datetime="openedAtIso" class="ml-auto">{{ openedAt }}</time>
-      </span>
-    </button>
-  </GcCard>
+  <button type="button" :disabled="disabled" :aria-label="`${active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.open}: ${name}`" :title="path" :class="active ? 'bg-acbg' : 'hover:bg-elev'" class="flex w-full items-center gap-gc-12 px-gc-14 py-gc-12 text-left focus-visible:outline focus-visible:outline-ac disabled:cursor-wait" @click="$emit('open')">
+    <GcIcon name="folder" size="card" :class="active ? 'text-ac2' : 'text-tx3'" class="shrink-0" />
+    <span class="min-w-0 flex-1">
+      <span class="flex flex-wrap items-center gap-gc-8"><span class="text-gc-13 font-semibold">{{ name }}</span><span v-if="active" class="text-gc-10_5 text-ac2">{{ WORKSPACE_COPY.active }}</span></span>
+      <span class="mt-gc-2 block truncate font-mono text-gc-10_5 text-tx3">{{ path }}</span>
+      <span v-if="$slots.branch || $slots.status" class="mt-gc-6 flex flex-wrap items-center gap-gc-8 text-gc-11 text-tx2"><slot name="branch" /><slot name="status" /></span>
+    </span>
+    <span class="flex shrink-0 flex-col items-end gap-gc-4">
+      <span class="text-gc-11 text-ac2">{{ active ? WORKSPACE_COPY.resume : WORKSPACE_COPY.open }}</span>
+      <time :datetime="openedAtIso" class="text-gc-10_5 text-tx3">{{ openedAt }}</time>
+    </span>
+  </button>
 </template>

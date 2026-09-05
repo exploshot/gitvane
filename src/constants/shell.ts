@@ -6,7 +6,6 @@ export type AgentTone = 'feature' | 'reviewer' | 'conflict'
 export const RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.v1'
 export const RECENT_REPOSITORIES_LIMIT = 9
 export const RECENT_REPOSITORIES_PREVIEW = 3
-export const FIRST_REPOSITORY_INDEX = 0
 export const MORNING_END_HOUR = 12
 export const AFTERNOON_END_HOUR = 18
 export const CLOCK_REFRESH_MS = 60_000

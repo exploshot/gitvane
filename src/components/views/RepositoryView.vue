@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -16,12 +15,11 @@ import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { useClock } from '@/composables/useClock'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
-import type { RepositorySurface } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
 const { repoPath, selectedSha } = storeToRefs(useRepositoryStore())
-const surface = ref<RepositorySurface>('graph')
-const managingWorktrees = ref(false)
+const { repositorySurface: surface, managingWorktrees } = storeToRefs(useShellStore())
 const now = useClock()
 </script>
 

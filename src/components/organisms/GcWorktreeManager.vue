@@ -1,0 +1,145 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcCard from '@/components/atoms/GcCard.vue'
+import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRepositoryStore } from '@/stores/repository'
+
+const store = useRepositoryStore()
+const {
+  repoPath, loadGeneration, worktreeRows, worktreeLoadState, worktreeError,
+  worktreeMutationPending, worktreeConfirmation,
+} = storeToRefs(store)
+const name = ref('')
+const path = ref('')
+const branch = ref('')
+const confirmationElement = ref<HTMLElement | null>(null)
+const busy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value)
+const canPrune = computed(() => worktreeRows.value.some((row) => row.worktree.prunable))
+
+watch([repoPath, loadGeneration], () => {
+  name.value = ''
+  path.value = ''
+  branch.value = ''
+  void store.loadWorktrees()
+}, { immediate: true })
+
+watch(worktreeConfirmation, async (confirmation) => {
+  if (confirmation !== null) {
+    await nextTick()
+    confirmationElement.value?.focus()
+  }
+})
+
+async function createWorktree(): Promise<void> {
+  if (await store.addWorktree(name.value, path.value, branch.value)) {
+    name.value = ''
+    path.value = ''
+    branch.value = ''
+  }
+}
+</script>
+
+<template>
+  <GcCard>
+    <section :aria-label="WORKTREE_COPY.heading" :aria-busy="busy" class="flex flex-col gap-gc-12 p-gc-14 font-sans text-gc-13 text-tx">
+      <div class="flex flex-wrap items-center justify-between gap-gc-8">
+        <GcSectionLabel :label="WORKTREE_COPY.heading" />
+        <GcButton :disabled="repoPath === null || busy" @click="store.loadWorktrees()">
+          {{ WORKTREE_COPY.refresh }}
+        </GcButton>
+      </div>
+      <p v-if="repoPath === null" class="text-tx3">{{ WORKTREE_COPY.idle }}</p>
+      <template v-else>
+        <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
+          <label class="flex flex-col gap-gc-4">
+            {{ WORKTREE_COPY.name }}
+            <input v-model="name" name="worktreeName" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+          </label>
+          <label class="flex flex-col gap-gc-4">
+            {{ WORKTREE_COPY.path }}
+            <input v-model="path" name="worktreePath" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+          </label>
+          <label class="flex flex-col gap-gc-4">
+            {{ WORKTREE_COPY.branch }}
+            <input v-model="branch" name="worktreeBranch" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+          </label>
+          <GcButton type="submit" variant="primary" :disabled="busy || worktreeConfirmation !== null">
+            {{ WORKTREE_COPY.add }}
+          </GcButton>
+        </form>
+        <div v-if="worktreeError" role="alert" class="text-red">
+          <p>{{ worktreeError.message }}</p>
+          <p class="font-mono">{{ worktreeError.code }}</p>
+        </div>
+        <div
+          v-if="worktreeConfirmation"
+          ref="confirmationElement"
+          role="alertdialog"
+          :aria-label="worktreeConfirmation.kind === 'remove' ? WORKTREE_COPY.confirmRemove : WORKTREE_COPY.confirmPrune"
+          tabindex="-1"
+          class="flex flex-col gap-gc-8 rounded-gc-8 border border-bd2 bg-elev p-gc-12"
+          @keydown.esc="store.cancelWorktreeConfirmation()"
+        >
+          <p>{{ worktreeConfirmation.kind === 'remove' ? WORKTREE_COPY.confirmRemove : WORKTREE_COPY.confirmPrune }}</p>
+          <template v-if="worktreeConfirmation.kind === 'prune'">
+            <p class="break-all font-mono">{{ worktreeConfirmation.repoPath }}</p>
+            <p>{{ WORKTREE_COPY.pruneScope }}</p>
+          </template>
+          <ul>
+            <li v-for="target in worktreeConfirmation.paths" :key="target" class="break-all font-mono">{{ target }}</li>
+          </ul>
+          <div class="flex gap-gc-8">
+            <GcButton @click="store.cancelWorktreeConfirmation()">{{ WORKTREE_COPY.cancel }}</GcButton>
+            <GcButton :disabled="busy" @click="store.confirmWorktreeMutation()">{{ WORKTREE_COPY.confirm }}</GcButton>
+          </div>
+        </div>
+        <p v-if="worktreeLoadState === 'loading'" role="status" class="text-tx3">{{ WORKTREE_COPY.loading }}</p>
+        <template v-if="worktreeLoadState === 'ready'">
+          <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>
+          <p v-if="worktreeRows.length === 0" class="text-tx3">{{ WORKTREE_COPY.empty }}</p>
+          <ul v-else class="flex flex-col gap-gc-12">
+            <li
+              v-for="row in worktreeRows"
+              :key="row.worktree.path"
+              :data-worktree-path="row.worktree.path"
+              :data-current="row.state?.isCurrent === true"
+              class="overflow-hidden rounded-gc-8 border"
+              :class="row.state?.isCurrent ? 'border-ac bg-acbg' : 'border-bd bg-panel'"
+            >
+              <div class="flex flex-col gap-gc-8 p-gc-12">
+                <p class="break-all font-mono">{{ row.worktree.path }}</p>
+                <p class="break-all text-tx2">{{ row.worktree.branchName === null ? WORKTREE_COPY.detached : row.worktree.branchName }}</p>
+                <p class="break-all font-mono text-gc-11 text-tx3">{{ row.worktree.headOid === null ? WORKTREE_COPY.unborn : row.worktree.headOid }}</p>
+                <div class="flex flex-wrap gap-gc-6">
+                  <GcStatusPill v-if="row.state?.isCurrent" tone="passed" :label="WORKTREE_COPY.current" data-worktree-state="current" />
+                  <GcStatusPill v-if="row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />
+                  <GcStatusPill v-if="row.worktree.prunable" tone="neutral" :label="WORKTREE_COPY.prunable" data-worktree-state="prunable" />
+                </div>
+                <GcButton
+                  v-if="row.state !== null && !row.state.isCurrent"
+                  data-worktree-remove
+                  :disabled="busy || row.worktree.locked || row.state.worktree.locked"
+                  @click="store.requestWorktreeRemoval(row.worktree.path)"
+                >
+                  {{ WORKTREE_COPY.remove }}
+                </GcButton>
+                <div v-if="row.error" role="alert" class="text-red">
+                  <p>{{ WORKTREE_COPY.unavailable }}</p>
+                  <p>{{ row.error.message }}</p>
+                  <p class="font-mono">{{ row.error.code }}</p>
+                </div>
+              </div>
+              <GcWorktreeStatus v-if="row.state !== null" :status="row.state.status" />
+            </li>
+          </ul>
+        </template>
+      </template>
+    </section>
+  </GcCard>
+</template>

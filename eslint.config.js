@@ -20,6 +20,7 @@ export default [
   },
   {
     ignores: [
+      '.claude/**',
       'dist/**',
       'node_modules/**',
       'src/types/generated/**',

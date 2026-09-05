@@ -1,3 +1,4 @@
+import ast
 import os
 from pathlib import Path
 import re
@@ -45,7 +46,8 @@ class LockfileExports(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
         destination = directory / filename
-        original = (ROOT / filename).read_text()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        original = f"existing lockfile: {filename}\n"
         destination.write_text(original)
         exporter = directory / "exporter"
         exporter.write_text(EXPORTER)
@@ -68,7 +70,8 @@ class LockfileExports(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(filename, result.stderr)
                     self.assertEqual(destination.read_text(), original)
-                    self.assertEqual(list(directory.glob(f".{filename}.*")), [])
+                    self.assertGreater(len(list(destination.parent.iterdir())), 0)
+                    self.assertEqual(list(destination.parent.glob(f".{destination.name}.*")), [])
 
     def test_validated_export_replaces_existing_lockfile(self):
         for target, filename, _ in self.targets:
@@ -76,7 +79,39 @@ class LockfileExports(unittest.TestCase):
                 result, destination, original, directory = self.run_target(target, filename, "valid")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(destination.read_text(), original + "\n")
-                self.assertEqual(list(directory.glob(f".{filename}.*")), [])
+                self.assertGreater(len(list(destination.parent.iterdir())), 0)
+                self.assertEqual(list(destination.parent.glob(f".{destination.name}.*")), [])
+
+
+class SourceFilters(unittest.TestCase):
+    def read_array(self, path, pattern):
+        matches = re.findall(pattern, path.read_text())
+        self.assertGreater(len(matches), 0)
+        self.assertEqual(len(matches), 1)
+        values = ast.literal_eval(matches[0])
+        self.assertIsInstance(values, list)
+        self.assertGreater(len(values), 0)
+        return values
+
+    def test_claude_worktrees_are_excluded_from_source(self):
+        ignores = self.read_array(
+            ROOT / "ci/src/index.ts", r"const SOURCE_IGNORE = (\[[^\]]*\])"
+        )
+        self.assertEqual(len(ignores), 13)
+        self.assertIn(".claude/worktrees", ignores)
+        self.assertIn(".claude/worktrees/**", ignores)
+
+    def test_claude_is_excluded_from_eslint_and_its_mount(self):
+        ignores = self.read_array(
+            ROOT / "eslint.config.js", r"ignores:\s*(\[[^\]]*\])"
+        )
+        self.assertEqual(len(ignores), 7)
+        self.assertIn(".claude/**", ignores)
+        mounted_ignores = self.read_array(
+            ROOT / "ci/src/index.ts", r"const ESLINT_SOURCE_IGNORE = (\[[^\]]*\])"
+        )
+        self.assertEqual(len(mounted_ignores), len(ignores))
+        self.assertEqual(sorted(mounted_ignores), sorted(ignores))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,33 @@
-import { Container, Directory, File, argument, dag, func, object } from '@dagger.io/dagger'
+import { Container, Directory, ExecError, File, argument, dag, func, object } from '@dagger.io/dagger'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const NODE_IMAGE = 'node:22-bookworm'
-const SOURCE_IGNORE = ['.git', '.direnv', '**/target', '**/node_modules', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
+const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
+const PNPM_CACHE_PATH = '/root/.local/share/pnpm/store'
+const PNPM_CACHE_VOLUME = 'ngg-pnpm-store'
+const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
+const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
+const CARGO_TARGET_PATH = '/src/target'
+const CARGO_TARGET_VOLUME = 'ngg-cargo-target'
+const GENERATED_TYPES_TARGET_VOLUME = 'ngg-cargo-target-generated-types'
+const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**']
+const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'src-tauri/src/**', 'index.html']
+const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
+const ESLINT_SOURCE_IGNORE = ['dist/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', '.claude/**']
+const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
+const AGENTQ_SOURCE = ['tools/agent-queue/**']
+const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
+const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py']
+const VERIFY_OUTPUT_SEPARATOR = '\n\n'
+const VERIFY_FAILED = 'FAILED'
+const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
+const AGENTQ_WEB_SOURCE = 'tools/agent-queue/web'
+const AGENTQ_WEB_WORKDIR = '/app'
+const AGENTQ_WEB_LOCKFILE = '/app/pnpm-lock.yaml'
+const AGENTQ_WEB_LOCKFILE_EMPTY = 'tools/agent-queue/web/pnpm-lock.yaml: generation produced no nonempty lockfile'
+const AGENTQ_WEB_LOCKFILE_INVALID = 'tools/agent-queue/web/pnpm-lock.yaml: lockfile does not satisfy manifests or dependency resolution failed'
 const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
@@ -13,17 +36,19 @@ const GENERATED_TYPES_PATH = '/src/src/types/generated'
 export class Ci {
   @func()
   async agentqWeb(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    const web = source.directory('tools/agent-queue/web')
+    const web = source.directory(AGENTQ_WEB_SOURCE)
     return dag.container()
-      .from('node:24-bookworm')
-      .withDirectory('/app', dag.directory().withFile('package.json', web.file('package.json')).withFile('package-lock.json', web.file('package-lock.json')))
+      .from(AGENTQ_WEB_IMAGE)
+      .withDirectory('/app', dag.directory().withFile('package.json', web.file('package.json')).withFile('pnpm-lock.yaml', web.file('pnpm-lock.yaml')))
       .withWorkdir('/app')
       .withEnvVariable('CI', 'true')
-      .withExec(['npm', 'ci', '--no-audit', '--no-fund'])
+      .withExec(['corepack', 'enable'])
+      .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
+      .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withDirectory('/app', web)
-      .withExec(['npm', 'run', 'build'])
-      .withExec(['npx', 'tsc', '--noEmit', '--incremental', 'false'])
-      .withExec(['npx', 'eslint', 'app/page.tsx', 'components/organisms/AgentWorkspace.tsx', 'components/organisms/WorkPackageIntake.tsx', 'components/organisms/GlobalCanvas.tsx', 'lib/request.ts', 'components/molecules/PanelDivider.tsx', 'components/organisms/AgentGraph.tsx', 'components/atoms/WorkspaceIcon.tsx', 'lib/workspace.ts', 'lib/flows.ts', 'lib/flow-library.ts', 'lib/flow-navigation.ts', 'components/organisms/FlowsLibrary.tsx', 'components/organisms/FlowsWorkspace.tsx', 'components/organisms/FlowCanvas.tsx', 'components/molecules/AgentsNavigation.tsx', 'components/templates/MetricsTemplate.tsx', 'components/organisms/MetricsOverview.tsx', 'server/flow-store.ts', 'server/live-flow-proxy.ts', 'components/organisms/LiveFlowPanel.tsx'])
+      .withExec(['pnpm', 'run', 'build'])
+      .withExec(['pnpm', 'exec', 'tsc', '--noEmit', '--incremental', 'false'])
+      .withExec(['pnpm', 'exec', 'eslint', 'app/page.tsx', 'components/organisms/AgentWorkspace.tsx', 'components/organisms/WorkPackageIntake.tsx', 'components/organisms/GlobalCanvas.tsx', 'lib/request.ts', 'components/molecules/PanelDivider.tsx', 'components/organisms/AgentGraph.tsx', 'components/atoms/WorkspaceIcon.tsx', 'lib/workspace.ts', 'lib/flows.ts', 'lib/flow-library.ts', 'lib/flow-navigation.ts', 'components/organisms/FlowsLibrary.tsx', 'components/organisms/FlowsWorkspace.tsx', 'components/organisms/FlowCanvas.tsx', 'components/molecules/AgentsNavigation.tsx', 'components/templates/MetricsTemplate.tsx', 'components/organisms/MetricsOverview.tsx', 'server/flow-store.ts', 'server/live-flow-proxy.ts', 'components/organisms/LiveFlowPanel.tsx'])
       .withExec(['node', '--experimental-strip-types', '--test', 'tests/flows.test.mjs', 'tests/flow-store.test.mjs', 'tests/flow-navigation.test.mjs'])
       .stdout()
   }
@@ -33,12 +58,12 @@ export class Ci {
       .container()
       .from(NODE_IMAGE)
       .withExec(['corepack', 'enable'])
-      .withMountedCache('/root/.local/share/pnpm/store', dag.cacheVolume('ngg-pnpm-store'))
+      .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', source)
   }
 
-  private rustToolchainContainer(source: Directory): Container {
+  private rustToolchainContainer(source: Directory, targetVolume: string = CARGO_TARGET_VOLUME): Container {
     return dag
       .container()
       .from(RUST_IMAGE)
@@ -56,20 +81,27 @@ export class Ci {
         'libssl-dev',
         'pkg-config',
       ])
-      .withMountedCache('/usr/local/cargo/registry', dag.cacheVolume('ngg-cargo-registry'))
-      .withMountedCache('/src/target', dag.cacheVolume('ngg-cargo-target'))
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(targetVolume))
       .withWorkdir('/src')
-      .withMountedDirectory('/src', source)
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
   }
 
   private generatedTypes(source: Directory): Directory {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, GENERATED_TYPES_TARGET_VOLUME)
       .withExec(['cargo', 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
       .directory(GENERATED_TYPES_PATH)
   }
 
   private frontendContainer(source: Directory): Container {
-    return this.nodeContainer(source).withMountedDirectory(GENERATED_TYPES_PATH, this.generatedTypes(source))
+    return this.withGeneratedTypes(
+      this.nodeContainer(dag.directory().withDirectory('/', source, { include: FRONTEND_SOURCE })),
+      source,
+    )
+  }
+
+  private withGeneratedTypes(container: Container, source: Directory): Container {
+    return container.withMountedDirectory(GENERATED_TYPES_PATH, this.generatedTypes(source))
   }
 
   @func()
@@ -88,6 +120,29 @@ export class Ci {
         "pnpm install --frozen-lockfile --ignore-scripts || { echo 'pnpm-lock.yaml: lockfile does not satisfy manifests or dependency resolution failed' >&2; exit 1; }",
       ])
       .file(PNPM_LOCKFILE)
+  }
+
+  @func()
+  webLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
+    return dag.container()
+      .from(AGENTQ_WEB_IMAGE)
+      .withDirectory(AGENTQ_WEB_WORKDIR, source.directory(AGENTQ_WEB_SOURCE))
+      .withWorkdir(AGENTQ_WEB_WORKDIR)
+      .withEnvVariable('CI', 'true')
+      .withExec(['corepack', 'enable'])
+      .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
+      .withExec(['pnpm', 'install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts'])
+      .withExec([
+        'sh',
+        '-ec',
+        `test -s ${AGENTQ_WEB_LOCKFILE} || { echo '${AGENTQ_WEB_LOCKFILE_EMPTY}' >&2; exit 1; }`,
+      ])
+      .withExec([
+        'sh',
+        '-ec',
+        `pnpm install --frozen-lockfile --ignore-scripts || { echo '${AGENTQ_WEB_LOCKFILE_INVALID}' >&2; exit 1; }`,
+      ])
+      .file(AGENTQ_WEB_LOCKFILE)
   }
 
   @func()
@@ -132,10 +187,10 @@ export class Ci {
   @func()
   async agentqTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return dag.container()
-      .from('python:3.13-trixie')
+      .from(YOUTRACK_IMAGE)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git', 'make'])
-      .withMountedDirectory('/src', source)
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: AGENTQ_SOURCE, exclude: AGENTQ_SOURCE_IGNORE }))
       .withWorkdir('/src')
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/agent-queue/tests'); assert suite.countTestCases() > 0, 'no AgentQ tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .stdout()
@@ -145,7 +200,7 @@ export class Ci {
   async youtrackTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return dag.container()
       .from(YOUTRACK_IMAGE)
-      .withMountedDirectory('/src', source)
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: YOUTRACK_SOURCE }))
       .withWorkdir('/src')
       .withEnvVariable('LC_ALL', 'C')
       .withExec(['python3', '-c', `import unittest; suite = unittest.defaultTestLoader.discover('${YOUTRACK_TESTS}'); assert suite.countTestCases() > 0, 'no YouTrack tests discovered'`])
@@ -163,18 +218,36 @@ export class Ci {
       rust = rust.withExec(['cargo', 'test', '--workspace'])
     }
 
-    const rustOutput = await rust.stdout()
-    if (!tests) {
-      return rustOutput
+    const lanes = [{ name: 'rust', run: () => rust.stdout() }]
+    if (tests) {
+      lanes.push(
+        { name: 'typecheck', run: () => this.typecheck(source) },
+        { name: 'eslint', run: () => this.eslint(source) },
+        { name: 'vitest', run: () => this.vitest(source) },
+        { name: 'agentqTests', run: () => this.agentqTests(source) },
+        { name: 'youtrackTests', run: () => this.youtrackTests(source) },
+        { name: 'agentqWeb', run: () => this.agentqWeb(source) },
+      )
     }
 
-    const typecheckOutput = await this.typecheck(source)
-    const eslintOutput = await this.eslint(source)
-    const frontendOutput = await this.vitest(source)
-    const agentqOutput = await this.agentqTests(source)
-    const youtrackOutput = await this.youtrackTests(source)
-    const agentqWebOutput = await this.agentqWeb(source)
-    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}\n${agentqOutput}\n${youtrackOutput}\n${agentqWebOutput}`
+    const results = await Promise.allSettled(lanes.map(async ({ name, run }) => {
+      try {
+        return `[${name}]\n${await run()}`
+      } catch (cause) {
+        const detail = cause instanceof ExecError
+          ? [String(cause), cause.stdout, cause.stderr].join(VERIFY_OUTPUT_SEPARATOR)
+          : String(cause)
+        throw new Error(`[${name}] ${VERIFY_FAILED}\n${detail}`, { cause })
+      }
+    }))
+    const output = results.map(result => result.status === 'fulfilled'
+      ? result.value
+      : String(result.reason)).join(VERIFY_OUTPUT_SEPARATOR)
+    const failures = results.filter(result => result.status === 'rejected')
+    if (failures.length > 0) {
+      throw new Error(output)
+    }
+    return output
   }
 
   @func()
@@ -195,8 +268,9 @@ export class Ci {
 
   @func()
   async eslint(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.frontendContainer(source)
+    return this.nodeContainer(dag.directory().withDirectory('/', source, { include: ESLINT_INSTALL_SOURCE }))
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
+      .withDirectory('/src', dag.directory().withDirectory('/', source, { include: ESLINT_SOURCE, exclude: ESLINT_SOURCE_IGNORE }))
       .withExec(['pnpm', 'lint'])
       .stdout()
   }
@@ -208,7 +282,7 @@ export class Ci {
 
   @func()
   tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Directory {
-    return this.frontendContainer(source)
+    return this.withGeneratedTypes(this.nodeContainer(source), source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
       .withExec(['pnpm', 'tauri', 'build', '--target', target])

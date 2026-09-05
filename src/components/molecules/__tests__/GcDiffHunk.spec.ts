@@ -23,12 +23,12 @@ describe('diff molecules', () => {
     expect(wrapper.get('h3').text()).toBe(mixedHunk.header)
   })
 
-  it('renders display content as escaped text and contains horizontal overflow per hunk', () => {
+  it('wraps escaped display content without changing source whitespace', () => {
     const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk } })
     const content = wrapper.get('[data-origin="addition"] [data-content]')
     expect(content.element.textContent).toBe('<script>unsafe()</script>�\n')
     expect(content.find('script').exists()).toBe(false)
-    expect(content.classes()).toContain('whitespace-pre')
+    expect(content.classes()).toContain('whitespace-pre-wrap')
     expect(wrapper.get('section').classes()).toContain('overflow-x-auto')
     expect(wrapper.get('section').attributes('tabindex')).toBe('0')
   })

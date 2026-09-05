@@ -4,9 +4,9 @@ pub mod dispatch;
 
 use dispatch::{run_git_operation, GitOperationKind};
 use shared_types::{
-    BranchRef, CheckoutOutcome, CheckoutRequest, CommitNode, ConflictResolution, DiffFile,
-    DiffTarget, HunkSelection, MergeConflict, RebaseExecution, RebasePause, RebasePlan,
-    RepositoryStatus, Worktree, WorktreeState,
+    BranchRef, CheckoutOutcome, CheckoutRequest, CommitNode, ConflictResolution,
+    DiffContextRequest, DiffFile, DiffLine, DiffTarget, HunkSelection, MergeConflict,
+    RebaseExecution, RebasePause, RebasePlan, RepositoryStatus, Worktree, WorktreeState,
 };
 use tauri::State;
 
@@ -98,6 +98,19 @@ pub async fn get_repository_change_token(repo_path: String) -> Result<String, Ip
 pub async fn get_diff(repo_path: String, target: DiffTarget) -> Result<Vec<DiffFile>, IpcError> {
     run_git_operation(GitOperationKind::HeavyRead, move || {
         git_engine::get_diff(&repo_path, &target)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_diff_context(
+    repo_path: String,
+    request: DiffContextRequest,
+) -> Result<Vec<DiffLine>, IpcError> {
+    run_git_operation(GitOperationKind::HeavyRead, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::get_diff_context(&repo_path, &request)
     })
     .await
 }

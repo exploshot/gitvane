@@ -6,6 +6,7 @@ mod commit_graph;
 mod conflicts;
 mod credentials;
 mod diff;
+mod diff_context;
 mod rebase;
 mod repository;
 mod staging;
@@ -27,6 +28,7 @@ pub use credentials::{
     RemoteIntent, RemoteScheme, SecretBytes,
 };
 pub use diff::{diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff};
+pub use diff_context::get_diff_context;
 pub use rebase::{
     build_rebase_plan, cleanup_rebase_sequencer, continue_rebase_plan, execute_rebase_plan,
     parse_rebase_plan,

@@ -121,11 +121,33 @@ pub struct DiffHunk {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffFile {
+    pub context: Option<DiffContext>,
+    pub context_unavailable_reason: Option<String>,
     pub old_path: Option<String>,
     pub new_path: Option<String>,
     pub status: DiffFileStatus,
     pub binary: bool,
     pub hunks: Vec<DiffHunk>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffContext {
+    pub id: String,
+    pub target: DiffTarget,
+    pub old_path_bytes: Option<Vec<u8>>,
+    pub new_path_bytes: Option<Vec<u8>>,
+    pub old_line_count: u32,
+    pub new_line_count: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffContextRequest {
+    pub context: DiffContext,
+    pub old_start: u32,
+    pub new_start: u32,
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

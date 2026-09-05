@@ -12,6 +12,20 @@ function index(mode: 'unified' | 'split', lines = mixedHunk.lines): DiffSpan[] {
 }
 
 describe('diff viewport indexing', () => {
+  it.each(['unified', 'split'] as const)('indexes added context without replacing original hunk selection in %s', mode => {
+    const line = { ...mixedHunk.lines[0]!, oldLineno: 7, newLineno: 7, content: 'preceding\n' }
+    const gaps = [{ id: 0, oldStart: 1, newStart: 1, count: 6, head: [], tail: [line], loading: false, error: null, allowUp: true, allowDown: false }]
+    const spans = [...diffSpans([mixedHunk], mode, gaps)].filter((span): span is DiffSpan => span !== null && span.count > 0)
+    const rows = visibleDiffRows(spans, 0, 100)
+    expect(rows.length).toBeGreaterThan(mixedHunk.lines.length)
+    expect(rows[0]!.kind).toBe('gap')
+    expect(rows[1]!.old).toBe(line)
+    const header = rows.find(row => row.kind === 'header')!
+    expect(header.hunk).toBe(mixedHunk)
+    expect(header.hunk.selection).toBe(mixedHunk.selection)
+    expect(rows.filter(row => row.kind === mode).length).toBeGreaterThan(1)
+  })
+
   it('indexes unified hunks without reading or flattening their lines', () => {
     const lines = new Proxy(mixedHunk.lines, { get(target, property) {
       if (property !== 'length') throw new Error('Unified indexing must not inspect line contents')
@@ -44,9 +58,9 @@ describe('diff viewport indexing', () => {
     expect(rows.at(-1)!.index).toBe(total - 1)
   })
 
-  it('keeps the correct hunk action header when the viewport intersects its second row', () => {
+  it('keeps the correct hunk action header when the viewport includes the first source line', () => {
     const spans = index('unified')
-    const rows = visibleDiffRows(spans, 1, 3)
+    const rows = visibleDiffRows(spans, 0, DIFF_VIEWPORT.headerRows + 1)
     expect(rows).toHaveLength(2)
     expect(rows[0]).toMatchObject({ kind: 'header', index: 0, hunk: mixedHunk })
     expect(rows[1]!.line).toBe(mixedHunk.lines[0])

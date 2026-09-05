@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
+import type { DiffContextGap } from '@/constants/diffContext'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
 
@@ -9,7 +10,9 @@ export interface DiffSpan {
   start: number
   count: number
   hunk: DiffHunk
-  kind: 'header' | 'unified' | 'split'
+  kind: 'header' | 'unified' | 'split' | 'gap'
+  gap?: DiffContextGap
+  sourceLines?: readonly DiffLine[]
   oldStart: number | null
   nextStart: number | null
   oldCount: number
@@ -20,14 +23,34 @@ export interface VisibleDiffRow {
   index: number
   hunk: DiffHunk
   kind: DiffSpan['kind']
+  gap?: DiffContextGap
   line: DiffLine | null
   old: DiffLine | null
   next: DiffLine | null
 }
 
-export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode): Generator<DiffSpan | null> {
+function* gapSpans(gap: DiffContextGap | undefined, hunk: DiffHunk, mode: DiffMode, start: number): Generator<DiffSpan> {
+  if (gap === undefined) return
+  const kind = mode === 'unified' ? 'unified' : 'split'
+  if (gap.head.length > 0) {
+    yield { start, count: gap.head.length, hunk, kind, sourceLines: gap.head, oldStart: 0, nextStart: 0, oldCount: gap.head.length, nextCount: gap.head.length }
+    start += gap.head.length
+  }
+  if (gap.count > 0 || gap.head.length + gap.tail.length > 0) {
+    yield { start, count: DIFF_VIEWPORT.headerRows, hunk, kind: 'gap', gap, oldStart: null, nextStart: null, oldCount: 0, nextCount: 0 }
+    start += DIFF_VIEWPORT.headerRows
+  }
+  if (gap.tail.length > 0) yield { start, count: gap.tail.length, hunk, kind, sourceLines: gap.tail, oldStart: 0, nextStart: 0, oldCount: gap.tail.length, nextCount: gap.tail.length }
+}
+
+export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode, gaps: readonly DiffContextGap[] = []): Generator<DiffSpan | null> {
   let start = 0
-  for (const hunk of hunks) {
+  const gapsById = new Map(gaps.map(gap => [gap.id, gap]))
+  for (const [index, hunk] of hunks.entries()) {
+    for (const span of gapSpans(gapsById.get(index), hunk, mode, start)) {
+      yield span
+      start = span.start + span.count
+    }
     yield { start, count: DIFF_VIEWPORT.headerRows, hunk, kind: 'header', oldStart: null, nextStart: null, oldCount: 0, nextCount: 0 }
     start += DIFF_VIEWPORT.headerRows
     if (mode === 'unified') {
@@ -55,6 +78,8 @@ export function* diffSpans(hunks: readonly DiffHunk[], mode: DiffMode): Generato
       }
     }
   }
+  const lastHunk = hunks.at(-1)
+  if (lastHunk !== undefined) yield* gapSpans(gapsById.get(hunks.length), lastHunk, mode, start)
 }
 
 export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last: number): VisibleDiffRow[] {
@@ -70,29 +95,29 @@ export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last:
   for (let position = low; position < spans.length; position += 1) {
     const span = spans[position]!
     if (span.start >= last) break
-    if (span.kind === 'header') {
-      result.push({ index: span.start, hunk: span.hunk, kind: span.kind, line: null, old: null, next: null })
+    if (span.kind === 'header' || span.kind === 'gap') {
+      result.push({ index: span.start, hunk: span.hunk, kind: span.kind, gap: span.gap, line: null, old: null, next: null })
       continue
     }
     const end = Math.min(span.count, last - span.start)
     for (let offset = Math.max(0, first - span.start); offset < end; offset += 1) {
-      const old = span.oldStart !== null && offset < span.oldCount ? span.hunk.lines[span.oldStart + offset]! : null
-      const next = span.nextStart !== null && offset < span.nextCount ? span.hunk.lines[span.nextStart + offset]! : null
+      const old = span.oldStart !== null && offset < span.oldCount ? (span.sourceLines ?? span.hunk.lines)[span.oldStart + offset]! : null
+      const next = span.nextStart !== null && offset < span.nextCount ? (span.sourceLines ?? span.hunk.lines)[span.nextStart + offset]! : null
       result.push({ index: span.start + offset, hunk: span.hunk, kind: span.kind, line: span.kind === 'unified' ? old : null, old, next })
     }
   }
   return result
 }
 
-export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>, contextKey: Readonly<Ref<string>>) {
+export function useDiffViewport(hunks: Readonly<Ref<readonly DiffHunk[]>>, mode: Readonly<Ref<DiffMode>>, contextKey: Readonly<Ref<string>>, gaps: Readonly<Ref<readonly DiffContextGap[]>> = shallowRef([])) {
   const spans = shallowRef<DiffSpan[]>([])
   const preparing = shallowRef(false)
   let generation = 0
-  watch([hunks, mode, contextKey], ([, nextMode, nextKey], previous) => {
+  watch([hunks, mode, contextKey, gaps], ([, nextMode, nextKey], previous) => {
     const current = ++generation
     if (previous?.[1] !== nextMode || previous?.[2] !== nextKey) spans.value = []
     preparing.value = true
-    const iterator = diffSpans(hunks.value, mode.value)
+    const iterator = diffSpans(hunks.value, mode.value, gaps.value)
     const nextSpans: DiffSpan[] = []
     async function build(): Promise<void> {
       while (current === generation) {

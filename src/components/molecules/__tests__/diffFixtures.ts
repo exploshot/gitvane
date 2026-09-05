@@ -12,5 +12,5 @@ export const mixedHunk: DiffHunk = {
 }
 
 export const diffFile: DiffFile = {
-  oldPath: 'before.ts', newPath: 'after.ts', status: 'renamed', binary: false, hunks: [mixedHunk],
+  oldPath: 'before.ts', newPath: 'after.ts', status: 'renamed', binary: false, context: null, contextUnavailableReason: null, hunks: [mixedHunk],
 }

@@ -165,7 +165,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
           </div>
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff && file !== undefined && filePath !== null" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" @close="closeDiff" @focus="focused = !focused">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" @close="closeDiff" @focus="focused = !focused">
               <template #actions="{ hunk }">
                 <div v-if="canStage && hunk.selection !== null" class="hunk-actions">
                   <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', hunk.selection.id)]" @click="repository.mutateHunk(hunk.selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage')">{{ diffTarget.kind === 'indexToHead' ? STAGING_COPY.unstage : STAGING_COPY.stage }}</GcButton>

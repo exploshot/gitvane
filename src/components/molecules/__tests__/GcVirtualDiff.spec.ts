@@ -5,11 +5,13 @@ import { h, nextTick } from 'vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
+import { DIFF_ORIGINS } from '@/constants/diff'
+import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import type { DiffHunk } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
-afterEach(() => vi.useRealTimers())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function largeHunk(): DiffHunk {
   return { ...mixedHunk, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
@@ -129,13 +131,110 @@ describe('GcVirtualDiff', () => {
     const action = vi.fn()
     const wrapper = mount(GcVirtualDiff, {
       props: { hunks: [mixedHunk] },
-      slots: { actions: ({ hunk }: { hunk: DiffHunk }) => h('button', { onClick: () => action(hunk) }, 'Stage hunk') },
+      slots: { actions: ({ hunk }: { hunk: DiffHunk }) => h('button', { onClick: () => action(hunk), 'data-stage': '' }, 'Stage hunk') },
     })
     expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(mixedHunk.lines.length)
     expect(wrapper.find('script').exists()).toBe(false)
     expect(wrapper.text()).toContain('<script>unsafe()</script>')
-    await wrapper.get('button').trigger('click')
+    await wrapper.get('[data-stage]').trigger('click')
     expect(action).toHaveBeenCalledTimes(1)
     expect(action).toHaveBeenCalledWith(mixedHunk)
   })
+
+  it('uses the same origin palette and exact source text in the two split halves', () => {
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode: 'split' } })
+    const cells = wrapper.findAll('[data-split-row] > div[data-origin]')
+    expect(cells.length).toBeGreaterThan(0)
+    for (const cell of cells) {
+      const origin = cell.attributes('data-origin') as keyof typeof DIFF_ORIGINS
+      for (const token of DIFF_ORIGINS[origin].classes.split(' ')) expect(cell.classes()).toContain(token)
+    }
+    const codes = wrapper.findAll('[data-split-row] code').map(code => code.element.textContent)
+    for (const line of mixedHunk.lines) expect(codes).toContain(line.content)
+    expect(wrapper.get('.diff-content').attributes('style')).not.toContain('min-width')
+  })
+
+  it('requests real context above and below while keeping changed lines and original staging selection visible', async () => {
+    const action = vi.fn()
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 7, head: [], tail: [], loading: false, error: null, allowUp: true, allowDown: true }
+    const wrapper = mount(GcVirtualDiff, {
+      props: { hunks: [mixedHunk], gaps: [gap] },
+      slots: { actions: ({ hunk }: { hunk: DiffHunk }) => h('button', { onClick: () => action(hunk), 'data-stage': '' }, 'Stage hunk') },
+    })
+    expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(mixedHunk.lines.length)
+    await wrapper.get('[data-context-up]').trigger('click')
+    await wrapper.get('[data-context-down]').trigger('click')
+    expect(wrapper.emitted('expandContext')).toEqual([[0, 'up'], [0, 'down']])
+    expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(mixedHunk.lines.length)
+    await wrapper.get('[data-stage]').trigger('click')
+    expect(action).toHaveBeenCalledWith(mixedHunk)
+  })
+
+  it('renders fetched context in order and requests removal of only the extra lines', async () => {
+    const line = { ...mixedHunk.lines[0]!, oldLineno: 7, newLineno: 7, content: 'actual preceding source\n' }
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 6, head: [], tail: [line], loading: false, error: null, allowUp: true, allowDown: false }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], gaps: [gap] } })
+    expect(wrapper.findAllComponents(GcDiffLine)[0]!.props('line')).toEqual(line)
+    await wrapper.get('[data-context-less]').trigger('click')
+    expect(wrapper.emitted('lessContext')).toEqual([[0]])
+    await wrapper.setProps({ gaps: [{ ...gap, count: 7, tail: [] }] })
+    expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(mixedHunk.lines.length)
+    expect(wrapper.text()).toContain('removed')
+    expect(wrapper.find('[data-context-less]').exists()).toBe(false)
+  })
+
+  it('measures wrapped split pairs and moves the following row below the tallest cell', async () => {
+    const observers = installRowObservers()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode: 'split' } })
+    await nextTick()
+    const rows = wrapper.findAll('[data-split-row]')
+    expect(rows.length).toBeGreaterThan(1)
+    const first = rows[0]!.element
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({ height: 120 } as DOMRect)
+    observers.emit(first)
+    await nextTick()
+    expect(rows[1]!.attributes('style')).toContain(`top: ${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight + 120}px`)
+    expect(wrapper.get('.diff-content').attributes('style')).toContain(`height: ${(rows.length + DIFF_VIEWPORT.headerRows - 1) * DIFF_VIEWPORT.rowHeight + 120}px`)
+    wrapper.unmount()
+    expect(observers.instances.length).toBeGreaterThan(0)
+    for (const observer of observers.instances) expect(observer.disconnect).toHaveBeenCalled()
+  })
+
+  it('anchors a scrolled line when an overscanned line above it grows', async () => {
+    const observers = installRowObservers()
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [largeHunk()] } })
+    await nextTick()
+    const viewport = wrapper.get('.diff-viewport')
+    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * 100
+    await viewport.trigger('scroll')
+    const preceding = wrapper.get('[data-row-index="99"]').element
+    vi.spyOn(preceding, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect)
+    observers.emit(preceding)
+    await nextTick()
+    expect(viewport.element.scrollTop).toBe(DIFF_VIEWPORT.rowHeight * 100 + 72)
+    expect(wrapper.get('[data-row-index="100"]').attributes('style')).toContain(`top: ${viewport.element.scrollTop}px`)
+    expect(wrapper.findAllComponents(GcDiffLine).length).toBeLessThan(100)
+  })
+
 })
+
+
+function installRowObservers() {
+  const instances: TestObserver[] = []
+  class TestObserver {
+    readonly targets = new Set<Element>()
+    readonly disconnect = vi.fn(() => this.targets.clear())
+    constructor(readonly callback: ResizeObserverCallback) { instances.push(this) }
+    observe(target: Element): void { this.targets.add(target) }
+    unobserve(target: Element): void { this.targets.delete(target) }
+  }
+  vi.stubGlobal('ResizeObserver', TestObserver)
+  return {
+    instances,
+    emit(target: Element): void {
+      const matching = instances.filter(observer => observer.targets.has(target))
+      expect(matching.length).toBeGreaterThan(0)
+      for (const observer of matching) observer.callback([{ target } as ResizeObserverEntry], observer as unknown as ResizeObserver)
+    },
+  }
+}

@@ -30,8 +30,8 @@ export const DIFF_COPY = {
 export const DIFF_TARGET_KINDS = ['workdirToIndex', 'indexToHead', 'treeToTree'] as const satisfies readonly DiffTarget['kind'][]
 export const DIFF_ORIGINS = {
   context: { marker: ' ', classes: 'text-tx' },
-  addition: { marker: '+', classes: 'bg-passed text-green' },
-  deletion: { marker: '−', classes: 'bg-failed text-red' },
+  addition: { marker: '+', classes: 'bg-diff-addition-bg text-diff-addition' },
+  deletion: { marker: '−', classes: 'bg-diff-deletion-bg text-diff-deletion' },
 } as const satisfies Record<DiffLineOrigin, { marker: string; classes: string }>
 
 export const MAX_BYTE = 255

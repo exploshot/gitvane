@@ -8,6 +8,8 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import { useDiffContext } from '@/composables/useDiffContext'
+import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
@@ -21,6 +23,8 @@ watch(diffFiles, (files) => {
   selectedPath.value = diffFilePath(files[0]!)
 }, { immediate: true })
 const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
+const context = useDiffContext(selectedFile, repoPath)
+const { gaps, unavailableReason, hasExpanded } = context
 const diffContextKey = computed(() => JSON.stringify([repoPath.value, diffTarget.value, selectedPath.value]))
 
 function selectFile(event: Event): void {
@@ -94,9 +98,11 @@ function updateSha(event: Event, field: 'old_sha' | 'new_sha'): void {
           </label>
           <article v-if="selectedFile" class="min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />
+            <p v-if="unavailableReason" class="p-gc-6 text-gc-11 text-tx3">{{ unavailableReason }}</p>
+            <button v-if="hasExpanded" class="p-gc-6 text-gc-11 text-tx2" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</button>
             <p v-if="selectedFile.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
             <p v-else-if="selectedFile.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
-            <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" bounded>
+            <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" bounded @expand-context="context.expand" @less-context="context.showLess">
                 <template #actions="{ hunk }">
                   <div v-if="hunk.selection !== null && diffTarget.kind !== 'treeToTree'" class="flex gap-gc-8 p-gc-6">
                     <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', hunk.selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="hunk.selection !== null && store.mutateHunk(hunk.selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage')">

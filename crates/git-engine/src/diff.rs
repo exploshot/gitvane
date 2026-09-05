@@ -37,6 +37,8 @@ fn selectable_diff(repo_path: &str, staged: bool) -> Result<Vec<DiffFile>, Error
             });
         }
     }
+    let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
+    crate::diff_context::attach_context(&repo, &diff, &mut files, &target)?;
     if snapshot != crate::staging::snapshot(&repo)? {
         return Err(crate::staging::selection_error());
     }
@@ -94,7 +96,11 @@ pub fn diff_tree_to_tree(
         .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
         .map_err(|err| git_err("diff_tree_to_tree", err))?;
 
-    collect_diff_files(&diff)
+    let mut files = collect_diff_files(&diff)?;
+    let target =
+        DiffTarget::TreeToTree { old_sha: old_sha.to_string(), new_sha: new_sha.to_string() };
+    crate::diff_context::attach_context(&repo, &diff, &mut files, &target)?;
+    Ok(files)
 }
 
 pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, Error> {
@@ -107,7 +113,7 @@ pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, E
     }
 }
 
-fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
+pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
     match repo.head() {
         Ok(reference) => {
             let commit =
@@ -125,7 +131,10 @@ fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
     }
 }
 
-fn resolve_tree<'repo>(repo: &'repo Repository, sha: &str) -> Result<Tree<'repo>, Error> {
+pub(crate) fn resolve_tree<'repo>(
+    repo: &'repo Repository,
+    sha: &str,
+) -> Result<Tree<'repo>, Error> {
     let oid = validated_oid(sha)?;
     let commit = repo.find_commit(oid).map_err(|err| git_err("find_commit", err))?;
     commit.tree().map_err(|err| git_err("commit_tree", err))
@@ -143,7 +152,15 @@ impl DiffAccumulator {
         let new_path = delta.new_file().path().map(|p| p.to_string_lossy().into_owned());
         let status = file_status(delta.status());
 
-        self.files.push(DiffFile { old_path, new_path, status, binary: false, hunks: Vec::new() });
+        self.files.push(DiffFile {
+            old_path,
+            new_path,
+            status,
+            binary: false,
+            hunks: Vec::new(),
+            context: None,
+            context_unavailable_reason: None,
+        });
     }
 
     fn mark_binary(&mut self) {

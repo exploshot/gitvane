@@ -1,3 +1,4 @@
+import { isDiffContext } from '@/composables/useDiffContext'
 import { DIFF_COPY, DIFF_ORIGINS, MAX_BYTE, MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_VALIDATION } from '@/constants/diffValidation'
 import type { DiffFile } from '@/types/generated/bindings'
@@ -46,6 +47,8 @@ function isDiffFile(value: unknown): boolean {
   return isRecord(value) && isPath(value.oldPath) && isPath(value.newPath)
     && (typeof value.oldPath === 'string' || typeof value.newPath === 'string')
     && typeof value.status === 'string' && Object.hasOwn(DIFF_COPY.statuses, value.status)
+    && (value.context === null || isDiffContext(value.context))
+    && (value.contextUnavailableReason === null || typeof value.contextUnavailableReason === 'string')
     && typeof value.binary === 'boolean' && Array.isArray(value.hunks) && value.hunks.every(isDiffHunk)
 }
 

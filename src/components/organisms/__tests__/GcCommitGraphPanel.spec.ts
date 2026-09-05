@@ -65,7 +65,7 @@ describe('GcCommitGraphPanel', () => {
 
   it('feeds the virtualized list the graph, its refs and the selection', async () => {
     const { store, wrapper } = mountPanel()
-    store.$patch({ commitGraph: [childCommit, rootCommit], branches: [branch], selectedSha: childCommit.sha })
+    store.$patch({ commitGraph: [childCommit, rootCommit], branches: [branch], selectedSha: childCommit.sha, loadState: 'ready' })
     await nextTick()
 
     const list = wrapper.getComponent({ name: LIST_NAME })

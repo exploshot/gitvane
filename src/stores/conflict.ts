@@ -55,7 +55,7 @@ export const useConflictStore = defineStore('conflict', {
       return index === undefined ? FIRST_HUNK_INDEX : index
     },
     resolvedCount(state): number {
-      return state.conflicts.filter((conflict) => Object.hasOwn(state.choices, conflict.path)).length
+      return state.conflicts.filter((conflict) => state.choices[conflict.path] !== undefined).length
     },
     unresolvedCount(): number {
       return this.conflicts.length - this.resolvedCount

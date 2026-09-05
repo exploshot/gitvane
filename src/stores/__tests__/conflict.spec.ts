@@ -127,6 +127,19 @@ describe('conflict store loading', () => {
 })
 
 describe('conflict store choices', () => {
+  it('invalidates resolved and unresolved counts when a choice is made', async () => {
+    const store = await readyStore()
+    const conflictCount = store.conflicts.length
+    expect(conflictCount).toBeGreaterThan(0)
+    expect(store.resolvedCount).toBe(0)
+    expect(store.unresolvedCount).toBe(conflictCount)
+
+    store.chooseSide(addAdd.path, 'theirs')
+
+    expect(store.resolvedCount).toBe(1)
+    expect(store.unresolvedCount).toBe(conflictCount - 1)
+  })
+
   it('resolves an add/add conflict by taking theirs', async () => {
     const store = await readyStore()
     store.chooseSide(addAdd.path, 'theirs')

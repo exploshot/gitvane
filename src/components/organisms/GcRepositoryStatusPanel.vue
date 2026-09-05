@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 
+import GcButton from '@/components/atoms/GcButton.vue'
+import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import EmptyState from '@/components/molecules/EmptyState.vue'
@@ -10,7 +12,8 @@ import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { useRepositoryStore } from '@/stores/repository'
 
-const { loadState, error } = storeToRefs(useRepositoryStore())
+const store = useRepositoryStore()
+const { loadState, error, stagingPending, stagingError } = storeToRefs(store)
 const { valid, groups, clean } = useRepositoryStatusGroups()
 </script>
 
@@ -20,6 +23,7 @@ const { valid, groups, clean } = useRepositoryStatusGroups()
       <div class="p-gc-14">
         <GcSectionLabel :label="REPOSITORY_STATUS_COPY.heading" />
       </div>
+      <p v-if="stagingError" role="alert" class="p-gc-12 text-gc-13 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
       <EmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
       <EmptyState v-else-if="loadState === 'loading'" icon="clock" :line="REPOSITORY_COPY.loading" />
       <div v-else-if="loadState === 'error'" role="alert">
@@ -29,7 +33,13 @@ const { valid, groups, clean } = useRepositoryStatusGroups()
       <EmptyState v-else-if="!valid" role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="SHELL_COPY.invalidDto" />
       <template v-else>
         <EmptyState v-if="clean" icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
-        <GcRepositoryStatusGroup v-for="group in groups" :key="group.id" :group="group.id" :label="group.label" :entries="group.entries" />
+        <GcRepositoryStatusGroup v-for="group in groups" :key="group.id" :group="group.id" :label="group.label" :entries="group.entries">
+          <template #actions="{ entry }">
+            <GcButton :disabled="stagingPending[stagingKey('file', entry.path)]" :data-staging-verb="group.id === 'staged' ? 'unstage' : 'stage'" @click="store.mutateFile(entry.path, group.id === 'staged' ? 'unstage' : 'stage')">
+              {{ group.id === 'staged' ? STAGING_COPY.unstage : STAGING_COPY.stage }}
+            </GcButton>
+          </template>
+        </GcRepositoryStatusGroup>
       </template>
     </section>
   </GcCard>

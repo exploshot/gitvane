@@ -1,3 +1,6 @@
+import { isIpcErrorCode } from '@/composables/useWorktrees'
+import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
 import { defineStore } from 'pinia'
 
 import { commands } from '@/types/generated/bindings'
@@ -16,6 +19,10 @@ import type { BranchRef, CommitNode, DiffFile, DiffTarget, IpcError, RepositoryS
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 interface RepositoryStoreState {
+  stagingPending: Record<string, boolean>
+  stagingError: IpcError | null
+  discardConfirmation: DiscardConfirmation | null
+  statusGeneration: number
   worktreeGeneration: number
   worktreeRows: WorktreeRow[]
   worktreeLoadState: RepositoryLoadState
@@ -85,6 +92,10 @@ function rejectedIpcError(reason: unknown): IpcError {
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
+    stagingPending: {},
+    stagingError: null,
+    discardConfirmation: null,
+    statusGeneration: 0,
     worktreeGeneration: 0,
     worktreeRows: [],
     worktreeLoadState: 'idle',
@@ -119,6 +130,103 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
+    async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>): Promise<void> {
+      if (this.stagingPending[key]) return
+      const repoPath = this.repoPath
+      const generation = this.loadGeneration
+      if (repoPath === null) {
+        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return
+      }
+      this.stagingPending[key] = true
+      this.stagingError = null
+      try {
+        const result = await operation()
+        if (generation !== this.loadGeneration || repoPath !== this.repoPath) return
+        if (result.status === 'error') {
+          this.stagingError = result.error
+          return
+        }
+        await Promise.all([this.refreshStagingStatus(), this.loadDiff()])
+      } catch (reason: unknown) {
+        if (generation !== this.loadGeneration || repoPath !== this.repoPath) return
+        if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
+          && typeof reason.message === 'string') {
+          this.stagingError = { code: reason.code, message: reason.message }
+        } else {
+          this.stagingError = { code: 'ipc', message: reason instanceof Error ? reason.message : STAGING_COPY.failed }
+        }
+      } finally {
+        if (generation === this.loadGeneration && repoPath === this.repoPath) delete this.stagingPending[key]
+      }
+    },
+    async refreshStagingStatus(): Promise<void> {
+      const repoPath = this.repoPath
+      const generation = ++this.statusGeneration
+      const repositoryGeneration = this.loadGeneration
+      if (repoPath === null) return
+      try {
+        const result = await fetchRepositoryStatus(repoPath)
+        if (generation !== this.statusGeneration || repositoryGeneration !== this.loadGeneration) return
+        if (result.status === 'error') {
+          this.stagingError = result.error
+        } else if (!isRepositoryStatus(result.data)) {
+          this.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
+        } else {
+          this.status = result.data
+        }
+      } catch (reason: unknown) {
+        if (generation !== this.statusGeneration || repositoryGeneration !== this.loadGeneration) return
+        this.stagingError = rejectedIpcError(reason)
+      }
+    },
+    async mutateFile(path: string, verb: StagingVerb): Promise<void> {
+      const repoPath = this.repoPath
+      if (repoPath === null || !this.status?.entries.some((entry) => entry.path === path)) {
+        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return
+      }
+      await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
+        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path))
+    },
+    async mutateHunk(id: string, verb: StagingVerb): Promise<void> {
+      const repoPath = this.repoPath
+      const target = verb === 'stage' ? 'workdirToIndex' : 'indexToHead'
+      if (repoPath === null || this.diffLoadState !== 'ready' || this.diffTarget.kind !== target
+        || !this.diffFiles.some((file) => !file.binary && file.hunks.some((hunk) => hunk.selection?.id === id))) {
+        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return
+      }
+      await this.mutateStaging(stagingKey('hunk', id), () => verb === 'stage'
+        ? commands.stageHunk(repoPath, { id }) : commands.unstageHunk(repoPath, { id }))
+    },
+    requestDiscard(id: string): void {
+      this.discardConfirmation = null
+      const file = this.diffFiles.find((item) => !item.binary && item.hunks.some((hunk) => hunk.selection?.id === id))
+      const hunk = file?.hunks.find((item) => item.selection?.id === id)
+      const path = file?.newPath ?? file?.oldPath
+      if (this.repoPath === null || this.diffLoadState !== 'ready' || this.diffTarget.kind !== 'workdirToIndex'
+        || hunk === undefined || path === null || path === undefined) {
+        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return
+      }
+      if (this.stagingPending[stagingKey('hunk', id)]) return
+      this.discardConfirmation = { id, path, header: hunk.header, repoPath: this.repoPath, generation: this.diffGeneration }
+    },
+    cancelDiscard(): void {
+      this.discardConfirmation = null
+    },
+    async confirmDiscard(): Promise<void> {
+      const confirmation = this.discardConfirmation
+      this.discardConfirmation = null
+      if (confirmation === null || confirmation.repoPath !== this.repoPath
+        || confirmation.generation !== this.diffGeneration || this.diffTarget.kind !== 'workdirToIndex') {
+        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return
+      }
+      await this.mutateStaging(stagingKey('hunk', confirmation.id), () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id }))
+    },
+
     resetWorktrees(): void {
       ++this.worktreeGeneration
       this.worktreeRows = []
@@ -271,6 +379,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     resetDiff(): void {
+      this.discardConfirmation = null
       ++this.diffGeneration
       this.diffFiles = []
       this.diffError = null
@@ -281,6 +390,7 @@ export const useRepositoryStore = defineStore('repository', {
       this.diffTarget = { ...target }
     },
     async loadDiff(): Promise<void> {
+      this.discardConfirmation = null
       const generation = ++this.diffGeneration
       const repoPath = this.repoPath
       const target = { ...this.diffTarget }
@@ -314,6 +424,9 @@ export const useRepositoryStore = defineStore('repository', {
       }
     },
     async loadRepository(repoPath: string): Promise<void> {
+      this.stagingPending = {}
+      this.stagingError = null
+      ++this.statusGeneration
       this.resetWorktrees()
       this.resetDiff()
       const generation = ++this.loadGeneration

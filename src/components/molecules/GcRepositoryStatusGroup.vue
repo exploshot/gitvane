@@ -32,6 +32,7 @@ function entryPath(entry: StatusEntry): string {
     <ul v-else class="mt-gc-8 flex flex-col gap-gc-6">
       <li v-for="entry in entries" :key="entry.path" class="flex items-center gap-gc-8 rounded-gc-6 bg-elev px-gc-8 py-gc-6">
         <span :title="entryPath(entry)" class="min-w-0 flex-1 truncate font-mono text-gc-11_5 text-tx2">{{ entryPath(entry) }}</span>
+        <slot name="actions" :entry="entry" />
         <GcStatusPill :tone="entryStatus(entry) === 'conflicted' ? 'failed' : 'neutral'" :label="REPOSITORY_STATUS_COPY.statuses[entryStatus(entry)]" />
       </li>
     </ul>

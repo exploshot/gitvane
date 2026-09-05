@@ -55,6 +55,7 @@
 }
 
 :root {
+  color-scheme: dark;
   --gc-bg: #0b0d12;
   --gc-panel: #12141b;
   --gc-elev: #171a22;
@@ -75,7 +76,9 @@
   --gc-pink: #f472b6;
   --gc-rail: #0e1015;
   --gc-topbar: #0f1117;
-  --gc-scrollbar: #262b37;
+  --gc-scrollbar: #4a4f5d;
+  --gc-scrollbar-hover: #606978;
+  --gc-scrollbar-active: #98a1b1;
   --gc-on-accent: #fff;
   --gc-agent-feature: #6d4bd1;
   --gc-agent-reviewer: #2f7d55;
@@ -186,13 +189,34 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.scz::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--gc-scrollbar) transparent;
 }
 
-.scz::-webkit-scrollbar-thumb {
-  background: var(--gc-scrollbar);
-  border-radius: 6px;
-  border: 2px solid var(--gc-bg);
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: var(--gc-size-8);
+    height: var(--gc-size-8);
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--gc-scrollbar);
+    border-radius: var(--gc-size-6);
+    border: var(--gc-size-2) solid transparent;
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--gc-scrollbar-hover);
+  }
+
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--gc-scrollbar-active);
+  }
 }

@@ -204,8 +204,8 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
         </aside>
       </div>
       <div v-else-if="surface === 'rebase'" class="flex min-h-0 flex-1">
-        <div class="scz min-w-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcRebasePanel /></div>
-        <aside class="scz w-gc-392 shrink-0 overflow-y-auto border-l border-bd bg-panel"><GcRebasePreview /></aside>
+        <div class="min-w-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcRebasePanel /></div>
+        <aside class="w-gc-392 shrink-0 overflow-y-auto border-l border-bd bg-panel"><GcRebasePreview /></aside>
       </div>
       <GcDiffViewer v-else-if="surface === 'compare'" />
       <GcConflictResolutionPanel v-else :repo-path="repoPath" :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />

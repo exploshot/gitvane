@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { storeToRefs } from 'pinia'
+import { computed, watch } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcConflictProgress from '@/components/atoms/GcConflictProgress.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import EmptyState from '@/components/molecules/EmptyState.vue'
+import GcConflictCaseNotice from '@/components/molecules/GcConflictCaseNotice.vue'
+import GcConflictFileRow from '@/components/molecules/GcConflictFileRow.vue'
+import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
+import GcConflictSidePane from '@/components/molecules/GcConflictSidePane.vue'
+import type { ConflictHunkText } from '@/composables/useConflicts'
+import {
+  CONFLICT_COPY, CONFLICT_LAYOUT, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_LABEL_OFFSET, HUNK_STEP,
+} from '@/constants/conflict'
+import type { ConflictChoiceKind } from '@/constants/conflict'
+import { useConflictStore } from '@/stores/conflict'
+
+const props = withDefaults(defineProps<{
+  repoPath: string | null
+  ourLabel?: string | null
+  theirLabel?: string | null
+}>(), { ourLabel: null, theirLabel: null })
+
+const store = useConflictStore()
+const {
+  conflicts, rows, loadState, error, selectedPath, selectedRow, selectedHunkIndex, choices,
+  mergedText, resolvedCount, unresolvedCount, ancestorVisible, submitting, submitError, canSubmit,
+} = storeToRefs(store)
+
+const mergingLabel = computed(() => props.ourLabel === null || props.theirLabel === null
+  ? null
+  : CONFLICT_COPY.merging(props.theirLabel, props.ourLabel))
+const hunkTotal = computed(() => selectedRow.value === null ? EMPTY_COUNT : selectedRow.value.hunks.length)
+const hunkLabel = computed(() => hunkTotal.value === EMPTY_COUNT
+  ? CONFLICT_COPY.wholeFile
+  : CONFLICT_COPY.hunkPosition(selectedHunkIndex.value + HUNK_LABEL_OFFSET, hunkTotal.value))
+const paneText = computed<ConflictHunkText>(() => {
+  const row = selectedRow.value
+  if (row === null) return { ancestor: null, ours: null, theirs: null }
+  return row.hunks[selectedHunkIndex.value] ?? { ancestor: row.ancestor, ours: row.ours, theirs: row.theirs }
+})
+
+function isResolved(path: string): boolean {
+  return Object.hasOwn(choices.value, path)
+}
+
+function isChosen(path: string, kind: ConflictChoiceKind): boolean {
+  return choices.value[path] === kind
+}
+
+function mergedFor(path: string): string {
+  const text = mergedText.value[path]
+  return text === undefined ? '' : text
+}
+
+watch(() => props.repoPath, (repoPath) => {
+  if (repoPath === null) {
+    store.reset()
+    return
+  }
+  void store.loadConflicts(repoPath)
+}, { immediate: true })
+</script>
+
+<template>
+  <section :aria-label="CONFLICT_COPY.heading" :aria-busy="loadState === 'loading'" class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg text-tx">
+    <header :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-12 border-b border-bd bg-topbar px-gc-16">
+      <GcIcon name="failed" size="utility" class="text-amber" />
+      <h1 class="shrink-0 text-gc-15 font-semibold tracking-gc-heading text-tx">{{ CONFLICT_COPY.heading }}</h1>
+      <p v-if="mergingLabel !== null" data-merging class="min-w-0 truncate font-mono text-gc-12 text-tx2">{{ mergingLabel }}</p>
+      <div class="ml-auto flex shrink-0 items-center gap-gc-8">
+        <span data-resolved-count class="text-gc-12 text-tx2">{{ CONFLICT_COPY.resolvedOf(resolvedCount, conflicts.length) }}</span>
+        <GcConflictProgress :resolved="resolvedCount" :total="conflicts.length" />
+      </div>
+    </header>
+    <div class="flex min-h-0 min-w-0 flex-1">
+      <aside :class="CONFLICT_LAYOUT.sidebar" :aria-label="CONFLICT_COPY.files" class="flex min-h-0 shrink-0 flex-col border-r border-bd bg-panel">
+        <div class="shrink-0 px-gc-12 py-gc-10">
+          <GcSectionLabel :label="CONFLICT_COPY.files" />
+        </div>
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          <GcConflictFileRow
+            v-for="row in rows" :key="row.conflict.path" :row="row"
+            :selected="row.conflict.path === selectedPath" :resolved="isResolved(row.conflict.path)"
+            @select="store.selectPath"
+          />
+        </div>
+      </aside>
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <p v-if="loadState === 'idle'" data-conflict-idle class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.idle }}</p>
+        <p v-else-if="loadState === 'loading'" role="status" data-conflict-loading class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.loading }}</p>
+        <div v-else-if="loadState === 'error'" role="alert" data-conflict-error class="p-gc-12 text-gc-13 text-red">
+          <p>{{ CONFLICT_COPY.errorHeading }}</p>
+          <p v-if="error">{{ error.code }}: {{ error.message }}</p>
+        </div>
+        <EmptyState v-else-if="conflicts.length === EMPTY_COUNT" icon="check" :line="CONFLICT_COPY.empty" data-conflict-empty />
+        <p v-else-if="selectedRow === null" data-conflict-unselected class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.noSelection }}</p>
+        <template v-else>
+          <GcConflictCaseNotice :kind="selectedRow.kind" :ancestor-present="selectedRow.conflict.ancestor !== null" :binary="selectedRow.binary" />
+          <div class="flex shrink-0 flex-wrap items-center gap-gc-8 border-b border-bd px-gc-12 py-gc-8">
+            <span :title="selectedRow.conflict.path" class="min-w-0 truncate font-mono text-gc-12 text-tx2">{{ selectedRow.conflict.path }}</span>
+            <span data-hunk-position class="shrink-0 text-gc-12 text-tx3">{{ hunkLabel }}</span>
+            <GcButton class="ml-auto" data-toggle-ancestor @click="store.toggleAncestor()">
+              {{ ancestorVisible ? CONFLICT_COPY.hideAncestor : CONFLICT_COPY.showAncestor }}
+            </GcButton>
+          </div>
+          <div class="flex min-h-0 min-w-0 flex-1">
+            <GcConflictSidePane
+              v-if="ancestorVisible" side="ancestor" :text="paneText.ancestor"
+              :binary="selectedRow.binary" :action="null" :active="false"
+            />
+            <GcConflictSidePane
+              side="ours" :text="paneText.ours" :binary="selectedRow.binary"
+              :action="CONFLICT_COPY.choices.ours" :active="isChosen(selectedRow.conflict.path, 'ours')"
+              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'ours')"
+            />
+            <GcConflictMergedEditor
+              v-if="!selectedRow.binary" :text="mergedFor(selectedRow.conflict.path)"
+              :active="isChosen(selectedRow.conflict.path, 'merged')"
+              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'merged')"
+              @update="selectedRow !== null && store.updateMergedText(selectedRow.conflict.path, $event)"
+            />
+            <GcConflictSidePane
+              side="theirs" :text="paneText.theirs" :binary="selectedRow.binary"
+              :action="CONFLICT_COPY.choices.theirs" :active="isChosen(selectedRow.conflict.path, 'theirs')"
+              @choose="selectedRow !== null && store.chooseSide(selectedRow.conflict.path, 'theirs')"
+            />
+          </div>
+          <p v-if="submitError" role="alert" data-submit-error class="shrink-0 border-t border-bd px-gc-12 py-gc-8 text-gc-12 text-red">
+            {{ CONFLICT_COPY.submitFailed }} {{ submitError.code }}: {{ submitError.message }}
+          </p>
+          <footer :class="CONFLICT_LAYOUT.bar" class="flex shrink-0 items-center gap-gc-8 border-t border-bd bg-panel px-gc-16">
+            <GcButton :disabled="selectedHunkIndex <= FIRST_HUNK_INDEX" data-previous-hunk @click="store.previousHunk()">{{ CONFLICT_COPY.previousHunk }}</GcButton>
+            <GcButton :disabled="selectedHunkIndex >= hunkTotal - HUNK_STEP" data-next-hunk @click="store.nextHunk()">{{ CONFLICT_COPY.nextHunk }}</GcButton>
+            <span data-remaining class="ml-auto text-gc-12 text-tx2">{{ CONFLICT_COPY.remaining(unresolvedCount) }}</span>
+            <GcButton :disabled="!canSubmit" variant="primary" data-submit @click="store.submit()">
+              {{ submitting ? CONFLICT_COPY.submitting : CONFLICT_COPY.submit }}
+            </GcButton>
+          </footer>
+        </template>
+      </div>
+    </div>
+  </section>
+</template>

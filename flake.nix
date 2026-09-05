@@ -87,10 +87,11 @@
               pkgs.pkg-config
               pkgs.openssl
               pkgs.direnv
+              pkgs.python3
             ] ++ linuxTauriDeps ++ darwinTauriDeps;
 
             shellHook = ''
-              export PATH="$PWD/tools/agent-queue:$HOME/.local/bin:$PATH"
+              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$HOME/.local/bin:$PATH"
             '';
           };
         });

@@ -1,5 +1,7 @@
 import { Container, Directory, File, argument, dag, func, object } from '@dagger.io/dagger'
 
+const YOUTRACK_IMAGE = 'python:3.13-trixie'
+const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const NODE_IMAGE = 'node:22-bookworm'
 const SOURCE_IGNORE = ['.git', '.direnv', '**/target', '**/node_modules', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -140,6 +142,18 @@ export class Ci {
   }
 
   @func()
+  async youtrackTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return dag.container()
+      .from(YOUTRACK_IMAGE)
+      .withMountedDirectory('/src', source)
+      .withWorkdir('/src')
+      .withEnvVariable('LC_ALL', 'C')
+      .withExec(['python3', '-c', `import unittest; suite = unittest.defaultTestLoader.discover('${YOUTRACK_TESTS}'); assert suite.countTestCases() > 0, 'no YouTrack tests discovered'`])
+      .withExec(['python3', '-m', 'unittest', 'discover', '-s', YOUTRACK_TESTS])
+      .stdout()
+  }
+
+  @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true): Promise<string> {
     let rust = this.rustToolchainContainer(source)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
@@ -158,8 +172,9 @@ export class Ci {
     const eslintOutput = await this.eslint(source)
     const frontendOutput = await this.vitest(source)
     const agentqOutput = await this.agentqTests(source)
+    const youtrackOutput = await this.youtrackTests(source)
     const agentqWebOutput = await this.agentqWeb(source)
-    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}\n${agentqOutput}\n${agentqWebOutput}`
+    return `${rustOutput}\n${typecheckOutput}\n${eslintOutput}\n${frontendOutput}\n${agentqOutput}\n${youtrackOutput}\n${agentqWebOutput}`
   }
 
   @func()

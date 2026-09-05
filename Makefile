@@ -83,6 +83,10 @@ verify: gate-lock-acquire
 		exit 1; \
 	fi
 
+.PHONY: test-youtrack
+test-youtrack:
+	$(DAGGER_RUN) youtrack-tests --source=.
+
 .PHONY: test-agentq
 test-agentq:
 	$(DAGGER_RUN) agentq-tests --source=.

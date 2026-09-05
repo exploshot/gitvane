@@ -1,0 +1,211 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { REBASE_ACTIONS } from '@/constants/rebase'
+import { useRepositoryStore } from '@/stores/repository'
+import { useRebaseStore } from '@/stores/rebase'
+import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
+
+const { commands } = vi.hoisted(() => ({ commands: {
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
+  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(),
+} }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const path = '/rebase-test'
+const plan: RebasePlan = {
+  upstreamOid: 'upstream', headOid: 'head',
+  steps: [
+    { action: 'pick', commitOid: 'first', message: null },
+    { action: 'edit', commitOid: 'second', message: null },
+  ],
+}
+const paused: RebaseExecution = {
+  sequencerHeadOid: 'replayed', appliedStepCount: 1,
+  pause: { sequencerPath: '/sequencer', editCommitOid: 'second', nextStepIndex: 2 },
+}
+const failure = { code: 'rebase', message: 'Cannot apply the plan' }
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  localStorage.clear()
+  commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: structuredClone(plan) })
+  commands.parseRebasePlan.mockImplementation(async (_path: string, candidate: RebasePlan) => ({
+    status: 'ok', data: candidate,
+  }))
+  commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: paused })
+})
+
+async function prepared() {
+  const store = useRebaseStore()
+  const session = store.sessionFor(path)
+  session.upstreamOid = plan.upstreamOid
+  session.headOid = plan.headOid
+  await store.buildPlan(path)
+  return { store, session }
+}
+
+describe('rebase store', () => {
+  it('round trips the runtime population of all six actions through the payload', async () => {
+    const { store, session } = await prepared()
+    session.plan = {
+      ...plan, steps: REBASE_ACTIONS.map((action) => ({ action, commitOid: action, message: null })),
+    }
+    const steps = session.plan.steps
+    expect(steps).toHaveLength(6)
+    for (const [index, step] of steps.entries()) {
+      store.changeAction(path, index, step.action)
+      if (step.action === 'reword') store.changeMessage(path, index, 'Replacement')
+    }
+    await store.executePlan(path)
+    expect(commands.parseRebasePlan).toHaveBeenCalledTimes(1)
+    const submitted = commands.parseRebasePlan.mock.calls[0][1] as RebasePlan
+    expect(submitted.steps).toHaveLength(6)
+    expect(submitted.steps.map((step) => step.action)).toEqual(REBASE_ACTIONS)
+    expect(submitted.steps.find((step) => step.action === 'reword')?.message).toBe('Replacement')
+    expect(commands.executeRebasePlan).toHaveBeenCalledWith(path, submitted)
+  })
+
+  it('sends reordered steps in the editor order', async () => {
+    const { store, session } = await prepared()
+    expect(session.plan?.steps).toHaveLength(2)
+    store.moveStep(path, 1, -1)
+    await store.executePlan(path)
+    expect(commands.parseRebasePlan).toHaveBeenCalledTimes(1)
+    const submitted = commands.parseRebasePlan.mock.calls[0][1] as RebasePlan
+    expect(submitted.steps).toHaveLength(2)
+    expect(submitted.steps.map((step) => step.commitOid)).toEqual(['second', 'first'])
+  })
+
+  it('executes exactly the plan returned by parse rather than the local draft', async () => {
+    const { store, session } = await prepared()
+    const accepted: RebasePlan = { ...plan, headOid: 'canonical-head' }
+    commands.parseRebasePlan.mockResolvedValue({ status: 'ok', data: accepted })
+    await store.executePlan(path)
+    expect(commands.executeRebasePlan).toHaveBeenCalledTimes(1)
+    expect(commands.executeRebasePlan.mock.calls[0][1]).toBe(accepted)
+    expect(session.plan?.headOid).toBe(plan.headOid)
+  })
+
+  it('does not execute a rejected or malformed parsed plan', async () => {
+    const { store, session } = await prepared()
+    commands.parseRebasePlan.mockResolvedValueOnce({ status: 'error', error: failure })
+    await store.executePlan(path)
+    expect(session.error).toEqual(failure)
+    commands.parseRebasePlan.mockResolvedValueOnce({ status: 'ok', data: { steps: [] } })
+    await store.executePlan(path)
+    expect(commands.parseRebasePlan).toHaveBeenCalledTimes(2)
+    expect(session.error?.code).toBe('validation')
+    expect(commands.executeRebasePlan).not.toHaveBeenCalled()
+    expect(session.plan).toEqual(plan)
+  })
+
+  it('continues using the exact received pause and preserves pause and plan on typed failure', async () => {
+    const { store, session } = await prepared()
+    await store.executePlan(path)
+    commands.continueRebasePlan.mockResolvedValue({ status: 'error', error: failure })
+    await store.continuePlan(path)
+    expect(commands.continueRebasePlan).toHaveBeenCalledTimes(1)
+    expect(commands.continueRebasePlan).toHaveBeenCalledWith(path, paused.pause)
+    expect(session.error).toEqual(failure)
+    expect(session.execution).toEqual(paused)
+    expect(session.plan).toEqual(plan)
+    expect(session.busy).toBe(false)
+  })
+
+  it('preserves the plan on execution failure and prevents unsafe execution retries', async () => {
+    const { store, session } = await prepared()
+    commands.executeRebasePlan.mockResolvedValue({ status: 'error', error: failure })
+    await store.executePlan(path)
+    expect(session.error).toEqual(failure)
+    expect(session.plan).toEqual(plan)
+    expect(session.executionFailed).toBe(true)
+    await store.executePlan(path)
+    await store.buildPlan(path)
+    expect(commands.executeRebasePlan).toHaveBeenCalledTimes(1)
+    expect(commands.buildRebasePlan).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces rejected invocations without losing the paused state', async () => {
+    const { store, session } = await prepared()
+    await store.executePlan(path)
+    commands.continueRebasePlan.mockRejectedValue(new Error('Disconnected'))
+    await store.continuePlan(path)
+    expect(session.error).toEqual({ code: 'ipc', message: 'Disconnected' })
+    expect(session.execution).toEqual(paused)
+    expect(session.busy).toBe(false)
+  })
+
+  it('keeps a delayed pause attached to its repository and suppresses duplicate mutations', async () => {
+    const { store, session } = await prepared()
+    let resolve!: (result: unknown) => void
+    commands.executeRebasePlan.mockReturnValue(new Promise((done) => { resolve = done }))
+    const executing = store.executePlan(path)
+    await Promise.resolve()
+    const other = store.sessionFor('/other')
+    await store.executePlan(path)
+    store.moveStep(path, 1, -1)
+    resolve({ status: 'ok', data: paused })
+    await executing
+    expect(commands.executeRebasePlan).toHaveBeenCalledTimes(1)
+    expect(session.execution).toEqual(paused)
+    expect(session.plan).toEqual(plan)
+    expect(other.execution).toBeNull()
+    expect(other.plan).toBeNull()
+  })
+
+  it('refreshes the active repository after continuation completes', async () => {
+    const { store, session } = await prepared()
+    await store.executePlan(path)
+    const repository = useRepositoryStore()
+    repository.repoPath = path
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+    commands.getRepositoryStatus.mockResolvedValue({
+      status: 'ok', data: { head: 'main', headSha: 'new-head', detached: false, entries: [] },
+    })
+    commands.continueRebasePlan.mockResolvedValue({ status: 'ok', data: { ...paused, pause: null } })
+    await store.continuePlan(path)
+    expect(session.execution?.pause).toBeNull()
+    expect(repository.loadState).toBe('ready')
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(path)
+    expect(repository.status?.headSha).toBe('new-head')
+  })
+
+  it('preserves the previous plan on a failed build', async () => {
+    const { store, session } = await prepared()
+    commands.buildRebasePlan.mockResolvedValue({ status: 'error', error: failure })
+    await store.buildPlan(path)
+    expect(session.error).toEqual(failure)
+    expect(session.plan).toEqual(plan)
+    expect(session.busy).toBe(false)
+  })
+
+  it('rejects malformed execution data without displaying completion', async () => {
+    const { store, session } = await prepared()
+    commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: { pause: null } })
+    await store.executePlan(path)
+    expect(commands.executeRebasePlan).toHaveBeenCalledTimes(1)
+    expect(session.error?.code).toBe('validation')
+    expect(session.execution).toBeNull()
+    expect(session.executionFailed).toBe(true)
+    expect(session.plan).toEqual(plan)
+  })
+
+  it('ignores a superseded build response by generation', async () => {
+    const store = useRebaseStore()
+    const session = store.sessionFor(path)
+    let resolve!: (result: unknown) => void
+    commands.buildRebasePlan.mockReturnValue(new Promise((done) => { resolve = done }))
+    const loading = store.buildPlan(path)
+    session.generation++
+    session.busy = false
+    resolve({ status: 'ok', data: plan })
+    await loading
+    expect(commands.buildRebasePlan).toHaveBeenCalledTimes(1)
+    expect(session.plan).toBeNull()
+  })
+})

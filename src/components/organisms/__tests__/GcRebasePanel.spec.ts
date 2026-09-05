@@ -1,0 +1,121 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
+import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
+import { REBASE_ACTIONS, REBASE_COPY } from '@/constants/rebase'
+import { useRebaseStore } from '@/stores/rebase'
+import { useRepositoryStore } from '@/stores/repository'
+import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
+
+const { commands } = vi.hoisted(() => ({ commands: {
+  buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
+  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(),
+} }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+enableAutoUnmount(afterEach)
+beforeEach(() => vi.resetAllMocks())
+
+const path = '/rebase-ui'
+const plan: RebasePlan = {
+  upstreamOid: 'base', headOid: 'head', steps: [
+    { action: 'pick', commitOid: 'one', message: null },
+    { action: 'squash', commitOid: 'two', message: null },
+    { action: 'drop', commitOid: 'three', message: null },
+    { action: 'fixup', commitOid: 'four', message: null },
+  ],
+}
+const paused: RebaseExecution = {
+  sequencerHeadOid: 'replayed-head', appliedStepCount: 3,
+  pause: { sequencerPath: '/retained-sequencer', editCommitOid: 'paused-commit', nextStepIndex: 4 },
+}
+
+function panel(execution: RebaseExecution | null = null) {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  repository.$patch({ repoPath: path, loadState: 'ready' })
+  const store = useRebaseStore(pinia)
+  const session = store.sessionFor(path)
+  session.plan = structuredClone(plan)
+  session.execution = execution
+  const wrapper = mount(GcRebasePanel, { global: { plugins: [pinia] } })
+  return { wrapper, store, session, repository }
+}
+
+describe('GcRebasePanel', () => {
+  it('renders a distinct paused state with the received commit and next step index', () => {
+    const { wrapper } = panel(paused)
+    const status = wrapper.get('[role="status"]')
+    expect(status.text()).toContain(REBASE_COPY.paused)
+    expect(status.text()).toContain('paused-commit')
+    expect(status.text()).toContain('/retained-sequencer')
+    expect(status.text()).toContain(REBASE_COPY.next)
+    expect(status.findAll('dd')).toHaveLength(5)
+    expect(status.findAll('dd').map((entry) => entry.text())).toEqual([
+      'replayed-head', '3', 'paused-commit', '4', '/retained-sequencer',
+    ])
+    expect(status.text()).toContain(REBASE_COPY.continue)
+    expect(wrapper.text()).not.toContain(REBASE_COPY.completed)
+  })
+
+  it('renders completion when execution has no pause', () => {
+    const { wrapper } = panel({ ...paused, pause: null })
+    const status = wrapper.get('[role="status"]')
+    expect(status.text()).toContain(REBASE_COPY.completed)
+    expect(status.text()).toContain('replayed-head')
+    expect(status.text()).not.toContain(REBASE_COPY.continue)
+    expect(status.text()).not.toContain(REBASE_COPY.paused)
+  })
+
+  it('offers all six actions and updates the store from the selector', async () => {
+    const { wrapper, session } = panel()
+    const select = wrapper.get('select')
+    const options = select.findAll('option')
+    expect(options).toHaveLength(6)
+    expect(options.map((option) => option.attributes('value'))).toEqual(REBASE_ACTIONS)
+    await select.setValue('reword')
+    await wrapper.get('textarea').setValue('New message')
+    expect(session.plan?.steps[0]).toEqual({ action: 'reword', commitOid: 'one', message: 'New message' })
+    await select.setValue('pick')
+    expect(session.plan?.steps[0].message).toBeNull()
+  })
+
+  it('reorders the visible steps using the keyboard-accessible move control', async () => {
+    const { wrapper, session } = panel()
+    expect(wrapper.findAllComponents(GcRebaseStep)).toHaveLength(4)
+    await wrapper.getComponent(GcRebaseStep).findAll('button')[1].trigger('click')
+    const rows = wrapper.findAll('[data-rebase-commit]')
+    expect(rows).toHaveLength(4)
+    expect(rows.map((row) => row.attributes('data-rebase-commit'))).toEqual(['two', 'one', 'three', 'four'])
+    expect(session.plan?.steps[0].commitOid).toBe('two')
+    expect(wrapper.text()).toContain(REBASE_COPY.missingGroup)
+  })
+
+  it('shows squash and fixup grouping across dropped commits', () => {
+    const { wrapper } = panel()
+    const groups = wrapper.findAll('[data-rebase-group]')
+    expect(groups).toHaveLength(2)
+    for (const group of groups) expect(group.text()).toBe(`${REBASE_COPY.group} one`)
+    expect(wrapper.text()).toContain(REBASE_COPY.dropped)
+  })
+
+  it('renders typed continuation errors while preserving the pause across repository switches', async () => {
+    const { wrapper, store, repository } = panel(paused)
+    commands.continueRebasePlan.mockResolvedValue({
+      status: 'error', error: { code: 'rebase', message: 'Resolve retained conflicts' },
+    })
+    await wrapper.get('[role="status"] button').trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('Resolve retained conflicts'))
+    expect(wrapper.get('[role="alert"]').text()).toContain('rebase')
+    expect(commands.continueRebasePlan).toHaveBeenCalledWith(path, paused.pause)
+    repository.repoPath = '/another'
+    await nextTick()
+    expect(wrapper.text()).not.toContain(REBASE_COPY.paused)
+    repository.repoPath = path
+    await nextTick()
+    expect(wrapper.text()).toContain(REBASE_COPY.paused)
+    expect(store.sessionFor(path).execution).toEqual(paused)
+  })
+})

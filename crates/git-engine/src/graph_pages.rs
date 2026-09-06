@@ -7,7 +7,7 @@ use git2::Repository;
 use shared_errors::Error;
 use shared_types::{CommitNode, GraphCursor, GraphPage, GraphPageRequest, GraphTruncation};
 
-use crate::commit_graph::{commit_node, commit_walk, order_commit_window};
+use crate::commit_graph::{commit_node, order_commit_window, CommitFrontier};
 use crate::repository::{git_err, open_repository};
 use crate::{capture_commit_graph_refs, CommitGraphRefSnapshot};
 
@@ -116,7 +116,8 @@ impl GraphPageSession {
         let repo = Repository::open(snapshot.repository_id())
             .map_err(|error| git_err(PAGE_OPERATION, error))?;
         let odb = repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
-        let mut walk = commit_walk(&repo, snapshot.tips())?;
+        let mut frontier =
+            CommitFrontier::seeded(&repo, &snapshot, &std::collections::HashMap::new())?;
         let mut nodes = Vec::new();
         let mut resident_bytes = snapshot.repository_id().len();
         for tip in snapshot.tips() {
@@ -128,11 +129,10 @@ impl GraphPageSession {
             return Err(invalid("graph references exceed the session byte budget"));
         }
         let mut truncation = None;
-        for result in walk.by_ref() {
+        while let Some(oid) = frontier.pop() {
             if nodes.len() % CHECKPOINT_INTERVAL == 0 {
                 checkpoint()?;
             }
-            let oid = result.map_err(|error| git_err(PAGE_OPERATION, error))?;
             if nodes.len() == limits.max_nodes {
                 truncation = Some(GraphTruncation::NodeBudgetExhausted);
                 break;
@@ -158,6 +158,7 @@ impl GraphPageSession {
                 break;
             }
             resident_bytes += retained_bytes;
+            frontier.offer_parents(&repo, &node, &std::collections::HashMap::new())?;
             nodes.push(node);
         }
         checkpoint()?;

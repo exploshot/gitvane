@@ -3,7 +3,7 @@ use std::path::Path;
 use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -13,6 +13,15 @@ pub const META_TABLE: TableDefinition<&str, u32> = TableDefinition::new("meta");
 
 pub const COMMIT_GRAPH_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("commit_graph_cache");
+
+pub const COMMIT_NODE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_node_cache_v1");
+
+pub const CACHE_ENTRY_BYTES_TABLE: TableDefinition<&[u8], u64> =
+    TableDefinition::new("cache_entry_bytes_v1");
+
+pub const CACHE_TOTAL_BYTES_TABLE: TableDefinition<&[u8], u64> =
+    TableDefinition::new("cache_total_bytes_v1");
 
 pub const WORKTREE_VIEW_STATE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("worktree_view_state");

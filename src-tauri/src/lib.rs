@@ -1,4 +1,5 @@
 pub mod error;
+pub mod graph_cache;
 pub mod ipc;
 pub mod repository_watch;
 

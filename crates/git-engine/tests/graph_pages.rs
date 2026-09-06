@@ -97,7 +97,7 @@ fn pages_keep_global_retained_topology_across_clock_skew_and_ref_changes() {
 }
 
 #[test]
-fn shallow_boundary_with_unavailable_parent_loads_in_legacy_and_paged_graphs() {
+fn shallow_boundary_with_unavailable_parent_loads_in_initial_and_paged_graphs() {
     let fixture = Fixture::new();
     let unavailable = Oid::from_str("1111111111111111111111111111111111111111").unwrap();
     let boundary = fixture.commit(1, &[unavailable], "shallow boundary");
@@ -251,4 +251,18 @@ fn invalid_first_page_limits_reject_before_opening_or_capturing_history() {
         assert!(matches!(result, Err(Error::Validation { .. })));
         assert_eq!(checkpoints, 0);
     }
+}
+
+#[test]
+fn missing_parent_is_an_error_unless_the_commit_is_a_recorded_shallow_boundary() {
+    let fixture = Fixture::new();
+    let missing = Oid::from_str("1234567890123456789012345678901234567890").unwrap();
+    let tip = fixture.commit(5, &[missing], "corrupt parent");
+    fixture.tip("refs/heads/main", tip);
+    assert_eq!(fixture.repo.references().unwrap().count(), 1);
+    assert!(!fixture.repo.is_shallow());
+    assert!(git_engine::get_commit_graph(fixture.path()).is_err());
+    assert!(
+        GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || Ok(())).is_err()
+    );
 }

@@ -1,6 +1,8 @@
-use std::collections::{BinaryHeap, HashMap};
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::io::Read;
 
-use git2::{ObjectType, Oid, Repository, Sort};
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
 
@@ -46,6 +48,7 @@ impl CommitGraphSeedTip {
 pub struct CommitGraphRefSnapshot {
     repository_id: String,
     tips: Vec<CommitGraphSeedTip>,
+    shallow: HashSet<String>,
 }
 
 impl CommitGraphRefSnapshot {
@@ -56,6 +59,10 @@ impl CommitGraphRefSnapshot {
     pub fn tips(&self) -> &[CommitGraphSeedTip] {
         &self.tips
     }
+
+    pub fn shallow_boundaries(&self) -> impl Iterator<Item = &str> {
+        self.shallow.iter().map(String::as_str)
+    }
 }
 
 pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
@@ -63,41 +70,184 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
     get_commit_graph_from_snapshot(&snapshot)
 }
 
+#[derive(Debug)]
+pub struct CommitGraphBuild {
+    pub nodes: Vec<CommitNode>,
+    pub new_nodes: Vec<CommitNode>,
+}
+
 pub fn get_commit_graph_from_snapshot(
     snapshot: &CommitGraphRefSnapshot,
 ) -> Result<Vec<CommitNode>, Error> {
+    Ok(get_commit_graph_from_snapshot_with_cache(snapshot, Vec::new())?.nodes)
+}
+
+pub fn get_commit_graph_from_snapshot_with_cache(
+    snapshot: &CommitGraphRefSnapshot,
+    cached_nodes: Vec<CommitNode>,
+) -> Result<CommitGraphBuild, Error> {
     let repo = Repository::open(snapshot.repository_id())
         .map_err(|err| git_err(REPOSITORY_ID_OPERATION, err))?;
-
-    let window = collect_commit_window(&repo, snapshot.tips())?;
-    let order = topological_window_order(&window)?;
-    apply_window_order(window, &order)
-}
-
-fn collect_commit_window(
-    repo: &Repository,
-    tips: &[CommitGraphSeedTip],
-) -> Result<Vec<CommitNode>, Error> {
-    let mut walk = commit_walk(repo, tips)?;
+    let mut cached = HashMap::new();
+    for node in cached_nodes {
+        Oid::from_str(&node.sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        if cached.insert(node.sha.clone(), node).is_some() {
+            return Err(Error::Validation {
+                reason: "commit cache returned a duplicate object".to_string(),
+            });
+        }
+    }
+    let mut frontier = CommitFrontier::seeded(&repo, snapshot, &cached)?;
     let mut window = Vec::new();
-    for result in walk.by_ref().take(MAX_COMMIT_GRAPH_NODES) {
-        window.push(commit_node(repo, result.map_err(|error| git_err("revwalk_next", error))?)?);
+    let mut new_nodes = Vec::new();
+    while window.len() < MAX_COMMIT_GRAPH_NODES {
+        let Some(oid) = frontier.pop() else { break };
+        let node = match cached.get(&oid.to_string()) {
+            Some(node) => node.clone(),
+            None => {
+                let node = commit_node(&repo, oid)?;
+                new_nodes.push(node.clone());
+                node
+            }
+        };
+        frontier.offer_parents(&repo, &node, &cached)?;
+        window.push(node);
     }
-    Ok(window)
+    Ok(CommitGraphBuild { nodes: order_commit_window(window)?, new_nodes })
 }
 
-pub(crate) fn commit_walk<'repo>(
-    repo: &'repo Repository,
-    tips: &[CommitGraphSeedTip],
-) -> Result<git2::Revwalk<'repo>, Error> {
-    let mut walk = repo.revwalk().map_err(|error| git_err("revwalk", error))?;
-    walk.set_sorting(Sort::NONE).map_err(|error| git_err("revwalk_sort", error))?;
-    for tip in tips {
-        let oid = Oid::from_str(tip.target_oid())
-            .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;
-        walk.push(oid).map_err(|error| git_err("revwalk_push", error))?;
+pub(crate) struct CommitFrontier {
+    visited: HashSet<Oid>,
+    heap: BinaryHeap<FrontierEntry>,
+    shallow: HashSet<String>,
+}
+
+impl CommitFrontier {
+    pub(crate) fn seeded(
+        repo: &Repository,
+        snapshot: &CommitGraphRefSnapshot,
+        cached: &HashMap<String, CommitNode>,
+    ) -> Result<Self, Error> {
+        let mut frontier = Self {
+            visited: HashSet::new(),
+            heap: BinaryHeap::new(),
+            shallow: snapshot.shallow.clone(),
+        };
+        for tip in snapshot.tips() {
+            let oid = Oid::from_str(tip.target_oid())
+                .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;
+            frontier.offer(repo, oid, cached)?;
+        }
+        Ok(frontier)
     }
-    Ok(walk)
+
+    pub(crate) fn pop(&mut self) -> Option<Oid> {
+        self.heap.pop().map(|entry| entry.oid)
+    }
+
+    pub(crate) fn offer_parents(
+        &mut self,
+        repo: &Repository,
+        node: &CommitNode,
+        cached: &HashMap<String, CommitNode>,
+    ) -> Result<(), Error> {
+        if self.shallow.contains(&node.sha) {
+            return Ok(());
+        }
+        for parent_sha in &node.parents {
+            let parent_oid =
+                Oid::from_str(parent_sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+            self.offer(repo, parent_oid, cached)?;
+        }
+        Ok(())
+    }
+
+    fn offer(
+        &mut self,
+        repo: &Repository,
+        oid: Oid,
+        cached: &HashMap<String, CommitNode>,
+    ) -> Result<(), Error> {
+        if !self.visited.insert(oid) {
+            return Ok(());
+        }
+        let timestamp = match cached.get(&oid.to_string()) {
+            Some(node) => node.committer.timestamp,
+            None => repo
+                .find_commit(oid)
+                .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?
+                .committer()
+                .when()
+                .seconds(),
+        };
+        self.heap.push(FrontierEntry { timestamp, sha: oid.to_string(), oid });
+        Ok(())
+    }
+}
+
+fn shallow_boundaries(repo: &Repository) -> Result<HashSet<String>, Error> {
+    if !repo.is_shallow() {
+        return Ok(HashSet::new());
+    }
+    let common = if repo.is_worktree() {
+        let path = repo.path().join("commondir");
+        let value = std::fs::read_to_string(&path).map_err(|error| Error::Repo {
+            operation: "graph_shallow_boundary",
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+        repo.path().join(value.trim_end_matches(['\r', '\n']))
+    } else {
+        repo.path().to_path_buf()
+    };
+    let path = common.join("shallow");
+    let limit = MAX_GRAPH_SEED_TIPS * (git2::Oid::zero().to_string().len() + 1);
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take((limit + 1) as u64).read_to_string(&mut text))
+        .map_err(|error| Error::Repo {
+            operation: "graph_shallow_boundary",
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+    if text.len() > limit {
+        return Err(Error::Validation {
+            reason: "shallow boundaries exceed the graph budget".to_string(),
+        });
+    }
+    text.lines()
+        .map(|line| {
+            Oid::from_str(line)
+                .map(|oid| oid.to_string())
+                .map_err(|error| git_err("graph_shallow_boundary", error))
+        })
+        .collect()
+}
+
+struct FrontierEntry {
+    timestamp: i64,
+    sha: String,
+    oid: Oid,
+}
+
+impl PartialEq for FrontierEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.timestamp == other.timestamp && self.sha == other.sha
+    }
+}
+
+impl Eq for FrontierEntry {}
+
+impl PartialOrd for FrontierEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FrontierEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.timestamp.cmp(&other.timestamp).then_with(|| self.sha.cmp(&other.sha))
+    }
 }
 
 fn order_error(detail: &str) -> Error {
@@ -191,7 +341,7 @@ pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapsh
         })
         .collect();
 
-    Ok(CommitGraphRefSnapshot { repository_id, tips })
+    Ok(CommitGraphRefSnapshot { repository_id, tips, shallow: shallow_boundaries(&repo)? })
 }
 
 struct SeedTip {

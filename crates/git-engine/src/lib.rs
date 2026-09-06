@@ -24,7 +24,8 @@ pub use checkout::{checkout_branch, create_branch, delete_branch};
 pub use commit::{amend_commit, create_commit};
 pub use commit_graph::{
     capture_commit_graph_refs, get_commit_graph, get_commit_graph_from_snapshot,
-    CommitGraphRefSnapshot, CommitGraphSeedTip,
+    get_commit_graph_from_snapshot_with_cache, CommitGraphBuild, CommitGraphRefSnapshot,
+    CommitGraphSeedTip,
 };
 pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use credentials::{

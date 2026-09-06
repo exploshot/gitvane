@@ -295,3 +295,51 @@ fn get_commit_graph_returns_an_empty_graph_for_an_empty_repository() {
     );
     assert!(nodes.is_empty(), "empty repository graph must contain no nodes");
 }
+
+#[test]
+fn incremental_metadata_cache_reuses_ancestors_when_a_non_head_ref_moves() {
+    let fixture = build_fixture("incremental-metadata");
+    let base_oid = commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
+    let base = fixture.repo.find_commit(base_oid).expect("base commit");
+    let remote_oid = commit(&fixture.repo, None, REMOTE_CONTENT, "remote", &[&base]);
+    fixture.repo.reference(REMOTE_FEATURE_REF, remote_oid, true, "remote").expect("ref");
+    let snapshot = git_engine::capture_commit_graph_refs(repo_path(&fixture)).expect("snapshot");
+    let first = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, Vec::new())
+        .expect("cold build");
+    assert_eq!(first.nodes.len(), 2);
+    assert_eq!(first.new_nodes.len(), 2);
+    let remote = fixture.repo.find_commit(remote_oid).expect("remote commit");
+    let next_oid = commit(&fixture.repo, None, TAG_CONTENT, "fetch advances remote", &[&remote]);
+    fixture.repo.reference(REMOTE_FEATURE_REF, next_oid, true, "fetch").expect("move ref");
+    assert_eq!(fixture.repo.head().expect("head").target(), Some(base_oid));
+    let snapshot = git_engine::capture_commit_graph_refs(repo_path(&fixture)).expect("snapshot");
+    let second =
+        git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, first.nodes.clone())
+            .expect("incremental build");
+    assert_eq!(second.new_nodes.len(), 1);
+    assert_eq!(second.new_nodes[0].sha, next_oid.to_string());
+    assert_eq!(
+        second.nodes,
+        git_engine::get_commit_graph(repo_path(&fixture)).expect("fresh graph")
+    );
+    fixture.repo.find_reference(REMOTE_FEATURE_REF).expect("ref").delete().expect("delete ref");
+    let snapshot = git_engine::capture_commit_graph_refs(repo_path(&fixture)).expect("snapshot");
+    let third =
+        git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, second.nodes.clone())
+            .expect("delete refresh");
+    assert_eq!(third.nodes.len(), 1);
+    assert_eq!(third.nodes[0].sha, base_oid.to_string());
+    assert!(third.new_nodes.is_empty());
+}
+
+#[test]
+fn incremental_metadata_cache_rejects_duplicate_objects() {
+    let fixture = build_fixture("incremental-errors");
+    commit(&fixture.repo, Some("HEAD"), BASE_CONTENT, "base", &[]);
+    let snapshot = git_engine::capture_commit_graph_refs(repo_path(&fixture)).expect("snapshot");
+    let nodes = git_engine::get_commit_graph_from_snapshot(&snapshot).expect("cold graph");
+    assert_eq!(nodes.len(), 1);
+    let duplicate = vec![nodes[0].clone(), nodes[0].clone()];
+    let result = git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, duplicate);
+    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
+}

@@ -102,8 +102,10 @@ fn main() {
             }
             let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
             app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
-            let store_handle = store::open_app_store(&app_data_dir)?;
-            let store_managed = app.manage(std::sync::Arc::new(store_handle));
+            let store_handle = Arc::new(store::open_app_store(&app_data_dir)?);
+            let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
+            app.manage(Arc::new(graph_cache));
+            let store_managed = app.manage(store_handle);
             if !store_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {
                     detail: "commit graph store state is already managed".to_string(),
@@ -150,6 +152,14 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
                     Ok(()) => {
+                        let cache = Arc::clone(
+                            app.state::<Arc<ngg::graph_cache::GraphCacheService>>().inner(),
+                        );
+                        match tauri::async_runtime::spawn_blocking(move || cache.shutdown()).await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => eprintln!("graph cache shutdown failed: {error}"),
+                            Err(error) => eprintln!("graph cache shutdown worker failed: {error}"),
+                        }
                         drained.store(true, Ordering::Release);
                         match code {
                             Some(code) => app.exit(code),

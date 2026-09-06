@@ -41,18 +41,13 @@ fn validate_repository_directory(repo_path: &str) -> shared_errors::Result<()> {
 #[specta::specta]
 pub async fn get_commit_graph(
     repo_path: String,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
 ) -> Result<Vec<CommitNode>, IpcError> {
-    let store_handle = Arc::clone(store_handle.inner());
+    let graph_cache = Arc::clone(graph_cache.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
         validate_repository_directory(&repo_path)?;
         let snapshot = git_engine::capture_commit_graph_refs(&repo_path)?;
-        let cache_seed_tips: Vec<_> =
-            snapshot.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
-        let cache_key = store::commit_graph_cache_key(snapshot.repository_id(), &cache_seed_tips);
-        store::get_or_compute_commit_graph(store_handle.as_ref(), &cache_key, || {
-            git_engine::get_commit_graph_from_snapshot(&snapshot)
-        })
+        graph_cache.load(&snapshot)
     })
     .await
 }

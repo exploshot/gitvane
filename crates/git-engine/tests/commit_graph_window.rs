@@ -20,6 +20,10 @@ const CHAIN_TIMESTAMP_STEP: i64 = 60;
 const NEWEST_WINDOW_INDEX: usize = 0;
 const MINIMUM_SKEWED_EDGES: usize = 1;
 const MINIMUM_IN_WINDOW_EDGES: usize = 1;
+const MULTI_TIP_BRANCH_COUNT: usize = 6;
+const MULTI_TIP_CHAIN_LENGTH: usize = 900;
+const MULTI_TIP_TIMESTAMP_STRIDE: i64 = MULTI_TIP_BRANCH_COUNT as i64;
+const MULTI_TIP_MINIMUM_PER_BRANCH: usize = 800;
 
 struct Fixture {
     repo: Repository,
@@ -189,4 +193,63 @@ fn commit_graph_caps_the_window_at_the_newest_commits() {
         graph_population - 1,
         "a linear window must expose one in-window parent edge per commit below the tip"
     );
+}
+
+#[test]
+fn commit_graph_window_spans_every_divergent_branch_by_recency() {
+    let fixture = Fixture::new();
+    let mut tips = Vec::with_capacity(MULTI_TIP_BRANCH_COUNT);
+    for branch in 0..MULTI_TIP_BRANCH_COUNT {
+        let mut previous: Option<Oid> = None;
+        let mut tip = None;
+        for step in 0..MULTI_TIP_CHAIN_LENGTH {
+            let parents: Vec<Oid> = previous.into_iter().collect();
+            let timestamp =
+                ROOT_TIMESTAMP + (step as i64) * MULTI_TIP_TIMESTAMP_STRIDE + branch as i64;
+            let oid = fixture.commit(&format!("branch {branch} step {step}"), timestamp, &parents);
+            previous = Some(oid);
+            tip = Some(oid);
+        }
+        let tip = tip.expect("branch tip");
+        fixture.reference(&format!("refs/heads/branch-{branch}"), tip);
+        tips.push(tip);
+    }
+
+    let expected_total = MULTI_TIP_BRANCH_COUNT * MULTI_TIP_CHAIN_LENGTH;
+    let fixture_population = fixture.reachable_commit_population();
+    assert_eq!(fixture_population, expected_total, "fixture must contain every seeded commit");
+    assert!(
+        fixture_population > EXPECTED_COMMIT_GRAPH_NODE_CAP,
+        "fixture must exceed the window cap, population {fixture_population}"
+    );
+
+    let nodes = git_engine::get_commit_graph(fixture.path()).expect("commit graph");
+    assert_eq!(
+        nodes.len(),
+        EXPECTED_COMMIT_GRAPH_NODE_CAP,
+        "the window must stop at the node cap regardless of branch count"
+    );
+
+    let indices = index_by_sha(&nodes);
+    for (branch, tip) in tips.iter().enumerate() {
+        assert!(
+            window_index(&indices, *tip).is_some(),
+            "branch {branch}'s own newest commit must survive the window"
+        );
+    }
+
+    let mut per_branch_counts = vec![0usize; MULTI_TIP_BRANCH_COUNT];
+    for node in &nodes {
+        let branch = (node.committer.timestamp - ROOT_TIMESTAMP)
+            .rem_euclid(MULTI_TIP_TIMESTAMP_STRIDE) as usize;
+        per_branch_counts[branch] += 1;
+    }
+    for (branch, count) in per_branch_counts.iter().enumerate() {
+        assert!(
+            *count >= MULTI_TIP_MINIMUM_PER_BRANCH,
+            "branch {branch} contributed only {count} of {MULTI_TIP_CHAIN_LENGTH} commits to \
+             the window; a cross-branch recency merge must not let tip push order starve a \
+             branch (NGG-167)"
+        );
+    }
 }

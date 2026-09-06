@@ -10,6 +10,13 @@ enableAutoUnmount(afterEach)
 
 const FORMER_LANE_LIMIT = 24
 const PIXEL_RATIO = 2
+let nextFrame = 0
+const frames = new Map<number, FrameRequestCallback>()
+function flushFrames(): void {
+  const pending = [...frames.values()]
+  frames.clear()
+  pending.forEach(callback => callback(0))
+}
 const context = {
   setTransform: vi.fn<CanvasRenderingContext2D['setTransform']>(),
   clearRect: vi.fn<CanvasRenderingContext2D['clearRect']>(),
@@ -29,6 +36,9 @@ const context = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  frames.clear()
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id) })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
   vi.stubGlobal('devicePixelRatio', PIXEL_RATIO)
 })
@@ -74,8 +84,10 @@ describe('GcCommitGraphCanvas', () => {
     expect(context.arc).toHaveBeenNthCalledWith(1, x, COMMIT_ROW_HEIGHT_PX / 2, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
     expect(context.arc).toHaveBeenNthCalledWith(2, x, COMMIT_ROW_HEIGHT_PX * 1.5, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
     await wrapper.setProps({ rowOffset: 9 })
+    flushFrames()
     expect(context.moveTo).toHaveBeenLastCalledWith(x, COMMIT_ROW_HEIGHT_PX * 1.5)
     await wrapper.setProps({ rowHeight: COMMIT_ROW_HEIGHT_PX * 2 })
+    flushFrames()
     expect(context.moveTo).toHaveBeenLastCalledWith(x, COMMIT_ROW_HEIGHT_PX * 3)
   })
 
@@ -88,14 +100,14 @@ describe('GcCommitGraphCanvas', () => {
     expect(context.arc).not.toHaveBeenCalled()
   })
 
-  it('draws a spanning edge from an off-window child without clamping either endpoint', async () => {
+  it('clamps spanning edges to one row outside the visible canvas', async () => {
     const rows: CommitGraphRow[] = [{ sha: 'visible', row: 20, lane: 0, edges: [] }]
     const edgeRows: CommitGraphRow[] = [
       { sha: 'child', row: 0, lane: 0, edges: [{ parentSha: 'parent', parentRow: 40, parentLane: 1 }] },
     ]
     const wrapper = mountCanvas(rows, edgeRows, 20, 2)
-    const startY = -COMMIT_ROW_HEIGHT_PX * 19.5
-    const endY = COMMIT_ROW_HEIGHT_PX * 20.5
+    const startY = -COMMIT_ROW_HEIGHT_PX
+    const endY = COMMIT_ROW_HEIGHT_PX * 2
     const startX = COMMIT_GRAPH_LANE_WIDTH_PX / 2
     const endX = COMMIT_GRAPH_LANE_WIDTH_PX * 1.5
     const midY = (startY + endY) / 2
@@ -106,9 +118,24 @@ describe('GcCommitGraphCanvas', () => {
     expect(context.arc.mock.calls).toHaveLength(wrapper.props('rows').length)
     expect(context.arc).toHaveBeenCalledWith(startX, COMMIT_ROW_HEIGHT_PX / 2, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
     await wrapper.setProps({ rowOffset: 21 })
+    flushFrames()
     expect(context.bezierCurveTo).toHaveBeenLastCalledWith(
-      startX, midY - COMMIT_ROW_HEIGHT_PX, endX, midY - COMMIT_ROW_HEIGHT_PX, endX, endY - COMMIT_ROW_HEIGHT_PX,
+      startX, midY, endX, midY, endX, endY,
     )
+  })
+
+  it('coalesces prop updates into one frame and cancels pending work on unmount', async () => {
+    const rows: CommitGraphRow[] = [{ sha: 'visible', row: 20, lane: 0, edges: [] }]
+    const wrapper = mountCanvas(rows, rows, 20)
+    await wrapper.setProps({ rowOffset: 21 })
+    await wrapper.setProps({ rowOffset: 22 })
+    expect(frames.size).toBe(1)
+    expect(context.clearRect).toHaveBeenCalledTimes(1)
+    flushFrames()
+    expect(context.clearRect).toHaveBeenCalledTimes(2)
+    await wrapper.setProps({ rowOffset: 23 })
+    wrapper.unmount()
+    expect(frames.size).toBe(0)
   })
 
   it('keeps all nodes and original lane identities while marking projected overflow', () => {

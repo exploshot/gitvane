@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, renderedGraphLaneCount, projectedGraphLane } from '@/constants/graph'
@@ -16,6 +16,12 @@ const props = defineProps<{
 }>()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+let frame: number | null = null
+
+function scheduleDraw(): void {
+  if (frame !== null) return
+  frame = requestAnimationFrame(() => { frame = null; draw() })
+}
 
 function laneColor(lane: number): string {
   const color = COMMIT_GRAPH_LANE_COLORS[lane % COMMIT_GRAPH_LANE_COLORS.length]
@@ -50,9 +56,9 @@ function draw(): void {
   ctx.clearRect(0, 0, width, height)
 
   props.edgeRows.forEach((row) => {
-    const y = rowY(row.row)
+    const y = Math.max(-props.rowHeight, Math.min(height + props.rowHeight, rowY(row.row)))
     row.edges.forEach((edge) => {
-      const parentY = rowY(edge.parentRow)
+      const parentY = Math.max(-props.rowHeight, Math.min(height + props.rowHeight, rowY(edge.parentRow)))
       ctx.setLineDash(row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT || edge.parentLane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT ? COMMIT_GRAPH_OVERFLOW_DASH : [])
       ctx.strokeStyle = laneColor(row.lane)
       ctx.lineWidth = COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX
@@ -86,7 +92,8 @@ function draw(): void {
 }
 
 onMounted(draw)
-watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props.laneCount], draw)
+watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props.laneCount], scheduleDraw)
+onBeforeUnmount(() => { if (frame !== null) cancelAnimationFrame(frame) })
 </script>
 
 <template>

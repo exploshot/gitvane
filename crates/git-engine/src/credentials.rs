@@ -104,7 +104,8 @@ impl RemoteIdentity {
                         reason: UNSUPPORTED_REMOTE_SCHEME.to_string(),
                     });
                 }
-                let host = after_userinfo(up_to(without_ipv6_literal(url)?, PORT_SEPARATOR));
+                let authority = without_ipv6_literal(up_to(url, PORT_SEPARATOR))?;
+                let host = after_userinfo(authority);
                 Ok(Self::new(RemoteScheme::Ssh, validated_host(host)?, SSH_DEFAULT_PORT))
             }
         }

@@ -155,6 +155,8 @@ const ZERO_PORT_URL: &str = "https://example.test:0/org/repo.git";
 const IPV6_URL: &str = "https://[2001:db8::1]/org/repo.git";
 const IPV6_PORT_URL: &str = "https://[2001:db8::1]:8443/org/repo.git";
 const IPV6_SCP_URL: &str = "[2001:db8::1]:org/repo.git";
+const SCP_BRACKETED_PATH_URL: &str = "git@git.example.test:repos/[wip]/tool.git";
+const SCP_BRACKETED_PATH_HOST: &str = "git.example.test";
 const UNSUPPORTED_SCHEME_REASON: &str =
     "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
 const MALFORMED_HOST_REASON: &str = "remote URL host is malformed";
@@ -200,6 +202,15 @@ fn parse_normalises_an_scp_style_remote_to_ssh() -> Result<()> {
     let identity = RemoteIdentity::parse(SCP_URL)?;
     assert_eq!(identity.scheme(), RemoteScheme::Ssh);
     assert_eq!(identity.host(), SCP_HOST);
+    assert_eq!(identity.port(), SSH_DEFAULT_PORT);
+    Ok(())
+}
+
+#[test]
+fn parse_accepts_an_scp_style_remote_whose_path_contains_brackets() -> Result<()> {
+    let identity = RemoteIdentity::parse(SCP_BRACKETED_PATH_URL)?;
+    assert_eq!(identity.scheme(), RemoteScheme::Ssh);
+    assert_eq!(identity.host(), SCP_BRACKETED_PATH_HOST);
     assert_eq!(identity.port(), SSH_DEFAULT_PORT);
     Ok(())
 }

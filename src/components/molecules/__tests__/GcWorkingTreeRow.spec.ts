@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { REPOSITORY_STATUS_COPY, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
+import { REPOSITORY_STATUS_COPY, STATUS_CODE_LETTERS, STATUS_CODE_TONES } from '@/constants/repositoryStatus'
 import {
   WORKING_TREE_COLUMN_TRACKS, WORKING_TREE_COPY, WORKING_TREE_GRID_TEMPLATE, WORKING_TREE_GROUP_LANES,
   WORKING_TREE_GROUP_TONES, WORKING_TREE_ROW_TEMPLATE, WORKING_TREE_SELECT_TEMPLATE,
@@ -35,13 +35,15 @@ describe('GcWorkingTreeRow', () => {
     const lanes = wrapper.findAll(`.${WORKING_TREE_GROUP_LANES.staged}`)
     expect(lanes).toHaveLength(1)
     expect(lanes[0].attributes('aria-hidden')).toBe('true')
-    const labels = wrapper.findAll(`.${WORKING_TREE_GROUP_TONES.staged}`)
+    const labels = wrapper.findAll(`[data-status-group-label].${WORKING_TREE_GROUP_TONES.staged}`)
     expect(labels).toHaveLength(1)
     expect(labels[0].text()).toBe(REPOSITORY_STATUS_COPY.groups.staged)
     const code = wrapper.get('[data-status-code]')
     expect(code.text()).toBe(STATUS_CODE_LETTERS.added)
     expect(code.attributes('data-status')).toBe('added')
     expect(code.attributes('aria-label')).toBe(REPOSITORY_STATUS_COPY.statuses.added)
+    expect(code.classes()).toContain(STATUS_CODE_TONES.added)
+    expect(code.attributes('data-status-group-label')).toBeUndefined()
   })
 
   it('keeps the action mounted and reveals it on hover or selection', () => {

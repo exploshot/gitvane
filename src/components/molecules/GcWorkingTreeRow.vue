@@ -42,7 +42,7 @@ const emit = defineEmits<{ select: [] }>()
     >
       <span class="flex min-w-0 items-center gap-gc-6 overflow-hidden px-gc-8">
         <span aria-hidden="true" :class="WORKING_TREE_GROUP_LANES[group]" class="h-gc-11 w-gc-2 shrink-0 rounded-gc-1" />
-        <span :class="WORKING_TREE_GROUP_TONES[group]" class="truncate text-gc-10 uppercase tracking-gc-column">{{ REPOSITORY_STATUS_COPY.groups[group] }}</span>
+        <span data-status-group-label :class="WORKING_TREE_GROUP_TONES[group]" class="truncate text-gc-10 uppercase tracking-gc-column">{{ REPOSITORY_STATUS_COPY.groups[group] }}</span>
       </span>
       <span class="flex min-w-0 items-center px-gc-8"><GcStatusCode :status="status" /></span>
       <span class="min-w-0 truncate px-gc-8 font-mono text-gc-11_5 text-tx2">{{ label }}</span>

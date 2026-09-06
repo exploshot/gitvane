@@ -45,5 +45,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::get_worktree_state,
         ipc::get_worktree_view_state,
         ipc::save_worktree_view_state,
+        ipc::get_app_settings,
+        ipc::save_app_settings,
+        ipc::get_workspace_session,
+        ipc::save_workspace_session,
+        ipc::get_store_identity,
+        ipc::get_application_identity,
     ])
 }

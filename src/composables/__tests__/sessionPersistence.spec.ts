@@ -1,0 +1,184 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import {
+  persistSession,
+  resetSessionPersistence,
+  restoreSession,
+  sessionSnapshot,
+  useSessionPersistence,
+} from '@/composables/useSessionPersistence'
+import { SETTINGS_COPY } from '@/constants/settings'
+import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+
+const commands = vi.hoisted(() => ({
+  getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const PRESENT_REPO = '/Volumes/repos/next-git-gui'
+const ABSENT_REPO = '/Volumes/repos/detached-drive'
+const session = {
+  tabs: [
+    { id: 'tab-1', title: 'next-git-gui', repositoryPath: PRESENT_REPO, surface: 'rebase' },
+    { id: 'tab-2', title: 'detached-drive', repositoryPath: ABSENT_REPO, surface: 'conflicts' },
+  ],
+  activeTabId: 'tab-2',
+}
+
+function stubLoadRepository(failingPath: string | null): void {
+  const repository = useRepositoryStore()
+  vi.spyOn(repository, 'loadRepository').mockImplementation(async (repoPath: string) => {
+    if (repoPath === failingPath) {
+      repository.loadState = 'error'
+      repository.error = { code: 'repo', message: 'no such directory' }
+      return
+    }
+    repository.loadState = 'ready'
+    repository.error = null
+  })
+}
+
+function enableRestore(): void {
+  useSettingsStore().settings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'comfortable' } }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  resetSessionPersistence()
+  commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
+  commands.saveWorkspaceSession.mockResolvedValue({ status: 'ok', data: null })
+})
+
+describe('session restore', () => {
+  it('does not restore when the setting is off', async () => {
+    expect(await restoreSession()).toBe(false)
+    expect(commands.getWorkspaceSession).not.toHaveBeenCalled()
+    expect(useWorkspaceStore().tabCount).toBe(0)
+  })
+
+  it('restores every tab, its surface, and loads the stored active repository', async () => {
+    enableRestore()
+    stubLoadRepository(null)
+
+    expect(await restoreSession()).toBe(true)
+
+    const workspace = useWorkspaceStore()
+    const shell = useShellStore()
+    const active = workspace.repositoryTabFor(ABSENT_REPO)
+    expect(workspace.tabCount).toBe(session.tabs.length)
+    expect(workspace.activeTabId).toBe(active?.id)
+    expect(shell.repositorySurface).toBe('conflicts')
+    expect(shell.tabStates[workspace.repositoryTabFor(PRESENT_REPO)?.id ?? '']?.repositorySurface).toBe('rebase')
+    expect(useRepositoryStore().loadRepository).toHaveBeenCalledWith(ABSENT_REPO, active?.id)
+  })
+
+  it('retains a tab whose repository fails to load and surfaces the reason', async () => {
+    enableRestore()
+    stubLoadRepository(ABSENT_REPO)
+
+    expect(await restoreSession()).toBe(true)
+
+    const workspace = useWorkspaceStore()
+    expect(workspace.tabCount).toBe(session.tabs.length)
+    expect(workspace.repositoryTabFor(ABSENT_REPO)?.available).toBe(false)
+    expect(useSettingsStore().sessionError).toContain(ABSENT_REPO)
+    expect(useSettingsStore().sessionError).toContain('no such directory')
+  })
+
+  it('rejects an unknown stored surface instead of trusting the durable payload', async () => {
+    enableRestore()
+    stubLoadRepository(null)
+    commands.getWorkspaceSession.mockResolvedValue({
+      status: 'ok',
+      data: { tabs: [{ id: 'tab-1', title: 'x', repositoryPath: PRESENT_REPO, surface: '../../etc' }], activeTabId: 'tab-1' },
+    })
+
+    expect(await restoreSession()).toBe(true)
+    expect(useShellStore().repositorySurface).toBe('graph')
+  })
+
+  it('surfaces a rejected read instead of reporting a restored session', async () => {
+    enableRestore()
+    commands.getWorkspaceSession.mockRejectedValue(new Error('bridge closed'))
+
+    expect(await restoreSession()).toBe(false)
+    expect(useWorkspaceStore().tabCount).toBe(0)
+    expect(useSettingsStore().sessionError).toBe(`${SETTINGS_COPY.sessionLoadFailed} bridge closed`)
+  })
+})
+
+describe('session persistence', () => {
+  it('serializes the live tabs into the durable session payload', async () => {
+    const workspace = useWorkspaceStore()
+    const first = workspace.openRepositoryTab(PRESENT_REPO)
+
+    expect(await persistSession()).toBe(true)
+
+    const snapshot = sessionSnapshot()
+    expect(snapshot.tabs.map((tab) => tab.repositoryPath)).toEqual([PRESENT_REPO])
+    expect(snapshot.activeTabId).toBe(first)
+    expect(commands.saveWorkspaceSession).toHaveBeenCalledWith(snapshot)
+  })
+
+  it('surfaces a failed write instead of reporting a saved session', async () => {
+    commands.saveWorkspaceSession.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
+
+    expect(await persistSession()).toBe(false)
+    expect(useSettingsStore().sessionError).toBe(`${SETTINGS_COPY.sessionSaveFailed} disk full`)
+  })
+
+  it('surfaces a rejected write promise', async () => {
+    commands.saveWorkspaceSession.mockRejectedValue(new Error('bridge closed'))
+    useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
+
+    expect(await persistSession()).toBe(false)
+    expect(useSettingsStore().sessionError).toBe(`${SETTINGS_COPY.sessionSaveFailed} bridge closed`)
+  })
+
+  it('collapses concurrent saves and writes the latest snapshot last', async () => {
+    const workspace = useWorkspaceStore()
+    const writes: unknown[] = []
+    let release = (): void => undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    commands.saveWorkspaceSession.mockImplementation(async (payload: { tabs: unknown[] }) => {
+      writes.push(payload.tabs.length)
+      await gate
+      return { status: 'ok', data: null }
+    })
+
+    workspace.openRepositoryTab(PRESENT_REPO)
+    const first = persistSession()
+    workspace.openRepositoryTab(ABSENT_REPO)
+    const second = persistSession()
+    release()
+
+    expect(await first).toBe(true)
+    expect(await second).toBe(true)
+    expect(writes).toEqual([1, 2])
+  })
+
+  it('does not write a partial session before restoration has settled', async () => {
+    enableRestore()
+    stubLoadRepository(null)
+    useSessionPersistence()
+
+    useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
+    await nextTick()
+    expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
+
+    await restoreSession()
+    useWorkspaceStore().openRepositoryTab('/Volumes/repos/late')
+    await nextTick()
+    await persistSession()
+
+    const written = commands.saveWorkspaceSession.mock.calls.at(-1)?.[0]
+    expect(written.tabs.map((tab: { repositoryPath: string }) => tab.repositoryPath)).toContain('/Volumes/repos/late')
+  })
+})

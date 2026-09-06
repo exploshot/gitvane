@@ -1,7 +1,17 @@
 import { shallowMount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+
+const commands = vi.hoisted(() => ({
+  getAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } } }),
+  saveAppSettings: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+  getWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+  saveWorkspaceSession: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+  getStoreIdentity: vi.fn().mockResolvedValue({ status: 'error', error: { code: 'store', message: 'unavailable' } }),
+  getApplicationIdentity: vi.fn().mockResolvedValue({ status: 'error', error: { code: 'store', message: 'unavailable' } }),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import App from '@/App.vue'
 import { useRepositoryStore } from '@/stores/repository'

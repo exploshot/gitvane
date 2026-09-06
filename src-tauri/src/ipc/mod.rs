@@ -8,16 +8,16 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, CheckoutOutcome, CheckoutRequest,
     CommitNode, CommitOutcome, CommitRequest, ConflictResolution, DiffContextRequest, DiffFile,
     DiffLine, DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, HunkSelection,
-    JobCancelRequest, JobId, JobProgress, MergeConflict, PushOutcome, PushRequest, RebaseExecution,
-    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryStatus,
-    Worktree,
-    WorktreeState, WorktreeViewState,
+    AppSettings, ApplicationIdentity, JobCancelRequest, JobId, JobProgress, MergeConflict, PushOutcome, PushRequest, RebaseExecution,
+    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity,
+    WorkspaceSession, Worktree, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 
 use crate::error::IpcError;
 use crate::repository_watch::{RepositoryWatchService, RepositoryWatchSubscription};
 
+const APPLICATION_NAME: &str = "GitVane";
 const VALIDATE_REPOSITORY_DIRECTORY_OPERATION: &str = "validate_repository_directory";
 const REPOSITORY_DIRECTORY_REQUIRED: &str = "repository path must identify a directory";
 
@@ -419,6 +419,62 @@ pub async fn save_worktree_view_state(
         store::put_worktree_view_state(store.as_ref(), &view)
     })
     .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_app_settings(
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<AppSettings, IpcError> {
+    match store::get_app_settings(store_handle.inner().as_ref())? {
+        Some(settings) => Ok(settings),
+        None => Ok(AppSettings::default()),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_app_settings(
+    settings: AppSettings,
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<(), IpcError> {
+    store::put_app_settings(store_handle.inner().as_ref(), &settings)?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_workspace_session(
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<Option<WorkspaceSession>, IpcError> {
+    Ok(store::get_workspace_session(store_handle.inner().as_ref())?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_workspace_session(
+    session: WorkspaceSession,
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<(), IpcError> {
+    store::put_workspace_session(store_handle.inner().as_ref(), &session)?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_store_identity(
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<StoreIdentity, IpcError> {
+    Ok(store::store_identity(store_handle.inner().as_ref())?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_application_identity() -> Result<ApplicationIdentity, IpcError> {
+    Ok(ApplicationIdentity {
+        name: APPLICATION_NAME.to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    })
 }
 
 #[tauri::command]

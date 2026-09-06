@@ -101,6 +101,18 @@ export const useShellStore = defineStore('shell', {
       if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
       this.future = []
     },
+    openSettings(): void {
+      if (this.activeView === 'settings') return
+      this.navigate({ view: 'settings', surface: this.repositorySurface })
+    },
+    closeSettings(): void {
+      if (this.activeView !== 'settings') return
+      if (this.canGoBack) {
+        this.goBack()
+        return
+      }
+      this.navigate({ view: this.repositoryOpen ? 'repository' : 'home', surface: this.repositorySurface })
+    },
     goBack(): void {
       if (!this.canGoBack) return
       const current: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }

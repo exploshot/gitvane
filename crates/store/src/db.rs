@@ -5,16 +5,16 @@ use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
 use crate::schema::{
-    COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY,
-    WORKTREE_VIEW_STATE_TABLE,
+    APP_SETTINGS_TABLE, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY,
+    STORE_FILE_NAME, WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 
 pub type StoreHandle = Database;
 
-const STORE_FILE_NAME: &str = "state.redb";
 const SCHEMA_VERSION_INITIAL: u32 = 1;
 const SCHEMA_VERSION_CACHE_KEY_REBUILD: u32 = 2;
 const SCHEMA_VERSION_WORKTREE_VIEW_STATE: u32 = 3;
+const SCHEMA_VERSION_DURABLE_WORKSPACE: u32 = 4;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -73,6 +73,12 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(WORKTREE_VIEW_STATE_TABLE)
         .map_err(store_err("open_table", WORKTREE_VIEW_STATE_TABLE.name()))?;
+    write_txn
+        .open_table(APP_SETTINGS_TABLE)
+        .map_err(store_err("open_table", APP_SETTINGS_TABLE.name()))?;
+    write_txn
+        .open_table(WORKSPACE_SESSION_TABLE)
+        .map_err(store_err("open_table", WORKSPACE_SESSION_TABLE.name()))?;
 
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())
@@ -84,6 +90,7 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
         reached = match reached {
             SCHEMA_VERSION_INITIAL => migrate_to_cache_key_rebuild(write_txn)?,
             SCHEMA_VERSION_CACHE_KEY_REBUILD => migrate_to_worktree_view_state(write_txn)?,
+            SCHEMA_VERSION_WORKTREE_VIEW_STATE => migrate_to_durable_workspace(write_txn)?,
             _ => return Err(Error::Migration { version_found: from, version_expected: to }),
         };
     }
@@ -115,6 +122,16 @@ fn migrate_to_worktree_view_state(write_txn: &WriteTransaction) -> Result<u32, E
         .open_table(WORKTREE_VIEW_STATE_TABLE)
         .map_err(store_err("open_table", WORKTREE_VIEW_STATE_TABLE.name()))?;
     Ok(SCHEMA_VERSION_WORKTREE_VIEW_STATE)
+}
+
+fn migrate_to_durable_workspace(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(APP_SETTINGS_TABLE)
+        .map_err(store_err("open_table", APP_SETTINGS_TABLE.name()))?;
+    write_txn
+        .open_table(WORKSPACE_SESSION_TABLE)
+        .map_err(store_err("open_table", WORKSPACE_SESSION_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_DURABLE_WORKSPACE)
 }
 
 fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), Error> {

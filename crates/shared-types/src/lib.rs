@@ -5,6 +5,13 @@ pub use recovery::{
     RebaseRecoveryUnavailableReason,
 };
 
+pub mod durable;
+
+pub use durable::{
+    AppSettings, AppearanceSettings, ApplicationIdentity, GeneralSettings, StoreIdentity,
+    SurfaceDensity, WorkspaceSession, WorkspaceTab,
+};
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Signature {

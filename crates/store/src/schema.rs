@@ -3,9 +3,11 @@ use std::path::Path;
 use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
+
+pub const STORE_FILE_NAME: &str = "state.redb";
 
 pub const META_TABLE: TableDefinition<&str, u32> = TableDefinition::new("meta");
 
@@ -14,6 +16,16 @@ pub const COMMIT_GRAPH_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
 
 pub const WORKTREE_VIEW_STATE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("worktree_view_state");
+
+pub const APP_SETTINGS_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("app_settings");
+
+pub const WORKSPACE_SESSION_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("workspace_session");
+
+pub const APP_SETTINGS_CURRENT_KEY: &str = "current";
+
+pub const WORKSPACE_SESSION_CURRENT_SLOT: &str = "current";
 
 const WORKTREE_VIEW_STATE_KEY_OPERATION: &str = "worktree_view_state_key";
 

@@ -1,0 +1,117 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { SETTINGS_COPY } from '@/constants/settings'
+import { useSettingsStore } from '@/stores/settings'
+
+const commands = vi.hoisted(() => ({
+  getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const } }
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  commands.getAppSettings.mockResolvedValue({ status: 'ok', data: compactSettings })
+  commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+})
+
+describe('settings store', () => {
+  it('loads persisted settings and applies the density to the document', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(true)
+    expect(settings.density).toBe('compact')
+    expect(settings.restoreSessionOnLaunch).toBe(true)
+    expect(document.documentElement.dataset.gcDensity).toBe('compact')
+  })
+
+  it('persists a density change immediately without a save control', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    expect(await settings.setDensity('comfortable')).toBe(true)
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...compactSettings, appearance: { density: 'comfortable' } })
+    expect(settings.error).toBeNull()
+  })
+
+  it('reverts the value and surfaces the failure when the store rejects the write', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    commands.saveAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    expect(await settings.setRestoreSessionOnLaunch(false)).toBe(false)
+    expect(settings.restoreSessionOnLaunch).toBe(true)
+    expect(settings.error).toBe(`${SETTINGS_COPY.saveFailed} disk full`)
+  })
+
+  it('reports a load failure instead of silently defaulting', async () => {
+    commands.getAppSettings.mockResolvedValue({ status: 'error', error: { code: 'store', message: 'locked' } })
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(false)
+    expect(settings.loaded).toBe(false)
+    expect(settings.error).toBe(`${SETTINGS_COPY.loadFailed} locked`)
+  })
+
+  it('surfaces a rejected load promise instead of leaving the view loading', async () => {
+    commands.getAppSettings.mockRejectedValue(new Error('bridge closed'))
+    const settings = useSettingsStore()
+    expect(await settings.load()).toBe(false)
+    expect(settings.loading).toBe(false)
+    expect(settings.error).toBe(`${SETTINGS_COPY.loadFailed} bridge closed`)
+  })
+
+  it('surfaces a rejected identity promise instead of throwing out of the view', async () => {
+    commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: null })
+    commands.getApplicationIdentity.mockRejectedValue(new Error('no bundle'))
+    const settings = useSettingsStore()
+    await settings.loadIdentities()
+    expect(settings.error).toBe(`${SETTINGS_COPY.identityFailed} no bundle`)
+  })
+
+  it('surfaces a rejected save promise and restores the previous value', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    commands.saveAppSettings.mockRejectedValue(new Error('bridge closed'))
+    expect(await settings.setDensity('comfortable')).toBe(false)
+    expect(settings.density).toBe('compact')
+    expect(settings.saving).toBe(false)
+    expect(settings.error).toBe(`${SETTINGS_COPY.saveFailed} bridge closed`)
+  })
+
+  it('serializes concurrent writes so the later change is not lost to the earlier one', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    const writes: unknown[] = []
+    commands.saveAppSettings.mockImplementation(async (next: unknown) => {
+      writes.push(next)
+      return { status: 'ok', data: null }
+    })
+
+    const [first, second] = await Promise.all([
+      settings.setDensity('comfortable'),
+      settings.setRestoreSessionOnLaunch(false),
+    ])
+
+    expect([first, second]).toEqual([true, true])
+    expect(writes).toEqual([
+      { general: { restoreSessionOnLaunch: true }, appearance: { density: 'comfortable' } },
+      { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } },
+    ])
+    expect(settings.settings).toEqual({ general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } })
+  })
+
+  it('does not roll a failed write back over a newer settled value', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'disk full' } })
+    commands.saveAppSettings.mockResolvedValueOnce({ status: 'ok', data: null })
+
+    const failing = settings.setDensity('comfortable')
+    const succeeding = settings.setRestoreSessionOnLaunch(false)
+
+    expect(await failing).toBe(false)
+    expect(await succeeding).toBe(true)
+    expect(settings.restoreSessionOnLaunch).toBe(false)
+    expect(settings.error).toBeNull()
+  })
+})

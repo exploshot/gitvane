@@ -1,0 +1,141 @@
+import { defineStore } from 'pinia'
+
+import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY } from '@/constants/settings'
+import type { AppSettings, ApplicationIdentity, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
+import { commands } from '@/types/generated/bindings'
+
+interface SettingsStoreState {
+  settings: AppSettings
+  store: StoreIdentity | null
+  application: ApplicationIdentity | null
+  loaded: boolean
+  loading: boolean
+  saving: boolean
+  persistGeneration: number
+  error: string | null
+  sessionError: string | null
+}
+
+let persistChain: Promise<unknown> = Promise.resolve()
+
+function reasonText(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason)
+}
+
+function defaultSettings(): AppSettings {
+  return { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } }
+}
+
+function applyDensity(density: SurfaceDensity): void {
+  if (typeof document === 'undefined') return
+  document.documentElement.dataset[DENSITY_DOCUMENT_ATTRIBUTE] = density
+}
+
+export const useSettingsStore = defineStore('settings', {
+  state: (): SettingsStoreState => ({
+    settings: defaultSettings(),
+    store: null,
+    application: null,
+    loaded: false,
+    loading: false,
+    saving: false,
+    persistGeneration: FIRST_PERSIST_GENERATION,
+    error: null,
+    sessionError: null,
+  }),
+  getters: {
+    density(state): SurfaceDensity {
+      return state.settings.appearance.density
+    },
+    restoreSessionOnLaunch(state): boolean {
+      return state.settings.general.restoreSessionOnLaunch
+    },
+    busy(state): boolean {
+      return state.loading || state.saving
+    },
+  },
+  actions: {
+    async load(): Promise<boolean> {
+      if (this.loading) return this.loaded
+      this.loading = true
+      try {
+        const result = await commands.getAppSettings()
+        if (result.status === 'error') {
+          this.error = `${SETTINGS_COPY.loadFailed} ${result.error.message}`
+          return false
+        }
+        this.settings = result.data
+        this.loaded = true
+        this.error = null
+        applyDensity(this.density)
+        return true
+      } catch (reason: unknown) {
+        this.error = `${SETTINGS_COPY.loadFailed} ${reasonText(reason)}`
+        return false
+      } finally {
+        this.loading = false
+      }
+    },
+    async loadIdentities(): Promise<void> {
+      try {
+        const [store, application] = await Promise.all([commands.getStoreIdentity(), commands.getApplicationIdentity()])
+        if (store.status === 'error') this.error = `${SETTINGS_COPY.storeFailed} ${store.error.message}`
+        else this.store = store.data
+        if (application.status === 'error') this.error = `${SETTINGS_COPY.identityFailed} ${application.error.message}`
+        else this.application = application.data
+      } catch (reason: unknown) {
+        this.error = `${SETTINGS_COPY.identityFailed} ${reasonText(reason)}`
+      }
+    },
+    async writeSettings(next: AppSettings): Promise<boolean> {
+      const previous = this.settings
+      const generation = ++this.persistGeneration
+      this.settings = next
+      applyDensity(next.appearance.density)
+      this.saving = true
+      try {
+        const result = await commands.saveAppSettings(next)
+        if (result.status === 'error') {
+          this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${result.error.message}`)
+          return false
+        }
+        this.error = null
+        return true
+      } catch (reason: unknown) {
+        this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${reasonText(reason)}`)
+        return false
+      } finally {
+        this.saving = false
+      }
+    },
+    rollback(generation: number, previous: AppSettings, message: string): void {
+      this.error = message
+      if (generation !== this.persistGeneration) return
+      this.settings = previous
+      applyDensity(previous.appearance.density)
+    },
+    persist(mutate: (current: AppSettings) => AppSettings): Promise<boolean> {
+      const queued = persistChain.then(() => this.writeSettings(mutate(this.settings)))
+      persistChain = queued.then(
+        () => undefined,
+        () => undefined,
+      )
+      return queued
+    },
+    setDensity(density: SurfaceDensity): Promise<boolean> {
+      return this.persist((current) => ({ ...current, appearance: { ...current.appearance, density } }))
+    },
+    setRestoreSessionOnLaunch(restoreSessionOnLaunch: boolean): Promise<boolean> {
+      return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))
+    },
+    reportSessionError(message: string): void {
+      this.sessionError = message
+    },
+    clearSessionError(): void {
+      this.sessionError = null
+    },
+    dismissError(): void {
+      this.error = null
+    },
+  },
+})

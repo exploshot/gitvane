@@ -7,6 +7,7 @@ import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import RailItem from '@/components/molecules/RailItem.vue'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { SHELL_COPY } from '@/constants/copy'
+import { SETTINGS_COPY, SETTINGS_ICON } from '@/constants/settings'
 import {
   NAVIGATION_RAIL_BASE_TOP_INSET_CLASS,
   NAVIGATION_RAIL_TOP_INSET_CLASS,
@@ -46,8 +47,15 @@ function navigate(view: ShellView): void {
       <button type="button" disabled :title="SHELL_COPY.searchUnavailable" :aria-label="SHELL_COPY.searchUnavailable" class="text-tx3">
         <GcIcon name="search" size="utility" />
       </button>
-      <button type="button" disabled :title="SHELL_COPY.settingsUnavailable" :aria-label="SHELL_COPY.settingsUnavailable" class="text-tx3">
-        <GcIcon name="settings" size="utility" />
+      <button
+        type="button"
+        :title="SETTINGS_COPY.open"
+        :aria-label="SETTINGS_COPY.open"
+        :aria-current="activeView === 'settings'"
+        class="text-tx3 hover:text-tx1 focus-visible:outline focus-visible:outline-ac"
+        @click="shell.openSettings()"
+      >
+        <GcIcon :name="SETTINGS_ICON" size="utility" />
       </button>
       <GcUserAvatar :initials="SHELL_COPY.anonymousInitials" :label="SHELL_COPY.identityUnavailable" />
     </div>

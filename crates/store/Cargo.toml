@@ -20,3 +20,4 @@ serde_json = { workspace = true }
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+tempfile = { workspace = true }

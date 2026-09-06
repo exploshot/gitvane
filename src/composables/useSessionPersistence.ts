@@ -1,0 +1,155 @@
+import { watch } from 'vue'
+
+import { DEFAULT_REPOSITORY_SURFACE, REPOSITORY_SURFACES } from '@/constants/repositoryView'
+import type { RepositorySurface } from '@/constants/repositoryView'
+import { SETTINGS_COPY } from '@/constants/settings'
+import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type { TabId } from '@/stores/workspace'
+import type { WorkspaceSession, WorkspaceTab } from '@/types/generated/bindings'
+import { commands } from '@/types/generated/bindings'
+
+let restoreSettled = false
+let saveInFlight: Promise<boolean> | null = null
+let savePending = false
+
+function reasonText(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason)
+}
+
+function knownSurface(value: string): RepositorySurface {
+  const match = REPOSITORY_SURFACES.find((surface) => surface.id === value)
+  return match === undefined ? DEFAULT_REPOSITORY_SURFACE : match.id
+}
+
+function surfaceFor(shell: ReturnType<typeof useShellStore>, tabId: TabId): RepositorySurface {
+  if (shell.activeTabId === tabId) return shell.repositorySurface
+  return shell.tabStates[tabId]?.repositorySurface ?? DEFAULT_REPOSITORY_SURFACE
+}
+
+export function sessionSnapshot(): WorkspaceSession {
+  const workspace = useWorkspaceStore()
+  const shell = useShellStore()
+  const tabs: WorkspaceTab[] = workspace.tabs.map((tab) => ({
+    id: tab.id,
+    title: tab.label,
+    repositoryPath: tab.repoPath,
+    surface: surfaceFor(shell, tab.id),
+  }))
+  return { tabs, activeTabId: workspace.activeTabId }
+}
+
+async function writeSession(): Promise<boolean> {
+  const settings = useSettingsStore()
+  try {
+    const result = await commands.saveWorkspaceSession(sessionSnapshot())
+    if (result.status === 'error') {
+      settings.reportSessionError(`${SETTINGS_COPY.sessionSaveFailed} ${result.error.message}`)
+      return false
+    }
+  } catch (reason: unknown) {
+    settings.reportSessionError(`${SETTINGS_COPY.sessionSaveFailed} ${reasonText(reason)}`)
+    return false
+  }
+  settings.clearSessionError()
+  return true
+}
+
+async function drainSessionWrites(): Promise<boolean> {
+  let outcome = false
+  while (savePending) {
+    savePending = false
+    outcome = await writeSession()
+  }
+  saveInFlight = null
+  return outcome
+}
+
+export function persistSession(): Promise<boolean> {
+  savePending = true
+  if (saveInFlight !== null) return saveInFlight
+  saveInFlight = drainSessionWrites()
+  return saveInFlight
+}
+
+async function readSession(): Promise<WorkspaceSession | null> {
+  const settings = useSettingsStore()
+  try {
+    const result = await commands.getWorkspaceSession()
+    if (result.status === 'error') {
+      settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${result.error.message}`)
+      return null
+    }
+    return result.data
+  } catch (reason: unknown) {
+    settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${reasonText(reason)}`)
+    return null
+  }
+}
+
+async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promise<void> {
+  const workspace = useWorkspaceStore()
+  const repository = useRepositoryStore()
+  workspace.activateTab(tabId)
+  await repository.loadRepository(repositoryPath, tabId)
+  const available = repository.loadState !== 'error'
+  workspace.setTabAvailability(tabId, available)
+  if (available) return
+  const settings = useSettingsStore()
+  const detail = repository.error?.message ?? SETTINGS_COPY.sessionUnavailable
+  settings.reportSessionError(`${SETTINGS_COPY.sessionTabUnavailable} ${repositoryPath}: ${detail}`)
+}
+
+export async function restoreSession(): Promise<boolean> {
+  const settings = useSettingsStore()
+  if (!settings.restoreSessionOnLaunch) {
+    restoreSettled = true
+    return false
+  }
+  const session = await readSession()
+  if (session === null || session.tabs.length === 0) {
+    restoreSettled = true
+    return false
+  }
+  const workspace = useWorkspaceStore()
+  const shell = useShellStore()
+  const restored = new Map<string, TabId>()
+  for (const tab of session.tabs) {
+    const id = workspace.openRepositoryTab(tab.repositoryPath)
+    restored.set(tab.id, id)
+    shell.repositorySurface = knownSurface(tab.surface)
+  }
+  const firstTab = session.tabs[0]
+  const stored = session.activeTabId === null ? undefined : restored.get(session.activeTabId)
+  const target = stored ?? (firstTab === undefined ? undefined : restored.get(firstTab.id))
+  if (target !== undefined) {
+    const tab = workspace.tabFor(target)
+    if (tab !== null) await activateRestoredTab(target, tab.repoPath)
+  }
+  restoreSettled = true
+  return true
+}
+
+export function resetSessionPersistence(): void {
+  restoreSettled = false
+  saveInFlight = null
+  savePending = false
+}
+
+export function useSessionPersistence(): void {
+  const workspace = useWorkspaceStore()
+  const shell = useShellStore()
+  watch(
+    () => [
+      workspace.tabs.map((tab) => `${tab.id}:${tab.repoPath}`).join('|'),
+      workspace.activeTabId,
+      shell.repositorySurface,
+    ],
+    () => {
+      if (!restoreSettled) return
+      void persistSession()
+    },
+  )
+}

@@ -7,6 +7,7 @@ const NODE_IMAGE = 'node:22-bookworm'
 const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
 const PNPM_CACHE_PATH = '/root/.local/share/pnpm/store'
 const PNPM_CACHE_VOLUME = 'ngg-pnpm-store'
+const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
 const CARGO_BUILD_JOBS = '1'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
@@ -92,6 +93,7 @@ export class Ci {
       .withEnvVariable('CI', 'true')
       .withExec(['corepack', 'enable'])
       .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
+      .withEnvVariable(PNPM_STORE_SETTING, PNPM_CACHE_PATH)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withDirectory('/app', web)
       .withExec(['pnpm', 'run', 'build'])
@@ -107,6 +109,7 @@ export class Ci {
       .from(NODE_IMAGE)
       .withExec(['corepack', 'enable'])
       .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
+      .withEnvVariable(PNPM_STORE_SETTING, PNPM_CACHE_PATH)
       .withWorkdir('/src')
       .withMountedDirectory('/src', source)
   }
@@ -131,9 +134,9 @@ export class Ci {
         'pkg-config',
       ])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(targetVolume))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(targetVolume))
   }
 
   private generatedTypes(source: Directory): Directory {
@@ -180,6 +183,7 @@ export class Ci {
       .withEnvVariable('CI', 'true')
       .withExec(['corepack', 'enable'])
       .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
+      .withEnvVariable(PNPM_STORE_SETTING, PNPM_CACHE_PATH)
       .withExec(['pnpm', 'install', '--lockfile-only', '--no-frozen-lockfile', '--ignore-scripts'])
       .withExec([
         'sh',

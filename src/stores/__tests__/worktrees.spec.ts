@@ -59,6 +59,21 @@ function deferred<T>() {
 }
 
 describe('repository worktree slice', () => {
+  it('lists worktrees on open without scanning their status and reuses the active status', async () => {
+    const store = useRepositoryStore()
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    await store.loadWorktrees(null, true)
+    expect(store.worktreeRows).toHaveLength(records.length)
+    expect(store.worktreeRows.length).toBeGreaterThan(1)
+    expect(commands.getWorktreeState).not.toHaveBeenCalled()
+    expect(store.worktreeRows.find(row => row.worktree.path === current.path)?.state?.status).toEqual(status)
+    const inactive = store.worktreeRows.filter(row => row.worktree.path !== current.path)
+    expect(inactive.length).toBeGreaterThan(0)
+    expect(inactive.every(row => row.state === null && row.error === null)).toBe(true)
+    await store.loadWorktrees()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(records.length)
+    expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
+  })
   it('loads every worktree and its current status through IPC', async () => {
     const store = await readyStore()
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, ref } from 'vue'
 
 import { repositoryWatchStatus, useRepositoryWatch } from '@/composables/useRepositoryWatch'
+import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 
 const mocks = vi.hoisted(() => ({ listen: vi.fn(), watch: vi.fn(), unwatch: vi.fn(), native: vi.fn(), stop: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: mocks.native }))
@@ -64,7 +65,7 @@ describe('native repository invalidations', () => {
     await flushPromises()
     event({ error: 'Native watch limit reached.' })
     expect(repositoryWatchStatus.value.kind).toBe('polling')
-    expect(repositoryWatchStatus.value.message).toContain('every 2 seconds')
+    expect(repositoryWatchStatus.value.message).toContain(`every ${REPOSITORY_REFRESH.intervalMs / 1000} seconds`)
     expect(changed).toHaveBeenCalledTimes(1)
     wrapper?.unmount(); wrapper = undefined
     await flushPromises()

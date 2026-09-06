@@ -1,4 +1,8 @@
-export const REPOSITORY_REFRESH = { intervalMs: 2_000, tokenPattern: /^[a-f0-9]{40}$/ } as const
+export const REPOSITORY_REFRESH = {
+  intervalMs: 15_000,
+  reconciliationMs: 60_000,
+  tokenPattern: /^[a-f0-9]{40}$/,
+} as const
 
 export function isRepositoryChangeToken(value: unknown): value is string {
   return typeof value === 'string' && REPOSITORY_REFRESH.tokenPattern.test(value)

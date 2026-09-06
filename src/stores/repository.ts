@@ -515,6 +515,12 @@ export const useRepositoryStore = defineStore('repository', {
             return false
           }
           const rows = await Promise.all(worktrees.data.map(async (worktree): Promise<WorktreeRow> => {
+            if (worktree.path === repoPath) {
+              return { worktree, state: { worktree, isCurrent: true, status: status.data }, error: null }
+            }
+            if (!received.state.worktreeRows.some(row => row.worktree.path === worktree.path && row.state !== null)) {
+              return { worktree, state: null, error: null }
+            }
             try {
               const result = await commands.getWorktreeState(repoPath, worktree.path)
               if (result.status === 'error') return { worktree, state: null, error: result.error }
@@ -715,7 +721,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       tab.state.worktreeDraft = emptyWorktreeDraft()
     },
-    async loadWorktrees(tabId: TabId | null = null): Promise<void> {
+    async loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
@@ -744,6 +750,15 @@ export const useRepositoryStore = defineStore('repository', {
           return
         }
         const rows = await Promise.all(result.data.map(async (worktree): Promise<WorktreeRow> => {
+          if (lazy) {
+            const status = live.state.loadState === 'ready' ? live.state.status : null
+            return {
+              worktree,
+              state: worktree.path === repoPath && status !== null
+                ? { worktree, isCurrent: true, status } : null,
+              error: null,
+            }
+          }
           try {
             const state = await commands.getWorktreeState(repoPath, worktree.path)
             if (state.status === 'error') return { worktree, state: null, error: state.error }
@@ -1115,6 +1130,9 @@ export const useRepositoryStore = defineStore('repository', {
       live.state.commitGraph = graphResult.data
       live.state.branches = branchesResult.data
       live.state.status = statusResult.data
+      live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
+        ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: statusResult.data }, error: null }
+        : row)
       live.state.loadChangeToken = changeToken
       live.state.loadState = 'ready'
       useRecentRepositories().recordRepository(repoPath)

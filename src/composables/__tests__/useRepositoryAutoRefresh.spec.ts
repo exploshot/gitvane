@@ -5,11 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
+import { repositoryWatchStatus } from '@/composables/useRepositoryWatch'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 
 const { getToken } = vi.hoisted(() => ({ getToken: vi.fn() }))
+const watchMock = vi.hoisted(() => ({ changed: () => {}, rebuild: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: getToken } }))
+vi.mock('@/composables/useRepositoryWatch', async () => {
+  const { shallowRef } = await import('vue')
+  const status = shallowRef({ kind: 'polling', message: '' })
+  return {
+    repositoryWatchStatus: status,
+    useRepositoryWatch: (_path: unknown, _revision: unknown, changed: () => void) => {
+      watchMock.changed = changed
+      return { status, rebuild: watchMock.rebuild }
+    },
+  }
+})
 const TOKEN_A = 'a'.repeat(40)
 const TOKEN_B = 'b'.repeat(40)
 let wrapper: VueWrapper | undefined
@@ -17,6 +30,8 @@ let visibility: 'visible' | 'hidden'
 beforeEach(() => {
   vi.useFakeTimers()
   getToken.mockReset().mockResolvedValue({ status: 'ok', data: TOKEN_A })
+  watchMock.rebuild.mockReset().mockResolvedValue(undefined)
+  repositoryWatchStatus.value = { kind: 'polling', message: '' }
   visibility = 'visible'
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
 })
@@ -30,6 +45,34 @@ function setup() {
   return { store, refresh }
 }
 describe('automatic repository refresh', () => {
+  it('uses native invalidations without walking change tokens and retains periodic reconciliation', async () => {
+    repositoryWatchStatus.value = { kind: 'active', message: '' }
+    const { refresh } = setup()
+    await flushPromises()
+    const initialChecks = getToken.mock.calls.length
+    expect(initialChecks).toBe(1)
+    const initialRefreshes = refresh.mock.calls.length
+    expect(initialRefreshes).toBe(1)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs * 2)
+    expect(getToken).toHaveBeenCalledTimes(initialChecks)
+    watchMock.changed()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 1)
+    expect(getToken).toHaveBeenCalledTimes(initialChecks)
+    expect(watchMock.rebuild).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
+    expect(getToken).toHaveBeenCalledTimes(initialChecks + 1)
+  })
+
+  it('reschedules the shorter fallback check when the native watcher fails', async () => {
+    repositoryWatchStatus.value = { kind: 'active', message: '' }
+    setup()
+    await flushPromises()
+    repositoryWatchStatus.value = { kind: 'polling', message: 'watcher failed' }
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    expect(getToken).toHaveBeenCalledTimes(2)
+  })
   it('reconciles the initial token and actual changes without reloading unchanged state', async () => {
     const { refresh } = setup()
     await flushPromises()

@@ -4,10 +4,11 @@ import { onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import { commands } from '@/types/generated/bindings'
+import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 
 export const repositoryWatchStatus = shallowRef<{ kind: 'idle' | 'starting' | 'active' | 'polling'; message: string }>({ kind: 'idle', message: '' })
 const EVENT_NAME = 'repository-invalidated'
-const FALLBACK = 'Native change notifications unavailable; checking for changes every 2 seconds.'
+const FALLBACK = `Native change notifications unavailable; checking for changes every ${REPOSITORY_REFRESH.intervalMs / 1000} seconds.`
 interface Subscription { subscription: number; repoPath: string; generation: number; watchedDirectories: number }
 interface Invalidation { subscription: number; repoPath: string; generation: number; sequence: number; error: string | null }
 

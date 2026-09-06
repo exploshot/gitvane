@@ -56,7 +56,9 @@ export function useRepositoryAutoRefresh() {
   function schedule(): void {
     clearTimer()
     if (mounted && visible() && store.repoPath !== null && store.loadState === 'ready') {
-      timer = setTimeout(() => { void poll() }, REPOSITORY_REFRESH.intervalMs)
+      const interval = nativeWatch.status.value.kind === 'active'
+        ? REPOSITORY_REFRESH.reconciliationMs : REPOSITORY_REFRESH.intervalMs
+      timer = setTimeout(() => { void poll() }, interval)
     }
   }
   async function poll(): Promise<void> {
@@ -68,9 +70,18 @@ export function useRepositoryAutoRefresh() {
     const known = tokens.get(key)
     const accepted = known?.repoPath === path && known.loadGeneration === loadGeneration ? known.token : null
     running = current
+    const nativeInvalidation = pendingInvalidation && nativeWatch.status.value.kind === 'active'
     pendingInvalidation = false
     clearTimer()
     try {
+      if (nativeInvalidation) {
+        const refreshed = await store.refreshRepository()
+        if (refreshed && mounted && current === generation && path === store.repoPath) {
+          tokens.delete(key)
+          void nativeWatch.rebuild()
+        }
+        return
+      }
       const result = await commands.getRepositoryChangeToken(path)
       if (!mounted || !visible() || current !== generation || path !== store.repoPath) return
       if (result.status === 'error') throw result.error
@@ -119,6 +130,7 @@ export function useRepositoryAutoRefresh() {
     else clearTimer()
   }
   watch(() => [store.activeTabId, store.repoPath, store.loadGeneration, store.loadState], restart)
+  watch(() => nativeWatch.status.value.kind, schedule)
   onMounted(() => {
     mounted = true
     window.addEventListener('focus', wake)

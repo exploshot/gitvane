@@ -50,7 +50,7 @@ function toggleIssues(): void {
 watch(repoPath, () => {
   explorerQuery.value = ''
   issuesOpen.value = false
-  void store.loadWorktrees()
+  void store.loadWorktrees(null, true)
 }, { immediate: true })
 watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.value = true })
 </script>

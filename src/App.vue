@@ -48,7 +48,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppShell :edge-to-edge="activeView === 'repository'">
+  <AppShell :edge-to-edge="activeView === 'repository' || activeView === 'settings'">
     <template #rail><NavigationRail /></template>
     <template #topbar><TopBar /></template>
     <component :is="views[activeView]" />

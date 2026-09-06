@@ -7,6 +7,7 @@ const BASELINE_COMMAND_COUNT = 39
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const IPC_PATH = 'src-tauri/src/ipc/mod.rs'
+const IPC_MODULE_PATHS = [IPC_PATH, 'src-tauri/src/ipc/feedback.rs']
 const BINDINGS_PATH = 'src/types/generated/bindings.ts'
 const IDENTIFIER = /^[A-Za-z_][A-Za-z_0-9]*$/
 const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
@@ -145,6 +146,7 @@ function rustType(tokens: Token[]): string {
   if (tokens[1] === '<' && tokens[tokens.length - 1] === '>') {
     const args = splitArguments(tokens.slice(2, -1)).map(rustType)
     if (tokens[0] === 'Vec' && args.length === 1) return `Array<${args[0]}>`
+    if (tokens[0] === 'Option' && args.length === 1) return `${args[0]}|null`
     if (tokens[0] === 'Result' && args.length === 2) return `Result<${args.join(',')}>`
   }
   throw new Error(`Unsupported Rust type: ${JSON.stringify(tokens)}`)
@@ -263,7 +265,7 @@ function assertPopulation(registered: string[], rust: Signature[], generated: Si
 const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8')
 
 function liveSurface() {
-  const rust = rustCommands(read(IPC_PATH))
+  const rust = IPC_MODULE_PATHS.flatMap((path) => rustCommands(read(path)))
   const registered = registeredCommands(read(REGISTRY_PATH))
   const generated = generatedCommands(read(BINDINGS_PATH))
   assertPopulation(registered, rust, generated)

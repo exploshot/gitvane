@@ -71,11 +71,12 @@ function toggleRestore(event: Event): void {
 <template>
   <section :class="SETTINGS_PANEL_CLASSES" :aria-label="SETTINGS_COPY.title">
     <header :class="SETTINGS_HEADER_CLASSES">
-      <button type="button" :aria-label="SETTINGS_COPY.back" :title="SETTINGS_COPY.back" class="text-tx2" @click="shell.closeSettings()">
-        <GcIcon name="chevron" size="control" />
-      </button>
-      <h1 class="text-gc-13 font-semibold">{{ SETTINGS_COPY.title }}</h1>
+      <h1 class="text-gc-15 font-semibold">{{ SETTINGS_COPY.title }}</h1>
       <span :class="SETTINGS_HINT_CLASSES">{{ busy ? SETTINGS_COPY.saving : SETTINGS_COPY.persistedNote }}</span>
+      <button type="button" :aria-label="SETTINGS_COPY.back" :title="SETTINGS_COPY.back" class="ml-auto flex items-center gap-gc-8 rounded-gc-6 border border-bd px-gc-12 py-gc-6 text-gc-12 text-tx2 hover:bg-elev" @click="shell.closeSettings()">
+        {{ SETTINGS_COPY.back }}
+        <GcIcon name="close" size="tiny" />
+      </button>
       <p v-if="error !== null" role="alert" :class="SETTINGS_ERROR_CLASSES">{{ error }}</p>
       <p v-if="sessionError !== null" role="alert" :class="SETTINGS_ERROR_CLASSES">{{ sessionError }}</p>
     </header>
@@ -100,6 +101,7 @@ function toggleRestore(event: Event): void {
         </div>
       </nav>
       <div :class="SETTINGS_CONTENT_CLASSES">
+        <h2 class="mb-gc-20 text-gc-15 font-semibold">{{ current.label }}</h2>
         <div v-if="current.blockedBy !== null" :class="SETTINGS_UNAVAILABLE_CLASSES">
           <span :class="SETTINGS_UNAVAILABLE_TITLE_CLASSES">{{ SETTINGS_COPY.unavailableTitle }}</span>
           <p :class="SETTINGS_HINT_CLASSES">{{ SETTINGS_COPY.unavailableReason }} {{ current.blockedBy }}.</p>

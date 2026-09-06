@@ -51,6 +51,7 @@ export const REPOSITORY_COPY = {
 } as const
 
 export const SHELL_COPY = {
+  settings: 'Settings',
   brand: 'GitVane',
   navigation: 'Main navigation',
   home: 'Home',

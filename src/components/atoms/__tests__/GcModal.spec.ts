@@ -47,15 +47,15 @@ describe('GcModal', () => {
     await nextTick()
     await nextTick()
 
-    expect(document.activeElement?.id).toBe('confirm')
+    expect(document.activeElement?.getAttribute('data-modal-close')).toBe('')
   })
 
-  it('focuses the dialog itself when it has no focusable content', async () => {
+  it('keeps the close control focusable when the body has no controls', async () => {
     open('<p>nothing here</p>')
     await nextTick()
     await nextTick()
 
-    expect(document.activeElement).toBe(dialog())
+    expect(document.activeElement?.getAttribute('data-modal-close')).toBe('')
   })
 
   it('wraps Tab from the last control back to the first', async () => {
@@ -66,18 +66,18 @@ describe('GcModal', () => {
 
     const event = press('Tab')
 
-    expect(document.activeElement?.id).toBe('confirm')
+    expect(document.activeElement?.getAttribute('data-modal-close')).toBe('')
     expect(event.defaultPrevented).toBe(true)
   })
 
-  it('wraps Shift+Tab from the first control to the close button', async () => {
+  it('wraps Shift+Tab from the close control to the last body control', async () => {
     open()
     await nextTick()
     await nextTick()
 
     press('Tab', true)
 
-    expect(document.activeElement?.dataset.modalClose).toBe('')
+    expect(document.activeElement?.id).toBe('cancel')
   })
 
   it('never lets Tab reach a control outside the dialog', async () => {
@@ -130,7 +130,7 @@ describe('GcModal', () => {
     opener?.focus()
     await wrapper.setData({ open: true })
     await nextTick()
-    expect(document.activeElement?.id).toBe('confirm')
+    expect(document.activeElement?.getAttribute('data-modal-close')).toBe('')
 
     await wrapper.setData({ open: false })
     await nextTick()

@@ -55,6 +55,8 @@
 }
 
 :root {
+  --gc-settings-nav-width: 14rem;
+  --gc-settings-content-width: 52rem;
   color-scheme: dark;
   --gc-bg: #0b0d12;
   --gc-panel: #12141b;

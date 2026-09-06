@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable};
+use redb::Database;
 use shared_types::{AppSettings, SurfaceDensity, WorkspaceSession, WorkspaceTab};
 use store::{
     get_app_settings, get_workspace_session, open_or_create, put_app_settings,
@@ -49,11 +49,10 @@ fn a_version_one_store_migrates_stepwise_to_the_current_schema() {
     let path = dir.path().join("state.redb");
     seed_store_at_version_one(&path);
 
-    assert!(SCHEMA_VERSION >= 4, "this test only exercises a multi-step chain above version 3");
-
     let database = open_or_create(&path).expect("open a v1 store after the version advanced");
     let identity = store_identity(&database).expect("read store identity");
     assert_eq!(identity.schema_version, SCHEMA_VERSION);
+    assert!(identity.schema_version >= 4);
 
     let read_txn = database.begin_read().expect("begin read");
     let table_count = read_txn.list_tables().expect("list tables").count();

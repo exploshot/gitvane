@@ -164,6 +164,25 @@ describe('GcCommitGraphList', () => {
     expect(wrapper.text()).not.toContain('The selected item is not in the loaded history.')
   })
 
+  it('retains admitted row arrays while scrolling within the same row window', async () => {
+    const wrapper = mountList()
+    await nextTick()
+    wrapper.element.scrollTop = 20 * COMMIT_ROW_HEIGHT_PX
+    await wrapper.trigger('scroll')
+    const canvas = wrapper.getComponent(GcCommitGraphCanvas)
+    const visible = canvas.props('rows')
+    const edges = canvas.props('edgeRows')
+    expect(visible.length).toBeGreaterThan(0)
+    wrapper.element.scrollTop += 1
+    await wrapper.trigger('scroll')
+    expect(canvas.props('rows')).toBe(visible)
+    expect(canvas.props('edgeRows')).toBe(edges)
+    wrapper.element.scrollTop += COMMIT_ROW_HEIGHT_PX
+    await wrapper.trigger('scroll')
+    expect(canvas.props('rows')).not.toBe(visible)
+    wrapper.unmount()
+  })
+
   it.each([1, 13, 27, 853])('covers every intersecting row and forward overscan at scrollTop %i', async (top) => {
     const wrapper = mountList()
     await nextTick()

@@ -61,11 +61,11 @@ const laneCount = computed(() => countCommitGraphLanes(layout.value))
 const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount.value) * COMMIT_GRAPH_LANE_WIDTH_PX))
 const totalHeightPx = computed(() => displayRows.value.length * COMMIT_ROW_HEIGHT_PX)
 const widths = computed(() => ({ ...props.widths, graph: Math.max(props.widths.graph, railWidthPx.value) }))
-const visibleRange = computed(() => {
-  const first = Math.max(0, Math.floor(scrollTop.value / COMMIT_ROW_HEIGHT_PX) - COMMIT_GRAPH_OVERSCAN_ROWS)
-  const visibleCount = Math.ceil(viewportHeight.value / COMMIT_ROW_HEIGHT_PX) + COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS + COMMIT_GRAPH_OVERSCAN_ROWS * 2
-  return { first, last: Math.min(displayRows.value.length, first + visibleCount) }
-})
+const firstVisibleRow = computed(() => Math.max(0, Math.floor(scrollTop.value / COMMIT_ROW_HEIGHT_PX) - COMMIT_GRAPH_OVERSCAN_ROWS))
+const visibleRowCount = computed(() => Math.ceil(viewportHeight.value / COMMIT_ROW_HEIGHT_PX) + COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS + COMMIT_GRAPH_OVERSCAN_ROWS * 2)
+const visibleRange = computed(() => ({
+  first: firstVisibleRow.value, last: Math.min(displayRows.value.length, firstVisibleRow.value + visibleRowCount.value),
+}))
 const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
 const visibleGraphRows = computed(() => visibleRows.value.map((row) => row.graph))
 const indexedEdges = computed(() => graphEdgeIndex(layout.value))

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
+import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
 import { useCommitIdentity } from '@/composables/useCommitIdentity'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
@@ -56,7 +57,7 @@ defineExpose({ focus })
     <p v-if="notice" role="status">{{ notice }}</p>
     <label>{{ copy.summary }}<input ref="summaryInput" v-model="summary" data-ui="commit.summary" required :disabled="pending || !active"></label>
     <label>{{ copy.description }}<textarea v-model="description" data-ui="commit.description" rows="3" :disabled="pending || !active" /></label>
-    <label class="checkbox"><input v-model="amend" data-ui="commit.amend" type="checkbox" :disabled="pending || !active || !repository.status?.headSha">{{ copy.amend }}</label>
+    <label class="checkbox"><GcSettingsCheckbox v-model="amend" data-ui="commit.amend" :label="copy.amend" :disabled="pending || !active || !repository.status?.headSha" />{{ copy.amend }}</label>
     <p v-if="amend">{{ copy.amendWarning }}</p>
     <p v-if="identityLoading" role="status">{{ copy.loadingIdentity }}</p>
     <p v-else-if="!editing && name && email" data-ui="commit.identity">{{ copy.identity(name, email) }}</p>

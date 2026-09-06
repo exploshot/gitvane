@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_GROUPS, SETTINGS_SECTIONS, SETTINGS_SECTION_ICONS } from '@/constants/settings'
 import type { SettingsSectionId } from '@/constants/settings'
@@ -20,7 +21,7 @@ const groups = computed(() => SETTINGS_GROUPS.map(group => ({
       <h1>{{ SETTINGS_COPY.title }}</h1>
       <label class="gc-settings-search">
         <GcIcon name="search" size="tiny" />
-        <input v-model="search" type="search" :aria-label="SETTINGS_DETAIL_COPY.search" :placeholder="SETTINGS_DETAIL_COPY.search">
+        <GcSettingsTextInput v-model="search" type="search" :label="SETTINGS_DETAIL_COPY.search" :placeholder="SETTINGS_DETAIL_COPY.search" />
       </label>
     </div>
     <div class="gc-settings-nav-sections">

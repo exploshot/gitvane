@@ -8,6 +8,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
+import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { useExplorer } from '@/composables/useExplorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -155,13 +156,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
-        <section v-for="remote in remotes" :key="remote.name" data-ui="explorer-remote-group">
-          <div class="px-gc-12 py-gc-4 text-gc-10">
-            <p class="text-tx2">{{ remote.name }} · {{ EXPLORER_COPY.providerUnknown }}</p>
-            <p class="text-tx3">{{ EXPLORER_COPY.remoteDetailsUnavailable }}</p>
-          </div>
-          <GcVirtualRefList :branches="remote.branches" @select="emit('selectRef', $event)" />
-        </section>
+        <GcVirtualRemoteList :remotes="remotes" @select="emit('selectRef', $event)" />
         <p v-if="remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
         </p>

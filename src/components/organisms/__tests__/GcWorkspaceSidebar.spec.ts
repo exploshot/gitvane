@@ -244,10 +244,53 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await flushPromises()
     const expectedPopulation = store.branches.filter((branch) => branch.kind === 'remoteBranch').length
     expect(expectedPopulation).toBeGreaterThanOrEqual(REMOTE_REF_POPULATION)
-    const mountedRefRows = wrapper.get('[data-ui="explorer-remote-group"]').findAll(ui('explorer-ref'))
+    const mountedRefRows = wrapper.get(ui('explorer-remote-list')).findAll(ui('explorer-ref'))
     const boundedWindow = Math.ceil(0 / EXPLORER_REF_ROW_HEIGHT_PX) + 1 + EXPLORER_LIST_OVERSCAN_ROWS * 2
+    expect(mountedRefRows.length).toBeGreaterThan(0)
     expect(mountedRefRows.length).toBeLessThanOrEqual(boundedWindow)
     expect(mountedRefRows.length).toBeLessThan(expectedPopulation)
+  })
+
+  it('bounds the combined remote header and branch population and searches past the mounted window', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    const population = Array.from({ length: 2_000 }, (_, index) => makeBranch(`remote-${index}/topic`, index.toString(16).padStart(40, '0'), 'remoteBranch'))
+    store.branches = [head, feature, tag, ...population]
+    await flushPromises()
+    const list = wrapper.get(ui('explorer-remote-list'))
+    const totalGroups = new Set(store.remoteBranches.map(branch => branch.name.split('/')[0])).size
+    expect(totalGroups).toBe(population.length)
+    const bound = 1 + EXPLORER_LIST_OVERSCAN_ROWS * 2
+    expect(list.findAll('[data-virtual-remote-row]').length).toBeGreaterThan(0)
+    expect(list.findAll('[data-virtual-remote-row]').length).toBeLessThanOrEqual(bound)
+    expect(wrapper.findAll(ui('explorer-ref')).length).toBeLessThanOrEqual(bound + 3)
+    const last = population[population.length - 1]!
+    expect(wrapper.find(`[data-ref="${last.fullName}"]`).exists()).toBe(false)
+    list.element.scrollTop = (population.length * 2 - 1) * EXPLORER_REF_ROW_HEIGHT_PX
+    await list.trigger('scroll')
+    expect(list.findAll('[data-virtual-remote-row]').length).toBeLessThanOrEqual(bound)
+    await list.get(`[data-ref="${last.fullName}"] ${ui('explorer-select-ref')}`).trigger('click')
+    expect(wrapper.emitted('selectRef')).toEqual([[last.targetSha]])
+    await wrapper.get(ui('explorer-filter')).setValue(last.name)
+    expect(list.findAll('[data-virtual-remote-row]')).toHaveLength(2)
+    expect(list.findAll(ui('explorer-remote-group'))).toHaveLength(1)
+    expect(list.get(ui('explorer-ref')).attributes('data-ref')).toBe(last.fullName)
+  })
+
+  it('groups thousands of distinct remotes in one pass rather than rescanning the population per remote', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    let nameReads = 0
+    const population = Array.from({ length: 1_000 }, (_, index) => {
+      const name = `upstream-${index}/main`
+      const branch = makeBranch(name, FEATURE_SHA, 'remoteBranch')
+      Object.defineProperty(branch, 'name', { get() { nameReads++; return name } })
+      return branch
+    })
+    store.branches = population
+    await flushPromises()
+    expect(store.remoteBranches).toHaveLength(population.length)
+    expect(wrapper.findAll(ui('explorer-remote-group')).length).toBeGreaterThan(0)
+    expect(nameReads).toBeGreaterThanOrEqual(population.length)
+    expect(nameReads).toBeLessThan(population.length * 8)
   })
 
   it('renders branch content as text and emits tag targets rather than interpreting names', async () => {

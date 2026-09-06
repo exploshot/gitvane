@@ -16,6 +16,7 @@ pub enum ProviderDeployment {
 #[serde(rename_all = "camelCase")]
 pub enum ProviderTokenKind {
     PersonalAccess,
+    #[serde(rename = "oAuth")]
     OAuth,
 }
 

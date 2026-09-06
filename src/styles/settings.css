@@ -49,6 +49,7 @@
 .gc-settings-nav-heading h1 { margin-bottom: var(--gc-size-12); font-size: var(--gc-size-16); font-weight: 600; letter-spacing: var(--gc-heading-tracking); }
 .gc-settings-search { display: flex; align-items: center; gap: var(--gc-size-8); height: var(--gc-size-30); padding: 0 var(--gc-size-11); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-bg); color: var(--gc-tx3); }
 .gc-settings-search input { width: 100%; min-width: 0; color: var(--gc-tx2); background: transparent; font-size: var(--gc-size-12); }
+.gc-settings-search .gc-settings-input { height: auto; padding: 0; border: 0; border-radius: 0; }
 .gc-settings-nav-sections { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--gc-size-10) var(--gc-size-14); }
 .gc-settings-nav-group h2 { padding: var(--gc-size-14) var(--gc-size-10) var(--gc-size-6); font-size: var(--gc-size-10); letter-spacing: var(--gc-section-tracking); font-weight: 600; color: var(--gc-tx3); text-transform: uppercase; }
 .gc-settings-nav-group:first-child h2 { padding-top: var(--gc-size-8); }
@@ -74,9 +75,6 @@
 .gc-settings-toggle input:checked { background: var(--gc-ac); border-color: var(--gc-ac); }
 .gc-settings-toggle > span { position: absolute; top: var(--gc-size-3); left: var(--gc-size-3); width: var(--gc-size-14); height: var(--gc-size-14); border-radius: var(--gc-round); background: var(--gc-tx3); pointer-events: none; }
 .gc-settings-toggle input:checked + span { left: auto; right: var(--gc-size-3); background: var(--gc-on-accent); }
-.gc-settings-segmented { display: inline-flex; flex-shrink: 0; padding: var(--gc-size-2); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-9); background: var(--gc-bg); }
-.gc-settings-segmented button { min-height: var(--gc-size-26); padding: 0 var(--gc-size-11); border-radius: var(--gc-size-7); font-size: var(--gc-size-12); color: var(--gc-tx3); }
-.gc-settings-segmented button[aria-pressed='true'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
 .gc-settings-effect { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); }
 .gc-settings-effect-heading { padding: var(--gc-size-14) var(--gc-size-18); border-bottom: var(--gc-size-1) solid var(--gc-bd); font-size: var(--gc-size-11); letter-spacing: var(--gc-section-tracking); font-weight: 600; color: var(--gc-tx3); text-transform: uppercase; }
 .gc-settings-effect-body { padding: var(--gc-size-16) var(--gc-size-18); overflow-y: auto; min-height: 0; }

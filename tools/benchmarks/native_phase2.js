@@ -47,19 +47,29 @@
       results.runs.push(result)
       return result
     },
-    async scroll(frames = 300) {
+    async scroll(frames = 300, stepPx = null, minimumNodes = 100_000) {
       const container = document.querySelector('[data-ui="history-scroll"]')
-      if (!container || repository.commitGraph.length < 100_000) throw Error('100k rendered fixture required')
+      if (!container || repository.commitGraph.length < minimumNodes) throw Error('Required node population is not rendered')
+      if (!Number.isInteger(frames) || frames < 2) throw Error('At least two frames required')
+      if (stepPx !== null && (!Number.isFinite(stepPx) || stepPx <= 0)) throw Error('Positive scroll step required')
+      const focusedAtStart = document.hasFocus()
+      const visibleAtStart = document.visibilityState
+      let continuouslyFocused = focusedAtStart
+      let continuouslyVisible = visibleAtStart === 'visible'
       const intervals = []
       let previous = performance.now()
       for (let index = 0; index < frames; index++) {
         const now = await frame()
         if (index > 0) intervals.push(now - previous)
         previous = now
-        container.scrollTop = Math.floor((container.scrollHeight - container.clientHeight) * index / (frames - 1))
+        continuouslyFocused &&= document.hasFocus()
+        continuouslyVisible &&= document.visibilityState === 'visible'
+        container.scrollTop = stepPx === null
+          ? Math.floor((container.scrollHeight - container.clientHeight) * index / (frames - 1))
+          : 1000 + index * stepPx
       }
       await settle()
-      const result = { kind: 'scroll', nodes: repository.commitGraph.length, samples: intervals.length,
+      const result = { kind: 'scroll', stepPx, focusedAtStart, visibleAtStart, continuouslyFocused, continuouslyVisible, nodes: repository.commitGraph.length, samples: intervals.length,
         p50: percentile(intervals, .50), p95: percentile(intervals, .95), p99: percentile(intervals, .99),
         max: Math.max(...intervals), over16_67ms: intervals.filter(value => value > 16.67).length,
         renderedRows: container.querySelectorAll('[data-ui="history-content"] > button').length }

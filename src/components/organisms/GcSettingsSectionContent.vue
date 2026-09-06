@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
+import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
+import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import GcSettingsToggle from '@/components/atoms/GcSettingsToggle.vue'
 import { DENSITY_OPTIONS, SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_SHORTCUTS, SETTINGS_STORE_FIELDS } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
@@ -21,24 +23,14 @@ const { store, application, busy, loaded, density, restoreSessionOnLaunch } = st
     </div>
   </GcSettingsGroup>
   <GcSettingsGroup v-else-if="section.id === 'general'" :title="SETTINGS_DETAIL_COPY.preferences">
-    <div class="gc-settings-row">
-      <div>
-        <label class="gc-settings-label" for="restore-session">{{ SETTINGS_COPY.restoreSessionLabel }}</label>
-        <p class="gc-settings-description">{{ SETTINGS_COPY.restoreSessionHint }}</p>
-      </div>
+    <GcSettingsRow :label="SETTINGS_COPY.restoreSessionLabel" :description="SETTINGS_COPY.restoreSessionHint" control-id="restore-session">
       <GcSettingsToggle id="restore-session" :checked="restoreSessionOnLaunch" :disabled="busy || !loaded" @change="settings.setRestoreSessionOnLaunch($event)" />
-    </div>
+    </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup v-else-if="section.id === 'appearance'" :title="SETTINGS_DETAIL_COPY.preferences">
-    <div class="gc-settings-row">
-      <div>
-        <h4 id="settings-density-label" class="gc-settings-label">{{ SETTINGS_COPY.densityLabel }}</h4>
-        <p class="gc-settings-description">{{ SETTINGS_COPY.densityHint }}</p>
-      </div>
-      <div class="gc-settings-segmented" role="group" aria-labelledby="settings-density-label">
-        <button v-for="option in DENSITY_OPTIONS" :key="option.value" type="button" :aria-pressed="density === option.value" :disabled="busy || !loaded" @click="settings.setDensity(option.value)">{{ option.label }}</button>
-      </div>
-    </div>
+    <GcSettingsRow :label="SETTINGS_COPY.densityLabel" :description="SETTINGS_COPY.densityHint">
+      <GcSettingsSegmented :model-value="density" :label="SETTINGS_COPY.densityLabel" :options="DENSITY_OPTIONS" :disabled="busy || !loaded" @update:model-value="settings.setDensity($event)" />
+    </GcSettingsRow>
   </GcSettingsGroup>
   <template v-else-if="section.id === 'keyboard'">
     <GcSettingsGroup :title="SETTINGS_DETAIL_COPY.shortcutsGroup">

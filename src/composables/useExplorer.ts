@@ -8,6 +8,11 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { BranchRef, RepositoryStatus } from '@/types/generated/bindings'
 
+export interface ExplorerRemote {
+  name: string
+  branches: BranchRef[]
+}
+
 export interface ExplorerWorktree {
   row: WorktreeRow
   dirtyCount: number | null
@@ -29,10 +34,17 @@ export function useExplorer() {
   const pinned = computed(() => localBranches.value.find((branch) => branch.isHead))
   const branches = computed(() => localBranches.value.filter((branch) => !branch.isHead && matches(branch)))
   const filteredTags = computed(() => tags.value.filter(matches))
-  const remotes = computed(() => [...new Set(remoteBranches.value.map(remoteNameOf))]
-    .filter((name): name is string => name !== null)
-    .map((name) => ({ name, branches: remoteBranches.value.filter((branch) => remoteNameOf(branch) === name && matches(branch)) }))
-    .filter((remote) => remote.branches.length > 0))
+  const remotes = computed<ExplorerRemote[]>(() => {
+    const groups = new Map<string, ExplorerRemote>()
+    for (const branch of remoteBranches.value) {
+      const name = remoteNameOf(branch)
+      if (name === null) continue
+      let group = groups.get(name)
+      if (group === undefined) { group = { name, branches: [] }; groups.set(name, group) }
+      if (matches(branch)) group.branches.push(branch)
+    }
+    return [...groups.values()].filter(group => group.branches.length > 0)
+  })
   const workingChanges = computed(() => valid.value
     ? new Set(groups.value.flatMap((group) => group.entries.map((entry) => entry.path))).size
     : null)

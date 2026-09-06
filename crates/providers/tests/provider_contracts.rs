@@ -308,6 +308,74 @@ async fn github_cloud_and_enterprise_mapping_preserve_forks_heads_and_permission
 }
 
 #[tokio::test]
+async fn github_files_follow_canonical_repository_id_links_without_relaxing_scope() {
+    let mut checked = 0;
+    for deployment in [Deployment::Cloud, Deployment::SelfHosted] {
+        for linked_id in [42, 43] {
+            checked += 1;
+            let scope = account_scope(ProviderKind::GitHub, deployment, "1");
+            let file =
+                |path| json!({"filename":path,"status":"modified","additions":1,"deletions":0});
+            let mut first = response(json!([file("first.rs")])).unwrap();
+            first.headers.insert(
+                "link",
+                HeaderValue::from_str(&format!(
+                    "<{}/repositories/{linked_id}/pulls/7/files?per_page=100&page=2>; rel=\"next\"",
+                    scope.instance().origin().canonical(),
+                ))
+                .unwrap(),
+            );
+            let mut replies = vec![response(github_repository(scope.instance())), Ok(first)];
+            if linked_id == 42 {
+                replies.extend([
+                    response(github_repository(scope.instance())),
+                    response(json!([file("second.rs")])),
+                ]);
+            }
+            let transport = ScriptedTransport::new(replies);
+            let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+            let first = adapter.changed_files(&identity(&scope), 7, PageCursor::First).await;
+            if linked_id == 43 {
+                assert!(first.is_err());
+                transport.assert_exhausted(2);
+                continue;
+            }
+            let first = first.unwrap();
+            assert_eq!(first.items.len(), 1);
+            let second =
+                adapter.changed_files(&identity(&scope), 7, first.cursor().unwrap()).await.unwrap();
+            assert_eq!(second.items.len(), 1);
+            assert!(second.next.is_none());
+            let paths: Vec<_> =
+                first.items.iter().chain(&second.items).map(|file| file.path.as_str()).collect();
+            assert_eq!(paths, ["first.rs", "second.rs"]);
+            transport.assert_exhausted(4);
+            let requests = transport.requests.lock().unwrap();
+            for index in [1, 3] {
+                assert!(requests[index].url().path().ends_with("/repositories/42/pulls/7/files"));
+            }
+            assert!(requests[3]
+                .url()
+                .query_pairs()
+                .any(|(key, value)| key == "page" && value == "2"));
+        }
+    }
+    assert_eq!(checked, 4);
+}
+
+#[tokio::test]
+async fn github_changed_locator_identity_is_rejected_before_id_scoped_requests() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let mut changed = github_repository(scope.instance());
+    changed["id"] = json!(43);
+    let transport = ScriptedTransport::new(vec![response(changed)]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(adapter.changed_files(&identity(&scope), 7, PageCursor::First).await.is_err());
+    transport.assert_exhausted(1);
+    assert!(transport.requests.lock().unwrap()[0].url().path().ends_with("/repos/group/project"));
+}
+
+#[tokio::test]
 async fn gitlab_cloud_and_self_managed_use_project_id_and_local_mr_iid() {
     for deployment in [Deployment::Cloud, Deployment::SelfHosted] {
         let scope = account_scope(ProviderKind::GitLab, deployment, "1");
@@ -381,6 +449,7 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
     let requests = transport.requests.lock().unwrap();
     let request = &requests[2];
     assert_eq!(request.method(), Method::POST);
+    assert_eq!(request.url().path(), "/repositories/42/pulls/7/reviews");
     let payload: Value =
         serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(payload["commit_id"], HEAD);

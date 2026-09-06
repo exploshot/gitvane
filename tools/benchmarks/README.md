@@ -29,8 +29,12 @@ Keep the window focused: background requestAnimationFrame throttling invalidates
 frame measurements. Source changes may restart the development app or reload its
 webview. Record the commit, dirty state, viewport, pixel ratio and concurrent load.
 
-The scrolling sample advances across the entire loaded graph over 300 animation
-frames, reporting 299 frame intervals and the number of mounted rows. These are
+The default scrolling sample advances across the entire loaded graph over 300 animation
+frames, reporting 299 frame intervals and the number of mounted rows. For a matched
+continuous-scroll sample over a many-ref repository's initial window, run
+`scroll(90, 14, 5000)` three times: 89 intervals per run, starting at 1,000px and
+advancing 14px per frame. The explicit minimum checks the actual loaded population.
+Each result records per-frame focus and visibility; discard runs that lose either. These are
 observed frame intervals, not isolated renderer CPU timings. `open()` includes two
 settling frames. Reopening an existing tab measures a warm tab switch, not a fresh
 Git traversal. Use a fresh process to measure cold application/cache behavior.

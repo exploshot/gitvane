@@ -62,6 +62,7 @@ describe('automatic repository refresh', () => {
     expect(watchMock.rebuild).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
     expect(getToken).toHaveBeenCalledTimes(initialChecks + 1)
+    expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 2)
   })
 
   it('reschedules the shorter fallback check when the native watcher fails', async () => {
@@ -73,16 +74,59 @@ describe('automatic repository refresh', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(getToken).toHaveBeenCalledTimes(2)
   })
-  it('reconciles the initial token and actual changes without reloading unchanged state', async () => {
+  it('reloads on every periodic reconciliation because the bounded token cannot see file content', async () => {
     const { refresh } = setup()
     await flushPromises()
     expect(getToken).toHaveBeenCalledWith('/repo')
     expect(refresh).toHaveBeenCalledTimes(1)
+    const ticks = 3
+    for (let tick = 1; tick <= ticks; tick += 1) {
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+      expect(getToken).toHaveBeenCalledTimes(tick + 1)
+      expect(refresh).toHaveBeenCalledTimes(tick + 1)
+    }
+    expect(refresh).toHaveBeenCalledTimes(ticks + 1)
+    expect(watchMock.rebuild).not.toHaveBeenCalled()
+  })
+  it('rebuilds the native watcher only when a reconciled token actually changed', async () => {
+    repositoryWatchStatus.value = { kind: 'active', message: '' }
+    const { refresh } = setup()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(watchMock.rebuild).not.toHaveBeenCalled()
+    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
+    expect(refresh).toHaveBeenCalledTimes(3)
+    expect(watchMock.rebuild).toHaveBeenCalledOnce()
+  })
+  it('reloads on foreground wake even when the bounded token is unchanged', async () => {
+    const { refresh } = setup()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(getToken).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+  it('discards a periodic reconciliation that resolves after the repository changed', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    let resolve!: (value: { status: 'ok'; data: string }) => void
+    getToken.mockReturnValueOnce(new Promise(done => { resolve = done }))
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(getToken).toHaveBeenCalledTimes(2)
     expect(refresh).toHaveBeenCalledTimes(1)
-    getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+    store.repoPath = '/other'
+    await nextTick()
+    await flushPromises()
+    expect(getToken).toHaveBeenCalledTimes(3)
+    expect(getToken).toHaveBeenLastCalledWith('/other')
+    expect(refresh).toHaveBeenCalledTimes(2)
+    resolve({ status: 'ok', data: TOKEN_B })
+    await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(2)
   })
   it('pauses when hidden and checks immediately on returning to the app', async () => {

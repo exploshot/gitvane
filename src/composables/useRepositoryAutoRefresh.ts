@@ -16,6 +16,8 @@ interface RepositoryChangeToken {
   token: string
 }
 
+type PollReason = 'restart' | 'reconcile' | 'native'
+
 const repositoryChangeTokens = new WeakMap<object, Map<TabId, RepositoryChangeToken>>()
 
 function changeTokens(store: object): Map<TabId, RepositoryChangeToken> {
@@ -44,7 +46,7 @@ export function useRepositoryAutoRefresh() {
   const tokens = changeTokens(store)
   const nativeWatch = useRepositoryWatch(computed(() => store.repoPath), computed(() => store.loadGeneration), () => {
     pendingInvalidation = true
-    if (running !== generation) void poll()
+    if (running !== generation) void poll('native')
   })
   function tabKey(): TabId { return store.activeTabId ?? UNATTACHED_TAB_KEY }
   function forgetClosedTabs(): void {
@@ -58,10 +60,10 @@ export function useRepositoryAutoRefresh() {
     if (mounted && visible() && store.repoPath !== null && store.loadState === 'ready') {
       const interval = nativeWatch.status.value.kind === 'active'
         ? REPOSITORY_REFRESH.reconciliationMs : REPOSITORY_REFRESH.intervalMs
-      timer = setTimeout(() => { void poll() }, interval)
+      timer = setTimeout(() => { void poll('reconcile') }, interval)
     }
   }
-  async function poll(): Promise<void> {
+  async function poll(trigger: PollReason): Promise<void> {
     const current = generation
     const path = store.repoPath
     if (!mounted || !visible() || path === null || store.loadState !== 'ready' || running === current) return
@@ -88,7 +90,7 @@ export function useRepositoryAutoRefresh() {
       if (!isRepositoryChangeToken(result.data)) {
         throw { code: 'validation', message: REFRESH_COPY.invalid }
       }
-      if (result.data !== accepted || store.refreshState === 'error') {
+      if (trigger === 'reconcile' || result.data !== accepted || store.refreshState === 'error') {
         const refreshed = await store.refreshRepository()
         if (refreshed && mounted && current === generation && path === store.repoPath) {
           tokens.set(key, { repoPath: path, loadGeneration, token: result.data })
@@ -103,7 +105,7 @@ export function useRepositoryAutoRefresh() {
     } finally {
       if (running === current) running = null
       if (current === generation) {
-        if (pendingInvalidation && mounted && visible()) void poll()
+        if (pendingInvalidation && mounted && visible()) void poll('native')
         else schedule()
       }
     }
@@ -123,10 +125,10 @@ export function useRepositoryAutoRefresh() {
     forgetClosedTabs()
     seedAcceptedToken()
     clearTimer()
-    void poll()
+    void poll('restart')
   }
   function wake(): void {
-    if (visible()) void poll()
+    if (visible()) void poll('reconcile')
     else clearTimer()
   }
   watch(() => [store.activeTabId, store.repoPath, store.loadGeneration, store.loadState], restart)
@@ -145,5 +147,5 @@ export function useRepositoryAutoRefresh() {
     window.removeEventListener('focus', wake)
     document.removeEventListener('visibilitychange', wake)
   })
-  return { refresh: poll, watcherStatus: nativeWatch.status }
+  return { refresh: (): Promise<void> => poll('reconcile'), watcherStatus: nativeWatch.status }
 }

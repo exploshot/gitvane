@@ -96,8 +96,7 @@ impl GithubAdapter {
         if resolved.remote_id != *repository.remote_id() {
             return Err(wire::rejected("repository identity changed"));
         }
-        let (owner, name) = repository.locator().require_flat()?;
-        Ok(vec!["repos".into(), owner.into(), name.into()])
+        Ok(vec!["repositories".into(), repository.remote_id().as_str().into()])
     }
 
     pub async fn list_change_requests(
@@ -224,8 +223,7 @@ impl GithubAdapter {
             Ok(json!({"path":path, "body":comment.body, "line":comment.line,
                 "side":match comment.side { DiffSide::Original => "LEFT", DiffSide::Modified => "RIGHT" }}))
         }).collect::<Result<Vec<_>>>()?;
-        let (owner, name) = repository.locator().require_flat()?;
-        let outcome = self.client.post(&["repos", owner, name, "pulls", &positive_number(number)?, "reviews"],
+        let outcome = self.client.post(&["repositories", repository.remote_id().as_str(), "pulls", &positive_number(number)?, "reviews"],
             json!({"body":draft.body,"event":event,"commit_id":expected_head,"comments":comments})).await?;
         map_write(outcome, parse_review)
     }

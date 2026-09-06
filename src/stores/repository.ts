@@ -31,7 +31,7 @@ interface RepositoryRefreshEntry {
   repoPath: string
   loadGeneration: number
   refreshGeneration: number
-  promise: Promise<boolean>
+  result: Promise<boolean>
 }
 
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
@@ -443,20 +443,20 @@ export const useRepositoryStore = defineStore('repository', {
       ++tab.handles.refreshGeneration
       if (tab.state.refreshState === 'loading') tab.state.refreshState = 'idle'
     },
-    refreshRepository(tabId: TabId | null = null): Promise<boolean> {
+    async refreshRepository(tabId: TabId | null = null): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
-      if (tab === null) return Promise.resolve(false)
+      if (tab === null) return false
       const repoPath = tab.state.repoPath
       const loadGeneration = tab.handles.loadGeneration
       if (repoPath === null || tab.state.loadState !== 'ready' || tab.state.branchCheckoutPending
         || tab.state.worktreeMutationPending
-        || Object.values(tab.state.stagingPending).some(Boolean)) return Promise.resolve(false)
+        || Object.values(tab.state.stagingPending).some(Boolean)) return false
       const entries = refreshEntries(this)
       const entryKey = scope ?? UNATTACHED_TAB_KEY
       const pending = entries.get(entryKey)
       if (pending?.repoPath === repoPath && pending.loadGeneration === loadGeneration
-        && pending.refreshGeneration === tab.handles.refreshGeneration) return pending.promise
+        && pending.refreshGeneration === tab.handles.refreshGeneration) return pending.result
       const generation = ++tab.handles.refreshGeneration
       const statusGeneration = tab.handles.statusGeneration
       const worktreeGeneration = tab.handles.worktreeGeneration
@@ -541,9 +541,9 @@ export const useRepositoryStore = defineStore('repository', {
             && slice.state.refreshState === 'loading') slice.state.refreshState = 'idle'
         }
       })()
-      entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, promise })
-      void promise.then(() => {
-        if (entries.get(entryKey)?.promise === promise) entries.delete(entryKey)
+      entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, result: promise })
+      void promise.finally(() => {
+        if (entries.get(entryKey)?.result === promise) entries.delete(entryKey)
       })
       return promise
     },

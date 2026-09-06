@@ -153,7 +153,7 @@ describe('GcRepositorySwitchers', () => {
     expect(popup().querySelector('[role="alert"]')?.textContent).toBe('Checkout refused')
   })
 
-  it('disables switching while a mutation runs and reports an empty search', async () => {
+  it('disables the branch switcher and its options while a checkout is pending', async () => {
     const { wrapper, store } = mountSwitchers()
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')
     await search('absent branch')
@@ -161,8 +161,19 @@ describe('GcRepositorySwitchers', () => {
     await search('')
     store.branchCheckoutPending = true
     await flushPromises()
-    expect(wrapper.get('[data-ui="repo.switch"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="branch.switch"]').attributes('disabled')).toBeDefined()
     expect(popup().querySelectorAll('[data-switch-option]:not(:disabled)')).toHaveLength(0)
     expect(popup().textContent).toContain(SWITCHER_COPY.switching)
+  })
+
+  it('leaves the repository switcher enabled while a branch checkout is pending', async () => {
+    const { wrapper, store } = mountSwitchers()
+    store.branchCheckoutPending = true
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.switch"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('[data-ui="repo.switch"]').trigger('click')
+    const options = popup().querySelectorAll('[data-switch-option]')
+    expect(options.length).toBeGreaterThan(0)
+    expect(popup().querySelectorAll('[data-switch-option]:disabled')).toHaveLength(0)
   })
 })

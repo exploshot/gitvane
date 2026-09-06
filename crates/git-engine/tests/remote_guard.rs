@@ -110,10 +110,10 @@ fn a_credential_kind_the_remote_did_not_advertise_is_refused() {
     ];
     assert!(!refused.is_empty());
     for credential in refused {
-        let reason = validation_reason(
-            into_cred(no_kinds(), credential).expect_err("an unadvertised kind must be refused"),
-        );
-        assert_eq!(reason, KIND_NOT_ADVERTISED_REASON);
+        match into_cred(no_kinds(), credential) {
+            Err(error) => assert_eq!(validation_reason(error), KIND_NOT_ADVERTISED_REASON),
+            Ok(_) => panic!("an unadvertised kind must be refused"),
+        }
     }
 }
 

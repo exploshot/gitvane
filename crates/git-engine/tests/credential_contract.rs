@@ -107,18 +107,25 @@ fn sibling_consumer_can_read_all_credential_variants() {
     }
 }
 
+struct RecordedRequest {
+    host: String,
+    port: u16,
+    username: Option<String>,
+    intent: RemoteIntent,
+}
+
 struct RecordingCredentialSource {
-    seen: std::sync::Mutex<Vec<(String, u16, Option<String>, RemoteIntent)>>,
+    seen: std::sync::Mutex<Vec<RecordedRequest>>,
 }
 
 impl CredentialSource for RecordingCredentialSource {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        self.seen.lock().expect("recorder").push((
-            request.remote().host().to_string(),
-            request.remote().port(),
-            request.username_from_url().map(str::to_string),
-            request.intent(),
-        ));
+        self.seen.lock().expect("recorder").push(RecordedRequest {
+            host: request.remote().host().to_string(),
+            port: request.remote().port(),
+            username: request.username_from_url().map(str::to_string),
+            intent: request.intent(),
+        });
         Ok(GitCredential::SshAgent {
             username: request.username_from_url().unwrap_or(SSH_USERNAME).to_string(),
         })
@@ -244,10 +251,10 @@ fn a_recording_source_observes_the_request_built_from_a_parsed_url() -> Result<(
     assert!(matches!(credential, GitCredential::SshAgent { username } if username == SSH_USERNAME));
     let seen = source.seen.lock().expect("recorder");
     assert_eq!(seen.len(), SINGLE_RECORDED_REQUEST);
-    let (host, port, username, intent) = seen.first().expect("recorded request");
-    assert_eq!(host.as_str(), SSH_HOST);
-    assert_eq!(*port, SSH_PORT);
-    assert_eq!(username.as_deref(), Some(SSH_USERNAME));
-    assert_eq!(*intent, RemoteIntent::Fetch);
+    let recorded = seen.first().expect("recorded request");
+    assert_eq!(recorded.host.as_str(), SSH_HOST);
+    assert_eq!(recorded.port, SSH_PORT);
+    assert_eq!(recorded.username.as_deref(), Some(SSH_USERNAME));
+    assert_eq!(recorded.intent, RemoteIntent::Fetch);
     Ok(())
 }

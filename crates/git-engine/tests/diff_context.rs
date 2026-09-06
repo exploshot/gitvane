@@ -8,6 +8,7 @@ use common::{commit_all, scratch_repo_path};
 #[cfg(unix)]
 use git2::build::CheckoutBuilder;
 use git2::{Oid, Repository};
+use shared_errors::Error;
 #[cfg(unix)]
 use shared_types::DiffLineOrigin;
 use shared_types::{DiffContext, DiffContextRequest, DiffFile, DiffTarget};
@@ -22,6 +23,7 @@ const NESTED_DELTA_PATH: &str = "nested/";
 #[cfg(unix)]
 const ENTRY_REASON: &str = "Unchanged context is unavailable for this diff entry.";
 const MISSING_REASON: &str = "Diff source is no longer available. Reload the comparison.";
+const RANGE_REASON: &str = "Context range must contain 1–200 existing, aligned unchanged lines.";
 #[cfg(unix)]
 const CONFLICT_FILE: &str = "conflict.txt";
 #[cfg(unix)]
@@ -179,13 +181,24 @@ fn context_rejects_changed_ranges_invalid_bounds_and_tampered_metadata() {
         (1, 2, 1),
         (u32::MAX, u32::MAX, 2),
     ];
-    assert!(!ranges.is_empty());
-    for (old, new, count) in ranges {
-        assert!(git_engine::get_diff_context(
-            fixture.path(),
-            &request(context.clone(), old, new, count)
-        )
-        .is_err());
+    let refusals: Vec<String> = ranges
+        .iter()
+        .map(|&(old, new, count)| {
+            match git_engine::get_diff_context(
+                fixture.path(),
+                &request(context.clone(), old, new, count),
+            ) {
+                Err(Error::Diff { detail }) => detail,
+                Err(other) => {
+                    panic!("expected a diff refusal for ({old}, {new}, {count}): {other}")
+                }
+                Ok(_) => panic!("expected ({old}, {new}, {count}) to be refused"),
+            }
+        })
+        .collect();
+    assert!(!refusals.is_empty());
+    for detail in &refusals {
+        assert_eq!(detail.as_str(), RANGE_REASON);
     }
     let mut forged = context;
     forged.old_line_count += 1;

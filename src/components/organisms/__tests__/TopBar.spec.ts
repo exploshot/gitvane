@@ -80,7 +80,7 @@ function sourceFiles(directory: string): string[] {
 }
 
 function dragRegions(wrapper: VueWrapper): Element[] {
-  const root = wrapper.element
+  const root: Element = wrapper.element
   const nested = Array.from(root.querySelectorAll(DRAG_REGION_SELECTOR))
   return root.matches(DRAG_REGION_SELECTOR) ? [root, ...nested] : nested
 }

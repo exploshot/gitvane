@@ -72,7 +72,11 @@ fn tag_pointing_at_a_blob_is_skipped_without_failing_the_listing() {
 fn tag_whose_target_object_is_absent_from_the_odb_fails_the_listing() {
     let fixture = Fixture::new("tag-missing-object");
     let missing = Oid::from_str(MISSING_OID).unwrap();
-    fixture.repo.reference(&format!("refs/tags/{BROKEN_TAG}"), missing, false, BROKEN_TAG).unwrap();
+    assert!(!fixture.repo.odb().unwrap().exists(missing));
+    let tag_directory = fixture.repo.path().join("refs/tags");
+    std::fs::create_dir_all(&tag_directory).unwrap();
+    std::fs::write(tag_directory.join(BROKEN_TAG), format!("{missing}\n")).unwrap();
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), 1);
 
     let failure = list_branches(fixture.path()).unwrap_err();
 

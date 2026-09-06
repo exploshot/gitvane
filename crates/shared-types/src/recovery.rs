@@ -13,6 +13,7 @@ pub enum RebaseRecoveryUnavailableReason {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RebaseRecoveryUnavailable {
+    pub registration_path: String,
     pub sequencer_path: String,
     pub reason: RebaseRecoveryUnavailableReason,
     pub detail: String,

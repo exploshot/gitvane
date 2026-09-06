@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
+import GcFileSearch from '@/components/molecules/GcFileSearch.vue'
+import { useFuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
+import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
@@ -21,6 +24,10 @@ const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup] 
 const store = useRepositoryStore()
 const { loadState, error, stagingPending, stagingError } = storeToRefs(store)
 const { valid, rows, clean } = useWorkingTreeRows()
+const { query, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
+watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
+  if (previous && current.every((value, index) => value === previous[index])) return
+  query.value = '' })
 const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
 </script>
@@ -33,13 +40,15 @@ const scrollbarWidth = useScrollbarWidth(listRef)
   >
     <p v-if="stagingError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
+      <GcFileSearch v-model="query" :matched="filtered.length" :total="rows.length" />
+      <p v-if="!clean && query.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>
       <GcWorkingTreeHeader :style="{ marginRight: `${scrollbarWidth}px` }" />
       <div v-if="clean" data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
         <GcEmptyState icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
       </div>
       <ul v-else ref="listRef" data-ui="working-tree-scroll" class="min-h-0 flex-1 overflow-y-auto">
         <GcWorkingTreeRow
-          v-for="row in rows"
+          v-for="row in filtered"
           :key="row.key"
           :group="row.group"
           :entry="row.entry"

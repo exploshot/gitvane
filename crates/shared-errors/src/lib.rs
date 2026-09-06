@@ -16,6 +16,13 @@ fn render_push_rejections(rejections: &[PushRejection]) -> String {
     rejections.iter().map(PushRejection::to_string).collect::<Vec<_>>().join(REJECTION_SEPARATOR)
 }
 
+fn remote_oid_display(oid: &Option<String>) -> &str {
+    match oid {
+        Some(oid) => oid,
+        None => "not advertised",
+    }
+}
+
 const REJECTION_SEPARATOR: &str = "; ";
 
 #[derive(Debug, thiserror::Error)]
@@ -88,12 +95,13 @@ pub enum Error {
     Commit { detail: String },
 
     #[error(
-        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {remote_oid}, local {local_oid})"
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",
+        remote_oid_display(remote_oid)
     )]
     PushNonFastForward {
         remote_name: String,
         branch_name: String,
-        remote_oid: String,
+        remote_oid: Option<String>,
         local_oid: String,
     },
 

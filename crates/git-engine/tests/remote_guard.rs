@@ -420,3 +420,21 @@ fn a_default_port_endpoint_is_distinct_from_an_explicit_one() {
         validation_reason(matched_endpoint(&ssh, ENDPOINT_URL).expect_err("scheme mismatch"));
     assert!(reason.starts_with(ENDPOINT_MISMATCH_REASON), "unexpected reason: {reason}");
 }
+
+#[test]
+fn socket_connection_os_errors_are_typed_without_remote_url_credentials() {
+    let error = classify_remote_error(
+        Some(&endpoint()),
+        None,
+        OP_FETCH,
+        &git2::Error::new(
+            ErrorCode::GenericError,
+            ErrorClass::Os,
+            "failed to connect to git.example.test",
+        ),
+        ENDPOINT_URL_WITH_USERINFO,
+    );
+    assert!(matches!(&error, Error::Transport { host, .. } if host == ENDPOINT_HOST));
+    assert!(!error.to_string().contains(SECRET_TOKEN));
+    assert!(!error.to_string().contains(SECRET_USERNAME));
+}

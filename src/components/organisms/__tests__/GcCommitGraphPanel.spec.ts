@@ -10,7 +10,7 @@ import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
 import type { RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -30,7 +30,7 @@ const branch = makeBranch('main', childCommit.sha)
 
 beforeEach(() => {
   vi.resetAllMocks()
-  commands.getDiff.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   localStorage.clear()
 })
 
@@ -84,8 +84,8 @@ describe('GcCommitGraphPanel', () => {
     await flushPromises()
 
     expect(store.selectedSha).toBe(childCommit.sha)
-    expect(commands.getDiff).toHaveBeenCalledTimes(1)
-    expect(commands.getDiff).toHaveBeenCalledWith(REPO_PATH, {
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
       kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
     })
     expect(wrapper.getComponent({ name: LIST_NAME }).props('selectedSha')).toBe(childCommit.sha)
@@ -102,7 +102,7 @@ describe('GcCommitGraphPanel', () => {
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('src/main.ts')
     expect(load).not.toHaveBeenCalled()
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
   })
 
   it('forwards search and worktree selection into the same graph list', async () => {
@@ -122,6 +122,8 @@ describe('GcCommitGraphPanel', () => {
     list.vm.$emit('overflowLanes', 92)
     await nextTick()
     const summary = wrapper.get('[data-graph-overflow-summary]')
+    expect(wrapper.findAll('[data-graph-overflow-summary]')).toHaveLength(1)
+    expect(summary.attributes('tabindex')).toBe('0')
     expect(summary.text()).toContain(COMMIT_GRAPH_OVERFLOW_COPY.count(92))
     await summary.trigger('focusin')
     await nextTick()

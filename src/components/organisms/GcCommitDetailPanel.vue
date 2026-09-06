@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -9,27 +9,65 @@ import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
 import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
-import { diffFilePath, totalDiffStats } from '@/composables/useDiffStats'
+import { diffFilePath } from '@/composables/useDiffStats'
+import { useDiffFileStats } from '@/composables/useDiffFileStats'
+import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
 import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 
-withDefaults(defineProps<{ now: number; inlineDiff?: boolean }>(), { inlineDiff: true })
+const props = withDefaults(defineProps<{ now: number; inlineDiff?: boolean; scrollContainer?: HTMLElement | null }>(), { inlineDiff: true })
 
 const emit = defineEmits<{ navigate: [sha: string] }>()
 
 const store = useRepositoryStore()
 const {
   selectedCommit, selectedPath, selectedDiffFile,
-  commitDiffFiles, commitDiffLoadState, commitDiffError,
+  commitDiffFileSummaries, commitDiffLoadState, commitDiffError,
 } = storeToRefs(store)
 
-const pathedFiles = computed(() => commitDiffFiles.value.flatMap((file) => {
+const pathedFiles = computed(() => commitDiffFileSummaries.value.flatMap((file) => {
   const path = diffFilePath(file)
   return path === null ? [] : [{ file, path }]
 }))
-const stats = computed(() => totalDiffStats(pathedFiles.value.map((entry) => entry.file)))
+const fileStats = useDiffFileStats()
+const { stats: counts } = fileStats
+const fileList = ref<HTMLElement | null>(null)
+const scrollContainer = computed(() => props.scrollContainer ?? fileList.value)
+const viewport = useDiffStatsViewport(scrollContainer, fileStats.prioritize)
+watch(commitDiffFileSummaries, viewport.refresh, { flush: 'post' })
+watch(commitDiffLoadState, state => { if (state === 'loading') fileStats.pause(); else fileStats.resume() })
+watch(() => [store.activeTabId, store.repoPath, store.commitDiffGeneration, commitDiffFileSummaries.value] as const,
+  (current, previous) => {
+    if (previous && current.every((value, index) => value === previous[index])) return
+    if (!previous || current[0] !== previous[0] || current[1] !== previous[1]) fileStats.stop()
+    else fileStats.invalidate()
+    const path = store.repoPath
+    const commit = selectedCommit.value
+    const parent = commit?.parents[0]
+    if (path === null || commit === undefined || parent === undefined) { fileStats.stop(); return }
+    const owner = store.activeTabId
+    const generation = store.commitDiffGeneration
+    fileStats.start(path, { kind: 'treeToTree', oldSha: parent, newSha: commit.sha }, commitDiffFileSummaries.value,
+      () => store.activeTabId === owner && store.repoPath === path && store.commitDiffGeneration === generation, true)
+    if (store.commitDiffLoadState === 'loading') fileStats.pause()
+    else if (selectedDiffFile.value !== undefined) fileStats.hydrate(selectedDiffFile.value)
+  }, { immediate: true, flush: 'sync' })
+watch(selectedDiffFile, file => { if (file !== undefined && commitDiffLoadState.value !== 'loading') fileStats.hydrate(file) }, { immediate: true })
+watch(selectedPath, path => { if (path !== null) fileStats.prioritize([path]) })
+onScopeDispose(fileStats.stop)
+const stats = computed(() => {
+  let additions = 0
+  let deletions = 0
+  for (const entry of pathedFiles.value) {
+    const count = counts.value[entry.path]
+    if (count?.kind !== 'ready') return null
+    additions += count.additions
+    deletions += count.deletions
+  }
+  return { additions, deletions }
+})
 const selectedFilePath = computed(() => {
   const file = selectedDiffFile.value
   return file === undefined ? null : diffFilePath(file)
@@ -37,7 +75,7 @@ const selectedFilePath = computed(() => {
 </script>
 
 <template>
-  <aside class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel">
+  <aside ref="fileList" class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel">
     <GcEmptyState v-if="selectedCommit === undefined" icon="clock" :line="REPOSITORY_COPY.noSelection" />
     <template v-else>
       <div class="px-gc-16 pt-gc-16">
@@ -69,10 +107,10 @@ const selectedFilePath = computed(() => {
         </p>
       </div>
 
-      <p v-if="commitDiffLoadState === 'loading'" class="px-gc-16 py-gc-12 text-gc-12 text-tx3">
+      <p v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0" class="px-gc-16 py-gc-12 text-gc-12 text-tx3">
         {{ DIFF_COPY.loading }}
       </p>
-      <p v-else-if="commitDiffError !== null" class="px-gc-16 py-gc-12 text-gc-12 text-red">
+      <p v-else-if="commitDiffError !== null && pathedFiles.length === 0" class="px-gc-16 py-gc-12 text-gc-12 text-red">
         {{ commitDiffError.code }}: {{ commitDiffError.message }}
       </p>
       <GcEmptyState
@@ -81,13 +119,17 @@ const selectedFilePath = computed(() => {
         :line="REPOSITORY_COPY.noFiles"
       />
       <template v-else>
-        <GcCommitStatSummary :file-count="pathedFiles.length" :stats="stats" />
+        <GcCommitStatSummary v-if="stats !== null" :file-count="pathedFiles.length" :stats="stats" />
+        <p v-else class="px-gc-16 py-gc-8 text-gc-12 text-tx3">{{ REPOSITORY_COPY.files(pathedFiles.length) }}</p>
+        <p v-if="commitDiffLoadState === 'loading'" role="status" class="px-gc-16 text-gc-12 text-tx3">{{ DIFF_COPY.loading }}</p>
+        <p v-if="commitDiffError !== null" role="alert" class="px-gc-16 text-gc-12 text-red">{{ commitDiffError.code }}: {{ commitDiffError.message }}</p>
         <div class="py-gc-6">
           <GcCommitFileRow
             v-for="entry in pathedFiles"
             :key="entry.path"
             :file="entry.file"
             :path="entry.path"
+            :stats="counts[entry.path]" :updating="fileStats.updating.value.has(entry.path)"
             :selected="entry.path === selectedPath"
             @select="store.selectPath($event)"
           />

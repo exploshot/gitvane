@@ -187,10 +187,10 @@ fn equivalent_spellings_of_one_worktree_resolve_to_one_row() {
 }
 
 #[test]
-fn schema_two_store_migrates_to_current_and_keeps_its_commit_graph_cache() {
+fn schema_two_store_migrates_and_rebuilds_only_disposable_graph_cache() {
     let directory = FixtureDirectory::new();
     let path = directory.path().join("state.redb");
-    let legacy_version = 2;
+    let prior_version = 2;
     let cache_key = store::commit_graph_cache_key("repository", &[("HEAD", "abc123")]);
     let cached = graph();
 
@@ -198,11 +198,16 @@ fn schema_two_store_migrates_to_current_and_keeps_its_commit_graph_cache() {
     let write_txn = database.begin_write().unwrap();
     {
         let mut meta = write_txn.open_table(store::META_TABLE).unwrap();
-        meta.insert(store::SCHEMA_VERSION_KEY, legacy_version).unwrap();
-        write_txn.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
+        meta.insert(store::SCHEMA_VERSION_KEY, prior_version).unwrap();
+        let mut encoded = vec![1u8];
+        encoded.extend(bincode::serialize(&cached).unwrap());
+        write_txn
+            .open_table(store::COMMIT_GRAPH_CACHE_TABLE)
+            .unwrap()
+            .insert(cache_key.as_slice(), encoded.as_slice())
+            .unwrap();
     }
     write_txn.commit().unwrap();
-    store::put_commit_graph(&database, &cache_key, &cached).unwrap();
     assert_eq!(
         store::get_commit_graph(&database, &cache_key).unwrap().unwrap().len(),
         cached.len()
@@ -213,14 +218,17 @@ fn schema_two_store_migrates_to_current_and_keeps_its_commit_graph_cache() {
     let read_txn = migrated.begin_read().unwrap();
     let meta = read_txn.open_table(store::META_TABLE).unwrap();
     let recorded = meta.get(store::SCHEMA_VERSION_KEY).unwrap().unwrap().value();
-    assert_ne!(recorded, legacy_version);
+    assert_ne!(recorded, prior_version);
     assert_eq!(recorded, store::SCHEMA_VERSION);
     drop(meta);
     drop(read_txn);
 
-    let preserved = store::get_commit_graph(&migrated, &cache_key).unwrap().unwrap();
-    assert_eq!(preserved.len(), cached.len());
-    assert_eq!(preserved[0].sha, cached[0].sha);
+    assert!(store::get_commit_graph(&migrated, &cache_key).unwrap().is_none());
+    store::put_commit_graph(&migrated, &cache_key, &cached).unwrap();
+    assert_eq!(
+        store::get_commit_graph(&migrated, &cache_key).unwrap().unwrap().len(),
+        cached.len()
+    );
     assert_eq!(row_population(&migrated), 0);
 
     let worktree = directory.worktree("repository");

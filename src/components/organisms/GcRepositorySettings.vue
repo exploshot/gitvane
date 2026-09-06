@@ -37,17 +37,17 @@ const tab = ref<RepoSettingsTab>('general')
 </template>
 
 <style scoped>
-.repo-settings { display: flex; min-height: 0; flex: 1; overflow: auto; background: var(--gc-bg); font-size: 13px; }
-nav { width: 230px; flex: none; padding: 16px; border-right: 1px solid var(--gc-bd); }
-nav button { width: 100%; text-align: left; padding: 8px; border-radius: 4px; }
-nav button:first-child { margin-bottom: 18px; }
+.repo-settings { display: flex; min-height: 0; flex: 1; overflow: auto; background: var(--gc-bg); font-size: var(--gc-size-13); }
+nav { width: var(--gc-size-230); flex: none; padding: var(--gc-size-16); border-right: var(--gc-size-1) solid var(--gc-bd); }
+nav button { width: 100%; text-align: left; padding: var(--gc-size-8); border-radius: var(--gc-size-4); }
+nav button:first-child { margin-bottom: var(--gc-size-18); }
 nav button:hover, nav button[aria-pressed=true] { background: var(--gc-acbg); }
-h1 { margin: 0 8px 4px; font-size: 14px; }
-nav p { margin: 0 8px 22px; color: var(--gc-tx2); }
-.settings-content { padding: 28px; min-width: 0; max-width: 850px; }
-h2 { font-size: 19px; margin-bottom: 22px; }
-dl { display: grid; grid-template-columns: 150px minmax(0,1fr); gap: 18px; margin-bottom: 28px; }
+h1 { margin: 0 var(--gc-size-8) var(--gc-size-4); font-size: var(--gc-size-14); }
+nav p { margin: 0 var(--gc-size-8) var(--gc-size-22); color: var(--gc-tx2); }
+.settings-content { padding: var(--gc-size-28); min-width: 0; max-width: var(--gc-size-850); }
+h2 { font-size: var(--gc-size-19); margin-bottom: var(--gc-size-22); }
+dl { display: grid; grid-template-columns: var(--gc-size-150) minmax(0,1fr); gap: var(--gc-size-18); margin-bottom: var(--gc-size-28); }
 dt { color: var(--gc-tx2); } dd { overflow-wrap: anywhere; }
 p { line-height: 1.7; color: var(--gc-tx2); }
-@media(max-width:700px) { nav { width: 180px; } .settings-content { padding: 16px; } dl { grid-template-columns: 1fr; gap: 10px; } }
+@media(max-width:700px) { nav { width: var(--gc-size-180); } .settings-content { padding: var(--gc-size-16); } dl { grid-template-columns: 1fr; gap: var(--gc-size-10); } }
 </style>

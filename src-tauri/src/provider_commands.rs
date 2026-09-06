@@ -1,0 +1,939 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use providers::contract::{
+    auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
+    capability::CapabilityOutcome,
+    dto as domain, identity,
+};
+use providers::github::GithubAdapter;
+use providers::gitlab::GitlabAdapter;
+use providers::transport::{
+    origin::InstanceOrigin,
+    pagination::{Page, PageCursor},
+    ApiClient, ReqwestTransport, TransportConfig,
+};
+use shared_errors::Error;
+use shared_types::provider::*;
+use tauri::State;
+
+use crate::error::IpcError;
+
+const MAX_CONNECTIONS: usize = 16;
+const CONNECT_PENDING_ACCOUNT: &str = "pending";
+
+enum Adapter {
+    GitHub(GithubAdapter),
+    GitLab(GitlabAdapter),
+}
+
+impl Adapter {
+    fn scope(&self) -> &identity::AccountScope {
+        match self {
+            Self::GitHub(adapter) => adapter.scope(),
+            Self::GitLab(adapter) => adapter.scope(),
+        }
+    }
+    fn save(&self, credentials: &dyn ApiCredentialStore) -> Result<(), Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.save_credential(credentials),
+            Self::GitLab(adapter) => adapter.save_credential(credentials),
+        }
+    }
+    async fn repository(
+        &self,
+        locator: &identity::RepositoryLocator,
+    ) -> Result<domain::RepositorySummary, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.repository(locator).await,
+            Self::GitLab(adapter) => adapter.repository(locator).await,
+        }
+    }
+    async fn repositories(
+        &self,
+        cursor: PageCursor,
+    ) -> Result<Page<domain::RepositorySummary>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.repositories(cursor).await,
+            Self::GitLab(adapter) => adapter.repositories(cursor).await,
+        }
+    }
+    async fn requests(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<domain::ChangeRequest>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_change_requests(repository, cursor).await,
+            Self::GitLab(adapter) => adapter.list_change_requests(repository, cursor).await,
+        }
+    }
+    async fn request(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<domain::ChangeRequest, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.change_request(repository, number).await,
+            Self::GitLab(adapter) => adapter.change_request(repository, number).await,
+        }
+    }
+    async fn files(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<ProviderFilePage, Error> {
+        let page = match self {
+            Self::GitHub(adapter) => adapter.changed_files(repository, number, cursor).await?,
+            Self::GitLab(adapter) => adapter.changed_files(repository, number, cursor).await?,
+        };
+        Ok(ProviderFilePage {
+            items: page.items.into_iter().map(file_dto).collect(),
+            next_cursor: page.next.map(|url| url.to_string()),
+        })
+    }
+    async fn comments(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<ProviderCommentPage, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                let page = adapter.review_comments(repository, number, cursor).await?;
+                Ok(ProviderCommentPage {
+                    items: page
+                        .items
+                        .into_iter()
+                        .map(|comment| comment_dto(comment, None, None))
+                        .collect(),
+                    next_cursor: page.next.map(|url| url.to_string()),
+                })
+            }
+            Self::GitLab(adapter) => {
+                let page = adapter.discussions(repository, number, cursor).await?;
+                let mut items = Vec::new();
+                for thread in page.items {
+                    for comment in thread.comments {
+                        items.push(comment_dto(
+                            comment,
+                            Some(thread.id.clone()),
+                            Some(thread.resolved),
+                        ));
+                    }
+                }
+                Ok(ProviderCommentPage { items, next_cursor: page.next.map(|url| url.to_string()) })
+            }
+        }
+    }
+    async fn checks(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        request: &domain::ChangeRequest,
+        cursor: PageCursor,
+        statuses: bool,
+    ) -> Result<ProviderCheckPage, Error> {
+        let page = match self {
+            Self::GitHub(adapter) => {
+                let source = source_repository(self.scope(), repository, request)?;
+                if statuses {
+                    adapter.commit_statuses(&source, &request.head_oid, cursor).await?
+                } else {
+                    adapter.check_runs(&source, &request.head_oid, cursor).await?
+                }
+            }
+            Self::GitLab(adapter) => {
+                if statuses {
+                    adapter.commit_statuses(repository, &request.head_oid, cursor).await?
+                } else {
+                    adapter
+                        .merge_request_pipelines(
+                            repository,
+                            request.number,
+                            &request.head_oid,
+                            cursor,
+                        )
+                        .await?
+                }
+            }
+        };
+        Ok(ProviderCheckPage {
+            items: page.items.into_iter().map(check_dto).collect(),
+            next_cursor: page.next.map(|url| url.to_string()),
+        })
+    }
+}
+
+struct Connection {
+    account: ProviderAccount,
+    adapter: Adapter,
+    verified: tokio::sync::Mutex<bool>,
+}
+
+struct ProviderConnections {
+    connections: HashMap<String, Arc<Connection>>,
+    unavailable: Vec<ProviderAccountUnavailable>,
+}
+
+pub struct ProviderService {
+    database: Arc<store::StoreHandle>,
+    credentials: Arc<dyn ApiCredentialStore>,
+    state: tokio::sync::Mutex<ProviderConnections>,
+}
+
+impl ProviderService {
+    pub fn new(database: Arc<store::StoreHandle>) -> Result<Self, Error> {
+        Self::with_credentials(database, Arc::new(OsApiCredentialStore))
+    }
+
+    pub fn with_credentials(
+        database: Arc<store::StoreHandle>,
+        credentials: Arc<dyn ApiCredentialStore>,
+    ) -> Result<Self, Error> {
+        let restored = restore_connections(&database, credentials.as_ref())?;
+        Ok(Self { database, credentials, state: tokio::sync::Mutex::new(restored) })
+    }
+
+    pub async fn accounts(&self) -> ProviderAccountListing {
+        account_listing(&*self.state.lock().await)
+    }
+
+    pub async fn restore(&self) -> Result<ProviderAccountListing, Error> {
+        let mut state = self.state.lock().await;
+        let database = Arc::clone(&self.database);
+        let credentials = Arc::clone(&self.credentials);
+        *state = tokio::task::spawn_blocking(move || {
+            restore_connections(&database, credentials.as_ref())
+        })
+        .await
+        .map_err(|_| invalid("Provider restoration task failed"))??;
+        Ok(account_listing(&state))
+    }
+
+    async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
+        let connection = self
+            .state
+            .lock()
+            .await
+            .connections
+            .get(id)
+            .cloned()
+            .ok_or_else(|| invalid("Provider account is not connected"))?;
+        {
+            let mut verified = connection.verified.lock().await;
+            if !*verified {
+                match &connection.adapter {
+                    Adapter::GitHub(adapter) => {
+                        adapter.verify_connection().await?;
+                    }
+                    Adapter::GitLab(adapter) => {
+                        adapter.verify_connection().await?;
+                    }
+                }
+                *verified = true;
+            }
+        }
+        Ok(connection)
+    }
+    async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccount, Error> {
+        let kind = match request.kind {
+            ProviderKind::GitHub => identity::ProviderKind::GitHub,
+            ProviderKind::GitLab => identity::ProviderKind::GitLab,
+        };
+        let deployment = match request.deployment {
+            ProviderDeployment::Cloud => identity::Deployment::Cloud,
+            ProviderDeployment::SelfHosted => identity::Deployment::SelfHosted,
+        };
+        let api = InstanceOrigin::parse(&request.api_origin)?;
+        let web = InstanceOrigin::parse(&request.web_origin)?;
+        let instance = identity::ProviderInstance::new(kind, deployment, api.clone(), web);
+        let scope = identity::AccountScope::new(
+            instance,
+            identity::AccountId::new(CONNECT_PENDING_ACCOUNT)?,
+        );
+        let scheme = match (kind, request.token_kind) {
+            (identity::ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => {
+                AuthScheme::GitLabPrivateToken
+            }
+            _ => AuthScheme::Bearer,
+        };
+        let token = ApiToken::from_secret(request.token.into_bytes())?;
+        let credential = BoundCredential::new(scope, api, scheme, token)?;
+        let config = TransportConfig {
+            proxy: request.proxy.clone(),
+            trusted_root_pem: request
+                .trusted_root_pem
+                .iter()
+                .map(|pem| pem.as_bytes().to_vec())
+                .collect(),
+            ..TransportConfig::default()
+        };
+        let transport = Arc::new(ReqwestTransport::new(config)?);
+        let (client, login) = ApiClient::new(credential, transport).authenticate().await?;
+        let adapter = match kind {
+            identity::ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
+            identity::ProviderKind::GitLab => Adapter::GitLab(GitlabAdapter::new(client)?),
+        };
+        let version = match &adapter {
+            Adapter::GitHub(adapter) => adapter.verify_connection().await?,
+            Adapter::GitLab(adapter) => adapter.verify_connection().await?,
+        };
+        let scope = adapter.scope();
+        let account = ProviderAccount {
+            connection_id: scope.id(),
+            kind: request.kind,
+            deployment: request.deployment,
+            account_id: scope.account().as_str().to_string(),
+            login,
+            api_origin: scope.instance().origin().canonical(),
+            web_origin: scope.instance().web_origin().canonical(),
+            server_version: version.release().map(str::to_string),
+        };
+        let profile = ProviderProfile {
+            account: account.clone(),
+            token_kind: request.token_kind,
+            proxy: request.proxy,
+            trusted_root_pem: request.trusted_root_pem,
+        };
+        store::validate_provider_profile(&profile)?;
+        let connection = Arc::new(Connection {
+            account: account.clone(),
+            adapter,
+            verified: tokio::sync::Mutex::new(true),
+        });
+        let mut state = self.state.lock().await;
+        if state.connections.len() >= MAX_CONNECTIONS
+            && !state.connections.contains_key(&account.connection_id)
+        {
+            return Err(invalid("Provider account limit reached"));
+        }
+        let persist = Arc::clone(&connection);
+        let database = Arc::clone(&self.database);
+        let credentials = Arc::clone(&self.credentials);
+        tokio::task::spawn_blocking(move || {
+            persist_profile_with_credential(&database, &profile, || {
+                persist.adapter.save(credentials.as_ref())
+            })
+        })
+        .await
+        .map_err(|_| {
+            invalid("Provider credential task failed; reconnect to inspect saved state")
+        })??;
+        state.unavailable.retain(|entry| entry.connection_id != account.connection_id);
+        state.connections.insert(account.connection_id.clone(), connection);
+        Ok(account)
+    }
+
+    pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
+        let mut state = self.state.lock().await;
+        let database = Arc::clone(&self.database);
+        let credentials = Arc::clone(&self.credentials);
+        let id_owned = id.to_string();
+        let result = tokio::task::spawn_blocking(move || {
+            let profile = store::get_provider_profile(&database, &id_owned)?
+                .ok_or_else(|| invalid("Provider profile does not exist"))?;
+            let scope = profile_scope(&profile)?;
+            credentials.disconnect(&scope)?;
+            store::remove_provider_profile(&database, &id_owned).map_err(|error| Error::Store {
+                operation: "remove_provider_profile_after_credential",
+                table: "provider_profiles_v1".into(),
+                detail: format!(
+                    "Credential removed, but profile removal failed; retry disconnect: {error}"
+                ),
+            })
+        })
+        .await
+        .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
+        state.connections.remove(id);
+        state.unavailable.retain(|entry| entry.connection_id != id);
+        if let Err(error) = result {
+            state.unavailable.push(ProviderAccountUnavailable {
+                connection_id: id.to_owned(),
+                detail: error.to_string(),
+                can_disconnect: true,
+            });
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+fn persist_profile_with_credential(
+    database: &store::StoreHandle,
+    profile: &ProviderProfile,
+    save_credential: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    store::preflight_provider_profile(database, profile)?;
+    save_credential()?;
+    store::put_provider_profile(database, profile).map_err(|error| Error::Store {
+        operation: "save_provider_profile_after_credential",
+        table: "provider_profiles_v1".into(),
+        detail: format!(
+            "Credential saved, but profile persistence failed; reconnect to retry: {error}"
+        ),
+    })
+}
+
+fn account_listing(state: &ProviderConnections) -> ProviderAccountListing {
+    let mut accounts: Vec<_> =
+        state.connections.values().map(|connection| connection.account.clone()).collect();
+    accounts.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+    ProviderAccountListing { accounts, unavailable: state.unavailable.clone() }
+}
+
+fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
+    store::validate_provider_profile(profile)?;
+    let kind = match profile.account.kind {
+        ProviderKind::GitHub => identity::ProviderKind::GitHub,
+        ProviderKind::GitLab => identity::ProviderKind::GitLab,
+    };
+    let deployment = match profile.account.deployment {
+        ProviderDeployment::Cloud => identity::Deployment::Cloud,
+        ProviderDeployment::SelfHosted => identity::Deployment::SelfHosted,
+    };
+    let scope = identity::AccountScope::new(
+        identity::ProviderInstance::new(
+            kind,
+            deployment,
+            InstanceOrigin::parse(&profile.account.api_origin)?,
+            InstanceOrigin::parse(&profile.account.web_origin)?,
+        ),
+        identity::AccountId::new(&profile.account.account_id)?,
+    );
+    if scope.id() != profile.account.connection_id {
+        return Err(invalid("Provider profile identity changed"));
+    }
+    Ok(scope)
+}
+
+fn restore_connection(
+    profile: &ProviderProfile,
+    credentials: &dyn ApiCredentialStore,
+) -> Result<Arc<Connection>, Error> {
+    let scope = profile_scope(profile)?;
+    let scheme = match (profile.account.kind, profile.token_kind) {
+        (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => AuthScheme::GitLabPrivateToken,
+        _ => AuthScheme::Bearer,
+    };
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        scheme,
+        credentials.load(&scope)?,
+    )?;
+    let transport = ReqwestTransport::new(TransportConfig {
+        proxy: profile.proxy.clone(),
+        trusted_root_pem: profile
+            .trusted_root_pem
+            .iter()
+            .map(|pem| pem.as_bytes().to_vec())
+            .collect(),
+        ..TransportConfig::default()
+    })?;
+    let client = ApiClient::new(credential, Arc::new(transport));
+    let adapter = match profile.account.kind {
+        ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
+        ProviderKind::GitLab => Adapter::GitLab(GitlabAdapter::new(client)?),
+    };
+    Ok(Arc::new(Connection {
+        account: profile.account.clone(),
+        adapter,
+        verified: tokio::sync::Mutex::new(false),
+    }))
+}
+
+fn restore_connections(
+    database: &store::StoreHandle,
+    credentials: &dyn ApiCredentialStore,
+) -> Result<ProviderConnections, Error> {
+    let loaded = store::list_provider_profiles(database)?;
+    let mut state = ProviderConnections {
+        connections: HashMap::new(),
+        unavailable: loaded
+            .unavailable
+            .into_iter()
+            .map(|entry| ProviderAccountUnavailable {
+                connection_id: entry.connection_id,
+                detail: entry.error.to_string(),
+                can_disconnect: false,
+            })
+            .collect(),
+    };
+    for profile in loaded.profiles {
+        match restore_connection(&profile, credentials) {
+            Ok(connection) => {
+                state.connections.insert(profile.account.connection_id.clone(), connection);
+            }
+            Err(error) => state.unavailable.push(ProviderAccountUnavailable {
+                connection_id: profile.account.connection_id,
+                detail: error.to_string(),
+                can_disconnect: true,
+            }),
+        }
+    }
+    state.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+    Ok(state)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn connect_provider(
+    state: State<'_, ProviderService>,
+    request: ProviderConnectRequest,
+) -> Result<ProviderAccount, IpcError> {
+    state.connect(request).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_provider_accounts(
+    state: State<'_, ProviderService>,
+) -> Result<ProviderAccountListing, IpcError> {
+    state.restore().await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn disconnect_provider(
+    state: State<'_, ProviderService>,
+    connection_id: String,
+) -> Result<(), IpcError> {
+    state.disconnect(&connection_id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_provider_repositories(
+    state: State<'_, ProviderService>,
+    connection_id: String,
+    cursor: Option<String>,
+) -> Result<ProviderRepositoryPage, IpcError> {
+    let connection = state.connection(&connection_id).await?;
+    let page = connection.adapter.repositories(page_cursor(cursor)?).await?;
+    Ok(ProviderRepositoryPage {
+        items: page
+            .items
+            .into_iter()
+            .map(|repository| repository_dto(&connection_id, repository))
+            .collect(),
+        next_cursor: page.next.map(|url| url.to_string()),
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn map_provider_repository(
+    state: State<'_, ProviderService>,
+    connection_id: String,
+    full_path: String,
+) -> Result<ProviderRepository, IpcError> {
+    let connection = state.connection(&connection_id).await?;
+    let locator = identity::RepositoryLocator::parse(&full_path)?;
+    Ok(repository_dto(&connection_id, connection.adapter.repository(&locator).await?))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_provider_change_requests(
+    state: State<'_, ProviderService>,
+    repository: ProviderRepository,
+    cursor: Option<String>,
+) -> Result<ProviderChangeRequestPage, IpcError> {
+    let connection = state.connection(&repository.connection_id).await?;
+    let repository = repository_identity(&connection.adapter, &repository)?;
+    let page = connection.adapter.requests(&repository, page_cursor(cursor)?).await?;
+    Ok(ProviderChangeRequestPage {
+        items: page.items.into_iter().map(request_dto).collect(),
+        next_cursor: page.next.map(|url| url.to_string()),
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_provider_review(
+    state: State<'_, ProviderService>,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderReviewDetail, IpcError> {
+    let connection = state.connection(&repository.connection_id).await?;
+    let repository = repository_identity(&connection.adapter, &repository)?;
+    let request = connection.adapter.request(&repository, number).await?;
+    let (files, comments, checks, statuses) = tokio::join!(
+        connection.adapter.files(&repository, number, PageCursor::First),
+        connection.adapter.comments(&repository, number, PageCursor::First),
+        connection.adapter.checks(&repository, &request, PageCursor::First, false),
+        connection.adapter.checks(&repository, &request, PageCursor::First, true),
+    );
+    let mut diagnostics = Vec::new();
+    let files = match files {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Files: {error}"));
+            ProviderFilePage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let comments = match comments {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Comments: {error}"));
+            ProviderCommentPage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let checks = match checks {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Checks: {error}"));
+            ProviderCheckPage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let statuses = match statuses {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(format!("Commit statuses: {error}"));
+            ProviderCheckPage { items: Vec::new(), next_cursor: None }
+        }
+    };
+    let actions = match &connection.adapter {
+        Adapter::GitHub(_) => vec![
+            ProviderReviewAction::Comment,
+            ProviderReviewAction::Approve,
+            ProviderReviewAction::RequestChanges,
+        ],
+        Adapter::GitLab(adapter) => match adapter.approvals(&repository, number).await {
+            Ok(CapabilityOutcome::Available(_)) => {
+                vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
+            }
+            Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
+                diagnostics.push(format!("Approvals: {detail}"));
+                vec![ProviderReviewAction::Comment]
+            }
+            Err(error) => {
+                diagnostics.push(format!("Approvals: {error}"));
+                vec![ProviderReviewAction::Comment]
+            }
+        },
+    };
+    Ok(ProviderReviewDetail {
+        request: request_dto(request),
+        files,
+        comments,
+        checks,
+        statuses,
+        actions,
+        diagnostics,
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn load_provider_review_page(
+    state: State<'_, ProviderService>,
+    repository: ProviderRepository,
+    number: u64,
+    expected_head: String,
+    section: ProviderReviewSection,
+    cursor: String,
+) -> Result<ProviderReviewPage, IpcError> {
+    let connection = state.connection(&repository.connection_id).await?;
+    let repository = repository_identity(&connection.adapter, &repository)?;
+    let request = connection.adapter.request(&repository, number).await?;
+    if request.head_oid != expected_head {
+        return Err(invalid("The review head changed. Refresh before loading more.").into());
+    }
+    let cursor = page_cursor(Some(cursor))?;
+    let page = match section {
+        ProviderReviewSection::Files => {
+            ProviderReviewPage::Files(connection.adapter.files(&repository, number, cursor).await?)
+        }
+        ProviderReviewSection::Comments => ProviderReviewPage::Comments(
+            connection.adapter.comments(&repository, number, cursor).await?,
+        ),
+        ProviderReviewSection::Checks => ProviderReviewPage::Checks(
+            connection.adapter.checks(&repository, &request, cursor, false).await?,
+        ),
+        ProviderReviewSection::Statuses => ProviderReviewPage::Statuses(
+            connection.adapter.checks(&repository, &request, cursor, true).await?,
+        ),
+    };
+    Ok(page)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn submit_provider_review(
+    state: State<'_, ProviderService>,
+    request: ProviderReviewSubmit,
+) -> Result<ProviderReviewReceipt, IpcError> {
+    let connection = state.connection(&request.repository.connection_id).await?;
+    let repository = repository_identity(&connection.adapter, &request.repository)?;
+    let receipt = match &connection.adapter {
+        Adapter::GitHub(adapter) => {
+            let verdict = match request.action {
+                ProviderReviewAction::Comment => domain::ReviewVerdict::Commented,
+                ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
+                ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
+            };
+            receipt(
+                adapter
+                    .submit_review(
+                        &repository,
+                        request.number,
+                        &request.expected_head,
+                        domain::ReviewDraft {
+                            body: request.body,
+                            verdict,
+                            commit_oid: Some(request.expected_head.clone()),
+                            comments: Vec::new(),
+                        },
+                    )
+                    .await?,
+                |review| review.id,
+            )
+        }
+        Adapter::GitLab(adapter) => match request.action {
+            ProviderReviewAction::Comment => receipt(
+                adapter
+                    .submit_comment(
+                        &repository,
+                        request.number,
+                        &request.expected_head,
+                        &request.body,
+                    )
+                    .await?,
+                |comment| comment.id,
+            ),
+            ProviderReviewAction::Approve => {
+                if !request.body.trim().is_empty() {
+                    return Err(invalid(
+                        "GitLab approvals do not include comments. Send the comment separately.",
+                    )
+                    .into());
+                }
+                receipt(
+                    adapter.approve(&repository, request.number, &request.expected_head).await?,
+                    |_| request.number.to_string(),
+                )
+            }
+            ProviderReviewAction::RequestChanges => {
+                return Err(invalid(
+                    "This GitLab adapter does not support request-changes reviews.",
+                )
+                .into())
+            }
+        },
+    };
+    Ok(receipt)
+}
+
+fn repository_identity(
+    adapter: &Adapter,
+    repository: &ProviderRepository,
+) -> Result<identity::RepositoryIdentity, Error> {
+    if repository.connection_id != adapter.scope().id() {
+        return Err(invalid("Repository belongs to another provider account"));
+    }
+    Ok(identity::RepositoryIdentity::new(
+        adapter.scope().clone(),
+        identity::RemoteRepositoryId::new(&repository.remote_id)?,
+        identity::RepositoryLocator::parse(&repository.full_path)?,
+    ))
+}
+fn source_repository(
+    scope: &identity::AccountScope,
+    repository: &identity::RepositoryIdentity,
+    request: &domain::ChangeRequest,
+) -> Result<identity::RepositoryIdentity, Error> {
+    if !request.from_fork {
+        return Ok(repository.clone());
+    }
+    let remote_id = request
+        .source
+        .repository_id
+        .clone()
+        .ok_or_else(|| invalid("Pull request source repository is unavailable"))?;
+    let path = request
+        .source
+        .full_path
+        .as_deref()
+        .ok_or_else(|| invalid("Pull request source repository path is unavailable"))?;
+    Ok(identity::RepositoryIdentity::new(
+        scope.clone(),
+        remote_id,
+        identity::RepositoryLocator::parse(path)?,
+    ))
+}
+fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
+    match cursor {
+        None => Ok(PageCursor::First),
+        Some(cursor) => PageCursor::from_next(&cursor),
+    }
+}
+fn repository_dto(connection_id: &str, value: domain::RepositorySummary) -> ProviderRepository {
+    ProviderRepository {
+        connection_id: connection_id.into(),
+        remote_id: value.remote_id.as_str().into(),
+        full_path: value.full_path,
+        web_url: value.web_url,
+        can_write: value.permissions.write,
+    }
+}
+fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
+    ProviderChangeRequest {
+        id: value.id,
+        number: value.number,
+        title: value.title,
+        body: value.body,
+        state: match value.state {
+            domain::ChangeRequestState::Open => ProviderRequestState::Open,
+            domain::ChangeRequestState::Closed => ProviderRequestState::Closed,
+            domain::ChangeRequestState::Merged => ProviderRequestState::Merged,
+            domain::ChangeRequestState::Locked => ProviderRequestState::Locked,
+        },
+        draft: value.draft,
+        author: value.author,
+        source_branch: value.source.ref_name,
+        target_branch: value.target.ref_name,
+        head_oid: value.head_oid,
+        base_oid: value.base_oid,
+        from_fork: value.from_fork,
+        web_url: value.web_url,
+        updated_at: value.updated_at.as_str().into(),
+    }
+}
+fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
+    ProviderChangedFile {
+        path: value.path,
+        previous_path: value.previous_path,
+        kind: format!("{:?}", value.kind).to_ascii_lowercase(),
+        additions: value.additions,
+        deletions: value.deletions,
+        binary: value.binary,
+        patch: value.patch,
+    }
+}
+fn comment_dto(
+    value: domain::ReviewComment,
+    thread_id: Option<String>,
+    resolved: Option<bool>,
+) -> ProviderReviewComment {
+    let (path, line, head_oid) = match value.anchor {
+        Some(anchor) => (Some(anchor.path), anchor.line, anchor.commit_oid),
+        None => (None, None, None),
+    };
+    ProviderReviewComment {
+        id: value.id,
+        author: value.author,
+        body: value.body,
+        created_at: value.created_at.as_str().into(),
+        path,
+        line,
+        head_oid,
+        thread_id,
+        resolved,
+    }
+}
+fn check_dto(value: domain::CheckRun) -> ProviderCheck {
+    ProviderCheck {
+        id: value.id,
+        name: value.name,
+        status: format!("{:?}", value.status).to_ascii_lowercase(),
+        conclusion: value
+            .conclusion
+            .map(|conclusion| format!("{conclusion:?}").to_ascii_lowercase()),
+        head_oid: value.head_oid,
+        web_url: value.web_url,
+    }
+}
+fn receipt<T>(
+    outcome: domain::WriteOutcome<T>,
+    id: impl FnOnce(T) -> String,
+) -> ProviderReviewReceipt {
+    match outcome {
+        domain::WriteOutcome::Confirmed(value) => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: Some(id(value)),
+            detail: "The provider confirmed the review.".into(),
+        },
+        domain::WriteOutcome::Uncertain { detail } => {
+            ProviderReviewReceipt { confirmed: false, receipt_id: None, detail }
+        }
+    }
+}
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_string() }
+}
+
+#[cfg(test)]
+mod durability_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    struct Credentials;
+
+    impl ApiCredentialStore for Credentials {
+        fn load(&self, scope: &identity::AccountScope) -> Result<ApiToken, Error> {
+            if scope.account().as_str() == "16" {
+                return Err(invalid("API credential is not connected"));
+            }
+            ApiToken::new("fixture-credential")
+        }
+        fn save(&self, _: &identity::AccountScope, _: &ApiToken) -> Result<(), Error> {
+            Ok(())
+        }
+        fn disconnect(&self, _: &identity::AccountScope) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    fn profile(id: u64) -> ProviderProfile {
+        ProviderProfile {
+            account: ProviderAccount {
+                connection_id: format!("github|https://api.github.com:443|{id}"),
+                kind: ProviderKind::GitHub,
+                deployment: ProviderDeployment::Cloud,
+                account_id: id.to_string(),
+                login: format!("reviewer-{id}"),
+                api_origin: "https://api.github.com:443".into(),
+                web_origin: "https://github.com:443".into(),
+                server_version: None,
+            },
+            token_kind: ProviderTokenKind::PersonalAccess,
+            proxy: None,
+            trusted_root_pem: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn unavailable_profiles_reserve_capacity_before_a_credential_is_written() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database = Arc::new(
+            store::open_or_create(&directory.path().join("store.redb")).expect("database"),
+        );
+        for id in 1..=store::PROVIDER_PROFILE_LIMIT {
+            store::put_provider_profile(&database, &profile(id)).expect("saved profile");
+        }
+        let service =
+            ProviderService::with_credentials(Arc::clone(&database), Arc::new(Credentials))
+                .expect("restored service");
+        let listing = service.accounts().await;
+        assert_eq!(listing.accounts.len(), 15);
+        assert_eq!(listing.unavailable.len(), 1);
+        let writes = AtomicUsize::new(0);
+        let result = persist_profile_with_credential(&database, &profile(17), || {
+            writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        assert!(matches!(result, Err(Error::Store { .. })));
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+        assert_eq!(store::list_provider_profiles(&database).expect("profiles").profiles.len(), 16);
+        persist_profile_with_credential(&database, &profile(16), || {
+            writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .expect("reconnecting an existing profile does not consume another slot");
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+        assert_eq!(store::list_provider_profiles(&database).expect("profiles").profiles.len(), 16);
+    }
+}

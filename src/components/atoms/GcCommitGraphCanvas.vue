@@ -55,20 +55,28 @@ function draw(): void {
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
   ctx.clearRect(0, 0, width, height)
 
+  const paintedEdges = new Set<string>()
   props.edgeRows.forEach((row) => {
     const y = Math.max(-props.rowHeight, Math.min(height + props.rowHeight, rowY(row.row)))
     row.edges.forEach((edge) => {
       const parentY = Math.max(-props.rowHeight, Math.min(height + props.rowHeight, rowY(edge.parentRow)))
-      ctx.setLineDash(row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT || edge.parentLane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT ? COMMIT_GRAPH_OVERFLOW_DASH : [])
-      ctx.strokeStyle = laneColor(row.lane)
+      const overflow = row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT || edge.parentLane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT
+      const fromX = laneX(row.lane)
+      const toX = laneX(edge.parentLane)
+      const color = laneColor(row.lane)
+      const key = `${fromX}:${y}:${toX}:${parentY}:${color}:${overflow}`
+      if (paintedEdges.has(key)) return
+      paintedEdges.add(key)
+      ctx.setLineDash(overflow ? COMMIT_GRAPH_OVERFLOW_DASH : [])
+      ctx.strokeStyle = color
       ctx.lineWidth = COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX
       ctx.beginPath()
-      ctx.moveTo(laneX(row.lane), y)
-      if (edge.parentLane === row.lane) {
-        ctx.lineTo(laneX(edge.parentLane), parentY)
+      ctx.moveTo(fromX, y)
+      if (fromX === toX) {
+        ctx.lineTo(toX, parentY)
       } else {
         const midY = (y + parentY) / 2
-        ctx.bezierCurveTo(laneX(row.lane), midY, laneX(edge.parentLane), midY, laneX(edge.parentLane), parentY)
+        ctx.bezierCurveTo(fromX, midY, toX, midY, toX, parentY)
       }
       ctx.stroke()
     })

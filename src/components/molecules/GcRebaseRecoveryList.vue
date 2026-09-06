@@ -24,9 +24,9 @@ const emit = defineEmits<{ refresh: []; select: [path: string] }>()
         </div>
         <GcButton :disabled="busy || loading" :aria-pressed="selectedPath === recovery.execution.pause!.sequencerPath" @click="emit('select', recovery.execution.pause!.sequencerPath)">{{ REBASE_COPY.inspectRecovery }}</GcButton>
       </li>
-      <li v-for="recovery in unavailableRecoveries" :key="recovery.sequencerPath" class="flex min-w-0 flex-col gap-gc-4 text-gc-12" :data-rebase-recovery-unavailable="recovery.reason">
+      <li v-for="recovery in unavailableRecoveries" :key="recovery.registrationPath" class="flex min-w-0 flex-col gap-gc-4 text-gc-12" :data-rebase-recovery-unavailable="recovery.reason">
         <p class="text-amber">{{ REBASE_RECOVERY_UNAVAILABLE_REASONS[recovery.reason] }}</p>
-        <p class="break-all font-mono text-tx2">{{ recovery.sequencerPath }}</p>
+        <p class="break-all font-mono text-tx2">{{ recovery.sequencerPath || recovery.registrationPath }}</p>
         <p class="break-words text-tx2">{{ recovery.detail }}</p>
       </li>
     </ul>

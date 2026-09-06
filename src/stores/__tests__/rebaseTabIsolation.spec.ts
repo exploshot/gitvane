@@ -1,3 +1,4 @@
+import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,7 +8,7 @@ import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(), executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getDiff: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -28,6 +29,7 @@ const EXECUTED: RebaseExecution = { sequencerHeadOid: 'replayed-head', appliedSt
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({
     status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] },

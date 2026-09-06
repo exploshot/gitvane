@@ -47,7 +47,7 @@ function panel(execution: RebaseExecution | null = null) {
 describe('GcRebasePanel', () => {
   it('shows a corrupt recovery beside a usable pause without offering actions on the corrupt entry', async () => {
     const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
-    const unavailable = { sequencerPath: '/corrupt-sequencer', reason: 'sessionUnreadable', detail: 'Retained session contains invalid JSON' }
+    const unavailable = { registrationPath: '/repo/.git/ngg-rebase-recoveries/corrupt.json', sequencerPath: '/corrupt-sequencer', reason: 'sessionUnreadable', detail: 'Retained session contains invalid JSON' }
     commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [
       { kind: 'unavailable', value: unavailable }, { kind: 'available', value: recovery },
     ] } })
@@ -71,6 +71,26 @@ describe('GcRebasePanel', () => {
     expect(session.execution).toEqual(paused)
     expect(wrapper.find('[data-rebase-abort]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain(REBASE_COPY.noRecoveries)
+  })
+
+  it('renders distinct malformed registration identities and retries without mutation controls', async () => {
+    const entries = ['first.json', 'second.json'].map(name => ({ kind: 'unavailable', value: {
+      registrationPath: `/repo/.git/ngg-rebase-recoveries/${name}`, sequencerPath: '', reason: 'registrationInvalid', detail: 'Malformed registration',
+    } }))
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries } })
+    const { wrapper } = panel()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-rebase-recovery-unavailable]')
+    expect(rows).toHaveLength(2)
+    for (const [index, row] of rows.entries()) {
+      expect(row.text()).toContain(entries[index]!.value.registrationPath)
+      expect(row.findAll('button')).toHaveLength(0)
+    }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } })
+    await wrapper.get('[data-rebase-recoveries-refresh]').trigger('click')
+    await flushPromises()
+    expect(commands.listRebaseRecoveries).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('[data-rebase-recovery-unavailable]')).toHaveLength(0)
   })
 
   it('discovers a retained pause, confirms abort explicitly, and displays retained state without rollback claims', async () => {

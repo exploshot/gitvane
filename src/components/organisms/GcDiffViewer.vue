@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { storeToRefs } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
@@ -18,12 +18,7 @@ import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 
 const store = useRepositoryStore()
-const { repoPath, diffTarget, diffFiles, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
-const selectedPath = ref<string | null>(null)
-watch(diffFiles, (files) => {
-  if (files.length === 0 || files.some((file) => diffFilePath(file) === selectedPath.value)) return
-  selectedPath.value = diffFilePath(files[0]!)
-}, { immediate: true })
+const { repoPath, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
 const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
 const context = useDiffContext(selectedFile, repoPath)
 const { gaps, unavailableReason, hasExpanded } = context
@@ -32,7 +27,7 @@ const diffContextKey = computed(() => JSON.stringify([repoPath.value, diffTarget
 function selectFile(event: Event): void {
   if (!(event.target instanceof HTMLSelectElement)) return
   const path = event.target.value
-  if (diffFiles.value.some((file) => diffFilePath(file) === path)) selectedPath.value = path
+  void store.selectDiffPath(path)
 }
 
 function selectTarget(event: Event): void {
@@ -75,21 +70,21 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
       <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
       <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <p v-if="diffLoadState === 'idle'" class="text-gc-13 text-tx3">{{ DIFF_COPY.idle }}</p>
-        <p v-else-if="diffLoadState === 'loading' && diffFiles.length === 0" role="status" class="text-gc-13 text-tx3">{{ DIFF_COPY.loading }}</p>
-        <div v-else-if="diffLoadState === 'error' && diffFiles.length === 0" role="alert" class="text-gc-13 text-red">
+        <p v-else-if="diffLoadState === 'loading' && diffFileSummaries.length === 0" role="status" class="text-gc-13 text-tx3">{{ DIFF_COPY.loading }}</p>
+        <div v-else-if="diffLoadState === 'error' && diffFileSummaries.length === 0" role="alert" class="text-gc-13 text-red">
           <p>{{ DIFF_COPY.error }}</p>
           <p v-if="diffError">{{ diffError.code }}: {{ diffError.message }}</p>
         </div>
-        <p v-else-if="diffFiles.length === 0" data-diff-empty class="text-gc-13 text-tx3">{{ DIFF_COPY.empty }}</p>
+        <p v-else-if="diffFileSummaries.length === 0" data-diff-empty class="text-gc-13 text-tx3">{{ DIFF_COPY.empty }}</p>
         <div v-else class="flex min-w-0 flex-col gap-gc-12">
           <p v-if="diffLoadState === 'loading'" role="status" class="text-gc-13 text-tx3">{{ DIFF_COPY.loading }}</p>
           <p v-if="diffLoadState === 'error' && diffError" role="alert" class="text-gc-13 text-red">{{ diffError.code }}: {{ diffError.message }}</p>
           <label class="flex min-w-0 items-center gap-gc-8 text-gc-12">
             {{ DIFF_VIEWPORT_COPY.file }}
             <select data-diff-file-select :value="selectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @change="selectFile">
-              <option v-for="(file, index) in diffFiles" :key="index" :value="diffFilePath(file) ?? ''">{{ diffFilePath(file) }}</option>
+              <option v-for="(file, index) in diffFileSummaries" :key="index" :value="diffFilePath(file) ?? ''">{{ diffFilePath(file) }}</option>
             </select>
-            <span class="shrink-0 text-tx3">{{ diffFiles.length }}</span>
+            <span class="shrink-0 text-tx3">{{ diffFileSummaries.length }}</span>
           </label>
           <article v-if="selectedFile" class="min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />

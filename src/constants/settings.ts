@@ -70,8 +70,8 @@ export const SETTINGS_COPY = {
   identityFailed: 'Could not read the application identity.',
   restoreSessionLabel: 'Restore the previous session on launch',
   restoreSessionHint: 'Reopens the tabs that were open when GitVane last closed.',
-  densityLabel: 'Settings row density',
-  densityHint: 'Row spacing in this view. A shell-wide density pass is not implemented yet (NGG-130).',
+  densityLabel: 'Interface density',
+  densityHint: 'Adjusts the shell, tab strip, navigation rail and settings row spacing.',
   keyboardHint: 'Every shortcut GitVane currently binds. Rebinding is not implemented yet (NGG-157).',
   sessionSaveFailed: 'Could not save the workspace session.',
   sessionLoadFailed: 'Could not read the saved workspace session.',
@@ -97,27 +97,53 @@ export const DENSITY_OPTIONS = [
 
 export const DENSITY_DOCUMENT_ATTRIBUTE = 'gcDensity'
 
-export const DENSITY_SPACING_CLASSES = {
-  comfortable: 'gap-gc-14 py-gc-10',
-  compact: 'gap-gc-7 py-gc-4',
+export const SETTINGS_DESCRIPTIONS = {
+  general: 'Choose how GitVane opens and restores your workspace.',
+  appearance: 'Adjust the spacing of the interface. Changes are visible immediately.',
+  keyboard: 'Keyboard shortcuts available throughout GitVane.',
+  engine: 'Configure Git operations and remote connections.',
+  signing: 'Configure the identity used to sign commits.',
+  worktrees: 'Manage defaults for isolated repository worktrees.',
+  agents: 'Configure concurrent agents and their Model Context Protocol connections.',
+  providers: 'Manage model providers and their connections.',
+  sandboxing: 'Configure the boundaries for agent execution.',
+  storage: 'Inspect the durable store and its current record counts.',
+  performance: 'Inspect application performance and resource usage.',
+  about: 'The application identity reported by this installation.',
+} as const satisfies Record<SettingsSectionId, string>
+
+export const SETTINGS_SECTION_ICONS = {
+  general: 'clock', appearance: 'settings', keyboard: 'file', engine: 'branch',
+  signing: 'check', worktrees: 'worktree', agents: 'agents', providers: 'remote',
+  sandboxing: 'warning', storage: 'stash', performance: 'clock', about: 'home',
+} as const satisfies Record<SettingsSectionId, IconName>
+
+export const SETTINGS_DETAIL_COPY = {
+  search: 'Search settings', noResults: 'No matching sections.',
+  storedIn: 'Stored in', schema: 'Schema', identityUnavailable: 'Store identity unavailable.',
+  identityReason: 'The durable store has not returned its identity.',
+  migrationUnavailable: 'Migration date is not reported by the store.',
+  liveEffect: 'Live effect', immediate: 'Changes take effect immediately and persist automatically.',
+  storeSnapshot: 'Store counts reflect the latest identity read.', refresh: 'Refresh store identity',
+  session: 'Session restore', enabled: 'Enabled', disabled: 'Disabled',
+  sessionEffect: 'The next launch will restore the saved workspace tabs.',
+  sessionOffEffect: 'The next launch will start without reopening the saved workspace.',
+  density: 'Current density', densityEffect: 'Applied to the shell, tabs, navigation and settings.',
+  shortcuts: 'Available shortcuts', keyboardEffect: 'Shortcut rebinding is not available yet (NGG-157).',
+  storeRecords: 'Durable records', application: 'This installation',
+  telemetry: 'Runtime data unavailable', telemetryReason: 'This section has no connected telemetry source yet.',
+  disk: 'Disk usage unavailable', diskReason: 'The store reports record counts, not disk usage in bytes.',
+  applicationUnavailable: 'Application identity has not been returned.',
+  preferences: 'Preferences', shortcutsGroup: 'Keyboard shortcuts', storeGroup: 'Store identity',
+  unavailableGroup: 'Availability',
+  settingsUnavailable: 'Current settings have not been loaded. Retry by reopening Settings.',
 } as const
 
-export const SETTINGS_PANEL_CLASSES = 'flex h-full min-h-0 w-full flex-col bg-bg text-tx'
-export const SETTINGS_HEADER_CLASSES = 'flex shrink-0 items-center gap-gc-12 border-b border-bd px-gc-24 py-gc-16'
-export const SETTINGS_BODY_CLASSES = 'flex min-h-0 grow'
-export const SETTINGS_NAV_CLASSES = 'flex w-[var(--gc-settings-nav-width)] shrink-0 flex-col gap-gc-16 overflow-y-auto overflow-x-hidden border-r border-bd bg-panel p-gc-12'
-export const SETTINGS_NAV_GROUP_CLASSES = 'flex flex-col'
-export const SETTINGS_NAV_GROUP_LABEL_CLASSES = 'px-gc-7 py-gc-4 text-gc-10_5 text-tx3'
-export const SETTINGS_NAV_ITEM_CLASSES = 'rounded-gc-6 px-gc-12 py-gc-8 text-left text-gc-13 text-tx2 hover:bg-elev focus-visible:outline focus-visible:outline-ac'
-export const SETTINGS_NAV_ITEM_ACTIVE_CLASSES = 'bg-acbg text-ac2'
-export const SETTINGS_NAV_ITEM_BLOCKED_CLASSES = 'opacity-dimmed'
-export const SETTINGS_CONTENT_CLASSES = 'flex min-w-0 w-full max-w-[var(--gc-settings-content-width)] flex-col overflow-y-auto px-gc-32 py-gc-24'
-export const SETTINGS_ROW_CLASSES = 'flex items-center justify-between gap-gc-24 border-b border-bd'
-export const SETTINGS_LABEL_CLASSES = 'text-gc-13 font-medium text-tx'
-export const SETTINGS_HINT_CLASSES = 'text-gc-12 text-tx2'
-export const SETTINGS_VALUE_CLASSES = 'text-gc-13 text-tx2 tabular-nums'
-export const SETTINGS_KEYS_CLASSES = 'font-mono text-gc-13 text-tx2'
-export const SETTINGS_ALERTS_CLASSES = 'shrink-0 space-y-gc-8 border-b border-bd px-gc-24 py-gc-12'
-export const SETTINGS_ERROR_CLASSES = 'break-words rounded-gc-8 bg-failed px-gc-7 py-gc-4 text-gc-12 text-red'
-export const SETTINGS_UNAVAILABLE_CLASSES = 'flex flex-col gap-gc-4 py-gc-10'
-export const SETTINGS_UNAVAILABLE_TITLE_CLASSES = 'text-gc-13 text-tx2'
+export const SETTINGS_STORE_FIELDS = [
+  { key: 'fileName', label: SETTINGS_COPY.storeFile },
+  { key: 'schemaVersion', label: SETTINGS_COPY.storeSchema },
+  { key: 'commitGraphCacheRows', label: SETTINGS_COPY.storeGraphRows },
+  { key: 'worktreeViewStateRows', label: SETTINGS_COPY.storeViewRows },
+  { key: 'appSettingsRows', label: SETTINGS_COPY.storeSettingsRows },
+  { key: 'workspaceSessionRows', label: SETTINGS_COPY.storeSessionRows },
+] as const

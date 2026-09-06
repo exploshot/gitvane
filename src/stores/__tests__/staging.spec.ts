@@ -1,3 +1,4 @@
+import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,7 +9,7 @@ import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
-  unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+  unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -30,13 +31,14 @@ function readyStore() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   commands.stageFile.mockResolvedValue({ status: 'ok', data: null })
   commands.unstageFile.mockResolvedValue({ status: 'ok', data: null })
   commands.stageHunk.mockResolvedValue({ status: 'ok', data: null })
   commands.unstageHunk.mockResolvedValue({ status: 'ok', data: null })
   commands.discardHunk.mockResolvedValue({ status: 'ok', data: null })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
-  commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
 })
 
 describe('NGG-80 staging', () => {
@@ -128,7 +130,7 @@ describe('NGG-80 staging', () => {
     await store.confirmDiscard()
     expect(commands.discardHunk).not.toHaveBeenCalled()
     expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
   })
 
   it('failed mutation preserves prior status and diff and surfaces the typed error', async () => {
@@ -144,7 +146,7 @@ describe('NGG-80 staging', () => {
     expect(store.diffFiles).toEqual([diffFile])
     expect(store.diffLoadState).toBe('ready')
     expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
   })
 
   it('narrows typed rejected IPC errors without losing their code', async () => {
@@ -168,9 +170,9 @@ describe('NGG-80 staging', () => {
       + commands.stageHunk.mock.calls.length + commands.unstageHunk.mock.calls.length + commands.discardHunk.mock.calls.length
     expect(mutationCount).toBeGreaterThan(0)
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(mutationCount)
-    expect(commands.getDiff).toHaveBeenCalledTimes(mutationCount)
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(mutationCount)
     expect(commands.getRepositoryStatus).toHaveBeenLastCalledWith('/repo')
-    expect(commands.getDiff).toHaveBeenLastCalledWith('/repo', { kind: 'workdirToIndex' })
+    expect(commands.listDiffFiles).toHaveBeenLastCalledWith('/repo', { kind: 'workdirToIndex' })
   })
 
   it('second click during a pending mutation does not issue another call', async () => {
@@ -199,7 +201,7 @@ describe('NGG-80 staging', () => {
     await pending
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
   })
 
   it('diff target changes invalidate discard confirmation', async () => {

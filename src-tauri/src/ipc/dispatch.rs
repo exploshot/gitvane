@@ -16,6 +16,7 @@ pub enum GitOperationKind {
     Refresh,
     HeavyRead,
     Mutation,
+    TransportMutation,
 }
 
 fn scheduler() -> &'static GitScheduler {

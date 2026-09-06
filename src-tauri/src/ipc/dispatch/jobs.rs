@@ -93,13 +93,33 @@ pub struct JobContext {
 impl JobContext {
     pub fn checkpoint(&self) -> Result<(), Error> {
         let mut state = lock(&self.record.state)?;
-        if self.record.kind != GitOperationKind::Mutation {
+        if !matches!(
+            self.record.kind,
+            GitOperationKind::Mutation | GitOperationKind::TransportMutation
+        ) {
             if let Some(reason) = state.cancellation {
                 state.progress.phase =
                     JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
                 return Err(cancelled_error(&state.progress.job, reason));
             }
         }
+        Ok(())
+    }
+
+    pub fn cancellation_requested(&self) -> Result<bool, Error> {
+        Ok(lock(&self.record.state)?.cancellation.is_some())
+    }
+
+    pub fn complete_transport_cancellation(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::TransportMutation {
+            return Err(invalid("only transport mutations have cooperative cancellation"));
+        }
+        let mut state = lock(&self.record.state)?;
+        let reason = state
+            .cancellation
+            .ok_or_else(|| invalid("transport cancellation was not requested"))?;
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
         Ok(())
     }
 
@@ -232,7 +252,9 @@ impl GitScheduler {
         let slots = match kind {
             GitOperationKind::Read | GitOperationKind::Refresh => &self.inner.reads,
             GitOperationKind::HeavyRead => &self.inner.heavy,
-            GitOperationKind::Mutation => &self.inner.mutations,
+            GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
+                &self.inner.mutations
+            }
         };
         let worker_permit = acquire(Arc::clone(slots), &record).await?;
         {
@@ -242,14 +264,17 @@ impl GitScheduler {
                     JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
                 return Err(cancelled_error(&state.progress.job, reason).into());
             }
-            if kind == GitOperationKind::Mutation {
+            if matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation) {
                 self.inner.active_mutations.fetch_add(1, Ordering::AcqRel);
             }
             state.progress.phase = JobPhase::Running;
         }
         let mutation = MutationCompletion {
             inner: Arc::clone(&self.inner),
-            active: kind == GitOperationKind::Mutation,
+            active: matches!(
+                kind,
+                GitOperationKind::Mutation | GitOperationKind::TransportMutation
+            ),
         };
         guard.started = true;
         let result_bytes = self.inner.limits.result_bytes;
@@ -358,26 +383,30 @@ impl GitScheduler {
         });
         state.order.push_back(job.clone());
         state.records.insert(job, Arc::clone(&record));
-        let repository_slot =
-            if matches!(kind, GitOperationKind::Mutation | GitOperationKind::Refresh) {
-                match repository {
-                    None => Some(Arc::clone(&self.inner.legacy_mutation)),
-                    Some(path) => {
-                        state.repository_slots.retain(|_, slot| slot.strong_count() > 0);
-                        let slot = match state.repository_slots.get(&path).and_then(Weak::upgrade) {
-                            Some(slot) => slot,
-                            None => {
-                                let slot = Arc::new(Semaphore::new(1));
-                                state.repository_slots.insert(path, Arc::downgrade(&slot));
-                                slot
-                            }
-                        };
-                        Some(slot)
-                    }
+        let repository_slot = if matches!(
+            kind,
+            GitOperationKind::Mutation
+                | GitOperationKind::TransportMutation
+                | GitOperationKind::Refresh
+        ) {
+            match repository {
+                None => Some(Arc::clone(&self.inner.legacy_mutation)),
+                Some(path) => {
+                    state.repository_slots.retain(|_, slot| slot.strong_count() > 0);
+                    let slot = match state.repository_slots.get(&path).and_then(Weak::upgrade) {
+                        Some(slot) => slot,
+                        None => {
+                            let slot = Arc::new(Semaphore::new(1));
+                            state.repository_slots.insert(path, Arc::downgrade(&slot));
+                            slot
+                        }
+                    };
+                    Some(slot)
                 }
-            } else {
-                None
-            };
+            }
+        } else {
+            None
+        };
         Ok(RegisteredJob { record, repository_slot })
     }
 }

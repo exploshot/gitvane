@@ -1,6 +1,11 @@
 use std::net::IpAddr;
 
+pub mod contract;
 pub mod feedback;
+pub mod github;
+pub mod gitlab;
+pub mod transport;
+mod wire;
 
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,

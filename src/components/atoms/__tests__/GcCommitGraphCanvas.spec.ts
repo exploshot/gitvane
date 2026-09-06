@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { computeCommitGraphLayout, countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
-import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH } from '@/constants/graph'
+import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, COMMIT_GRAPH_LANE_COLORS } from '@/constants/graph'
 import type { CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -70,6 +70,20 @@ function makeCommit(sha: string, parents: string[] = []): CommitNode {
 }
 
 describe('GcCommitGraphCanvas', () => {
+  it('deduplicates identical projected strokes for thousands of spanning overflow edges', () => {
+    const population = 10_000
+    const edgeRows: CommitGraphRow[] = Array.from({ length: population }, (_, index) => ({
+      sha: `source-${index}`, row: 0, lane: COMMIT_GRAPH_VISIBLE_LANE_LIMIT + index,
+      edges: [{ parentSha: `parent-${index}`, parentRow: 20_000, parentLane: COMMIT_GRAPH_VISIBLE_LANE_LIMIT + index }],
+    }))
+    expect(edgeRows).toHaveLength(population)
+    const visible: CommitGraphRow[] = [{ sha: 'visible', row: 10_000, lane: 0, edges: [] }]
+    mountCanvas(visible, edgeRows, 10_000, population + COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
+    expect(context.stroke).toHaveBeenCalledTimes(COMMIT_GRAPH_LANE_COLORS.length)
+    expect(context.fill).toHaveBeenCalledTimes(1)
+    expect(context.lineTo).toHaveBeenCalledTimes(COMMIT_GRAPH_LANE_COLORS.length)
+  })
+
   it('offsets node and parent coordinates from the first window row', async () => {
     const rows: CommitGraphRow[] = [
       { sha: 'child', row: 10, lane: 0, edges: [{ parentSha: 'parent', parentRow: 11, parentLane: 0 }] },

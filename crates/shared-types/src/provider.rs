@@ -1,0 +1,236 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderKind {
+    GitHub,
+    GitLab,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderDeployment {
+    Cloud,
+    SelfHosted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderTokenKind {
+    PersonalAccess,
+    OAuth,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderConnectRequest {
+    pub kind: ProviderKind,
+    pub deployment: ProviderDeployment,
+    pub api_origin: String,
+    pub web_origin: String,
+    pub token: String,
+    pub token_kind: ProviderTokenKind,
+    pub proxy: Option<String>,
+    pub trusted_root_pem: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderAccount {
+    pub connection_id: String,
+    pub kind: ProviderKind,
+    pub deployment: ProviderDeployment,
+    pub account_id: String,
+    pub login: String,
+    pub api_origin: String,
+    pub web_origin: String,
+    pub server_version: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderRepository {
+    pub connection_id: String,
+    pub remote_id: String,
+    pub full_path: String,
+    pub web_url: String,
+    pub can_write: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderRepositoryPage {
+    pub items: Vec<ProviderRepository>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderRequestState {
+    Open,
+    Closed,
+    Merged,
+    Locked,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderChangeRequest {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub state: ProviderRequestState,
+    pub draft: bool,
+    pub author: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub head_oid: String,
+    pub base_oid: Option<String>,
+    pub from_fork: bool,
+    pub web_url: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderChangeRequestPage {
+    pub items: Vec<ProviderChangeRequest>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderChangedFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub kind: String,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub binary: Option<bool>,
+    pub patch: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderFilePage {
+    pub items: Vec<ProviderChangedFile>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderReviewComment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub head_oid: Option<String>,
+    pub thread_id: Option<String>,
+    pub resolved: Option<bool>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCommentPage {
+    pub items: Vec<ProviderReviewComment>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCheck {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub head_oid: String,
+    pub web_url: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCheckPage {
+    pub items: Vec<ProviderCheck>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderReviewAction {
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderReviewDetail {
+    pub request: ProviderChangeRequest,
+    pub files: ProviderFilePage,
+    pub comments: ProviderCommentPage,
+    pub checks: ProviderCheckPage,
+    pub statuses: ProviderCheckPage,
+    pub actions: Vec<ProviderReviewAction>,
+    pub diagnostics: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderReviewSection {
+    Files,
+    Comments,
+    Checks,
+    Statuses,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "page")]
+pub enum ProviderReviewPage {
+    Files(ProviderFilePage),
+    Comments(ProviderCommentPage),
+    Checks(ProviderCheckPage),
+    Statuses(ProviderCheckPage),
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderReviewSubmit {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub expected_head: String,
+    pub action: ProviderReviewAction,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderReviewReceipt {
+    pub confirmed: bool,
+    pub receipt_id: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderProfile {
+    pub account: ProviderAccount,
+    pub token_kind: ProviderTokenKind,
+    pub proxy: Option<String>,
+    pub trusted_root_pem: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAccountUnavailable {
+    pub connection_id: String,
+    pub detail: String,
+    pub can_disconnect: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAccountListing {
+    pub accounts: Vec<ProviderAccount>,
+    pub unavailable: Vec<ProviderAccountUnavailable>,
+}

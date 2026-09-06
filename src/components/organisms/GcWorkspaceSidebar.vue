@@ -7,6 +7,7 @@ import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
+import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { useExplorer } from '@/composables/useExplorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -142,11 +143,9 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         </p>
       </GcWorkspaceSection>
       <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="REPOSITORY_COPY.countMeta(branches.length)">
-        <GcExplorerRefRow
-          v-for="branch in branches"
-          :key="branch.fullName"
-          :branch="branch"
-          :worktrees="treesForBranch(branch.name)"
+        <GcVirtualRefList
+          :branches="branches"
+          :trees-for-branch="treesForBranch"
           @select="emit('selectRef', $event)"
           @inspect-worktree="emit('inspectWorktree', $event)"
         />
@@ -161,12 +160,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             <p class="text-tx2">{{ remote.name }} · {{ EXPLORER_COPY.providerUnknown }}</p>
             <p class="text-tx3">{{ EXPLORER_COPY.remoteDetailsUnavailable }}</p>
           </div>
-          <GcExplorerRefRow
-            v-for="branch in remote.branches"
-            :key="branch.fullName"
-            :branch="branch"
-            @select="emit('selectRef', $event)"
-          />
+          <GcVirtualRefList :branches="remote.branches" @select="emit('selectRef', $event)" />
         </section>
         <p v-if="remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
@@ -220,7 +214,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </section>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(filteredTags.length)">
-        <GcExplorerRefRow v-for="tag in filteredTags" :key="tag.fullName" :branch="tag" @select="emit('selectRef', $event)" />
+        <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />
         <p v-if="filteredTags.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ tags.length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches }}</p>
       </GcWorkspaceSection>
       <GcWorkspaceSection :label="REPOSITORY_COPY.stashes">

@@ -11,8 +11,8 @@ use crate::{
     remote_guard::{
         bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
         into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_rejected_ref_name,
-        sanitized_remote_message, url_without_userinfo, validated_fetch_refspec,
-        validated_push_refspec, CredentialAttempts, FirstSeen,
+        scrubbed_detail, url_without_userinfo, validated_fetch_refspec, validated_push_refspec,
+        CredentialAttempts, FirstSeen,
     },
     repository::{git_err, open_repository},
     validation::canonical_input_path,
@@ -23,6 +23,8 @@ const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";
 const PLAIN_REFSPEC_PREFIX: &str = "";
+const NON_FAST_FORWARD_STATUS: &str = "non-fast-forward";
+const FETCH_FIRST_STATUS: &str = "fetch first";
 const MAX_REMOTE_NAME_LENGTH: usize = 255;
 const MAX_BRANCH_NAME_LENGTH: usize = 255;
 
@@ -174,14 +176,45 @@ pub fn fetch_remote(
     request: &FetchRequest,
     source: &dyn CredentialSource,
 ) -> Result<FetchOutcome, Error> {
+    fetch_remote_inner(repo_path, request, source, &|| false).map(|(outcome, _)| outcome)
+}
+
+pub(crate) fn fetch_remote_cancellable(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<bool, Error> {
+    fetch_remote_inner(repo_path, request, source, cancelled).map(|(_, completed)| completed)
+}
+
+fn fetch_remote_inner(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(FetchOutcome, bool), Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let refspecs = validated_fetch_refspecs(&request.refspecs)?;
+    if cancelled() {
+        return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
+    }
     let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;
     let updates: Cell<Vec<RefUpdate>> = Cell::new(Vec::new());
+    let interrupted = Cell::new(false);
+    let continue_transfer = || {
+        let requested = cancelled();
+        if requested {
+            interrupted.set(true);
+        }
+        !requested
+    };
     {
         let mut callbacks = session.callbacks(RemoteIntent::Fetch);
+        callbacks.transfer_progress(|_| continue_transfer());
+        callbacks.sideband_progress(|_| continue_transfer());
         callbacks.update_tips(|ref_name, old_oid, new_oid| {
             let mut recorded = updates.take();
             recorded.push(RefUpdate {
@@ -201,11 +234,14 @@ pub fn fetch_remote(
         } else {
             AutotagOption::None
         });
-        remote
-            .fetch(&refspecs, Some(&mut options), None)
-            .map_err(|err| session.error(OP_FETCH, err))?;
+        if let Err(err) = remote.fetch(&refspecs, Some(&mut options), None) {
+            if interrupted.get() {
+                return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
+            }
+            return Err(session.error(OP_FETCH, err));
+        }
     }
-    Ok(FetchOutcome { remote_name, updates: updates.take() })
+    Ok((FetchOutcome { remote_name, updates: updates.take() }, !cancelled()))
 }
 
 pub fn push_branch(
@@ -232,20 +268,26 @@ pub fn push_branch(
             return Err(Error::PushNonFastForward {
                 remote_name,
                 branch_name,
-                remote_oid: remote_oid.to_string(),
+                remote_oid: Some(remote_oid.to_string()),
                 local_oid: local_oid.to_string(),
             });
         }
     }
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
+    let non_fast_forward = Cell::new(false);
     {
         let mut callbacks = session.callbacks(RemoteIntent::Push);
         callbacks.push_update_reference(|ref_name, status| {
             if let Some(status) = status {
+                if ref_name == branch_ref
+                    && matches!(status.trim(), NON_FAST_FORWARD_STATUS | FETCH_FIRST_STATUS)
+                {
+                    non_fast_forward.set(true);
+                }
                 let mut recorded = rejections.take();
                 recorded.push(PushRejection {
-                    ref_name: sanitized_rejected_ref_name(ref_name),
-                    reason: sanitized_remote_message(status),
+                    ref_name: sanitized_rejected_ref_name(&scrubbed_detail(ref_name, &session.url)),
+                    reason: scrubbed_detail(status, &session.url),
                 });
                 rejections.set(bounded_push_rejections(recorded));
             }
@@ -254,17 +296,33 @@ pub fn push_branch(
         let mut options = PushOptions::new();
         options.remote_callbacks(callbacks);
         options.follow_redirects(RemoteRedirect::None);
-        remote.push(&[refspec], Some(&mut options)).map_err(|err| {
-            match (err.code(), advertised_oid) {
-                (ErrorCode::NotFastForward, Some(remote_oid)) => Error::PushNonFastForward {
-                    remote_name: remote_name.clone(),
-                    branch_name: branch_name.clone(),
-                    remote_oid: remote_oid.to_string(),
-                    local_oid: local_oid.to_string(),
-                },
-                _ => session.error(OP_PUSH, err),
+        if let Err(err) = remote.push(&[refspec], Some(&mut options)) {
+            if !request.force && err.code() == ErrorCode::NotFastForward {
+                let remote_oid = remote
+                    .list()
+                    .map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?
+                    .iter()
+                    .find(|head| head.name() == branch_ref)
+                    .map(|head| head.oid());
+                if let Some(remote_oid) = remote_oid {
+                    return Err(Error::PushNonFastForward {
+                        remote_name,
+                        branch_name,
+                        remote_oid: Some(remote_oid.to_string()),
+                        local_oid: local_oid.to_string(),
+                    });
+                }
             }
-        })?;
+            return Err(session.error(OP_PUSH, err));
+        }
+    }
+    if non_fast_forward.get() {
+        return Err(Error::PushNonFastForward {
+            remote_name,
+            branch_name,
+            remote_oid: advertised_oid.map(|oid| oid.to_string()),
+            local_oid: local_oid.to_string(),
+        });
     }
     let rejected = bounded_push_rejections(rejections.take());
     if !rejected.is_empty() {
@@ -285,7 +343,7 @@ fn advertised_branch_oid(
 ) -> Result<Option<Oid>, Error> {
     let callbacks = session.callbacks(RemoteIntent::Push);
     let connection = remote
-        .connect_auth(Direction::Push, Some(callbacks), None)
+        .connect_auth_with_redirects(Direction::Push, callbacks, RemoteRedirect::None)
         .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
     let mut advertised = None;

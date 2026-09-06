@@ -6,9 +6,10 @@ pub mod feedback;
 use dispatch::{run_git_operation, run_repository_job, run_repository_operation, GitOperationKind};
 use shared_types::{
     AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
-    CheckoutOutcome, CheckoutRequest, CommitNode, CommitOutcome, CommitRequest, ConflictResolution,
-    DiffContextRequest, DiffFile, DiffLine, DiffTarget, FetchOutcome, FetchRequest, GraphPage,
-    GraphPageRequest, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode, CommitOutcome, CommitRequest,
+    ConflictResolution, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
+    DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, HunkSelection,
+    JobCancelRequest, JobId, JobProgress, MergeConflict, PullOutcome, PullRequest, PullStatus,
     PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
     RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity, WorkspaceSession,
     Worktree, WorktreeState, WorktreeViewState,
@@ -100,6 +101,44 @@ pub async fn get_repository_change_token(repo_path: String) -> Result<String, Ip
 pub async fn get_diff(repo_path: String, target: DiffTarget) -> Result<Vec<DiffFile>, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
         git_engine::get_diff(&repo_path, &target)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_diff_files(
+    repo_path: String,
+    target: DiffTarget,
+) -> Result<Vec<DiffFileSummary>, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
+        git_engine::list_diff_files(&repo_path, &target)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_diff_file_stats(
+    repo_path: String,
+    target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Vec<DiffFileStats>, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        git_engine::get_diff_file_stats(&repo_path, &target, &paths)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_diff_file(
+    repo_path: String,
+    target: DiffTarget,
+    path: String,
+) -> Result<DiffFile, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
+        git_engine::get_diff_file(&repo_path, &target, &path)
     })
     .await
 }
@@ -290,6 +329,16 @@ pub async fn get_worktree_state(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_commit_identity(repo_path: String) -> Result<Option<CommitIdentity>, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::get_commit_identity(&repo_path)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn create_commit(
     repo_path: String,
     request: CommitRequest,
@@ -362,6 +411,44 @@ pub async fn fetch_remote(
         validate_repository_directory(&repo_path)?;
         git_engine::fetch_remote(&repo_path, &request, credentials.as_ref())
     })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn pull_branch(
+    repo_path: String,
+    request: PullRequest,
+    job: JobId,
+    credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+) -> Result<PullOutcome, IpcError> {
+    let credentials = Arc::clone(credentials.inner());
+    run_repository_job(
+        repo_path.clone(),
+        GitOperationKind::TransportMutation,
+        job,
+        move |context| {
+            validate_repository_directory(&repo_path)?;
+            let failure = std::cell::RefCell::new(None);
+            let outcome =
+                git_engine::pull_branch(&repo_path, &request, credentials.as_ref(), &|| {
+                    match context.cancellation_requested() {
+                        Ok(requested) => requested,
+                        Err(error) => {
+                            *failure.borrow_mut() = Some(error);
+                            true
+                        }
+                    }
+                })?;
+            if let Some(error) = failure.into_inner() {
+                return Err(error);
+            }
+            if outcome.status == PullStatus::Cancelled {
+                context.complete_transport_cancellation()?;
+            }
+            Ok(outcome)
+        },
+    )
     .await
 }
 

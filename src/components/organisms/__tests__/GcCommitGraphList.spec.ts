@@ -7,7 +7,7 @@ import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
-import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX, renderedGraphLaneCount } from '@/constants/graph'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -331,6 +331,9 @@ describe('GcCommitGraphList', () => {
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) expect(row.props('widths')).toMatchObject({ graph: COMMIT_GRAPH_MAX_RAIL_WIDTH_PX })
     expect(wrapper.emitted('overflowLanes')?.at(-1)).toEqual([parents.length - COMMIT_GRAPH_VISIBLE_LANE_LIMIT])
+    const overflowNodes = wrapper.findAll('[data-graph-overflow-node]')
+    expect(overflowNodes.length).toBeGreaterThan(0)
+    for (const node of overflowNodes) expect(node.attributes('tabindex')).toBe('-1')
     const overflowNode = wrapper.get('[data-graph-overflow-node]')
     const lane = Number(overflowNode.attributes('data-original-lane'))
     expect(lane).toBeGreaterThanOrEqual(COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
@@ -340,6 +343,24 @@ describe('GcCommitGraphList', () => {
     await overflowNode.trigger('click')
     expect(wrapper.emitted('select')).toEqual([[original!.sha]])
   })
+  it.each([3, FORMER_LANE_LIMIT + 2])('emits a rail width driven by the actual lane count, keeping the header aligned (NGG-159, %i lanes)', async (parentCount) => {
+    const parents = Array.from({ length: parentCount }, (_, index) => makeCommit(index + 1))
+    const merge = makeCommit(0)
+    merge.parents = parents.map((parent) => parent.sha)
+    const wrapper = mountList([merge, ...parents])
+    await nextTick()
+    const canvas = wrapper.getComponent(GcCommitGraphCanvas)
+    const laneCount = canvas.props('laneCount')
+    expect(laneCount).toBe(parentCount)
+    const expectedRailWidth = Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount) * COMMIT_GRAPH_LANE_WIDTH_PX)
+    const emittedRailWidths = wrapper.emitted('railWidth')
+    expect(emittedRailWidths).toBeDefined()
+    expect(emittedRailWidths?.at(-1)).toEqual([expectedRailWidth])
+    const rows = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(row.props('widths')?.graph).toBe(expectedRailWidth)
+  })
+
   it('includes WIP in virtual heights and keeps its head connection when scrolling', async () => {
     const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
     const worktrees = Array.from({ length: 40 }, (_, index) => ({ path: `/work/${index}`, headOid: commits[0]!.sha, branchName: `feature-${index}`, changeCount: index + 1, isCurrent: false }))

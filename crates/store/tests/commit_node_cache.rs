@@ -138,7 +138,8 @@ fn conflicting_metadata_aborts_the_entire_node_batch() {
     let directory = tempfile::tempdir().unwrap();
     let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
     let original = node(1);
-    store::put_cached_commit_nodes(&database, "repository", &[original.clone()]).unwrap();
+    store::put_cached_commit_nodes(&database, "repository", std::slice::from_ref(&original))
+        .unwrap();
     let mut conflict = original.clone();
     conflict.summary = "different".into();
     let incoming = node(2);
@@ -162,7 +163,8 @@ fn corrupt_node_encoding_and_identity_are_visible_errors() {
     let directory = tempfile::tempdir().unwrap();
     let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
     let original = node(1);
-    store::put_cached_commit_nodes(&database, "repository", &[original.clone()]).unwrap();
+    store::put_cached_commit_nodes(&database, "repository", std::slice::from_ref(&original))
+        .unwrap();
     let transaction = database.begin_read().unwrap();
     let table = transaction.open_table(store::COMMIT_NODE_CACHE_TABLE).unwrap();
     assert_eq!(table.len().unwrap(), 1);
@@ -183,8 +185,11 @@ fn corrupt_node_encoding_and_identity_are_visible_errors() {
             .insert(key.as_slice(), payload.as_slice())
             .unwrap();
         transaction.commit().unwrap();
-        let result =
-            store::get_cached_commit_nodes(&database, "repository", &[original.sha.clone()]);
+        let result = store::get_cached_commit_nodes(
+            &database,
+            "repository",
+            std::slice::from_ref(&original.sha),
+        );
         assert!(
             matches!(result, Err(Error::Store { operation: actual, .. }) if actual == operation)
         );
@@ -217,7 +222,8 @@ fn version_four_migration_preserves_all_durable_rows_and_resets_only_cache() {
     drop(database);
     let database = store::open_or_create(&path).unwrap();
     let transaction = database.begin_read().unwrap();
-    assert_eq!(transaction.list_tables().unwrap().count(), 8);
+    assert_eq!(transaction.list_tables().unwrap().count(), 9);
+    assert_eq!(transaction.open_table(store::PROVIDER_PROFILES_TABLE).unwrap().len().unwrap(), 0);
     for definition in [
         store::APP_SETTINGS_TABLE,
         store::WORKSPACE_SESSION_TABLE,
@@ -237,7 +243,7 @@ fn version_four_migration_preserves_all_durable_rows_and_resets_only_cache() {
             .unwrap()
             .unwrap()
             .value(),
-        5
+        store::SCHEMA_VERSION
     );
     drop(transaction);
     store::put_cached_commit_nodes(&database, "repository", &[node(1)]).unwrap();

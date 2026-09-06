@@ -1,3 +1,4 @@
+import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { markRaw } from 'vue'
@@ -10,7 +11,7 @@ import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/gener
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getDiff: vi.fn(), stageFile: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -29,6 +30,7 @@ function deferred<T>() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit, rootCommit] })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
@@ -39,7 +41,7 @@ beforeEach(() => {
     if (worktree === undefined) throw new Error('Unknown fixture worktree')
     return { status: 'ok', data: { worktree, isCurrent: path === repoPath, status: clean } }
   })
-  commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
 })
 
 function ready() {
@@ -83,7 +85,7 @@ describe('repository refresh reconciliation', () => {
     expect(store.commitDiffFiles).toBe(oldDiff)
     expect(store.refreshState).toBe('ready')
     expect(store.refreshRevision).toBe(1)
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
   })
 
   it('retains unchanged graph and metadata identities without examining immutable diff content', async () => {
@@ -147,8 +149,11 @@ describe('repository refresh reconciliation', () => {
     commands.getCommitGraph.mockReturnValue(graph.promise)
     const refresh = store.refreshRepository()
     await store.selectCommit(childCommit.sha)
-    store.selectPath('after.ts')
+    await store.selectPath('after.ts')
     const diff = store.commitDiffFiles
+    expect(diff).toHaveLength(1)
+    expect(store.selectedDiffFile).toBe(diff[0])
+    expect(store.commitDiffLoadState).toBe('ready')
     graph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
     expect(await refresh).toBe(true)
     expect(store.selectedSha).toBe(childCommit.sha)
@@ -211,7 +216,7 @@ describe('repository refresh reconciliation', () => {
     store.diffLoadState = 'ready'
     const previous = store.diffFiles
     const response = deferred<unknown>()
-    commands.getDiff.mockReturnValue(response.promise)
+    commands.listDiffFiles.mockReturnValue(response.promise)
     const pending = store.loadDiff(true)
     expect(store.diffFiles).toBe(previous)
     expect(store.diffLoadState).toBe('loading')

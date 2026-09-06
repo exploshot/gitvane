@@ -115,6 +115,16 @@
   --gc-diff-addition-bg: rgba(63,185,80,0.1);
   --gc-ours-bg: color-mix(in srgb, var(--gc-blue) 10%, transparent);
   --gc-theirs-bg: var(--gc-diff-addition-bg);
+  --gc-size-42: 42px;
+  --gc-size-75: 75px;
+  --gc-size-90: 90px;
+  --gc-size-140: 140px;
+  --gc-size-180: 180px;
+  --gc-size-210: 210px;
+  --gc-size-230: 230px;
+  --gc-size-260: 260px;
+  --gc-size-280: 280px;
+  --gc-size-850: 850px;
   --gc-size-1: 1px;
   --gc-size-2: 2px;
   --gc-size-2_5: 2.5px;

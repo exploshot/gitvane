@@ -5,10 +5,11 @@ import { computed, nextTick, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
-import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
+import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
@@ -24,8 +25,11 @@ import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { useClock } from '@/composables/useClock'
 import { diffFilePath } from '@/composables/useDiffStats'
+import { useDiffFileStats } from '@/composables/useDiffFileStats'
+import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
+import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
@@ -47,14 +51,18 @@ import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, remoteNames, status,
-  diffFiles, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
+  diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const inspection = useWorktreeInspection()
-const { path: inspectionPath, comparison: inspectionComparison, files: inspectionFiles,
+const { path: inspectionPath, comparison: inspectionComparison, entries: inspectionFiles,
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
+const inspectorContent = ref<HTMLElement | null>(null)
+const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
+const inspectionStatsViewport = useDiffStatsViewport(inspectorContent, inspection.counts.prioritize)
+watch(inspectionFiles, inspectionStatsViewport.refresh, { flush: 'post' })
 const now = useClock()
 const leftWidth = ref<number>(REPO_LAYOUT.explorer)
 const rightWidth = ref<number>(REPO_LAYOUT.inspector)
@@ -75,7 +83,29 @@ const diffClosed = ref(false)
 const workingPath = ref<string | null>(null)
 const workingRowKey = ref<string | null>(null)
 const { rows: statusRows } = useWorkingTreeRows()
-const workingFile = computed(() => workingPath.value === null ? diffFiles.value[0] : diffFiles.value.find(file => diffFilePath(file) === workingPath.value))
+const workingCounts = useDiffFileStats()
+const { stats: workingStats } = workingCounts
+const workingViewport = useDiffStatsViewport(inspectorContent, workingCounts.prioritize)
+watch(diffFileSummaries, workingViewport.refresh, { flush: 'post' })
+watch(() => [repository.activeTabId, repoPath.value, repository.diffGeneration, diffFileSummaries.value, selectedSha.value, inspectionPath.value] as const,
+  (current, previous) => {
+    if (previous && current.every((value, index) => value === previous[index])) return
+    if (!previous || current[0] !== previous[0] || current[1] !== previous[1] || current[4] !== previous[4] || current[5] !== previous[5]) workingCounts.stop()
+    else workingCounts.invalidate()
+    const path = repoPath.value
+    if (path === null || selectedSha.value !== null || inspectionPath.value !== null) return
+    const owner = repository.activeTabId
+    const generation = repository.diffGeneration
+    workingCounts.start(path, diffTarget.value, diffFileSummaries.value,
+      () => repository.activeTabId === owner && repoPath.value === path && repository.diffGeneration === generation, true)
+    if (diffLoadState.value === 'loading') workingCounts.pause()
+    else if (diffFiles.value[0] !== undefined) workingCounts.hydrate(diffFiles.value[0])
+  }, { immediate: true, flush: 'sync' })
+watch(diffLoadState, state => { if (state === 'loading') workingCounts.pause(); else workingCounts.resume() })
+watch(diffFiles, files => { if (files[0] !== undefined && diffLoadState.value === 'ready') workingCounts.hydrate(files[0]) })
+watch(workingDiffPath, path => { if (path !== null) workingCounts.prioritize([path]) })
+const workingFile = computed(() => diffFiles.value.find(file => diffFilePath(file) === workingDiffPath.value))
+watch(workingDiffPath, path => { workingPath.value = path })
 const file = computed(() => inspectionPath.value !== null ? inspection.selectedFile.value : selectedSha.value !== null ? selectedDiffFile.value : workingFile.value)
 const filePath = computed(() => file.value === undefined ? null : diffFilePath(file.value))
 const showDiff = computed(() => !diffClosed.value && file.value !== undefined && filePath.value !== null)
@@ -85,12 +115,23 @@ const diffContextKey = computed(() => JSON.stringify([repoPath.value, inspection
 const comparisonLabel = computed(() => inspectionPath.value !== null
   ? `${inspectionRow.value?.worktree.branchName ?? inspectionPath.value} · ${DIFF_COPY[inspectionComparison.value]}`
   : selectedSha.value !== null ? `${selectedSha.value} · ${copy.history}` : DIFF_COPY[diffTarget.value.kind])
-const inspectedFiles = computed(() => inspectionFiles.value.flatMap(entry => {
-  const path = diffFilePath(entry)
-  return path === null ? [] : [{ file: entry, path }]
-}))
+const inspectorEntries = computed(() => inspectionPath.value !== null ? inspectionFiles.value : diffFileSummaries.value)
+const fileQuery = ref('')
+const workingComparison = computed<WorkingComparison>(() => inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex')
+watch(() => [repository.activeTabId, repoPath.value, inspectionPath.value], (current, previous) => {
+  if (previous && current.every((value, index) => value === previous[index])) return
+  fileQuery.value = '' })
 const changeCount = computed(() => status.value?.entries.filter(entry => entry.indexStatus !== 'ignored' && entry.worktreeStatus !== 'ignored').length ?? 0)
 
+async function focusCommit(): Promise<void> {
+  inspection.close()
+  repository.selectUncommitted()
+  rightCollapsed.value = false
+  focused.value = false
+  void repository.loadDiff(true)
+  await nextTick()
+  commitComposer.value?.focus()
+}
 async function showChanges(): Promise<void> {
   graphReveal.value = null
   inspection.close()
@@ -108,6 +149,12 @@ async function inspectWorktree(path: string, reveal = false): Promise<void> {
   focused.value = false
   diffClosed.value = false
   rightCollapsed.value = false
+  if (repoPath.value !== null && canonicalRepositoryPath(path) === canonicalRepositoryPath(repoPath.value)) {
+    inspection.close()
+    repository.selectUncommitted()
+    await repository.loadDiff()
+    return
+  }
   await inspection.inspect(path)
 }
 async function selectStatusFile(path: string, group: RepositoryStatusGroup): Promise<void> {
@@ -115,23 +162,31 @@ async function selectStatusFile(path: string, group: RepositoryStatusGroup): Pro
   workingPath.value = path
   workingRowKey.value = workingTreeRowKey(group, path)
   diffClosed.value = false
-  await repository.loadDiff()
+  await repository.loadDiff(false, null, path)
 }
 function selectWorkingFile(path: string): void {
   const staged = diffTarget.value.kind === 'indexToHead'
   workingPath.value = path
+  void repository.selectDiffPath(path)
   workingRowKey.value = statusRows.value
     .find(row => row.entry.path === path && (row.group === 'staged') === staged)?.key ?? null
   diffClosed.value = false
 }
-async function selectWorkingComparison(kind: WorkingComparison): Promise<void> {
+async function selectChangesFile(path: string, comparison: WorkingComparison): Promise<void> {
   diffClosed.value = false
-  workingPath.value = null
-  workingRowKey.value = null
-  if (inspectionPath.value !== null) { inspectionComparison.value = kind; await inspection.load() }
-  else { repository.setDiffTarget({ kind }); await repository.loadDiff() }
+  if (comparison === workingComparison.value) {
+    if (inspectionPath.value !== null) selectInspectedFile(path)
+    else selectWorkingFile(path)
+    return
+  }
+  if (inspectionPath.value !== null) {
+    await inspection.inspect(inspectionPath.value, { comparison, selectedPath: path })
+  } else {
+    repository.setDiffTarget({ kind: comparison })
+    await repository.loadDiff(false, null, path)
+  }
 }
-function selectInspectedFile(path: string): void { inspectionSelectedPath.value = path; diffClosed.value = false }
+function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {
   inspection.close()
   tab.value = 'history'
@@ -145,8 +200,11 @@ function selectRef(sha: string): void {
 }
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
 async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
-watch(selectedSha, sha => { if (sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false } })
+watch(() => [repository.activeTabId, selectedSha.value] as const, ([owner, sha], [previousOwner, previousSha]) => {
+  if (owner === previousOwner && sha !== previousSha && sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false }
+})
 watch(() => repository.commitGraph, commits => {
+  if (repository.activeTabId !== viewOwnerTab) return
   const sha = selectedSha.value
   if (sha !== null && !commits.some(commit => commit.sha === sha)) graphReveal.value = { kind: 'commit', sha }
 }, { flush: 'sync' })
@@ -164,7 +222,9 @@ watch(
 )
 let viewOwnerTab = repository.activeTabId
 let viewRestoreGeneration = 0
-watch(selectedPath, () => { if (repository.activeTabId === viewOwnerTab) diffClosed.value = false })
+watch(() => [repository.activeTabId, selectedPath.value] as const, ([owner, path], [previousOwner, previousPath]) => {
+  if (owner === previousOwner && path !== previousPath) diffClosed.value = false
+})
 function snapshotRepositoryView(): RepositoryTabViewRecord {
   return {
     surface: tab.value, search: search.value, graphReveal: graphReveal.value,
@@ -198,6 +258,7 @@ function applyRepositoryView(view: RepositoryTabViewRecord | null): void {
 watch(
   () => [repository.activeTabId, repoPath.value] as const,
   (current, previous) => {
+    if (previous && current.every((value, index) => value === previous[index])) return
     const [currentTabId] = current
     const previousTabId = previous?.[0] ?? null
     const generation = ++viewRestoreGeneration
@@ -264,20 +325,19 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   workingRowKey.value = null
   if (state.inspection !== null) {
     repository.selectUncommitted(scopedTab)
-    const candidate = repository.worktreeRows.find(row => row.worktree.path === state.inspection?.path && row.state !== null && row.error === null)
+    const candidate = repository.worktreeRows.find(row => row.worktree.path === state.inspection?.path && row.error === null)
     if (candidate === undefined) missing = true
     else {
-      inspectionPath.value = state.inspection.path
-      inspectionComparison.value = state.inspection.comparison
-      await inspection.load()
+      await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
+      if (inspectionError.value !== null) missing = true
       if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
       else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
     }
   } else if (state.selectedSha !== null && repository.commitGraph.some(commit => commit.sha === state.selectedSha)) {
     await repository.selectCommit(state.selectedSha, scopedTab)
     if (!current()) return null
-    if (state.workingPath !== null && repository.commitDiffFiles.some(entry => diffFilePath(entry) === state.workingPath)) repository.selectPath(state.workingPath, scopedTab)
+    if (state.workingPath !== null && repository.commitDiffFileSummaries.some(entry => diffFilePath(entry) === state.workingPath)) await repository.selectPath(state.workingPath, scopedTab)
     else if (state.workingPath !== null) missing = true
   } else {
     if (state.selectedSha !== null) { missing = true; graphReveal.value = { kind: 'commit', sha: state.selectedSha } }
@@ -286,7 +346,9 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     if (state.surface === 'changes' || state.workingPath !== null) {
       await repository.loadDiff(false, scopedTab)
       if (!current()) return null
-      if (state.workingPath !== null && diffFiles.value.some(entry => diffFilePath(entry) === state.workingPath)) {
+      if (state.workingPath !== null && diffFileSummaries.value.some(entry => diffFilePath(entry) === state.workingPath)) {
+        await repository.selectDiffPath(state.workingPath, scopedTab)
+        if (!current()) return null
         workingPath.value = state.workingPath
         workingRowKey.value = statusRows.value.find(row => row.key === state.workingRowKey && row.entry.path === state.workingPath)?.key ?? null
       } else if (state.workingPath !== null) missing = true
@@ -319,8 +381,8 @@ const viewPersistence = useWorktreeViewPersistence({
   restore: restoreView,
 })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
-watch([filePath, diffContextKey], () => {
-  if (!restoringView.value) { diffScrollTop.value = 0; diffScrollLeft.value = 0 }
+watch(() => [repository.activeTabId, filePath.value, diffContextKey.value] as const, ([owner, path, context], [previousOwner, previousPath, previousContext]) => {
+  if (owner === previousOwner && (path !== previousPath || context !== previousContext) && !restoringView.value) { diffScrollTop.value = 0; diffScrollLeft.value = 0 }
 })
 watch(tab, async value => {
   if (value !== 'history' || restoringView.value) return
@@ -337,7 +399,7 @@ watch(tab, async value => {
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       <div class="repo-tools">
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
-        <GcRepositoryCommands />
+        <GcRepositoryCommands inline-commit @focus-commit="focusCommit" />
       </div>
       <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ remoteNames.join(', ') || copy.noRemotes }}</button>
       <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
@@ -368,7 +430,7 @@ watch(tab, async value => {
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
@@ -388,31 +450,26 @@ watch(tab, async value => {
         <GcResizeHandle v-if="!rightCollapsed" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
         <aside class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
           <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed">{{ rightCollapsed ? '«' : '»' }}</button><span v-if="!rightCollapsed">{{ inspectionPath ? copy.worktree : copy.inspector }}</span></header>
-          <div v-show="!rightCollapsed" class="inspector-content">
+          <div ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
             <template v-if="inspectionPath !== null">
-              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><button @click="navigation.openPath(inspectionPath)">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small></div>
+              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button @click="navigation.openPath(inspectionPath)">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small></template></div>
             </template>
-            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" @navigate="selectRef" />
+            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
-              <div class="comparison-tabs">
-                <button :aria-pressed="(inspectionPath ? inspectionComparison : diffTarget.kind) === 'workdirToIndex'" @click="selectWorkingComparison('workdirToIndex')">{{ copy.unstaged }}</button>
-                <button :aria-pressed="(inspectionPath ? inspectionComparison : diffTarget.kind) === 'indexToHead'" @click="selectWorkingComparison('indexToHead')">{{ copy.staged }}</button>
-              </div>
-              <p v-if="inspectionLoading || diffLoadState === 'loading' && inspectionPath === null" role="status" class="inspection-note">{{ copy.loading }}</p>
-              <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? inspection.load() : repository.loadDiff()">{{ copy.retry }}</button></p>
+              <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? inspectionSelectedPath ? inspection.selectFile(inspectionSelectedPath) : inspection.load() : repository.loadDiff(true)">{{ copy.retry }}</button></p>
               <p v-if="stagingError && inspectionPath === null" role="alert" class="inspection-note text-red">{{ stagingError.message }}</p>
-              <template v-if="inspectionPath !== null">
-                <GcCommitFileRow v-for="entry in inspectedFiles" :key="entry.path" :file="entry.file" :path="entry.path" :selected="entry.path === inspectionSelectedPath" @select="selectInspectedFile" />
-                <p v-if="!inspectionLoading && !inspectionError && !inspectedFiles.length" class="inspection-note">{{ copy.empty }}</p>
-              </template>
-              <template v-else>
-                <template v-for="(entry, index) in diffFiles" :key="index">
-                  <GcCommitFileRow v-if="diffFilePath(entry) !== null" :file="entry" :path="diffFilePath(entry)!" :selected="entry === workingFile" @select="selectWorkingFile" />
-                </template>
-                <p v-if="diffLoadState === 'idle'" class="inspection-note">{{ copy.chooseFile }}</p>
-                <p v-else-if="diffLoadState === 'ready' && !diffFiles.length" class="inspection-note">{{ copy.empty }}</p>
-              </template>
+              <GcWorkingChangesLists v-if="(inspectionPath ?? repoPath) !== null" v-model:query="fileQuery"
+                :repo-path="(inspectionPath ?? repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"
+                :stats="inspectionPath !== null ? inspection.counts.stats.value : workingStats"
+                :active-updating="inspectionPath !== null ? inspection.counts.updating.value : workingCounts.updating.value"
+                :selected-path="inspectionPath !== null ? inspectionSelectedPath : workingDiffPath"
+                :loading="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'"
+                :revision="repository.refreshRevision" :collection-revision="inspectionPath === null ? repository.diffGeneration : repository.worktreeGeneration" @select="selectChangesFile"
+                @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)" />
             </template>
+          </div>
+          <div v-if="!rightCollapsed && inspectionPath === null && selectedSha === null && repoPath !== null" class="inspector-composer">
+            <GcCommitComposer ref="commitComposer" @committed="repository.loadDiff(true)" />
           </div>
         </aside>
       </div>
@@ -427,36 +484,39 @@ watch(tab, async value => {
 </template>
 
 <style scoped>
-.repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--gc-bg); font-size: 12px; }
+.inspector-content.changes-content { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.changes-content > .inspection-summary, .changes-content > .inspection-note { flex: none; }
+.inspector-composer { flex: none; max-height: 45%; overflow-y: auto; border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
+.repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--gc-bg); font-size: var(--gc-size-12); }
 .view-state-note { flex: none; padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
-.repo-toolbar { min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 5px 12px; border-bottom: 1px solid var(--gc-bd); flex: none; }
-.refresh-note { font-size: 11px; color: var(--gc-tx2); white-space: nowrap; }
+.repo-toolbar { min-height: var(--gc-size-42); display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-5) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); flex: none; }
+.refresh-note { font-size: var(--gc-size-11); color: var(--gc-tx2); white-space: nowrap; }
 .repo-tools { display: flex; margin: 0 auto; }
-button { padding: 4px 8px; border-radius: 3px; }
+button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
 button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .4; cursor: default; }
-.remote-label { display: flex; gap: 6px; align-items: center; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx2); }
+.remote-label { display: flex; gap: var(--gc-size-6); align-items: center; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx2); }
 .repo-body { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.repo-surfaces { min-height: 30px; display: flex; gap: 6px; padding: 2px 10px; border-bottom: 1px solid var(--gc-bd); color: var(--gc-tx2); flex: none; font-size: 11px; }
+.repo-surfaces { min-height: var(--gc-size-30); display: flex; gap: var(--gc-size-6); padding: var(--gc-size-2) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); flex: none; font-size: var(--gc-size-11); }
 .repo-columns { display: flex; flex: 1; min-height: 0; overflow: auto; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
-.repo-center { display: flex; flex-direction: column; min-width: 280px; min-height: 0; flex: 1; overflow: hidden; }
-.repo-viewbar { height: 36px; display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-bottom: 1px solid var(--gc-bd); flex: none; }
-.repo-viewbar input { margin-left: auto; background: var(--gc-elev); border: 1px solid var(--gc-bd); padding: 3px 8px; width: min(260px,45%); min-width: 90px; border-radius: 3px; font-size: 11px; }
-.repo-viewbar small { padding: 0 4px; background: var(--gc-elev2); border-radius: 3px; }
+.repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }
+.repo-viewbar { height: var(--gc-size-36); display: flex; align-items: center; gap: var(--gc-size-5); padding: var(--gc-size-3) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); flex: none; }
+.repo-viewbar input { margin-left: auto; background: var(--gc-elev); border: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-3) var(--gc-size-8); width: min(var(--gc-size-260),45%); min-width: var(--gc-size-90); border-radius: var(--gc-size-3); font-size: var(--gc-size-11); }
+.repo-viewbar small { padding: 0 var(--gc-size-4); background: var(--gc-elev2); border-radius: var(--gc-size-3); }
 .working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
-.repo-diff-slot { flex: none; min-height: 140px; max-height: calc(100% - 75px); }
+.repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }
 .repo-diff-slot.focused { flex: 1; max-height: none; }
 .repo-inspector { display: flex; flex-direction: column; background: var(--gc-elev2); }
-.repo-inspector>header { display: flex; align-items: center; gap: 10px; height: 36px; border-bottom: 1px solid var(--gc-bd); padding: 4px; color: var(--gc-tx2); flex: none; }
+.repo-inspector>header { display: flex; align-items: center; gap: var(--gc-size-10); height: var(--gc-size-36); border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-4); color: var(--gc-tx2); flex: none; }
 .inspector-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-content :deep(aside) { width: 100%; border: 0; background: transparent; }
-.inspection-summary { padding: 14px 12px; border-bottom: 1px solid var(--gc-bd); }
-.inspection-summary p { overflow-wrap: anywhere; font-size: 11px; color: var(--gc-tx2); margin: 8px 0; }
-.inspection-summary small { display: block; color: var(--gc-tx2); margin-top: 12px; }
-.inspection-note { padding: 12px; font-size: 12px; }
-.comparison-tabs { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid var(--gc-bd); }
-.hunk-actions { padding: 4px 12px; }
-.hunk-actions :deep(button) { height: 24px; font-size: 11px; border-radius: 3px; }
-@media(max-width:1000px) { .repo-toolbar .repo-tools button:disabled { display: none; } .remote-label { max-width: 150px; } }
+.inspection-summary { padding: var(--gc-size-14) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.inspection-summary p { overflow-wrap: anywhere; font-size: var(--gc-size-11); color: var(--gc-tx2); margin: var(--gc-size-8) 0; }
+.inspection-summary small { display: block; color: var(--gc-tx2); margin-top: var(--gc-size-12); }
+.inspection-note { padding: var(--gc-size-12); font-size: var(--gc-size-12); }
+.comparison-tabs { display: flex; gap: var(--gc-size-6); padding: var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
+.hunk-actions { padding: var(--gc-size-4) var(--gc-size-12); }
+.hunk-actions :deep(button) { height: var(--gc-size-24); font-size: var(--gc-size-11); border-radius: var(--gc-size-3); }
+@media(max-width:1000px) { .repo-toolbar .repo-tools button:disabled { display: none; } .remote-label { max-width: var(--gc-size-150); } }
 </style>

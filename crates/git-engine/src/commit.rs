@@ -1,6 +1,6 @@
 use git2::{ErrorCode, Repository, RepositoryState};
 use shared_errors::Error;
-use shared_types::{CommitOutcome, CommitRequest, Signature};
+use shared_types::{CommitIdentity, CommitOutcome, CommitRequest, Signature};
 
 use crate::repository::{git_err, open_repository};
 
@@ -11,6 +11,25 @@ const ACTIVE_OPERATION: &str = "repository has an active operation or unresolved
 const EMPTY_INDEX: &str = "index has no changes relative to HEAD";
 const UNBORN_AMEND: &str = "cannot amend an unborn HEAD";
 const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
+
+pub fn get_commit_identity(repo_path: &str) -> Result<Option<CommitIdentity>, Error> {
+    let repo = open_repository(repo_path)?;
+    let signature = match repo.signature() {
+        Ok(signature) => signature,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err("resolve_commit_identity", error)),
+    };
+    let name = signature.name().map_err(|error| git_err("commit_identity_name", error))?;
+    let email = signature.email().map_err(|error| git_err("commit_identity_email", error))?;
+    let when = signature.when();
+    validated_signature(&Signature {
+        name: name.to_string(),
+        email: email.to_string(),
+        timestamp: when.seconds(),
+        offset_minutes: when.offset_minutes(),
+    })?;
+    Ok(Some(CommitIdentity { name: name.to_string(), email: email.to_string() }))
+}
 
 pub fn create_commit(repo_path: &str, request: &CommitRequest) -> Result<CommitOutcome, Error> {
     write_commit(repo_path, request, false)

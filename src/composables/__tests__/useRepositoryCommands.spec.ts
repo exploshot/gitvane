@@ -7,7 +7,7 @@ import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/re
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
-const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn() }))
+const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), pullBranch: vi.fn(), cancelJob: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
 const scopes: ReturnType<typeof effectScope>[] = []
 const sha = 'a'.repeat(40)
@@ -122,4 +122,67 @@ it('does not release a newer command lock when an old refresh settles after retu
   finishBranch({ status: 'ok', data: null })
   expect(await second).toBe(true)
   expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+})
+
+
+const pullResult = (changes: Record<string, unknown> = {}) => ({
+  branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main',
+  previousOid: sha, targetOid: 'b'.repeat(40), headOid: sha,
+  status: 'refused', refusalReason: 'diverged', rebase: null, ...changes,
+})
+
+it('passes explicit pull policy, surfaces typed divergence and keeps exact reference context', async () => {
+  const { actions, refresh } = setup()
+  const data = pullResult()
+  mocks.pullBranch.mockResolvedValue({ status: 'ok', data })
+  expect(await actions.pull('fastForwardOnly')).toBe(false)
+  expect(mocks.pullBranch).toHaveBeenCalledWith('/repo', { policy: 'fastForwardOnly' }, { queryKey: expect.stringMatching(/^pull:/), sequence: 1 })
+  expect(actions.pullOutcome.value).toEqual(data)
+  expect(actions.notice.value).toContain('diverged')
+  expect(actions.notice.value).not.toBe(REPOSITORY_COMMAND_COPY.completed)
+  expect(refresh).toHaveBeenCalledTimes(1)
+})
+
+it('cancels a running pull by its exact job and clears its mutation lock after cancellation', async () => {
+  const { actions, repository } = setup()
+  let finish!: (value: unknown) => void
+  mocks.pullBranch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  mocks.cancelJob.mockResolvedValue({ status: 'ok', data: {} })
+  const pending = actions.pull('rebase')
+  const job = actions.pullJob.value
+  expect(job).not.toBeNull()
+  await actions.cancelPull()
+  expect(mocks.cancelJob).toHaveBeenCalledWith({ job, reason: 'requestedByUser' })
+  finish({ status: 'ok', data: pullResult({ status: 'cancelled', refusalReason: null }) })
+  expect(await pending).toBe(false)
+  expect(actions.notice.value).toContain('cancelled')
+  expect(actions.pullJob.value).toBeNull()
+  expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+})
+
+it('rejects malformed pull outcomes and suppresses old pull context after repository switch', async () => {
+  const { actions, repository } = setup()
+  mocks.pullBranch.mockResolvedValueOnce({ status: 'ok', data: pullResult({ status: 'paused' }) })
+  expect(await actions.pull('rebase')).toBe(false)
+  expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.invalid)
+  expect(actions.pullOutcome.value).toBeNull()
+  let finish!: (value: unknown) => void
+  mocks.pullBranch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const pending = actions.pull('rebase')
+  repository.repoPath = '/other'
+  await nextTick()
+  finish({ status: 'ok', data: pullResult() })
+  expect(await pending).toBe(false)
+  expect(actions.pullOutcome.value).toBeNull()
+  expect(actions.notice.value).toBeNull()
+})
+
+
+it('fetches explicit branch tracking refspecs instead of submitting an invalid empty request', async () => {
+  const { actions } = setup()
+  mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'upstream', sanitizedUrl: '/remote.git' }] })
+  await actions.loadRemotes()
+  mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', updates: [] } })
+  expect(await actions.fetch('upstream', false, true)).toBe(true)
+  expect(mocks.fetchRemote).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', refspecs: ['+refs/heads/*:refs/remotes/upstream/*'], prune: false, downloadTags: true })
 })

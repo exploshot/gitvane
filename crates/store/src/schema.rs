@@ -3,7 +3,7 @@ use std::path::Path;
 use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -121,3 +121,6 @@ pub(crate) fn cache_repository_prefix(key: &[u8]) -> Result<&[u8], shared_errors
     }
     Ok(&key[..separator])
 }
+
+pub const PROVIDER_PROFILES_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("provider_profiles_v1");

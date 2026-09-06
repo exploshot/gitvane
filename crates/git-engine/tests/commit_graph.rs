@@ -319,8 +319,11 @@ fn incremental_metadata_cache_reuses_ancestors_when_a_non_head_ref_moves() {
     assert_eq!(second.new_nodes.len(), 1);
     assert_eq!(second.new_nodes[0].sha, next_oid.to_string());
     assert_eq!(
-        second.nodes,
-        git_engine::get_commit_graph(repo_path(&fixture)).expect("fresh graph")
+        serde_json::to_value(&second.nodes).expect("serialize cached graph"),
+        serde_json::to_value(
+            git_engine::get_commit_graph(repo_path(&fixture)).expect("fresh graph")
+        )
+        .expect("serialize fresh graph")
     );
     fixture.repo.find_reference(REMOTE_FEATURE_REF).expect("ref").delete().expect("delete ref");
     let snapshot = git_engine::capture_commit_graph_refs(repo_path(&fixture)).expect("snapshot");

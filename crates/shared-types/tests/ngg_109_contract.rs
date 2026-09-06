@@ -313,15 +313,6 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["branchName", "headOid", "refusalReason"]
     );
     check!(
-        RemoteDescriptor,
-        RemoteDescriptor {
-            name: "origin".into(),
-            fetch_url: Some("https://example.test/repo".into()),
-            push_url: None
-        },
-        ["fetchUrl", "name", "pushUrl"]
-    );
-    check!(
         RemoteEntry,
         RemoteEntry { name: "origin".into(), sanitized_url: "https://example.test/repo".into() },
         ["name", "sanitizedUrl"]
@@ -362,7 +353,6 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
         ["branchName", "force", "remoteName"]
     );
-    check!(PushRefusalReason, PushRefusalReason::NonFastForward, []);
     check!(
         PushOutcome,
         PushOutcome {
@@ -392,6 +382,30 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         BranchDeleteRequest,
         BranchDeleteRequest { branch_name: "topic".into() },
         ["branchName"]
+    );
+    check!(
+        DiffFileSummary,
+        DiffFileSummary {
+            old_path: None,
+            new_path: Some("vendor/source.rs".into()),
+            status: DiffFileStatus::Added,
+        },
+        ["newPath", "oldPath", "status"]
+    );
+    check!(
+        DiffFileStats,
+        DiffFileStats::Ready {
+            path: "source.rs".into(),
+            additions: 12,
+            deletions: 3,
+            binary: false
+        },
+        ["additions", "binary", "deletions", "kind", "path"]
+    );
+    check!(
+        DiffFileStats,
+        DiffFileStats::Unavailable { path: "missing.rs".into(), reason: "File was removed".into() },
+        ["kind", "path", "reason"]
     );
     check!(
         DiffContext,
@@ -430,11 +444,11 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         CheckoutRefusalReason::DirtyWorktree.serialize(WireSerializer).unwrap(),
         WireValue::String("dirtyWorktree".into())
     );
-    assert_eq!(
-        PushRefusalReason::NonFastForward.serialize(WireSerializer).unwrap(),
-        WireValue::String("nonFastForward".into())
+    check!(
+        CommitIdentity,
+        CommitIdentity { name: "Author".into(), email: "author@example.com".into() },
+        ["email", "name"]
     );
-
     let baseline: BTreeSet<_> = [
         "Signature",
         "CommitNode",

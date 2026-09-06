@@ -17,7 +17,7 @@ import GcRailItem from '@/components/molecules/GcRailItem.vue'
 import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
-import AppShell from '@/components/templates/AppShell.vue'
+import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import {
   MACOS_PLATFORM_TOKENS,
@@ -238,8 +238,8 @@ describe('navigation rail top inset', () => {
     const macos = MACOS_PLATFORM_TOKENS[0]
     if (macos === undefined) throw new Error('Missing macOS platform token')
     const topInsetPx = tokenPixels(classToken(railTopInsetClasses(macos), TOP_INSET_CLASS_PREFIX))
-    const railColumn = mount(AppShell).element.firstElementChild
-    if (railColumn === null) throw new Error('Missing rail column in AppShell')
+    const railColumn = mount(GcAppShell).element.firstElementChild
+    if (railColumn === null) throw new Error('Missing rail column in GcAppShell')
     const railWidthPx = tokenPixels(classToken(Array.from(railColumn.classList), RAIL_WIDTH_CLASS_PREFIX))
     const position = trafficLightPosition()
     const groupWidthPx = (TRAFFIC_LIGHT_BUTTON_COUNT - 1) * TRAFFIC_LIGHT_BUTTON_PITCH_PX + TRAFFIC_LIGHT_BUTTON_SIZE_PX

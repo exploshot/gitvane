@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
-import { EXPLORER_COPY } from '@/constants/explorer'
+import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import type { BranchRef, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
@@ -164,7 +164,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await flushPromises()
     expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
     expect(commands.getWorktreeState).not.toHaveBeenCalled()
-    expect(wrapper.get(`${ui('explorer-ref')} [data-worktree-path="${LINKED_PATH}"]`).text()).toContain(EXPLORER_COPY.statusUnknown)
+    expect(wrapper.get(`${ui('explorer-ref')} [data-worktree-path="${LINKED_PATH}"]`).attributes('aria-label')).toContain(EXPLORER_COPY.inspectUnloaded)
     await store.loadWorktrees()
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(worktrees.length)
@@ -172,7 +172,8 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(badges.length).toBeGreaterThan(0)
     expect(badges).toHaveLength(worktrees.length * 2)
     const badge = wrapper.get(`${ui('explorer-ref')} [data-worktree-path="${LINKED_PATH}"]`)
-    expect(badge.text()).toContain('2 changes')
+    expect(badge.text()).toBe('2')
+    expect(badge.attributes('aria-label')).toContain('2 changes')
     expect(wrapper.get(`${ui('explorer-pinned-ref')} ${ui('explorer-worktree-badge')}`).text()).toContain('1 change')
     await badge.trigger('click')
     expect(wrapper.emitted('inspectWorktree')).toEqual([[LINKED_PATH]])
@@ -232,6 +233,21 @@ describe('GcWorkspaceSidebar Explorer', () => {
     await wrapper.get(ui('explorer-manage-worktrees')).trigger('click')
     expect(wrapper.emitted('manageWorktrees')).toEqual([[]])
     expect(wrapper.get(ui('explorer-manage-worktrees')).attributes('aria-expanded')).toBe('true')
+  })
+
+  it('mounts a bounded number of remote branch rows regardless of ref population', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    const REMOTE_REF_POPULATION = 2_000
+    for (let index = 0; index < REMOTE_REF_POPULATION; index += 1) {
+      store.branches.push(makeBranch(`origin/backport-${index}`, FEATURE_SHA, 'remoteBranch'))
+    }
+    await flushPromises()
+    const expectedPopulation = store.branches.filter((branch) => branch.kind === 'remoteBranch').length
+    expect(expectedPopulation).toBeGreaterThanOrEqual(REMOTE_REF_POPULATION)
+    const mountedRefRows = wrapper.get('[data-ui="explorer-remote-group"]').findAll(ui('explorer-ref'))
+    const boundedWindow = Math.ceil(0 / EXPLORER_REF_ROW_HEIGHT_PX) + 1 + EXPLORER_LIST_OVERSCAN_ROWS * 2
+    expect(mountedRefRows.length).toBeLessThanOrEqual(boundedWindow)
+    expect(mountedRefRows.length).toBeLessThan(expectedPopulation)
   })
 
   it('renders branch content as text and emits tag targets rather than interpreting names', async () => {

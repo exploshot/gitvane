@@ -5,6 +5,7 @@ import { repositoryTabLabel } from '@/composables/useRepositoryPath'
 import { WORKSPACE_TAB_COPY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
+import type { RepositoryTabViewRecord, WorktreeInspectionViewRecord } from '@/stores/workspace'
 
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
@@ -183,5 +184,52 @@ describe('useWorkspaceStore', () => {
     expect(store.closeTab(ABSENT_TAB)).toBe(only)
     expect(store.tabCount).toBe(1)
     expect(repository.activeTabId).toBe(only)
+  })
+})
+
+const savedView: RepositoryTabViewRecord = {
+  surface: 'changes', search: 'author:alice', graphReveal: { kind: 'commit', sha: 'chosen' },
+  workingPath: 'selected.ts', workingRowKey: 'unstaged:selected.ts', diffClosed: true,
+  explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerQuery: 'feature',
+  graphScrollTop: 360, diffScrollTop: 120, diffScrollLeft: 40,
+  explorerCollapsed: true, inspectorCollapsed: false, focused: true,
+}
+const savedInspection: WorktreeInspectionViewRecord = {
+  path: '/worktree', comparison: 'indexToHead', selectedPath: 'selected.ts', entries: [], files: [], error: null, pending: true,
+}
+
+describe('workspace view records', () => {
+  it('keeps distinct complete view records when a repository tab is activated again', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    store.setRepositoryView(first, { ...savedView })
+    store.setInspectionView(first, { ...savedInspection })
+    const second = store.openRepositoryTab(SECOND_REPO)
+    const secondView = { ...savedView, search: 'author:bob', workingPath: 'other.ts', graphScrollTop: 90 }
+    store.setRepositoryView(second, secondView)
+    expect(store.tabCount).toBe(2)
+    store.activateTab(first)
+    expect(store.repositoryViewFor(first)).toEqual(savedView)
+    expect(store.repositoryViewFor(second)).toEqual(secondView)
+    expect(store.inspectionViewFor(first)).toEqual(savedInspection)
+    expect(store.inspectionViewFor(second)).toBeNull()
+  })
+
+  it('rejects late view snapshots for closed tabs and never attaches them to a reopened repository', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    store.setRepositoryView(first, { ...savedView })
+    store.setInspectionView(first, { ...savedInspection })
+    expect(Object.keys(store.repositoryViews)).toEqual([first])
+    expect(Object.keys(store.inspectionViews)).toEqual([first])
+    store.closeTab(first)
+    store.setRepositoryView(first, { ...savedView })
+    store.setInspectionView(first, { ...savedInspection })
+    expect(store.repositoryViewFor(first)).toBeNull()
+    expect(store.inspectionViewFor(first)).toBeNull()
+    const reopened = store.openRepositoryTab(FIRST_REPO)
+    expect(reopened).not.toBe(first)
+    expect(store.repositoryViewFor(reopened)).toBeNull()
+    expect(store.inspectionViewFor(reopened)).toBeNull()
   })
 })

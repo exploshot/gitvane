@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
-import AppShell from '@/components/templates/AppShell.vue'
+import GcAppShell from '@/components/templates/GcAppShell.vue'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
@@ -48,10 +48,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppShell :edge-to-edge="activeView === 'repository' || activeView === 'settings'">
+  <GcAppShell :edge-to-edge="activeView === 'repository' || activeView === 'settings'">
     <template #rail><GcNavigationRail /></template>
     <template #topbar><GcTopBar /></template>
     <component :is="views[activeView]" />
     <template #statusbar><GcStatusBar /></template>
-  </AppShell>
+  </GcAppShell>
 </template>

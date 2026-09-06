@@ -545,3 +545,90 @@ fn explicit_cleanup_refuses_symlink_replacement_without_deleting_target() {
     fs::rename(moved, original).unwrap();
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
 }
+
+#[test]
+fn malformed_and_temporary_registrations_do_not_hide_or_block_a_valid_session() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = fixture.repository.path().join(JOURNAL);
+    let malformed = journal.join("corrupt.json");
+    let temporary = journal.join(".pending-interrupted");
+    fs::write(&malformed, b"{broken").unwrap();
+    fs::write(&temporary, b"partial").unwrap();
+    let entries = recovery_entries(fixture.path());
+    assert_eq!(entries.len(), 3);
+    let available = available_recoveries(fixture.path()).unwrap();
+    assert_eq!(available.len(), 1);
+    let unavailable = unavailable_recoveries(fixture.path());
+    assert_eq!(unavailable.len(), 2);
+    for entry in &unavailable {
+        assert_eq!(
+            entry.reason,
+            shared_types::RebaseRecoveryUnavailableReason::RegistrationInvalid
+        );
+        assert!(entry.sequencer_path.is_empty());
+        assert!([malformed.to_str().unwrap(), temporary.to_str().unwrap()]
+            .contains(&entry.registration_path.as_str()));
+    }
+    let aborted = git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap();
+    assert_eq!(aborted.phase, RebaseRecoveryPhase::Aborted);
+    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    assert_eq!(fs::read(malformed).unwrap(), b"{broken");
+    assert_eq!(fs::read(temporary).unwrap(), b"partial");
+    assert_eq!(recovery_entries(fixture.path()).len(), 2);
+}
+
+#[test]
+fn repaired_registration_reappears_on_retry_while_other_session_can_continue() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = fixture.repository.path().join(JOURNAL);
+    let files: Vec<_> =
+        fs::read_dir(&journal).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(files.len(), 1);
+    let record = files.first().unwrap();
+    let original = fs::read(record).unwrap();
+    fs::write(record, b"broken").unwrap();
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
+    fs::write(record, &original).unwrap();
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    fs::write(journal.join("unrelated-invalid.json"), b"bad").unwrap();
+    let continued = git_engine::continue_rebase_plan(fixture.path(), pause).unwrap();
+    assert!(continued.pause.is_none());
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_registration_names_keep_lossless_display_identity_and_valid_actions() {
+    use std::os::unix::ffi::OsStringExt;
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let journal = fixture.repository.path().join(JOURNAL);
+    let paths = [
+        journal.join(std::ffi::OsString::from_vec(b"bad-\xff.json".to_vec())),
+        journal.join(std::ffi::OsString::from_vec(b"bad-\xfe.json".to_vec())),
+    ];
+    for path in &paths {
+        fs::write(path, b"broken").unwrap();
+    }
+    assert_eq!(recovery_entries(fixture.path()).len(), 3);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    let entries = unavailable_recoveries(fixture.path());
+    assert_eq!(entries.len(), paths.len());
+    let identities: std::collections::HashSet<_> = entries
+        .iter()
+        .map(|entry| {
+            assert!(entry.sequencer_path.is_empty());
+            assert!(entry.registration_path.starts_with("encoded-path:"));
+            entry.registration_path.clone()
+        })
+        .collect();
+    assert_eq!(identities.len(), paths.len());
+    git_engine::abort_rebase(fixture.path(), pause.clone()).unwrap();
+    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    assert_eq!(recovery_entries(fixture.path()).len(), paths.len());
+    for path in &paths {
+        assert_eq!(fs::read(path).unwrap(), b"broken");
+    }
+}

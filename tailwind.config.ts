@@ -64,6 +64,17 @@ export default {
         mono: ['var(--gc-font-mono)'],
       },
       spacing: {
+        'gc-42': 'var(--gc-size-42)',
+        'gc-75': 'var(--gc-size-75)',
+        'gc-90': 'var(--gc-size-90)',
+        'gc-140': 'var(--gc-size-140)',
+        'gc-180': 'var(--gc-size-180)',
+        'gc-210': 'var(--gc-size-210)',
+        'gc-230': 'var(--gc-size-230)',
+        'gc-260': 'var(--gc-size-260)',
+        'gc-280': 'var(--gc-size-280)',
+        'gc-850': 'var(--gc-size-850)',
+
         'gc-1': 'var(--gc-size-1)',
         'gc-2': 'var(--gc-size-2)',
         'gc-2_5': 'var(--gc-size-2_5)',

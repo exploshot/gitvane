@@ -1,3 +1,6 @@
+pub mod provider;
+mod pull;
+pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
 pub mod recovery;
 
 pub use recovery::{
@@ -11,6 +14,13 @@ pub use durable::{
     AppSettings, AppearanceSettings, ApplicationIdentity, GeneralSettings, StoreIdentity,
     SurfaceDensity, WorkspaceSession, WorkspaceTab,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitIdentity {
+    pub name: String,
+    pub email: String,
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -141,6 +151,21 @@ pub struct DiffHunk {
     pub new_start: u32,
     pub new_lines: u32,
     pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffFileSummary {
+    pub old_path: Option<String>,
+    pub new_path: Option<String>,
+    pub status: DiffFileStatus,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffFileStats {
+    Ready { path: String, additions: u32, deletions: u32, binary: bool },
+    Unavailable { path: String, reason: String },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -322,20 +347,6 @@ pub struct CheckoutOutcome {
     pub head_oid: Option<String>,
     pub branch_name: Option<String>,
     pub refusal_reason: Option<CheckoutRefusalReason>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteDescriptor {
-    pub name: String,
-    pub fetch_url: Option<String>,
-    pub push_url: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum PushRefusalReason {
-    NonFastForward,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

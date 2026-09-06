@@ -23,6 +23,7 @@ export default [
       '.claude/**',
       'dist/**',
       'node_modules/**',
+      'vendor/**',
       'src/types/generated/**',
       'src-tauri/**',
       'ci/**',

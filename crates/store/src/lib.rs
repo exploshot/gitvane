@@ -3,6 +3,7 @@ mod commit_graph;
 mod commit_nodes;
 mod db;
 mod durable;
+mod provider_profiles;
 mod recovery;
 mod schema;
 mod view_state;
@@ -32,3 +33,11 @@ pub use view_state::{
     WorktreeViewStateLoad, WorktreeViewStateRead, WORKTREE_VIEW_STATE_ROW_LIMIT,
     WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES,
 };
+
+pub use provider_profiles::{
+    get_provider_profile, list_provider_profiles, preflight_provider_profile, put_provider_profile,
+    remove_provider_profile, validate_provider_profile, ProviderProfileFailure,
+    ProviderProfileLoad, PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
+    PROVIDER_PROFILE_LIMIT,
+};
+pub use schema::PROVIDER_PROFILES_TABLE;

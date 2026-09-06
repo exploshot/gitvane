@@ -13,19 +13,21 @@ import { isWorktreeList, isWorktreeState, worktreeError } from '@/composables/us
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { isDiffFileSummaryArray } from '@/composables/useDiffFileStats'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { DIFF_COPY } from '@/constants/diff'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 
-import { fetchBranches, fetchCommitGraph, fetchDiff, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
+import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX, NO_STASHES } from '@/constants/repositoryView'
-import type { BranchRef, CommitNode, DiffFile, DiffTarget, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -67,6 +69,9 @@ export interface RepositoryTabState {
   worktreeMutationPending: boolean
   worktreeConfirmation: WorktreeConfirmation | null
   worktreeDraft: WorktreeDraft
+  diffFileSummaries: DiffFileSummary[]
+  workingDiffPath: string | null
+  commitDiffFileSummaries: DiffFileSummary[]
   diffTarget: DiffTarget
   diffFiles: DiffFile[]
   diffLoadState: RepositoryLoadState
@@ -89,6 +94,8 @@ export interface RepositoryTabHandles {
   refreshGeneration: number
   statusGeneration: number
   worktreeGeneration: number
+  diffFileGeneration: number
+  commitDiffFileGeneration: number
   diffGeneration: number
   commitDiffGeneration: number
   loadGeneration: number
@@ -127,6 +134,9 @@ function initialTabState(): RepositoryTabState {
     worktreeMutationPending: false,
     worktreeConfirmation: null,
     worktreeDraft: emptyWorktreeDraft(),
+    diffFileSummaries: [],
+    workingDiffPath: null,
+    commitDiffFileSummaries: [],
     diffTarget: { kind: 'workdirToIndex' },
     diffFiles: [],
     diffLoadState: 'idle',
@@ -151,6 +161,8 @@ function initialTabHandles(): RepositoryTabHandles {
     refreshGeneration: 0,
     statusGeneration: 0,
     worktreeGeneration: 0,
+    diffFileGeneration: 0,
+    commitDiffFileGeneration: 0,
     diffGeneration: 0,
     commitDiffGeneration: 0,
     loadGeneration: 0,
@@ -173,6 +185,9 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     worktreeMutationPending: source.worktreeMutationPending,
     worktreeConfirmation: source.worktreeConfirmation,
     worktreeDraft: { ...source.worktreeDraft },
+    diffFileSummaries: source.diffFileSummaries,
+    workingDiffPath: source.workingDiffPath,
+    commitDiffFileSummaries: source.commitDiffFileSummaries,
     diffTarget: source.diffTarget,
     diffFiles: source.diffFiles,
     diffLoadState: source.diffLoadState,
@@ -197,6 +212,8 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     refreshGeneration: source.refreshGeneration,
     statusGeneration: source.statusGeneration,
     worktreeGeneration: source.worktreeGeneration,
+    diffFileGeneration: source.diffFileGeneration,
+    commitDiffFileGeneration: source.commitDiffFileGeneration,
     diffGeneration: source.diffGeneration,
     commitDiffGeneration: source.commitDiffGeneration,
     loadGeneration: source.loadGeneration,
@@ -908,6 +925,8 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return
       ++tab.handles.commitDiffGeneration
+      ++tab.handles.commitDiffFileGeneration
+      tab.state.commitDiffFileSummaries = []
       tab.state.commitDiffFiles = []
       tab.state.commitDiffLoadState = 'idle'
       tab.state.commitDiffError = null
@@ -933,64 +952,130 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.selectedSha = sha
       await this.loadCommitDiff(scope)
     },
-    selectPath(path: string, tabId: TabId | null = null): void {
-      const tab = this.resolveTab(tabId ?? this.activeTabId)
+    async selectPath(path: string, tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
       if (tab === null) return
-      if (!tab.state.commitDiffFiles.some((file) => diffFilePath(file) === path)) {
+      if (!tab.state.commitDiffFileSummaries.some(file => diffFilePath(file) === path)) {
         tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
         return
       }
-      tab.state.commitDiffError = null
       tab.state.selectedPath = path
+      await this.hydrateDiffFile('commit', scope)
+    },
+    async selectDiffPath(path: string, tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      if (!tab.state.diffFileSummaries.some(file => diffFilePath(file) === path)) {
+        tab.state.diffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
+        return
+      }
+      tab.state.workingDiffPath = path
+      await this.hydrateDiffFile('working', scope)
+    },
+    async hydrateDiffFile(kind: 'working' | 'commit', tabId: TabId | null, preserve = false): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const history = kind === 'commit'
+      const fileGenerationKey = history ? 'commitDiffFileGeneration' : 'diffFileGeneration'
+      const collectionGenerationKey = history ? 'commitDiffGeneration' : 'diffGeneration'
+      const filesKey = history ? 'commitDiffFiles' : 'diffFiles'
+      const loadStateKey = history ? 'commitDiffLoadState' : 'diffLoadState'
+      const errorKey = history ? 'commitDiffError' : 'diffError'
+      const pathKey = history ? 'selectedPath' : 'workingDiffPath'
+      const generation = ++tab.handles[fileGenerationKey]
+      const collectionGeneration = tab.handles[collectionGenerationKey]
+      const loadGeneration = tab.handles.loadGeneration
+      const repoPath = tab.state.repoPath
+      const path = tab.state[pathKey]
+      const commit = history ? selectedCommitOf(tab.state) : undefined
+      const parent = commit?.parents[FIRST_PARENT_INDEX]
+      const target: DiffTarget | null = history
+        ? commit === undefined || parent === undefined ? null : { kind: 'treeToTree', oldSha: parent, newSha: commit.sha }
+        : { ...tab.state.diffTarget }
+      if (!preserve || !tab.state[filesKey].some(file => diffFilePath(file) === path)) tab.state[filesKey] = []
+      tab.state[errorKey] = null
+      if (repoPath === null || path === null || target === null) return
+      const current = (): RepositoryTabSlice | null => {
+        const live = this.resolveTab(scope)
+        return live !== null && live.handles[fileGenerationKey] === generation
+          && live.handles[collectionGenerationKey] === collectionGeneration
+          && live.handles.loadGeneration === loadGeneration && live.state.repoPath === repoPath
+          && live.state[pathKey] === path ? live : null
+      }
+      tab.state[loadStateKey] = 'loading'
+      try {
+        const result = await fetchDiffFile(repoPath, target, path)
+        const live = current()
+        if (live === null) return
+        if (result.status === 'error') {
+          live.state[loadStateKey] = 'error'
+          live.state[errorKey] = { ...result.error, message: WORKBENCH_COPY.fileDiffError(path, result.error.message) }
+          return
+        }
+        const valid = await validateDiffFiles([result.data], () => current() !== null)
+        const settled = current()
+        if (settled === null) return
+        if (!valid || diffFilePath(result.data) !== path) {
+          settled.state[loadStateKey] = 'error'
+          settled.state[errorKey] = { code: 'validation', message: WORKBENCH_COPY.fileDiffError(path, SHELL_COPY.invalidDto) }
+          return
+        }
+        settled.state[filesKey] = markRaw([result.data])
+        settled.state[loadStateKey] = 'ready'
+      } catch (reason: unknown) {
+        const live = current()
+        if (live === null) return
+        const error = rejectedIpcError(reason)
+        live.state[loadStateKey] = 'error'
+        live.state[errorKey] = { ...error, message: WORKBENCH_COPY.fileDiffError(path, error.message) }
+      }
     },
     async loadCommitDiff(tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
-      const generation = ++tab.handles.commitDiffGeneration
+      this.resetCommitDiff(scope)
+      const generation = tab.handles.commitDiffGeneration
+      const loadGeneration = tab.handles.loadGeneration
       const repoPath = tab.state.repoPath
       const commit = selectedCommitOf(tab.state)
-      tab.state.commitDiffFiles = []
-      tab.state.commitDiffError = null
-      tab.state.selectedPath = null
-      if (repoPath === null || commit === undefined) {
-        tab.state.commitDiffLoadState = 'idle'
-        return
-      }
+      if (repoPath === null || commit === undefined) return
       const parent = commit.parents[FIRST_PARENT_INDEX]
       if (parent === undefined) {
         tab.state.commitDiffLoadState = 'error'
         tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.rootCommitDiff }
         return
       }
+      const current = (): RepositoryTabSlice | null => {
+        const live = this.resolveTab(scope)
+        return live !== null && generation === live.handles.commitDiffGeneration
+          && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
+          && live.state.selectedSha === commit.sha ? live : null
+      }
       tab.state.commitDiffLoadState = 'loading'
       try {
-        const result = await fetchDiff(repoPath, { kind: 'treeToTree', oldSha: parent, newSha: commit.sha })
-        const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.commitDiffGeneration) return
+        const result = await fetchDiffFiles(repoPath, { kind: 'treeToTree', oldSha: parent, newSha: commit.sha })
+        const live = current()
+        if (live === null) return
         if (result.status === 'error') {
+          live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
+        }
+        if (!isDiffFileSummaryArray(result.data)) {
           live.state.commitDiffLoadState = 'error'
-          live.state.commitDiffError = result.error
-          return
+          live.state.commitDiffError = { code: 'validation', message: SHELL_COPY.invalidDto }; return
         }
-        const valid = await validateDiffFiles(result.data,
-          () => this.resolveTab(scope)?.handles.commitDiffGeneration === generation)
-        const settled = this.resolveTab(scope)
-        if (settled === null || generation !== settled.handles.commitDiffGeneration) return
-        if (!valid) {
-          settled.state.commitDiffLoadState = 'error'
-          settled.state.commitDiffError = { code: 'validation', message: SHELL_COPY.invalidDto }
-          return
-        }
-        settled.state.commitDiffFiles = markRaw(result.data)
-        const [first] = result.data
-        settled.state.selectedPath = first === undefined ? null : diffFilePath(first)
-        settled.state.commitDiffLoadState = 'ready'
+        live.state.commitDiffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status })))
+        const first = result.data[0]
+        live.state.selectedPath = first === undefined ? null : diffFilePath(first)
+        live.state.commitDiffLoadState = 'ready'
+        if (live.state.selectedPath !== null) await this.hydrateDiffFile('commit', scope)
       } catch (reason: unknown) {
-        const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.commitDiffGeneration) return
-        live.state.commitDiffLoadState = 'error'
-        live.state.commitDiffError = rejectedIpcError(reason)
+        const live = current()
+        if (live === null) return
+        live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = rejectedIpcError(reason)
       }
     },
     resetDiff(tabId: TabId | null = null): void {
@@ -998,7 +1083,10 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       tab.state.discardConfirmation = null
       ++tab.handles.diffGeneration
+      ++tab.handles.diffFileGeneration
       tab.state.diffFiles = []
+      tab.state.diffFileSummaries = []
+      tab.state.workingDiffPath = null
       tab.state.diffError = null
       tab.state.diffLoadState = 'idle'
     },
@@ -1009,15 +1097,18 @@ export const useRepositoryStore = defineStore('repository', {
       this.resetDiff(scope)
       tab.state.diffTarget = { ...target }
     },
-    async loadDiff(preserve = false, tabId: TabId | null = null): Promise<void> {
+    async loadDiff(preserve = false, tabId: TabId | null = null, preferredPath: string | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
       tab.state.discardConfirmation = null
       const generation = ++tab.handles.diffGeneration
+      const initialFileGeneration = ++tab.handles.diffFileGeneration
+      const loadGeneration = tab.handles.loadGeneration
       const repoPath = tab.state.repoPath
       const target = { ...tab.state.diffTarget }
-      if (!preserve) tab.state.diffFiles = []
+      const previousPath = preferredPath ?? tab.state.workingDiffPath
+      if (!preserve) { tab.state.diffFiles = []; tab.state.diffFileSummaries = [] }
       tab.state.diffError = null
       tab.state.diffLoadState = 'loading'
       if (repoPath === null || (target.kind === 'treeToTree' && (!target.oldSha.trim() || !target.newSha.trim()))) {
@@ -1025,31 +1116,34 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
         return
       }
+      const current = (): RepositoryTabSlice | null => {
+        const live = this.resolveTab(scope)
+        return live !== null && generation === live.handles.diffGeneration
+          && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
+      }
       try {
-        const result = await fetchDiff(repoPath, target)
-        const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.diffGeneration) return
+        const result = await fetchDiffFiles(repoPath, target)
+        const live = current()
+        if (live === null) return
         if (result.status === 'error') {
+          live.state.diffLoadState = 'error'; live.state.diffError = result.error; return
+        }
+        if (!isDiffFileSummaryArray(result.data)) {
           live.state.diffLoadState = 'error'
-          live.state.diffError = result.error
-          return
+          live.state.diffError = { code: 'validation', message: SHELL_COPY.invalidDto }; return
         }
-        const valid = await validateDiffFiles(result.data,
-          () => this.resolveTab(scope)?.handles.diffGeneration === generation)
-        const settled = this.resolveTab(scope)
-        if (settled === null || generation !== settled.handles.diffGeneration) return
-        if (!valid) {
-          settled.state.diffLoadState = 'error'
-          settled.state.diffError = { code: 'validation', message: SHELL_COPY.invalidDto }
-          return
-        }
-        settled.state.diffFiles = markRaw(result.data)
-        settled.state.diffLoadState = 'ready'
+        live.state.diffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status })))
+        const first = result.data[0]
+        const wantedPath = live.handles.diffFileGeneration === initialFileGeneration ? previousPath : live.state.workingDiffPath
+        live.state.workingDiffPath = result.data.some(file => diffFilePath(file) === wantedPath)
+          ? wantedPath : first === undefined ? null : diffFilePath(first)
+        live.state.diffLoadState = 'ready'
+        if (live.state.workingDiffPath === null) live.state.diffFiles = []
+        else await this.hydrateDiffFile('working', scope, preserve)
       } catch (reason: unknown) {
-        const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.diffGeneration) return
-        live.state.diffLoadState = 'error'
-        live.state.diffError = rejectedIpcError(reason)
+        const live = current()
+        if (live === null) return
+        live.state.diffLoadState = 'error'; live.state.diffError = rejectedIpcError(reason)
       }
     },
     async loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {

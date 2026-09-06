@@ -162,7 +162,7 @@ fn diverged_push_is_refused_as_non_fast_forward() {
         Error::PushNonFastForward { remote_name, branch_name, remote_oid, local_oid } => {
             assert_eq!(remote_name, ORIGIN);
             assert_eq!(branch_name, MAIN_BRANCH);
-            assert_eq!(remote_oid, remote.to_string());
+            assert_eq!(remote_oid, Some(remote.to_string()));
             assert_eq!(local_oid, local.to_string());
         }
         other => panic!("expected a non-fast-forward refusal, got {other}"),

@@ -36,6 +36,6 @@ export function diffStatBar(stats: DiffStats): DiffLineOrigin[] {
     index < additions ? 'addition' : 'deletion')
 }
 
-export function diffFilePath(file: DiffFile): string | null {
+export function diffFilePath(file: Pick<DiffFile, 'oldPath' | 'newPath'>): string | null {
   return file.newPath ?? file.oldPath
 }

@@ -1,3 +1,4 @@
+import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,7 +7,7 @@ import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__te
 import type { BranchRef, CommitNode, DiffFile, RepositoryStatus, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -69,7 +70,7 @@ function openTabs() {
 function gatedDiff() {
   const gate = { release: (): void => undefined }
   const opened = new Promise<void>((resolve) => { gate.release = resolve })
-  commands.getDiff.mockImplementation(async () => {
+  commands.listDiffFiles.mockImplementation(async () => {
     await opened
     return { status: 'ok', data: [diffFile] }
   })
@@ -114,6 +115,7 @@ const REFRESHED_SECOND: RefreshPlan = {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
 })
 

@@ -23,7 +23,8 @@ export function isRebaseRecoveryList(value: unknown): value is RebaseRecovery[] 
 export function isRebaseRecoveryUnavailable(value: unknown): value is RebaseRecoveryUnavailable {
   if (typeof value !== 'object' || value === null) return false
   const entry = value as Record<string, unknown>
-  return typeof entry.sequencerPath === 'string' && typeof entry.detail === 'string'
+  return typeof entry.registrationPath === 'string' && entry.registrationPath.length > 0
+    && typeof entry.sequencerPath === 'string' && typeof entry.detail === 'string'
     && typeof entry.reason === 'string'
     && Object.hasOwn(REBASE_RECOVERY_UNAVAILABLE_REASONS, entry.reason)
 }

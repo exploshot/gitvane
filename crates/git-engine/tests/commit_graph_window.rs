@@ -9,6 +9,9 @@ const AUTHOR_EMAIL: &str = "window@example.test";
 const REFERENCE_LOG_MESSAGE: &str = "commit graph window fixture";
 const MAIN_REF: &str = "refs/heads/main";
 const OLDER_CHILD_REF: &str = "refs/heads/older-child";
+const MERGE_LEFT_REF: &str = "refs/heads/merge-left";
+const MERGE_RIGHT_REF: &str = "refs/heads/merge-right";
+const MERGE_PARENT_COUNT: usize = 2;
 const BRANCH_GLOB: &str = "refs/heads/*";
 const EXPECTED_COMMIT_GRAPH_NODE_CAP: usize = 5_000;
 const CAP_FIXTURE_SURPLUS: usize = 25;
@@ -238,7 +241,7 @@ fn commit_graph_window_spans_every_divergent_branch_by_recency() {
         );
     }
 
-    let mut per_branch_counts = vec![0usize; MULTI_TIP_BRANCH_COUNT];
+    let mut per_branch_counts = [0usize; MULTI_TIP_BRANCH_COUNT];
     for node in &nodes {
         let branch = (node.committer.timestamp - ROOT_TIMESTAMP)
             .rem_euclid(MULTI_TIP_TIMESTAMP_STRIDE) as usize;
@@ -252,4 +255,58 @@ fn commit_graph_window_spans_every_divergent_branch_by_recency() {
              branch (NGG-167)"
         );
     }
+}
+
+#[test]
+fn commit_graph_orders_a_skewed_merge_before_both_parents_at_the_window_boundary() {
+    let fixture = Fixture::new();
+    let root = fixture.commit("merge root", ROOT_TIMESTAMP, &[]);
+    let left = fixture.commit("left branch", SHARED_PARENT_TIMESTAMP, &[root]);
+    let right =
+        fixture.commit("right branch", SHARED_PARENT_TIMESTAMP + CHAIN_TIMESTAMP_STEP, &[root]);
+    let merge = fixture.commit("two-parent merge", OLDER_CHILD_TIMESTAMP, &[left, right]);
+    assert_eq!(
+        fixture.repo.find_commit(merge).expect("merge commit").parent_count(),
+        MERGE_PARENT_COUNT
+    );
+    let descendant_count = EXPECTED_COMMIT_GRAPH_NODE_CAP - MERGE_PARENT_COUNT - 1;
+    let mut tip = merge;
+    for step in 0..descendant_count {
+        let timestamp = NEWEST_CHILD_TIMESTAMP + (step as i64) * CHAIN_TIMESTAMP_STEP;
+        tip = fixture.commit(&format!("merge descendant {step}"), timestamp, &[tip]);
+    }
+    fixture.reference(MAIN_REF, tip);
+    fixture.reference(MERGE_LEFT_REF, left);
+    fixture.reference(MERGE_RIGHT_REF, right);
+
+    let fixture_population = fixture.reachable_commit_population();
+    assert_eq!(fixture_population, EXPECTED_COMMIT_GRAPH_NODE_CAP + 1);
+    let nodes = git_engine::get_commit_graph(fixture.path()).expect("commit graph");
+    assert_eq!(nodes.len(), EXPECTED_COMMIT_GRAPH_NODE_CAP);
+    assert!(fixture_population > nodes.len());
+    let indices = index_by_sha(&nodes);
+    assert_eq!(
+        window_index(&indices, root),
+        None,
+        "the shared ancestor must fall outside the window"
+    );
+    let merge_index = window_index(&indices, merge).expect("merge in window");
+    assert_eq!(
+        merge_index, descendant_count,
+        "the merge must occupy the last child row before the two boundary parents"
+    );
+    let merge_node = &nodes[merge_index];
+    assert_eq!(merge_node.parents, [left.to_string(), right.to_string()]);
+    for parent in [left, right] {
+        let parent_index = window_index(&indices, parent).expect("both merge parents in window");
+        assert!(merge_index < parent_index, "merge must precede each of its actual parents");
+        assert!(
+            nodes[parent_index].committer.timestamp > merge_node.committer.timestamp,
+            "both parent edges must exercise committer clock skew"
+        );
+    }
+    assert_eq!(
+        assert_children_precede_parents(&nodes, &indices),
+        descendant_count + MERGE_PARENT_COUNT
+    );
 }

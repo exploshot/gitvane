@@ -1,0 +1,599 @@
+use serde_json::{json, Value};
+use shared_errors::Result;
+
+use crate::contract::{
+    capability::{Capability, CapabilityOutcome, CapabilitySet},
+    dto::*,
+    identity::*,
+    time::Timestamp,
+};
+use crate::github::{borrow_path, map_page, map_write, page_query, positive_number};
+use crate::transport::{
+    pagination::{Page, PageCursor},
+    ApiClient,
+};
+use crate::wire;
+
+pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
+
+const GUEST_ACCESS: u64 = 10;
+const REPORTER_ACCESS: u64 = 20;
+const DEVELOPER_ACCESS: u64 = 30;
+const MAINTAINER_ACCESS: u64 = 40;
+
+pub struct GitlabAdapter {
+    client: ApiClient,
+}
+
+impl GitlabAdapter {
+    pub fn new(client: ApiClient) -> Result<Self> {
+        if client.scope().instance().kind() != ProviderKind::GitLab {
+            return Err(wire::rejected("provider kind"));
+        }
+        Ok(Self { client })
+    }
+    pub fn save_credential(
+        &self,
+        store: &dyn crate::contract::auth::ApiCredentialStore,
+    ) -> Result<()> {
+        self.client.save_credential(store)
+    }
+
+    pub fn scope(&self) -> &AccountScope {
+        self.client.scope()
+    }
+    pub fn capabilities(&self) -> CapabilitySet {
+        CapabilitySet::from_supported(&[
+            Capability::RepositoryDiscovery,
+            Capability::ChangeRequestList,
+            Capability::ChangeRequestDetail,
+            Capability::ChangeRequestDiff,
+            Capability::ForkRelationship,
+            Capability::DraftChangeRequest,
+            Capability::ReviewThreads,
+            Capability::InlineComment,
+            Capability::Pipelines,
+            Capability::CommitStatuses,
+            Capability::ServerVersionReport,
+        ])
+    }
+    pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
+        self.verify_account().await?;
+        if self.scope().instance().deployment() == Deployment::Cloud {
+            return Ok(crate::contract::capability::ServerVersion::Cloud);
+        }
+        let value = self.client.get(&["version"]).await?;
+        let release = wire::text(&value, "version")?;
+        let version = crate::contract::capability::ServerVersion::SelfHosted { release };
+        if !version.at_least(&MINIMUM_GITLAB_VERSION) {
+            return Err(wire::rejected("unsupported provider server version"));
+        }
+        Ok(version)
+    }
+
+    pub async fn verify_account(&self) -> Result<AccountId> {
+        let value = self.client.get(&["user"]).await?;
+        let account = AccountId::new(&wire::count(&value, "id")?.to_string())?;
+        if &account != self.scope().account() {
+            return Err(wire::rejected("authenticated account"));
+        }
+        Ok(account)
+    }
+    pub async fn repositories(&self, cursor: PageCursor) -> Result<Page<RepositorySummary>> {
+        let mut query = page_query();
+        query.push(("membership", "true".into()));
+        map_page(self.client.page(&["projects"], &query, cursor).await?, |value| {
+            parse_repository(value, self.scope().instance())
+        })
+    }
+    pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
+        parse_repository(
+            &self.client.get(&["projects", &locator.full_path()]).await?,
+            self.scope().instance(),
+        )
+    }
+    fn repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
+        Ok(vec!["projects".into(), repository.remote_id().as_str().to_string()])
+    }
+    pub async fn list_change_requests(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<ChangeRequest>> {
+        let mut path = self.repository_path(repository)?;
+        path.push("merge_requests".into());
+        let mut query = page_query();
+        query.push(("state", "opened".into()));
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
+            parse_change_request(value, self.scope().instance(), repository.remote_id())
+        })
+    }
+    pub async fn change_request(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeRequest> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        parse_change_request(
+            &self.client.get(&borrow_path(&path)).await?,
+            self.scope().instance(),
+            repository.remote_id(),
+        )
+    }
+    pub async fn changed_files(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<ChangedFile>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "diffs".into()]);
+        map_page(
+            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
+            parse_changed_file,
+        )
+    }
+    pub async fn diff_versions(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<DiffVersion>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "versions".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            Ok(DiffVersion {
+                head_oid: wire::commit_oid_field(value, "head_commit_sha")?,
+                base_oid: wire::optional_commit_oid(value, "base_commit_sha")?,
+                start_oid: wire::optional_commit_oid(value, "start_commit_sha")?,
+            })
+        })
+    }
+    pub async fn discussions(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<Page<ReviewThread>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "discussions".into()]);
+        map_page(
+            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
+            parse_discussion,
+        )
+    }
+    pub async fn pipelines(
+        &self,
+        repository: &RepositoryIdentity,
+        expected_head: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        let mut path = self.repository_path(repository)?;
+        path.push("pipelines".into());
+        let mut query = page_query();
+        query.push(("sha", wire::commit_oid(expected_head, "expected_head")?));
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
+            parse_pipeline(value, expected_head)
+        })
+    }
+    pub async fn merge_request_pipelines(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "pipelines".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            parse_pipeline(value, expected_head)
+        })
+    }
+
+    pub async fn jobs(
+        &self,
+        repository: &RepositoryIdentity,
+        pipeline: u64,
+        expected_head: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["pipelines".into(), positive_number(pipeline)?, "jobs".into()]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            parse_job(value, expected_head)
+        })
+    }
+    pub async fn commit_statuses(
+        &self,
+        repository: &RepositoryIdentity,
+        expected_head: &str,
+        cursor: PageCursor,
+    ) -> Result<Page<CheckRun>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend([
+            "repository".into(),
+            "commits".into(),
+            wire::commit_oid(expected_head, "expected_head")?,
+            "statuses".into(),
+        ]);
+        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
+            parse_commit_status(value, expected_head)
+        })
+    }
+
+    pub async fn approvals(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<CapabilityOutcome<ApprovalState>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "approvals".into()]);
+        match self.client.get_capability(&borrow_path(&path), Capability::Approvals).await? {
+            CapabilityOutcome::Available(value) => {
+                Ok(CapabilityOutcome::Available(parse_approvals(&value)?))
+            }
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+        }
+    }
+    pub async fn approve(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<WriteOutcome<ApprovalState>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "approve".into()]);
+        map_write(
+            self.client.post(&borrow_path(&path), json!({"sha":expected_head})).await?,
+            parse_approvals,
+        )
+    }
+    pub async fn submit_comment(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<ReviewComment>> {
+        ReviewDraft {
+            body: body.into(),
+            verdict: ReviewVerdict::Commented,
+            commit_oid: None,
+            comments: Vec::new(),
+        }
+        .validated()?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != wire::commit_oid(expected_head, "expected_head")? {
+            return Err(wire::rejected("review head changed"));
+        }
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "notes".into()]);
+        map_write(self.client.post(&borrow_path(&path), json!({"body":body})).await?, parse_comment)
+    }
+    pub async fn submit_discussion(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        version: &DiffVersion,
+        comment: DraftComment,
+        previous_path: Option<&str>,
+    ) -> Result<WriteOutcome<ReviewThread>> {
+        ReviewDraft {
+            body: String::new(),
+            verdict: ReviewVerdict::Commented,
+            commit_oid: None,
+            comments: vec![comment.clone()],
+        }
+        .validated()?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != version.head_oid || current.base_oid != version.base_oid {
+            return Err(wire::rejected("review head changed"));
+        }
+        let base = version.base_oid.as_ref().ok_or_else(|| wire::rejected("diff base SHA"))?;
+        let start = version.start_oid.as_ref().ok_or_else(|| wire::rejected("diff start SHA"))?;
+        wire::commit_oid(base, "base_sha")?;
+        wire::commit_oid(start, "start_sha")?;
+        if comment.line == 0 {
+            return Err(wire::rejected("comment line"));
+        }
+        let file = wire::repository_relative_path(&comment.path, "comment path")?;
+        let old_path = match previous_path {
+            Some(path) => wire::repository_relative_path(path, "previous comment path")?,
+            None => file.clone(),
+        };
+        let mut position = json!({"position_type":"text","base_sha":base,"head_sha":version.head_oid,"start_sha":start,"old_path":old_path,"new_path":file});
+        match comment.side {
+            DiffSide::Original => position["old_line"] = json!(comment.line),
+            DiffSide::Modified => position["new_line"] = json!(comment.line),
+        }
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "discussions".into()]);
+        map_write(
+            self.client
+                .post(&borrow_path(&path), json!({"body":comment.body,"position":position}))
+                .await?,
+            parse_discussion,
+        )
+    }
+}
+
+pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {
+    let full_path = wire::text(value, "path_with_namespace")?;
+    RepositoryLocator::parse(&full_path)?;
+    let upstream = wire::optional_object(value, "forked_from_project")?;
+    let permissions = match wire::optional_object(value, "permissions")? {
+        None => RepositoryPermissions::default(),
+        Some(permissions) => {
+            let project = wire::optional_object(permissions, "project_access")?
+                .map(|value| wire::count(value, "access_level"))
+                .transpose()?;
+            let group = wire::optional_object(permissions, "group_access")?
+                .map(|value| wire::count(value, "access_level"))
+                .transpose()?;
+            let level = project.into_iter().chain(group).max();
+            RepositoryPermissions {
+                read: level.is_some_and(|level| level >= GUEST_ACCESS),
+                write: level.is_some_and(|level| level >= DEVELOPER_ACCESS),
+                review: level.is_some_and(|level| level >= REPORTER_ACCESS),
+                administer: level.is_some_and(|level| level >= MAINTAINER_ACCESS),
+            }
+        }
+    };
+    Ok(RepositorySummary {
+        remote_id: RemoteRepositoryId::from_number(wire::count(value, "id")?),
+        full_path,
+        default_branch: wire::optional_text(value, "default_branch")?,
+        is_fork: upstream.is_some(),
+        upstream: upstream
+            .map(|value| wire::count(value, "id").map(RemoteRepositoryId::from_number))
+            .transpose()?,
+        upstream_full_path: upstream
+            .map(|value| wire::text(value, "path_with_namespace"))
+            .transpose()?,
+        permissions,
+        web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
+    })
+}
+
+pub fn parse_change_request(
+    value: &Value,
+    instance: &ProviderInstance,
+    repository_id: &RemoteRepositoryId,
+) -> Result<ChangeRequest> {
+    let target_id = RemoteRepositoryId::from_number(wire::count(value, "target_project_id")?);
+    if &target_id != repository_id {
+        return Err(wire::rejected("merge request target project"));
+    }
+    let source_id =
+        wire::optional_count(value, "source_project_id")?.map(RemoteRepositoryId::from_number);
+    let head_oid = wire::commit_oid_field(value, "sha")?;
+    let diff = wire::optional_object(value, "diff_refs")?;
+    let base_oid =
+        diff.map(|value| wire::optional_commit_oid(value, "base_sha")).transpose()?.flatten();
+    let state = match wire::text(value, "state")?.as_str() {
+        "opened" => ChangeRequestState::Open,
+        "merged" => ChangeRequestState::Merged,
+        "closed" => ChangeRequestState::Closed,
+        "locked" => ChangeRequestState::Locked,
+        _ => return Err(wire::rejected("state")),
+    };
+    Ok(ChangeRequest {
+        id: wire::count(value, "id")?.to_string(),
+        number: wire::count(value, "iid")?,
+        title: wire::text(value, "title")?,
+        body: wire::prose(value, "description")?,
+        state,
+        draft: wire::optional_flag(value, "draft")? == Some(true)
+            || wire::optional_flag(value, "work_in_progress")? == Some(true),
+        author: wire::text(wire::object(value, "author")?, "username")?,
+        from_fork: source_id.as_ref() != Some(&target_id),
+        source: BranchAnchor {
+            repository_id: source_id,
+            full_path: None,
+            ref_name: wire::ref_name_field(value, "source_branch")?,
+            commit_oid: Some(head_oid.clone()),
+        },
+        target: BranchAnchor {
+            repository_id: Some(target_id),
+            full_path: None,
+            ref_name: wire::ref_name_field(value, "target_branch")?,
+            commit_oid: None,
+        },
+        head_oid,
+        base_oid,
+        web_url: web_url_within(&wire::text(value, "web_url")?, instance.web_origin(), "web_url")?,
+        created_at: Timestamp::from_field(value, "created_at")?,
+        updated_at: Timestamp::from_field(value, "updated_at")?,
+    })
+}
+
+pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
+    let kind = if wire::flag(value, "deleted_file")? {
+        FileChangeKind::Removed
+    } else if wire::flag(value, "renamed_file")? {
+        FileChangeKind::Renamed
+    } else if wire::flag(value, "new_file")? {
+        FileChangeKind::Added
+    } else {
+        FileChangeKind::Modified
+    };
+    let supplied_patch = wire::optional_patch(value, "diff")?;
+    let patch = if wire::optional_flag(value, "collapsed")? == Some(true)
+        || wire::optional_flag(value, "too_large")? == Some(true)
+    {
+        None
+    } else {
+        supplied_patch
+    };
+    let additions = patch.as_ref().map(|patch| {
+        patch
+            .lines()
+            .skip_while(|line| !line.starts_with("@@"))
+            .filter(|line| line.starts_with('+'))
+            .count() as u64
+    });
+    let deletions = patch.as_ref().map(|patch| {
+        patch
+            .lines()
+            .skip_while(|line| !line.starts_with("@@"))
+            .filter(|line| line.starts_with('-'))
+            .count() as u64
+    });
+    Ok(ChangedFile {
+        path: wire::repository_relative_path_field(value, "new_path")?,
+        previous_path: Some(wire::repository_relative_path_field(value, "old_path")?),
+        kind,
+        additions,
+        deletions,
+        binary: None,
+        patch,
+    })
+}
+
+fn comment_anchor(value: &Value) -> Result<Option<CommentAnchor>> {
+    let Some(position) = wire::optional_object(value, "position")? else {
+        return Ok(None);
+    };
+    if wire::text(position, "position_type")? != "text" {
+        return Ok(None);
+    }
+    let new_line = wire::optional_count(position, "new_line")?;
+    let (side, path, line) = match new_line {
+        Some(line) => (
+            DiffSide::Modified,
+            wire::repository_relative_path_field(position, "new_path")?,
+            Some(line),
+        ),
+        None => (
+            DiffSide::Original,
+            wire::repository_relative_path_field(position, "old_path")?,
+            wire::optional_count(position, "old_line")?,
+        ),
+    };
+    Ok(Some(CommentAnchor {
+        path,
+        side,
+        line,
+        commit_oid: wire::optional_commit_oid(position, "head_sha")?,
+    }))
+}
+pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
+    Ok(ReviewComment {
+        id: wire::count(value, "id")?.to_string(),
+        author: wire::text(wire::object(value, "author")?, "username")?,
+        body: wire::prose(value, "body")?,
+        created_at: Timestamp::from_field(value, "created_at")?,
+        anchor: comment_anchor(value)?,
+    })
+}
+pub fn parse_discussion(value: &Value) -> Result<ReviewThread> {
+    let notes = wire::list(value, "notes")?;
+    if notes.is_empty() {
+        return Err(wire::rejected("discussion notes"));
+    }
+    let comments = notes.iter().map(parse_comment).collect::<Result<Vec<_>>>()?;
+    let anchor = comments.iter().find_map(|comment| comment.anchor.clone());
+    let mut resolvable = 0;
+    let mut unresolved = 0;
+    for note in notes {
+        if wire::optional_flag(note, "resolvable")? == Some(true) {
+            resolvable += 1;
+            if wire::flag(note, "resolved")? {
+            } else {
+                unresolved += 1;
+            }
+        }
+    }
+    Ok(ReviewThread {
+        id: wire::text(value, "id")?,
+        resolved: resolvable > 0 && unresolved == 0,
+        anchor,
+        comments,
+    })
+}
+pub fn parse_approvals(value: &Value) -> Result<ApprovalState> {
+    let approvers = wire::list(value, "approved_by")?
+        .iter()
+        .map(|entry| wire::text(wire::object(entry, "user")?, "username"))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(ApprovalState {
+        required: wire::count(value, "approvals_required")?,
+        granted: approvers.len() as u64,
+        approvers,
+        approved: wire::flag(value, "approved")?,
+    })
+}
+fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> {
+    Ok(match wire::text(value, "status")?.as_str() {
+        "created" | "pending" | "preparing" | "waiting_for_resource" | "scheduled" => {
+            (CheckStatus::Queued, None)
+        }
+        "running" => (CheckStatus::Running, None),
+        "manual" => (CheckStatus::Manual, Some(CheckConclusion::ActionRequired)),
+        "success" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
+        "failed" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
+        "canceled" => (CheckStatus::Completed, Some(CheckConclusion::Cancelled)),
+        "skipped" => (CheckStatus::Completed, Some(CheckConclusion::Skipped)),
+        _ => return Err(wire::rejected("pipeline status")),
+    })
+}
+pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
+    let head_oid = wire::commit_oid_field(value, "sha")?;
+    if head_oid != expected_head {
+        return Err(wire::rejected("pipeline SHA"));
+    }
+    let (status, conclusion) = check_state(value)?;
+    let id = wire::count(value, "id")?.to_string();
+    Ok(CheckRun {
+        name: format!("Pipeline {id}"),
+        id,
+        status,
+        conclusion,
+        head_oid,
+        web_url: wire::optional_https_url(value, "web_url")?,
+        started_at: Timestamp::optional_from_field(value, "created_at")?,
+        completed_at: Timestamp::optional_from_field(value, "updated_at")?,
+    })
+}
+pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
+    let head_oid = wire::commit_oid_field(wire::object(value, "commit")?, "id")?;
+    if head_oid != expected_head {
+        return Err(wire::rejected("job commit SHA"));
+    }
+    let (status, conclusion) = check_state(value)?;
+    Ok(CheckRun {
+        id: wire::count(value, "id")?.to_string(),
+        name: wire::text(value, "name")?,
+        status,
+        conclusion,
+        head_oid,
+        web_url: wire::optional_https_url(value, "web_url")?,
+        started_at: Timestamp::optional_from_field(value, "started_at")?,
+        completed_at: Timestamp::optional_from_field(value, "finished_at")?,
+    })
+}
+
+pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRun> {
+    let head_oid = wire::commit_oid_field(value, "sha")?;
+    if head_oid != expected_head {
+        return Err(wire::rejected("commit status SHA"));
+    }
+    let (status, conclusion) = check_state(value)?;
+    Ok(CheckRun {
+        id: wire::count(value, "id")?.to_string(),
+        name: wire::text(value, "name")?,
+        status,
+        conclusion,
+        head_oid,
+        web_url: wire::optional_https_url(value, "target_url")?,
+        started_at: Timestamp::optional_from_field(value, "started_at")?,
+        completed_at: Timestamp::optional_from_field(value, "finished_at")?,
+    })
+}

@@ -41,15 +41,15 @@ defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; 
 </template>
 
 <style scoped>
-.repo-diff { min-width: 0; display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--gc-bg); font-size: 12px; }
-header, .comparison { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--gc-bd); }
+.repo-diff { min-width: 0; display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--gc-bg); font-size: var(--gc-size-12); }
+header, .comparison { flex: none; display: flex; align-items: center; gap: var(--gc-size-8); padding: var(--gc-size-5) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 header { background: var(--gc-elev2); }
-button { padding: 3px 7px; border-radius: 3px; white-space: nowrap; }
+button { padding: var(--gc-size-3) var(--gc-size-7); border-radius: var(--gc-size-3); white-space: nowrap; }
 button:hover, button[aria-pressed=true] { background: var(--gc-acbg); }
 .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; }
-.comparison { color: var(--gc-tx2); font-size: 11px; justify-content: space-between; }
+.comparison { color: var(--gc-tx2); font-size: var(--gc-size-11); justify-content: space-between; }
 .comparison span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.context-unavailable { flex: none; padding: 4px 10px; color: var(--gc-tx3); font-size: 11px; }
-.diff-actions { display: flex; align-items: center; flex: none; gap: 8px; }
+.context-unavailable { flex: none; padding: var(--gc-size-4) var(--gc-size-10); color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.diff-actions { display: flex; align-items: center; flex: none; gap: var(--gc-size-8); }
 .code-scroll { min-width: 0; min-height: 0; flex: 1; overflow: hidden; }
 </style>

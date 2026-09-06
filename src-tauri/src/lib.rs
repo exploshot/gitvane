@@ -1,10 +1,20 @@
 pub mod error;
 pub mod graph_cache;
 pub mod ipc;
+pub mod provider_commands;
 pub mod repository_watch;
 
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        provider_commands::connect_provider,
+        provider_commands::list_provider_accounts,
+        provider_commands::disconnect_provider,
+        provider_commands::list_provider_repositories,
+        provider_commands::map_provider_repository,
+        provider_commands::list_provider_change_requests,
+        provider_commands::get_provider_review,
+        provider_commands::load_provider_review_page,
+        provider_commands::submit_provider_review,
         ipc::feedback::get_feedback_kinds,
         ipc::feedback::submit_feedback,
         ipc::get_commit_graph,
@@ -13,6 +23,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::cancel_job,
         ipc::list_branches,
         ipc::checkout_branch,
+        ipc::get_commit_identity,
         ipc::create_commit,
         ipc::amend_commit,
         ipc::create_branch,
@@ -20,11 +31,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::list_remotes,
         ipc::fetch_remote,
         ipc::push_branch,
+        ipc::pull_branch,
         ipc::get_repository_status,
         ipc::get_repository_change_token,
         ipc::watch_repository,
         ipc::unwatch_repository,
         ipc::get_diff,
+        ipc::list_diff_files,
+        ipc::get_diff_file,
+        ipc::get_diff_file_stats,
         ipc::get_diff_context,
         ipc::stage_file,
         ipc::unstage_file,

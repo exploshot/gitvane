@@ -17,7 +17,7 @@ import { useConflictStore } from '@/stores/conflict'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
-import type { DiffFile, IpcError } from '@/types/generated/bindings'
+import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bindings'
 
 export type TabId = string
 
@@ -27,6 +27,7 @@ export interface WorktreeInspectionViewRecord {
   path: string | null
   comparison: WorkingComparison
   selectedPath: string | null
+  entries: DiffFileSummary[]
   files: DiffFile[]
   error: IpcError | null
   pending: boolean
@@ -145,7 +146,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
     setInspectionView(id: TabId, view: WorktreeInspectionViewRecord): void {
       if (this.tabFor(id) === null) return
-      this.inspectionViews[id] = { ...view, files: markRaw(view.files) }
+      this.inspectionViews[id] = { ...view, entries: markRaw(view.entries), files: markRaw(view.files) }
     },
     repositoryViewFor(id: TabId): RepositoryTabViewRecord | null {
       return this.repositoryViews[id] ?? null

@@ -28,7 +28,6 @@ const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
 const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
-const INVALID_RANGE_DETAIL: &str = "the upstream commit must be an ancestor of the rebase head";
 const MERGE_ACTION_DETAIL: &str = "merge commit replay is unsupported";
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
 const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
@@ -103,6 +102,8 @@ enum ReplayResult {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct RebaseSession {
     version: u32,
+    #[serde(default)]
+    publication_only: bool,
     source_branch: String,
     phase: SessionPhase,
     source_git_dir: PathBuf,
@@ -165,15 +166,63 @@ pub fn parse_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebasePlan
 }
 
 pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseExecution, Error> {
+    execute_plan(repo_path, plan, None, false)
+}
+
+pub(crate) fn execute_pull_fast_forward(
+    repo_path: &str,
+    branch: &str,
+    previous: Oid,
+    target: Oid,
+) -> Result<RebaseExecution, Error> {
+    let plan = RebasePlan {
+        upstream_oid: target.to_string(),
+        head_oid: previous.to_string(),
+        steps: Vec::new(),
+    };
+    execute_plan(repo_path, plan, Some(branch), true)
+}
+
+fn validate_publication_plan(source: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {
+    let target = parse_oid(&plan.upstream_oid)?;
+    let previous = parse_oid(&plan.head_oid)?;
+    if !plan.steps.is_empty()
+        || !source
+            .graph_descendant_of(target, previous)
+            .map_err(|error| rebase_git_error(REBASE_PARSE_STEP, error))?
+    {
+        return Err(rebase_error(REBASE_PARSE_STEP, SESSION_MISMATCH_DETAIL));
+    }
+    Ok(target)
+}
+
+fn execute_plan(
+    repo_path: &str,
+    plan: RebasePlan,
+    expected_branch: Option<&str>,
+    publication_only: bool,
+) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
-    let upstream = validate_rebase_plan(&source, &plan)?;
+    let upstream = if publication_only {
+        validate_publication_plan(&source, &plan)?
+    } else {
+        validate_rebase_plan(&source, &plan)?
+    };
     let source_branch = source_branch(&source)?;
+    if expected_branch.is_some_and(|expected| expected != source_branch) {
+        return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
+    }
     validate_source_tip(&source, &source_branch, parse_oid(&plan.head_oid)?)?;
-    require_clean_source(&source)?;
+    require_clean_source(&source, publication_only)?;
     let mut session = RebaseSession {
         version: SESSION_VERSION,
+        publication_only,
         source_branch,
-        phase: SessionPhase::Replay,
+        phase: if publication_only {
+            SessionPhase::Complete { head_oid: upstream.to_string() }
+        } else {
+            SessionPhase::Replay
+        },
         source_git_dir: canonical_repository_path(&source)?,
         edit_commit_oid: plan.head_oid.clone(),
         aborted: false,
@@ -201,6 +250,27 @@ pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseEx
     drop(operation_lock);
     drop(repository);
     finish_session(result, &path, &source)
+}
+
+pub(crate) fn execute_pull_rebase(
+    repo_path: &str,
+    branch: &str,
+    plan: RebasePlan,
+) -> Result<RebaseExecution, Error> {
+    match execute_plan(repo_path, plan, Some(branch), false) {
+        Ok(execution) => Ok(execution),
+        Err(Error::RebaseConflict { sequencer_path, .. }) => {
+            let source = open_repository(repo_path)?;
+            read_recovery_registration(
+                &source,
+                &recovery_directory(&source)?.join(registration_name(&sequencer_path)?),
+            )?;
+            let recovery = retained_recovery(&source, path_to_str(&sequencer_path)?)
+                .map_err(|(_, error)| error)?;
+            Ok(recovery.execution)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<RebaseExecution, Error> {
@@ -350,12 +420,10 @@ fn paused_execution(
 pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(), Error> {
     let source = open_repository(repo_path)?;
     let path = validate_sequencer_path(&source, &pause.sequencer_path)?;
-    if !recovery_registrations(&source)?
-        .iter()
-        .any(|entry| Path::new(&entry.sequencer_path) == path)
-    {
-        return Err(invalid_recovery());
-    }
+    read_recovery_registration(
+        &source,
+        &recovery_directory(&source)?.join(registration_name(&path)?),
+    )?;
     let repository = open_repository(path_to_str(&path)?)?;
     let initial = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &initial)?;
@@ -373,10 +441,23 @@ pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(),
 pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, Error> {
     let source = open_repository(repo_path)?;
     let mut entries = Vec::new();
-    for registration in recovery_registrations(&source)? {
+    for record in recovery_registrations(&source)? {
+        let (registration_path, registration) = match record {
+            RecoveryRecord::Valid { path, registration } => (path, registration),
+            RecoveryRecord::Invalid { path, error } => {
+                entries.push(RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
+                    registration_path: registration_display_path(&path),
+                    sequencer_path: String::new(),
+                    reason: RebaseRecoveryUnavailableReason::RegistrationInvalid,
+                    detail: error.to_string(),
+                }));
+                continue;
+            }
+        };
         let entry = match retained_recovery(&source, &registration.sequencer_path) {
             Ok(recovery) => RebaseRecoveryEntry::Available(recovery),
             Err((reason, error)) => RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
+                registration_path: registration_display_path(&registration_path),
                 sequencer_path: registration.sequencer_path.clone(),
                 reason,
                 detail: error.to_string(),
@@ -385,6 +466,20 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, 
         entries.push(entry);
     }
     Ok(RebaseRecoveryListing { entries })
+}
+
+// NGG-194: non-UTF-8 identities are display-only, lossless hex bytes.
+fn registration_display_path(path: &Path) -> String {
+    match path.to_str() {
+        Some(path) => path.to_string(),
+        None => {
+            let mut encoded = String::from("encoded-path:");
+            for byte in path.as_os_str().as_encoded_bytes() {
+                encoded.push_str(&format!("{byte:02x}"));
+            }
+            encoded
+        }
+    }
 }
 
 type RecoveryFailure = (RebaseRecoveryUnavailableReason, Error);
@@ -425,12 +520,10 @@ fn retained_recovery(
 pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecovery, Error> {
     let source = open_repository(repo_path)?;
     let path = validate_sequencer_path(&source, &pause.sequencer_path)?;
-    if !recovery_registrations(&source)?
-        .iter()
-        .any(|entry| Path::new(&entry.sequencer_path) == path)
-    {
-        return Err(invalid_recovery());
-    }
+    read_recovery_registration(
+        &source,
+        &recovery_directory(&source)?.join(registration_name(&path)?),
+    )?;
     let repository = open_repository(path_to_str(&path)?)?;
     let initial = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &initial)?;
@@ -502,14 +595,38 @@ fn registration_name(path: &Path) -> Result<String, Error> {
     Ok(format!("{id}.json"))
 }
 
-fn recovery_registrations(source: &Repository) -> Result<Vec<RecoveryRegistration>, Error> {
+enum RecoveryRecord {
+    Valid { path: PathBuf, registration: RecoveryRegistration },
+    Invalid { path: PathBuf, error: Error },
+}
+
+fn read_recovery_registration(
+    source: &Repository,
+    path: &Path,
+) -> Result<RecoveryRegistration, Error> {
+    validate_recovery_directory(&recovery_directory(source)?)?;
+    let bytes = read_bounded_regular_file(path, MAX_RECOVERY_RECORD_BYTES)?;
+    let registration: RecoveryRegistration = serde_json::from_slice(&bytes)
+        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    if registration.version != RECOVERY_JOURNAL_VERSION
+        || registration.source_git_dir != canonical_repository_path(source)?
+        || path.file_name()
+            != Some(std::ffi::OsStr::new(&registration_name(Path::new(
+                &registration.sequencer_path,
+            ))?))
+    {
+        return Err(invalid_recovery());
+    }
+    Ok(registration)
+}
+
+fn recovery_registrations(source: &Repository) -> Result<Vec<RecoveryRecord>, Error> {
     let directory = recovery_directory(source)?;
     match fs::symlink_metadata(&directory) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
         Ok(_) => validate_recovery_directory(&directory)?,
     }
-    let source_git_dir = canonical_repository_path(source)?;
     let mut registrations = Vec::new();
     let entries = fs::read_dir(&directory)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
@@ -518,28 +635,27 @@ fn recovery_registrations(source: &Repository) -> Result<Vec<RecoveryRegistratio
             return Err(rebase_error(REBASE_EXECUTE_STEP, RECOVERY_LIMIT_DETAIL));
         }
         let entry = entry.map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-        if entry.file_name().as_encoded_bytes().starts_with(JOURNAL_TEMP_PREFIX.as_bytes()) {
-            continue;
-        }
-        let bytes = read_bounded_regular_file(&entry.path(), MAX_RECOVERY_RECORD_BYTES)?;
-        let registration: RecoveryRegistration = serde_json::from_slice(&bytes)
-            .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-        if registration.version != RECOVERY_JOURNAL_VERSION
-            || registration.source_git_dir != source_git_dir
-            || entry.file_name()
-                != registration_name(Path::new(&registration.sequencer_path))?.as_str()
-        {
-            return Err(invalid_recovery());
-        }
-        registrations.push(registration);
+        let path = entry.path();
+        let record = match read_recovery_registration(source, &path) {
+            Ok(registration) => RecoveryRecord::Valid { path, registration },
+            Err(error) => RecoveryRecord::Invalid { path, error },
+        };
+        registrations.push(record);
     }
-    registrations.sort_by(|left, right| left.sequencer_path.cmp(&right.sequencer_path));
+    registrations.sort_by(|left, right| {
+        let path = |record: &RecoveryRecord| match record {
+            RecoveryRecord::Valid { path, .. } | RecoveryRecord::Invalid { path, .. } => {
+                path.clone()
+            }
+        };
+        path(left).cmp(&path(right))
+    });
     Ok(registrations)
 }
 
 fn register_recovery(source: &Repository, path: &Path) -> Result<(), Error> {
     let existing = recovery_registrations(source)?;
-    if existing.iter().any(|entry| Path::new(&entry.sequencer_path) == path) {
+    if existing.iter().any(|entry| matches!(entry, RecoveryRecord::Valid { registration, .. } if Path::new(&registration.sequencer_path) == path)) {
         return Ok(());
     }
     if existing.len() >= MAX_RECOVERY_SESSIONS {
@@ -798,12 +914,7 @@ fn commit_range(
 ) -> Result<Vec<RangeCommit>, Error> {
     repository.find_commit(upstream).map_err(|err| rebase_git_error(operation, err))?;
     repository.find_commit(head).map_err(|err| rebase_git_error(operation, err))?;
-    if !repository
-        .graph_descendant_of(head, upstream)
-        .map_err(|err| rebase_git_error(operation, err))?
-    {
-        return Err(rebase_error(operation, INVALID_RANGE_DETAIL));
-    }
+    repository.merge_base(head, upstream).map_err(|err| rebase_git_error(operation, err))?;
 
     let mut walk = repository.revwalk().map_err(|err| rebase_git_error(operation, err))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
@@ -997,7 +1108,16 @@ fn validate_rebase_session(
     if session.version != SESSION_VERSION {
         return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_VERSION_DETAIL));
     }
-    validate_rebase_plan(source_repository, &session.plan)?;
+    if session.publication_only {
+        let target = validate_publication_plan(source_repository, &session.plan)?;
+        if !matches!(&session.phase, SessionPhase::Complete { head_oid }
+            if *head_oid == target.to_string())
+        {
+            return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL));
+        }
+    } else {
+        validate_rebase_plan(source_repository, &session.plan)?;
+    }
     if canonical_repository_path(source_repository)? != session.source_git_dir {
         return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_REPOSITORY_DETAIL));
     }
@@ -1051,7 +1171,7 @@ fn validate_rebase_session(
     let next_step_index = usize::try_from(pause.next_step_index)
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
     parse_oid(&pause.edit_commit_oid)?;
-    if matches!(session.phase, SessionPhase::Complete { .. }) {
+    if !session.publication_only && matches!(session.phase, SessionPhase::Complete { .. }) {
         let position = session
             .plan
             .steps
@@ -1165,9 +1285,9 @@ fn validate_source_tip(repository: &Repository, branch: &str, expected: Oid) -> 
     Ok(())
 }
 
-fn require_clean_source(repository: &Repository) -> Result<(), Error> {
+fn require_clean_source(repository: &Repository, publication_only: bool) -> Result<(), Error> {
     let mut options = git2::StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(true);
+    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(!publication_only);
     let statuses = repository
         .statuses(Some(&mut options))
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
@@ -1177,9 +1297,13 @@ fn require_clean_source(repository: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn checkout_matches(repository: &Repository, tree: &git2::Tree<'_>) -> Result<bool, Error> {
+fn checkout_matches(
+    repository: &Repository,
+    tree: &git2::Tree<'_>,
+    publication_only: bool,
+) -> Result<bool, Error> {
     let mut options = git2::DiffOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(true);
+    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(!publication_only);
     let index_diff = repository
         .diff_tree_to_index(Some(tree), None, None)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
@@ -1239,7 +1363,7 @@ fn persist_rebase_result(
             .find_commit(head)
             .and_then(|commit| commit.tree())
             .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
-        checkout_matches(source_repository, &tree)?
+        checkout_matches(source_repository, &tree, session.publication_only)?
     } else {
         false
     };
@@ -1247,11 +1371,11 @@ fn persist_rebase_result(
         .refname_to_id(&session.source_branch)
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     if recovering && actual == head && already_checked_out {
-        return require_clean_source(source_repository);
+        return require_clean_source(source_repository, session.publication_only);
     }
     validate_source_tip(source_repository, &session.source_branch, expected)?;
     if !already_checked_out {
-        require_clean_source(source_repository)?;
+        require_clean_source(source_repository, session.publication_only)?;
     }
     let source_objects =
         source_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
@@ -1280,16 +1404,19 @@ fn persist_rebase_result(
         }
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.safe();
+        if session.publication_only {
+            checkout.overwrite_ignored(false);
+        }
         source_repository
             .checkout_tree(result_tree.as_object(), Some(&mut checkout))
             .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
     }
-    if !checkout_matches(source_repository, &result_tree)? {
+    if !checkout_matches(source_repository, &result_tree, session.publication_only)? {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
     }
     transaction.commit().map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
-    require_clean_source(source_repository)
+    require_clean_source(source_repository, session.publication_only)
 }
 
 fn persist_commit(

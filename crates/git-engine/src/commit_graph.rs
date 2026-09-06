@@ -10,6 +10,7 @@ use crate::repository::{git_err, open_repository};
 
 const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
 const MAX_GRAPH_SEED_TIPS: usize = 10_000;
+const GRAPH_SHA1_HEX_BYTES: usize = 40;
 const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
 const FIND_COMMIT_OPERATION: &str = "find_commit";
 const FIND_WORKTREE_OPERATION: &str = "find_worktree";
@@ -201,7 +202,7 @@ fn shallow_boundaries(repo: &Repository) -> Result<HashSet<String>, Error> {
         repo.path().to_path_buf()
     };
     let path = common.join("shallow");
-    let limit = MAX_GRAPH_SEED_TIPS * (git2::Oid::zero().to_string().len() + 1);
+    let limit = MAX_GRAPH_SEED_TIPS * (GRAPH_SHA1_HEX_BYTES + 1);
     let mut text = String::new();
     std::fs::File::open(&path)
         .and_then(|file| file.take((limit + 1) as u64).read_to_string(&mut text))

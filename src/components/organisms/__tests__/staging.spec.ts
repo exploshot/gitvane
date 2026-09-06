@@ -1,3 +1,4 @@
+import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -14,11 +15,12 @@ import type { DiffTarget } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
-  unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+  unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.resetAllMocks() })
+beforeEach(() => { vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile) })
 
 function setup() {
   const pinia = createPinia()
@@ -32,8 +34,10 @@ function setup() {
   ] }
   store.diffLoadState = 'ready'
   store.diffFiles = structuredClone([diffFile])
+  store.diffFileSummaries = summaries([diffFile])
+  store.workingDiffPath = diffFile.newPath
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: store.status })
-  commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
   commands.discardHunk.mockResolvedValue({ status: 'ok', data: null })
   return { store, global: { plugins: [pinia], stubs: { teleport: true } } }
 }
@@ -57,11 +61,13 @@ describe('NGG-80 staging surfaces', () => {
   it.each(['stage', 'unstage'] as const)('dispatches %s for the selected file hunk only', async (verb) => {
     const { store, global } = setup()
     const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection', lines: { kind: 'wholeHunk' as const } } })) }
-    store.diffFiles = [diffFile, second]
+    store.diffFileSummaries = summaries([diffFile, second])
+    commands.getDiffFile.mockImplementation(async (_repo, _target, path) => ({ status: 'ok', data: path === 'second.ts' ? second : diffFile }))
     store.diffTarget = { kind: verb === 'stage' ? 'workdirToIndex' : 'indexToHead' }
     const mutate = vi.spyOn(store, 'mutateHunk').mockImplementation(async () => {})
     const wrapper = mount(GcDiffViewer, { global })
     await wrapper.get('[data-diff-file-select]').setValue('second.ts')
+    await flushPromises()
     expect(wrapper.findAll('[data-staging-verb]').length).toBeGreaterThan(0)
     await wrapper.get(`[data-staging-verb="${verb}"]`).trigger('click')
     expect(mutate).toHaveBeenCalledTimes(1)
@@ -71,12 +77,15 @@ describe('NGG-80 staging surfaces', () => {
   it('keeps discard confirmation bound to the selected file when another file is opened', async () => {
     const { store, global } = setup()
     const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection', lines: { kind: 'wholeHunk' as const } } })) }
-    store.diffFiles = [diffFile, second]
+    store.diffFileSummaries = summaries([diffFile, second])
+    commands.getDiffFile.mockImplementation(async (_repo, _target, path) => ({ status: 'ok', data: path === 'second.ts' ? second : diffFile }))
     const wrapper = mount(GcDiffViewer, { global })
     await wrapper.get('[data-diff-file-select]').setValue('second.ts')
+    await flushPromises()
     await wrapper.get('[data-staging-verb="discard"]').trigger('click')
     expect(wrapper.get('[role="alertdialog"]').text()).toContain('second.ts')
     await wrapper.get('[data-diff-file-select]').setValue('after.ts')
+    await flushPromises()
     expect(wrapper.get('[role="alertdialog"]').text()).toContain('second.ts')
     expect(commands.discardHunk).not.toHaveBeenCalled()
     await wrapper.get('[data-confirm-discard]').trigger('click')
@@ -135,7 +144,7 @@ describe('NGG-80 staging surfaces', () => {
     await dialog.get('[data-cancel-discard]').trigger('click')
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(commands.discardHunk).not.toHaveBeenCalled()
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
     expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
     const ipcMocks = Object.values(commands)
     expect(ipcMocks.length).toBeGreaterThan(0)

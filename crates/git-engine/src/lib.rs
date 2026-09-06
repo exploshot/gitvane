@@ -7,7 +7,9 @@ mod conflicts;
 mod credentials;
 mod diff;
 mod diff_context;
+mod diff_stats;
 mod graph_pages;
+mod pull;
 mod rebase;
 mod remote_guard;
 mod remotes;
@@ -21,7 +23,7 @@ mod worktrees;
 pub use branches::list_branches;
 pub use change_token::get_repository_change_token;
 pub use checkout::{checkout_branch, create_branch, delete_branch};
-pub use commit::{amend_commit, create_commit};
+pub use commit::{amend_commit, create_commit, get_commit_identity};
 pub use commit_graph::{
     capture_commit_graph_refs, get_commit_graph, get_commit_graph_from_snapshot,
     get_commit_graph_from_snapshot_with_cache, CommitGraphBuild, CommitGraphRefSnapshot,
@@ -32,9 +34,14 @@ pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
     RemoteIntent, RemoteScheme, SecretBytes,
 };
-pub use diff::{diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff};
+pub use diff::{
+    diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff, get_diff_file,
+    list_diff_files,
+};
 pub use diff_context::get_diff_context;
+pub use diff_stats::get_diff_file_stats;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
+pub use pull::pull_branch;
 pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
     execute_rebase_plan, list_rebase_recoveries, parse_rebase_plan,

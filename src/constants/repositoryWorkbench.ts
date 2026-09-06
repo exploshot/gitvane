@@ -5,6 +5,7 @@ export const REPO_LAYOUT = {
 } as const
 
 export const WORKBENCH_COPY = {
+  fileDiffError: (path: string, reason: string) => `${path}: ${reason}`,
   history: 'History', changes: 'Changes', search: 'Search commits, author, SHA…',
   refresh: 'Refresh', fetch: 'Fetch', pull: 'Pull', push: 'Push',
   transportUnavailable: 'Remote operations are not connected yet.',

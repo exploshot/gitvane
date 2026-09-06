@@ -18,6 +18,7 @@ export function computeCommitGraphLayout(commits: readonly CommitNode[]): Commit
   const laneBySha = new Map<string, number>()
   const laneOccupants: Array<string | null> = []
   const rows: CommitGraphRow[] = []
+  const windowShas = new Set(commits.map((commit) => commit.sha))
 
   commits.forEach((commit, row) => {
     rowBySha.set(commit.sha, row)
@@ -40,6 +41,7 @@ export function computeCommitGraphLayout(commits: readonly CommitNode[]): Commit
     laneBySha.set(commit.sha, lane)
 
     commit.parents.forEach((parentSha, parentIndex) => {
+      if (!windowShas.has(parentSha)) return
       if (parentIndex === 0) {
         laneOccupants[lane] = parentSha
         return

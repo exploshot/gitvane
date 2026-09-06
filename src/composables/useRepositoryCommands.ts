@@ -1,9 +1,10 @@
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
-import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND } from '@/constants/repositoryCommands'
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
+import { isPullOutcome } from '@/composables/usePullOutcome'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError, RemoteEntry, Result } from '@/types/generated/bindings'
+import type { IpcError, JobId, PullOutcome, PullPolicy, RemoteEntry, Result } from '@/types/generated/bindings'
 
 const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
@@ -15,6 +16,8 @@ export function useRepositoryCommands() {
   const notice = ref<string | null>(null)
   const remotes = ref<RemoteEntry[]>([])
   const remotesLoading = ref(false)
+  const pullOutcome = ref<PullOutcome | null>(null)
+  const pullJob = ref<JobId | null>(null)
   let epoch = 0
   let remoteRequest = 0
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
@@ -23,7 +26,7 @@ export function useRepositoryCommands() {
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch(() => [repository.repoPath, repository.activeTabId, repository.loadGeneration], () => {
-    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
   })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
@@ -107,7 +110,7 @@ export function useRepositoryCommands() {
   }
   function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
     if (!remotes.value.some(remote => remote.name === remoteName)) return invalid()
-    return execute(path => commands.fetchRemote(path, { remoteName, refspecs: [], prune, downloadTags }),
+    return execute(path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }),
       data => record(data) && data.remoteName === remoteName && Array.isArray(data.updates))
   }
   function push(remoteName: string): Promise<boolean> {
@@ -116,5 +119,36 @@ export function useRepositoryCommands() {
     return execute(path => commands.pushBranch(path, { remoteName, branchName, force: false }),
       data => record(data) && data.remoteName === remoteName && data.branchName === branchName && validOid(data.localOid))
   }
-  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push }
+  async function pull(policy: PullPolicy): Promise<boolean> {
+    if (policy !== 'fastForwardOnly' && policy !== 'rebase') return invalid()
+    if (busy.value) return false
+    const requestEpoch = epoch
+    const job: JobId = { queryKey: `pull:${crypto.randomUUID()}`, sequence: 1 }
+    pullJob.value = job; pullOutcome.value = null
+    try {
+      const completed = await execute(path => commands.pullBranch(path, { policy }, job), data => {
+        if (!isPullOutcome(data)) return false
+        if (requestEpoch === epoch) pullOutcome.value = data
+        return true
+      })
+      const outcome = unref(pullOutcome)
+      if (requestEpoch !== epoch || outcome === null) return false
+      if (completed) notice.value = outcome.refusalReason === null ? PULL_STATUS_COPY[outcome.status] : PULL_REFUSAL_COPY[outcome.refusalReason]
+      return completed && outcome.status !== 'refused' && outcome.status !== 'cancelled'
+    } finally { if (requestEpoch === epoch) pullJob.value = null }
+  }
+  async function cancelPull(): Promise<void> {
+    const job = pullJob.value
+    if (job === null) return
+    const requestEpoch = epoch
+    try {
+      const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
+      if (requestEpoch !== epoch) return
+      if (result.status === 'error') error.value = result.error.message
+      else notice.value = copy.cancellingPull
+    } catch (reason: unknown) {
+      if (requestEpoch === epoch) error.value = reason instanceof Error ? reason.message : copy.error
+    }
+  }
+  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob }
 }

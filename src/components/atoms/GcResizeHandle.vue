@@ -41,9 +41,9 @@ function key(event: KeyboardEvent): void {
 </template>
 
 <style scoped>
-.gc-resize-handle { width: 5px; flex: none; position: relative; background: var(--gc-bd); cursor: col-resize; touch-action: none; z-index: 2; }
-.gc-resize-handle::after { content: ''; position: absolute; inset: 0 -3px; }
-.gc-resize-handle.horizontal { height: 5px; width: 100%; cursor: row-resize; }
-.gc-resize-handle.horizontal::after { inset: -3px 0; }
+.gc-resize-handle { width: var(--gc-size-5); flex: none; position: relative; background: var(--gc-bd); cursor: col-resize; touch-action: none; z-index: 2; }
+.gc-resize-handle::after { content: ''; position: absolute; inset: 0 calc(-1 * var(--gc-size-3)); }
+.gc-resize-handle.horizontal { height: var(--gc-size-5); width: 100%; cursor: row-resize; }
+.gc-resize-handle.horizontal::after { inset: calc(-1 * var(--gc-size-3)) 0; }
 .gc-resize-handle:hover, .gc-resize-handle:focus-visible, .gc-resize-handle.dragging { background: var(--gc-ac); outline: none; }
 </style>

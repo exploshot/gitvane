@@ -1,3 +1,4 @@
+import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { markRaw } from 'vue'
@@ -11,7 +12,7 @@ import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getDiff: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -31,6 +32,7 @@ function deferred<T>() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.checkoutBranch.mockResolvedValue({ status: 'ok', data: outcome })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit, rootCommit] })
@@ -38,7 +40,7 @@ beforeEach(() => {
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { ...status, head: 'topic', headSha: childCommit.sha } })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [worktree] })
   commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree, isCurrent: true, status: { ...status, head: 'topic', headSha: childCommit.sha } } })
-  commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
 })
 
 function ready() {

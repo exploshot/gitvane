@@ -200,7 +200,7 @@ pub fn classify_remote_error(
         return Error::Authentication { host, username };
     }
     match err.class() {
-        ErrorClass::Net | ErrorClass::Ssl | ErrorClass::Ssh | ErrorClass::Http => {
+        ErrorClass::Net | ErrorClass::Ssl | ErrorClass::Ssh | ErrorClass::Http | ErrorClass::Os => {
             Error::Transport { host, username }
         }
         _ => Error::Git { operation, detail },

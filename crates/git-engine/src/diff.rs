@@ -3,25 +3,32 @@ use std::cell::RefCell;
 use git2::{Delta, Diff, DiffBinary, DiffDelta, DiffHunk as GitDiffHunk, DiffLine as GitDiffLine};
 use git2::{DiffOptions, Repository, Tree};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget};
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
+};
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::validated_oid,
+    validation::{validated_oid, validated_path},
 };
 
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, false)
+    selectable_diff(repo_path, false, None)
 }
 
 pub fn diff_index_to_head(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, true)
+    selectable_diff(repo_path, true, None)
 }
 
-fn selectable_diff(repo_path: &str, staged: bool) -> Result<Vec<DiffFile>, Error> {
+fn selectable_diff(
+    repo_path: &str,
+    staged: bool,
+    path: Option<&str>,
+) -> Result<Vec<DiffFile>, Error> {
     let repo = open_repository(repo_path)?;
     let snapshot = crate::staging::snapshot(&repo)?;
-    let diff = live_diff(&repo, staged, false, None)?;
+    let diff = live_diff(&repo, staged, false, path)?;
+    validate_single_file(&diff, path)?;
     let mut files = collect_diff_files(&diff)?;
     for (file_index, file) in files.iter_mut().enumerate() {
         if file.hunks.is_empty() {
@@ -88,15 +95,29 @@ pub fn diff_tree_to_tree(
     old_sha: &str,
     new_sha: &str,
 ) -> Result<Vec<DiffFile>, Error> {
+    tree_diff_files(repo_path, old_sha, new_sha, None)
+}
+
+fn tree_diff_files(
+    repo_path: &str,
+    old_sha: &str,
+    new_sha: &str,
+    path: Option<&str>,
+) -> Result<Vec<DiffFile>, Error> {
     let repo = open_repository(repo_path)?;
     let old_tree = resolve_tree(&repo, old_sha)?;
     let new_tree = resolve_tree(&repo, new_sha)?;
     let mut options = DiffOptions::new();
+    options.disable_pathspec_match(true);
+    if let Some(path) = path {
+        options.pathspec(path);
+    }
 
     let diff = repo
         .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
         .map_err(|err| git_err("diff_tree_to_tree", err))?;
 
+    validate_single_file(&diff, path)?;
     let mut files = collect_diff_files(&diff)?;
     let target =
         DiffTarget::TreeToTree { old_sha: old_sha.to_string(), new_sha: new_sha.to_string() };
@@ -112,6 +133,66 @@ pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, E
             diff_tree_to_tree(repo_path, old_sha, new_sha)
         }
     }
+}
+
+pub fn list_diff_files(
+    repo_path: &str,
+    target: &DiffTarget,
+) -> Result<Vec<DiffFileSummary>, Error> {
+    let repo = open_repository(repo_path)?;
+    let diff = match target {
+        DiffTarget::WorkdirToIndex => live_diff(&repo, false, false, None)?,
+        DiffTarget::IndexToHead => live_diff(&repo, true, false, None)?,
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            let old_tree = resolve_tree(&repo, old_sha)?;
+            let new_tree = resolve_tree(&repo, new_sha)?;
+            repo.diff_tree_to_tree(Some(&old_tree), Some(&new_tree), None)
+                .map_err(|error| git_err("diff_tree_to_tree", error))?
+        }
+    };
+    Ok(diff
+        .deltas()
+        .map(|delta| DiffFileSummary {
+            old_path: delta.old_file().path().map(|path| path.to_string_lossy().into_owned()),
+            new_path: delta.new_file().path().map(|path| path.to_string_lossy().into_owned()),
+            status: file_status(delta.status()),
+        })
+        .collect())
+}
+
+pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result<DiffFile, Error> {
+    validated_path(path)?;
+    let files = match target {
+        DiffTarget::WorkdirToIndex => selectable_diff(repo_path, false, Some(path))?,
+        DiffTarget::IndexToHead => selectable_diff(repo_path, true, Some(path))?,
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            tree_diff_files(repo_path, old_sha, new_sha, Some(path))?
+        }
+    };
+    files.into_iter().next().ok_or_else(missing_diff_file)
+}
+
+fn missing_diff_file() -> Error {
+    Error::Diff {
+        detail: "The selected changed file is no longer available. Refresh the file list."
+            .to_string(),
+    }
+}
+
+pub(crate) fn validate_single_file(diff: &Diff<'_>, requested: Option<&str>) -> Result<(), Error> {
+    let Some(path) = requested else {
+        return Ok(());
+    };
+    let mut deltas = diff.deltas();
+    let delta = deltas.next().ok_or_else(missing_diff_file)?;
+    if deltas.next().is_some() {
+        return Err(missing_diff_file());
+    }
+    let requested = std::path::Path::new(path);
+    if delta.old_file().path() != Some(requested) && delta.new_file().path() != Some(requested) {
+        return Err(missing_diff_file());
+    }
+    Ok(())
 }
 
 pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {

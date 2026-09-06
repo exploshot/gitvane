@@ -271,7 +271,7 @@ fn symlink_journal_is_refused_without_following_or_deleting_external_files() {
     let external = tempfile::tempdir().unwrap();
     fs::write(external.path().join("sentinel"), b"untouched").unwrap();
     std::os::unix::fs::symlink(external.path(), &journal).unwrap();
-    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
+    assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
     assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
     assert_eq!(fs::read(external.path().join("sentinel")).unwrap(), b"untouched");
 }

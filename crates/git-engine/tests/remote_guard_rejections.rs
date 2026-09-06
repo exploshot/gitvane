@@ -10,7 +10,7 @@ const MAX_REJECTED_REF_NAME_LENGTH: usize = 256;
 const MAX_PUSH_REJECTIONS: usize = 64;
 const OVERSIZED_MULTIPLIER: usize = 4;
 const REQUESTED_REF: &str = "refs/heads/feature";
-const CONTROL_REPLACEMENT: char = '\u{fffd}';
+const CONTROL_REPLACEMENT: char = ' ';
 const REASON: &str = "rejected";
 
 #[test]

@@ -234,7 +234,7 @@ export class Ci {
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source).withExec(['cargo', 'test', '--workspace']).stdout()
+    return this.rustToolchainContainer(source).withExec(['cargo', 'test', '--workspace', '--no-fail-fast']).stdout()
   }
 
   @func()
@@ -271,7 +271,7 @@ export class Ci {
       // Bindings use a separate Rust target cache; finish that build before
       // starting the parallel lanes so Cargo linkers cannot compete.
       await this.generatedTypes(source).sync()
-      rust = rust.withExec(['cargo', 'test', '--workspace'])
+      rust = rust.withExec(['cargo', 'test', '--workspace', '--no-fail-fast'])
         .withExec(['cargo', 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }
 

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
-const BASELINE_COMMAND_COUNT = 39
+const BASELINE_COMMAND_COUNT = 47
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const IPC_PATH = 'src-tauri/src/ipc/mod.rs'

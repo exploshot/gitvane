@@ -9,6 +9,8 @@ use store::{
 
 const V1_CACHE_KEY: &[u8] = b"legacy-cache-key";
 const V1_CACHE_VALUE: &[u8] = b"legacy-cache-value";
+const RETAINED_META_KEY: &str = "migration-test-marker";
+const RETAINED_META_VALUE: u32 = 73;
 
 fn seed_store_at_version_one(path: &std::path::Path) {
     let database = Database::create(path).expect("create legacy store");
@@ -16,6 +18,7 @@ fn seed_store_at_version_one(path: &std::path::Path) {
     {
         let mut meta = write_txn.open_table(META_TABLE).expect("open meta");
         meta.insert(SCHEMA_VERSION_KEY, 1u32).expect("seed version");
+        meta.insert(RETAINED_META_KEY, RETAINED_META_VALUE).expect("seed retained metadata");
         let mut cache = write_txn.open_table(COMMIT_GRAPH_CACHE_TABLE).expect("open legacy cache");
         cache.insert(V1_CACHE_KEY, V1_CACHE_VALUE).expect("seed cache row");
     }
@@ -55,6 +58,16 @@ fn a_version_one_store_migrates_stepwise_to_the_current_schema() {
     assert!(identity.schema_version >= 4);
 
     let read_txn = database.begin_read().expect("begin read");
+    let cache = read_txn.open_table(COMMIT_GRAPH_CACHE_TABLE).expect("open migrated cache");
+    assert!(cache.get(V1_CACHE_KEY).expect("read old cache key").is_none());
+    let meta = read_txn.open_table(META_TABLE).expect("open migrated metadata");
+    assert_eq!(
+        meta.get(RETAINED_META_KEY)
+            .expect("read retained metadata")
+            .expect("retained metadata")
+            .value(),
+        RETAINED_META_VALUE
+    );
     let table_count = read_txn.list_tables().expect("list tables").count();
     assert!(table_count >= 4, "expected the migrated keyspace, found {table_count} tables");
 }

@@ -3,7 +3,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{Repository, Signature};
 use git_engine::list_branches;
-use shared_errors::Error;
 
 struct TestDirectory {
     path: PathBuf,
@@ -58,19 +57,23 @@ fn annotated_tag_uses_its_tagged_commit() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn non_commit_tag_returns_typed_error() -> Result<(), Box<dyn std::error::Error>> {
+fn non_commit_tag_is_skipped_while_commit_refs_remain_available(
+) -> Result<(), Box<dyn std::error::Error>> {
     let directory = TestDirectory::new()?;
     let repo = Repository::init(directory.path())?;
+    let expected = create_commit(&repo)?.id().to_string();
     let blob_id = repo.blob(b"not a commit")?;
     let blob = repo.find_blob(blob_id)?;
     let signature = Signature::now("Test Author", "test@example.com")?;
     repo.tag("invalid", blob.as_object(), &signature, "invalid", false)?;
+    assert_eq!(repo.tag_names(None)?.len(), 1);
     drop(blob);
     drop(repo);
 
     let repository_path = directory.path().to_str().expect("test path is UTF-8");
-    let error = list_branches(repository_path).expect_err("non-commit tag must fail");
-
-    assert!(matches!(error, Error::Git { operation: "tag_target_not_commit", .. }));
+    let references = list_branches(repository_path)?;
+    assert_eq!(references.len(), 1);
+    assert_eq!(references[0].target_sha, expected);
+    assert!(matches!(references[0].kind, shared_types::RefKind::LocalBranch));
     Ok(())
 }

@@ -7,6 +7,7 @@ import {
   DEFAULT_SETTINGS_SECTION,
   DENSITY_OPTIONS,
   DENSITY_SPACING_CLASSES,
+  SETTINGS_ALERTS_CLASSES,
   SETTINGS_BODY_CLASSES,
   SETTINGS_CONTENT_CLASSES,
   SETTINGS_COPY,
@@ -77,9 +78,11 @@ function toggleRestore(event: Event): void {
         {{ SETTINGS_COPY.back }}
         <GcIcon name="close" size="tiny" />
       </button>
+    </header>
+    <div v-if="error !== null || sessionError !== null" :class="SETTINGS_ALERTS_CLASSES">
       <p v-if="error !== null" role="alert" :class="SETTINGS_ERROR_CLASSES">{{ error }}</p>
       <p v-if="sessionError !== null" role="alert" :class="SETTINGS_ERROR_CLASSES">{{ sessionError }}</p>
-    </header>
+    </div>
     <div :class="SETTINGS_BODY_CLASSES">
       <nav :class="SETTINGS_NAV_CLASSES" :aria-label="SETTINGS_COPY.title">
         <div v-for="group in SETTINGS_GROUPS" :key="group.id" :class="SETTINGS_NAV_GROUP_CLASSES">

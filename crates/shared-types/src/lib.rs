@@ -214,6 +214,48 @@ pub enum DiffTarget {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub enum WorkingFileUnavailable {
+    Missing,
+    NotRegularFile,
+    Binary,
+    NotUtf8,
+    TooLarge,
+    UnsupportedPlatform,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkingFileVersion {
+    pub scope: String,
+    pub identity: String,
+    pub blob_oid: String,
+    pub mode: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum WorkingFileRead {
+    Editable { path: String, content: String, version: WorkingFileVersion },
+    Unavailable { path: String, reason: WorkingFileUnavailable },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkingFileSaveRequest {
+    pub path: String,
+    pub content: String,
+    pub version: WorkingFileVersion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkingFileSave {
+    pub path: String,
+    pub version: WorkingFileVersion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub enum RebaseAction {
     Pick,
     Reword,

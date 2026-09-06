@@ -18,6 +18,7 @@ mod staging;
 mod status;
 mod validation;
 mod watch_paths;
+mod working_file;
 mod worktrees;
 
 pub use branches::list_branches;
@@ -54,6 +55,7 @@ pub use repository::repository_identity;
 pub use staging::{discard_hunk, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use status::get_repository_status;
 pub use watch_paths::repository_watch_paths;
+pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{
     add_worktree, get_worktree_state, list_worktrees, prune_worktrees, remove_worktree,
 };

@@ -11,12 +11,52 @@ import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphMinimumWidth, useGraphColumns } from '@/composables/useGraphColumns'
 import { collectGraphWorktrees } from '@/composables/useGraphWorktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
+import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
+import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useRepositoryStore } from '@/stores/repository'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
 const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
 const store = useRepositoryStore()
+const navigation = useRepositoryNavigation()
+const refOperationPending = ref(false)
+const refOperationError = ref<string | null>(null)
+let refScopeEpoch = 0
+const refContextKey = computed(() => JSON.stringify([store.activeTabId, store.repoPath, store.loadGeneration]))
+const refWorktrees = computed(() => store.worktreeRows.map(row => ({ path: row.worktree.path, branchName: row.worktree.branchName })))
+const refActionPending = computed(() => refOperationPending.value || store.branchCheckoutPending || store.loadState !== 'ready'
+  || store.worktreeMutationPending || Object.values(store.stagingPending).some(Boolean))
+const refActionError = computed(() => refOperationError.value ?? store.branchCheckoutError?.message ?? null)
+watch([() => store.activeTabId, () => store.repoPath], () => {
+  refScopeEpoch += 1
+  refOperationPending.value = false
+  refOperationError.value = null
+})
+async function actOnRef(request: GraphRefRequest, action: 'switch' | 'openWorktree'): Promise<void> {
+  if (refActionPending.value) return
+  if (request.repositoryKey !== store.repoPath || request.contextKey !== refContextKey.value) return
+  if (store.worktreeLoadState !== 'ready') { refOperationError.value = GRAPH_REF_MENU_COPY.worktreesLoading; return }
+  const entry = resolveGraphRefEntry(request, store.refsBySha.get(request.sha) ?? [], refWorktrees.value)
+  if (entry === null || entry.action !== action) { refOperationError.value = GRAPH_REF_MENU_COPY.unavailable; return }
+  const epoch = refScopeEpoch
+  refOperationPending.value = true
+  refOperationError.value = null
+  try {
+    if (action === 'openWorktree' && entry.worktreePath !== null) {
+      await navigation.openPath(entry.worktreePath)
+    } else if (action === 'switch' && await store.checkoutBranch(entry.fullName)) {
+      if (epoch !== refScopeEpoch || store.currentBranch?.fullName !== entry.fullName) return
+      onSelect(store.currentBranch.targetSha)
+    }
+  } catch (reason: unknown) {
+    if (epoch === refScopeEpoch) refOperationError.value = reason instanceof Error ? reason.message : GRAPH_REF_MENU_COPY.failed
+  } finally {
+    if (epoch === refScopeEpoch) refOperationPending.value = false
+  }
+}
 const pages = useGraphPages()
 const missingReveal = computed(() => {
   const target = props.revealTarget
@@ -71,6 +111,8 @@ function onSelect(sha: string): void {
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcCommitGraphView class="min-h-0 flex-1">
         <GcCommitGraphList :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
+          :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError"
+          @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
           @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" @overflow-lanes="overflowLanes = $event" />
       </GcCommitGraphView>

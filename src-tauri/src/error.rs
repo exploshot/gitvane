@@ -28,6 +28,10 @@ pub enum IpcErrorCode {
     JobNotFound,
     SchedulerSaturated,
     ViewStateRecovery,
+    WorkingFileStale,
+    WorkingFileUnsupported,
+    WorkingFilePublished,
+    WorkingFile,
     Unknown,
 }
 
@@ -66,6 +70,12 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::Commit { .. } => IpcErrorCode::Commit,
             shared_errors::Error::PushNonFastForward { .. } => IpcErrorCode::PushNonFastForward,
             shared_errors::Error::PushRejected { .. } => IpcErrorCode::PushRejected,
+            shared_errors::Error::WorkingFileStale { .. } => IpcErrorCode::WorkingFileStale,
+            shared_errors::Error::WorkingFileUnsupported { .. } => {
+                IpcErrorCode::WorkingFileUnsupported
+            }
+            shared_errors::Error::WorkingFilePublished { .. } => IpcErrorCode::WorkingFilePublished,
+            shared_errors::Error::WorkingFile { .. } => IpcErrorCode::WorkingFile,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message }

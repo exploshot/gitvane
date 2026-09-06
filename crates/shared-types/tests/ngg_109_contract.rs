@@ -292,6 +292,52 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["author", "message"]
     );
     check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
+    let version = WorkingFileVersion {
+        scope: "a".repeat(40),
+        identity: "b".repeat(40),
+        blob_oid: "c".repeat(40),
+        mode: 0o644,
+    };
+    check!(WorkingFileVersion, version.clone(), ["blobOid", "identity", "mode", "scope"]);
+    for reason in [
+        WorkingFileUnavailable::Missing,
+        WorkingFileUnavailable::NotRegularFile,
+        WorkingFileUnavailable::Binary,
+        WorkingFileUnavailable::NotUtf8,
+        WorkingFileUnavailable::TooLarge,
+        WorkingFileUnavailable::UnsupportedPlatform,
+    ] {
+        check!(WorkingFileUnavailable, reason, []);
+        check!(
+            WorkingFileRead,
+            WorkingFileRead::Unavailable { path: "source.rs".into(), reason },
+            ["kind", "path", "reason"]
+        );
+    }
+    check!(
+        WorkingFileRead,
+        WorkingFileRead::Editable {
+            path: "source.rs".into(),
+            content: "first\r\nlast".into(),
+            version: version.clone()
+        },
+        ["content", "kind", "path", "version"]
+    );
+    check!(
+        WorkingFileSaveRequest,
+        WorkingFileSaveRequest {
+            path: "source.rs".into(),
+            content: "".into(),
+            version: version.clone()
+        },
+        ["content", "path", "version"]
+    );
+    check!(
+        WorkingFileSave,
+        WorkingFileSave { path: "source.rs".into(), version: version.clone() },
+        ["path", "version"]
+    );
+
     check!(CheckoutRequest, CheckoutRequest { target: "main".into() }, ["target"]);
     check!(CheckoutRefusalReason, CheckoutRefusalReason::DirtyWorktree, []);
     check!(
@@ -540,6 +586,16 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check_input!(CommitRequest, CommitRequest { message: "subject".into(), author: signature() });
     check_input!(CheckoutRequest, CheckoutRequest { target: "main".into() });
+    check_input!(
+        WorkingFileSaveRequest,
+        WorkingFileSaveRequest {
+            path: "source.rs".into(),
+            content: "new bytes".into(),
+            version: version.clone()
+        }
+    );
+    rejects_unknown_field(version);
+
     check_input!(
         PushRequest,
         PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false }

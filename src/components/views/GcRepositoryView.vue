@@ -16,6 +16,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
@@ -110,6 +111,8 @@ const file = computed(() => inspectionPath.value !== null ? inspection.selectedF
 const filePath = computed(() => file.value === undefined ? null : diffFilePath(file.value))
 const showDiff = computed(() => !diffClosed.value && file.value !== undefined && filePath.value !== null)
 const canStage = computed(() => inspectionPath.value === null && selectedSha.value === null && diffTarget.value.kind !== 'treeToTree')
+const canEditSource = computed(() => canStage.value && diffTarget.value.kind === 'workdirToIndex')
+const saveWorkingFile: SaveWorkingFile = (path, content, version) => repository.saveWorkingFile(path, content, version)
 const diffContextKey = computed(() => JSON.stringify([repoPath.value, inspectionPath.value, selectedSha.value,
   inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value]))
 const comparisonLabel = computed(() => inspectionPath.value !== null
@@ -437,7 +440,7 @@ watch(tab, async value => {
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff && file !== undefined && filePath !== null" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
               <template #actions="{ selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
                   <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>

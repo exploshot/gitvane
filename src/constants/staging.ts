@@ -22,6 +22,6 @@ export interface DiscardConfirmation {
   lines: HunkLineSelection
 }
 
-export function stagingKey(kind: 'file' | 'hunk', id: string): string {
+export function stagingKey(kind: 'file' | 'hunk' | 'source', id: string): string {
   return JSON.stringify([kind, id])
 }

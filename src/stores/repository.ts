@@ -1,5 +1,6 @@
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
+import { isWorkingFileSave } from '@/composables/useWorkingFileEditor'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
@@ -27,7 +28,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX, NO_STASHES } from '@/constants/repositoryView'
-import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -594,38 +595,40 @@ export const useRepositoryStore = defineStore('repository', {
       })
       return promise
     },
-    async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>, tabId: TabId | null = null): Promise<void> {
+    async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>, tabId: TabId | null = null): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
-      if (tab === null) return
-      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending['repository-command']) return
+      if (tab === null) return false
+      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending['repository-command']) return false
       this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
       const generation = tab.handles.loadGeneration
       if (repoPath === null) {
         tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
-        return
+        return false
       }
       tab.state.stagingPending[key] = true
       tab.state.stagingError = null
       try {
         const result = await operation()
         const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return
+        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {
           live.state.stagingError = result.error
-          return
+          return false
         }
         await Promise.all([this.refreshStagingStatus(scope), this.loadDiff(false, scope)])
+        return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return
+        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
         if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
           && typeof reason.message === 'string') {
           live.state.stagingError = { code: reason.code, message: reason.message }
         } else {
           live.state.stagingError = { code: 'ipc', message: reason instanceof Error ? reason.message : STAGING_COPY.failed }
         }
+        return false
       } finally {
         const live = this.resolveTab(scope)
         if (live !== null && generation === live.handles.loadGeneration && repoPath === live.state.repoPath) {
@@ -671,6 +674,25 @@ export const useRepositoryStore = defineStore('repository', {
       }
       await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
         ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope)
+    },
+    async saveWorkingFile(path: string, content: string, version: WorkingFileVersion, tabId: TabId | null = null): Promise<IpcError | null> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      const invalid: IpcError = { code: 'validation', message: STAGING_COPY.invalid }
+      if (tab === null) return invalid
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== 'workdirToIndex'
+        || !tab.state.diffFiles.some((file) => !file.binary && (file.newPath ?? file.oldPath) === path)) {
+        tab.state.stagingError = invalid
+        return invalid
+      }
+      const saved = await this.mutateStaging(stagingKey('source', path), async (): Promise<Result<unknown, IpcError>> => {
+        const result = await commands.saveWorkingFile(repoPath, { path, content, version })
+        if (result.status === 'ok' && !isWorkingFileSave(result.data, path)) return { status: 'error', error: invalid }
+        return result
+      }, scope)
+      if (saved) return null
+      return this.resolveTab(scope)?.state.stagingError ?? { code: 'ipc', message: STAGING_COPY.failed }
     },
     async mutateHunk(id: string, verb: StagingVerb, tabId: TabId | null = null, lines: HunkLineSelection = { kind: 'wholeHunk' }): Promise<void> {
       const scope = tabId ?? this.activeTabId

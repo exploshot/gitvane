@@ -41,6 +41,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::get_diff_file,
         ipc::get_diff_file_stats,
         ipc::get_diff_context,
+        ipc::read_working_file,
+        ipc::save_working_file,
         ipc::stage_file,
         ipc::unstage_file,
         ipc::stage_hunk,

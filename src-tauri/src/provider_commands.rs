@@ -184,7 +184,21 @@ pub struct ProviderService {
 
 impl ProviderService {
     pub fn new(database: Arc<store::StoreHandle>) -> Result<Self, Error> {
-        Self::with_credentials(database, Arc::new(OsApiCredentialStore))
+        Ok(Self::deferred_with_credentials(database, Arc::new(OsApiCredentialStore)))
+    }
+
+    fn deferred_with_credentials(
+        database: Arc<store::StoreHandle>,
+        credentials: Arc<dyn ApiCredentialStore>,
+    ) -> Self {
+        Self {
+            database,
+            credentials,
+            state: tokio::sync::Mutex::new(ProviderConnections {
+                connections: HashMap::new(),
+                unavailable: Vec::new(),
+            }),
+        }
     }
 
     pub fn with_credentials(
@@ -937,3 +951,7 @@ mod durability_tests {
         assert_eq!(store::list_provider_profiles(&database).expect("profiles").profiles.len(), 16);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_startup.rs"]
+mod startup_tests;

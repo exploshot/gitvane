@@ -131,6 +131,18 @@ pub enum Error {
 
     #[error("view state for worktree {worktree_path:?} could not be recovered: {detail}")]
     ViewStateRecovery { worktree_path: PathBuf, detail: String },
+
+    #[error("working file '{path}' changed on disk since it was opened for editing")]
+    WorkingFileStale { path: String },
+
+    #[error("working file '{path}' cannot be edited: {reason}")]
+    WorkingFileUnsupported { path: String, reason: &'static str },
+
+    #[error("working file '{path}' was written but not confirmed: {detail}")]
+    WorkingFilePublished { path: String, detail: String },
+
+    #[error("working file '{path}' {operation} failed: {detail}")]
+    WorkingFile { operation: &'static str, path: String, detail: String },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

@@ -11,8 +11,9 @@ use shared_types::{
     DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, HunkSelection,
     JobCancelRequest, JobId, JobProgress, MergeConflict, PullOutcome, PullRequest, PullStatus,
     PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity, WorkspaceSession,
-    Worktree, WorktreeState, WorktreeViewState,
+    RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeState,
+    WorktreeViewState,
 };
 use tauri::State;
 
@@ -152,6 +153,30 @@ pub async fn get_diff_context(
     run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
         validate_repository_directory(&repo_path)?;
         git_engine::get_diff_context(&repo_path, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_working_file(
+    repo_path: String,
+    path: String,
+) -> Result<WorkingFileRead, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        git_engine::read_working_file(&repo_path, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_working_file(
+    repo_path: String,
+    request: WorkingFileSaveRequest,
+) -> Result<WorkingFileSave, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        git_engine::save_working_file(&repo_path, &request)
     })
     .await
 }

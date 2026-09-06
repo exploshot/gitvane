@@ -14,7 +14,8 @@ const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
 const CARGO_TARGET_PATH = '/src/target'
 const CARGO_TARGET_VOLUME = 'ngg-cargo-target'
 const GENERATED_TYPES_TARGET_VOLUME = 'ngg-cargo-target-generated-types'
-const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**']
+const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
+const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri.conf.json']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
@@ -76,10 +77,10 @@ export class Ci {
   async tauriMcpRust(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     const overlay = await source.file('src-tauri/tauri.mcp.conf.json').contents()
     return this.rustToolchainContainer(source)
-      .withExec(['cargo', 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
-      .withExec(['cargo', 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
+      .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
       .withEnvVariable('TAURI_CONFIG', overlay)
-      .withExec(['cargo', 'check', '--locked', '-p', 'ngg', '--bin', 'ngg', '--features', 'mcp-bridge'])
+      .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg', '--features', 'mcp-bridge'])
       .stdout()
   }
 
@@ -119,6 +120,7 @@ export class Ci {
       .container()
       .from(RUST_IMAGE)
       .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
+      .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withExec(['apt-get', 'update'])
       .withExec([
         'apt-get',
@@ -132,6 +134,7 @@ export class Ci {
         'libsoup-3.0-dev',
         'libssl-dev',
         'pkg-config',
+        'python3',
       ])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
       .withWorkdir('/src')
@@ -141,7 +144,7 @@ export class Ci {
 
   private generatedTypes(source: Directory): Directory {
     return this.rustToolchainContainer(source, GENERATED_TYPES_TARGET_VOLUME)
-      .withExec(['cargo', 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
+      .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
       .directory(GENERATED_TYPES_PATH)
   }
 
@@ -228,13 +231,13 @@ export class Ci {
   @func()
   async clippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
-      .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
       .stdout()
   }
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source).withExec(['cargo', 'test', '--workspace', '--no-fail-fast']).stdout()
+    return this.rustToolchainContainer(source).withExec([...CARGO_SNAPSHOT, 'test', '--workspace', '--no-fail-fast']).stdout()
   }
 
   @func()
@@ -265,14 +268,13 @@ export class Ci {
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true): Promise<string> {
     let rust = this.rustToolchainContainer(source)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
+      .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
 
     if (tests) {
-      // Bindings use a separate Rust target cache; finish that build before
-      // starting the parallel lanes so Cargo linkers cannot compete.
       await this.generatedTypes(source).sync()
-      rust = rust.withExec(['cargo', 'test', '--workspace', '--no-fail-fast'])
-        .withExec(['cargo', 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
+      rust = rust.withExec([...CARGO_SNAPSHOT, 'test', '--workspace', '--no-fail-fast'])
+        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }
 
     const lanes = [{ name: 'rust', run: () => rust.stdout() }]

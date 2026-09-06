@@ -13,6 +13,8 @@ const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
 
@@ -30,6 +32,7 @@ const branch = makeBranch('main', childCommit.sha)
 
 beforeEach(() => {
   vi.resetAllMocks()
+  navigation.openPath.mockResolvedValue(undefined)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   localStorage.clear()
 })
@@ -145,5 +148,93 @@ describe('GcCommitGraphPanel', () => {
     if (widths === undefined) throw new Error('The graph header must receive shared widths')
     expect(widths.refs).toBe(240)
     expect(wrapper.getComponent({ name: LIST_NAME }).props('widths')).toEqual(widths)
+  })
+})
+
+describe('graph ref actions', () => {
+  async function ready() {
+    const { store, wrapper } = mountPanel()
+    const candidate = makeBranch('candidate', childCommit.sha)
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], branches: [candidate], loadState: 'ready', worktreeLoadState: 'ready', status })
+    await nextTick()
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    const request = { repositoryKey: REPO_PATH, contextKey: list.props('contextKey'), sha: childCommit.sha, fullName: candidate.fullName, worktreePath: null }
+    return { store, wrapper, list, request, candidate }
+  }
+
+  it('switches an explicitly requested live ref using the existing guarded action', async () => {
+    const { store, wrapper, list, request, candidate } = await ready()
+    const checkout = vi.spyOn(store, 'checkoutBranch').mockImplementation(async () => {
+      store.branches = [{ ...candidate, isHead: true }]
+      return true
+    })
+    expect(checkout).not.toHaveBeenCalled()
+    list.vm.$emit('switchRef', request)
+    await flushPromises()
+    expect(checkout).toHaveBeenCalledTimes(1)
+    expect(checkout).toHaveBeenCalledWith(candidate.fullName)
+    expect(wrapper.emitted('select')).toEqual([[childCommit.sha]])
+  })
+
+  it('routes an occupied ref to its exact worktree and refuses checkout', async () => {
+    const { store, list, request, candidate } = await ready()
+    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]
+    await nextTick()
+    const checkout = vi.spyOn(store, 'checkoutBranch')
+    const occupied = { ...request, worktreePath: '/linked' }
+    list.vm.$emit('switchRef', occupied)
+    await flushPromises()
+    expect(checkout).not.toHaveBeenCalled()
+    list.vm.$emit('openRefWorktree', occupied)
+    await flushPromises()
+    expect(navigation.openPath).toHaveBeenCalledTimes(1)
+    expect(navigation.openPath).toHaveBeenCalledWith('/linked')
+    expect(checkout).not.toHaveBeenCalled()
+  })
+
+  it('rejects old generation, moved ref, mismatched worktree and busy requests', async () => {
+    const { store, list, request, candidate } = await ready()
+    const checkout = vi.spyOn(store, 'checkoutBranch')
+    store.loadGeneration += 1
+    await nextTick()
+    list.vm.$emit('switchRef', request)
+    const current = { ...request, contextKey: list.props('contextKey') }
+    store.branches = [{ ...candidate, targetSha: rootCommit.sha }]
+    list.vm.$emit('switchRef', current)
+    store.branches = [candidate]
+    list.vm.$emit('openRefWorktree', { ...current, worktreePath: '/invented' })
+    store.stagingPending = { fixture: true }
+    list.vm.$emit('switchRef', current)
+    await flushPromises()
+    expect(checkout).not.toHaveBeenCalled()
+    expect(navigation.openPath).not.toHaveBeenCalled()
+  })
+
+  it('keeps dirty refusal visible and prevents a second pending action', async () => {
+    const { store, list, request } = await ready()
+    let finish!: (result: boolean) => void
+    const checkout = vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    list.vm.$emit('switchRef', request)
+    await nextTick()
+    expect(list.props('refActionPending')).toBe(true)
+    list.vm.$emit('switchRef', request)
+    expect(checkout).toHaveBeenCalledTimes(1)
+    store.branchCheckoutError = { code: 'checkout', message: 'Local changes would be overwritten' }
+    finish(false)
+    await flushPromises()
+    expect(list.props('refActionPending')).toBe(false)
+    expect(list.props('refActionError')).toBe('Local changes would be overwritten')
+  })
+
+  it('does not select an old ref after a repository switch', async () => {
+    const { store, wrapper, list, request } = await ready()
+    let finish!: (result: boolean) => void
+    vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    list.vm.$emit('switchRef', request)
+    store.repoPath = '/other'
+    await nextTick()
+    finish(true)
+    await flushPromises()
+    expect(wrapper.emitted('select')).toBeUndefined()
   })
 })

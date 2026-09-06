@@ -7,6 +7,7 @@ export const IPC_ERROR_CODES = [
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'unknown',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'view_state_recovery',
+  'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
 ] as const satisfies readonly IpcErrorCode[]
 
 export function isIpcErrorCode(value: string): value is IpcErrorCode {

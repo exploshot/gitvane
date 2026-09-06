@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Diff, ErrorCode, ObjectType, Oid, Repository, Tree};
+use git2::{Diff, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffContext, DiffContextRequest, DiffFile, DiffFileStatus, DiffLine, DiffLineOrigin, DiffTarget,
@@ -267,13 +267,39 @@ fn tree_source(
     path: &Path,
     operation: &'static str,
 ) -> Result<Source, Error> {
-    match tree.get_path(path) {
-        Ok(entry) => read_blob(repo, entry.id(), entry.filemode()),
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            Ok(Source::Unavailable(MISSING_REASON))
-        }
-        Err(error) => Err(git_err(operation, error)),
+    match tree_path_entry(repo, tree, path, operation)? {
+        Some((oid, mode)) => read_blob(repo, oid, mode),
+        None => Ok(Source::Unavailable(MISSING_REASON)),
     }
+}
+
+fn tree_path_entry(
+    repo: &Repository,
+    tree: &Tree<'_>,
+    path: &Path,
+    operation: &'static str,
+) -> Result<Option<(Oid, i32)>, Error> {
+    let mut current = tree.clone();
+    let mut components = path.components().peekable();
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err(context_error(PATH_REASON));
+        };
+        let Some(name) = name.to_str() else {
+            return Err(context_error(PATH_REASON));
+        };
+        let Some(entry) = current.get_name(name) else {
+            return Ok(None);
+        };
+        if components.peek().is_none() {
+            return Ok(Some((entry.id(), entry.filemode())));
+        }
+        if entry.kind() != Some(ObjectType::Tree) {
+            return Ok(None);
+        }
+        current = repo.find_tree(entry.id()).map_err(|error| git_err(operation, error))?;
+    }
+    Ok(None)
 }
 
 fn read_blob(repo: &Repository, oid: Oid, mode: i32) -> Result<Source, Error> {

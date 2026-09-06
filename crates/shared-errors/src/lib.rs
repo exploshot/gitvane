@@ -6,6 +6,18 @@ pub struct PushRejection {
     pub reason: String,
 }
 
+impl std::fmt::Display for PushRejection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} ({})", self.ref_name, self.reason)
+    }
+}
+
+fn render_push_rejections(rejections: &[PushRejection]) -> String {
+    rejections.iter().map(PushRejection::to_string).collect::<Vec<_>>().join(REJECTION_SEPARATOR)
+}
+
+const REJECTION_SEPARATOR: &str = "; ";
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -85,7 +97,7 @@ pub enum Error {
         local_oid: String,
     },
 
-    #[error("push to '{remote_name}' was rejected by the remote: {rejections:?}")]
+    #[error("push to '{remote_name}' was rejected by the remote: {}", render_push_rejections(rejections))]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
     #[error("credential for '{host}' is missing")]

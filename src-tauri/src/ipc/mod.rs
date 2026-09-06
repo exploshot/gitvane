@@ -9,7 +9,8 @@ use shared_types::{
     CommitNode, CommitOutcome, CommitRequest, ConflictResolution, DiffContextRequest, DiffFile,
     DiffLine, DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, HunkSelection,
     JobCancelRequest, JobId, JobProgress, MergeConflict, PushOutcome, PushRequest, RebaseExecution,
-    RebasePause, RebasePlan, RebaseRecovery, RemoteEntry, RepositoryStatus, Worktree,
+    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryStatus,
+    Worktree,
     WorktreeState, WorktreeViewState,
 };
 use tauri::State;
@@ -467,7 +468,9 @@ pub async fn cancel_job(request: JobCancelRequest) -> Result<JobProgress, IpcErr
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_rebase_recoveries(repo_path: String) -> Result<Vec<RebaseRecovery>, IpcError> {
+pub async fn list_rebase_recoveries(
+    repo_path: String,
+) -> Result<RebaseRecoveryListing, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         git_engine::list_rebase_recoveries(&repo_path)
     })

@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use git2::{CertificateCheckStatus, Cred, CredentialType, ErrorClass, ErrorCode, Reference};
-use shared_errors::Error;
+use shared_errors::{Error, PushRejection};
 
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
@@ -27,6 +27,8 @@ const WINDOWS_DRIVE_AUTHORITY_LENGTH: usize = 1;
 const ATTEMPT_INCREMENT: usize = 1;
 const MAX_REFSPEC_LENGTH: usize = 1024;
 const MAX_REMOTE_MESSAGE_LENGTH: usize = 512;
+const MAX_REJECTED_REF_NAME_LENGTH: usize = 256;
+const MAX_PUSH_REJECTIONS: usize = 64;
 const AUTHORITY_TERMINATORS: [char; 7] = ['/', ' ', '\t', '\'', '"', ')', ','];
 
 const INVALID_REFSPEC: &str = "refspec is not a well-formed git refspec";
@@ -275,6 +277,18 @@ pub fn sanitized_remote_message(message: &str) -> String {
         .take(MAX_REMOTE_MESSAGE_LENGTH)
         .map(|value| if value.is_control() { CONTROL_REPLACEMENT } else { value })
         .collect()
+}
+
+pub fn sanitized_rejected_ref_name(reported: &str) -> String {
+    reported
+        .chars()
+        .take(MAX_REJECTED_REF_NAME_LENGTH)
+        .map(|value| if value.is_control() { CONTROL_REPLACEMENT } else { value })
+        .collect()
+}
+
+pub fn bounded_push_rejections(rejections: Vec<PushRejection>) -> Vec<PushRejection> {
+    rejections.into_iter().take(MAX_PUSH_REJECTIONS).collect()
 }
 
 pub fn validated_fetch_refspec(refspec: &str) -> Result<String, Error> {

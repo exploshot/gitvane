@@ -93,13 +93,42 @@ fn edit_session(pause: &RebasePause, change: impl FnOnce(&mut serde_json::Value)
     fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
 }
 
+
+fn recovery_entries(repo_path: &str) -> Vec<shared_types::RebaseRecoveryEntry> {
+    git_engine::list_rebase_recoveries(repo_path).unwrap().entries
+}
+
+fn available_recoveries(
+    repo_path: &str,
+) -> Result<Vec<shared_types::RebaseRecovery>, shared_errors::Error> {
+    let listing = git_engine::list_rebase_recoveries(repo_path)?;
+    Ok(listing
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            shared_types::RebaseRecoveryEntry::Available(recovery) => Some(recovery),
+            shared_types::RebaseRecoveryEntry::Unavailable(_) => None,
+        })
+        .collect())
+}
+
+fn unavailable_recoveries(repo_path: &str) -> Vec<shared_types::RebaseRecoveryUnavailable> {
+    recovery_entries(repo_path)
+        .into_iter()
+        .filter_map(|entry| match entry {
+            shared_types::RebaseRecoveryEntry::Unavailable(entry) => Some(entry),
+            shared_types::RebaseRecoveryEntry::Available(_) => None,
+        })
+        .collect()
+}
+
 #[test]
 fn discovers_paused_rebase_after_reopening_and_continues_it() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
     let reopened = Repository::open(fixture.path()).unwrap();
     let recoveries =
-        git_engine::list_rebase_recoveries(reopened.workdir().unwrap().to_str().unwrap()).unwrap();
+        available_recoveries(reopened.workdir().unwrap().to_str().unwrap()).unwrap();
     assert!(!recoveries.is_empty(), "registered recovery population");
     assert_eq!(recoveries.len(), 1);
     let recovery = &recoveries[0];
@@ -114,7 +143,7 @@ fn discovers_paused_rebase_after_reopening_and_continues_it() {
         fixture.repository.head().unwrap().target().unwrap().to_string(),
         result.sequencer_head_oid
     );
-    assert!(git_engine::list_rebase_recoveries(fixture.path()).unwrap().is_empty());
+    assert!(available_recoveries(fixture.path()).unwrap().is_empty());
 }
 
 #[test]
@@ -132,7 +161,7 @@ fn abort_preserves_source_and_sequencer_edits_and_prevents_continuation() {
     assert_eq!(fs::read(&retained_file).unwrap(), b"sequencer edits\xfe");
     assert!(git_engine::continue_rebase_plan(fixture.path(), pause).is_err());
     assert_eq!(fixture.snapshot(), snapshot);
-    let listed = git_engine::list_rebase_recoveries(fixture.path()).unwrap();
+    let listed = available_recoveries(fixture.path()).unwrap();
     assert!(!listed.is_empty(), "aborted recovery retained");
     assert_eq!(listed[0].phase, RebaseRecoveryPhase::Aborted);
 }
@@ -164,7 +193,7 @@ fn interrupted_pick_is_inspectable_and_abortable_without_automatic_replay() {
         session["applied_step_count"] = 0.into();
     });
     pause.next_step_index = 0;
-    let recovery = git_engine::list_rebase_recoveries(fixture.path()).unwrap().remove(0);
+    let recovery = available_recoveries(fixture.path()).unwrap().remove(0);
     assert_eq!(recovery.phase, RebaseRecoveryPhase::Applying);
     assert!(!recovery.can_continue && recovery.can_abort);
     assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
@@ -180,7 +209,7 @@ fn publication_interruption_is_not_reported_as_abortable_or_rolled_back() {
     let pause = fixture.pause();
     fs::write(fixture.repository.path().join("index.lock"), b"external lock").unwrap();
     assert!(git_engine::continue_rebase_plan(fixture.path(), pause).is_err());
-    let listed = git_engine::list_rebase_recoveries(fixture.path()).unwrap();
+    let listed = available_recoveries(fixture.path()).unwrap();
     assert!(!listed.is_empty(), "publication recovery population");
     let recovery = &listed[0];
     assert_eq!(recovery.phase, RebaseRecoveryPhase::Publishing);
@@ -212,7 +241,7 @@ fn legacy_session_migrates_on_abort_and_unknown_versions_are_rejected() {
     edit_session(&pause, |session| {
         session["version"] = 999.into();
     });
-    assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
 }
 
 #[test]
@@ -244,7 +273,7 @@ fn symlink_journal_is_refused_without_following_or_deleting_external_files() {
     let external = tempfile::tempdir().unwrap();
     fs::write(external.path().join("sentinel"), b"untouched").unwrap();
     std::os::unix::fs::symlink(external.path(), &journal).unwrap();
-    assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
     assert!(git_engine::abort_rebase(fixture.path(), pause).is_err());
     assert_eq!(fs::read(external.path().join("sentinel")).unwrap(), b"untouched");
 }
@@ -263,7 +292,7 @@ fn oversized_reword_is_refused_before_source_or_recovery_journal_changes() {
     assert!(error.to_string().contains("recovery storage budget"));
     assert_eq!(fixture.snapshot(), before);
     assert!(!fixture.repository.path().join(JOURNAL).exists());
-    assert!(git_engine::list_rebase_recoveries(fixture.path()).unwrap().is_empty());
+    assert!(available_recoveries(fixture.path()).unwrap().is_empty());
 }
 
 #[test]
@@ -306,7 +335,7 @@ fn durable_recovery_subprocess() {
             .unwrap();
         return;
     }
-    let mut recoveries = git_engine::list_rebase_recoveries(&path).unwrap();
+    let mut recoveries = available_recoveries(&path).unwrap();
     assert_eq!(recoveries.len(), 1);
     let pause = recoveries.remove(0).execution.pause.unwrap();
     assert_eq!(
@@ -401,14 +430,15 @@ fn legacy_temporary_recovery_reports_migration_without_modifying_evidence() {
     fs::remove_file(previous).unwrap();
     let before = fs::read(&registration_path).unwrap();
     let session_before = fs::read(legacy.join(SESSION)).unwrap();
-    let error = git_engine::list_rebase_recoveries(fixture.path()).unwrap_err();
-    assert!(error.to_string().contains("explicit migration"));
+    let entry = unavailable_recoveries(fixture.path()).remove(0);
+    assert_eq!(entry.reason, shared_types::RebaseRecoveryUnavailableReason::RegistrationInvalid);
+    assert!(entry.detail.contains("explicit migration"));
     assert!(git_engine::continue_rebase_plan(fixture.path(), legacy_pause.clone()).is_err());
     assert!(git_engine::abort_rebase(fixture.path(), legacy_pause).is_err());
     assert_eq!(fs::read(&registration_path).unwrap(), before);
     assert_eq!(fs::read(legacy.join(SESSION)).unwrap(), session_before);
     fs::remove_dir_all(&legacy).unwrap();
-    assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
     assert_eq!(fs::read(&registration_path).unwrap(), before);
 }
 
@@ -462,10 +492,10 @@ fn unavailable_durable_sequencer_keeps_its_recovery_registration() {
         .path();
     let before = fs::read(&registration).unwrap();
     fs::rename(path, &hidden).unwrap();
-    assert!(git_engine::list_rebase_recoveries(fixture.path()).is_err());
+    assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
     assert_eq!(fs::read(&registration).unwrap(), before);
     fs::rename(hidden, path).unwrap();
-    assert_eq!(git_engine::list_rebase_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
 }
 
 #[test]
@@ -479,7 +509,7 @@ fn explicit_cleanup_removes_only_the_bound_session_and_its_registration() {
     assert_eq!(fixture.snapshot(), before);
     assert!(!Path::new(&selected.sequencer_path).exists());
     assert!(Path::new(&other.sequencer_path).is_dir());
-    let remaining = git_engine::list_rebase_recoveries(fixture.path()).unwrap();
+    let remaining = available_recoveries(fixture.path()).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].execution.pause.as_ref().unwrap().sequencer_path, other.sequencer_path);
 }
@@ -498,7 +528,7 @@ fn explicit_cleanup_rejects_cross_repository_and_forged_pause() {
     assert_eq!(fixture.snapshot(), before);
     assert_eq!(other.snapshot(), other_before);
     assert!(Path::new(&pause.sequencer_path).is_dir());
-    assert_eq!(git_engine::list_rebase_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
 }
 
 #[cfg(unix)]
@@ -515,5 +545,5 @@ fn explicit_cleanup_refuses_symlink_replacement_without_deleting_target() {
     assert_eq!(fs::read(moved.join(SESSION)).unwrap(), state);
     fs::remove_file(original).unwrap();
     fs::rename(moved, original).unwrap();
-    assert_eq!(git_engine::list_rebase_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
 }

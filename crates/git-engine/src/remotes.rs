@@ -9,8 +9,10 @@ use shared_errors::{Error, PushRejection};
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
     remote_guard::{
-        certificate_pin, classify_remote_error, credential_request, into_cred,
-        is_scp_like_remote_url, matched_endpoint, sanitized_remote_message, url_without_userinfo,
+        bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
+        into_cred,
+        is_scp_like_remote_url, matched_endpoint, sanitized_rejected_ref_name,
+        sanitized_remote_message, url_without_userinfo,
         validated_fetch_refspec, validated_push_refspec, CredentialAttempts, FirstSeen,
     },
     repository::{git_err, open_repository},
@@ -243,7 +245,7 @@ pub fn push_branch(
             if let Some(status) = status {
                 let mut recorded = rejections.take();
                 recorded.push(PushRejection {
-                    ref_name: ref_name.to_string(),
+                    ref_name: sanitized_rejected_ref_name(ref_name),
                     reason: sanitized_remote_message(status),
                 });
                 rejections.set(recorded);
@@ -265,7 +267,7 @@ pub fn push_branch(
             }
         })?;
     }
-    let rejected = rejections.take();
+    let rejected = bounded_push_rejections(rejections.take());
     if !rejected.is_empty() {
         return Err(Error::PushRejected { remote_name, rejections: rejected });
     }

@@ -1,3 +1,10 @@
+pub mod recovery;
+
+pub use recovery::{
+    RebaseRecoveryEntry, RebaseRecoveryListing, RebaseRecoveryUnavailable,
+    RebaseRecoveryUnavailableReason,
+};
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Signature {

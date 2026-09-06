@@ -1,4 +1,4 @@
-import type { RebaseAction, RebaseRecoveryPhase } from '@/types/generated/bindings'
+import type { RebaseAction, RebaseRecoveryPhase, RebaseRecoveryUnavailableReason } from '@/types/generated/bindings'
 
 export const REBASE_RECOVERY_PHASES = {
   replay: 'Ready to resume', applying: 'Interrupted application — inspect first',
@@ -6,6 +6,12 @@ export const REBASE_RECOVERY_PHASES = {
   edit: 'Paused for edits', publishing: 'Publication recovery — no rollback',
   aborted: 'Aborted — sequencer retained',
 } as const satisfies Record<RebaseRecoveryPhase, string>
+
+export const REBASE_RECOVERY_UNAVAILABLE_REASONS = {
+  registrationInvalid: 'Journal entry is invalid', sessionUnreadable: 'Session files cannot be read',
+  sessionForeign: 'Session belongs to another repository', sessionLocked: 'Session is locked by another operation',
+  sessionNotPaused: 'Session is not in a resumable pause',
+} as const satisfies Record<RebaseRecoveryUnavailableReason, string>
 
 export const REBASE_ACTION_LABELS = {
   pick: 'Pick', reword: 'Reword', edit: 'Edit', squash: 'Squash', fixup: 'Fixup', drop: 'Drop',

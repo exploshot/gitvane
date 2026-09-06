@@ -77,10 +77,7 @@ fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error
             repo.find_reference(&full_name).map_err(|err| git_err("find_tag_reference", err))?;
         let object = reference.peel(ObjectType::Any).map_err(|err| git_err("tag_peel", err))?;
         let Some(commit) = object.as_commit() else {
-            return Err(Error::Git {
-                operation: "tag_target_not_commit",
-                detail: format!("tag {name} resolves to {:?}", object.kind()),
-            });
+            continue;
         };
         let target = commit.id();
 

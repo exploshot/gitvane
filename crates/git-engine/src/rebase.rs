@@ -8,8 +8,9 @@ use std::{
 use git2::{Commit, Oid, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{
-    RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryPhase,
-    RebaseStep,
+    RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
+    RebaseRecoveryListing, RebaseRecoveryPhase, RebaseRecoveryUnavailable,
+    RebaseRecoveryUnavailableReason, RebaseStep,
 };
 use tempfile::TempDir;
 
@@ -369,24 +370,57 @@ pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(),
     remove_recovery_registration(&source, &path)
 }
 
-pub fn list_rebase_recoveries(repo_path: &str) -> Result<Vec<RebaseRecovery>, Error> {
+pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, Error> {
     let source = open_repository(repo_path)?;
-    let mut recoveries = Vec::new();
+    let mut entries = Vec::new();
     for registration in recovery_registrations(&source)? {
-        let path = validate_sequencer_path(&source, &registration.sequencer_path)?;
-        let repository = open_repository(path_to_str(&path)?)?;
-        let initial = read_rebase_session(&repository)?;
-        if initial.source_git_dir != canonical_repository_path(&source)? {
-            return Err(invalid_recovery());
-        }
-        let _operation_lock = lock_session(&repository)?;
-        let session = read_rebase_session(&repository)?;
-        let execution = paused_execution(&repository, &path, &session)?;
-        let pause = execution.pause.as_ref().ok_or_else(invalid_recovery)?;
-        validate_rebase_session(&source, &repository, pause, &session)?;
-        recoveries.push(recovery_state(session, execution));
+        let entry = match retained_recovery(&source, &registration.sequencer_path) {
+            Ok(recovery) => RebaseRecoveryEntry::Available(recovery),
+            Err((reason, error)) => RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
+                sequencer_path: registration.sequencer_path.clone(),
+                reason,
+                detail: error.to_string(),
+            }),
+        };
+        entries.push(entry);
     }
-    Ok(recoveries)
+    Ok(RebaseRecoveryListing { entries })
+}
+
+type RecoveryFailure = (RebaseRecoveryUnavailableReason, Error);
+
+fn retained_recovery(
+    source: &Repository,
+    sequencer_path: &str,
+) -> Result<RebaseRecovery, RecoveryFailure> {
+    let unavailable =
+        |reason: RebaseRecoveryUnavailableReason| move |error: Error| (reason, error);
+
+    let path = validate_sequencer_path(source, sequencer_path)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::RegistrationInvalid))?;
+    let repository = path_to_str(&path)
+        .and_then(open_repository)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionUnreadable))?;
+    let initial = read_rebase_session(&repository)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionUnreadable))?;
+    let canonical_source = canonical_repository_path(source)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionForeign))?;
+    if initial.source_git_dir != canonical_source {
+        return Err((RebaseRecoveryUnavailableReason::SessionForeign, invalid_recovery()));
+    }
+    let _operation_lock = lock_session(&repository)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionLocked))?;
+    let session = read_rebase_session(&repository)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionUnreadable))?;
+    let execution = paused_execution(&repository, &path, &session)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionNotPaused))?;
+    let pause = execution
+        .pause
+        .as_ref()
+        .ok_or_else(|| (RebaseRecoveryUnavailableReason::SessionNotPaused, invalid_recovery()))?;
+    validate_rebase_session(source, &repository, pause, &session)
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionForeign))?;
+    Ok(recovery_state(session, execution))
 }
 
 pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecovery, Error> {

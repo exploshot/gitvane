@@ -182,6 +182,21 @@ fn assert_session_cleanup_rejected(
     assert!(target.exists(), "rejected cleanup must preserve the target directory");
 }
 
+
+fn sequencer_recoveries(
+    repo_path: &str,
+) -> Result<Vec<shared_types::RebaseRecovery>, shared_errors::Error> {
+    let listing = git_engine::list_rebase_recoveries(repo_path)?;
+    Ok(listing
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            shared_types::RebaseRecoveryEntry::Available(recovery) => Some(recovery),
+            shared_types::RebaseRecoveryEntry::Unavailable(_) => None,
+        })
+        .collect())
+}
+
 #[test]
 fn build_rebase_plan_constructs_ordered_pick_steps() {
     let fixture = linear_fixture("build-plan");
@@ -383,7 +398,7 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
                 sequencer_index.has_conflicts(),
                 "retained sequencer index must report conflicts"
             );
-            let recoveries = git_engine::list_rebase_recoveries(fixture_path(&fixture))
+            let recoveries = sequencer_recoveries(fixture_path(&fixture))
                 .expect("conflict recovery must be discoverable");
             let pause = recoveries[0].execution.pause.clone().expect("conflict pause must exist");
             drop(sequencer_index);
@@ -391,7 +406,7 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
             git_engine::cleanup_rebase_session(fixture_path(&fixture), pause)
                 .expect("explicit source-bound cleanup must remove retained conflict");
             assert!(!sequencer_path.exists(), "explicitly cleaned sequencer must be gone");
-            assert!(git_engine::list_rebase_recoveries(fixture_path(&fixture))
+            assert!(sequencer_recoveries(fixture_path(&fixture))
                 .expect("journal remains readable")
                 .is_empty());
         }

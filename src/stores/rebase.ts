@@ -1,14 +1,14 @@
 import { defineStore } from 'pinia'
 
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
-import { isRebaseRecovery, isRebaseRecoveryList } from '@/composables/useRebaseRecovery'
+import { isRebaseRecovery, partitionRebaseRecoveryListing } from '@/composables/useRebaseRecovery'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { REBASE_COPY } from '@/constants/rebase'
 import { NO_TAB_INDEX, SINGLE_TAB_REMOVAL } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError, RebaseExecution, RebasePlan, RebasePause, RebaseRecovery } from '@/types/generated/bindings'
+import type { IpcError, RebaseExecution, RebasePlan, RebasePause, RebaseRecovery, RebaseRecoveryUnavailable } from '@/types/generated/bindings'
 
 interface RebaseSession {
   generation: number
@@ -20,6 +20,7 @@ interface RebaseSession {
   error: IpcError | null
   executionFailed: boolean
   recoveries: RebaseRecovery[]
+  unavailableRecoveries: RebaseRecoveryUnavailable[]
   recovery: RebaseRecovery | null
   recoveryGeneration: number
   recoveryState: 'idle' | 'loading' | 'ready' | 'error'
@@ -77,7 +78,7 @@ export const useRebaseStore = defineStore('rebase', {
         this.sessions[repoPath] = {
           generation: 0, busy: false, upstreamOid: '', headOid: '', plan: null,
           execution: null, error: null, executionFailed: false,
-          recoveries: [], recovery: null, recoveryGeneration: 0, recoveryState: 'idle',
+          recoveries: [], unavailableRecoveries: [], recovery: null, recoveryGeneration: 0, recoveryState: 'idle',
           recoveryError: null, abortConfirmation: null,
         }
       }
@@ -97,17 +98,21 @@ export const useRebaseStore = defineStore('rebase', {
         if (result.status === 'error') {
           session.recoveryError = result.error
           session.recoveryState = 'error'
-        } else if (!isRebaseRecoveryList(result.data)) {
-          session.recoveryError = invalidError()
-          session.recoveryState = 'error'
         } else {
-          session.recoveries = result.data
-          session.recoveryState = 'ready'
-          const currentPath = session.execution?.pause?.sequencerPath
-          const current = result.data.find(recovery => recovery.execution.pause?.sequencerPath === currentPath)
-          if (current !== undefined) this.selectRecovery(repoPath, current.execution.pause!.sequencerPath)
-          else if (session.plan === null && session.execution === null && result.data.length === 1 && result.data[0]!.phase !== 'aborted') {
-            this.selectRecovery(repoPath, result.data[0]!.execution.pause!.sequencerPath)
+          const listing = partitionRebaseRecoveryListing(result.data)
+          if (listing === null) {
+            session.recoveryError = invalidError()
+            session.recoveryState = 'error'
+          } else {
+            session.recoveries = listing.available
+            session.unavailableRecoveries = listing.unavailable
+            session.recoveryState = 'ready'
+            const currentPath = session.execution?.pause?.sequencerPath
+            const current = listing.available.find(recovery => recovery.execution.pause?.sequencerPath === currentPath)
+            if (current !== undefined) this.selectRecovery(repoPath, current.execution.pause!.sequencerPath)
+            else if (session.plan === null && session.execution === null && listing.available.length === 1 && listing.available[0]!.phase !== 'aborted') {
+              this.selectRecovery(repoPath, listing.available[0]!.execution.pause!.sequencerPath)
+            }
           }
         }
       } catch (reason: unknown) {

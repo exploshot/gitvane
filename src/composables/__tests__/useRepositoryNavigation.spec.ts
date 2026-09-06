@@ -167,4 +167,49 @@ describe('useRepositoryNavigation', () => {
     expect(repository.tabStates[closing]).toBeUndefined()
     expect(repository.repoPath).toBe('/second')
   })
+
+  it('brings the repository view forward when activating a tab from another view', async () => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const shell = useShellStore()
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
+      repository.$patch({ repoPath: path, loadState: 'ready' })
+    })
+    const navigation = useRepositoryNavigation()
+
+    await navigation.openPath('/first')
+    const firstTab = workspace.activeTabId
+    await navigation.openPath('/second')
+    if (firstTab === null) throw new Error('The first tab must be registered')
+    shell.setActiveView('home')
+
+    expect(navigation.activateTab(firstTab)).toBe(true)
+
+    expect(repository.repoPath).toBe('/first')
+    expect(shell.activeView).toBe('repository')
+  })
+
+  it('returns the shell to the home view when closing the last remaining tab', async () => {
+    const repository = useRepositoryStore()
+    const workspace = useWorkspaceStore()
+    const shell = useShellStore()
+    vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
+      repository.$patch({ repoPath: path, loadState: 'ready' })
+    })
+    const navigation = useRepositoryNavigation()
+
+    await navigation.openPath('/only')
+    const only = workspace.activeTabId
+    if (only === null) throw new Error('The only tab must be registered')
+    shell.repositorySurface = 'rebase'
+    shell.managingWorktrees = true
+
+    const successor = navigation.closeTab(only)
+
+    expect(successor).toBeNull()
+    expect(workspace.tabCount).toBe(0)
+    expect(shell.repositorySurface).toBe('graph')
+    expect(shell.managingWorktrees).toBe(false)
+    expect(shell.activeView).toBe('home')
+  })
 })

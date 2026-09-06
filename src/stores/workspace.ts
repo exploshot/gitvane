@@ -13,6 +13,7 @@ import {
 import { useConflictStore } from '@/stores/conflict'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
 
 export type TabId = string
 
@@ -66,9 +67,11 @@ export const useWorkspaceStore = defineStore('workspace', {
       const repository = useRepositoryStore()
       const conflict = useConflictStore()
       const rebase = useRebaseStore()
+      const shell = useShellStore()
       repository.registerTab(id)
       conflict.registerTab(id)
       rebase.registerTab(id)
+      shell.registerTab(id)
       this.tabs.push({
         id,
         kind: REPOSITORY_TAB_KIND,
@@ -80,6 +83,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       repository.activateTab(id)
       conflict.activateTab(id)
       rebase.activateTab(id)
+      shell.activateTab(id)
       return id
     },
     activateTab(id: TabId): boolean {
@@ -87,6 +91,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!useRepositoryStore().activateTab(id)) return false
       useConflictStore().activateTab(id)
       useRebaseStore().activateTab(id)
+      useShellStore().activateTab(id)
       this.activeTabId = id
       return true
     },
@@ -105,9 +110,11 @@ export const useWorkspaceStore = defineStore('workspace', {
       const repository = useRepositoryStore()
       const conflict = useConflictStore()
       const rebase = useRebaseStore()
+      const shell = useShellStore()
       repository.discardTab(id)
       conflict.discardTab(id)
       rebase.discardTab(id)
+      shell.discardTab(id)
       if (!closingActive) return this.activeTabId
       const successor = this.tabs[index] ?? this.tabs[index - PREVIOUS_TAB_OFFSET] ?? null
       if (successor === null) {
@@ -118,6 +125,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       repository.activateTab(successor.id)
       conflict.activateTab(successor.id)
       rebase.activateTab(successor.id)
+      shell.activateTab(successor.id)
       return this.activeTabId
     },
   },

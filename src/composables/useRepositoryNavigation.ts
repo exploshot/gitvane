@@ -23,11 +23,15 @@ export function useRepositoryNavigation() {
   }
 
   function activateTab(tabId: TabId): boolean {
-    return workspace.activateTab(tabId)
+    if (!workspace.activateTab(tabId)) return false
+    shell.setActiveView('repository')
+    return true
   }
 
   function closeTab(tabId: TabId): TabId | null {
-    return workspace.closeTab(tabId)
+    const successor = workspace.closeTab(tabId)
+    if (successor === null) shell.setActiveView('home')
+    return successor
   }
 
   return { openPath, activateTab, closeTab }

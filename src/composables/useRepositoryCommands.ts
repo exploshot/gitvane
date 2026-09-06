@@ -4,10 +4,17 @@ import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MIL
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError, JobId, PullOutcome, PullPolicy, RemoteEntry, Result } from '@/types/generated/bindings'
+import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
 
 const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+const isRefUpdate = (value: unknown): boolean => record(value)
+  && typeof value.refName === 'string' && validOid(value.oldOid) && validOid(value.newOid)
+const isFetchOutcome = (value: unknown, remoteName: string): value is FetchOutcome => record(value)
+  && value.remoteName === remoteName && Array.isArray(value.updates) && value.updates.every(isRefUpdate)
+const isPushOutcome = (value: unknown, remoteName: string, branchName: string): value is PushOutcome => record(value)
+  && value.remoteName === remoteName && value.branchName === branchName && validOid(value.localOid)
+  && (value.advertisedRemoteOid === null || validOid(value.advertisedRemoteOid))
 
 export function useRepositoryCommands() {
   const repository = useRepositoryStore()
@@ -18,6 +25,8 @@ export function useRepositoryCommands() {
   const remotesLoading = ref(false)
   const pullOutcome = ref<PullOutcome | null>(null)
   const pullJob = ref<JobId | null>(null)
+  const fetchOutcome = ref<FetchOutcome | null>(null)
+  const pushOutcome = ref<PushOutcome | null>(null)
   let epoch = 0
   let remoteRequest = 0
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
@@ -25,8 +34,9 @@ export function useRepositoryCommands() {
   const stagedCount = computed(() => repository.status?.entries.filter(entry => !['unmodified', 'ignored', 'untracked', 'conflicted'].includes(entry.indexStatus)).length ?? 0)
   const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
-  watch(() => [repository.repoPath, repository.activeTabId, repository.loadGeneration], () => {
+  watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
     epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
+    fetchOutcome.value = null; pushOutcome.value = null
   })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
@@ -110,14 +120,24 @@ export function useRepositoryCommands() {
   }
   function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
     if (!remotes.value.some(remote => remote.name === remoteName)) return invalid()
-    return execute(path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }),
-      data => record(data) && data.remoteName === remoteName && Array.isArray(data.updates))
+    const requestEpoch = epoch
+    fetchOutcome.value = null
+    return execute(path => commands.fetchRemote(path, { remoteName, refspecs: [`+refs/heads/*:refs/remotes/${remoteName}/*`], prune, downloadTags }), data => {
+      if (!isFetchOutcome(data, remoteName)) return false
+      if (requestEpoch === epoch) fetchOutcome.value = data
+      return true
+    })
   }
   function push(remoteName: string): Promise<boolean> {
     const branchName = repository.currentBranch?.name
     if (branchName === undefined || !remotes.value.some(remote => remote.name === remoteName)) return invalid()
-    return execute(path => commands.pushBranch(path, { remoteName, branchName, force: false }),
-      data => record(data) && data.remoteName === remoteName && data.branchName === branchName && validOid(data.localOid))
+    const requestEpoch = epoch
+    pushOutcome.value = null
+    return execute(path => commands.pushBranch(path, { remoteName, branchName, force: false }), data => {
+      if (!isPushOutcome(data, remoteName, branchName)) return false
+      if (requestEpoch === epoch) pushOutcome.value = data
+      return true
+    })
   }
   async function pull(policy: PullPolicy): Promise<boolean> {
     if (policy !== 'fastForwardOnly' && policy !== 'rebase') return invalid()
@@ -150,5 +170,5 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) error.value = reason instanceof Error ? reason.message : copy.error
     }
   }
-  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob }
+  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome }
 }

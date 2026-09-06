@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_SHORTCUTS, SETTINGS_COPY } from '@/constants/settings'
+import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SHORTCUTS, SETTINGS_COPY } from '@/constants/settings'
 import type { SettingsSection } from '@/constants/settings'
+import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 
 defineProps<{ section: SettingsSection }>()
 const { density, restoreSessionOnLaunch, store, application, loaded } = storeToRefs(useSettingsStore())
+const repository = useRepositoryStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
+const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_ENGINE_COPY.detached)
 </script>
 
 <template>
   <aside class="gc-settings-effect" :aria-label="SETTINGS_DETAIL_COPY.liveEffect" data-settings-live-effect>
     <h2 class="gc-settings-effect-heading">{{ SETTINGS_DETAIL_COPY.liveEffect }}</h2>
     <div class="gc-settings-effect-body">
-      <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.immediate }}</p>
+      <p class="gc-settings-description">{{ section.id === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : SETTINGS_DETAIL_COPY.immediate }}</p>
       <section v-if="!loaded && (section.id === 'general' || section.id === 'appearance')" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_COPY.unavailableTitle }}</h3>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.settingsUnavailable }}</p>
@@ -29,6 +32,15 @@ const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value 
         <h3>{{ SETTINGS_DETAIL_COPY.density }}</h3>
         <p class="gc-settings-effect-value">{{ densityLabel }}</p>
         <p class="gc-settings-description">{{ SETTINGS_DETAIL_COPY.densityEffect }}</p>
+      </section>
+      <section v-else-if="section.id === 'engine'" class="gc-settings-effect-card">
+        <h3>{{ SETTINGS_ENGINE_COPY.repositoryGroup }}</h3>
+        <template v-if="repository.repositoryName !== null">
+          <p class="gc-settings-effect-value">{{ repository.repositoryName }}</p>
+          <p class="font-mono text-tx2">{{ branchLabel }}</p>
+          <p class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveScope }}</p>
+        </template>
+        <p v-else class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveNoRepository }}</p>
       </section>
       <section v-else-if="section.id === 'keyboard'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>

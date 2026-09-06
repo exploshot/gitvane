@@ -186,3 +186,57 @@ it('fetches explicit branch tracking refspecs instead of submitting an invalid e
   expect(await actions.fetch('upstream', false, true)).toBe(true)
   expect(mocks.fetchRemote).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', refspecs: ['+refs/heads/*:refs/remotes/upstream/*'], prune: false, downloadTags: true })
 })
+
+async function withRemote(actions: ReturnType<typeof useRepositoryCommands>): Promise<void> {
+  mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'upstream', sanitizedUrl: '/remote.git' }] })
+  await actions.loadRemotes()
+}
+
+it('exposes the exact fetch and push outcomes the engine returned', async () => {
+  const { actions } = setup()
+  await withRemote(actions)
+  const updates = [{ refName: 'refs/remotes/upstream/main', oldOid: sha, newOid: 'b'.repeat(40) }]
+  mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', updates } })
+  expect(await actions.fetch('upstream', true, false)).toBe(true)
+  expect(actions.fetchOutcome.value).toEqual({ remoteName: 'upstream', updates })
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null } })
+  expect(await actions.push('upstream')).toBe(true)
+  expect(actions.pushOutcome.value).toEqual({ remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null })
+})
+
+it('rejects malformed remote outcomes rather than presenting unverified references', async () => {
+  const { actions } = setup()
+  await withRemote(actions)
+  mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', updates: [{ refName: 'refs/remotes/upstream/main', oldOid: sha, newOid: 'short' }] } })
+  expect(await actions.fetch('upstream', false, false)).toBe(false)
+  expect(actions.fetchOutcome.value).toBeNull()
+  expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.invalid)
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: 'short' } })
+  expect(await actions.push('upstream')).toBe(false)
+  expect(actions.pushOutcome.value).toBeNull()
+})
+
+it('drops a fetch outcome that belongs to the previous repository scope', async () => {
+  const { actions, repository } = setup()
+  await withRemote(actions)
+  let finish!: (value: unknown) => void
+  mocks.fetchRemote.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const pending = actions.fetch('upstream', false, false)
+  repository.repoPath = '/other'
+  await nextTick()
+  finish({ status: 'ok', data: { remoteName: 'upstream', updates: [{ refName: 'refs/remotes/upstream/main', oldOid: sha, newOid: 'b'.repeat(40) }] } })
+  expect(await pending).toBe(false)
+  expect(actions.fetchOutcome.value).toBeNull()
+})
+
+it('keeps live remote results when a store update leaves the repository scope unchanged', async () => {
+  const { actions, repository } = setup()
+  await withRemote(actions)
+  mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', updates: [] } })
+  expect(await actions.fetch('upstream', false, false)).toBe(true)
+  expect(actions.remotes.value).toHaveLength(1)
+  repository.$patch(state => { state.repoPath = '/elsewhere'; state.repoPath = '/repo' })
+  await nextTick()
+  expect(actions.remotes.value).toHaveLength(1)
+  expect(actions.fetchOutcome.value).toEqual({ remoteName: 'upstream', updates: [] })
+})

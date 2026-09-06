@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
+import GcSettingsEngine from '@/components/organisms/GcSettingsEngine.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
@@ -41,6 +42,7 @@ const { store, application, busy, loaded, density, restoreSessionOnLaunch } = st
     </GcSettingsGroup>
     <p class="gc-settings-description">{{ SETTINGS_COPY.keyboardHint }}</p>
   </template>
+  <GcSettingsEngine v-else-if="section.id === 'engine'" />
   <GcSettingsGroup v-else-if="section.id === 'storage'" :title="SETTINGS_DETAIL_COPY.storeGroup">
     <template v-if="store">
       <div v-for="field in SETTINGS_STORE_FIELDS" :key="field.key" class="gc-settings-row">

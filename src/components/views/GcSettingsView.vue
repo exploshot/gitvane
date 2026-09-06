@@ -6,7 +6,7 @@ import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vu
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
 import GcSettingsLiveEffect from '@/components/organisms/GcSettingsLiveEffect.vue'
 import { retrySessionPersistence } from '@/composables/useSessionPersistence'
-import { DEFAULT_SETTINGS_SECTION, SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_SECTIONS } from '@/constants/settings'
+import { DEFAULT_SETTINGS_SECTION, SETTINGS_COPY, SETTINGS_DESCRIPTIONS, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
 import type { SettingsSection, SettingsSectionId } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -33,7 +33,7 @@ onMounted(() => {
 <template>
   <section class="gc-settings" :aria-label="SETTINGS_COPY.title">
     <header class="gc-settings-toolbar">
-      <span class="gc-settings-description" role="status">{{ loading ? SETTINGS_COPY.loading : busy ? SETTINGS_COPY.saving : SETTINGS_COPY.persistedNote }}</span>
+      <span class="gc-settings-description" role="status">{{ loading ? SETTINGS_COPY.loading : busy ? SETTINGS_COPY.saving : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : SETTINGS_COPY.persistedNote }}</span>
       <button type="button" :aria-label="SETTINGS_COPY.back" class="gc-settings-button" @click="shell.closeSettings()">
         {{ SETTINGS_COPY.back }}<GcIcon name="close" size="tiny" />
       </button>

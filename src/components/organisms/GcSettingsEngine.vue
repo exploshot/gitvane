@@ -1,0 +1,124 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+
+import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
+import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
+import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
+import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
+import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { ENGINE_FETCH_DEFAULTS, SETTINGS_ENGINE_COPY as copy } from '@/constants/settings'
+import { useRepositoryStore } from '@/stores/repository'
+
+const repository = useRepositoryStore()
+const actions = useRepositoryCommands()
+const { busy, pending, error, remotes, remotesLoading, fetchOutcome, pushOutcome } = actions
+const selected = ref('')
+const prune = ref<boolean>(ENGINE_FETCH_DEFAULTS.prune)
+const downloadTags = ref<boolean>(ENGINE_FETCH_DEFAULTS.downloadTags)
+
+const branchName = computed(() => repository.currentBranch?.name ?? null)
+const options = computed(() => [
+  { value: '', label: copy.chooseRemote, disabled: true },
+  ...remotes.value.map(entry => ({ value: entry.name, label: `${entry.name} · ${entry.sanitizedUrl}` })),
+])
+const chosen = computed(() => remotes.value.some(entry => entry.name === selected.value))
+const blocked = computed(() => busy.value || remotesLoading.value || !chosen.value)
+
+async function load(): Promise<void> {
+  if (pending.value) return
+  await actions.loadRemotes()
+  if (selected.value === '' && remotes.value.length === 1) selected.value = remotes.value[0]!.name
+}
+async function runFetch(): Promise<void> {
+  if (!chosen.value) return
+  await actions.fetch(selected.value, prune.value, downloadTags.value)
+}
+async function runPush(): Promise<void> {
+  if (!chosen.value || branchName.value === null) return
+  await actions.push(selected.value)
+}
+
+onMounted(() => { void load() })
+watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
+  selected.value = ''
+  prune.value = ENGINE_FETCH_DEFAULTS.prune
+  downloadTags.value = ENGINE_FETCH_DEFAULTS.downloadTags
+  void load()
+})
+</script>
+
+<template>
+  <template v-if="repository.repoPath === null">
+    <GcSettingsGroup :title="copy.repositoryGroup">
+      <GcSettingsRow :label="copy.noRepository" :description="copy.noRepositoryHint" disabled />
+    </GcSettingsGroup>
+  </template>
+  <template v-else>
+    <GcSettingsGroup :title="copy.repositoryGroup">
+      <div class="gc-settings-row">
+        <span class="gc-settings-label">{{ copy.repository }}</span>
+        <span class="gc-settings-value" data-settings-engine-repository>{{ repository.repositoryName }}</span>
+      </div>
+      <div class="gc-settings-row">
+        <span class="gc-settings-label">{{ copy.path }}</span>
+        <span class="gc-settings-value">{{ repository.repoPath }}</span>
+      </div>
+      <div class="gc-settings-row">
+        <span class="gc-settings-label">{{ copy.branch }}</span>
+        <span class="gc-settings-value" data-settings-engine-branch>{{ branchName ?? copy.detached }}</span>
+      </div>
+    </GcSettingsGroup>
+    <GcSettingsGroup :title="copy.remotesGroup">
+      <p v-if="remotesLoading" class="gc-settings-row gc-settings-description" role="status">{{ copy.loading }}</p>
+      <div v-for="entry in remotes" :key="entry.name" class="gc-settings-row" data-settings-engine-remote>
+        <span class="gc-settings-label">{{ entry.name }}</span>
+        <span class="gc-settings-value">{{ entry.sanitizedUrl }}</span>
+      </div>
+      <GcSettingsRow v-if="remotes.length" :label="copy.remote">
+        <GcSettingsSelect v-model="selected" :label="copy.remote" :options="options" :disabled="pending || remotesLoading" />
+      </GcSettingsRow>
+      <GcSettingsRow v-if="!remotesLoading && !error && !remotes.length" :label="copy.noRemotes" :description="copy.noRemotesHint" />
+      <div class="gc-settings-row">
+        <button type="button" class="gc-settings-button" data-settings-engine-retry :disabled="pending || remotesLoading" @click="load">{{ copy.retry }}</button>
+      </div>
+    </GcSettingsGroup>
+    <GcSettingsGroup :title="copy.operationGroup">
+      <GcSettingsRow :label="copy.prune" :description="copy.optionsNote">
+        <GcSettingsCheckbox v-model="prune" :label="copy.prune" :disabled="pending" data-settings-engine-prune />
+      </GcSettingsRow>
+      <GcSettingsRow :label="copy.tags">
+        <GcSettingsCheckbox v-model="downloadTags" :label="copy.tags" :disabled="pending" data-settings-engine-tags />
+      </GcSettingsRow>
+      <div class="gc-settings-row">
+        <button type="button" class="gc-settings-button" data-settings-engine-fetch :disabled="blocked" @click="runFetch">{{ copy.fetch }}</button>
+      </div>
+      <GcSettingsRow :label="copy.push" :description="branchName === null ? copy.detachedHint : copy.pushHint">
+        <button type="button" class="gc-settings-button" data-settings-engine-push :disabled="blocked || branchName === null" @click="runPush">{{ copy.push }}</button>
+      </GcSettingsRow>
+      <p v-if="pending" class="gc-settings-row gc-settings-description" role="status">{{ copy.working }}</p>
+      <p v-if="error" class="gc-settings-row gc-settings-description" role="alert">{{ error }}</p>
+    </GcSettingsGroup>
+    <GcSettingsGroup v-if="fetchOutcome" :title="copy.fetchResult">
+      <div class="gc-settings-row"><span class="gc-settings-label">{{ copy.remote }}</span><span class="gc-settings-value" data-settings-engine-fetched-remote>{{ fetchOutcome.remoteName }}</span></div>
+      <div v-for="update in fetchOutcome.updates" :key="update.refName" class="gc-settings-row" data-settings-engine-update>
+        <span class="gc-settings-label">{{ update.refName }}</span>
+        <span class="gc-settings-value">{{ copy.refFrom }} {{ update.oldOid }} {{ copy.refTo }} {{ update.newOid }}</span>
+      </div>
+      <p v-if="!fetchOutcome.updates.length" class="gc-settings-row gc-settings-description">{{ copy.fetchNoUpdates }}</p>
+    </GcSettingsGroup>
+    <GcSettingsGroup v-if="pushOutcome" :title="copy.pushResult">
+      <div class="gc-settings-row">
+        <span class="gc-settings-label">{{ pushOutcome.branchName }}</span>
+        <span class="gc-settings-value">{{ pushOutcome.remoteName }}</span>
+      </div>
+      <div class="gc-settings-row">
+        <span class="gc-settings-label">{{ copy.localOid }}</span>
+        <span class="gc-settings-value" data-settings-engine-local-oid>{{ pushOutcome.localOid }}</span>
+      </div>
+      <div class="gc-settings-row">
+        <span class="gc-settings-label">{{ copy.advertisedOid }}</span>
+        <span class="gc-settings-value" data-settings-engine-advertised-oid>{{ pushOutcome.advertisedRemoteOid ?? copy.advertisedUnknown }}</span>
+      </div>
+    </GcSettingsGroup>
+  </template>
+</template>

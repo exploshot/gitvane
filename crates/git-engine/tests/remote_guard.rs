@@ -6,10 +6,10 @@ pub mod remote_guard;
 use credentials::{
     AllowedCredentialKinds, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
 };
-use git2::{CredentialType, ErrorClass, ErrorCode};
+use git2::{CertificateCheckStatus, CredentialType, ErrorClass, ErrorCode};
 use remote_guard::{
-    allowed_credential_kinds, classify_remote_error, credential_request, into_cred,
-    is_scp_like_remote_url, matched_endpoint, sanitized_remote_message, scrubbed_detail,
+    allowed_credential_kinds, certificate_pin, classify_remote_error, credential_request,
+    into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_remote_message, scrubbed_detail,
     url_without_userinfo, validated_fetch_refspec, validated_push_refspec, CredentialAttempts,
     FirstSeen, MAX_CREDENTIAL_ATTEMPTS,
 };
@@ -19,6 +19,10 @@ const ENDPOINT_HOST: &str = "git.example.test";
 const ENDPOINT_PORT: u16 = 443;
 const SSH_PORT: u16 = 22;
 const REDIRECT_HOST: &str = "evil.example.test";
+const REDIRECT_HOST_MIXED_CASE: &str = "Evil.Example.Test";
+const ENDPOINT_HOST_MIXED_CASE: &str = "Git.Example.Test";
+const CONTROL_HOSTNAME: &str = "evil\nexample.test";
+const SANITIZED_CONTROL_HOSTNAME: &str = "evil example.test";
 const ENDPOINT_URL: &str = "https://git.example.test/org/repo.git";
 const ENDPOINT_URL_WITH_USERINFO: &str = "https://s3cretuser:t0kenvalue@git.example.test/org/repo";
 const SECRET_USERNAME: &str = "s3cretuser";
@@ -34,6 +38,10 @@ const KIND_NOT_ADVERTISED_REASON: &str =
     "credential kind was not advertised by the remote for this connection";
 const FETCH_DESTINATION_REASON: &str =
     "a fetch refspec must write into refs/remotes/ or refs/tags/";
+const TAG_DESTINATION_REASON: &str =
+    "a fetch refspec writing refs/tags/ must be unforced and read refs/tags/";
+const CERTIFICATE_REFUSAL_MESSAGE: &str = "remote certificate host is not the pinned endpoint";
+const LOCAL_CERTIFICATE_REASON: &str = "a filesystem remote must not present a network certificate";
 const INVALID_REFSPEC_REASON: &str = "refspec is not a well-formed git refspec";
 const TRANSPORT_FAILURE_MESSAGE: &str = "failed to connect";
 const GENERIC_FAILURE_MESSAGE: &str =
@@ -89,6 +97,62 @@ fn a_redirected_url_is_refused_before_a_credential_is_requested() {
         matched_endpoint(&endpoint, HOST_REDIRECT_URL).expect_err("host redirect"),
     );
     assert!(host_reason.contains(REDIRECT_HOST), "reason must name the observed host");
+}
+
+#[test]
+fn a_redirected_certificate_host_is_refused_before_a_credential_is_requested() {
+    let endpoint = endpoint();
+    let refused = vec![REDIRECT_HOST, REDIRECT_HOST_MIXED_CASE, CONTROL_HOSTNAME];
+    assert!(!refused.is_empty());
+    assert!(refused.len() >= OUTCOME_COUNT);
+    for hostname in &refused {
+        let failure: FirstSeen<Error> = FirstSeen::default();
+        let refusal = certificate_pin(Some(&endpoint), &failure, hostname)
+            .expect_err("a certificate for another host must abort the connection");
+        assert_eq!(refusal.message(), CERTIFICATE_REFUSAL_MESSAGE);
+        let reason = validation_reason(failure.take().expect("the typed refusal must be recorded"));
+        assert!(reason.starts_with(ENDPOINT_MISMATCH_REASON), "unexpected reason: {reason}");
+    }
+    let host_failure: FirstSeen<Error> = FirstSeen::default();
+    certificate_pin(Some(&endpoint), &host_failure, REDIRECT_HOST)
+        .expect_err("host redirect must be refused");
+    let host_reason = validation_reason(host_failure.take().expect("recorded refusal"));
+    assert!(host_reason.contains(REDIRECT_HOST), "reason must name the observed host");
+    let control_failure: FirstSeen<Error> = FirstSeen::default();
+    certificate_pin(Some(&endpoint), &control_failure, CONTROL_HOSTNAME)
+        .expect_err("a control character in a hostname must be refused");
+    let control_reason = validation_reason(control_failure.take().expect("recorded refusal"));
+    assert!(
+        control_reason.contains(SANITIZED_CONTROL_HOSTNAME),
+        "reason must sanitize the observed host: {control_reason}"
+    );
+    assert!(!control_reason.contains('\n'), "reason must not carry control characters");
+}
+
+#[test]
+fn the_pinned_certificate_host_passes_through_to_libgit2_validation() {
+    let endpoint = endpoint();
+    let accepted = vec![ENDPOINT_HOST, ENDPOINT_HOST_MIXED_CASE];
+    assert!(!accepted.is_empty());
+    for hostname in &accepted {
+        let failure: FirstSeen<Error> = FirstSeen::default();
+        let status = certificate_pin(Some(&endpoint), &failure, hostname)
+            .expect("the pinned host must reach libgit2 certificate validation");
+        assert!(matches!(status, CertificateCheckStatus::CertificatePassthrough));
+        assert!(failure.take().is_none(), "an accepted host must record no failure");
+    }
+}
+
+#[test]
+fn a_filesystem_remote_presenting_a_certificate_is_refused() {
+    let failure: FirstSeen<Error> = FirstSeen::default();
+    let refusal = certificate_pin(None, &failure, ENDPOINT_HOST)
+        .expect_err("a filesystem remote must not present a network certificate");
+    assert_eq!(refusal.message(), CERTIFICATE_REFUSAL_MESSAGE);
+    assert_eq!(
+        validation_reason(failure.take().expect("the typed refusal must be recorded")),
+        LOCAL_CERTIFICATE_REASON
+    );
 }
 
 #[test]
@@ -158,7 +222,7 @@ fn a_username_only_advertisement_is_representable() {
 
 #[test]
 fn credential_attempts_are_bounded() {
-    assert!(MAX_CREDENTIAL_ATTEMPTS > 0);
+    const { assert!(MAX_CREDENTIAL_ATTEMPTS > 0) };
     let attempts = CredentialAttempts::default();
     for attempt in 0..MAX_CREDENTIAL_ATTEMPTS {
         attempts
@@ -182,8 +246,11 @@ fn the_first_recorded_failure_survives_later_ones() {
     let seen: FirstSeen<String> = FirstSeen::default();
     seen.record("first".to_string());
     seen.record("second".to_string());
+    assert_eq!(seen.peek().as_deref(), Some("first"));
+    assert_eq!(seen.peek().as_deref(), Some("first"));
     assert_eq!(seen.take().as_deref(), Some("first"));
     assert_eq!(seen.take(), None);
+    assert_eq!(seen.peek(), None);
 }
 
 #[test]
@@ -241,28 +308,41 @@ fn transport_and_authentication_failures_are_classified_by_host() {
 }
 
 #[test]
-fn a_fetch_refspec_may_only_write_tracking_refs_or_tags() {
+fn a_fetch_refspec_may_only_write_tracking_refs_or_unforced_tags() {
     let accepted = vec![
         "+refs/heads/*:refs/remotes/origin/*",
         "refs/heads/main:refs/remotes/origin/main",
-        "+refs/tags/*:refs/tags/*",
+        "refs/tags/*:refs/tags/*",
     ];
-    let refused = vec![
+    let refused_destination = vec![
         "+refs/heads/*:refs/heads/*",
         "refs/heads/main:refs/heads/main",
         "refs/heads/main",
         "+refs/heads/*:refs/notes/commits",
     ];
+    let refused_tag_write = vec![
+        "+refs/tags/*:refs/tags/*",
+        "+refs/heads/*:refs/tags/*",
+        "refs/heads/main:refs/tags/v1.0.0",
+    ];
     assert!(!accepted.is_empty());
-    assert!(!refused.is_empty());
+    assert!(!refused_destination.is_empty());
+    assert!(!refused_tag_write.is_empty());
     for refspec in &accepted {
         assert_eq!(validated_fetch_refspec(refspec).expect("tracking destination"), *refspec);
     }
-    for refspec in &refused {
+    for refspec in &refused_destination {
         let reason = validation_reason(
             validated_fetch_refspec(refspec).expect_err("destination outside refs/remotes/"),
         );
         assert!(reason.starts_with(FETCH_DESTINATION_REASON), "unexpected reason: {reason}");
+        assert!(reason.contains(*refspec), "reason must name the refspec: {reason}");
+    }
+    for refspec in &refused_tag_write {
+        let reason = validation_reason(
+            validated_fetch_refspec(refspec).expect_err("forced or remapped tag write"),
+        );
+        assert!(reason.starts_with(TAG_DESTINATION_REASON), "unexpected reason: {reason}");
         assert!(reason.contains(*refspec), "reason must name the refspec: {reason}");
     }
 }

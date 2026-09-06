@@ -13,6 +13,8 @@ const PORT_SEPARATOR: char = ':';
 const PATH_SEPARATOR: char = '/';
 const HOST_LABEL_SEPARATOR: char = '.';
 const HOST_LABEL_HYPHEN: char = '-';
+const IPV6_LITERAL_OPEN: char = '[';
+const IPV6_LITERAL_CLOSE: char = ']';
 const MIN_PORT: u16 = 1;
 const MAX_HOST_LENGTH: usize = 253;
 const MAX_HOST_LABEL_LENGTH: usize = 63;
@@ -21,6 +23,8 @@ const MALFORMED_REMOTE_URL: &str =
 const UNSUPPORTED_REMOTE_SCHEME: &str =
     "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
 const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
+const UNSUPPORTED_IPV6_HOST: &str =
+    "remote URL host is an IPv6 literal, which is not supported; use a hostname";
 const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
 
 pub struct SecretBytes(Vec<u8>);
@@ -89,7 +93,7 @@ impl RemoteIdentity {
         match url.split_once(SCHEME_SEPARATOR) {
             Some((scheme_name, remainder)) => {
                 let scheme = scheme_from_name(scheme_name)?;
-                let authority = up_to(remainder, PATH_SEPARATOR);
+                let authority = without_ipv6_literal(up_to(remainder, PATH_SEPARATOR))?;
                 let (host, port) =
                     split_host_and_port(after_userinfo(authority), default_port(scheme))?;
                 Ok(Self::new(scheme, validated_host(host)?, port))
@@ -100,7 +104,7 @@ impl RemoteIdentity {
                         reason: UNSUPPORTED_REMOTE_SCHEME.to_string(),
                     });
                 }
-                let host = after_userinfo(up_to(url, PORT_SEPARATOR));
+                let host = after_userinfo(up_to(without_ipv6_literal(url)?, PORT_SEPARATOR));
                 Ok(Self::new(RemoteScheme::Ssh, validated_host(host)?, SSH_DEFAULT_PORT))
             }
         }
@@ -178,6 +182,13 @@ fn scheme_from_name(name: &str) -> Result<RemoteScheme> {
         SSH_SCHEME => Ok(RemoteScheme::Ssh),
         _ => Err(Error::Validation { reason: UNSUPPORTED_REMOTE_SCHEME.to_string() }),
     }
+}
+
+fn without_ipv6_literal(authority: &str) -> Result<&str> {
+    if authority.contains(IPV6_LITERAL_OPEN) || authority.contains(IPV6_LITERAL_CLOSE) {
+        return Err(Error::Validation { reason: UNSUPPORTED_IPV6_HOST.to_string() });
+    }
+    Ok(authority)
 }
 
 fn default_port(scheme: RemoteScheme) -> u16 {

@@ -9,9 +9,9 @@ use shared_errors::{Error, PushRejection};
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
     remote_guard::{
-        classify_remote_error, credential_request, into_cred, is_scp_like_remote_url,
-        matched_endpoint, sanitized_remote_message, url_without_userinfo, validated_fetch_refspec,
-        validated_push_refspec, CredentialAttempts, FirstSeen,
+        certificate_pin, classify_remote_error, credential_request, into_cred,
+        is_scp_like_remote_url, matched_endpoint, sanitized_remote_message, url_without_userinfo,
+        validated_fetch_refspec, validated_push_refspec, CredentialAttempts, FirstSeen,
     },
     repository::{git_err, open_repository},
     validation::canonical_input_path,
@@ -124,11 +124,14 @@ impl<'a> RemoteSession<'a> {
 
     fn callbacks(&self, intent: RemoteIntent) -> RemoteCallbacks<'_> {
         let endpoint = &self.endpoint;
+        let identity = self.identity();
         let source = self.source;
         let failure = &self.failure;
         let observed = &self.observed_username;
         let attempts = &self.attempts;
         let mut callbacks = RemoteCallbacks::new();
+        callbacks
+            .certificate_check(move |_cert, hostname| certificate_pin(identity, failure, hostname));
         callbacks.credentials(move |url, username_from_url, allowed_types| {
             if let Some(username) = username_from_url {
                 observed.record(username.to_string());
@@ -159,7 +162,7 @@ impl<'a> RemoteSession<'a> {
         }
         classify_remote_error(
             self.identity(),
-            self.observed_username.take(),
+            self.observed_username.peek(),
             operation,
             &err,
             &self.url,

@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use git2::{Cred, CredentialType, ErrorClass, ErrorCode, Reference};
+use git2::{CertificateCheckStatus, Cred, CredentialType, ErrorClass, ErrorCode, Reference};
 use shared_errors::Error;
 
 use crate::credentials::{
@@ -32,10 +32,15 @@ const AUTHORITY_TERMINATORS: [char; 7] = ['/', ' ', '\t', '\'', '"', ')', ','];
 const INVALID_REFSPEC: &str = "refspec is not a well-formed git refspec";
 const FETCH_DESTINATION_REFUSED: &str =
     "a fetch refspec must write into refs/remotes/ or refs/tags/";
+const TAG_DESTINATION_REFUSED: &str =
+    "a fetch refspec writing refs/tags/ must be unforced and read refs/tags/";
 const CREDENTIAL_KIND_NOT_ADVERTISED: &str =
     "credential kind was not advertised by the remote for this connection";
 const ENDPOINT_MISMATCH: &str =
     "remote redirected authentication to an endpoint the credential is not scoped to";
+const CERTIFICATE_HOST_REFUSED: &str = "remote certificate host is not the pinned endpoint";
+const LOCAL_REMOTE_WITHOUT_TLS_PEER: &str =
+    "a filesystem remote must not present a network certificate";
 const SECRET_IS_NOT_UTF8: &str = "credential secret is not valid UTF-8";
 const CREDENTIAL_CONSTRUCTION_FAILED: &str = "credential could not be constructed";
 
@@ -61,6 +66,14 @@ impl<T> FirstSeen<T> {
     }
 }
 
+impl<T: Clone> FirstSeen<T> {
+    pub fn peek(&self) -> Option<T> {
+        let first = self.0.take();
+        self.0.set(first.clone());
+        first
+    }
+}
+
 #[derive(Default)]
 pub struct CredentialAttempts(Cell<usize>);
 
@@ -81,6 +94,32 @@ pub fn matched_endpoint(endpoint: &RemoteIdentity, url: &str) -> Result<(), Erro
         return Ok(());
     }
     Err(Error::Validation { reason: format!("{ENDPOINT_MISMATCH}: '{}'", observed.host()) })
+}
+
+pub fn certificate_pin(
+    endpoint: Option<&RemoteIdentity>,
+    failure: &FirstSeen<Error>,
+    hostname: &str,
+) -> Result<CertificateCheckStatus, git2::Error> {
+    match pinned_certificate_host(endpoint, hostname) {
+        Ok(()) => Ok(CertificateCheckStatus::CertificatePassthrough),
+        Err(refusal) => {
+            failure.record(refusal);
+            Err(git2::Error::from_str(CERTIFICATE_HOST_REFUSED))
+        }
+    }
+}
+
+fn pinned_certificate_host(endpoint: Option<&RemoteIdentity>, hostname: &str) -> Result<(), Error> {
+    let Some(endpoint) = endpoint else {
+        return Err(Error::Validation { reason: LOCAL_REMOTE_WITHOUT_TLS_PEER.to_string() });
+    };
+    if endpoint.host().eq_ignore_ascii_case(hostname) {
+        return Ok(());
+    }
+    Err(Error::Validation {
+        reason: format!("{ENDPOINT_MISMATCH}: '{}'", sanitized_remote_message(hostname)),
+    })
 }
 
 pub fn allowed_credential_kinds(allowed: CredentialType) -> AllowedCredentialKinds {
@@ -239,14 +278,20 @@ pub fn sanitized_remote_message(message: &str) -> String {
 }
 
 pub fn validated_fetch_refspec(refspec: &str) -> Result<String, Error> {
+    let forced = refspec.starts_with(FORCE_REFSPEC_PREFIX);
     let body = refspec_body(refspec)?;
     let Some((source, destination)) = body.split_once(REFSPEC_SEPARATOR) else {
         return Err(fetch_destination_error(refspec));
     };
     validated_refspec_side(source, refspec)?;
     validated_refspec_side(destination, refspec)?;
-    if !destination.starts_with(REMOTE_TRACKING_PREFIX) && !destination.starts_with(TAG_REF_PREFIX)
-    {
+    if destination.starts_with(TAG_REF_PREFIX) {
+        if forced || !source.starts_with(TAG_REF_PREFIX) {
+            return Err(tag_destination_error(refspec));
+        }
+        return Ok(refspec.to_string());
+    }
+    if !destination.starts_with(REMOTE_TRACKING_PREFIX) {
         return Err(fetch_destination_error(refspec));
     }
     Ok(refspec.to_string())
@@ -301,6 +346,12 @@ fn refspec_error(refspec: &str) -> Error {
 fn fetch_destination_error(refspec: &str) -> Error {
     Error::Validation {
         reason: format!("{FETCH_DESTINATION_REFUSED}: '{}'", sanitized_remote_message(refspec)),
+    }
+}
+
+fn tag_destination_error(refspec: &str) -> Error {
+    Error::Validation {
+        reason: format!("{TAG_DESTINATION_REFUSED}: '{}'", sanitized_remote_message(refspec)),
     }
 }
 

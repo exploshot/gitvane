@@ -152,13 +152,18 @@ const MALFORMED_HOST_URL: &str = "https://exa_mple.test/org/repo.git";
 const HYPHEN_HOST_URL: &str = "https://-example.test/org/repo.git";
 const OUT_OF_RANGE_PORT_URL: &str = "https://example.test:99999/org/repo.git";
 const ZERO_PORT_URL: &str = "https://example.test:0/org/repo.git";
+const IPV6_URL: &str = "https://[2001:db8::1]/org/repo.git";
+const IPV6_PORT_URL: &str = "https://[2001:db8::1]:8443/org/repo.git";
+const IPV6_SCP_URL: &str = "[2001:db8::1]:org/repo.git";
 const UNSUPPORTED_SCHEME_REASON: &str =
     "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
 const MALFORMED_HOST_REASON: &str = "remote URL host is malformed";
 const MALFORMED_PORT_REASON: &str = "remote URL port is out of range";
+const IPV6_HOST_REASON: &str =
+    "remote URL host is an IPv6 literal, which is not supported; use a hostname";
 const SUPPORTED_SCHEMES: [RemoteScheme; 2] = [RemoteScheme::Https, RemoteScheme::Ssh];
-const REFUSAL_REASONS: [&str; 3] =
-    [UNSUPPORTED_SCHEME_REASON, MALFORMED_HOST_REASON, MALFORMED_PORT_REASON];
+const REFUSAL_REASONS: [&str; 4] =
+    [UNSUPPORTED_SCHEME_REASON, MALFORMED_HOST_REASON, MALFORMED_PORT_REASON, IPV6_HOST_REASON];
 const SINGLE_RECORDED_REQUEST: usize = 1;
 
 #[test]
@@ -200,7 +205,7 @@ fn parse_normalises_an_scp_style_remote_to_ssh() -> Result<()> {
 }
 
 #[test]
-fn parse_rejects_unsupported_schemes_malformed_hosts_and_bad_ports() {
+fn parse_rejects_unsupported_schemes_ipv6_literals_malformed_hosts_and_bad_ports() {
     let rejected = vec![
         (UNSUPPORTED_SCHEME_URL, UNSUPPORTED_SCHEME_REASON),
         (PATHLESS_URL, UNSUPPORTED_SCHEME_REASON),
@@ -208,6 +213,9 @@ fn parse_rejects_unsupported_schemes_malformed_hosts_and_bad_ports() {
         (MALFORMED_HOST_URL, MALFORMED_HOST_REASON),
         (HYPHEN_HOST_URL, MALFORMED_HOST_REASON),
         (OUT_OF_RANGE_PORT_URL, MALFORMED_PORT_REASON),
+        (IPV6_URL, IPV6_HOST_REASON),
+        (IPV6_PORT_URL, IPV6_HOST_REASON),
+        (IPV6_SCP_URL, IPV6_HOST_REASON),
     ];
     assert!(!rejected.is_empty());
     assert!(rejected.len() >= REFUSAL_REASONS.len());

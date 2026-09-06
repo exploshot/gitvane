@@ -1,0 +1,187 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
+
+import { repositoryTabLabel } from '@/composables/useRepositoryPath'
+import { WORKSPACE_TAB_COPY } from '@/constants/workspace'
+import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
+
+const FIRST_REPO = '/Volumes/repos/next-git-gui'
+const SECOND_REPO = '/Volumes/repos/agent-queue'
+const THIRD_REPO = '/Volumes/repos/store'
+const ABSENT_TAB = 'tab-absent'
+
+beforeEach(() => { setActivePinia(createPinia()) })
+
+describe('useWorkspaceStore', () => {
+  it('opens one tab per repository path and activates an existing tab instead of duplicating it', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    store.openRepositoryTab(THIRD_REPO)
+
+    const reopened = store.openRepositoryTab(FIRST_REPO)
+
+    const identities = store.tabs.map((tab) => `${tab.kind}:${tab.repoPath}`)
+    expect(identities.length).toBeGreaterThan(1)
+    expect(new Set(identities).size).toBe(identities.length)
+    expect(store.tabCount).toBe(3)
+    expect(reopened).toBe(first)
+    expect(store.activeTabId).toBe(first)
+    expect(second).not.toBe(first)
+  })
+
+  it('keys a repository tab by its canonical path so a trailing or doubled separator reuses the tab', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+
+    expect(store.openRepositoryTab(`${FIRST_REPO}/`)).toBe(first)
+    expect(store.openRepositoryTab(`${FIRST_REPO}///`)).toBe(first)
+    expect(store.openRepositoryTab('/Volumes//repos/next-git-gui')).toBe(first)
+    expect(store.tabCount).toBe(1)
+    expect(store.tabFor(first)?.repoPath).toBe(FIRST_REPO)
+    expect(store.repositoryTabFor(`${FIRST_REPO}/`)?.id).toBe(first)
+  })
+
+  it('keeps a case difference distinct because a canonical path never folds case', () => {
+    const store = useWorkspaceStore()
+    const lower = store.openRepositoryTab('/Volumes/repos/casing')
+    const upper = store.openRepositoryTab('/Volumes/repos/Casing')
+
+    expect(store.tabCount).toBe(2)
+    expect(upper).not.toBe(lower)
+  })
+
+  it('carries a plain serializable record with a label and an availability flag', () => {
+    const store = useWorkspaceStore()
+    const id = store.openRepositoryTab(FIRST_REPO)
+    const tab = store.tabFor(id)
+
+    expect(tab).not.toBeNull()
+    expect(tab?.label).toBe('next-git-gui')
+    expect(tab?.available).toBe(true)
+    expect(store.tabs.length).toBeGreaterThan(0)
+    expect(JSON.parse(JSON.stringify(store.tabs))).toEqual(store.tabs)
+
+    expect(store.setTabAvailability(id, false)).toBe(true)
+    expect(store.tabFor(id)?.available).toBe(false)
+    expect(store.setTabAvailability(ABSENT_TAB, true)).toBe(false)
+  })
+
+  it('falls back to the unnamed label when a path carries no segment', () => {
+    expect(repositoryTabLabel('/')).toBe(WORKSPACE_TAB_COPY.unnamedRepository)
+  })
+
+  it('activates only a registered tab', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+
+    expect(store.activeTabId).toBe(second)
+    expect(store.activateTab(ABSENT_TAB)).toBe(false)
+    expect(store.activeTabId).toBe(second)
+    expect(store.activateTab(first)).toBe(true)
+    expect(store.activeTabId).toBe(first)
+    expect(store.activeTab?.repoPath).toBe(FIRST_REPO)
+  })
+
+  it('leaves both active-tab pointers on the live slice when an unknown id is activated', () => {
+    const store = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    store.openRepositoryTab(FIRST_REPO)
+    repository.$patch({ repoPath: FIRST_REPO, loadState: 'ready' })
+    const second = store.openRepositoryTab(SECOND_REPO)
+    repository.$patch({ repoPath: SECOND_REPO, loadState: 'ready' })
+
+    expect(Object.keys(repository.tabStates).length).toBeGreaterThan(0)
+    expect(store.activateTab(ABSENT_TAB)).toBe(false)
+    expect(repository.activateTab(ABSENT_TAB)).toBe(false)
+    expect(store.activeTabId).toBe(second)
+    expect(repository.activeTabId).toBe(second)
+    expect(repository.repoPath).toBe(SECOND_REPO)
+    expect(repository.loadState).toBe('ready')
+  })
+
+  it('reclaims every per-tab repository entry when a tab is closed through the workspace store', () => {
+    const store = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    repository.$patch({ repoPath: FIRST_REPO, loadState: 'ready' })
+    const second = store.openRepositoryTab(SECOND_REPO)
+    repository.$patch({ repoPath: SECOND_REPO, loadState: 'ready' })
+
+    expect(Object.keys(repository.tabStates)).toEqual([first])
+    expect(Object.keys(repository.tabHandles)).toEqual([first])
+
+    expect(store.closeTab(first)).toBe(second)
+    expect(Object.keys(repository.tabStates)).toHaveLength(0)
+    expect(Object.keys(repository.tabHandles)).toHaveLength(0)
+    expect(repository.activeTabId).toBe(second)
+    expect(repository.repoPath).toBe(SECOND_REPO)
+
+    expect(store.closeTab(second)).toBeNull()
+    expect(Object.keys(repository.tabStates)).toHaveLength(0)
+    expect(Object.keys(repository.tabHandles)).toHaveLength(0)
+    expect(repository.activeTabId).toBeNull()
+    expect(repository.repoPath).toBeNull()
+  })
+
+  it('activates the right neighbour when the active tab is closed', () => {
+    const store = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    const third = store.openRepositoryTab(THIRD_REPO)
+    store.activateTab(second)
+
+    expect(store.tabCount).toBe(3)
+    expect(store.closeTab(second)).toBe(third)
+    expect(store.activeTabId).toBe(third)
+    expect(repository.activeTabId).toBe(third)
+    expect(store.tabs.map((tab) => tab.id)).toEqual([first, third])
+  })
+
+  it('activates the left neighbour when the last tab in the strip is closed', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+
+    expect(store.tabCount).toBe(2)
+    expect(store.activeTabId).toBe(second)
+    expect(store.closeTab(second)).toBe(first)
+    expect(store.activeTabId).toBe(first)
+  })
+
+  it('keeps the active tab when an inactive tab is closed', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+
+    expect(store.tabCount).toBe(2)
+    expect(store.closeTab(first)).toBe(second)
+    expect(store.activeTabId).toBe(second)
+    expect(store.tabs.map((tab) => tab.id)).toEqual([second])
+  })
+
+  it('leaves an empty registry with no active tab when the last tab is closed', () => {
+    const store = useWorkspaceStore()
+    const only = store.openRepositoryTab(FIRST_REPO)
+
+    expect(store.tabCount).toBe(1)
+    expect(store.closeTab(only)).toBeNull()
+    expect(store.tabCount).toBe(0)
+    expect(store.tabs).toEqual([])
+    expect(store.activeTabId).toBeNull()
+    expect(store.activeTab).toBeNull()
+  })
+
+  it('ignores a close for a tab that is not registered', () => {
+    const store = useWorkspaceStore()
+    const repository = useRepositoryStore()
+    const only = store.openRepositoryTab(FIRST_REPO)
+
+    expect(store.closeTab(ABSENT_TAB)).toBe(only)
+    expect(store.tabCount).toBe(1)
+    expect(repository.activeTabId).toBe(only)
+  })
+})

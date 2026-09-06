@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
 import { makeBranch, childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 
@@ -25,7 +26,7 @@ function mountSwitchers() {
   recent.recordRepository('/repos/current')
   recent.recordRepository('/another/same name ')
   const wrapper = mount(GcRepositorySwitchers, { attachTo: document.body, global: { plugins: [pinia] } })
-  return { wrapper, store, feature }
+  return { wrapper, store, feature, workspace: useWorkspaceStore(pinia) }
 }
 function popup(): HTMLElement {
   const panel = document.querySelector<HTMLElement>('.repository-switch-menu')
@@ -41,7 +42,7 @@ async function search(value: string) {
 
 describe('GcRepositorySwitchers', () => {
   it('searches recent repositories by full path and opens the exact selected path', async () => {
-    const { wrapper, store } = mountSwitchers()
+    const { wrapper, store, workspace } = mountSwitchers()
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
     await wrapper.get('[data-ui="repo.switch"]').trigger('click')
     expect(document.activeElement).toBe(popup().querySelector('input'))
@@ -50,7 +51,9 @@ describe('GcRepositorySwitchers', () => {
     expect(popup().querySelectorAll('[data-repository-path]')).toHaveLength(1)
     popup().querySelector<HTMLButtonElement>('[data-repository-path]')!.click()
     await flushPromises()
-    expect(load).toHaveBeenCalledWith('/another/same name ')
+    const opened = workspace.repositoryTabFor('/another/same name ')
+    expect(opened).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/another/same name ', opened?.id)
     expect(document.querySelector('.repository-switch-menu')).toBeNull()
   })
 
@@ -97,7 +100,7 @@ describe('GcRepositorySwitchers', () => {
   })
 
   it('opens the occupying worktree without issuing a checkout', async () => {
-    const { wrapper, store, feature } = mountSwitchers()
+    const { wrapper, store, feature, workspace } = mountSwitchers()
     store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, prunable: false }, state: null, error: null }]
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
     const checkout = vi.spyOn(store, 'checkoutBranch')
@@ -106,7 +109,9 @@ describe('GcRepositorySwitchers', () => {
     expect(popup().textContent).toContain(SWITCHER_COPY.openWorktree)
     popup().querySelector<HTMLButtonElement>('[data-branch-target]')!.click()
     await flushPromises()
-    expect(load).toHaveBeenCalledWith('/linked worktree')
+    const opened = workspace.repositoryTabFor('/linked worktree')
+    expect(opened).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/linked worktree', opened?.id)
     expect(checkout).not.toHaveBeenCalled()
   })
 

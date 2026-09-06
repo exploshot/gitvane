@@ -6,8 +6,8 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { SWITCHER_COPY as copy, SWITCHER_GEOMETRY as geometry } from '@/constants/repositorySwitchers'
-import { PATH_SEPARATOR_PATTERN } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
 import type { BranchRef } from '@/types/generated/bindings'
 
@@ -27,13 +27,14 @@ const top = ref(0)
 const width = ref<number>(geometry.width)
 const maxHeight = ref<number>(geometry.maximumHeight)
 const panelId = `repository-switcher-${useId()}`
-const busy = computed(() => repository.branchCheckoutPending || repository.loadState === 'loading' || picker.opening.value
+const branchBusy = computed(() => repository.branchCheckoutPending || repository.loadState === 'loading' || picker.opening.value
   || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
+const repositoryBusy = computed(() => picker.opening.value)
 const entries = computed(() => recent.repositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
 const branches = computed(() => repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
   .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name)))
 const error = computed(() => active.value === 'branches' ? repository.branchCheckoutError?.message : picker.error.value ?? repository.error?.message)
-function name(path: string): string { return path.split(PATH_SEPARATOR_PATTERN).filter(Boolean).at(-1) ?? path }
+function name(path: string): string { return repositoryPathSegment(path) ?? path }
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
   return repository.worktreeRows.find(row => row.worktree.branchName === branch.name && row.worktree.path !== repository.repoPath)?.worktree.path ?? null
@@ -87,7 +88,7 @@ function move(event: KeyboardEvent): void {
   buttons[next]?.focus()
 }
 async function openPath(path: string): Promise<void> {
-  if (busy.value) return
+  if (repositoryBusy.value) return
   await navigation.openPath(path)
   if (repository.loadState === 'ready') close(true)
 }
@@ -96,7 +97,7 @@ async function openFolder(): Promise<void> {
   await picker.openRepository()
 }
 async function chooseBranch(branch: BranchRef): Promise<void> {
-  if (busy.value) return
+  if (branchBusy.value) return
   const occupied = occupiedPath(branch)
   if (occupied !== null) { await openPath(occupied); return }
   if (branch.isHead) { close(true); return }
@@ -113,14 +114,14 @@ onBeforeUnmount(removeListeners)
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.repositories}\n${repository.repoPath ?? ''}`">
       <button ref="repositoryButton" type="button" data-ui="repo.switch" :aria-describedby="describedBy" :aria-label="copy.repositories"
         aria-haspopup="dialog" :aria-expanded="active === 'repositories'" :aria-controls="active === 'repositories' ? panelId : undefined"
-        :disabled="busy" @click="toggle('repositories')">
+        :disabled="repositoryBusy" @click="toggle('repositories')">
         <strong>{{ repository.repositoryName ?? copy.noRepository }}</strong><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
     <GcTooltip v-slot="{ describedBy }" :text="`${copy.branches}\n${repository.currentBranch?.name ?? copy.detached}`">
       <button ref="branchButton" type="button" data-ui="branch.switch" class="branch-trigger" :aria-describedby="describedBy" :aria-label="copy.branches"
         aria-haspopup="dialog" :aria-expanded="active === 'branches'" :aria-controls="active === 'branches' ? panelId : undefined"
-        :disabled="busy || repository.loadState !== 'ready'" @click="toggle('branches')">
+        :disabled="branchBusy || repository.loadState !== 'ready'" @click="toggle('branches')">
         <GcIcon name="branch" size="branch" /><span>{{ repository.currentBranch?.name ?? copy.detached }}</span><GcIcon name="chevron" size="tiny" />
       </button>
     </GcTooltip>
@@ -138,7 +139,7 @@ onBeforeUnmount(removeListeners)
       <div class="switch-options">
         <template v-if="active === 'repositories'">
           <GcTooltip v-for="entry in entries" :key="entry.path" v-slot="{ describedBy }" :text="entry.path">
-          <button type="button" :aria-describedby="describedBy" data-switch-option :data-repository-path="entry.path" :disabled="busy" @click="openPath(entry.path)">
+          <button type="button" :aria-describedby="describedBy" data-switch-option :data-repository-path="entry.path" :disabled="repositoryBusy" @click="openPath(entry.path)">
             <GcIcon name="folder" size="control" /><span><b>{{ name(entry.path) }}</b><small>{{ entry.path }}</small></span><em v-if="entry.path === repository.repoPath">{{ copy.current }}</em>
           </button>
           </GcTooltip>
@@ -146,7 +147,7 @@ onBeforeUnmount(removeListeners)
         </template>
         <template v-else>
           <GcTooltip v-for="branch in branches" :key="branch.fullName" v-slot="{ describedBy }" :text="[branch.name, occupiedPath(branch)].filter(Boolean).join('\n')">
-          <button type="button" :aria-describedby="describedBy" data-switch-option :data-branch-target="branch.fullName" :disabled="busy" @click="chooseBranch(branch)">
+          <button type="button" :aria-describedby="describedBy" data-switch-option :data-branch-target="branch.fullName" :disabled="branchBusy" @click="chooseBranch(branch)">
             <GcIcon :name="occupiedPath(branch) ? 'worktree' : 'branch'" size="control" /><span><b>{{ branch.name }}</b><small v-if="occupiedPath(branch)">{{ occupiedPath(branch) }}</small></span>
             <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
           </button>
@@ -154,7 +155,7 @@ onBeforeUnmount(removeListeners)
           <p v-if="!branches.length">{{ copy.noBranches }}</p>
         </template>
       </div>
-      <footer v-if="active === 'repositories'"><button type="button" data-switch-option :disabled="busy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</button></footer>
+      <footer v-if="active === 'repositories'"><button type="button" data-switch-option :disabled="repositoryBusy" @click="openFolder"><GcIcon name="folder" size="control" />{{ copy.open }}</button></footer>
       <footer v-else>{{ repository.branchCheckoutPending ? copy.switching : copy.localOnly }}</footer>
     </section>
   </Teleport>

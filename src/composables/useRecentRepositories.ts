@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT } from '@/constants/shell'
 
 export interface RecentRepository {
@@ -33,8 +34,9 @@ export function readRecentRepositories(): RecentRepository[] {
     return entries
       .sort((left, right) => right.openedAt - left.openedAt)
       .filter((entry) => {
-        if (seen.has(entry.path)) return false
-        seen.add(entry.path)
+        const canonical = canonicalRepositoryPath(entry.path)
+        if (seen.has(canonical)) return false
+        seen.add(canonical)
         return true
       })
       .slice(0, RECENT_REPOSITORIES_LIMIT)
@@ -51,9 +53,9 @@ export const useRecentRepositories = defineStore('recentRepositories', {
   }),
   actions: {
     recordRepository(path: string, openedAt = Date.now()): void {
-      const entry = { path, openedAt }
+      const entry = { path: canonicalRepositoryPath(path), openedAt }
       if (!isRecentRepository(entry)) return
-      this.repositories = [entry, ...this.repositories.filter((repo) => repo.path !== path)]
+      this.repositories = [entry, ...this.repositories.filter((repo) => canonicalRepositoryPath(repo.path) !== entry.path)]
         .slice(0, RECENT_REPOSITORIES_LIMIT)
       try {
         globalThis.localStorage.setItem(RECENT_REPOSITORIES_KEY, JSON.stringify(this.repositories))

@@ -18,6 +18,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { RAIL_DESTINATIONS } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 
@@ -112,7 +113,9 @@ describe('NavigationRail', () => {
     await openButton!.trigger('click')
     await flushPromises()
     expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
-    expect(load).toHaveBeenCalledWith('/selected-repository')
+    const tab = useWorkspaceStore(pinia).repositoryTabFor('/selected-repository')
+    expect(tab).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/selected-repository', tab?.id)
     expect(wrapper.get('main').findComponent(RepositoryView).exists()).toBe(true)
     expect(wrapper.getComponent(StatusBar).text()).toContain('main')
     expect(wrapper.getComponent(StatusBar).text()).toContain(SHELL_COPY.clean)

@@ -10,6 +10,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open }))
 const { useOpenRepository } = await import('@/composables/useOpenRepository')
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
+const { useWorkspaceStore } = await import('@/stores/workspace')
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -34,7 +35,9 @@ describe('useOpenRepository', () => {
     expect(open).toHaveBeenCalledTimes(1)
     expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
     expect(load).toHaveBeenCalledTimes(1)
-    expect(load).toHaveBeenCalledWith(path)
+    const tab = useWorkspaceStore().repositoryTabFor(path)
+    expect(tab).not.toBeNull()
+    expect(load).toHaveBeenCalledWith(path, tab?.id)
     expect(setView).toHaveBeenCalledTimes(1)
     expect(setView).toHaveBeenCalledWith('repository')
     expect(shell.activeView).toBe('repository')

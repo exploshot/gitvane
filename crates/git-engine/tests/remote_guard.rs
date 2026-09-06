@@ -107,20 +107,26 @@ fn a_redirected_certificate_host_is_refused_before_a_credential_is_requested() {
     assert!(refused.len() >= OUTCOME_COUNT);
     for hostname in &refused {
         let failure: FirstSeen<Error> = FirstSeen::default();
-        let refusal = certificate_pin(Some(&endpoint), &failure, hostname)
-            .expect_err("a certificate for another host must abort the connection");
+        let refusal = match certificate_pin(Some(&endpoint), &failure, hostname) {
+            Err(error) => error,
+            Ok(_) => panic!("a certificate for another host must abort the connection"),
+        };
         assert_eq!(refusal.message(), CERTIFICATE_REFUSAL_MESSAGE);
         let reason = validation_reason(failure.take().expect("the typed refusal must be recorded"));
         assert!(reason.starts_with(ENDPOINT_MISMATCH_REASON), "unexpected reason: {reason}");
     }
     let host_failure: FirstSeen<Error> = FirstSeen::default();
-    certificate_pin(Some(&endpoint), &host_failure, REDIRECT_HOST)
-        .expect_err("host redirect must be refused");
+    match certificate_pin(Some(&endpoint), &host_failure, REDIRECT_HOST) {
+        Err(_) => {}
+        Ok(_) => panic!("host redirect must be refused"),
+    }
     let host_reason = validation_reason(host_failure.take().expect("recorded refusal"));
     assert!(host_reason.contains(REDIRECT_HOST), "reason must name the observed host");
     let control_failure: FirstSeen<Error> = FirstSeen::default();
-    certificate_pin(Some(&endpoint), &control_failure, CONTROL_HOSTNAME)
-        .expect_err("a control character in a hostname must be refused");
+    match certificate_pin(Some(&endpoint), &control_failure, CONTROL_HOSTNAME) {
+        Err(_) => {}
+        Ok(_) => panic!("a control character in a hostname must be refused"),
+    }
     let control_reason = validation_reason(control_failure.take().expect("recorded refusal"));
     assert!(
         control_reason.contains(SANITIZED_CONTROL_HOSTNAME),
@@ -146,8 +152,10 @@ fn the_pinned_certificate_host_passes_through_to_libgit2_validation() {
 #[test]
 fn a_filesystem_remote_presenting_a_certificate_is_refused() {
     let failure: FirstSeen<Error> = FirstSeen::default();
-    let refusal = certificate_pin(None, &failure, ENDPOINT_HOST)
-        .expect_err("a filesystem remote must not present a network certificate");
+    let refusal = match certificate_pin(None, &failure, ENDPOINT_HOST) {
+        Err(error) => error,
+        Ok(_) => panic!("a filesystem remote must not present a network certificate"),
+    };
     assert_eq!(refusal.message(), CERTIFICATE_REFUSAL_MESSAGE);
     assert_eq!(
         validation_reason(failure.take().expect("the typed refusal must be recorded")),

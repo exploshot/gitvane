@@ -11,6 +11,8 @@ import type { TabId } from '@/stores/workspace'
 import type { WorkspaceSession, WorkspaceTab } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
 
+export const SESSION_READ_MAX_ATTEMPTS = 2
+
 let restoreSettled = false
 let saveInFlight: Promise<boolean> | null = null
 let savePending = false
@@ -89,6 +91,17 @@ async function readSession(): Promise<WorkspaceSession | null | undefined> {
   }
 }
 
+async function readSessionWithRetry(): Promise<WorkspaceSession | null | undefined> {
+  let attempt = 0
+  let outcome: WorkspaceSession | null | undefined
+  while (attempt < SESSION_READ_MAX_ATTEMPTS) {
+    outcome = await readSession()
+    if (outcome !== undefined) return outcome
+    attempt += 1
+  }
+  return outcome
+}
+
 async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promise<void> {
   const workspace = useWorkspaceStore()
   const repository = useRepositoryStore()
@@ -109,8 +122,9 @@ export async function restoreSession(): Promise<boolean> {
     restoreSettled = true
     return false
   }
-  const session = await readSession()
+  const session = await readSessionWithRetry()
   if (session === undefined) return false
+  settings.clearSessionError()
   if (session === null || session.tabs.length === 0) {
     restoreSettled = true
     return false
@@ -132,6 +146,13 @@ export async function restoreSession(): Promise<boolean> {
   }
   restoreSettled = true
   return true
+}
+
+export async function retrySessionPersistence(): Promise<boolean> {
+  if (restoreSettled) return persistSession()
+  const settings = useSettingsStore()
+  if (!settings.loaded) await settings.load()
+  return restoreSession()
 }
 
 export function resetSessionPersistence(): void {

@@ -5,7 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
-import RecentRepositories from '@/components/organisms/RecentRepositories.vue'
+import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
 import GcDashboardTemplate from '@/components/templates/GcDashboardTemplate.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryStore } from '@/stores/repository'
@@ -42,7 +42,7 @@ onUnmounted(() => { clearInterval(clock) })
       <GcButton :disabled="opening || repository.loadState === 'loading'" @click="openRepository"><GcIcon name="folder" size="control" />{{ WORKSPACE_COPY.open }}</GcButton>
       <p v-if="error" role="alert" class="w-full text-gc-12 text-red">{{ error }}</p>
     </template>
-    <template #repositories><RecentRepositories /></template>
+    <template #repositories><GcRecentRepositories /></template>
     <template #attention><GcAttentionQueue /></template>
     <template #connections><GcDashboardConnections /></template>
   </GcDashboardTemplate>

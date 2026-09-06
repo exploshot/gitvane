@@ -48,7 +48,6 @@ function toggleIssues(): void {
 }
 
 watch(repoPath, () => {
-  explorerQuery.value = ''
   issuesOpen.value = false
   void store.loadWorktrees(null, true)
 }, { immediate: true })

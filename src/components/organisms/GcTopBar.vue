@@ -2,7 +2,7 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcNavigationHistory from '@/components/molecules/GcNavigationHistory.vue'
-import SearchField from '@/components/molecules/SearchField.vue'
+import GcSearchField from '@/components/molecules/GcSearchField.vue'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { SHELL_COPY } from '@/constants/copy'
@@ -12,12 +12,12 @@ const { openRepository, opening, error } = useOpenRepository()
 </script>
 
 <template>
-  <header data-tauri-drag-region class="flex h-full items-center gap-gc-14 border-b border-bd bg-topbar px-gc-28">
+  <header data-tauri-drag-region class="flex h-full items-center gap-[var(--gc-shell-topbar-gap)] border-b border-bd bg-topbar px-[var(--gc-shell-topbar-padding-x)]">
     <span class="text-gc-15 font-bold">{{ SHELL_COPY.brand }}</span>
     <GcNavigationHistory />
     <GcWorkspaceTabs />
     <div data-tauri-drag-region :class="TOPBAR_DRAG_REGION_CLASSES" />
-    <SearchField class="hidden lg:flex" />
+    <GcSearchField class="hidden lg:flex" />
     <span v-if="error" role="alert" class="text-gc-12 text-red">{{ error }}</span>
     <GcButton class="!h-gc-36 !rounded-gc-9" :disabled="opening" @click="openRepository">
       <GcIcon name="folder" size="control" />

@@ -27,7 +27,11 @@ describe('Dashboard attention', () => {
     repository.selectedSha = 'previous-commit'
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain(WORKSPACE_COPY.changes(1))
-    await wrapper.get('button').trigger('click')
+    const item = wrapper.get('button')
+    expect(item.element.tagName).toBe('BUTTON')
+    expect(item.attributes('type')).toBe('button')
+    expect(item.text().length).toBeGreaterThan(0)
+    await item.trigger('click')
     expect(shell.activeView).toBe('repository')
     expect(shell.repositorySurface).toBe('graph')
     expect(repository.selectedSha).toBeNull()

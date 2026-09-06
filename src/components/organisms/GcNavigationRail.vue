@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import GcBrandMark from '@/components/atoms/GcBrandMark.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
-import RailItem from '@/components/molecules/RailItem.vue'
+import GcRailItem from '@/components/molecules/GcRailItem.vue'
 import GcFeedbackButton from '@/components/organisms/GcFeedbackButton.vue'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { SHELL_COPY } from '@/constants/copy'
@@ -30,11 +30,11 @@ function navigate(view: ShellView): void {
   <nav
     :aria-label="SHELL_COPY.navigation"
     :class="topInsetClass"
-    class="flex h-full flex-col items-center border-r border-bd bg-rail pb-gc-10"
+    class="flex h-full flex-col items-center border-r border-bd bg-rail pb-[var(--gc-shell-rail-bottom-padding)]"
   >
     <GcBrandMark class="mb-gc-16" />
-    <div class="flex w-full flex-col items-center gap-gc-4">
-      <RailItem
+    <div class="flex w-full flex-col items-center gap-[var(--gc-shell-rail-gap)]">
+      <GcRailItem
         v-for="destination in RAIL_DESTINATIONS"
         :key="destination.view"
         :icon="destination.icon"
@@ -44,7 +44,7 @@ function navigate(view: ShellView): void {
         @select="navigate(destination.view)"
       />
     </div>
-    <div class="mt-auto flex flex-col items-center gap-gc-14 pb-gc-4">
+    <div class="mt-auto flex flex-col items-center gap-[var(--gc-shell-rail-bottom-gap)] pb-gc-4">
       <GcFeedbackButton />
       <button type="button" disabled :title="SHELL_COPY.searchUnavailable" :aria-label="SHELL_COPY.searchUnavailable" class="text-tx3">
         <GcIcon name="search" size="utility" />

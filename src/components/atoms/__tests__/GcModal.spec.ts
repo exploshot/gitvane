@@ -6,12 +6,12 @@ import GcModal from '@/components/atoms/GcModal.vue'
 
 const TITLE = 'Discard changes'
 
-function open(slot = '<button id="confirm">Discard</button><button id="cancel">Cancel</button>', initial = true) {
+function open(slot = '<button id="confirm">Discard</button><button id="cancel">Cancel</button>', initial = true, closeOnEvent = false) {
   const host = defineComponent({
     components: { GcModal },
     data: () => ({ open: initial, closed: 0 }),
     template: `<div><button id="opener"></button>
-      <GcModal :open="open" title="${TITLE}" @close="closed += 1">${slot}</GcModal></div>`,
+      <GcModal :open="open" title="${TITLE}" @close="closed += 1; ${closeOnEvent ? 'open = false' : ''}">${slot}</GcModal></div>`,
   })
   return mount(host, { attachTo: document.body })
 }
@@ -62,6 +62,8 @@ describe('GcModal', () => {
     open()
     await nextTick()
     await nextTick()
+    const focusable = dialog().querySelectorAll<HTMLElement>('button, input, textarea, select, a[href]')
+    expect(focusable.length).toBeGreaterThanOrEqual(2)
     document.querySelector<HTMLElement>('#cancel')?.focus()
 
     const event = press('Tab')
@@ -133,6 +135,34 @@ describe('GcModal', () => {
     expect(document.activeElement?.getAttribute('data-modal-close')).toBe('')
 
     await wrapper.setData({ open: false })
+    await nextTick()
+
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('restores focus to the opener after Escape', async () => {
+    const wrapper = open(undefined, false, true)
+    const opener = document.querySelector<HTMLElement>('#opener')
+    opener?.focus()
+    await wrapper.setData({ open: true })
+    await nextTick()
+    await nextTick()
+
+    press('Escape')
+    await nextTick()
+
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('restores focus to the opener after a scrim click', async () => {
+    const wrapper = open(undefined, false, true)
+    const opener = document.querySelector<HTMLElement>('#opener')
+    opener?.focus()
+    await wrapper.setData({ open: true })
+    await nextTick()
+    await nextTick()
+
+    dialog().parentElement?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     await nextTick()
 
     expect(document.activeElement).toBe(opener)

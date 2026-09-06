@@ -7,11 +7,14 @@ import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type { WorktreeInspectionViewRecord } from '@/stores/workspace'
 import type { DiffFile, IpcError } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
 
 export function useWorktreeInspection() {
   const store = useRepositoryStore()
+  const workspace = useWorkspaceStore()
   const path = ref<string | null>(null)
   const comparison = ref<WorkingComparison>('workdirToIndex')
   const files = shallowRef<DiffFile[]>([])
@@ -81,6 +84,8 @@ export function useWorktreeInspection() {
   }
   async function inspect(nextPath: string): Promise<void> {
     path.value = nextPath
+    files.value = []
+    selectedPath.value = null
     if (row.value !== undefined && row.value.state === null && row.value.error === null && store.repoPath !== null) {
       const request = ++generation
       const repository = store.repoPath
@@ -109,7 +114,32 @@ export function useWorktreeInspection() {
     comparison.value = entries.some(entry => entry.worktreeStatus !== 'unmodified') ? 'workdirToIndex' : 'indexToHead'
     await load()
   }
-  watch(() => [store.activeTabEpoch, store.repoPath, store.loadGeneration], close)
+  function snapshotInspectionView(): WorktreeInspectionViewRecord {
+    return { path: path.value, comparison: comparison.value, selectedPath: selectedPath.value, files: files.value, error: error.value, pending: loading.value }
+  }
+  function applyInspectionView(view: WorktreeInspectionViewRecord | null): void {
+    path.value = view?.path ?? null
+    comparison.value = view?.comparison ?? 'workdirToIndex'
+    selectedPath.value = view?.selectedPath ?? null
+    files.value = view?.files ?? []
+    error.value = view?.error ?? null
+  }
+  // NGG-151: a repo reload within the same tab still closes the inspection;
+  // a genuine tab switch parks and restores it instead of discarding it.
+  watch(
+    () => [store.activeTabId, store.repoPath, store.loadGeneration] as const,
+    (current, previous) => {
+      const [currentTabId] = current
+      const previousTabId = previous?.[0] ?? null
+      if (previousTabId === currentTabId) { close(); return }
+      generation += 1
+      if (previousTabId !== null) workspace.setInspectionView(previousTabId, snapshotInspectionView())
+      applyInspectionView(currentTabId === null ? null : workspace.inspectionViewFor(currentTabId))
+      loading.value = false
+      const pending = currentTabId === null ? null : workspace.inspectionViewFor(currentTabId)
+      if (pending?.pending && pending.path !== null) void inspect(pending.path)
+    },
+  )
   watch(() => store.worktreeRows.some(entry => entry.worktree.path === path.value), exists => {
     if (path.value === null || exists) return
     generation += 1

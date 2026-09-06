@@ -5,7 +5,7 @@ import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import TopBar from '@/components/organisms/TopBar.vue'
+import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
@@ -39,8 +39,8 @@ const TOPBAR_ACTION_LABELS = [SHELL_COPY.open, SHELL_COPY.clone]
 const ROOT = process.cwd()
 const SRC_DIR = resolve(ROOT, 'src')
 const SOURCE_EXTENSIONS = ['.vue', '.ts']
-const TOPBAR_RELATIVE_PATH = join('components', 'organisms', 'TopBar.vue')
-const TOPBAR_SPEC_RELATIVE_PATH = join('components', 'organisms', '__tests__', 'TopBar.spec.ts')
+const TOPBAR_RELATIVE_PATH = join('components', 'organisms', 'GcTopBar.vue')
+const TOPBAR_SPEC_RELATIVE_PATH = join('components', 'organisms', '__tests__', 'GcTopBar.spec.ts')
 const CAPABILITY_PATH = 'src-tauri/capabilities/default.json'
 const TAURI_CONFIG_PATH = 'src-tauri/tauri.conf.json'
 const MAIN_WINDOW_LABEL = 'main'
@@ -63,7 +63,7 @@ function setup() {
   const workspace = useWorkspaceStore(pinia)
   workspace.openRepositoryTab(FIRST_REPO)
   workspace.openRepositoryTab(SECOND_REPO)
-  const wrapper = mount(TopBar, { attachTo: document.body, global: { plugins: [pinia] } })
+  const wrapper = mount(GcTopBar, { attachTo: document.body, global: { plugins: [pinia] } })
   return { wrapper, workspace }
 }
 
@@ -112,7 +112,7 @@ function mainWindow(): WindowConfig {
   return window
 }
 
-describe('TopBar drag region', () => {
+describe('GcTopBar drag region', () => {
   it('marks the header and the flexible spacer as bare drag regions and nothing else', () => {
     const { wrapper } = setup()
     const regions = dragRegions(wrapper)

@@ -8,7 +8,7 @@ import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { REBASE_COPY } from '@/constants/rebase'
 import { WORKTREE_COPY } from '@/constants/worktrees'
@@ -31,7 +31,7 @@ beforeEach(() => {
 function mountView() {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
-  const wrapper = mount(RepositoryView, {
+  const wrapper = mount(GcRepositoryView, {
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })
   return { wrapper, repository, rebase: useRebaseStore(pinia) }

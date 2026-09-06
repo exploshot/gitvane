@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
-import EmptyState from '@/components/molecules/EmptyState.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
@@ -44,7 +44,7 @@ function mountPanel() {
 describe('GcCommitDetailPanel', () => {
   it('asks for a selection before a commit is chosen', () => {
     const { wrapper } = mountPanel()
-    const empty = wrapper.findComponent(EmptyState)
+    const empty = wrapper.findComponent(GcEmptyState)
     expect(empty.exists()).toBe(true)
     expect(empty.props('line')).toBe(REPOSITORY_COPY.noSelection)
     expect(wrapper.findComponent(GcCommitIdentity).exists()).toBe(false)

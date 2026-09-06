@@ -169,7 +169,7 @@ onBeforeUnmount(removeListeners)
 .repository-switchers strong, .branch-trigger span { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-trigger { color: var(--gc-teal); }
 .repository-switchers button:hover { background: var(--gc-elev); }
-.repository-switch-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 8px 24px #0006; font-size: var(--gc-size-12); overflow: hidden; }
+.repository-switch-menu { position: fixed; z-index: 900; display: flex; flex-direction: column; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 8px 24px var(--gc-shadow); font-size: var(--gc-size-12); overflow: hidden; }
 .repository-switch-menu header { display: flex; flex-direction: column; gap: var(--gc-size-8); padding: var(--gc-size-12); border-bottom: 1px solid var(--gc-bd); }
 .repository-switch-menu input { background: var(--gc-bg); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-6) var(--gc-size-8); width: 100%; }
 .switch-options { overflow: auto; min-height: 0; padding: var(--gc-size-4); }

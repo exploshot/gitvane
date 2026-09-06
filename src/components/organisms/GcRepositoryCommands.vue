@@ -113,7 +113,7 @@ button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-siz
 button:hover:not(:disabled) { background: var(--gc-elev); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
-.command-panel { position: absolute; z-index: 40; top: 100%; left: 50%; transform: translateX(-50%); width: min(480px, calc(100vw - 32px)); max-height: 75vh; overflow: auto; padding: var(--gc-size-12); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 8px 24px #0006; }
+.command-panel { position: absolute; z-index: 40; top: 100%; left: 50%; transform: translateX(-50%); width: min(480px, calc(100vw - 32px)); max-height: 75vh; overflow: auto; padding: var(--gc-size-12); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-panel); color: var(--gc-tx); box-shadow: 0 8px 24px var(--gc-shadow); }
 header { display: flex; align-items: center; justify-content: space-between; }
 form { display: flex; flex-direction: column; gap: var(--gc-size-8); margin-top: var(--gc-size-8); }
 label { display: flex; flex-direction: column; gap: var(--gc-size-4); min-width: 0; }

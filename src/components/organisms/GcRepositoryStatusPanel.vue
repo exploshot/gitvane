@@ -3,7 +3,7 @@ import { storeToRefs } from 'pinia'
 import { ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
@@ -35,7 +35,7 @@ const scrollbarWidth = useScrollbarWidth(listRef)
     <template v-if="loadState === 'ready' && valid">
       <GcWorkingTreeHeader :style="{ marginRight: `${scrollbarWidth}px` }" />
       <div v-if="clean" data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
-        <EmptyState icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
+        <GcEmptyState icon="check" :line="REPOSITORY_STATUS_COPY.clean" />
       </div>
       <ul v-else ref="listRef" data-ui="working-tree-scroll" class="min-h-0 flex-1 overflow-y-auto">
         <GcWorkingTreeRow
@@ -62,13 +62,13 @@ const scrollbarWidth = useScrollbarWidth(listRef)
       </ul>
     </template>
     <div v-else data-ui="working-tree-notice" class="min-h-0 flex-1 overflow-y-auto">
-      <EmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
-      <EmptyState v-else-if="loadState === 'loading'" icon="clock" :line="REPOSITORY_COPY.loading" />
+      <GcEmptyState v-if="loadState === 'idle'" icon="repository" :line="REPOSITORY_STATUS_COPY.idle" />
+      <GcEmptyState v-else-if="loadState === 'loading'" icon="clock" :line="REPOSITORY_COPY.loading" />
       <div v-else-if="loadState === 'error'" role="alert">
-        <EmptyState icon="failed" :line="REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
+        <GcEmptyState icon="failed" :line="REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
         <p v-if="error" class="px-gc-8 pb-gc-12 font-mono text-gc-11 text-red">{{ error.code }}</p>
       </div>
-      <EmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="SHELL_COPY.invalidDto" />
+      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="SHELL_COPY.invalidDto" />
     </div>
   </section>
 </template>

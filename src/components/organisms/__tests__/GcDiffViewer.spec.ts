@@ -7,7 +7,7 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { useRepositoryStore } from '@/stores/repository'
@@ -184,7 +184,7 @@ describe('GcDiffViewer', () => {
   })
 
   it('opens the explicit comparison tool and restores repository status on return', async () => {
-    const wrapper = mount(RepositoryView, {
+    const wrapper = mount(GcRepositoryView, {
       global: { plugins: [createPinia()], stubs: { GcCommitGraphList: true, GcRepositoryStatusPanel: true } },
     })
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)

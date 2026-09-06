@@ -284,3 +284,52 @@ describe('conflict store submission', () => {
     expect(Object.keys(store.choices)).toEqual([bothModified.path])
   })
 })
+
+describe('conflict store repository switching', () => {
+  const OTHER_REPO = '/other-repo'
+
+  it('keeps a typed merge draft across a switch to another repository and back', async () => {
+    const store = await readyStore()
+    const draftText = 'let merged = 999;\n'
+    store.chooseSide(bothModified.path, 'merged')
+    store.updateMergedText(bothModified.path, draftText)
+    expect(store.mergedText[bothModified.path]).toBe(draftText)
+
+    commands.getMergeConflicts.mockResolvedValueOnce({ status: 'ok', data: [addAdd] })
+    await store.loadConflicts(OTHER_REPO)
+    expect(store.repoPath).toBe(OTHER_REPO)
+    expect(store.mergedText[bothModified.path]).toBeUndefined()
+
+    commands.getMergeConflicts.mockResolvedValueOnce({ status: 'ok', data: conflicts })
+    await store.loadConflicts(REPO)
+
+    expect(store.repoPath).toBe(REPO)
+    expect(store.mergedText[bothModified.path]).toBe(draftText)
+    expect(store.choices[bothModified.path]).toBe('merged')
+  })
+
+  it('clears submitting instead of wedging it when the repository switches mid-submit', async () => {
+    const store = await readyStore()
+    resolveEverything(store)
+    expect(store.canSubmit).toBe(true)
+
+    let releaseSubmit: (value: { status: 'ok'; data: null }) => void = () => undefined
+    commands.resolveMergeConflicts.mockImplementation(() => new Promise((resolve) => { releaseSubmit = resolve }))
+
+    const submitPromise = store.submit()
+    expect(store.submitting).toBe(true)
+
+    commands.getMergeConflicts.mockResolvedValueOnce({ status: 'ok', data: [addAdd] })
+    await store.loadConflicts(OTHER_REPO)
+
+    expect(store.submitting).toBe(false)
+    expect(store.repoPath).toBe(OTHER_REPO)
+
+    releaseSubmit({ status: 'ok', data: null })
+    await expect(submitPromise).resolves.toBe(false)
+
+    expect(store.submitting).toBe(false)
+    store.chooseSide(addAdd.path, 'theirs')
+    expect(store.canSubmit).toBe(true)
+  })
+})

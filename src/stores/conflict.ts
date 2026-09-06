@@ -26,6 +26,8 @@ interface ConflictTabState {
 
 interface ConflictTabHandles {
   generation: number
+  draftMergedText: Record<string, Record<string, string>>
+  draftChoices: Record<string, Record<string, ConflictChoiceKind>>
 }
 
 interface ConflictTabSlice {
@@ -56,7 +58,7 @@ function initialTabState(): ConflictTabState {
 }
 
 function initialTabHandles(): ConflictTabHandles {
-  return { generation: 0 }
+  return { generation: 0, draftMergedText: {}, draftChoices: {} }
 }
 
 function snapshotTabState(source: ConflictTabState): ConflictTabState {
@@ -76,7 +78,11 @@ function snapshotTabState(source: ConflictTabState): ConflictTabState {
 }
 
 function snapshotTabHandles(source: ConflictTabHandles): ConflictTabHandles {
-  return { generation: source.generation }
+  return {
+    generation: source.generation,
+    draftMergedText: source.draftMergedText,
+    draftChoices: source.draftChoices,
+  }
 }
 
 function applyTabState(target: ConflictTabState, source: ConflictTabState): void {
@@ -243,12 +249,21 @@ export const useConflictStore = defineStore('conflict', {
       const tab = this.resolveTab(scope)
       if (tab === null) return
       const generation = ++tab.handles.generation
+      const previousRepoPath = tab.state.repoPath
+      if (previousRepoPath !== null && previousRepoPath !== repoPath) {
+        tab.handles.draftMergedText[previousRepoPath] = { ...tab.state.mergedText }
+        tab.handles.draftChoices[previousRepoPath] = { ...tab.state.choices }
+      }
       tab.state.repoPath = repoPath
       tab.state.loadState = 'loading'
       tab.state.error = null
       tab.state.submitError = null
       tab.state.submitting = false
       tab.state.conflicts = []
+      if (previousRepoPath !== repoPath) {
+        tab.state.mergedText = { ...(tab.handles.draftMergedText[repoPath] ?? {}) }
+        tab.state.choices = { ...(tab.handles.draftChoices[repoPath] ?? {}) }
+      }
       try {
         const result = await commands.getMergeConflicts(repoPath)
         const live = this.resolveTab(scope)

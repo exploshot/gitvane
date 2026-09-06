@@ -3,7 +3,7 @@ import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
@@ -38,7 +38,7 @@ const selectedFilePath = computed(() => {
 
 <template>
   <aside class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel">
-    <EmptyState v-if="selectedCommit === undefined" icon="clock" :line="REPOSITORY_COPY.noSelection" />
+    <GcEmptyState v-if="selectedCommit === undefined" icon="clock" :line="REPOSITORY_COPY.noSelection" />
     <template v-else>
       <div class="px-gc-16 pt-gc-16">
         <h2 class="text-gc-14_5 font-semibold leading-gc-subject text-tx">{{ selectedCommit.summary }}</h2>
@@ -75,7 +75,7 @@ const selectedFilePath = computed(() => {
       <p v-else-if="commitDiffError !== null" class="px-gc-16 py-gc-12 text-gc-12 text-red">
         {{ commitDiffError.code }}: {{ commitDiffError.message }}
       </p>
-      <EmptyState
+      <GcEmptyState
         v-else-if="pathedFiles.length === 0"
         icon="file"
         :line="REPOSITORY_COPY.noFiles"
@@ -97,7 +97,7 @@ const selectedFilePath = computed(() => {
           :file="selectedDiffFile"
           :path="selectedFilePath"
         />
-        <EmptyState v-else-if="inlineDiff" icon="file" :line="REPOSITORY_COPY.noFileSelection" />
+        <GcEmptyState v-else-if="inlineDiff" icon="file" :line="REPOSITORY_COPY.noFileSelection" />
       </template>
     </template>
   </aside>

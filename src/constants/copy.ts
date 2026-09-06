@@ -77,6 +77,9 @@ export const SHELL_COPY = {
   ipcFailed: 'IPC invocation failed',
   invalidDto: 'IPC response shape did not match the expected DTO',
   changes: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`,
+  sessionDegraded: 'Session persistence is degraded',
+  sessionDegradedAction: 'Review in Settings',
+  dismiss: 'Dismiss',
 } as const
 
 export const DASHBOARD_COPY = {

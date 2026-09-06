@@ -2,15 +2,15 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
-import NavigationRail from '@/components/organisms/NavigationRail.vue'
-import StatusBar from '@/components/organisms/StatusBar.vue'
-import TopBar from '@/components/organisms/TopBar.vue'
+import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
+import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
+import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import AppShell from '@/components/templates/AppShell.vue'
-import AgentsView from '@/components/views/AgentsView.vue'
-import DashboardView from '@/components/views/DashboardView.vue'
-import PullRequestsView from '@/components/views/PullRequestsView.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
-import SettingsView from '@/components/views/SettingsView.vue'
+import GcAgentsView from '@/components/views/GcAgentsView.vue'
+import GcDashboardView from '@/components/views/GcDashboardView.vue'
+import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { SETTINGS_SHORTCUT_KEY } from '@/constants/settings'
@@ -23,11 +23,11 @@ const shell = useShellStore()
 const settings = useSettingsStore()
 const { activeView } = storeToRefs(shell)
 const views = {
-  home: DashboardView,
-  repository: RepositoryView,
-  pullRequests: PullRequestsView,
-  agents: AgentsView,
-  settings: SettingsView,
+  home: GcDashboardView,
+  repository: GcRepositoryView,
+  pullRequests: GcPullRequestsView,
+  agents: GcAgentsView,
+  settings: GcSettingsView,
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -49,9 +49,9 @@ onBeforeUnmount(() => {
 
 <template>
   <AppShell :edge-to-edge="activeView === 'repository' || activeView === 'settings'">
-    <template #rail><NavigationRail /></template>
-    <template #topbar><TopBar /></template>
+    <template #rail><GcNavigationRail /></template>
+    <template #topbar><GcTopBar /></template>
     <component :is="views[activeView]" />
-    <template #statusbar><StatusBar /></template>
+    <template #statusbar><GcStatusBar /></template>
   </AppShell>
 </template>

@@ -9,14 +9,14 @@ import { nextTick } from 'vue'
 import { open } from '@tauri-apps/plugin-dialog'
 
 import App from '@/App.vue'
-import DashboardView from '@/components/views/DashboardView.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
-import PullRequestsView from '@/components/views/PullRequestsView.vue'
-import AgentsView from '@/components/views/AgentsView.vue'
-import RailItem from '@/components/molecules/RailItem.vue'
-import NavigationRail from '@/components/organisms/NavigationRail.vue'
-import StatusBar from '@/components/organisms/StatusBar.vue'
-import TopBar from '@/components/organisms/TopBar.vue'
+import GcDashboardView from '@/components/views/GcDashboardView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
+import GcAgentsView from '@/components/views/GcAgentsView.vue'
+import GcRailItem from '@/components/molecules/GcRailItem.vue'
+import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
+import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
+import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import AppShell from '@/components/templates/AppShell.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import {
@@ -78,7 +78,7 @@ function classToken(classes: string[], prefix: string): string {
 }
 
 function railClasses(): string[] {
-  return mount(NavigationRail, { global: { plugins: [createPinia()] } }).get('nav').classes()
+  return mount(GcNavigationRail, { global: { plugins: [createPinia()] } }).get('nav').classes()
 }
 
 function railTopInsetClasses(platform: string): string[] {
@@ -93,13 +93,13 @@ function trafficLightPosition(): { x: number; y: number } {
   return position
 }
 
-describe('NavigationRail', () => {
+describe('GcNavigationRail', () => {
   it('renders configured destinations and marks the active page', async () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
     const shell = useShellStore(pinia)
-    const wrapper = mount(NavigationRail, { global: { plugins: [pinia] } })
-    const destinations = wrapper.findAllComponents(RailItem)
+    const wrapper = mount(GcNavigationRail, { global: { plugins: [pinia] } })
+    const destinations = wrapper.findAllComponents(GcRailItem)
 
     expect(destinations.length).toBeGreaterThan(0)
     expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
@@ -132,29 +132,29 @@ describe('NavigationRail', () => {
         stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
       },
     })
-    const views = { home: DashboardView, repository: RepositoryView, pullRequests: PullRequestsView, agents: AgentsView }
-    const header = wrapper.getComponent(TopBar).element
-    const footer = wrapper.getComponent(StatusBar).element
-    const destinations = wrapper.findAllComponents(RailItem)
+    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
+    const header = wrapper.getComponent(GcTopBar).element
+    const footer = wrapper.getComponent(GcStatusBar).element
+    const destinations = wrapper.findAllComponents(GcRailItem)
     expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
     expect(destinations.length).toBeGreaterThan(0)
     expect(wrapper.findAll('main')).toHaveLength(1)
-    expect(wrapper.findAllComponents(TopBar)).toHaveLength(1)
-    expect(wrapper.findAllComponents(StatusBar)).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcTopBar)).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcStatusBar)).toHaveLength(1)
     for (const destination of RAIL_DESTINATIONS) {
-      const item = destinations.find((candidate: VueWrapper<InstanceType<typeof RailItem>>) => candidate.props('label') === SHELL_COPY[destination.view])
+      const item = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY[destination.view])
       expect(item).toBeDefined()
       await item!.get('button').trigger('click')
       expect(wrapper.get('main').findComponent(views[destination.view]).exists()).toBe(true)
       expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
-      expect(wrapper.getComponent(TopBar).element).toBe(header)
-      expect(wrapper.getComponent(StatusBar).element).toBe(footer)
+      expect(wrapper.getComponent(GcTopBar).element).toBe(header)
+      expect(wrapper.getComponent(GcStatusBar).element).toBe(footer)
     }
-    const home = destinations.find((candidate: VueWrapper<InstanceType<typeof RailItem>>) => candidate.props('label') === SHELL_COPY.home)
+    const home = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY.home)
     expect(home).toBeDefined()
     await home!.get('button').trigger('click')
-    expect(wrapper.get('main').findComponent(DashboardView).exists()).toBe(true)
-    expect(wrapper.get('main').findComponent(RepositoryView).exists()).toBe(false)
+    expect(wrapper.get('main').findComponent(GcDashboardView).exists()).toBe(true)
+    expect(wrapper.get('main').findComponent(GcRepositoryView).exists()).toBe(false)
   })
 
   it('opens a repository from the top bar and updates the main and status regions', async () => {
@@ -174,7 +174,7 @@ describe('NavigationRail', () => {
         stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
       },
     })
-    const buttons = wrapper.getComponent(TopBar).findAll('button')
+    const buttons = wrapper.getComponent(GcTopBar).findAll('button')
     expect(buttons.length).toBeGreaterThan(0)
     const openButton = buttons.find((button) => button.text().includes(SHELL_COPY.open))
     expect(openButton).toBeDefined()
@@ -184,10 +184,10 @@ describe('NavigationRail', () => {
     const tab = useWorkspaceStore(pinia).repositoryTabFor('/selected-repository')
     expect(tab).not.toBeNull()
     expect(load).toHaveBeenCalledWith('/selected-repository', tab?.id)
-    expect(wrapper.get('main').findComponent(RepositoryView).exists()).toBe(true)
-    expect(wrapper.getComponent(StatusBar).text()).toContain('main')
-    expect(wrapper.getComponent(StatusBar).text()).toContain(SHELL_COPY.clean)
-    expect(wrapper.getComponent(StatusBar).text()).toContain(SHELL_COPY.encoding)
+    expect(wrapper.get('main').findComponent(GcRepositoryView).exists()).toBe(true)
+    expect(wrapper.getComponent(GcStatusBar).text()).toContain('main')
+    expect(wrapper.getComponent(GcStatusBar).text()).toContain(SHELL_COPY.clean)
+    expect(wrapper.getComponent(GcStatusBar).text()).toContain(SHELL_COPY.encoding)
     const cloneButton = buttons.find((button) => button.text().includes(SHELL_COPY.clone))
     expect(cloneButton).toBeDefined()
     expect(cloneButton!.element.disabled).toBe(true)

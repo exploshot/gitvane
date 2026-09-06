@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 
 import { canonicalRepositoryPath, repositoryTabLabel } from '@/composables/useRepositoryPath'
+import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import {
   FIRST_TAB_SEQUENCE,
   NO_TAB_INDEX,
@@ -10,12 +12,44 @@ import {
   TAB_SEQUENCE_STEP,
   WORKSPACE_TAB_ID_PREFIX,
 } from '@/constants/workspace'
+import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { useConflictStore } from '@/stores/conflict'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import type { DiffFile, IpcError } from '@/types/generated/bindings'
 
 export type TabId = string
+
+// NGG-151: tab-scoped view state, keyed off the tab identity, not held
+// on the single mounted GcRepositoryView instance or its composables.
+export interface WorktreeInspectionViewRecord {
+  path: string | null
+  comparison: WorkingComparison
+  selectedPath: string | null
+  files: DiffFile[]
+  error: IpcError | null
+  pending: boolean
+}
+
+export interface RepositoryTabViewRecord {
+  surface: 'history' | 'changes'
+  search: string
+  graphReveal: GraphRevealTarget | null
+  workingPath: string | null
+  workingRowKey: string | null
+  diffClosed: boolean
+  explorerWidth: number
+  inspectorWidth: number
+  diffHeight: number
+  explorerQuery: string
+  graphScrollTop: number
+  diffScrollTop: number
+  diffScrollLeft: number
+  explorerCollapsed: boolean
+  inspectorCollapsed: boolean
+  focused: boolean
+}
 
 export interface RepositoryWorkspaceTab {
   id: TabId
@@ -31,6 +65,8 @@ interface WorkspaceStoreState {
   tabs: WorkspaceTab[]
   activeTabId: TabId | null
   sequence: number
+  inspectionViews: Record<TabId, WorktreeInspectionViewRecord>
+  repositoryViews: Record<TabId, RepositoryTabViewRecord>
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
@@ -38,6 +74,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     tabs: [],
     activeTabId: null,
     sequence: FIRST_TAB_SEQUENCE,
+    inspectionViews: {},
+    repositoryViews: {},
   }),
   getters: {
     activeTab(state): WorkspaceTab | null {
@@ -102,11 +140,27 @@ export const useWorkspaceStore = defineStore('workspace', {
       tab.available = available
       return true
     },
+    inspectionViewFor(id: TabId): WorktreeInspectionViewRecord | null {
+      return this.inspectionViews[id] ?? null
+    },
+    setInspectionView(id: TabId, view: WorktreeInspectionViewRecord): void {
+      if (this.tabFor(id) === null) return
+      this.inspectionViews[id] = { ...view, files: markRaw(view.files) }
+    },
+    repositoryViewFor(id: TabId): RepositoryTabViewRecord | null {
+      return this.repositoryViews[id] ?? null
+    },
+    setRepositoryView(id: TabId, view: RepositoryTabViewRecord): void {
+      if (this.tabFor(id) === null) return
+      this.repositoryViews[id] = view
+    },
     closeTab(id: TabId): TabId | null {
       const index = this.tabs.findIndex((tab) => tab.id === id)
       if (index === NO_TAB_INDEX) return this.activeTabId
       const closingActive = this.activeTabId === id
       this.tabs.splice(index, SINGLE_TAB_REMOVAL)
+      delete this.inspectionViews[id]
+      delete this.repositoryViews[id]
       const repository = useRepositoryStore()
       const conflict = useConflictStore()
       const rebase = useRebaseStore()

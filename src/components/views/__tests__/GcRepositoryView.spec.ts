@@ -11,7 +11,7 @@ import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -31,13 +31,13 @@ beforeEach(() => {
 function mountView() {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
-  const wrapper = mount(RepositoryView, {
+  const wrapper = mount(GcRepositoryView, {
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })
   return { store, wrapper }
 }
 
-describe('RepositoryView', () => {
+describe('GcRepositoryView', () => {
   it('issues a fresh reveal on every sidebar click and clears a hiding history filter', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ commitGraph: [childCommit] })

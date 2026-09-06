@@ -5,7 +5,7 @@ import { nextTick } from 'vue'
 
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -243,7 +243,7 @@ describe('GcRepositoryStatusPanel', () => {
   it('mounts the ready graph and working tree together through the view slot', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
-    const wrapper = mount(RepositoryView, {
+    const wrapper = mount(GcRepositoryView, {
       global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
     })
     expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)

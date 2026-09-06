@@ -91,7 +91,7 @@ function closeTab(tabId: TabId): void {
       :data-member-id="DASHBOARD_MEMBER_ID"
       :aria-current="isDashboardCurrent() ? 'true' : undefined"
       :class="isDashboardCurrent() ? WORKSPACE_TAB_SURFACE_CLASSES.current : WORKSPACE_TAB_SURFACE_CLASSES.inactive"
-      class="flex h-full shrink-0 items-center gap-gc-7 border-b-2 px-gc-16 text-gc-12 focus-visible:outline focus-visible:outline-ac"
+      class="flex h-full shrink-0 items-center gap-[var(--gc-shell-tab-gap)] border-b-2 px-[var(--gc-shell-tab-padding-x)] text-gc-12 focus-visible:outline focus-visible:outline-ac"
       @click="selectDashboard"
     >
       <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />

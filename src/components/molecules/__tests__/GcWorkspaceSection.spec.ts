@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcWorkspaceRow from '@/components/molecules/GcWorkspaceRow.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -74,16 +74,16 @@ describe('GcWorkspaceRow', () => {
   })
 })
 
-describe('EmptyState', () => {
+describe('GcEmptyState', () => {
   it('shows only the line when no detail explains the gap', () => {
-    const wrapper = mount(EmptyState, { props: { icon: 'stash', line: REPOSITORY_COPY.noStashes } })
+    const wrapper = mount(GcEmptyState, { props: { icon: 'stash', line: REPOSITORY_COPY.noStashes } })
     expect(wrapper.findAll('p')).toHaveLength(1)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noStashes)
     expect(wrapper.getComponent(GcIcon).props('name')).toBe('stash')
   })
 
   it('shows the detail that names the missing core capability', () => {
-    const wrapper = mount(EmptyState, {
+    const wrapper = mount(GcEmptyState, {
       props: { icon: 'stash', line: REPOSITORY_COPY.noStashes, detail: REPOSITORY_COPY.noStashCommand },
     })
     const paragraphs = wrapper.findAll('p')

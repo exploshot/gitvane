@@ -42,13 +42,15 @@ import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
-import type { TabId } from '@/stores/workspace'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, remoteNames, status,
   diffFiles, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
+const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const inspection = useWorktreeInspection()
 const { path: inspectionPath, comparison: inspectionComparison, files: inspectionFiles,
@@ -160,14 +162,53 @@ watch(
     else if (selectedSha.value === null && diffLoadState.value !== 'idle') void repository.loadDiff(true)
   },
 )
-watch(selectedPath, () => { diffClosed.value = false })
-watch(() => [repoPath.value, repository.activeTabId], () => {
-  graphReveal.value = null; settingsOpen.value = false; tab.value = 'history'; focused.value = false
-  workingPath.value = null; workingRowKey.value = null; diffClosed.value = false
-  search.value = ''; explorerQuery.value = ''; graphScrollTop.value = 0; diffScrollTop.value = 0; diffScrollLeft.value = 0
-  leftWidth.value = REPO_LAYOUT.explorer; rightWidth.value = REPO_LAYOUT.inspector; diffHeight.value = REPO_LAYOUT.diff
-  leftCollapsed.value = false; rightCollapsed.value = false
-})
+let viewOwnerTab = repository.activeTabId
+let viewRestoreGeneration = 0
+watch(selectedPath, () => { if (repository.activeTabId === viewOwnerTab) diffClosed.value = false })
+function snapshotRepositoryView(): RepositoryTabViewRecord {
+  return {
+    surface: tab.value, search: search.value, graphReveal: graphReveal.value,
+    workingPath: workingPath.value, workingRowKey: workingRowKey.value, diffClosed: diffClosed.value,
+    explorerWidth: leftWidth.value, inspectorWidth: rightWidth.value, diffHeight: diffHeight.value,
+    explorerQuery: explorerQuery.value, graphScrollTop: graphScrollTop.value,
+    diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
+    explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, focused: focused.value,
+  }
+}
+function applyRepositoryView(view: RepositoryTabViewRecord | null): void {
+  tab.value = view?.surface ?? 'history'
+  search.value = view?.search ?? ''
+  graphReveal.value = view?.graphReveal ?? null
+  workingPath.value = view?.workingPath ?? null
+  workingRowKey.value = view?.workingRowKey ?? null
+  diffClosed.value = view?.diffClosed ?? false
+  leftWidth.value = view?.explorerWidth ?? REPO_LAYOUT.explorer
+  rightWidth.value = view?.inspectorWidth ?? REPO_LAYOUT.inspector
+  diffHeight.value = view?.diffHeight ?? REPO_LAYOUT.diff
+  explorerQuery.value = view?.explorerQuery ?? ''
+  graphScrollTop.value = view?.graphScrollTop ?? 0
+  diffScrollTop.value = view?.diffScrollTop ?? 0
+  diffScrollLeft.value = view?.diffScrollLeft ?? 0
+  leftCollapsed.value = view?.explorerCollapsed ?? false
+  rightCollapsed.value = view?.inspectorCollapsed ?? false
+  focused.value = view?.focused ?? false
+}
+// NGG-151: a repo reload within the same tab resets this view; a genuine
+// tab switch parks it under the outgoing tab and restores the incoming one.
+watch(
+  () => [repository.activeTabId, repoPath.value] as const,
+  (current, previous) => {
+    const [currentTabId] = current
+    const previousTabId = previous?.[0] ?? null
+    const generation = ++viewRestoreGeneration
+    if (previousTabId !== null && previousTabId !== currentTabId) workspace.setRepositoryView(previousTabId, snapshotRepositoryView())
+    viewOwnerTab = currentTabId
+    settingsOpen.value = false
+    applyRepositoryView(previousTabId === currentTabId || currentTabId === null ? null : workspace.repositoryViewFor(currentTabId))
+    void restoreScroll({ graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value },
+      () => generation === viewRestoreGeneration && repository.activeTabId === currentTabId)
+  },
+)
 
 function scrollPosition(value: number): number { return Math.max(0, Math.min(VIEW_STATE_MAX_UNSIGNED, Math.round(value))) }
 function captureScroll(event: Event): void {
@@ -192,7 +233,7 @@ function captureView(): WorktreeViewState {
       explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
   }
 }
-async function restoreScroll(state: NormalizedWorktreeViewState, current: () => boolean): Promise<void> {
+async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScrollTop' | 'diffScrollTop' | 'diffScrollLeft'>, current: () => boolean): Promise<void> {
   graphScrollTop.value = state.graphScrollTop
   diffScrollTop.value = state.diffScrollTop
   diffScrollLeft.value = state.diffScrollLeft

@@ -2,8 +2,8 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import RepoCard from '@/components/molecules/RepoCard.vue'
-import DashboardView from '@/components/views/DashboardView.vue'
+import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
+import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
@@ -21,11 +21,11 @@ function mountDashboard() {
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
   const recent = useRecentRepositories(pinia)
-  const wrapper = mount(DashboardView, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcDashboardView, { global: { plugins: [pinia] } })
   return { wrapper, repository, shell, recent }
 }
 
-describe('DashboardView', () => {
+describe('GcDashboardView', () => {
   it('shows local scope and explicit unavailable integrations without fabricated counts', () => {
     vi.useFakeTimers()
     const now = new Date(2026, 8, 4, 9)
@@ -67,16 +67,16 @@ describe('DashboardView', () => {
     repository.$patch({ repoPath: '/work/active', loadState: 'ready', selectedSha: 'selected', selectedPath: 'file.rs' })
     const load = vi.spyOn(repository, 'loadRepository')
     await wrapper.vm.$nextTick()
-    expect(wrapper.findAllComponents(RepoCard)).toHaveLength(2)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(2)
     await wrapper.get('input[type="search"]').setValue('ACTIVE')
-    expect(wrapper.findAllComponents(RepoCard)).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(1)
     await wrapper.get('button[aria-label="Resume: active"]').trigger('click')
     expect(load).not.toHaveBeenCalled()
     expect(shell.activeView).toBe('repository')
     expect(repository.selectedSha).toBe('selected')
     expect(repository.selectedPath).toBe('file.rs')
     await wrapper.get('input[type="search"]').setValue('absent')
-    expect(wrapper.findAllComponents(RepoCard)).toHaveLength(0)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(0)
     expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
   })
 
@@ -85,7 +85,7 @@ describe('DashboardView', () => {
     recent.recordRepository('/work/repo', 1)
     repository.$patch({ repoPath: '/work/repo', loadState: 'ready', status: { head: 'main', headSha: null, detached: false, entries: [] }, stagingError: { code: 'ipc', message: 'Refresh unavailable' } })
     await wrapper.vm.$nextTick()
-    const card = wrapper.getComponent(RepoCard)
+    const card = wrapper.getComponent(GcRepoCard)
     expect(card.text()).toContain(WORKSPACE_COPY.unavailable)
     expect(card.text()).not.toContain('clean')
   })

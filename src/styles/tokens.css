@@ -180,7 +180,38 @@
   --gc-line-diff: 1.7;
   --gc-dashboard-columns: 1.35fr 1fr;
   --gc-icon-stroke: 1.7;
+  --gc-shell-topbar-height: var(--gc-size-60);
+  --gc-shell-topbar-gap: var(--gc-size-14);
+  --gc-shell-topbar-padding-x: var(--gc-size-28);
+  --gc-shell-statusbar-height: var(--gc-size-28);
+  --gc-shell-statusbar-gap: var(--gc-size-14);
+  --gc-shell-statusbar-padding-x: var(--gc-size-14);
+  --gc-shell-rail-gap: var(--gc-size-4);
+  --gc-shell-rail-item-padding-y: var(--gc-size-9);
+  --gc-shell-rail-bottom-padding: var(--gc-size-10);
+  --gc-shell-rail-bottom-gap: var(--gc-size-14);
+  --gc-shell-tab-gap: var(--gc-size-7);
+  --gc-shell-tab-padding-x: var(--gc-size-16);
+  --gc-shell-tab-member-padding-x: var(--gc-size-8);
+  --gc-shell-tab-close-inset: var(--gc-size-10);
   line-height: var(--gc-line-body);
+}
+
+[data-gc-density='compact'] {
+  --gc-shell-topbar-height: var(--gc-size-44);
+  --gc-shell-topbar-gap: var(--gc-size-7);
+  --gc-shell-topbar-padding-x: var(--gc-size-16);
+  --gc-shell-statusbar-height: var(--gc-size-20);
+  --gc-shell-statusbar-gap: var(--gc-size-7);
+  --gc-shell-statusbar-padding-x: var(--gc-size-7);
+  --gc-shell-rail-gap: var(--gc-size-2);
+  --gc-shell-rail-item-padding-y: var(--gc-size-4);
+  --gc-shell-rail-bottom-padding: var(--gc-size-4);
+  --gc-shell-rail-bottom-gap: var(--gc-size-7);
+  --gc-shell-tab-gap: var(--gc-size-4);
+  --gc-shell-tab-padding-x: var(--gc-size-8);
+  --gc-shell-tab-member-padding-x: var(--gc-size-4);
+  --gc-shell-tab-close-inset: var(--gc-size-5);
 }
 
 body {

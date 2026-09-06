@@ -4,10 +4,10 @@ import { computed, ref } from 'vue'
 
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
-import AheadBehind from '@/components/molecules/AheadBehind.vue'
-import BranchChip from '@/components/molecules/BranchChip.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
-import RepoCard from '@/components/molecules/RepoCard.vue'
+import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
+import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import { useRepositoryStatusGroups } from '@/composables/useRepositoryStatusGroups'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
@@ -44,10 +44,10 @@ function repositoryName(path: string): string {
     <div v-if="repositories.length > 0" class="border-b border-bd p-gc-10">
       <input v-model="query" type="search" :aria-label="WORKSPACE_COPY.filter" :placeholder="WORKSPACE_COPY.filter" class="h-gc-30 w-full rounded-gc-6 border border-bd bg-bg px-gc-10 text-gc-12 outline-none focus:border-ac">
     </div>
-    <EmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
+    <GcEmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
     <p v-else-if="visibleRepositories.length === 0" class="p-gc-14 text-gc-12 text-tx2">{{ WORKSPACE_COPY.noMatches }}</p>
     <div v-else class="divide-y divide-bd">
-      <RepoCard
+      <GcRepoCard
         v-for="recent in visibleRepositories"
         :key="recent.path"
         :path="recent.path"
@@ -59,16 +59,16 @@ function repositoryName(path: string): string {
         @open="openPath(recent.path)"
       >
         <template v-if="recent.path === repoPath && loadState === 'ready' && status?.head" #branch>
-          <BranchChip :name="status.head" />
+          <GcBranchChip :name="status.head" />
         </template>
         <template v-if="recent.path === repoPath && loadState === 'ready' && status && valid && !stagingError" #status>
-          <AheadBehind :ahead="currentBranch?.ahead" :behind="currentBranch?.behind" :changes="status.entries.length" />
+          <GcAheadBehind :ahead="currentBranch?.ahead" :behind="currentBranch?.behind" :changes="status.entries.length" />
           <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
         </template>
         <template v-else-if="recent.path === repoPath && loadState === 'ready'" #status>
           <span class="text-amber">{{ WORKSPACE_COPY.unavailable }}</span>
         </template>
-      </RepoCard>
+      </GcRepoCard>
     </div>
     <p class="border-t border-bd px-gc-14 py-gc-10 text-gc-10_5 text-tx3">{{ WORKSPACE_COPY.sourceScope }}</p>
     <p v-if="storageUnavailable" role="status" class="mt-gc-12 text-gc-11_5 text-amber">{{ DASHBOARD_COPY.storageUnavailable }}</p>

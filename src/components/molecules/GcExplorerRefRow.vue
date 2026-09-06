@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
-import AheadBehind from '@/components/molecules/AheadBehind.vue'
+import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import type { ExplorerWorktree } from '@/composables/useExplorer'
 import type { BranchRef } from '@/types/generated/bindings'
 
@@ -19,7 +19,7 @@ const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string
       data-ui="explorer-select-ref"
       @click="emit('select', branch.targetSha)"
     >
-      <AheadBehind v-if="branch.kind === 'localBranch'" :ahead="branch.ahead" :behind="branch.behind" />
+      <GcAheadBehind v-if="branch.kind === 'localBranch'" :ahead="branch.ahead" :behind="branch.behind" />
     </GcExplorerAction>
     <div v-if="worktrees.length > 0" class="flex flex-wrap gap-gc-2 pl-gc-22">
       <GcExplorerWorktreeBadge

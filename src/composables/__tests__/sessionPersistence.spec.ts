@@ -5,7 +5,9 @@ import { nextTick } from 'vue'
 import {
   persistSession,
   resetSessionPersistence,
+  retrySessionPersistence,
   restoreSession,
+  SESSION_READ_MAX_ATTEMPTS,
   sessionSnapshot,
   useSessionPersistence,
 } from '@/composables/useSessionPersistence'
@@ -67,15 +69,23 @@ describe('session restore', () => {
     expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
   })
 
-  it('keeps persistence disarmed when the saved session cannot be read', async () => {
+  it('retains an unread session after bounded retries and supports an explicit restore retry', async () => {
     enableRestore()
+    stubLoadRepository(null)
     commands.getWorkspaceSession.mockRejectedValue(new Error('corrupt record'))
     useSessionPersistence()
     expect(await restoreSession()).toBe(false)
-    useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
+    expect(commands.getWorkspaceSession).toHaveBeenCalledTimes(SESSION_READ_MAX_ATTEMPTS)
+    useWorkspaceStore().openRepositoryTab('/Volumes/repos/new-work')
     await nextTick()
     expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
     expect(useSettingsStore().sessionError).toContain('corrupt record')
+    commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
+    expect(await retrySessionPersistence()).toBe(true)
+    const paths = useWorkspaceStore().tabs.map(tab => tab.repoPath)
+    expect(paths.length).toBeGreaterThan(session.tabs.length)
+    expect(paths).toEqual(expect.arrayContaining(session.tabs.map(tab => tab.repositoryPath)))
+    expect(useSettingsStore().sessionError).toBeNull()
   })
 
   it('does not restore when the setting is off', async () => {

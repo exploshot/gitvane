@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import { retrySessionPersistence } from '@/composables/useSessionPersistence'
 import {
   DEFAULT_SETTINGS_SECTION,
   DENSITY_OPTIONS,
@@ -39,6 +40,11 @@ import type { SurfaceDensity } from '@/types/generated/bindings'
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { settings: values, store, application, error, sessionError, density, busy } = storeToRefs(settings)
+const retryingSession = ref(false)
+async function retrySession(): Promise<void> {
+  retryingSession.value = true
+  try { await retrySessionPersistence() } finally { retryingSession.value = false }
+}
 const section = ref<SettingsSectionId>(DEFAULT_SETTINGS_SECTION)
 
 const current = computed<SettingsSection>(
@@ -81,7 +87,10 @@ function toggleRestore(event: Event): void {
     </header>
     <div v-if="error !== null || sessionError !== null" :class="SETTINGS_ALERTS_CLASSES">
       <p v-if="error !== null" role="alert" :class="SETTINGS_ERROR_CLASSES">{{ error }}</p>
-      <p v-if="sessionError !== null" role="alert" :class="SETTINGS_ERROR_CLASSES">{{ sessionError }}</p>
+      <div v-if="sessionError !== null" class="flex items-center gap-gc-12">
+        <p role="alert" :class="SETTINGS_ERROR_CLASSES">{{ sessionError }}</p>
+        <button type="button" :disabled="retryingSession" class="shrink-0 rounded-gc-4 border border-bd px-gc-8 py-gc-4 text-gc-12" @click="retrySession">{{ SETTINGS_COPY.retrySession }}</button>
+      </div>
     </div>
     <div :class="SETTINGS_BODY_CLASSES">
       <nav :class="SETTINGS_NAV_CLASSES" :aria-label="SETTINGS_COPY.title">

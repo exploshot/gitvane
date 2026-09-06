@@ -59,6 +59,7 @@ export const FIRST_PERSIST_GENERATION = 0
 
 export const SETTINGS_COPY = {
   title: 'Settings',
+  retrySession: 'Retry session recovery',
   back: 'Close settings',
   open: 'Open settings',
   loading: 'Loading settings…',

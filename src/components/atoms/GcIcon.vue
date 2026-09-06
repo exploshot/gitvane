@@ -27,6 +27,7 @@ const paths: Record<IconName, string> = {
   file: 'M14 3v4a1 1 0 0 0 1 1h4 M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2Z',
   copy: 'M8 8h12v12H8Z M16 8V4H4v12h4',
   chevron: 'm6 9 6 6 6-6',
+  close: 'M6 6l12 12M18 6l-12 12',
 }
 </script>
 

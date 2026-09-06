@@ -2,6 +2,7 @@
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import SearchField from '@/components/molecules/SearchField.vue'
+import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { SHELL_COPY } from '@/constants/copy'
 
@@ -11,6 +12,7 @@ const { openRepository, opening, error } = useOpenRepository()
 <template>
   <header class="flex h-full items-center gap-gc-14 border-b border-bd bg-topbar px-gc-28">
     <span class="text-gc-15 font-bold">{{ SHELL_COPY.brand }}</span>
+    <GcWorkspaceTabs />
     <div class="flex-1" />
     <SearchField class="hidden lg:flex" />
     <span v-if="error" role="alert" class="text-gc-12 text-red">{{ error }}</span>

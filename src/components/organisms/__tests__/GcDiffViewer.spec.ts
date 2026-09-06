@@ -108,7 +108,7 @@ describe('GcDiffViewer', () => {
     await flushPromises()
     expect(getDiff).toHaveBeenCalledTimes(1)
     expect(getDiff).toHaveBeenCalledWith('/repo', kind === 'treeToTree'
-      ? { kind, old_sha: 'old-sha', new_sha: 'new-sha' } : { kind })
+      ? { kind, oldSha: 'old-sha', newSha: 'new-sha' } : { kind })
     const hunks = wrapper.findAllComponents(GcVirtualDiff)
     expect(hunks.length).toBeGreaterThan(0)
     expect(hunks).toHaveLength(1)

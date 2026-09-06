@@ -110,7 +110,7 @@ describe('NGG-80 staging surfaces', () => {
   it.each<{ target: DiffTarget; verbs: string[] }>([
     { target: { kind: 'workdirToIndex' }, verbs: ['stage', 'discard'] },
     { target: { kind: 'indexToHead' }, verbs: ['unstage'] },
-    { target: { kind: 'treeToTree', old_sha: 'old', new_sha: 'new' }, verbs: [] },
+    { target: { kind: 'treeToTree', oldSha: 'old', newSha: 'new' }, verbs: [] },
   ])('offers only valid hunk verbs for $target.kind', ({ target, verbs }) => {
     const { store, global } = setup()
     store.diffTarget = target

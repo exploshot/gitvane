@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 pub mod dispatch;
+pub mod feedback;
 
 use dispatch::{run_git_operation, run_repository_job, run_repository_operation, GitOperationKind};
 use shared_types::{

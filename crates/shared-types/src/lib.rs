@@ -166,6 +166,7 @@ pub struct DiffContextRequest {
 pub enum DiffTarget {
     WorkdirToIndex,
     IndexToHead,
+    #[serde(rename_all = "camelCase")]
     TreeToTree { old_sha: String, new_sha: String },
 }
 
@@ -552,3 +553,5 @@ pub struct RebaseRecovery {
     pub can_abort: bool,
     pub detail: String,
 }
+mod feedback;
+pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt};

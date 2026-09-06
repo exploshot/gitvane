@@ -14,7 +14,8 @@ const CARGO_TARGET_PATH = '/src/target'
 const CARGO_TARGET_VOLUME = 'ngg-cargo-target'
 const GENERATED_TYPES_TARGET_VOLUME = 'ngg-cargo-target-generated-types'
 const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**']
-const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri.conf.json', 'index.html']
+const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'index.html']
+const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri.conf.json']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
 const ESLINT_SOURCE_IGNORE = ['dist/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**']
 const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
@@ -63,8 +64,7 @@ export class Ci {
 
   @func()
   async tauriMcpTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.nodeContainer(source)
-      .withWorkdir('/src/tools/tauri-mcp')
+    return this.nodeContainer(source.directory('tools/tauri-mcp'))
       .withEnvVariable('CI', 'true')
       .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'])
       .withExec(['node', '--test', 'tests/runtime.test.mjs'])
@@ -307,6 +307,7 @@ export class Ci {
   @func()
   async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.frontendContainer(source)
+      .withDirectory('/src', dag.directory().withDirectory('/', source, { include: FRONTEND_TEST_SOURCE }))
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'test'])
       .stdout()

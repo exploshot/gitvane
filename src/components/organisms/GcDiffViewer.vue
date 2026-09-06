@@ -39,10 +39,10 @@ function selectTarget(event: Event): void {
   if (!(event.target instanceof HTMLSelectElement)) return
   const kind = event.target.value
   if (kind === 'workdirToIndex' || kind === 'indexToHead') store.setDiffTarget({ kind })
-  else if (kind === 'treeToTree') store.setDiffTarget({ kind, old_sha: '', new_sha: '' })
+  else if (kind === 'treeToTree') store.setDiffTarget({ kind, oldSha: '', newSha: '' })
 }
 
-function updateSha(event: Event, field: 'old_sha' | 'new_sha'): void {
+function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
   if (!(event.target instanceof HTMLInputElement) || diffTarget.value.kind !== 'treeToTree') return
   store.setDiffTarget({ ...diffTarget.value, [field]: event.target.value })
 }
@@ -62,11 +62,11 @@ function updateSha(event: Event, field: 'old_sha' | 'new_sha'): void {
         <template v-if="diffTarget.kind === 'treeToTree'">
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.oldSha }}
-            <input :value="diffTarget.old_sha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'old_sha')">
+            <input :value="diffTarget.oldSha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'oldSha')">
           </label>
           <label class="flex min-w-0 flex-col gap-gc-4 text-gc-12">
             {{ DIFF_COPY.newSha }}
-            <input :value="diffTarget.new_sha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'new_sha')">
+            <input :value="diffTarget.newSha" required class="min-w-0 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx" @input="updateSha($event, 'newSha')">
           </label>
         </template>
         <GcButton :disabled="repoPath === null" @click="store.loadDiff()">{{ DIFF_COPY.load }}</GcButton>

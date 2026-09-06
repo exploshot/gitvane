@@ -27,8 +27,8 @@ export function isDiffContext(value: unknown): value is DiffContext {
     || !(value.newPathBytes === null || bytes(value.newPathBytes))
     || value.oldPathBytes === null && value.newPathBytes === null || !record(value.target)) return false
   return value.target.kind === 'workdirToIndex' || value.target.kind === 'indexToHead'
-    || value.target.kind === 'treeToTree' && typeof value.target.old_sha === 'string'
-    && typeof value.target.new_sha === 'string'
+    || value.target.kind === 'treeToTree' && typeof value.target.oldSha === 'string'
+    && typeof value.target.newSha === 'string'
 }
 
 function initialGaps(file: DiffFile, context: DiffContext): DiffContextGap[] | null {

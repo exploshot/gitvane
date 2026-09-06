@@ -69,7 +69,7 @@ describe('repository store commit selection', () => {
 
     expect(commands.getDiff).toHaveBeenCalledTimes(1)
     expect(commands.getDiff).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'treeToTree', old_sha: rootCommit.sha, new_sha: childCommit.sha,
+      kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
     })
     expect(store.selectedCommit).toEqual(childCommit)
     expect(store.selectedParentSha).toBe(rootCommit.sha)

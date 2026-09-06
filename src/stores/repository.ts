@@ -947,7 +947,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.commitDiffLoadState = 'loading'
       try {
-        const result = await fetchDiff(repoPath, { kind: 'treeToTree', old_sha: parent, new_sha: commit.sha })
+        const result = await fetchDiff(repoPath, { kind: 'treeToTree', oldSha: parent, newSha: commit.sha })
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.commitDiffGeneration) return
         if (result.status === 'error') {
@@ -1002,7 +1002,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (!preserve) tab.state.diffFiles = []
       tab.state.diffError = null
       tab.state.diffLoadState = 'loading'
-      if (repoPath === null || (target.kind === 'treeToTree' && (!target.old_sha.trim() || !target.new_sha.trim()))) {
+      if (repoPath === null || (target.kind === 'treeToTree' && (!target.oldSha.trim() || !target.newSha.trim()))) {
         tab.state.diffLoadState = 'error'
         tab.state.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
         return

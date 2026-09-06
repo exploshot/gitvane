@@ -4,6 +4,8 @@ pub mod repository_watch;
 
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        ipc::feedback::get_feedback_kinds,
+        ipc::feedback::submit_feedback,
         ipc::get_commit_graph,
         ipc::get_commit_graph_page,
         ipc::get_job_progress,

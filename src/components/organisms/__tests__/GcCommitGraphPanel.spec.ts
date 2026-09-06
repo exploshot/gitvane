@@ -86,7 +86,7 @@ describe('GcCommitGraphPanel', () => {
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(commands.getDiff).toHaveBeenCalledTimes(1)
     expect(commands.getDiff).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'treeToTree', old_sha: rootCommit.sha, new_sha: childCommit.sha,
+      kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
     })
     expect(wrapper.getComponent({ name: LIST_NAME }).props('selectedSha')).toBe(childCommit.sha)
   })

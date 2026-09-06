@@ -12,3 +12,7 @@ path = "src/lib.rs"
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
 keyring = { workspace = true }
+shared-types = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }

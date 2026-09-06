@@ -80,7 +80,7 @@ describe('repository diff slice', () => {
     const store = useRepositoryStore()
     store.repoPath = '/repo'
     const request = store.loadDiff()
-    store.setDiffTarget({ kind: 'treeToTree', old_sha: 'old', new_sha: 'new' })
+    store.setDiffTarget({ kind: 'treeToTree', oldSha: 'old', newSha: 'new' })
     pending.resolve({ status: 'ok', data: [diffFile] })
     await request
     expect(getDiff).toHaveBeenCalledTimes(1)
@@ -122,7 +122,7 @@ describe('repository diff slice', () => {
   it('rejects blank commit SHA inputs without invoking IPC', async () => {
     const store = useRepositoryStore()
     store.repoPath = '/repo'
-    store.setDiffTarget({ kind: 'treeToTree', old_sha: ' ', new_sha: 'new' })
+    store.setDiffTarget({ kind: 'treeToTree', oldSha: ' ', newSha: 'new' })
     await store.loadDiff()
     expect(store.diffLoadState).toBe('error')
     expect(store.diffError?.message).toBe(DIFF_COPY.invalidTarget)

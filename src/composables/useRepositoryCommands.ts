@@ -1,0 +1,120 @@
+import { computed, onScopeDispose, ref, watch } from 'vue'
+
+import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND } from '@/constants/repositoryCommands'
+import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
+import type { IpcError, RemoteEntry, Result } from '@/types/generated/bindings'
+
+const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
+const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+export function useRepositoryCommands() {
+  const repository = useRepositoryStore()
+  const pending = ref(false)
+  const error = ref<string | null>(null)
+  const notice = ref<string | null>(null)
+  const remotes = ref<RemoteEntry[]>([])
+  const remotesLoading = ref(false)
+  let epoch = 0
+  let remoteRequest = 0
+  const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
+    || repository.branchCheckoutPending || repository.worktreeMutationPending || Object.values(repository.stagingPending).some(Boolean))
+  const stagedCount = computed(() => repository.status?.entries.filter(entry => !['unmodified', 'ignored', 'untracked', 'conflicted'].includes(entry.indexStatus)).length ?? 0)
+  const deletableBranches = computed(() => repository.localBranches.filter(branch => !branch.isHead
+    && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
+  watch(() => [repository.repoPath, repository.activeTabId, repository.loadGeneration], () => {
+    epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false
+  })
+  onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
+
+  async function execute(action: (path: string) => Promise<Result<unknown, IpcError>>, validate: (data: unknown) => boolean): Promise<boolean> {
+    if (busy.value) return false
+    const scope = repository.activeTabId
+    const original = repository.resolveTab(scope)
+    if (original === null || original.state.repoPath === null) return false
+    const path = original.state.repoPath
+    const generation = original.handles.loadGeneration
+    const requestEpoch = epoch
+    let lockReleased = false
+    const current = () => {
+      const slice = repository.resolveTab(scope)
+      return slice !== null && slice.state.repoPath === path && slice.handles.loadGeneration === generation ? slice : null
+    }
+    repository.cancelRepositoryRefresh(scope)
+    original.state.stagingPending[REPOSITORY_COMMAND_LOCK] = true
+    pending.value = true; error.value = null; notice.value = null
+    try {
+      const result = await action(path)
+      const slice = current()
+      if (slice === null) return false
+      delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      lockReleased = true
+      if (result.status === 'error') {
+        if (epoch === requestEpoch) error.value = result.error.message
+        return false
+      }
+      if (!validate(result.data)) {
+        if (epoch === requestEpoch) error.value = copy.invalid
+        return false
+      }
+      const refreshed = await repository.refreshRepository(scope)
+      if (epoch !== requestEpoch || current() === null) return false
+      if (!refreshed) { error.value = copy.refreshFailed; return true }
+      notice.value = copy.completed
+      return true
+    } catch (reason: unknown) {
+      if (epoch === requestEpoch) error.value = reason instanceof Error ? reason.message : copy.error
+      return false
+    } finally {
+      const slice = current()
+      if (slice !== null && !lockReleased) delete slice.state.stagingPending[REPOSITORY_COMMAND_LOCK]
+      if (epoch === requestEpoch) pending.value = false
+    }
+  }
+
+  async function loadRemotes(): Promise<void> {
+    const path = repository.repoPath
+    if (path === null) return
+    const requestEpoch = epoch
+    const request = ++remoteRequest
+    remotesLoading.value = true; error.value = null
+    try {
+      const result = await commands.listRemotes(path)
+      if (requestEpoch !== epoch || request !== remoteRequest) return
+      if (result.status === 'error') { error.value = result.error.message; return }
+      if (!Array.isArray(result.data) || !result.data.every(item => record(item) && typeof item.name === 'string' && typeof item.sanitizedUrl === 'string')) {
+        error.value = copy.invalid; return
+      }
+      remotes.value = result.data
+    } catch (reason: unknown) {
+      if (requestEpoch === epoch && request === remoteRequest) error.value = reason instanceof Error ? reason.message : copy.error
+    } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
+  }
+  function invalid(): Promise<boolean> { error.value = copy.invalidInput; return Promise.resolve(false) }
+  function commit(message: string, name: string, email: string, amend = false): Promise<boolean> {
+    if (!message.trim() || !name.trim() || !email.trim() || stagedCount.value === 0 || amend && !repository.status?.headSha) return invalid()
+    const date = new Date()
+    const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() } }
+    return execute(path => amend ? commands.amendCommit(path, request) : commands.createCommit(path, request), data => record(data) && validOid(data.commitOid))
+  }
+  function createBranch(branchName: string, startPoint: string): Promise<boolean> {
+    if (!branchName.trim() || !startPoint.trim()) return invalid()
+    return execute(path => commands.createBranch(path, { branchName: branchName.trim(), startPoint: startPoint.trim() }), data => data === null)
+  }
+  function deleteBranch(branchName: string): Promise<boolean> {
+    if (!deletableBranches.value.some(branch => branch.name === branchName)) return invalid()
+    return execute(path => commands.deleteBranch(path, { branchName }), data => data === null)
+  }
+  function fetch(remoteName: string, prune: boolean, downloadTags: boolean): Promise<boolean> {
+    if (!remotes.value.some(remote => remote.name === remoteName)) return invalid()
+    return execute(path => commands.fetchRemote(path, { remoteName, refspecs: [], prune, downloadTags }),
+      data => record(data) && data.remoteName === remoteName && Array.isArray(data.updates))
+  }
+  function push(remoteName: string): Promise<boolean> {
+    const branchName = repository.currentBranch?.name
+    if (branchName === undefined || !remotes.value.some(remote => remote.name === remoteName)) return invalid()
+    return execute(path => commands.pushBranch(path, { remoteName, branchName, force: false }),
+      data => record(data) && data.remoteName === remoteName && data.branchName === branchName && validOid(data.localOid))
+  }
+  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push }
+}

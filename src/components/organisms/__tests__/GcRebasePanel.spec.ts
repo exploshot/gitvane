@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -12,11 +12,11 @@ import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
-  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(),
+  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(), abortRebase: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => { vi.resetAllMocks(); commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [] }) })
 
 const path = '/rebase-ui'
 const plan: RebasePlan = {
@@ -45,6 +45,37 @@ function panel(execution: RebaseExecution | null = null) {
 }
 
 describe('GcRebasePanel', () => {
+  it('discovers a retained pause, confirms abort explicitly, and displays retained state without rollback claims', async () => {
+    const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Retained edit checkpoint' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [recovery] })
+    const { wrapper } = panel(paused)
+    await flushPromises()
+    expect(commands.listRebaseRecoveries).toHaveBeenCalledWith(path)
+    await wrapper.get('[data-rebase-abort]').trigger('click')
+    expect(commands.abortRebase).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain(REBASE_COPY.abortWarning)
+    const aborted = { ...recovery, phase: 'aborted', canContinue: false, canAbort: false, detail: 'Edits retained' }
+    commands.abortRebase.mockResolvedValue({ status: 'ok', data: aborted })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [aborted] })
+    await wrapper.get('[data-rebase-abort-confirm]').trigger('click')
+    await flushPromises()
+    expect(commands.abortRebase).toHaveBeenCalledWith(path, paused.pause)
+    expect(wrapper.get('[role="status"]').text()).toContain(REBASE_COPY.aborted)
+    expect(wrapper.get('[role="status"]').text()).not.toContain(REBASE_COPY.continue)
+    expect(wrapper.get('[role="status"]').text()).not.toContain(REBASE_COPY.completed)
+    expect(wrapper.text()).toContain(paused.pause!.sequencerPath)
+  })
+
+  it('offers inspection but no abort for publication recovery', async () => {
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [{ plan, execution: paused,
+      phase: 'publishing', canContinue: true, canAbort: false, detail: 'Publication may have started' }] })
+    const { wrapper } = panel(paused)
+    await flushPromises()
+    expect(wrapper.findAll('[data-rebase-recovery]')).toHaveLength(1)
+    expect(wrapper.find('[data-rebase-abort]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Publication may have started')
+  })
+
   it('renders a distinct paused state with the received commit and next step index', () => {
     const { wrapper } = panel(paused)
     const status = wrapper.get('[role="status"]')

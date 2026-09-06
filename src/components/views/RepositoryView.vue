@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
+import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
+import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
@@ -13,6 +15,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
@@ -24,6 +27,10 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
+import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
+import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import type { WorktreeViewState } from '@/types/generated/bindings'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
@@ -39,7 +46,7 @@ import type { TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, remoteNames, status,
-  diffFiles, diffTarget, diffLoadState, diffError, stagingError, stagingPending } = storeToRefs(repository)
+  diffFiles, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const navigation = useRepositoryNavigation()
@@ -55,6 +62,11 @@ const rightCollapsed = ref(false)
 const settingsOpen = ref(false)
 const tab = ref<'history' | 'changes'>('history')
 const search = ref('')
+const explorerQuery = ref('')
+const workspaceElement = ref<HTMLElement | null>(null)
+const graphScrollTop = ref(0)
+const diffScrollTop = ref(0)
+const diffScrollLeft = ref(0)
 const graphReveal = ref<GraphRevealTarget | null>(null)
 const focused = ref(false)
 const diffClosed = ref(false)
@@ -132,6 +144,10 @@ function selectRef(sha: string): void {
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
 async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
 watch(selectedSha, sha => { if (sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false } })
+watch(() => repository.commitGraph, commits => {
+  const sha = selectedSha.value
+  if (sha !== null && !commits.some(commit => commit.sha === sha)) graphReveal.value = { kind: 'commit', sha }
+}, { flush: 'sync' })
 const reloadedRevision = new Map<TabId, number>()
 // NGG-150: a tab switch alone must not re-trigger a reload.
 watch(
@@ -145,22 +161,151 @@ watch(
   },
 )
 watch(selectedPath, () => { diffClosed.value = false })
-watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; tab.value = 'history'; focused.value = false; workingPath.value = null; workingRowKey.value = null; diffClosed.value = false })
+watch(() => [repoPath.value, repository.activeTabId], () => {
+  graphReveal.value = null; settingsOpen.value = false; tab.value = 'history'; focused.value = false
+  workingPath.value = null; workingRowKey.value = null; diffClosed.value = false
+  search.value = ''; explorerQuery.value = ''; graphScrollTop.value = 0; diffScrollTop.value = 0; diffScrollLeft.value = 0
+  leftWidth.value = REPO_LAYOUT.explorer; rightWidth.value = REPO_LAYOUT.inspector; diffHeight.value = REPO_LAYOUT.diff
+  leftCollapsed.value = false; rightCollapsed.value = false
+})
+
+function scrollPosition(value: number): number { return Math.max(0, Math.min(VIEW_STATE_MAX_UNSIGNED, Math.round(value))) }
+function captureScroll(event: Event): void {
+  const element = event.target
+  if (!(element instanceof HTMLElement)) return
+  if (element.matches(VIEW_STATE_SELECTORS.graph)) graphScrollTop.value = scrollPosition(element.scrollTop)
+  if (element.matches(VIEW_STATE_SELECTORS.diff)) {
+    diffScrollTop.value = scrollPosition(element.scrollTop)
+    diffScrollLeft.value = scrollPosition(element.scrollLeft)
+  }
+}
+function captureView(): WorktreeViewState {
+  return {
+    worktreePath: repoPath.value ?? '', surface: tab.value, search: search.value, explorerQuery: explorerQuery.value,
+    graphReveal: graphReveal.value, selectedSha: selectedSha.value,
+    workingPath: selectedSha.value === null ? workingPath.value : selectedPath.value,
+    workingRowKey: workingRowKey.value,
+    workingComparison: diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex',
+    inspection: inspectionPath.value === null ? null : { path: inspectionPath.value, comparison: inspectionComparison.value, selectedPath: inspectionSelectedPath.value },
+    graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
+    layout: { explorerWidth: leftWidth.value, inspectorWidth: rightWidth.value, diffHeight: diffHeight.value,
+      explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
+  }
+}
+async function restoreScroll(state: NormalizedWorktreeViewState, current: () => boolean): Promise<void> {
+  graphScrollTop.value = state.graphScrollTop
+  diffScrollTop.value = state.diffScrollTop
+  diffScrollLeft.value = state.diffScrollLeft
+  for (let frame = 0; frame < VIEW_STATE_RENDER_FRAMES && current(); frame += 1) {
+    await nextTick()
+    if (!current()) return
+    if (workspaceElement.value?.querySelector(VIEW_STATE_SELECTORS.preparing)) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      continue
+    }
+    const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
+    const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff)
+    if (graph && graph.clientHeight > 0) { graph.scrollTop = state.graphScrollTop; graph.dispatchEvent(new Event('scroll')) }
+    if (diff && diff.clientHeight > 0) { diff.scrollTop = state.diffScrollTop; diff.scrollLeft = state.diffScrollLeft; diff.dispatchEvent(new Event('scroll')) }
+    return
+  }
+}
+async function restoreView(state: NormalizedWorktreeViewState, current: () => boolean): Promise<string | null> {
+  if (!current()) return null
+  let missing = false
+  const scopedTab = repository.activeTabId
+  inspection.close()
+  graphReveal.value = null
+  search.value = state.search
+  explorerQuery.value = state.explorerQuery
+  focused.value = false
+  workingPath.value = null
+  workingRowKey.value = null
+  if (state.inspection !== null) {
+    repository.selectUncommitted(scopedTab)
+    const candidate = repository.worktreeRows.find(row => row.worktree.path === state.inspection?.path && row.state !== null && row.error === null)
+    if (candidate === undefined) missing = true
+    else {
+      inspectionPath.value = state.inspection.path
+      inspectionComparison.value = state.inspection.comparison
+      await inspection.load()
+      if (!current()) return null
+      if (state.inspection.selectedPath !== null && inspectionFiles.value.some(entry => diffFilePath(entry) === state.inspection?.selectedPath)) inspectionSelectedPath.value = state.inspection.selectedPath
+      else if (state.inspection.selectedPath !== null) { inspectionSelectedPath.value = null; missing = true }
+    }
+  } else if (state.selectedSha !== null && repository.commitGraph.some(commit => commit.sha === state.selectedSha)) {
+    await repository.selectCommit(state.selectedSha, scopedTab)
+    if (!current()) return null
+    if (state.workingPath !== null && repository.commitDiffFiles.some(entry => diffFilePath(entry) === state.workingPath)) repository.selectPath(state.workingPath, scopedTab)
+    else if (state.workingPath !== null) missing = true
+  } else {
+    if (state.selectedSha !== null) { missing = true; graphReveal.value = { kind: 'commit', sha: state.selectedSha } }
+    repository.selectUncommitted(scopedTab)
+    repository.setDiffTarget({ kind: state.workingComparison }, scopedTab)
+    if (state.surface === 'changes' || state.workingPath !== null) {
+      await repository.loadDiff(false, scopedTab)
+      if (!current()) return null
+      if (state.workingPath !== null && diffFiles.value.some(entry => diffFilePath(entry) === state.workingPath)) {
+        workingPath.value = state.workingPath
+        workingRowKey.value = statusRows.value.find(row => row.key === state.workingRowKey && row.entry.path === state.workingPath)?.key ?? null
+      } else if (state.workingPath !== null) missing = true
+    }
+  }
+  if (!current()) return null
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
+  leftWidth.value = clamp(state.layout.explorerWidth, REPO_LAYOUT.minExplorer, REPO_LAYOUT.maxExplorer)
+  rightWidth.value = clamp(state.layout.inspectorWidth, REPO_LAYOUT.minInspector, REPO_LAYOUT.maxInspector)
+  diffHeight.value = clamp(state.layout.diffHeight, REPO_LAYOUT.minDiff, REPO_LAYOUT.maxDiff)
+  leftCollapsed.value = state.layout.explorerCollapsed
+  rightCollapsed.value = state.layout.inspectorCollapsed
+  diffClosed.value = state.layout.diffClosed
+  tab.value = state.surface
+  if (state.graphReveal !== null) {
+    const reveal = state.graphReveal
+    const exists = reveal.kind === 'commit' ? repository.commitGraph.some(commit => commit.sha === reveal.sha)
+      : repository.worktreeRows.some(row => row.worktree.path === reveal.path)
+    if (!exists) missing = true
+    if (exists || reveal.kind === 'commit') graphReveal.value = reveal
+  }
+  await restoreScroll(state, current)
+  return missing ? VIEW_STATE_COPY.missing : null
+}
+const viewPersistence = useWorktreeViewPersistence({
+  key: computed(() => repoPath.value === null ? null : JSON.stringify([repository.activeTabId, repoPath.value, repository.loadGeneration])),
+  path: repoPath,
+  ready: computed(() => repository.loadState === 'ready' && ['ready', 'error'].includes(repository.worktreeLoadState)),
+  capture: captureView,
+  restore: restoreView,
+})
+const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
+watch([filePath, diffContextKey], () => {
+  if (!restoringView.value) { diffScrollTop.value = 0; diffScrollLeft.value = 0 }
+})
+watch(tab, async value => {
+  if (value !== 'history' || restoringView.value) return
+  await nextTick()
+  const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
+  if (graph) { graph.scrollTop = graphScrollTop.value; graph.dispatchEvent(new Event('scroll')) }
+})
+
 </script>
 
 <template>
-  <div class="repo-workspace" data-ui="repo.workspace">
+  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="viewPersistence.interact">
     <header class="repo-toolbar">
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       <div class="repo-tools">
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
-        <button v-for="action in ['fetch', 'pull', 'push'] as const" :key="action" disabled :title="copy.transportUnavailable">{{ copy[action] }}</button>
+        <GcRepositoryCommands />
       </div>
       <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ remoteNames.join(', ') || copy.noRemotes }}</button>
       <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
       <button v-if="repository.refreshError" role="alert" class="refresh-note text-red" :title="repository.refreshError.message" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </header>
+    <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
+    <p v-if="viewStateError" class="view-state-note text-red" role="alert">{{ viewStateError }} <button data-ui="repo.view-state.retry" @click="viewPersistence.retry">{{ VIEW_STATE_COPY.retry }}</button></p>
+    <p v-if="viewStateNotice" class="view-state-note" role="status">{{ viewStateNotice }}</p>
     <GcRepositorySettings v-if="settingsOpen" @back="settingsOpen = false" />
     <div v-show="!settingsOpen" class="repo-body">
       <nav :aria-label="REPOSITORY_SURFACE_COPY.navigation" class="repo-surfaces">
@@ -169,7 +314,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
       </nav>
       <div v-if="surface === 'graph'" class="repo-columns">
         <div class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
-          <GcWorkspaceSidebar :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees"
+          <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees"
             @toggle-collapsed="leftCollapsed = !leftCollapsed" @changes="showChanges" @settings="settingsOpen = true"
             @inspect-worktree="inspectWorktree($event, true)" @select-ref="selectRef" @manage-worktrees="managingWorktrees = !managingWorktrees">
             <template v-if="managingWorktrees" #worktrees><GcWorktreeManager /></template>
@@ -186,12 +331,14 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
+          <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff && file !== undefined && filePath !== null" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" @close="closeDiff" @focus="focused = !focused">
-              <template #actions="{ hunk }">
-                <div v-if="canStage && hunk.selection !== null" class="hunk-actions">
-                  <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', hunk.selection.id)]" @click="repository.mutateHunk(hunk.selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage')">{{ diffTarget.kind === 'indexToHead' ? STAGING_COPY.unstage : STAGING_COPY.stage }}</GcButton>
+            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
+              <template #actions="{ selection, selectedCount }">
+                <div v-if="canStage && selection !== null" class="hunk-actions">
+                  <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>
+                  <GcButton v-if="diffTarget.kind === 'workdirToIndex'" :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" @click="repository.requestDiscard(selection.id, null, selection.lines)">{{ selectedCount ? LINE_SELECTION_COPY.discard : STAGING_COPY.discard }}</GcButton>
                 </div>
               </template>
             </GcRepositoryDiffPanel>
@@ -240,6 +387,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
 
 <style scoped>
 .repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; background: #11151d; font-size: 12px; }
+.view-state-note { flex: none; padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-toolbar { min-height: 42px; display: flex; align-items: center; gap: 12px; padding: 5px 12px; border-bottom: 1px solid #2b303d; flex: none; }
 .refresh-note { font-size: 11px; color: #a6afbf; white-space: nowrap; }
 .repo-tools { display: flex; margin: 0 auto; }

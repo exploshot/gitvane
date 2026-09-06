@@ -7,7 +7,7 @@ import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
-import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -313,7 +313,7 @@ describe('GcCommitGraphList', () => {
     expect(edgeRows[0]!.row).toBeLessThan(canvas.props('rowOffset'))
   })
 
-  it('allocates rail width for lanes beyond the former rendering limit', async () => {
+  it('caps the graph rail and keeps overflow nodes discoverable and selectable', async () => {
     const parents = Array.from({ length: FORMER_LANE_LIMIT + 2 }, (_, index) => makeCommit(index + 1))
     const merge = makeCommit(0)
     merge.parents = parents.map((parent) => parent.sha)
@@ -324,7 +324,16 @@ describe('GcCommitGraphList', () => {
     expect(canvas.props('laneCount')).toBeGreaterThan(FORMER_LANE_LIMIT)
     const rows = wrapper.findAllComponents(GcCommitGraphRow)
     expect(rows.length).toBeGreaterThan(0)
-    for (const row of rows) expect(row.props('widths')).toMatchObject({ graph: parents.length * COMMIT_GRAPH_LANE_WIDTH_PX })
+    for (const row of rows) expect(row.props('widths')).toMatchObject({ graph: COMMIT_GRAPH_MAX_RAIL_WIDTH_PX })
+    expect(wrapper.emitted('overflowLanes')?.at(-1)).toEqual([parents.length - COMMIT_GRAPH_VISIBLE_LANE_LIMIT])
+    const overflowNode = wrapper.get('[data-graph-overflow-node]')
+    const lane = Number(overflowNode.attributes('data-original-lane'))
+    expect(lane).toBeGreaterThanOrEqual(COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
+    expect(overflowNode.attributes('aria-label')).toBe(COMMIT_GRAPH_OVERFLOW_COPY.lane(lane))
+    const original = canvas.props('rows').find(row => row.lane === lane)
+    expect(original).toBeDefined()
+    await overflowNode.trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[original!.sha]])
   })
   it('includes WIP in virtual heights and keeps its head connection when scrolling', async () => {
     const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))

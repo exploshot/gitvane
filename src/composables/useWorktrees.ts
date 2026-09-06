@@ -5,6 +5,8 @@ import type { IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState 
 export const IPC_ERROR_CODES = [
   'repo', 'git', 'diff', 'staging', 'rebase', 'conflict', 'worktree',
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'unknown',
+  'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
+  'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'view_state_recovery',
 ] as const satisfies readonly IpcErrorCode[]
 
 export function isIpcErrorCode(value: string): value is IpcErrorCode {

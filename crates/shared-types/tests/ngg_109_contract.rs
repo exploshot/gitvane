@@ -322,21 +322,45 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["fetchUrl", "name", "pushUrl"]
     );
     check!(
+        RemoteEntry,
+        RemoteEntry { name: "origin".into(), sanitized_url: "https://example.test/repo".into() },
+        ["name", "sanitizedUrl"]
+    );
+    check!(
+        RefUpdate,
+        RefUpdate {
+            ref_name: "refs/heads/main".into(),
+            old_oid: "a".repeat(40),
+            new_oid: "b".repeat(40)
+        },
+        ["newOid", "oldOid", "refName"]
+    );
+    check!(
+        FetchRequest,
+        FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec![],
+            prune: false,
+            download_tags: false
+        },
+        ["downloadTags", "prune", "refspecs", "remoteName"]
+    );
+    check!(
         FetchOutcome,
         FetchOutcome {
             remote_name: "origin".into(),
-            updated_refs: vec!["refs/remotes/origin/main".into()]
+            updates: vec![RefUpdate {
+                ref_name: "refs/remotes/origin/main".into(),
+                old_oid: "a".repeat(40),
+                new_oid: "b".repeat(40)
+            }]
         },
-        ["remoteName", "updatedRefs"]
+        ["remoteName", "updates"]
     );
     check!(
         PushRequest,
-        PushRequest {
-            remote_name: "origin".into(),
-            branch_name: "main".into(),
-            set_upstream: true
-        },
-        ["branchName", "remoteName", "setUpstream"]
+        PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
+        ["branchName", "force", "remoteName"]
     );
     check!(PushRefusalReason, PushRefusalReason::NonFastForward, []);
     check!(
@@ -344,18 +368,20 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         PushOutcome {
             remote_name: "origin".into(),
             branch_name: "main".into(),
-            refusal_reason: Some(PushRefusalReason::NonFastForward)
+            local_oid: "a".repeat(40),
+            advertised_remote_oid: Some("b".repeat(40))
         },
-        ["branchName", "refusalReason", "remoteName"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName"]
     );
     check!(
         PushOutcome,
         PushOutcome {
             remote_name: "origin".into(),
             branch_name: "main".into(),
-            refusal_reason: None
+            local_oid: "a".repeat(40),
+            advertised_remote_oid: None
         },
-        ["branchName", "refusalReason", "remoteName"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName"]
     );
     check!(
         BranchCreateRequest,
@@ -449,9 +475,34 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
                 .map(|declaration| declaration.split_whitespace().next().unwrap())
         })
         .collect();
-    assert!(declarations.len() > baseline.len());
-    assert!(baseline.is_subset(&declarations));
-    let new_dtos: BTreeSet<_> = declarations.difference(&baseline).copied().collect();
+    let phase_two: BTreeSet<_> = [
+        "JobId",
+        "JobCancellationPoint",
+        "JobCancellationReason",
+        "JobPhase",
+        "JobProgress",
+        "JobCancelRequest",
+        "GraphCursor",
+        "GraphPageRequest",
+        "GraphTruncation",
+        "GraphPage",
+        "HunkLineSelection",
+        "WorktreeInspectionComparison",
+        "WorktreeInspectionState",
+        "GraphRevealTarget",
+        "RepositorySurfaceTab",
+        "RepositoryPaneLayout",
+        "WorktreeViewState",
+        "RebaseRecovery",
+        "RebaseRecoveryPhase",
+    ]
+    .into_iter()
+    .collect();
+    let covered_elsewhere: BTreeSet<_> = baseline.union(&phase_two).copied().collect();
+    assert_eq!(covered_elsewhere.len(), baseline.len() + phase_two.len());
+    assert!(declarations.len() > covered_elsewhere.len());
+    assert!(covered_elsewhere.is_subset(&declarations));
+    let new_dtos: BTreeSet<_> = declarations.difference(&covered_elsewhere).copied().collect();
     assert!(!new_dtos.is_empty());
     let dtos_checked = checked.len();
     assert!(dtos_checked >= new_dtos.len());
@@ -464,15 +515,20 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             inputs_checked.insert(stringify!($ty));
         }};
     }
+    check_input!(
+        FetchRequest,
+        FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec![],
+            prune: false,
+            download_tags: false
+        }
+    );
     check_input!(CommitRequest, CommitRequest { message: "subject".into(), author: signature() });
     check_input!(CheckoutRequest, CheckoutRequest { target: "main".into() });
     check_input!(
         PushRequest,
-        PushRequest {
-            remote_name: "origin".into(),
-            branch_name: "main".into(),
-            set_upstream: false,
-        }
+        PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false }
     );
     check_input!(
         BranchCreateRequest,

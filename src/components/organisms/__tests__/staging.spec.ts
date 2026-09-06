@@ -39,9 +39,24 @@ function setup() {
 }
 
 describe('NGG-80 staging surfaces', () => {
+  it('changes the action to selected lines and requires explicit confirmation before discarding them', async () => {
+    const { global } = setup()
+    const wrapper = mount(GcDiffViewer, { global })
+    await wrapper.get('[data-line-selection="2"]').setValue(true)
+    expect(wrapper.get('[data-staging-verb="stage"]').text()).toBe('Stage selected lines')
+    await wrapper.get('[data-staging-verb="discard"]').trigger('click')
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain('1 lines selected')
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+    await wrapper.get('[data-confirm-discard]').trigger('click')
+    await flushPromises()
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', {
+      id: 'opaque-selection', lines: { kind: 'lines', lineIndices: [2] },
+    })
+  })
+
   it.each(['stage', 'unstage'] as const)('dispatches %s for the selected file hunk only', async (verb) => {
     const { store, global } = setup()
-    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection' } })) }
+    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection', lines: { kind: 'wholeHunk' as const } } })) }
     store.diffFiles = [diffFile, second]
     store.diffTarget = { kind: verb === 'stage' ? 'workdirToIndex' : 'indexToHead' }
     const mutate = vi.spyOn(store, 'mutateHunk').mockImplementation(async () => {})
@@ -50,12 +65,12 @@ describe('NGG-80 staging surfaces', () => {
     expect(wrapper.findAll('[data-staging-verb]').length).toBeGreaterThan(0)
     await wrapper.get(`[data-staging-verb="${verb}"]`).trigger('click')
     expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith('second-selection', verb)
+    expect(mutate).toHaveBeenCalledWith('second-selection', verb, null, { kind: 'wholeHunk' })
   })
 
   it('keeps discard confirmation bound to the selected file when another file is opened', async () => {
     const { store, global } = setup()
-    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection' } })) }
+    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection', lines: { kind: 'wholeHunk' as const } } })) }
     store.diffFiles = [diffFile, second]
     const wrapper = mount(GcDiffViewer, { global })
     await wrapper.get('[data-diff-file-select]').setValue('second.ts')
@@ -67,7 +82,7 @@ describe('NGG-80 staging surfaces', () => {
     await wrapper.get('[data-confirm-discard]').trigger('click')
     await flushPromises()
     expect(commands.discardHunk).toHaveBeenCalledTimes(1)
-    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'second-selection' })
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'second-selection', lines: { kind: 'wholeHunk' as const } })
   })
 
   it('untracked and unstaged files offer stage; staged files offer unstage', async () => {
@@ -129,7 +144,7 @@ describe('NGG-80 staging surfaces', () => {
     await wrapper.get('[data-confirm-discard]').trigger('click')
     await flushPromises()
     expect(commands.discardHunk).toHaveBeenCalledTimes(1)
-    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection', lines: { kind: 'wholeHunk' as const } })
   })
 
   it('pending hunk disables both actions and failed mutation retains rendered content', async () => {

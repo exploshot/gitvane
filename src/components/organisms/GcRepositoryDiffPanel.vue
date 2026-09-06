@@ -8,15 +8,15 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
-import type { DiffFile, DiffHunk } from '@/types/generated/bindings'
+import type { DiffFile, DiffHunk, HunkSelection } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile; path: string; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null }>()
+const props = defineProps<{ file: DiffFile; path: string; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; selectable?: boolean; selectionDisabled?: boolean }>()
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
 const emit = defineEmits<{ close: []; focus: [] }>()
 const mode = ref<DiffMode>('unified')
 const context = useDiffContext(toRef(props, 'file'), computed(() => props.repoPath ?? null))
 const { gaps, hasExpanded, unavailableReason } = context
-defineSlots<{ actions(props: { hunk: DiffHunk }): unknown }>()
+defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown }>()
 </script>
 
 <template>
@@ -35,7 +35,7 @@ defineSlots<{ actions(props: { hunk: DiffHunk }): unknown }>()
     <div class="code-scroll">
       <p v-if="file.binary" class="p-gc-12 text-tx3">{{ DIFF_COPY.binary }}</p>
       <p v-else-if="file.hunks.length === 0" class="p-gc-12 text-tx3">{{ DIFF_COPY.noHunks }}</p>
-      <GcVirtualDiff v-else :key="path" :hunks="file.hunks" :mode="mode" :context-key="diffContextKey" :gaps="gaps" @expand-context="context.expand" @less-context="context.showLess"><template #actions="{ hunk }"><slot name="actions" :hunk="hunk" /></template></GcVirtualDiff>
+      <GcVirtualDiff v-else :key="path" :hunks="file.hunks" :mode="mode" :context-key="diffContextKey" :gaps="gaps" :selectable="selectable" :selection-disabled="selectionDisabled" @expand-context="context.expand" @less-context="context.showLess"><template #actions="{ hunk, selection, selectedCount }"><slot name="actions" :hunk="hunk" :selection="selection" :selected-count="selectedCount" /></template></GcVirtualDiff>
     </div>
   </section>
 </template>

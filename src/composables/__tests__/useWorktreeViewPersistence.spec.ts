@@ -1,0 +1,187 @@
+import { effectScope, nextTick, ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
+import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
+import type { WorktreeViewState } from '@/types/generated/bindings'
+
+const { getWorktreeViewState, saveWorktreeViewState } = vi.hoisted(() => ({ getWorktreeViewState: vi.fn(), saveWorktreeViewState: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getWorktreeViewState, saveWorktreeViewState } }))
+const scopes: ReturnType<typeof effectScope>[] = []
+function fixture(path = '/repo'): WorktreeViewState {
+  return { worktreePath: path, surface: 'history', search: '', explorerQuery: '', graphReveal: null,
+    selectedSha: null, workingPath: null, workingRowKey: null, workingComparison: 'workdirToIndex', inspection: null,
+    graphScrollTop: 120, diffScrollTop: 36, diffScrollLeft: 0,
+    layout: { explorerWidth: 220, inspectorWidth: 320, diffHeight: 300, explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false } }
+}
+function setup() {
+  const key = ref<string | null>('repo-1')
+  const path = ref<string | null>('/repo')
+  const ready = ref(true)
+  const state = ref(fixture())
+  const restore = vi.fn(async (saved: WorktreeViewState) => { state.value = saved; return null })
+  const scope = effectScope(); scopes.push(scope)
+  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
+  return { key, path, state, restore, persistence, scope }
+}
+async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
+beforeEach(() => {
+  vi.useFakeTimers(); vi.resetAllMocks()
+  getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
+  saveWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
+})
+afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
+
+describe('worktree view persistence', () => {
+  it('does not write initial defaults while restoration is pending', async () => {
+    let resolve!: (value: unknown) => void
+    getWorktreeViewState.mockImplementation(() => new Promise(done => { resolve = done }))
+    const { state, restore, persistence } = setup()
+    await settle()
+    state.value.search = 'temporary default'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS * 2)
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+    const saved = { ...fixture(), search: 'saved query' }
+    resolve({ status: 'ok', data: { state: saved, recovery: null } })
+    await settle()
+    expect(restore).toHaveBeenCalledWith(saved, expect.any(Function))
+    expect(persistence.restoring.value).toBe(false)
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+  })
+  it('debounces rapid layout/query changes into the latest complete snapshot', async () => {
+    const { state } = setup(); await settle()
+    state.value.search = 'f'
+    state.value.search = 'fix'
+    state.value.layout.explorerWidth = 280
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(saveWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ search: 'fix', layout: expect.objectContaining({ explorerWidth: 280 }) }))
+  })
+  it('flushes the captured old worktree before restoring the next context', async () => {
+    const { state, key, path } = setup(); await settle()
+    state.value.search = 'old view'
+    key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
+    await settle(); await settle()
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ worktreePath: '/repo', search: 'old view' }))
+    expect(getWorktreeViewState).toHaveBeenLastCalledWith('/other')
+    expect(saveWorktreeViewState.mock.invocationCallOrder[0]).toBeLessThan(getWorktreeViewState.mock.invocationCallOrder[1]!)
+  })
+  it('ignores an old restore response after switching worktrees', async () => {
+    let resolve!: (value: unknown) => void
+    getWorktreeViewState.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const { state, key, path, restore } = setup(); await settle()
+    key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
+    await settle()
+    resolve({ status: 'ok', data: { state: { ...fixture(), search: 'old' }, recovery: null } })
+    await settle()
+    expect(restore).not.toHaveBeenCalled()
+    expect(state.value.worktreePath).toBe('/other')
+  })
+  it('lets deliberate input cancel a delayed restore without losing the new input', async () => {
+    let resolve!: (value: unknown) => void
+    getWorktreeViewState.mockImplementation(() => new Promise(done => { resolve = done }))
+    const { state, restore, persistence } = setup(); await settle()
+    persistence.interact(); state.value.search = 'my query'
+    resolve({ status: 'ok', data: { state: { ...fixture(), search: 'old query' }, recovery: null } })
+    await settle(); await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(restore).not.toHaveBeenCalled()
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ search: 'my query' }))
+  })
+  it('shows corruption and save failures while keeping the view usable', async () => {
+    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: { code: 'store', message: 'Corrupt row removed' } } })
+    const { state, persistence } = setup(); await settle()
+    expect(persistence.error.value).toBe('Corrupt row removed')
+    saveWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk full' } })
+    state.value.search = 'unsaved'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(persistence.error.value).toContain('Disk full')
+    await persistence.retry()
+    expect(saveWorktreeViewState).toHaveBeenCalledTimes(2)
+    expect(persistence.error.value).toBeNull()
+  })
+  it('flushes a pending captured view on unmount', async () => {
+    const { state, scope } = setup(); await settle()
+    state.value.diffScrollTop = 900
+    scope.stop(); await settle()
+    expect(saveWorktreeViewState).toHaveBeenCalledWith(expect.objectContaining({ diffScrollTop: 900 }))
+  })
+  it('restores a failed snapshot after switching away and back instead of replacing it with older disk state', async () => {
+    getWorktreeViewState.mockImplementation(async (path: string) => ({ status: 'ok', data: { state: { ...fixture(path), search: 'older disk state' }, recovery: null } }))
+    const { state, key, path, persistence } = setup(); await settle()
+    saveWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'SSD disconnected' } })
+    state.value.search = 'newest unsaved A'
+    state.value.graphScrollTop = 840
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(persistence.error.value).toContain('SSD disconnected')
+    key.value = 'repo-2'; path.value = '/other'; state.value = fixture('/other')
+    await settle(); await settle()
+    key.value = 'repo-1'; path.value = '/repo'; state.value = fixture()
+    await settle(); await settle()
+    expect(state.value.search).toBe('newest unsaved A')
+    expect(state.value.graphScrollTop).toBe(840)
+    expect(getWorktreeViewState.mock.calls.filter(([path]) => path === '/repo')).toHaveLength(1)
+    expect(saveWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(persistence.error.value).toContain('SSD disconnected')
+    await persistence.retry()
+    expect(saveWorktreeViewState).toHaveBeenLastCalledWith(expect.objectContaining({ worktreePath: '/repo', search: 'newest unsaved A', graphScrollTop: 840 }))
+    expect(persistence.error.value).toBeNull()
+  })
+  it('retains a failed unmount flush for a remounted view and gives the new instance ownership of retry', async () => {
+    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: { ...fixture(), search: 'older disk state' }, recovery: null } })
+    const first = setup(); await settle()
+    first.state.value.search = 'unsaved before unmount'
+    first.state.value.diffScrollTop = 900
+    saveWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'SSD unavailable' } })
+    first.scope.stop()
+    const second = setup()
+    await settle(); await settle()
+    expect(saveWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(second.state.value.search).toBe('unsaved before unmount')
+    expect(second.state.value.diffScrollTop).toBe(900)
+    expect(second.persistence.error.value).toContain('SSD unavailable')
+    await second.persistence.retry()
+    expect(saveWorktreeViewState).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'unsaved before unmount', diffScrollTop: 900 }))
+    expect(second.persistence.error.value).toBeNull()
+  })
+  it('rejects malformed state and oversized scroll coordinates', () => {
+    const valid = fixture()
+    expect(isWorktreeViewState(valid)).toBe(true)
+    expect(isWorktreeViewState({ ...valid, graphScrollTop: -1 })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, diffScrollTop: Number.MAX_SAFE_INTEGER })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, inspection: { path: '/repo', comparison: 'invalid', selectedPath: null } })).toBe(false)
+    expect(isWorktreeViewState({ ...valid, layout: null })).toBe(false)
+  })
+})
+
+it('the storage retry button retries a failed read without treating its pointer event as view editing', async () => {
+  getWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Temporarily busy' } })
+    .mockResolvedValueOnce({ status: 'ok', data: { state: { ...fixture(), search: 'saved query' }, recovery: null } })
+  const { persistence, state } = setup(); await settle()
+  const button = document.createElement('button')
+  button.dataset.ui = 'repo.view-state.retry'
+  button.addEventListener('pointerdown', persistence.interact)
+  document.body.append(button)
+  button.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  await persistence.retry()
+  button.remove()
+  expect(getWorktreeViewState).toHaveBeenCalledTimes(2)
+  expect(state.value.search).toBe('saved query')
+  expect(persistence.error.value).toBeNull()
+  expect(saveWorktreeViewState).not.toHaveBeenCalled()
+})
+
+
+it('restores omitted defaulted scroll fields as zero but rejects malformed present values', async () => {
+  const legacy = fixture()
+  delete legacy.graphScrollTop
+  delete legacy.diffScrollTop
+  delete legacy.diffScrollLeft
+  getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: legacy, recovery: null } })
+  const { restore } = setup(); await settle()
+  expect(restore).toHaveBeenCalledWith(expect.objectContaining({ graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0 }), expect.any(Function))
+  expect(normalizeWorktreeViewState({ ...legacy, graphScrollTop: null })).toBeNull()
+  expect(normalizeWorktreeViewState({ ...legacy, diffScrollTop: '10' })).toBeNull()
+  expect(normalizeWorktreeViewState({ ...legacy, diffScrollLeft: -1 })).toBeNull()
+})

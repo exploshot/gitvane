@@ -6,6 +6,7 @@ import { nextTick } from 'vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
+import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
 import type { RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -111,6 +112,23 @@ describe('GcCommitGraphPanel', () => {
     const list = wrapper.getComponent({ name: LIST_NAME })
     expect(list.props('query')).toBe('feature')
     expect(list.props('selectedWorktree')).toBe('/work/feature')
+  })
+
+  it('explains the overflow rail and clears its summary when all lanes fit', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    await nextTick()
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    list.vm.$emit('overflowLanes', 92)
+    await nextTick()
+    const summary = wrapper.get('[data-graph-overflow-summary]')
+    expect(summary.text()).toContain(COMMIT_GRAPH_OVERFLOW_COPY.count(92))
+    await summary.trigger('focusin')
+    await nextTick()
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(COMMIT_GRAPH_OVERFLOW_COPY.explanation)
+    list.vm.$emit('overflowLanes', 0)
+    await nextTick()
+    expect(wrapper.find('[data-graph-overflow-summary]').exists()).toBe(false)
   })
 
   it('keeps header and virtualized rows aligned after resizing a column', async () => {

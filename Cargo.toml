@@ -18,6 +18,7 @@ license = "UNLICENSED"
 repository = "https://github.com/exploshot/next-git-gui"
 
 [workspace.dependencies]
+notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
 git-engine = { path = "crates/git-engine" }

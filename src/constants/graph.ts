@@ -17,3 +17,18 @@ export const COMMIT_GRAPH_LANE_COLORS = [
   '#22d3ee',
   '#fb923c',
 ] as const
+
+export const COMMIT_GRAPH_VISIBLE_LANE_LIMIT = 8
+export const COMMIT_GRAPH_RENDERED_LANE_LIMIT = COMMIT_GRAPH_VISIBLE_LANE_LIMIT + 1
+export const COMMIT_GRAPH_MAX_RAIL_WIDTH_PX = COMMIT_GRAPH_RENDERED_LANE_LIMIT * COMMIT_GRAPH_LANE_WIDTH_PX
+export const COMMIT_GRAPH_OVERFLOW_DASH = [3, 3]
+export const COMMIT_GRAPH_OVERFLOW_COPY = {
+  count: (count: number) => `Overflow: ${count} ${count === 1 ? 'lane' : 'lanes'}`,
+  explanation: 'Additional lanes share the diamond-marked overflow rail. Dashed connections are summarized; sharing this rail does not mean branches merged.',
+  lane: (lane: number) => `Lane ${lane + 1} · shared overflow rail. The original lane identity is preserved.`,
+} as const
+export function renderedGraphLaneCount(count: number): number { return Math.min(count, COMMIT_GRAPH_RENDERED_LANE_LIMIT) }
+export function projectedGraphLane(lane: number): number {
+  if (!Number.isInteger(lane) || lane < 0) throw new RangeError(COMMIT_GRAPH_INVALID_LANE)
+  return Math.min(lane, COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
+}

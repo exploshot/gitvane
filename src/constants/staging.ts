@@ -1,3 +1,5 @@
+import type { HunkLineSelection } from '@/types/generated/bindings'
+
 export const STAGING_COPY = {
   stage: 'Stage',
   unstage: 'Unstage',
@@ -17,6 +19,7 @@ export interface DiscardConfirmation {
   header: string
   repoPath: string
   generation: number
+  lines: HunkLineSelection
 }
 
 export function stagingKey(kind: 'file' | 'hunk', id: string): string {

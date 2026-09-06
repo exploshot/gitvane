@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
-const BASELINE_COMMAND_COUNT = 20
+const BASELINE_COMMAND_COUNT = 39
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const IPC_PATH = 'src-tauri/src/ipc/mod.rs'
@@ -169,6 +169,7 @@ function rustCommands(source: string): Signature[] {
       if (typeof parameter[0] !== 'string' || parameter[1] !== ':') throw new Error('Unsupported Rust parameter')
       const type = parameter.slice(2)
       if (type[0] === 'State' && type[1] === '<' && type[type.length - 1] === '>') return []
+      if (type.length === 3 && type[0] === 'tauri' && type[1] === '::' && type[2] === 'WebviewWindow') return []
       return [{ name: camelCase(parameter[0]), type: rustType(type) }]
     })
     if (tokens[++index] !== '->') throw new Error(`Missing return type for ${name}`)
@@ -295,6 +296,15 @@ describe('NGG-32 generated IPC coverage', () => {
   it('covers both command populations and Rust signatures', () => {
     const { registered, rust, generated } = liveSurface()
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+  })
+
+  it('excludes only native-injected window parameters from the client signature', () => {
+    const { registered, generated } = fixtureSurface()
+    const source = FIXTURE_RUST.replace('repo_path: String,', 'repo_path: String, window: tauri::WebviewWindow,')
+    const rust = rustCommands(source)
+    expect(rust).toHaveLength(1)
+    expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+    expect(() => rustCommands(source.replace('tauri::WebviewWindow', 'custom::WebviewWindow'))).toThrow('Unsupported Rust type')
   })
 
   it('reports exactly the command deliberately omitted from registration', () => {

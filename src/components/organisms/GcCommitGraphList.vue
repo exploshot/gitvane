@@ -2,14 +2,16 @@
 import { computed, ref, watch } from 'vue'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
+import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
-import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
@@ -18,7 +20,7 @@ const props = withDefaults(defineProps<{
   commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
   revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
 }>(), { revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }) })
-const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number] }>()
+const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number] }>()
 const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
@@ -56,7 +58,7 @@ function revealSelection(): void {
 }
 const layout = computed(() => displayRows.value.map((row) => row.graph))
 const laneCount = computed(() => countCommitGraphLanes(layout.value))
-const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, laneCount.value * COMMIT_GRAPH_LANE_WIDTH_PX))
+const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount.value) * COMMIT_GRAPH_LANE_WIDTH_PX))
 const totalHeightPx = computed(() => displayRows.value.length * COMMIT_ROW_HEIGHT_PX)
 const widths = computed(() => ({ ...props.widths, graph: Math.max(props.widths.graph, railWidthPx.value) }))
 const visibleRange = computed(() => {
@@ -66,8 +68,9 @@ const visibleRange = computed(() => {
 })
 const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
 const visibleGraphRows = computed(() => visibleRows.value.map((row) => row.graph))
-const edgeRows = computed(() => layout.value.filter((row) => row.edges.some((edge) =>
-  Math.min(row.row, edge.parentRow) < visibleRange.value.last && Math.max(row.row, edge.parentRow) >= visibleRange.value.first)))
+const indexedEdges = computed(() => graphEdgeIndex(layout.value))
+const edgeRows = computed(() => indexedEdges.value(visibleRange.value.first, visibleRange.value.last))
+watch(laneCount, count => emit('overflowLanes', Math.max(0, count - COMMIT_GRAPH_VISIBLE_LANE_LIMIT)), { immediate: true })
 watch(railWidthPx, (width) => emit('railWidth', width), { immediate: true })
 watch([displayRows, viewportHeight], () => {
   scrollTop.value = Math.min(scrollTop.value, Math.max(0, totalHeightPx.value - viewportHeight.value))
@@ -109,6 +112,13 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
         <GcUncommittedRow v-else :path="row.worktree.path" :branch-name="row.worktree.branchName" :change-count="row.worktree.changeCount"
           :current="row.worktree.isCurrent" :selected="row.worktree.path === selectedWorktree" :widths="widths" class="absolute inset-x-0"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('inspectWorktree', row.worktree.path)" />
+        <div v-if="row.graph.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT" class="absolute z-[2]" :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs + COMMIT_GRAPH_VISIBLE_LANE_LIMIT * COMMIT_GRAPH_LANE_WIDTH_PX}px` }">
+          <GcTooltip v-slot="{ describedBy }" :text="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)">
+            <button type="button" data-graph-overflow-node :data-original-lane="row.graph.lane" :aria-label="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)" :aria-describedby="describedBy"
+              :style="{ width: `${COMMIT_GRAPH_LANE_WIDTH_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }"
+              @click="row.kind === 'commit' ? emit('select', row.commit.sha) : emit('inspectWorktree', row.worktree.path)"><span class="sr-only">◇</span></button>
+          </GcTooltip>
+        </div>
       </template>
     </div>
   </div>

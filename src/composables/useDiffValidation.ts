@@ -35,11 +35,20 @@ function isDiffLine(value: unknown): boolean {
   return isDiffLineShape(value) && value.rawContent.every(isByte)
 }
 
+function isSelection(value: unknown): boolean {
+  if (value === null) return true
+  if (!isRecord(value) || typeof value.id !== 'string' || !isRecord(value.lines)) return false
+  if (value.lines.kind === 'wholeHunk') return true
+  return value.lines.kind === 'lines' && Array.isArray(value.lines.lineIndices)
+    && value.lines.lineIndices.length > 0 && value.lines.lineIndices.every(isLineNumber)
+    && new Set(value.lines.lineIndices).size === value.lines.lineIndices.length
+}
+
 function isDiffHunk(value: unknown): boolean {
   return isRecord(value) && typeof value.header === 'string'
     && isLineNumber(value.oldStart) && isLineNumber(value.oldLines)
     && isLineNumber(value.newStart) && isLineNumber(value.newLines)
-    && (value.selection === null || (isRecord(value.selection) && typeof value.selection.id === 'string'))
+    && isSelection(value.selection)
     && Array.isArray(value.lines) && value.lines.every(isDiffLine)
 }
 

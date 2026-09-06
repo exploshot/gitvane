@@ -1,9 +1,4 @@
-use std::{
-    future::{poll_fn, Future},
-    sync::mpsc,
-    task::Poll,
-    time::Duration,
-};
+use std::{sync::mpsc, time::Duration};
 
 use ngg::{
     error::IpcErrorCode,
@@ -40,7 +35,7 @@ fn checkout_is_registered_with_typed_request_outcome_and_error() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn checkout_waits_for_the_mutation_lane_and_returns_a_typed_refusal() {
+async fn invalid_checkout_returns_a_typed_refusal_without_waiting_for_an_unrelated_mutation() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let active = tokio::spawn(run_git_operation(GitOperationKind::Mutation, move || {
@@ -52,21 +47,15 @@ async fn checkout_waits_for_the_mutation_lane_and_returns_a_typed_refusal() {
         .await
         .expect("mutation worker starts")
         .expect("mutation reports start");
-    let mut checkout = Box::pin(checkout_branch(
-        String::new(),
-        CheckoutRequest { target: "refs/heads/main".into() },
-    ));
-    poll_fn(|context| {
-        assert!(checkout.as_mut().poll(context).is_pending());
-        Poll::Ready(())
-    })
-    .await;
+    let error = tokio::time::timeout(
+        TEST_DEADLINE,
+        checkout_branch(String::new(), CheckoutRequest { target: "refs/heads/main".into() }),
+    )
+    .await
+    .expect("invalid checkout must not wait for an unrelated mutation")
+    .expect_err("empty repository path must fail");
     release_tx.send(()).expect("release held mutation");
     active.await.expect("mutation task joins").expect("mutation finishes");
-    let error = tokio::time::timeout(TEST_DEADLINE, checkout)
-        .await
-        .expect("checkout receives the released mutation lane")
-        .expect_err("empty repository path must fail");
     assert!(matches!(error.code, IpcErrorCode::Repo));
 }
 

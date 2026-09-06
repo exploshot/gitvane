@@ -34,6 +34,7 @@ fn selectable_diff(repo_path: &str, staged: bool) -> Result<Vec<DiffFile>, Error
         for (hunk_index, hunk) in file.hunks.iter_mut().enumerate() {
             hunk.selection = Some(shared_types::HunkSelection {
                 id: selection_id(&snapshot, &bytes, hunk_index, staged)?,
+                lines: shared_types::HunkLineSelection::WholeHunk,
             });
         }
     }

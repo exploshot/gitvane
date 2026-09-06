@@ -27,6 +27,8 @@ export interface VisibleDiffRow {
   line: DiffLine | null
   old: DiffLine | null
   next: DiffLine | null
+  oldIndex: number | null
+  nextIndex: number | null
 }
 
 function* gapSpans(gap: DiffContextGap | undefined, hunk: DiffHunk, mode: DiffMode, start: number): Generator<DiffSpan> {
@@ -96,14 +98,16 @@ export function visibleDiffRows(spans: readonly DiffSpan[], first: number, last:
     const span = spans[position]!
     if (span.start >= last) break
     if (span.kind === 'header' || span.kind === 'gap') {
-      result.push({ index: span.start, hunk: span.hunk, kind: span.kind, gap: span.gap, line: null, old: null, next: null })
+      result.push({ index: span.start, hunk: span.hunk, kind: span.kind, gap: span.gap, line: null, old: null, next: null, oldIndex: null, nextIndex: null })
       continue
     }
     const end = Math.min(span.count, last - span.start)
     for (let offset = Math.max(0, first - span.start); offset < end; offset += 1) {
       const old = span.oldStart !== null && offset < span.oldCount ? (span.sourceLines ?? span.hunk.lines)[span.oldStart + offset]! : null
       const next = span.nextStart !== null && offset < span.nextCount ? (span.sourceLines ?? span.hunk.lines)[span.nextStart + offset]! : null
-      result.push({ index: span.start + offset, hunk: span.hunk, kind: span.kind, line: span.kind === 'unified' ? old : null, old, next })
+      const oldIndex = old !== null && span.sourceLines === undefined && span.oldStart !== null ? span.oldStart + offset : null
+      const nextIndex = next !== null && span.sourceLines === undefined && span.nextStart !== null ? span.nextStart + offset : null
+      result.push({ index: span.start + offset, hunk: span.hunk, kind: span.kind, line: span.kind === 'unified' ? old : null, old, next, oldIndex, nextIndex })
     }
   }
   return result

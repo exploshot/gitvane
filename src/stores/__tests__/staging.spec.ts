@@ -40,6 +40,48 @@ beforeEach(() => {
 })
 
 describe('NGG-80 staging', () => {
+  it.each(['stage', 'unstage'] as const)('dispatches immutable selected-line indexes for %s', async verb => {
+    const store = readyStore()
+    if (verb === 'unstage') store.diffTarget = { kind: 'indexToHead' }
+    const indices = [2]
+    const pending = store.mutateHunk('opaque-selection', verb, null, { kind: 'lines', lineIndices: indices })
+    indices.push(1)
+    await pending
+    expect(commands[verb === 'stage' ? 'stageHunk' : 'unstageHunk']).toHaveBeenCalledWith('/repo', {
+      id: 'opaque-selection', lines: { kind: 'lines', lineIndices: [2] },
+    })
+  })
+
+  it.each([[], [0], [1, 1], [4], [-1], [1.5]].map(indices => ({ indices })))('rejects invalid selected-line indexes $indices before IPC', async ({ indices }) => {
+    const store = readyStore()
+    await store.mutateHunk('opaque-selection', 'stage', null, { kind: 'lines', lineIndices: indices })
+    expect(store.stagingError?.code).toBe('validation')
+    expect(commands.stageHunk).not.toHaveBeenCalled()
+    store.requestDiscard('opaque-selection', null, { kind: 'lines', lineIndices: indices })
+    expect(store.discardConfirmation).toBeNull()
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+  })
+
+  it('confirms exactly the selected lines captured before a subsequent UI selection change', async () => {
+    const store = readyStore()
+    const indices = [1]
+    store.requestDiscard('opaque-selection', null, { kind: 'lines', lineIndices: indices })
+    indices.push(2)
+    expect(commands.discardHunk).not.toHaveBeenCalled()
+    await store.confirmDiscard()
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', {
+      id: 'opaque-selection', lines: { kind: 'lines', lineIndices: [1] },
+    })
+  })
+
+  it('does not stage while a repository command owns the mutation mutex', async () => {
+    const store = readyStore()
+    store.stagingPending['repository-command'] = true
+    await store.mutateHunk('opaque-selection', 'stage', null, { kind: 'lines', lineIndices: [2] })
+    expect(commands.stageHunk).not.toHaveBeenCalled()
+    expect(store.stagingPending['repository-command']).toBe(true)
+  })
+
   it('stage file sends the exact command payload', async () => {
     await readyStore().mutateFile('after.ts', 'stage')
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
@@ -52,21 +94,21 @@ describe('NGG-80 staging', () => {
     expect(commands.unstageFile).toHaveBeenCalledWith('/repo', 'after.ts')
   })
 
-  it('stage hunk sends only the selection id', async () => {
+  it('stage hunk sends the selection id and explicit whole-hunk scope', async () => {
     await readyStore().mutateHunk('opaque-selection', 'stage')
     expect(commands.stageHunk).toHaveBeenCalledTimes(1)
-    expect(commands.stageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+    expect(commands.stageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection', lines: { kind: 'wholeHunk' as const } })
   })
 
-  it('unstage hunk sends only the selection id', async () => {
+  it('unstage hunk sends the selection id and explicit whole-hunk scope', async () => {
     const store = readyStore()
     store.diffTarget = { kind: 'indexToHead' }
     await store.mutateHunk('opaque-selection', 'unstage')
     expect(commands.unstageHunk).toHaveBeenCalledTimes(1)
-    expect(commands.unstageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+    expect(commands.unstageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection', lines: { kind: 'wholeHunk' as const } })
   })
 
-  it('discard sends only the selection id after confirmation', async () => {
+  it('discard sends the explicit whole-hunk scope after confirmation', async () => {
     const store = readyStore()
     store.requestDiscard('opaque-selection')
     expect(store.discardConfirmation?.path).toBe(diffFile.newPath)
@@ -74,7 +116,7 @@ describe('NGG-80 staging', () => {
     expect(commands.discardHunk).not.toHaveBeenCalled()
     await store.confirmDiscard()
     expect(commands.discardHunk).toHaveBeenCalledTimes(1)
-    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection' })
+    expect(commands.discardHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection', lines: { kind: 'wholeHunk' as const } })
   })
 
   it('discard without confirmation and cancellation issue zero IPC calls', async () => {

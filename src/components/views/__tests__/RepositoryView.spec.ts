@@ -217,3 +217,13 @@ describe('RepositoryView', () => {
   })
 
 })
+
+it('retains a locate request when refresh removes the selected commit from the loaded window', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha })
+  await nextTick()
+  store.commitGraph = [rootCommit]
+  store.selectedSha = null
+  await nextTick()
+  expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
+})

@@ -1,4 +1,4 @@
-import { COMMIT_GRAPH_RAIL_WIDTH_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
 
 export const GRAPH_COLUMN_IDS = ['refs', 'graph', 'message', 'author', 'when', 'sha'] as const
 export type GraphColumnId = typeof GRAPH_COLUMN_IDS[number]
@@ -10,7 +10,7 @@ export const GRAPH_COLUMN_MINIMUMS: GraphColumnWidths = {
   refs: 80, graph: COMMIT_GRAPH_RAIL_WIDTH_PX, message: 180, author: 80, when: 48, sha: 56,
 }
 export const GRAPH_COLUMN_MAXIMUMS: GraphColumnWidths = {
-  refs: 600, graph: 800, message: 1600, author: 400, when: 200, sha: 400,
+  refs: 600, graph: COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, message: 1600, author: 400, when: 200, sha: 400,
 }
 export const GRAPH_REF_PREVIEW_LIMIT = 1
 export const GRAPH_WORKSPACE_COPY = {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { computeCommitGraphLayout, countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
-import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH } from '@/constants/graph'
 import type { CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -13,6 +13,8 @@ const PIXEL_RATIO = 2
 const context = {
   setTransform: vi.fn<CanvasRenderingContext2D['setTransform']>(),
   clearRect: vi.fn<CanvasRenderingContext2D['clearRect']>(),
+  setLineDash: vi.fn<CanvasRenderingContext2D['setLineDash']>(),
+  closePath: vi.fn<CanvasRenderingContext2D['closePath']>(),
   beginPath: vi.fn<CanvasRenderingContext2D['beginPath']>(),
   moveTo: vi.fn<CanvasRenderingContext2D['moveTo']>(),
   lineTo: vi.fn<CanvasRenderingContext2D['lineTo']>(),
@@ -109,20 +111,30 @@ describe('GcCommitGraphCanvas', () => {
     )
   })
 
-  it('draws every generated lane inside the canvas beyond the former lane limit', () => {
+  it('keeps all nodes and original lane identities while marking projected overflow', () => {
     const parents = Array.from({ length: FORMER_LANE_LIMIT + 2 }, (_, index) => makeCommit(`parent-${index}`))
     const commits = [makeCommit('merge', parents.map((parent) => parent.sha)), ...parents]
     const rows = computeCommitGraphLayout(commits)
-    expect(rows).toHaveLength(commits.length)
+    const originalLanes = rows.map(row => row.lane)
+    const overflow = rows.filter(row => row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
+    expect(overflow.length).toBeGreaterThan(0)
     const wrapper = mountCanvas(rows)
-    const calls = context.arc.mock.calls
-    expect(calls).toHaveLength(wrapper.props('rows').length)
-    expect(calls.length).toBeGreaterThan(FORMER_LANE_LIMIT)
     const width = Number.parseFloat(wrapper.get('canvas').element.style.width)
-    expect(width).toBe(parents.length * COMMIT_GRAPH_LANE_WIDTH_PX)
-    for (const [x] of calls) {
-      expect(x - COMMIT_GRAPH_NODE_RADIUS_PX).toBeGreaterThanOrEqual(0)
-      expect(x + COMMIT_GRAPH_NODE_RADIUS_PX).toBeLessThan(width)
+    expect(width).toBe(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX)
+    expect(wrapper.get('canvas').attributes('data-overflow-lanes')).toBe(String(parents.length - COMMIT_GRAPH_VISIBLE_LANE_LIMIT))
+    expect(rows.map(row => row.lane)).toEqual(originalLanes)
+    expect(context.fill).toHaveBeenCalledTimes(rows.length)
+    expect(context.arc).toHaveBeenCalledTimes(rows.length - overflow.length)
+    expect(context.closePath).toHaveBeenCalledTimes(overflow.length)
+    expect(context.setLineDash).toHaveBeenCalledWith(COMMIT_GRAPH_OVERFLOW_DASH)
+    expect(context.setLineDash).toHaveBeenLastCalledWith([])
+    expect(context.stroke).toHaveBeenCalledTimes(parents.length)
+    for (const [x] of [...context.arc.mock.calls, ...context.moveTo.mock.calls, ...context.lineTo.mock.calls]) {
+      expect(x).toBeGreaterThanOrEqual(0)
+      expect(x).toBeLessThan(width)
+    }
+    for (const [firstX, , secondX, , endX] of context.bezierCurveTo.mock.calls) {
+      for (const x of [firstX, secondX, endX]) expect(x).toBeLessThan(width)
     }
   })
 

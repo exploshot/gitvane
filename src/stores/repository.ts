@@ -1,6 +1,8 @@
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
+import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
 import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
@@ -277,7 +279,7 @@ function sameMetadata(previous: unknown, next: unknown): boolean {
   return JSON.stringify(previous) === JSON.stringify(next)
 }
 
-function isCommitNodeArray(value: unknown): value is CommitNode[] {
+export function isCommitNodeArray(value: unknown): value is CommitNode[] {
   return Array.isArray(value) && value.every(isCommitNode)
 }
 
@@ -570,7 +572,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
-      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key]) return
+      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending['repository-command']) return
       this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
       const generation = tab.handles.loadGeneration
@@ -644,21 +646,22 @@ export const useRepositoryStore = defineStore('repository', {
       await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
         ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope)
     },
-    async mutateHunk(id: string, verb: StagingVerb, tabId: TabId | null = null): Promise<void> {
+    async mutateHunk(id: string, verb: StagingVerb, tabId: TabId | null = null, lines: HunkLineSelection = { kind: 'wholeHunk' }): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
       const repoPath = tab.state.repoPath
       const target = verb === 'stage' ? 'workdirToIndex' : 'indexToHead'
       if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== target
-        || !tab.state.diffFiles.some((file) => !file.binary && file.hunks.some((hunk) => hunk.selection?.id === id))) {
+        || !tab.state.diffFiles.some((file) => !file.binary && file.hunks.some((hunk) => hunk.selection?.id === id && validHunkLines(hunk, lines)))) {
         tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
         return
       }
+      const selection = { id, lines: copyHunkLines(lines) }
       await this.mutateStaging(stagingKey('hunk', id), () => verb === 'stage'
-        ? commands.stageHunk(repoPath, { id }) : commands.unstageHunk(repoPath, { id }), scope)
+        ? commands.stageHunk(repoPath, selection) : commands.unstageHunk(repoPath, selection), scope)
     },
-    requestDiscard(id: string, tabId: TabId | null = null): void {
+    requestDiscard(id: string, tabId: TabId | null = null, lines: HunkLineSelection = { kind: 'wholeHunk' }): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return
       tab.state.discardConfirmation = null
@@ -667,12 +670,12 @@ export const useRepositoryStore = defineStore('repository', {
       const path = file?.newPath ?? file?.oldPath
       const repoPath = tab.state.repoPath
       if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== 'workdirToIndex'
-        || hunk === undefined || path === null || path === undefined) {
+        || hunk === undefined || path === null || path === undefined || !validHunkLines(hunk, lines)) {
         tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
         return
       }
       if (tab.state.stagingPending[stagingKey('hunk', id)]) return
-      tab.state.discardConfirmation = { id, path, header: hunk.header, repoPath, generation: tab.handles.diffGeneration }
+      tab.state.discardConfirmation = { id, path, header: hunk.header, repoPath, generation: tab.handles.diffGeneration, lines: copyHunkLines(lines) }
     },
     cancelDiscard(tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -691,7 +694,7 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       await this.mutateStaging(stagingKey('hunk', confirmation.id),
-        () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id }), scope)
+        () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id, lines: copyHunkLines(confirmation.lines) }), scope)
     },
 
     resetWorktrees(tabId: TabId | null = null): void {
@@ -846,7 +849,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
-      if (tab.state.branchCheckoutPending || tab.state.worktreeMutationPending) return false
+      if (tab.state.branchCheckoutPending || tab.state.worktreeMutationPending || tab.state.stagingPending['repository-command']) return false
       this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
       const generation = ++tab.handles.worktreeGeneration

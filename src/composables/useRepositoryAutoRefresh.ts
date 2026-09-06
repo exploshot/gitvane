@@ -1,4 +1,6 @@
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+
+import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
@@ -37,8 +39,13 @@ export function useRepositoryAutoRefresh() {
   let mounted = false
   let generation = 0
   let running: number | null = null
+  let pendingInvalidation = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const tokens = changeTokens(store)
+  const nativeWatch = useRepositoryWatch(computed(() => store.repoPath), computed(() => store.loadGeneration), () => {
+    pendingInvalidation = true
+    if (running !== generation) void poll()
+  })
   function tabKey(): TabId { return store.activeTabId ?? UNATTACHED_TAB_KEY }
   function forgetClosedTabs(): void {
     const live = new Set<TabId>([...Object.keys(store.tabStates), tabKey()])
@@ -61,6 +68,7 @@ export function useRepositoryAutoRefresh() {
     const known = tokens.get(key)
     const accepted = known?.repoPath === path && known.loadGeneration === loadGeneration ? known.token : null
     running = current
+    pendingInvalidation = false
     clearTimer()
     try {
       const result = await commands.getRepositoryChangeToken(path)
@@ -73,6 +81,7 @@ export function useRepositoryAutoRefresh() {
         const refreshed = await store.refreshRepository()
         if (refreshed && mounted && current === generation && path === store.repoPath) {
           tokens.set(key, { repoPath: path, loadGeneration, token: result.data })
+          if (accepted !== null && result.data !== accepted && nativeWatch.status.value.kind === 'active') void nativeWatch.rebuild()
         }
       }
     } catch (reason: unknown) {
@@ -82,11 +91,15 @@ export function useRepositoryAutoRefresh() {
       }
     } finally {
       if (running === current) running = null
-      if (current === generation) schedule()
+      if (current === generation) {
+        if (pendingInvalidation && mounted && visible()) void poll()
+        else schedule()
+      }
     }
   }
   function restart(): void {
     generation += 1
+    pendingInvalidation = false
     forgetClosedTabs()
     clearTimer()
     void poll()
@@ -110,5 +123,5 @@ export function useRepositoryAutoRefresh() {
     window.removeEventListener('focus', wake)
     document.removeEventListener('visibilitychange', wake)
   })
-  return { refresh: poll }
+  return { refresh: poll, watcherStatus: nativeWatch.status }
 }

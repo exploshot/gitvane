@@ -1,13 +1,26 @@
 pub mod error;
 pub mod ipc;
+pub mod repository_watch;
 
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         ipc::get_commit_graph,
+        ipc::get_commit_graph_page,
+        ipc::get_job_progress,
+        ipc::cancel_job,
         ipc::list_branches,
         ipc::checkout_branch,
+        ipc::create_commit,
+        ipc::amend_commit,
+        ipc::create_branch,
+        ipc::delete_branch,
+        ipc::list_remotes,
+        ipc::fetch_remote,
+        ipc::push_branch,
         ipc::get_repository_status,
         ipc::get_repository_change_token,
+        ipc::watch_repository,
+        ipc::unwatch_repository,
         ipc::get_diff,
         ipc::get_diff_context,
         ipc::stage_file,
@@ -19,6 +32,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::parse_rebase_plan,
         ipc::execute_rebase_plan,
         ipc::continue_rebase_plan,
+        ipc::list_rebase_recoveries,
+        ipc::abort_rebase,
         ipc::get_merge_conflicts,
         ipc::resolve_merge_conflicts,
         ipc::list_worktrees,
@@ -26,5 +41,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::remove_worktree,
         ipc::prune_worktrees,
         ipc::get_worktree_state,
+        ipc::get_worktree_view_state,
+        ipc::save_worktree_view_state,
     ])
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BinaryHeap, HashMap};
 
 use git2::{ObjectType, Oid, Repository, Sort};
 use shared_errors::Error;
@@ -7,6 +7,9 @@ use shared_types::{CommitNode, Signature};
 use crate::repository::{git_err, open_repository};
 
 const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
+const MAX_GRAPH_SEED_TIPS: usize = 10_000;
+const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
+const FIND_COMMIT_OPERATION: &str = "find_commit";
 const FIND_WORKTREE_OPERATION: &str = "find_worktree";
 const LIST_WORKTREES_OPERATION: &str = "list_worktrees";
 const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
@@ -19,6 +22,10 @@ const WORKTREE_NAME_OPERATION: &str = "worktree_name";
 const WORKTREE_OPEN_OPERATION: &str = "open_worktree";
 const REFERENCE_NAME_OPERATION: &str = "reference_name";
 const REPOSITORY_ID_OPERATION: &str = "repository_id";
+const COMMIT_WINDOW_ORDER_OPERATION: &str = "commit_window_order";
+const CHILD_COUNT_UNDERFLOW_DETAIL: &str = "commit window child count underflowed";
+const ORDER_COVERAGE_DETAIL: &str = "commit window order did not cover every collected node";
+const ORDER_SLOT_DETAIL: &str = "commit window order visited a collected node twice";
 const HEAD_REF_NAME: &str = "HEAD";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,26 +71,112 @@ pub fn get_commit_graph_from_snapshot(
     let repo = Repository::open(snapshot.repository_id())
         .map_err(|err| git_err(REPOSITORY_ID_OPERATION, err))?;
 
-    let mut revwalk = repo.revwalk().map_err(|err| git_err("revwalk", err))?;
-    revwalk
-        .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
-        .map_err(|err| git_err("revwalk_sort", err))?;
+    let window = collect_commit_window(&repo, snapshot.tips())?;
+    let order = topological_window_order(&window)?;
+    apply_window_order(window, &order)
+}
 
-    let mut pushed = HashSet::new();
-    for seed_tip in snapshot.tips() {
-        let oid = Oid::from_str(seed_tip.target_oid())
-            .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
-        if pushed.insert(oid) {
-            revwalk.push(oid).map_err(|err| git_err("revwalk_push", err))?;
+fn collect_commit_window(
+    repo: &Repository,
+    tips: &[CommitGraphSeedTip],
+) -> Result<Vec<CommitNode>, Error> {
+    let mut walk = commit_walk(repo, tips)?;
+    let mut window = Vec::new();
+    for result in walk.by_ref().take(MAX_COMMIT_GRAPH_NODES) {
+        window.push(commit_node(repo, result.map_err(|error| git_err("revwalk_next", error))?)?);
+    }
+    Ok(window)
+}
+
+pub(crate) fn commit_walk<'repo>(
+    repo: &'repo Repository,
+    tips: &[CommitGraphSeedTip],
+) -> Result<git2::Revwalk<'repo>, Error> {
+    let mut walk = repo.revwalk().map_err(|error| git_err("revwalk", error))?;
+    walk.set_sorting(Sort::NONE).map_err(|error| git_err("revwalk_sort", error))?;
+    for tip in tips {
+        let oid = Oid::from_str(tip.target_oid())
+            .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;
+        walk.push(oid).map_err(|error| git_err("revwalk_push", error))?;
+    }
+    Ok(walk)
+}
+
+fn order_error(detail: &str) -> Error {
+    Error::Git { operation: COMMIT_WINDOW_ORDER_OPERATION, detail: detail.to_string() }
+}
+
+pub(crate) fn order_commit_window(window: Vec<CommitNode>) -> Result<Vec<CommitNode>, Error> {
+    let order = topological_window_order(&window)?;
+    apply_window_order(window, &order)
+}
+
+fn topological_window_order(window: &[CommitNode]) -> Result<Vec<usize>, Error> {
+    let index_by_sha: HashMap<&str, usize> =
+        window.iter().enumerate().map(|(index, node)| (node.sha.as_str(), index)).collect();
+
+    let mut child_counts = vec![0usize; window.len()];
+    for node in window {
+        for parent_sha in &node.parents {
+            let Some(parent_index) = index_by_sha.get(parent_sha.as_str()).copied() else {
+                continue;
+            };
+            let count =
+                child_counts.get_mut(parent_index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+            *count = count.checked_add(1).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
         }
     }
 
-    let mut nodes = Vec::new();
-    for oid_result in revwalk.take(MAX_COMMIT_GRAPH_NODES) {
-        let oid = oid_result.map_err(|err| git_err("revwalk_next", err))?;
-        nodes.push(commit_node(&repo, oid)?);
+    let mut ready: BinaryHeap<(i64, &str, usize)> = window
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| child_counts.get(*index).copied() == Some(0))
+        .map(|(index, node)| (node.committer.timestamp, node.sha.as_str(), index))
+        .collect();
+
+    let mut order = Vec::with_capacity(window.len());
+    while let Some((_, _, index)) = ready.pop() {
+        let node = window.get(index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+        for parent_sha in &node.parents {
+            let Some(parent_index) = index_by_sha.get(parent_sha.as_str()).copied() else {
+                continue;
+            };
+            let count =
+                child_counts.get_mut(parent_index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+            let remaining = count.checked_sub(1).ok_or_else(|| Error::Git {
+                operation: COMMIT_WINDOW_ORDER_OPERATION,
+                detail: CHILD_COUNT_UNDERFLOW_DETAIL.to_string(),
+            })?;
+            *count = remaining;
+            if remaining == 0 {
+                let parent =
+                    window.get(parent_index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+                ready.push((parent.committer.timestamp, parent.sha.as_str(), parent_index));
+            }
+        }
+        order.push(index);
     }
-    Ok(nodes)
+
+    if order.len() != window.len() {
+        return Err(Error::Git {
+            operation: COMMIT_WINDOW_ORDER_OPERATION,
+            detail: ORDER_COVERAGE_DETAIL.to_string(),
+        });
+    }
+    Ok(order)
+}
+
+fn apply_window_order(window: Vec<CommitNode>, order: &[usize]) -> Result<Vec<CommitNode>, Error> {
+    let mut slots: Vec<Option<CommitNode>> = window.into_iter().map(Some).collect();
+    let mut ordered = Vec::with_capacity(slots.len());
+    for index in order {
+        let node = slots.get_mut(*index).and_then(Option::take).ok_or_else(|| Error::Git {
+            operation: COMMIT_WINDOW_ORDER_OPERATION,
+            detail: ORDER_SLOT_DETAIL.to_string(),
+        })?;
+        ordered.push(node);
+    }
+    Ok(ordered)
 }
 
 pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapshot, Error> {
@@ -177,21 +270,28 @@ fn collect_reference_seed(
             return Ok(())
         }
     };
+    if seed_tips.len() >= MAX_GRAPH_SEED_TIPS || name.len() > MAX_GRAPH_REFERENCE_BYTES {
+        return Err(Error::Validation {
+            reason: "repository exceeds the graph reference budget".to_string(),
+        });
+    }
     seed_tips.push(SeedTip { name: name.to_string(), target_oid: oid });
     Ok(())
 }
 
-fn commit_node(repo: &Repository, oid: Oid) -> Result<CommitNode, Error> {
-    let commit = repo.find_commit(oid).map_err(|err| git_err("find_commit", err))?;
+pub(crate) fn commit_node(repo: &Repository, oid: Oid) -> Result<CommitNode, Error> {
+    let commit = repo.find_commit(oid).map_err(|err| git_err(FIND_COMMIT_OPERATION, err))?;
 
-    let parents = commit.parent_ids().map(|id| id.to_string()).collect();
+    let parent_oids: Vec<Oid> = commit.parent_ids().collect();
+    let parents = parent_oids.iter().map(Oid::to_string).collect();
     let author = signature(&commit.author())?;
     let committer = signature(&commit.committer())?;
 
     let summary = required_commit_metadata(commit.summary(), COMMIT_SUMMARY_FIELD)?;
-    let body = commit.body().map(|b| b.to_string());
+    let body = commit.body().map(|body| body.to_string());
 
-    Ok(CommitNode { sha: oid.to_string(), parents, author, committer, summary, body })
+    let node = CommitNode { sha: oid.to_string(), parents, author, committer, summary, body };
+    Ok(node)
 }
 
 fn signature(sig: &git2::Signature) -> Result<Signature, Error> {

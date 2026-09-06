@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 
 import AheadBehind from '@/components/molecules/AheadBehind.vue'
 import BranchChip from '@/components/molecules/BranchChip.vue'
+import { repositoryWatchStatus } from '@/composables/useRepositoryWatch'
 import { SHELL_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -18,6 +19,7 @@ const { repoPath, loadState, status, currentBranch } = storeToRefs(useRepository
       <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
     </template>
     <span v-else class="truncate font-mono">{{ repoPath ?? SHELL_COPY.noRepository }}</span>
+    <span v-if="repoPath !== null && repositoryWatchStatus.kind !== 'idle'" class="truncate" :title="repositoryWatchStatus.message" :aria-label="repositoryWatchStatus.message">{{ repositoryWatchStatus.kind === 'active' ? 'Live updates' : repositoryWatchStatus.kind === 'starting' ? 'Connecting updates…' : 'Periodic updates' }}</span>
     <span class="ml-auto font-mono">{{ SHELL_COPY.encoding }}</span>
   </footer>
 </template>

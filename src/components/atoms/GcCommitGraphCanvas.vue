@@ -2,7 +2,7 @@
 import { onMounted, ref, watch } from 'vue'
 
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
-import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, renderedGraphLaneCount, projectedGraphLane } from '@/constants/graph'
 
 const MINIMUM_CANVAS_DIMENSION_PX = 1
 const COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX = 2
@@ -24,7 +24,7 @@ function laneColor(lane: number): string {
 }
 
 function laneX(lane: number): number {
-  return lane * COMMIT_GRAPH_LANE_WIDTH_PX + COMMIT_GRAPH_LANE_WIDTH_PX / 2
+  return projectedGraphLane(lane) * COMMIT_GRAPH_LANE_WIDTH_PX + COMMIT_GRAPH_LANE_WIDTH_PX / 2
 }
 
 function rowY(row: number): number {
@@ -37,11 +37,13 @@ function draw(): void {
   const ctx = canvas.getContext('2d')
   if (ctx === null) return
 
-  const width = Math.max(MINIMUM_CANVAS_DIMENSION_PX, props.laneCount) * COMMIT_GRAPH_LANE_WIDTH_PX
+  const width = Math.max(MINIMUM_CANVAS_DIMENSION_PX, renderedGraphLaneCount(props.laneCount)) * COMMIT_GRAPH_LANE_WIDTH_PX
   const height = Math.max(MINIMUM_CANVAS_DIMENSION_PX, props.rows.length) * props.rowHeight
   const pixelRatio = window.devicePixelRatio || 1
-  canvas.width = Math.round(width * pixelRatio)
-  canvas.height = Math.round(height * pixelRatio)
+  const backingWidth = Math.round(width * pixelRatio)
+  const backingHeight = Math.round(height * pixelRatio)
+  if (canvas.width !== backingWidth) canvas.width = backingWidth
+  if (canvas.height !== backingHeight) canvas.height = backingHeight
   canvas.style.width = `${width}px`
   canvas.style.height = `${height}px`
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
@@ -51,6 +53,7 @@ function draw(): void {
     const y = rowY(row.row)
     row.edges.forEach((edge) => {
       const parentY = rowY(edge.parentRow)
+      ctx.setLineDash(row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT || edge.parentLane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT ? COMMIT_GRAPH_OVERFLOW_DASH : [])
       ctx.strokeStyle = laneColor(row.lane)
       ctx.lineWidth = COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX
       ctx.beginPath()
@@ -65,11 +68,19 @@ function draw(): void {
     })
   })
 
+  ctx.setLineDash([])
   props.rows.forEach((row) => {
     const y = rowY(row.row)
     ctx.fillStyle = laneColor(row.lane)
     ctx.beginPath()
-    ctx.arc(laneX(row.lane), y, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
+    const x = laneX(row.lane)
+    if (row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT) {
+      ctx.moveTo(x, y - COMMIT_GRAPH_NODE_RADIUS_PX)
+      ctx.lineTo(x + COMMIT_GRAPH_NODE_RADIUS_PX, y)
+      ctx.lineTo(x, y + COMMIT_GRAPH_NODE_RADIUS_PX)
+      ctx.lineTo(x - COMMIT_GRAPH_NODE_RADIUS_PX, y)
+      ctx.closePath()
+    } else ctx.arc(x, y, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
     ctx.fill()
   })
 }
@@ -79,5 +90,5 @@ watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props
 </script>
 
 <template>
-  <canvas ref="canvasRef" class="pointer-events-none" />
+  <canvas ref="canvasRef" :data-overflow-lanes="Math.max(0, laneCount - COMMIT_GRAPH_VISIBLE_LANE_LIMIT)" class="pointer-events-none" />
 </template>

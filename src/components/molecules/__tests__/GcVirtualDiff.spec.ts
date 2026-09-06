@@ -18,6 +18,36 @@ function largeHunk(): DiffHunk {
 }
 
 describe('GcVirtualDiff', () => {
+  it.each(['unified', 'split'] as const)('selects original changed-line indexes in %s mode without selecting expanded context', async (mode) => {
+    const action = vi.fn()
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 6, head: [], tail: [mixedHunk.lines[0]!], loading: false, error: null, allowUp: true, allowDown: false }
+    const wrapper = mount(GcVirtualDiff, {
+      props: { hunks: [mixedHunk], mode, gaps: [gap], selectable: true },
+      slots: { actions: (props) => h('button', { onClick: () => action(props.selection), 'data-stage': '' }, 'Stage') },
+    })
+    const selectors = wrapper.findAll('[data-line-selection]')
+    const changed = mixedHunk.lines.filter(line => line.origin !== 'context')
+    expect(changed.length).toBeGreaterThan(0)
+    expect(selectors).toHaveLength(changed.length)
+    await wrapper.get('[data-line-selection="2"]').setValue(true)
+    await wrapper.get('[data-stage]').trigger('click')
+    expect(action).toHaveBeenLastCalledWith({ id: mixedHunk.selection!.id, lines: { kind: 'lines', lineIndices: [2] } })
+    await wrapper.setProps({ mode: mode === 'split' ? 'unified' : 'split' })
+    expect((wrapper.get('[data-line-selection="2"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.setProps({ hunks: [{ ...mixedHunk }] })
+    expect((wrapper.get('[data-line-selection="2"]').element as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('omits mutation selectors in read-only history and disables them while a mutation is pending', async () => {
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk] } })
+    expect(wrapper.findAllComponents(GcDiffLine).length).toBeGreaterThan(0)
+    expect(wrapper.find('[data-line-selection]').exists()).toBe(false)
+    await wrapper.setProps({ selectable: true, selectionDisabled: true })
+    const selectors = wrapper.findAll('[data-line-selection]')
+    expect(selectors.length).toBeGreaterThan(0)
+    for (const selector of selectors) expect(selector.attributes('disabled')).toBeDefined()
+  })
+
   it('keeps vertical and horizontal position when the same file and comparison refresh', async () => {
     const hunk = largeHunk()
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [hunk], contextKey: 'repo/file/workdir' } })

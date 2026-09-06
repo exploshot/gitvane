@@ -3,7 +3,10 @@
 #[cfg(all(feature = "mcp-bridge", not(debug_assertions)))]
 compile_error!("The mcp-bridge feature is restricted to debug builds.");
 
-use tauri::Manager;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use tauri::{Emitter, Manager};
 
 #[cfg(all(feature = "mcp-bridge", debug_assertions))]
 mod mcp {
@@ -48,6 +51,8 @@ mod mcp {
     }
 }
 
+const NORMAL_EXIT_CODE: i32 = 0;
+
 fn main() {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -63,12 +68,40 @@ fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(specta_builder.invoke_handler())
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                if let Some(service) = webview
+                    .app_handle()
+                    .try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+                {
+                    if let Err(error) = service.reset_owner(webview.window().label()) {
+                        eprintln!("repository watcher reload cleanup failed: {error}");
+                    }
+                }
+            }
+        })
         .manage(runtime)
+        .manage(std::sync::Arc::new(providers::OsCredentialSource)
+            as std::sync::Arc<dyn git_engine::CredentialSource>)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
                 .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+            let event_app = app.handle().clone();
+            app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
+                move |event| {
+                    event_app
+                        .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, event)
+                        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+                },
+            )));
+            for label in app.webview_windows().keys() {
+                app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+                    .reset_owner(label)?;
+            }
+            let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
+            app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
             let store_handle = store::open_app_store(&app_data_dir)?;
             let store_managed = app.manage(std::sync::Arc::new(store_handle));
             if !store_managed {
@@ -88,10 +121,71 @@ fn main() {
         }
     };
 
-    let result = builder.run(context);
-
-    if let Err(err) = result {
-        eprintln!("fatal: tauri application exited with an error: {err}");
-        std::process::exit(1);
-    }
+    let app = match builder.build(context) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("fatal: tauri application failed to start: {err}");
+            std::process::exit(1);
+        }
+    };
+    let exiting = Arc::new(AtomicBool::new(false));
+    let drained = Arc::new(AtomicBool::new(false));
+    app.run(move |app, event| match event {
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            if drained.load(Ordering::Acquire) {
+                return;
+            }
+            api.prevent_exit();
+            if exiting.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            for window in app.webview_windows().values() {
+                if let Err(error) = window.set_title("GitVane — Finishing Git operations…") {
+                    eprintln!("cannot display Git shutdown status: {error}");
+                }
+            }
+            let app = app.clone();
+            let drained = Arc::clone(&drained);
+            let exiting = Arc::clone(&exiting);
+            tauri::async_runtime::spawn(async move {
+                match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
+                    Ok(()) => {
+                        drained.store(true, Ordering::Release);
+                        match code {
+                            Some(code) => app.exit(code),
+                            None => app.exit(NORMAL_EXIT_CODE),
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Git job shutdown failed: {}", error.message);
+                        exiting.store(false, Ordering::Release);
+                        for window in app.webview_windows().values() {
+                            if let Err(title_error) =
+                                window.set_title("GitVane — Git shutdown failed; retry closing")
+                            {
+                                eprintln!("cannot display Git shutdown failure: {title_error}");
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
+            if let Some(service) =
+                app.try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+            {
+                if let Err(error) = service.unsubscribe_owner(&label) {
+                    eprintln!("repository watcher window cleanup failed: {error}");
+                }
+            }
+        }
+        tauri::RunEvent::Exit => {
+            if let Err(error) =
+                app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>().shutdown()
+            {
+                eprintln!("repository watcher shutdown failed: {error}");
+            }
+        }
+        _ => {}
+    });
 }

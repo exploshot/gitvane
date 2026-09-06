@@ -1,13 +1,14 @@
 import { defineStore } from 'pinia'
 
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
+import { isRebaseRecovery, isRebaseRecoveryList } from '@/composables/useRebaseRecovery'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { REBASE_COPY } from '@/constants/rebase'
 import { NO_TAB_INDEX, SINGLE_TAB_REMOVAL } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError, RebaseExecution, RebasePlan } from '@/types/generated/bindings'
+import type { IpcError, RebaseExecution, RebasePlan, RebasePause, RebaseRecovery } from '@/types/generated/bindings'
 
 interface RebaseSession {
   generation: number
@@ -18,6 +19,12 @@ interface RebaseSession {
   execution: RebaseExecution | null
   error: IpcError | null
   executionFailed: boolean
+  recoveries: RebaseRecovery[]
+  recovery: RebaseRecovery | null
+  recoveryGeneration: number
+  recoveryState: 'idle' | 'loading' | 'ready' | 'error'
+  recoveryError: IpcError | null
+  abortConfirmation: { pause: RebasePause; generation: number; recoveryGeneration: number } | null
 }
 
 interface RebaseStoreState {
@@ -70,9 +77,106 @@ export const useRebaseStore = defineStore('rebase', {
         this.sessions[repoPath] = {
           generation: 0, busy: false, upstreamOid: '', headOid: '', plan: null,
           execution: null, error: null, executionFailed: false,
+          recoveries: [], recovery: null, recoveryGeneration: 0, recoveryState: 'idle',
+          recoveryError: null, abortConfirmation: null,
         }
       }
       return this.sessions[repoPath]
+    },
+    async loadRecoveries(repoPath: string): Promise<void> {
+      const session = this.sessionFor(repoPath)
+      if (session.busy) return
+      const generation = ++session.recoveryGeneration
+      const operationGeneration = session.generation
+      session.recoveryState = 'loading'
+      session.recoveryError = null
+      session.abortConfirmation = null
+      try {
+        const result = await commands.listRebaseRecoveries(repoPath)
+        if (generation !== session.recoveryGeneration || operationGeneration !== session.generation) return
+        if (result.status === 'error') {
+          session.recoveryError = result.error
+          session.recoveryState = 'error'
+        } else if (!isRebaseRecoveryList(result.data)) {
+          session.recoveryError = invalidError()
+          session.recoveryState = 'error'
+        } else {
+          session.recoveries = result.data
+          session.recoveryState = 'ready'
+          const currentPath = session.execution?.pause?.sequencerPath
+          const current = result.data.find(recovery => recovery.execution.pause?.sequencerPath === currentPath)
+          if (current !== undefined) this.selectRecovery(repoPath, current.execution.pause!.sequencerPath)
+          else if (session.plan === null && session.execution === null && result.data.length === 1 && result.data[0]!.phase !== 'aborted') {
+            this.selectRecovery(repoPath, result.data[0]!.execution.pause!.sequencerPath)
+          }
+        }
+      } catch (reason: unknown) {
+        if (generation === session.recoveryGeneration && operationGeneration === session.generation) {
+          session.recoveryError = rejectedError(reason)
+          session.recoveryState = 'error'
+        }
+      }
+    },
+    selectRecovery(repoPath: string, sequencerPath: string): void {
+      const session = this.sessionFor(repoPath)
+      if (session.busy || session.recoveryState !== 'ready') return
+      const recovery = session.recoveries.find(item => item.execution.pause?.sequencerPath === sequencerPath)
+      if (recovery === undefined) { session.error = invalidError(); return }
+      session.recovery = recovery
+      session.plan = recovery.plan
+      session.execution = recovery.execution
+      session.upstreamOid = recovery.plan.upstreamOid
+      session.headOid = recovery.plan.headOid
+      session.executionFailed = !recovery.canContinue && recovery.phase !== 'aborted'
+      session.abortConfirmation = null
+    },
+    requestAbort(repoPath: string): void {
+      const session = this.sessionFor(repoPath)
+      session.abortConfirmation = null
+      const pause = session.recovery?.execution.pause
+      if (session.busy || session.recoveryState !== 'ready' || session.recovery?.canAbort !== true || !pause) return
+      session.abortConfirmation = { pause: { ...pause }, generation: session.generation, recoveryGeneration: session.recoveryGeneration }
+    },
+    cancelAbort(repoPath: string): void { this.sessionFor(repoPath).abortConfirmation = null },
+    closeAbortedRecovery(repoPath: string): void {
+      const session = this.sessionFor(repoPath)
+      if (session.busy || session.recovery?.phase !== 'aborted') return
+      ++session.generation
+      session.recovery = null
+      session.plan = null
+      session.execution = null
+      session.executionFailed = false
+      session.error = null
+      session.abortConfirmation = null
+    },
+    async confirmAbort(repoPath: string): Promise<void> {
+      const session = this.sessionFor(repoPath)
+      const confirmation = session.abortConfirmation
+      session.abortConfirmation = null
+      if (session.busy || confirmation === null || session.recovery?.canAbort !== true
+        || confirmation.generation !== session.generation || confirmation.recoveryGeneration !== session.recoveryGeneration
+        || confirmation.pause.sequencerPath !== session.recovery.execution.pause?.sequencerPath) return
+      const generation = ++session.generation
+      session.busy = true
+      session.error = null
+      try {
+        const result = await commands.abortRebase(repoPath, confirmation.pause)
+        if (generation !== session.generation) return
+        if (result.status === 'error') session.error = result.error
+        else if (!isRebaseRecovery(result.data) || result.data.phase !== 'aborted'
+          || result.data.execution.pause?.sequencerPath !== confirmation.pause.sequencerPath) session.error = invalidError()
+        else {
+          session.recoveries = session.recoveries.map(recovery => recovery.execution.pause?.sequencerPath === confirmation.pause.sequencerPath ? result.data : recovery)
+          session.recovery = result.data
+          session.plan = result.data.plan
+          session.execution = result.data.execution
+          session.executionFailed = false
+        }
+      } catch (reason: unknown) {
+        if (generation === session.generation) session.error = rejectedError(reason)
+      } finally {
+        if (generation === session.generation) session.busy = false
+      }
     },
     changeAction(repoPath: string, index: number, action: unknown): void {
       const session = this.sessionFor(repoPath)
@@ -110,7 +214,7 @@ export const useRebaseStore = defineStore('rebase', {
     },
     async buildPlan(repoPath: string): Promise<void> {
       const session = this.sessionFor(repoPath)
-      if (session.busy || session.execution?.pause || session.executionFailed) return
+      if (session.busy || session.recoveryState === 'loading' || session.execution?.pause || session.executionFailed) return
       const generation = ++session.generation
       session.busy = true
       session.error = null
@@ -122,6 +226,7 @@ export const useRebaseStore = defineStore('rebase', {
         else {
           session.plan = result.data
           session.execution = null
+          session.recovery = null
         }
       } catch (reason: unknown) {
         if (generation === session.generation) session.error = rejectedError(reason)
@@ -131,7 +236,11 @@ export const useRebaseStore = defineStore('rebase', {
     },
     async executePlan(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const session = this.sessionFor(repoPath)
-      if (!editable(session) || !session.plan) return
+      if (!editable(session) || !session.plan || session.recoveryState === 'loading') return
+      if (session.recoveries.some(recovery => recovery.phase !== 'aborted')) {
+        session.error = invalidError()
+        return
+      }
       const generation = ++session.generation
       session.busy = true
       session.error = null
@@ -175,7 +284,7 @@ export const useRebaseStore = defineStore('rebase', {
     async continuePlan(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const session = this.sessionFor(repoPath)
       const pause = session.execution?.pause
-      if (session.busy || !pause) return
+      if (session.busy || !pause || session.recovery?.canContinue === false) return
       const generation = ++session.generation
       session.busy = true
       session.error = null
@@ -187,6 +296,7 @@ export const useRebaseStore = defineStore('rebase', {
         else {
           session.execution = result.data
           session.executionFailed = false
+          session.recovery = null
           await this.refreshCompletedRepository(repoPath, result.data, tabId)
         }
       } catch (reason: unknown) {

@@ -93,6 +93,21 @@ pub enum Error {
 
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
+
+    #[error("graph page cursor for snapshot '{snapshot_id}' is invalid or expired: {detail}")]
+    GraphCursorRejected { snapshot_id: String, detail: String },
+
+    #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
+    JobCancelled { query_key: String, sequence: u32, reason: String },
+
+    #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
+    JobNotFound { query_key: String, sequence: u32 },
+
+    #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
+    SchedulerSaturated { queued: u32, capacity: u32 },
+
+    #[error("view state for worktree {worktree_path:?} could not be recovered: {detail}")]
+    ViewStateRecovery { worktree_path: PathBuf, detail: String },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

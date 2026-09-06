@@ -47,47 +47,9 @@ const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
 const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteEntry {
-    pub name: String,
-    pub sanitized_url: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RefUpdate {
-    pub ref_name: String,
-    pub old_oid: String,
-    pub new_oid: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FetchRequest {
-    pub remote_name: String,
-    pub refspecs: Vec<String>,
-    pub prune: bool,
-    pub download_tags: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FetchOutcome {
-    pub remote_name: String,
-    pub updates: Vec<RefUpdate>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PushRequest {
-    pub remote_name: String,
-    pub branch_name: String,
-    pub force: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PushOutcome {
-    pub remote_name: String,
-    pub branch_name: String,
-    pub local_oid: String,
-    pub advertised_remote_oid: Option<String>,
-}
+pub use shared_types::{
+    FetchOutcome, FetchRequest, PushOutcome, PushRequest, RefUpdate, RemoteEntry,
+};
 
 enum RemoteEndpoint {
     Network(RemoteIdentity),

@@ -17,6 +17,17 @@ pub enum IpcErrorCode {
     Agent,
     Ipc,
     Validation,
+    Credential,
+    Transport,
+    Checkout,
+    Commit,
+    PushNonFastForward,
+    PushRejected,
+    GraphCursor,
+    JobCancelled,
+    JobNotFound,
+    SchedulerSaturated,
+    ViewStateRecovery,
     Unknown,
 }
 
@@ -43,6 +54,18 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::Agent { .. } => IpcErrorCode::Agent,
             shared_errors::Error::Ipc { .. } => IpcErrorCode::Ipc,
             shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,
+            shared_errors::Error::GraphCursorRejected { .. } => IpcErrorCode::GraphCursor,
+            shared_errors::Error::JobCancelled { .. } => IpcErrorCode::JobCancelled,
+            shared_errors::Error::JobNotFound { .. } => IpcErrorCode::JobNotFound,
+            shared_errors::Error::SchedulerSaturated { .. } => IpcErrorCode::SchedulerSaturated,
+            shared_errors::Error::ViewStateRecovery { .. } => IpcErrorCode::ViewStateRecovery,
+            shared_errors::Error::Transport { .. } => IpcErrorCode::Transport,
+            shared_errors::Error::Authentication { .. }
+            | shared_errors::Error::MissingCredential { .. } => IpcErrorCode::Credential,
+            shared_errors::Error::CheckoutRefused { .. } => IpcErrorCode::Checkout,
+            shared_errors::Error::Commit { .. } => IpcErrorCode::Commit,
+            shared_errors::Error::PushNonFastForward { .. } => IpcErrorCode::PushNonFastForward,
+            shared_errors::Error::PushRejected { .. } => IpcErrorCode::PushRejected,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message }

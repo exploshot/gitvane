@@ -145,7 +145,7 @@ describe('omitted diff context', () => {
     getDiffContext.mockReturnValueOnce(pending.promise)
     const request = state.expand(1, 'up')
     file.value = { ...file.value, context: { ...context },
-      hunks: file.value.hunks.map(hunk => ({ ...hunk, selection: { id: 'fresh-selection' } })) }
+      hunks: file.value.hunks.map(hunk => ({ ...hunk, selection: { id: 'fresh-selection', lines: { kind: 'wholeHunk' as const } } })) }
     expect(state.gaps.value[1]!.head).toBe(loaded)
     expect(state.gaps.value[1]!.loading).toBe(true)
     pending.resolve({ status: 'ok', data: lines(64, 65, 20) })

@@ -1,0 +1,125 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { effectScope, nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
+import { useRepositoryStore } from '@/stores/repository'
+import type { IpcError, Result } from '@/types/generated/bindings'
+
+const mocks = vi.hoisted(() => ({ createCommit: vi.fn(), amendCommit: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(), listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: mocks }))
+const scopes: ReturnType<typeof effectScope>[] = []
+const sha = 'a'.repeat(40)
+function setup() {
+  const repository = useRepositoryStore()
+  repository.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false,
+    entries: [{ path: 'a', origPath: null, indexStatus: 'modified', worktreeStatus: 'unmodified' }] },
+    branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: sha, isHead: true, upstream: null, ahead: 0, behind: 0 }] })
+  const refresh = vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
+  const scope = effectScope(); scopes.push(scope)
+  const actions = scope.run(useRepositoryCommands)!
+  return { repository, refresh, actions }
+}
+beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks() })
+afterEach(() => { for (const scope of scopes.splice(0)) scope.stop(); vi.restoreAllMocks() })
+
+describe('repository commands', () => {
+  it('records explicit author identity, serializes competing commands and refreshes after commit', async () => {
+    const { actions, repository, refresh } = setup()
+    let resolve!: (result: Result<{ commitOid: string }, IpcError>) => void
+    mocks.createCommit.mockImplementation(() => new Promise(done => { resolve = done }))
+    const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
+    expect(await actions.createBranch('other', sha)).toBe(false)
+    expect(mocks.createBranch).not.toHaveBeenCalled()
+    expect(mocks.createCommit).toHaveBeenCalledWith('/repo', { message: 'message', author: {
+      name: 'Reviewer', email: 'reviewer@example.test', timestamp: expect.any(Number), offsetMinutes: expect.any(Number),
+    } })
+    resolve({ status: 'ok', data: { commitOid: sha } })
+    expect(await pending).toBe(true)
+    expect(refresh).toHaveBeenCalledWith(null)
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+  })
+  it('refuses missing identity and unstaged commits without invoking IPC', async () => {
+    const { actions, repository } = setup()
+    expect(await actions.commit('message', '', '')).toBe(false)
+    repository.status!.entries = []
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(false)
+    expect(mocks.createCommit).not.toHaveBeenCalled()
+  })
+  it('surfaces typed refusals and releases the command lock', async () => {
+    const { actions, repository, refresh } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Index changed' } })
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(false)
+    expect(actions.error.value).toBe('Index changed')
+    expect(refresh).not.toHaveBeenCalled()
+    expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+  })
+  it('does not refresh or show old completion on another repository', async () => {
+    const { actions, repository, refresh } = setup()
+    let resolve!: (result: Result<{ commitOid: string }, IpcError>) => void
+    mocks.createCommit.mockImplementation(() => new Promise(done => { resolve = done }))
+    const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+    repository.$patch({ repoPath: '/other', loadGeneration: repository.loadGeneration + 1, stagingPending: {} })
+    await nextTick()
+    resolve({ status: 'ok', data: { commitOid: sha } })
+    expect(await pending).toBe(false)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(actions.notice.value).toBeNull()
+    expect(actions.error.value).toBeNull()
+  })
+  it('distinguishes successful mutation from failed refresh to avoid resubmitting the draft', async () => {
+    const { actions, refresh } = setup()
+    mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+    refresh.mockResolvedValue(false)
+    expect(await actions.commit('message', 'Reviewer', 'reviewer@example.test')).toBe(true)
+    expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.refreshFailed)
+  })
+  it('pushes only to an explicitly chosen remote without force and refuses HEAD deletion', async () => {
+    const { actions } = setup()
+    mocks.listRemotes.mockResolvedValue({ status: 'ok', data: [{ name: 'upstream', sanitizedUrl: 'https://forge.example/repo' }] })
+    await actions.loadRemotes()
+    expect(await actions.push('missing')).toBe(false)
+    expect(mocks.pushBranch).not.toHaveBeenCalled()
+    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null } })
+    expect(await actions.push('upstream')).toBe(true)
+    expect(mocks.pushBranch).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', branchName: 'main', force: false })
+    expect(await actions.deleteBranch('main')).toBe(false)
+    expect(mocks.deleteBranch).not.toHaveBeenCalled()
+  })
+  it('ignores stale remote discovery after a tab changes', async () => {
+    const { actions, repository } = setup()
+    let resolve!: (value: unknown) => void
+    mocks.listRemotes.mockImplementation(() => new Promise(done => { resolve = done }))
+    const pending = actions.loadRemotes()
+    repository.repoPath = '/other'
+    await nextTick()
+    resolve({ status: 'ok', data: [{ name: 'old-remote', sanitizedUrl: 'https://forge.example/old' }] })
+    await pending
+    expect(actions.remotes.value).toHaveLength(0)
+    expect(actions.remotesLoading.value).toBe(false)
+  })
+})
+
+it('does not release a newer command lock when an old refresh settles after returning to a tab', async () => {
+  const { actions, repository, refresh } = setup()
+  let finishRefresh!: (value: boolean) => void
+  let finishBranch!: (value: unknown) => void
+  refresh.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
+  mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
+  const first = actions.commit('message', 'Reviewer', 'reviewer@example.test')
+  await Promise.resolve()
+  expect(refresh).toHaveBeenCalledTimes(1)
+  repository.activeTabId = 'temporary-tab'; await nextTick()
+  repository.activeTabId = null; await nextTick()
+  mocks.createBranch.mockImplementationOnce(() => new Promise(resolve => { finishBranch = resolve }))
+  const second = actions.createBranch('new-branch', sha)
+  expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
+  finishRefresh(true)
+  expect(await first).toBe(false)
+  expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
+  finishBranch({ status: 'ok', data: null })
+  expect(await second).toBe(true)
+  expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
+})

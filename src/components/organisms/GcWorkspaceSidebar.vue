@@ -16,8 +16,8 @@ import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
 
-const props = withDefaults(defineProps<{ collapsed?: boolean; managingWorktrees?: boolean }>(), {
-  collapsed: false, managingWorktrees: false,
+const props = withDefaults(defineProps<{ collapsed?: boolean; managingWorktrees?: boolean; query?: string }>(), {
+  collapsed: false, managingWorktrees: false, query: '',
 })
 const emit = defineEmits<{
   toggleCollapsed: []
@@ -26,11 +26,14 @@ const emit = defineEmits<{
   settings: []
   selectRef: [sha: string]
   manageWorktrees: []
+  'update:query': [value: string]
 }>()
 
 const store = useRepositoryStore()
 const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError } = storeToRefs(store)
-const { query, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
+const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
+watch(() => props.query, value => { if (value !== explorerQuery.value) explorerQuery.value = value }, { immediate: true })
+watch(explorerQuery, value => emit('update:query', value))
 const treesOpen = ref(true)
 const issuesOpen = ref(false)
 
@@ -45,7 +48,7 @@ function toggleIssues(): void {
 }
 
 watch(repoPath, () => {
-  query.value = ''
+  explorerQuery.value = ''
   issuesOpen.value = false
   void store.loadWorktrees()
 }, { immediate: true })
@@ -116,7 +119,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
 
       <div class="px-gc-8 pt-gc-8">
         <input
-          v-model="query"
+          v-model="explorerQuery"
           :aria-label="EXPLORER_COPY.filter"
           :placeholder="EXPLORER_COPY.filter"
           :disabled="repoPath === null"

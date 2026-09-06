@@ -1,7 +1,7 @@
 import type { DiffFile, DiffHunk } from '@/types/generated/bindings'
 
 export const mixedHunk: DiffHunk = {
-  selection: { id: 'opaque-selection' },
+  selection: { id: 'opaque-selection', lines: { kind: 'wholeHunk' as const } },
   header: '@@ -8,3 +8,3 @@', oldStart: 8, oldLines: 3, newStart: 8, newLines: 3,
   lines: [
     { origin: 'context', oldLineno: 8, newLineno: 8, content: 'before\n', rawContent: [98] },

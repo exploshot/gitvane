@@ -51,7 +51,7 @@ describe('GcDiffViewer', () => {
   })
 
   it('mounts only the chosen file and retains its selection across diff refreshes', async () => {
-    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection' } })) }
+    const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts', hunks: diffFile.hunks.map(hunk => ({ ...hunk, selection: { id: 'second-selection', lines: { kind: 'wholeHunk' as const } } })) }
     const { store, wrapper } = mountViewer()
     store.repoPath = '/repo'
     store.diffLoadState = 'ready'

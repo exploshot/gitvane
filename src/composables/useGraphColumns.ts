@@ -1,5 +1,7 @@
 import { computed, ref } from 'vue'
 
+import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX } from '@/constants/graph'
+
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_COLUMN_MAXIMUMS, GRAPH_COLUMN_MINIMUMS } from '@/constants/graphWorkspace'
 import type { GraphColumnId, GraphColumnWidths } from '@/constants/graphWorkspace'
 
@@ -17,16 +19,27 @@ export function useGraphColumns() {
   const requested = ref<GraphColumnWidths>({ ...GRAPH_COLUMN_DEFAULTS })
   const requiredRail = ref(GRAPH_COLUMN_MINIMUMS.graph)
   const widths = computed<GraphColumnWidths>(() => {
-    const columns = { ...requested.value, graph: Math.max(requested.value.graph, requiredRail.value) }
+    const rail = Math.max(GRAPH_COLUMN_MINIMUMS.graph, Math.min(requiredRail.value, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX))
+    const columns = { ...requested.value, graph: Math.min(COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, Math.max(requested.value.graph, rail)) }
     const otherWidth = graphMinimumWidth(columns) - columns.message
     if (!messageResized.value) columns.message = Math.max(columns.message, availableWidth.value - otherWidth)
+    if (availableWidth.value > 0) {
+      const minima = { ...GRAPH_COLUMN_MINIMUMS, graph: rail }
+      let excess = graphMinimumWidth(columns) - Math.max(availableWidth.value, graphMinimumWidth(minima))
+      for (const column of GRAPH_COLUMN_IDS) {
+        if (excess <= 0) break
+        const reduction = Math.min(excess, columns[column] - minima[column])
+        columns[column] -= reduction
+        excess -= reduction
+      }
+    }
     return columns
   })
 
   function resize(column: GraphColumnId, width: number): void {
     if (!Number.isFinite(width)) return
     if (column === 'message') messageResized.value = true
-    const minimum = column === 'graph' ? requiredRail.value : GRAPH_COLUMN_MINIMUMS[column]
+    const minimum = column === 'graph' ? Math.max(GRAPH_COLUMN_MINIMUMS.graph, Math.min(requiredRail.value, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX)) : GRAPH_COLUMN_MINIMUMS[column]
     requested.value = { ...requested.value, [column]: Math.max(minimum, Math.min(width, Math.max(minimum, GRAPH_COLUMN_MAXIMUMS[column]))) }
   }
 

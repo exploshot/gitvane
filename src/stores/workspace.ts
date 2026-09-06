@@ -10,6 +10,8 @@ import {
   TAB_SEQUENCE_STEP,
   WORKSPACE_TAB_ID_PREFIX,
 } from '@/constants/workspace'
+import { useConflictStore } from '@/stores/conflict'
+import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 
 export type TabId = string
@@ -62,7 +64,11 @@ export const useWorkspaceStore = defineStore('workspace', {
       const id = `${WORKSPACE_TAB_ID_PREFIX}${this.sequence}`
       this.sequence += TAB_SEQUENCE_STEP
       const repository = useRepositoryStore()
+      const conflict = useConflictStore()
+      const rebase = useRebaseStore()
       repository.registerTab(id)
+      conflict.registerTab(id)
+      rebase.registerTab(id)
       this.tabs.push({
         id,
         kind: REPOSITORY_TAB_KIND,
@@ -72,11 +78,15 @@ export const useWorkspaceStore = defineStore('workspace', {
       })
       this.activeTabId = id
       repository.activateTab(id)
+      conflict.activateTab(id)
+      rebase.activateTab(id)
       return id
     },
     activateTab(id: TabId): boolean {
       if (this.tabFor(id) === null) return false
       if (!useRepositoryStore().activateTab(id)) return false
+      useConflictStore().activateTab(id)
+      useRebaseStore().activateTab(id)
       this.activeTabId = id
       return true
     },
@@ -93,7 +103,11 @@ export const useWorkspaceStore = defineStore('workspace', {
       const closingActive = this.activeTabId === id
       this.tabs.splice(index, SINGLE_TAB_REMOVAL)
       const repository = useRepositoryStore()
+      const conflict = useConflictStore()
+      const rebase = useRebaseStore()
       repository.discardTab(id)
+      conflict.discardTab(id)
+      rebase.discardTab(id)
       if (!closingActive) return this.activeTabId
       const successor = this.tabs[index] ?? this.tabs[index - PREVIOUS_TAB_OFFSET] ?? null
       if (successor === null) {
@@ -102,6 +116,8 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
       this.activeTabId = successor.id
       repository.activateTab(successor.id)
+      conflict.activateTab(successor.id)
+      rebase.activateTab(successor.id)
       return this.activeTabId
     },
   },

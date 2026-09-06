@@ -10,9 +10,11 @@ import { rebaseGroups } from '@/composables/useRebasePlan'
 import { REBASE_COPY } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
 const { repoPath, loadState, commitGraph } = storeToRefs(repository)
+const { activeTabId } = storeToRefs(useWorkspaceStore())
 const rebase = useRebaseStore()
 const session = computed(() => repoPath.value === null ? null : rebase.sessionFor(repoPath.value))
 const locked = computed(() => session.value === null || session.value.busy ||
@@ -53,7 +55,7 @@ const rows = computed(() => {
           </dl>
           <template v-if="session.execution.pause">
             <p class="text-gc-13 text-tx">{{ REBASE_COPY.instructions }}</p>
-            <GcButton :disabled="session.busy || loadState !== 'ready'" variant="primary" @click="rebase.continuePlan(repoPath)">{{ REBASE_COPY.continue }}</GcButton>
+            <GcButton :disabled="session.busy || loadState !== 'ready'" variant="primary" @click="rebase.continuePlan(repoPath, activeTabId)">{{ REBASE_COPY.continue }}</GcButton>
           </template>
         </div>
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
@@ -79,7 +81,7 @@ const rows = computed(() => {
               @move="rebase.moveStep(repoPath, index, $event)"
             />
           </ol>
-          <GcButton :disabled="locked || !rows.length" variant="primary" @click="rebase.executePlan(repoPath)">{{ REBASE_COPY.execute }}</GcButton>
+          <GcButton :disabled="locked || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
         </template>
         <p v-if="session.busy" role="status" class="text-gc-13 text-tx2">{{ REBASE_COPY.busy }}</p>
         <p class="text-gc-12 text-tx3">{{ REBASE_COPY.noAbort }}</p>

@@ -6,11 +6,11 @@ import {
 import type { ConflictLoadState, ConflictRow } from '@/composables/useConflicts'
 import { CONFLICT_COPY, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_STEP } from '@/constants/conflict'
 import type { ConflictChoiceKind } from '@/constants/conflict'
+import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
 
-interface ConflictStoreState {
-  generation: number
+interface ConflictTabState {
   repoPath: string | null
   loadState: ConflictLoadState
   conflicts: MergeConflict[]
@@ -24,9 +24,23 @@ interface ConflictStoreState {
   submitError: IpcError | null
 }
 
-export const useConflictStore = defineStore('conflict', {
-  state: (): ConflictStoreState => ({
-    generation: 0,
+interface ConflictTabHandles {
+  generation: number
+}
+
+interface ConflictTabSlice {
+  state: ConflictTabState
+  handles: ConflictTabHandles
+}
+
+interface ConflictStoreState extends ConflictTabState, ConflictTabHandles {
+  activeTabId: TabId | null
+  tabStates: Record<TabId, ConflictTabState>
+  tabHandles: Record<TabId, ConflictTabHandles>
+}
+
+function initialTabState(): ConflictTabState {
+  return {
     repoPath: null,
     loadState: 'idle',
     conflicts: [],
@@ -38,10 +52,88 @@ export const useConflictStore = defineStore('conflict', {
     ancestorVisible: false,
     submitting: false,
     submitError: null,
+  }
+}
+
+function initialTabHandles(): ConflictTabHandles {
+  return { generation: 0 }
+}
+
+function snapshotTabState(source: ConflictTabState): ConflictTabState {
+  return {
+    repoPath: source.repoPath,
+    loadState: source.loadState,
+    conflicts: source.conflicts,
+    error: source.error,
+    selectedPath: source.selectedPath,
+    hunkIndex: source.hunkIndex,
+    choices: source.choices,
+    mergedText: source.mergedText,
+    ancestorVisible: source.ancestorVisible,
+    submitting: source.submitting,
+    submitError: source.submitError,
+  }
+}
+
+function snapshotTabHandles(source: ConflictTabHandles): ConflictTabHandles {
+  return { generation: source.generation }
+}
+
+function applyTabState(target: ConflictTabState, source: ConflictTabState): void {
+  Object.assign(target, snapshotTabState(source))
+}
+
+function applyTabHandles(target: ConflictTabHandles, source: ConflictTabHandles): void {
+  Object.assign(target, snapshotTabHandles(source))
+}
+
+function rowsOf(state: ConflictTabState): ConflictRow[] {
+  return state.conflicts.map(conflictRow)
+}
+
+function selectedRowOf(state: ConflictTabState): ConflictRow | null {
+  const path = state.selectedPath
+  if (path === null) return null
+  return rowsOf(state).find((row) => row.conflict.path === path) ?? null
+}
+
+function selectedHunkIndexOf(state: ConflictTabState): number {
+  const path = state.selectedPath
+  if (path === null) return FIRST_HUNK_INDEX
+  const index = state.hunkIndex[path]
+  return index === undefined ? FIRST_HUNK_INDEX : index
+}
+
+function resolvedCountOf(state: ConflictTabState): number {
+  return state.conflicts.filter((conflict) => state.choices[conflict.path] !== undefined).length
+}
+
+function unresolvedCountOf(state: ConflictTabState): number {
+  return state.conflicts.length - resolvedCountOf(state)
+}
+
+function resolutionsOf(state: ConflictTabState): ConflictResolution[] {
+  return state.conflicts.flatMap((conflict): ConflictResolution[] => {
+    const kind = state.choices[conflict.path]
+    if (kind === undefined) return []
+    if (kind !== 'merged') return [{ path: conflict.path, choice: { kind } }]
+    const text = state.mergedText[conflict.path]
+    if (text === undefined) return []
+    return [{ path: conflict.path, choice: { kind, content: encodeConflictText(text) } }]
+  })
+}
+
+export const useConflictStore = defineStore('conflict', {
+  state: (): ConflictStoreState => ({
+    ...initialTabState(),
+    ...initialTabHandles(),
+    activeTabId: null,
+    tabStates: {},
+    tabHandles: {},
   }),
   getters: {
     rows(state): ConflictRow[] {
-      return state.conflicts.map(conflictRow)
+      return rowsOf(state)
     },
     selectedRow(): ConflictRow | null {
       const path = this.selectedPath
@@ -49,179 +141,254 @@ export const useConflictStore = defineStore('conflict', {
       return this.rows.find((row) => row.conflict.path === path) ?? null
     },
     selectedHunkIndex(state): number {
-      const path = state.selectedPath
-      if (path === null) return FIRST_HUNK_INDEX
-      const index = state.hunkIndex[path]
-      return index === undefined ? FIRST_HUNK_INDEX : index
+      return selectedHunkIndexOf(state)
     },
     resolvedCount(state): number {
-      return state.conflicts.filter((conflict) => state.choices[conflict.path] !== undefined).length
+      return resolvedCountOf(state)
     },
-    unresolvedCount(): number {
-      return this.conflicts.length - this.resolvedCount
+    unresolvedCount(state): number {
+      return unresolvedCountOf(state)
     },
     resolutions(state): ConflictResolution[] {
-      return state.conflicts.flatMap((conflict): ConflictResolution[] => {
-        const kind = state.choices[conflict.path]
-        if (kind === undefined) return []
-        if (kind !== 'merged') return [{ path: conflict.path, choice: { kind } }]
-        const text = state.mergedText[conflict.path]
-        if (text === undefined) return []
-        return [{ path: conflict.path, choice: { kind, content: encodeConflictText(text) } }]
-      })
+      return resolutionsOf(state)
     },
-    canSubmit(state): boolean {
-      return state.loadState === 'ready' && !state.submitting
-        && state.conflicts.length > EMPTY_COUNT
-        && this.resolutions.length === state.conflicts.length
+    canSubmit(): boolean {
+      return this.loadState === 'ready' && !this.submitting
+        && this.conflicts.length > EMPTY_COUNT
+        && this.resolutions.length === this.conflicts.length
     },
   },
   actions: {
-    reset(): void {
-      ++this.generation
-      this.repoPath = null
-      this.loadState = 'idle'
-      this.conflicts = []
-      this.error = null
-      this.selectedPath = null
-      this.hunkIndex = {}
-      this.choices = {}
-      this.mergedText = {}
-      this.submitting = false
-      this.submitError = null
+    resolveTab(tabId: TabId | null): ConflictTabSlice | null {
+      if (tabId === null || tabId === this.activeTabId) return { state: this, handles: this }
+      const state = this.tabStates[tabId]
+      const handles = this.tabHandles[tabId]
+      if (state === undefined || handles === undefined) return null
+      return { state, handles }
     },
-    adoptConflicts(): void {
-      const paths = new Set(this.conflicts.map((conflict) => conflict.path))
-      this.choices = retainPaths(this.choices, paths)
-      this.mergedText = retainPaths(this.mergedText, paths)
-      this.hunkIndex = retainPaths(this.hunkIndex, paths)
-      this.rows.forEach((row) => {
-        if (row.binary || Object.hasOwn(this.mergedText, row.conflict.path)) return
-        this.mergedText[row.conflict.path] = row.seed
+    isActiveScope(scope: TabId | null): boolean {
+      return scope === null || scope === this.activeTabId
+    },
+    registerTab(tabId: TabId): boolean {
+      if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
+      if (this.activeTabId === null) {
+        this.activeTabId = tabId
+        return true
+      }
+      this.tabStates[tabId] = initialTabState()
+      this.tabHandles[tabId] = initialTabHandles()
+      return true
+    },
+    activateTab(tabId: TabId): boolean {
+      if (this.activeTabId === tabId) return true
+      const incomingState = this.tabStates[tabId]
+      const incomingHandles = this.tabHandles[tabId]
+      if (incomingState === undefined || incomingHandles === undefined) return false
+      const previous = this.activeTabId
+      if (previous !== null) {
+        this.tabStates[previous] = snapshotTabState(this)
+        this.tabHandles[previous] = snapshotTabHandles(this)
+      }
+      this.activeTabId = tabId
+      applyTabState(this, incomingState)
+      applyTabHandles(this, incomingHandles)
+      delete this.tabStates[tabId]
+      delete this.tabHandles[tabId]
+      return true
+    },
+    discardTab(tabId: TabId): void {
+      delete this.tabStates[tabId]
+      delete this.tabHandles[tabId]
+      if (this.activeTabId !== tabId) return
+      this.activeTabId = null
+      applyTabState(this, initialTabState())
+      applyTabHandles(this, initialTabHandles())
+    },
+    reset(tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      ++tab.handles.generation
+      tab.state.repoPath = null
+      tab.state.loadState = 'idle'
+      tab.state.conflicts = []
+      tab.state.error = null
+      tab.state.selectedPath = null
+      tab.state.hunkIndex = {}
+      tab.state.choices = {}
+      tab.state.mergedText = {}
+      tab.state.submitting = false
+      tab.state.submitError = null
+    },
+    adoptConflicts(tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const paths = new Set(tab.state.conflicts.map((conflict) => conflict.path))
+      tab.state.choices = retainPaths(tab.state.choices, paths)
+      tab.state.mergedText = retainPaths(tab.state.mergedText, paths)
+      tab.state.hunkIndex = retainPaths(tab.state.hunkIndex, paths)
+      rowsOf(tab.state).forEach((row) => {
+        if (row.binary || Object.hasOwn(tab.state.mergedText, row.conflict.path)) return
+        tab.state.mergedText[row.conflict.path] = row.seed
       })
-      const selected = this.selectedPath
-      const first = this.conflicts[EMPTY_COUNT]
-      this.selectedPath = selected !== null && paths.has(selected)
+      const selected = tab.state.selectedPath
+      const first = tab.state.conflicts[EMPTY_COUNT]
+      tab.state.selectedPath = selected !== null && paths.has(selected)
         ? selected
         : first === undefined ? null : first.path
     },
-    async loadConflicts(repoPath: string): Promise<void> {
-      const generation = ++this.generation
-      this.repoPath = repoPath
-      this.loadState = 'loading'
-      this.error = null
-      this.submitError = null
-      this.conflicts = []
+    async loadConflicts(repoPath: string, tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const generation = ++tab.handles.generation
+      tab.state.repoPath = repoPath
+      tab.state.loadState = 'loading'
+      tab.state.error = null
+      tab.state.submitError = null
+      tab.state.conflicts = []
       try {
         const result = await commands.getMergeConflicts(repoPath)
-        if (generation !== this.generation) return
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.generation) return
         if (result.status === 'error') {
-          this.loadState = 'error'
-          this.error = result.error
+          live.state.loadState = 'error'
+          live.state.error = result.error
           return
         }
         if (!isMergeConflictArray(result.data)) {
-          this.loadState = 'error'
-          this.error = { code: 'validation', message: CONFLICT_COPY.invalid }
+          live.state.loadState = 'error'
+          live.state.error = { code: 'validation', message: CONFLICT_COPY.invalid }
           return
         }
-        this.conflicts = result.data
-        this.adoptConflicts()
-        this.loadState = 'ready'
+        live.state.conflicts = result.data
+        this.adoptConflicts(scope)
+        live.state.loadState = 'ready'
       } catch (reason: unknown) {
-        if (generation !== this.generation) return
-        this.loadState = 'error'
-        this.error = conflictError(reason)
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.generation) return
+        live.state.loadState = 'error'
+        live.state.error = conflictError(reason)
       }
     },
-    rowFor(path: string): ConflictRow | null {
-      const row = this.rows.find((candidate) => candidate.conflict.path === path)
-      if (row === undefined) {
-        this.submitError = { code: 'validation', message: CONFLICT_COPY.unknownPath }
+    rowFor(path: string, tabId: TabId | null = null): ConflictRow | null {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return null
+      const row = (this.isActiveScope(scope) ? this.rows : rowsOf(tab.state))
+        .find((candidate) => candidate.conflict.path === path) ?? null
+      if (row === null) {
+        tab.state.submitError = { code: 'validation', message: CONFLICT_COPY.unknownPath }
         return null
       }
       return row
     },
-    selectPath(path: string): void {
-      const row = this.rowFor(path)
+    selectPath(path: string, tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const row = this.rowFor(path, scope)
       if (row === null) return
-      this.submitError = null
-      this.selectedPath = row.conflict.path
+      tab.state.submitError = null
+      tab.state.selectedPath = row.conflict.path
     },
-    moveHunk(offset: number): void {
-      const row = this.selectedRow
+    moveHunk(offset: number, tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const row = this.isActiveScope(scope) ? this.selectedRow : selectedRowOf(tab.state)
       if (row === null || row.hunks.length === EMPTY_COUNT) return
-      const destination = this.selectedHunkIndex + offset
+      const destination = selectedHunkIndexOf(tab.state) + offset
       if (destination < FIRST_HUNK_INDEX || destination >= row.hunks.length) return
-      this.hunkIndex[row.conflict.path] = destination
+      tab.state.hunkIndex[row.conflict.path] = destination
     },
-    previousHunk(): void {
-      this.moveHunk(-HUNK_STEP)
+    previousHunk(tabId: TabId | null = null): void {
+      this.moveHunk(-HUNK_STEP, tabId)
     },
-    nextHunk(): void {
-      this.moveHunk(HUNK_STEP)
+    nextHunk(tabId: TabId | null = null): void {
+      this.moveHunk(HUNK_STEP, tabId)
     },
-    toggleAncestor(): void {
-      this.ancestorVisible = !this.ancestorVisible
+    toggleAncestor(tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      tab.state.ancestorVisible = !tab.state.ancestorVisible
     },
-    chooseSide(path: string, kind: ConflictChoiceKind): void {
-      const row = this.rowFor(path)
+    chooseSide(path: string, kind: ConflictChoiceKind, tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const row = this.rowFor(path, scope)
       if (row === null) return
       if (kind === 'merged' && row.binary) {
-        this.submitError = { code: 'validation', message: CONFLICT_COPY.binaryMerge }
+        tab.state.submitError = { code: 'validation', message: CONFLICT_COPY.binaryMerge }
         return
       }
-      if (kind === 'merged' && !Object.hasOwn(this.mergedText, path)) {
-        this.mergedText[path] = row.seed
+      if (kind === 'merged' && !Object.hasOwn(tab.state.mergedText, path)) {
+        tab.state.mergedText[path] = row.seed
       }
-      this.submitError = null
-      this.choices[path] = kind
+      tab.state.submitError = null
+      tab.state.choices[path] = kind
     },
-    clearChoice(path: string): void {
-      const row = this.rowFor(path)
+    clearChoice(path: string, tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const row = this.rowFor(path, scope)
       if (row === null) return
-      delete this.choices[path]
+      delete tab.state.choices[path]
     },
-    updateMergedText(path: string, text: string): void {
-      const row = this.rowFor(path)
+    updateMergedText(path: string, text: string, tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const row = this.rowFor(path, scope)
       if (row === null) return
       if (row.binary) {
-        this.submitError = { code: 'validation', message: CONFLICT_COPY.binaryMerge }
+        tab.state.submitError = { code: 'validation', message: CONFLICT_COPY.binaryMerge }
         return
       }
-      this.mergedText[path] = text
+      tab.state.mergedText[path] = text
     },
-    async submit(): Promise<boolean> {
-      if (this.submitting) return false
-      const repoPath = this.repoPath
-      const resolutions = this.resolutions
-      if (repoPath === null || this.loadState !== 'ready'
-        || this.conflicts.length === EMPTY_COUNT || resolutions.length !== this.conflicts.length) {
-        this.submitError = {
+    async submit(tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null || tab.state.submitting) return false
+      const repoPath = tab.state.repoPath
+      const resolutions = resolutionsOf(tab.state)
+      if (repoPath === null || tab.state.loadState !== 'ready'
+        || tab.state.conflicts.length === EMPTY_COUNT || resolutions.length !== tab.state.conflicts.length) {
+        tab.state.submitError = {
           code: 'validation',
           message: repoPath === null ? CONFLICT_COPY.noRepository : CONFLICT_COPY.incomplete,
         }
         return false
       }
-      const generation = this.generation
-      this.submitting = true
-      this.submitError = null
+      const generation = tab.handles.generation
+      tab.state.submitting = true
+      tab.state.submitError = null
       try {
         const result = await commands.resolveMergeConflicts(repoPath, resolutions)
-        if (generation !== this.generation || repoPath !== this.repoPath) return false
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {
-          this.submitError = result.error
+          live.state.submitError = result.error
           return false
         }
-        this.submitting = false
-        await this.loadConflicts(repoPath)
+        live.state.submitting = false
+        await this.loadConflicts(repoPath, scope)
         return true
       } catch (reason: unknown) {
-        if (generation !== this.generation || repoPath !== this.repoPath) return false
-        this.submitError = conflictError(reason)
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
+        live.state.submitError = conflictError(reason)
         return false
       } finally {
-        if (generation === this.generation && repoPath === this.repoPath) this.submitting = false
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.generation && repoPath === live.state.repoPath) {
+          live.state.submitting = false
+        }
       }
     },
   },

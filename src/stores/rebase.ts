@@ -3,7 +3,9 @@ import { defineStore } from 'pinia'
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { REBASE_COPY } from '@/constants/rebase'
+import { NO_TAB_INDEX, SINGLE_TAB_REMOVAL } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
+import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 
@@ -16,6 +18,12 @@ interface RebaseSession {
   execution: RebaseExecution | null
   error: IpcError | null
   executionFailed: boolean
+}
+
+interface RebaseStoreState {
+  sessions: Record<string, RebaseSession>
+  activeTabId: TabId | null
+  tabs: TabId[]
 }
 
 function rejectedError(reason: unknown): IpcError {
@@ -35,8 +43,28 @@ function editable(session: RebaseSession): boolean {
 }
 
 export const useRebaseStore = defineStore('rebase', {
-  state: () => ({ sessions: {} as Record<string, RebaseSession> }),
+  state: (): RebaseStoreState => ({ sessions: {}, activeTabId: null, tabs: [] }),
   actions: {
+    resolveTab(tabId: TabId | null): TabId | null {
+      const scope = tabId ?? this.activeTabId
+      return scope !== null && this.tabs.includes(scope) ? scope : null
+    },
+    registerTab(tabId: TabId): boolean {
+      if (this.tabs.includes(tabId)) return false
+      this.tabs.push(tabId)
+      if (this.activeTabId === null) this.activeTabId = tabId
+      return true
+    },
+    activateTab(tabId: TabId): boolean {
+      if (!this.tabs.includes(tabId)) return false
+      this.activeTabId = tabId
+      return true
+    },
+    discardTab(tabId: TabId): void {
+      const index = this.tabs.indexOf(tabId)
+      if (index !== NO_TAB_INDEX) this.tabs.splice(index, SINGLE_TAB_REMOVAL)
+      if (this.activeTabId === tabId) this.activeTabId = null
+    },
     sessionFor(repoPath: string): RebaseSession {
       if (!Object.hasOwn(this.sessions, repoPath)) {
         this.sessions[repoPath] = {
@@ -101,7 +129,7 @@ export const useRebaseStore = defineStore('rebase', {
         if (generation === session.generation) session.busy = false
       }
     },
-    async executePlan(repoPath: string): Promise<void> {
+    async executePlan(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const session = this.sessionFor(repoPath)
       if (!editable(session) || !session.plan) return
       const generation = ++session.generation
@@ -133,7 +161,7 @@ export const useRebaseStore = defineStore('rebase', {
           session.executionFailed = true
         } else {
           session.execution = result.data
-          await this.refreshCompletedRepository(repoPath, result.data)
+          await this.refreshCompletedRepository(repoPath, result.data, tabId)
         }
       } catch (reason: unknown) {
         if (generation === session.generation) {
@@ -144,7 +172,7 @@ export const useRebaseStore = defineStore('rebase', {
         if (generation === session.generation) session.busy = false
       }
     },
-    async continuePlan(repoPath: string): Promise<void> {
+    async continuePlan(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const session = this.sessionFor(repoPath)
       const pause = session.execution?.pause
       if (session.busy || !pause) return
@@ -159,7 +187,7 @@ export const useRebaseStore = defineStore('rebase', {
         else {
           session.execution = result.data
           session.executionFailed = false
-          await this.refreshCompletedRepository(repoPath, result.data)
+          await this.refreshCompletedRepository(repoPath, result.data, tabId)
         }
       } catch (reason: unknown) {
         if (generation === session.generation) session.error = rejectedError(reason)
@@ -167,11 +195,15 @@ export const useRebaseStore = defineStore('rebase', {
         if (generation === session.generation) session.busy = false
       }
     },
-    async refreshCompletedRepository(repoPath: string, execution: RebaseExecution): Promise<void> {
+    async refreshCompletedRepository(
+      repoPath: string, execution: RebaseExecution, tabId: TabId | null = null,
+    ): Promise<void> {
+      if (execution.pause !== null) return
+      if (tabId !== null && this.resolveTab(tabId) === null) return
       const repository = useRepositoryStore()
-      if (execution.pause === null && repository.repoPath === repoPath) {
-        await repository.loadRepository(repoPath)
-      }
+      const target = repository.resolveTab(tabId)
+      if (target === null || target.state.repoPath !== repoPath) return
+      await repository.loadRepository(repoPath, tabId)
     },
   },
 })

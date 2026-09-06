@@ -114,15 +114,31 @@ fn a_nested_path_present_in_both_trees_resolves_context_through_the_subtree_walk
 }
 
 #[test]
-fn a_path_whose_parent_subtree_is_absent_reports_unavailable_rather_than_failing() {
+fn an_added_subtree_has_an_empty_old_side_and_absent_requested_paths_are_unavailable() {
     let fixture = Fixture::new("context-missing-subtree");
     let files = get_diff(fixture.path(), &fixture.target()).unwrap();
     assert_eq!(files.len(), EXPECTED_FILE_POPULATION);
 
     let file = delta(&files, ADDED_FILE);
 
-    assert!(file.context.is_none());
-    assert_eq!(file.context_unavailable_reason.as_deref(), Some(MISSING_REASON));
+    let mut context = file.context.clone().unwrap();
+    assert_eq!(file.context_unavailable_reason, None);
+    assert_eq!(context.old_path_bytes, None);
+    assert_eq!(context.old_line_count, 0);
+    assert_eq!(context.new_line_count, LINE_COUNT as u32);
+
+    context.old_path_bytes = Some(ADDED_FILE.as_bytes().to_vec());
+    let error = get_diff_context(
+        fixture.path(),
+        &DiffContextRequest {
+            context,
+            old_start: CONTEXT_START,
+            new_start: CONTEXT_START,
+            count: CONTEXT_COUNT,
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Diff { detail } if detail == MISSING_REASON));
 }
 
 #[test]

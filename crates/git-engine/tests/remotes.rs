@@ -292,3 +292,24 @@ fn a_fetch_refspec_writing_local_branches_is_refused_before_transport() {
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }
+
+#[test]
+fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
+    for use_file_url in [false, true] {
+        let fixture = BareRemoteFixture::new("remotes-empty-first-push");
+        let remote_path = fixture.root().join("empty.git");
+        let remote = git2::Repository::init_bare(&remote_path).unwrap();
+        assert!(remote.is_empty().unwrap());
+        remote.set_head(MAIN_REF).unwrap();
+        let path = remote_path.to_str().unwrap();
+        let url = if use_file_url { format!("file://{path}") } else { path.to_string() };
+        fixture.local.remote_set_url(ORIGIN, &url).unwrap();
+        let local = fixture.local.refname_to_id(MAIN_REF).unwrap();
+        let source = CountingCredentialSource::default();
+        let outcome = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap();
+        assert_eq!(outcome.advertised_remote_oid, None);
+        assert_eq!(outcome.local_oid, local.to_string());
+        assert_eq!(remote.refname_to_id(MAIN_REF).unwrap(), local);
+        assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+    }
+}

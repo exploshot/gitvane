@@ -35,7 +35,7 @@ pub use diff::{diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get
 pub use diff_context::get_diff_context;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
 pub use rebase::{
-    abort_rebase, build_rebase_plan, cleanup_rebase_sequencer, continue_rebase_plan,
+    abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
     execute_rebase_plan, list_rebase_recoveries, parse_rebase_plan,
 };
 pub use remotes::{

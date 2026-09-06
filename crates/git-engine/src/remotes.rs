@@ -156,8 +156,9 @@ pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
     let names = repo.remotes().map_err(|err| git_err(OP_REMOTES, err))?;
     let mut entries = Vec::with_capacity(names.len());
     for name in names.iter() {
-        let name =
-            name.ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?;
+        let name = name
+            .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?
+            .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE_NAME.to_string() })?;
         let remote = repo.find_remote(name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
         entries.push(RemoteEntry {
             name: name.to_string(),
@@ -326,11 +327,14 @@ fn local_endpoint(path: &str, url: &str) -> Result<RemoteEndpoint, Error> {
 }
 
 fn fetch_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
-    remote.url().ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })
+    remote.url().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })
 }
 
 fn push_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
-    match remote.pushurl() {
+    match remote
+        .pushurl()
+        .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?
+    {
         Some(url) => Ok(url),
         None => fetch_url(remote),
     }

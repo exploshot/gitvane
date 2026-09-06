@@ -41,8 +41,9 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     for name in names.iter() {
-        let name =
-            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let name = name
+            .map_err(|err| git_err(LIST_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is missing"))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         push_worktree_record(&mut worktrees, &worktree)?;
     }
@@ -105,8 +106,9 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let mut pruned = Vec::new();
 
     for name in names.iter() {
-        let name =
-            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let name = name
+            .map_err(|err| git_err(LIST_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is missing"))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
             let record = worktree_record(&worktree)?;
@@ -157,8 +159,9 @@ fn find_or_create_branch<'repo>(
 fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWorktree, Error> {
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
     for name in names.iter() {
-        let name =
-            name.ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is not UTF-8"))?;
+        let name = name
+            .map_err(|err| git_err(LIST_OPERATION, err))?
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is missing"))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if paths_match(worktree.path(), target_path)? {
             return Ok(worktree);
@@ -238,9 +241,10 @@ fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
 
 fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
     match repo.head() {
-        Ok(head) => {
-            Ok((head.shorthand().map(str::to_string), head.target().map(|oid| oid.to_string())))
-        }
+        Ok(head) => Ok((
+            Some(head.shorthand().map_err(|err| git_err(STATE_OPERATION, err))?.to_string()),
+            head.target().map(|oid| oid.to_string()),
+        )),
         Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
             Ok((None, None))
         }

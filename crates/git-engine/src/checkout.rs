@@ -50,7 +50,6 @@ pub fn checkout_branch(
     };
     let full_name = format!("{LOCAL_PREFIX}{branch_name}");
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
-    safe_checkout(&repo, commit.as_object(), &request.target, true)?;
     let mut created = match remote {
         Some((local_name, upstream)) => {
             let mut local =
@@ -63,7 +62,7 @@ pub fn checkout_branch(
         }
         None => None,
     };
-    if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target, false) {
+    if let Err(err) = safe_checkout(&repo, commit.as_object(), &request.target) {
         if let Some(local) = created.as_mut() {
             local.delete().map_err(|cleanup| git_err(DELETE, cleanup))?;
         }
@@ -174,13 +173,13 @@ fn resolve_branch<'repo>(
     };
     let branch =
         repo.find_branch(remote_name, BranchType::Remote).map_err(|err| git_err(CHECKOUT, err))?;
-    if branch.get().symbolic_target().is_some() {
+    if branch.get().symbolic_target().map_err(|err| git_err(CHECKOUT, err))?.is_some() {
         return Err(Error::Validation { reason: INVALID_REMOTE.into() });
     }
     let full_name = format!("{REMOTE_PREFIX}{remote_name}");
     let remote = repo.branch_remote_name(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
     let remote =
-        remote.as_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_REMOTE.into() })?;
+        remote.as_str().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE.into() })?;
     let prefix = format!("{remote}/");
     let local = remote_name
         .strip_prefix(&prefix)
@@ -214,12 +213,7 @@ fn require_available_worktree_branch(
     Ok(())
 }
 
-fn safe_checkout(
-    repo: &Repository,
-    object: &git2::Object<'_>,
-    target: &str,
-    dry_run: bool,
-) -> Result<(), Error> {
+fn safe_checkout(repo: &Repository, object: &git2::Object<'_>, target: &str) -> Result<(), Error> {
     let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
     checkout.safe().overwrite_ignored(false).notify_on(CheckoutNotificationType::CONFLICT);
@@ -229,9 +223,6 @@ fn safe_checkout(
         }
         true
     });
-    if dry_run {
-        checkout.dry_run();
-    }
     let result = repo.checkout_tree(object, Some(&mut checkout));
     drop(checkout);
     result.map_err(|err| {

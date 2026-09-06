@@ -25,10 +25,7 @@ pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error>
             continue;
         }
 
-        let Some(path) = entry.path() else {
-            continue;
-        };
-        let path = path.to_string();
+        let path = entry.path().map_err(|err| git_err("status_path", err))?.to_string();
 
         let orig_path = rename_source(&entry, &path);
 
@@ -60,7 +57,16 @@ fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool)
         Ok(reference) => {
             let detached = repo.head_detached().map_err(|err| git_err("head_detached", err))?;
             let head_sha = reference.target().map(|oid| oid.to_string());
-            let head = if detached { None } else { reference.shorthand().map(|s| s.to_string()) };
+            let head = if detached {
+                None
+            } else {
+                Some(
+                    reference
+                        .shorthand()
+                        .map_err(|err| git_err("head_shorthand", err))?
+                        .to_string(),
+                )
+            };
             Ok((head, head_sha, detached))
         }
         Err(err)

@@ -23,7 +23,7 @@ const REBASE_CHERRY_PICK_STEP: &str = "cherry_pick";
 const REBASE_AMEND_STEP: &str = "amend";
 const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
 const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
-const SEQUENCER_MARKER_FILE: &str = ".ngg-rebase-sequencer";
+const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
 const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
@@ -35,6 +35,8 @@ const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local change
 const SESSION_VERSION: u32 = 2;
 const LEGACY_SESSION_VERSION: u32 = 1;
 const RECOVERY_DIRECTORY: &str = "ngg-rebase-recoveries";
+const SEQUENCER_ROOT_DIRECTORY: &str = "ngg-rebase-sequencers";
+const EARLIER_LOCATION_DETAIL: &str = "earlier temporary session or different repository location requires explicit migration; retained files and journal were not modified";
 const RECOVERY_JOURNAL_VERSION: u32 = 1;
 const MAX_RECOVERY_SESSIONS: usize = 64;
 const MAX_RECOVERY_RECORD_BYTES: u64 = 16 * 1024;
@@ -185,7 +187,7 @@ pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseEx
     }
     let sequencer = SequencerRepository::new(&source, upstream)?;
     write_rebase_session(&sequencer.repository, &session)?;
-    let path = sequencer.retain_for_pause()?;
+    let path = sequencer.retain_for_pause(&source)?;
     let repository = open_repository(path_to_str(&path)?)?;
     register_recovery(&source, &path).map_err(|error| {
         rebase_error(
@@ -202,7 +204,7 @@ pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseEx
 
 pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
-    let path = validate_sequencer_path(&pause.sequencer_path)?;
+    let path = validate_sequencer_path(&source, &pause.sequencer_path)?;
     let repository = open_repository(path_to_str(&path)?)?;
     let initial = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &initial)?;
@@ -343,26 +345,35 @@ fn paused_execution(
     })
 }
 
-pub fn cleanup_rebase_sequencer(sequencer_path: &Path) -> Result<(), Error> {
-    let sequencer_path = validated_retained_sequencer_path(sequencer_path)?;
-    fs::remove_dir_all(sequencer_path)
-        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
+// Explicit cleanup deletes retained edits; it never rolls back the source.
+pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(), Error> {
+    let source = open_repository(repo_path)?;
+    let path = validate_sequencer_path(&source, &pause.sequencer_path)?;
+    if !recovery_registrations(&source)?
+        .iter()
+        .any(|entry| Path::new(&entry.sequencer_path) == path)
+    {
+        return Err(invalid_recovery());
+    }
+    let repository = open_repository(path_to_str(&path)?)?;
+    let initial = read_rebase_session(&repository)?;
+    validate_rebase_session(&source, &repository, &pause, &initial)?;
+    let operation_lock = lock_session(&repository)?;
+    let session = read_rebase_session(&repository)?;
+    validate_rebase_session(&source, &repository, &pause, &session)?;
+    validate_sequencer_path(&source, &pause.sequencer_path)?;
+    drop(repository);
+    fs::remove_dir_all(&path)
+        .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    drop(operation_lock);
+    remove_recovery_registration(&source, &path)
 }
 
 pub fn list_rebase_recoveries(repo_path: &str) -> Result<Vec<RebaseRecovery>, Error> {
     let source = open_repository(repo_path)?;
     let mut recoveries = Vec::new();
     for registration in recovery_registrations(&source)? {
-        let path = Path::new(&registration.sequencer_path);
-        match fs::symlink_metadata(path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                remove_recovery_registration(&source, path)?;
-                continue;
-            }
-            Err(error) => return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
-            Ok(_) => {}
-        }
-        let path = validate_sequencer_path(&registration.sequencer_path)?;
+        let path = validate_sequencer_path(&source, &registration.sequencer_path)?;
         let repository = open_repository(path_to_str(&path)?)?;
         let initial = read_rebase_session(&repository)?;
         if initial.source_git_dir != canonical_repository_path(&source)? {
@@ -380,7 +391,7 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<Vec<RebaseRecovery>, Er
 
 pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecovery, Error> {
     let source = open_repository(repo_path)?;
-    let path = validate_sequencer_path(&pause.sequencer_path)?;
+    let path = validate_sequencer_path(&source, &pause.sequencer_path)?;
     if !recovery_registrations(&source)?
         .iter()
         .any(|entry| Path::new(&entry.sequencer_path) == path)
@@ -591,9 +602,16 @@ fn lock_session(repository: &Repository) -> Result<fs::File, Error> {
 
 impl SequencerRepository {
     fn new(source_repository: &Repository, upstream: Oid) -> Result<Self, Error> {
+        let root = sequencer_root(source_repository)?;
+        match fs::create_dir(&root) {
+            Ok(()) => sync_recovery_directory(source_repository.path())?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
+        }
+        validate_recovery_directory(&root)?;
         let directory = tempfile::Builder::new()
             .prefix(SEQUENCER_DIRECTORY_PREFIX)
-            .tempdir()
+            .tempdir_in(&root)
             .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
         let source_path = source_repository.path();
         let source_path = source_path
@@ -621,23 +639,21 @@ impl SequencerRepository {
         Ok(Self { repository, directory })
     }
 
-    fn retain_for_pause(self) -> Result<PathBuf, Error> {
+    fn retain_for_pause(self, source: &Repository) -> Result<PathBuf, Error> {
         let Self { repository, directory } = self;
         drop(repository);
         let path = directory.keep();
-        validate_sequencer_path(path_to_str(&path)?)
+        sync_recovery_directory(&sequencer_root(source)?)?;
+        validate_sequencer_path(source, path_to_str(&path)?)
     }
 }
 
 fn write_sequencer_marker(directory: &Path) -> Result<(), Error> {
-    fs::write(directory.join(SEQUENCER_MARKER_FILE), SEQUENCER_MARKER_CONTENT)
+    fs::write(directory.join(PRIVATE_SEQUENCER_MARKER_FILE), SEQUENCER_MARKER_CONTENT)
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
 }
 
-fn validated_retained_sequencer_path(sequencer_path: &Path) -> Result<PathBuf, Error> {
-    let temporary_root = std::env::temp_dir()
-        .canonicalize()
-        .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
+fn validate_sequencer_in_root(sequencer_path: &Path, root: &Path) -> Result<PathBuf, Error> {
     if !sequencer_path.is_absolute()
         || sequencer_path.components().any(|component| matches!(component, Component::ParentDir))
     {
@@ -650,7 +666,7 @@ fn validated_retained_sequencer_path(sequencer_path: &Path) -> Result<PathBuf, E
     }
     let sequencer_path = sequencer_path.canonicalize().map_err(|_| invalid_sequencer_path())?;
     let parent = sequencer_path.parent().ok_or_else(invalid_sequencer_path)?;
-    if parent != temporary_root {
+    if parent != root {
         return Err(invalid_sequencer_path());
     }
     let name = sequencer_path
@@ -660,10 +676,13 @@ fn validated_retained_sequencer_path(sequencer_path: &Path) -> Result<PathBuf, E
     if !name.starts_with(SEQUENCER_DIRECTORY_PREFIX) {
         return Err(invalid_sequencer_path());
     }
-    let marker_path = sequencer_path.join(SEQUENCER_MARKER_FILE);
+    let marker_path = sequencer_path.join(PRIVATE_SEQUENCER_MARKER_FILE);
     let marker_metadata =
         fs::symlink_metadata(&marker_path).map_err(|_| invalid_sequencer_path())?;
-    if !marker_metadata.is_file() || marker_metadata.file_type().is_symlink() {
+    if !marker_metadata.is_file()
+        || marker_metadata.file_type().is_symlink()
+        || marker_metadata.len() != SEQUENCER_MARKER_CONTENT.len() as u64
+    {
         return Err(invalid_sequencer_path());
     }
     let marker = fs::read_to_string(marker_path).map_err(|_| invalid_sequencer_path())?;
@@ -1031,8 +1050,26 @@ fn canonical_repository_path(repository: &Repository) -> Result<PathBuf, Error> 
         .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))
 }
 
-fn validate_sequencer_path(value: &str) -> Result<PathBuf, Error> {
-    validated_retained_sequencer_path(Path::new(value))
+fn sequencer_root(source: &Repository) -> Result<PathBuf, Error> {
+    Ok(canonical_repository_path(source)?.join(SEQUENCER_ROOT_DIRECTORY))
+}
+
+fn validate_sequencer_path(source: &Repository, value: &str) -> Result<PathBuf, Error> {
+    let root = sequencer_root(source)?;
+    let path = Path::new(value);
+    if path.parent() != Some(root.as_path()) {
+        return Err(rebase_error(
+            REBASE_EXECUTE_STEP,
+            format!("{EARLIER_LOCATION_DETAIL}: {value}"),
+        ));
+    }
+    validate_recovery_directory(&root)?;
+    validate_sequencer_in_root(path, &root).map_err(|error| {
+        rebase_error(
+            REBASE_EXECUTE_STEP,
+            format!("{error}; recovery journal preserved for retained sequencer: {value}"),
+        )
+    })
 }
 
 fn path_to_str(path: &Path) -> Result<&str, Error> {
@@ -1082,9 +1119,7 @@ fn source_branch(repository: &Repository) -> Result<String, Error> {
     if !head.is_branch() {
         return Err(rebase_error(REBASE_CAS_STEP, DETACHED_HEAD_DETAIL));
     }
-    head.name()
-        .map(str::to_string)
-        .ok_or_else(|| rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL))
+    head.name().map(str::to_string).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))
 }
 
 fn validate_source_tip(repository: &Repository, branch: &str, expected: Oid) -> Result<(), Error> {
@@ -1401,7 +1436,7 @@ fn step_message<'a>(step: &'a RebaseStep, source_commit: &'a Commit<'_>) -> Resu
 }
 
 fn commit_message<'a>(commit: &'a Commit<'_>, operation: &'static str) -> Result<&'a str, Error> {
-    commit.message().ok_or_else(|| rebase_error(operation, COMMIT_MESSAGE_DETAIL))
+    commit.message().map_err(|_| rebase_error(operation, COMMIT_MESSAGE_DETAIL))
 }
 
 fn rebase_git_error(operation: &'static str, error: git2::Error) -> Error {

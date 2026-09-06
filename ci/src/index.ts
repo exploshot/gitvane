@@ -7,6 +7,7 @@ const NODE_IMAGE = 'node:22-bookworm'
 const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
 const PNPM_CACHE_PATH = '/root/.local/share/pnpm/store'
 const PNPM_CACHE_VOLUME = 'ngg-pnpm-store'
+const CARGO_BUILD_JOBS = '1'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
 const CARGO_TARGET_PATH = '/src/target'
@@ -114,6 +115,7 @@ export class Ci {
     return dag
       .container()
       .from(RUST_IMAGE)
+      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
       .withExec(['apt-get', 'update'])
       .withExec([
         'apt-get',
@@ -262,6 +264,9 @@ export class Ci {
       .withExec(['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
 
     if (tests) {
+      // Bindings use a separate Rust target cache; finish that build before
+      // starting the parallel lanes so Cargo linkers cannot compete.
+      await this.generatedTypes(source).sync()
       rust = rust.withExec(['cargo', 'test', '--workspace'])
         .withExec(['cargo', 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }

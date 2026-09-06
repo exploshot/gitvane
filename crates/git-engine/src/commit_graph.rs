@@ -14,8 +14,6 @@ const FIND_WORKTREE_OPERATION: &str = "find_worktree";
 const LIST_WORKTREES_OPERATION: &str = "list_worktrees";
 const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
 const COMMIT_METADATA_OPERATION: &str = "commit_metadata";
-const COMMIT_SIGNATURE_EMAIL_FIELD: &str = "signature email";
-const COMMIT_SIGNATURE_NAME_FIELD: &str = "signature name";
 const COMMIT_SUMMARY_FIELD: &str = "summary";
 const WORKTREE_HEAD_OPERATION: &str = "worktree_head";
 const WORKTREE_NAME_OPERATION: &str = "worktree_name";
@@ -209,20 +207,19 @@ fn collect_seed_tips(repo: &Repository) -> Result<Vec<SeedTip>, Error> {
     for reference_result in references {
         let reference = reference_result.map_err(|err| git_err("reference", err))?;
         if reference.is_branch() || reference.is_remote() || reference.is_tag() {
-            let name = reference.name().ok_or_else(|| Error::Git {
-                operation: REFERENCE_NAME_OPERATION,
-                detail: "reference name is not UTF-8".to_string(),
-            })?;
+            let name = reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;
             collect_reference_seed(&reference, name, &mut seed_tips)?;
         }
     }
 
     let worktree_names = repo.worktrees().map_err(|err| git_err(LIST_WORKTREES_OPERATION, err))?;
     for worktree_name in worktree_names.iter() {
-        let worktree_name = worktree_name.ok_or_else(|| Error::Git {
-            operation: WORKTREE_NAME_OPERATION,
-            detail: "worktree name is not UTF-8".to_string(),
-        })?;
+        let worktree_name = worktree_name
+            .map_err(|err| git_err(WORKTREE_NAME_OPERATION, err))?
+            .ok_or_else(|| Error::Git {
+                operation: WORKTREE_NAME_OPERATION,
+                detail: "worktree name is missing".to_string(),
+            })?;
         let worktree = repo
             .find_worktree(worktree_name)
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
@@ -287,16 +284,20 @@ pub(crate) fn commit_node(repo: &Repository, oid: Oid) -> Result<CommitNode, Err
     let author = signature(&commit.author())?;
     let committer = signature(&commit.committer())?;
 
-    let summary = required_commit_metadata(commit.summary(), COMMIT_SUMMARY_FIELD)?;
-    let body = commit.body().map(|body| body.to_string());
+    let summary = required_commit_metadata(
+        commit.summary().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?,
+        COMMIT_SUMMARY_FIELD,
+    )?;
+    let body =
+        commit.body().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?.map(str::to_string);
 
     let node = CommitNode { sha: oid.to_string(), parents, author, committer, summary, body };
     Ok(node)
 }
 
 fn signature(sig: &git2::Signature) -> Result<Signature, Error> {
-    let name = required_commit_metadata(sig.name(), COMMIT_SIGNATURE_NAME_FIELD)?;
-    let email = required_commit_metadata(sig.email(), COMMIT_SIGNATURE_EMAIL_FIELD)?;
+    let name = sig.name().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?.to_string();
+    let email = sig.email().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?.to_string();
     let when = sig.when();
 
     Ok(Signature { name, email, timestamp: when.seconds(), offset_minutes: when.offset_minutes() })

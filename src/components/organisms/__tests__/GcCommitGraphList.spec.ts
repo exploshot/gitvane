@@ -7,7 +7,7 @@ import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
-import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
@@ -72,11 +72,16 @@ function makeBranch(name: string, targetSha: string): BranchRef {
   }
 }
 
-function mountList(commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index)), refsBySha = new Map<string, BranchRef[]>()) {
+function mountList(commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index)), refsBySha = new Map<string, BranchRef[]>(), attach = false) {
   return mount(GcCommitGraphList, {
     props: { commits, refsBySha, selectedSha: null, now: FIXTURE_NOW_MS },
     global: { stubs: { GcCommitGraphCanvas: true } },
+    ...(attach ? { attachTo: document.body } : {}),
   })
+}
+
+function focusedRowIndex(): string | null {
+  return document.activeElement?.getAttribute(COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE) ?? null
 }
 
 function renderedIndices(wrapper: ReturnType<typeof mountList>): number[] {
@@ -377,6 +382,87 @@ describe('GcCommitGraphList', () => {
     const rows = wrapper.findAllComponents(GcCommitGraphRow)
     expect(rows).toHaveLength(1)
     expect(rows[0]!.props('commit').summary).toBe('Commit 99')
+  })
+
+  it('navigates past the mounted window and focuses the target row', async () => {
+    const wrapper = mountList(undefined, undefined, true)
+    await nextTick()
+    const last = FIXTURE_SIZE - 1
+    expect(renderedIndices(wrapper)).not.toContain(last)
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.last })
+    await nextTick()
+    expect(renderedIndices(wrapper)).toContain(last)
+    expect(wrapper.element.scrollTop).toBe(FIXTURE_SIZE * COMMIT_ROW_HEIGHT_PX - VIEWPORT_HEIGHT_PX)
+    expect(focusedRowIndex()).toBe(String(last))
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.up })
+    await nextTick()
+    expect(focusedRowIndex()).toBe(String(last - 1))
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.first })
+    await nextTick()
+    expect(wrapper.element.scrollTop).toBe(0)
+    expect(renderedIndices(wrapper)).toContain(0)
+    expect(focusedRowIndex()).toBe('0')
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.up })
+    await nextTick()
+    expect(focusedRowIndex()).toBe('0')
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
+  it('moves the roving tabindex on focus change without changing the selection', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    const wrapper = mountList(commits, undefined, true)
+    await wrapper.setProps({ selectedSha: commits[2]!.sha })
+    await nextTick()
+    const tabbable = () => wrapper.findAllComponents(GcCommitGraphRow).filter(row => row.attributes('tabindex') === '0')
+    expect(renderedIndices(wrapper).length).toBeGreaterThan(1)
+    expect(tabbable()).toHaveLength(1)
+    expect(tabbable()[0]!.props('commit').sha).toBe(commits[2]!.sha)
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.down })
+    await nextTick()
+    expect(tabbable()).toHaveLength(1)
+    expect(tabbable()[0]!.props('commit').sha).toBe(commits[3]!.sha)
+    expect(focusedRowIndex()).toBe('3')
+    expect(wrapper.props('selectedSha')).toBe(commits[2]!.sha)
+    expect(wrapper.findAllComponents(GcCommitGraphRow).filter(row => row.props('selected')).map(row => row.props('commit').sha)).toEqual([commits[2]!.sha])
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
+  it('keeps an unmounted WIP row reachable and inspectable by keyboard', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    const wrapper = mountList(commits, undefined, true)
+    await wrapper.setProps({ worktrees: [{ path: '/work/late', headOid: commits.at(-1)!.sha, branchName: 'late', changeCount: 3, isCurrent: false }] })
+    await nextTick()
+    expect(wrapper.findAllComponents(GcUncommittedRow)).toHaveLength(0)
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.last })
+    await nextTick()
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.up })
+    await nextTick()
+    const wip = wrapper.findAllComponents(GcUncommittedRow)
+    expect(wip).toHaveLength(1)
+    expect(document.activeElement).toBe(wip[0]!.element)
+    expect(wip[0]!.attributes('tabindex')).toBe('0')
+    await wip[0]!.trigger('click')
+    expect(wrapper.emitted('inspectWorktree')).toEqual([['/work/late']])
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
+  it('holds the focused row across a filter that keeps it and falls back when it is dropped', async () => {
+    const wrapper = mountList(undefined, undefined, true)
+    await nextTick()
+    await wrapper.trigger('keydown', { key: COMMIT_GRAPH_NAVIGATION_KEYS.last })
+    await nextTick()
+    expect(focusedRowIndex()).toBe(String(FIXTURE_SIZE - 1))
+    await wrapper.setProps({ query: 'Commit 99' })
+    await nextTick()
+    const rows = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.attributes('tabindex')).toBe('0')
+    await wrapper.setProps({ query: 'Commit 5' })
+    await nextTick()
+    const filtered = wrapper.findAllComponents(GcCommitGraphRow)
+    expect(filtered.length).toBeGreaterThan(0)
+    expect(filtered.filter(row => row.attributes('tabindex') === '0')).toHaveLength(1)
+    expect(filtered[0]!.attributes('tabindex')).toBe('0')
   })
 
   it('marks clean worktree heads without fabricating WIP rows', async () => {

@@ -55,7 +55,7 @@ async function mountManager() {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   store.repoPath = current.path
-  const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
   const rows = wrapper.findAll('[data-worktree-path]')
@@ -75,7 +75,7 @@ async function mountTabbedManager() {
   const parked = store.tabStates['tab-b']
   if (parked === undefined) throw new Error('Missing parked tab-b state')
   parked.repoPath = current.path
-  const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+  const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   expect(store.activeTabId).toBe('tab-a')
   expect(commands.listWorktrees).toHaveBeenCalledTimes(1)

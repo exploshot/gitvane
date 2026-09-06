@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
@@ -17,7 +18,6 @@ const {
   repoPath, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
   worktreeMutationPending, worktreeConfirmation,
 } = storeToRefs(store)
-const confirmationElement = ref<HTMLElement | null>(null)
 const busy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value)
 const canPrune = computed(() => worktreeRows.value.some((row) => row.worktree.prunable))
 const loadedGeneration = new Map<TabId, number>()
@@ -33,13 +33,6 @@ watch(
   },
   { immediate: true },
 )
-
-watch(worktreeConfirmation, async (confirmation) => {
-  if (confirmation !== null) {
-    await nextTick()
-    confirmationElement.value?.focus()
-  }
-})
 
 async function createWorktree(): Promise<void> {
   const scope = store.activeTabId
@@ -80,28 +73,27 @@ async function createWorktree(): Promise<void> {
           <p>{{ worktreeError.message }}</p>
           <p class="font-mono">{{ worktreeError.code }}</p>
         </div>
-        <div
+        <GcModal
           v-if="worktreeConfirmation"
-          ref="confirmationElement"
+          open
           role="alertdialog"
-          :aria-label="worktreeConfirmation.kind === 'remove' ? WORKTREE_COPY.confirmRemove : WORKTREE_COPY.confirmPrune"
-          tabindex="-1"
-          class="flex flex-col gap-gc-8 rounded-gc-8 border border-bd2 bg-elev p-gc-12"
-          @keydown.esc="store.cancelWorktreeConfirmation()"
+          :title="worktreeConfirmation.kind === 'remove' ? WORKTREE_COPY.confirmRemove : WORKTREE_COPY.confirmPrune"
+          @close="store.cancelWorktreeConfirmation()"
         >
-          <p>{{ worktreeConfirmation.kind === 'remove' ? WORKTREE_COPY.confirmRemove : WORKTREE_COPY.confirmPrune }}</p>
-          <template v-if="worktreeConfirmation.kind === 'prune'">
-            <p class="break-all font-mono">{{ worktreeConfirmation.repoPath }}</p>
-            <p>{{ WORKTREE_COPY.pruneScope }}</p>
-          </template>
-          <ul>
-            <li v-for="target in worktreeConfirmation.paths" :key="target" class="break-all font-mono">{{ target }}</li>
-          </ul>
-          <div class="flex gap-gc-8">
-            <GcButton @click="store.cancelWorktreeConfirmation()">{{ WORKTREE_COPY.cancel }}</GcButton>
-            <GcButton :disabled="busy" @click="store.confirmWorktreeMutation()">{{ WORKTREE_COPY.confirm }}</GcButton>
+          <div class="flex flex-col gap-gc-8">
+            <template v-if="worktreeConfirmation.kind === 'prune'">
+              <p class="break-all font-mono">{{ worktreeConfirmation.repoPath }}</p>
+              <p>{{ WORKTREE_COPY.pruneScope }}</p>
+            </template>
+            <ul>
+              <li v-for="target in worktreeConfirmation.paths" :key="target" class="break-all font-mono">{{ target }}</li>
+            </ul>
+            <div class="flex gap-gc-8">
+              <GcButton @click="store.cancelWorktreeConfirmation()">{{ WORKTREE_COPY.cancel }}</GcButton>
+              <GcButton :disabled="busy" @click="store.confirmWorktreeMutation()">{{ WORKTREE_COPY.confirm }}</GcButton>
+            </div>
           </div>
-        </div>
+        </GcModal>
         <p v-if="worktreeLoadState === 'loading'" role="status" class="text-tx3">{{ WORKTREE_COPY.loading }}</p>
         <template v-if="worktreeLoadState === 'ready'">
           <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>

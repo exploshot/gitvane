@@ -35,7 +35,7 @@ function setup() {
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: store.status })
   commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
   commands.discardHunk.mockResolvedValue({ status: 'ok', data: null })
-  return { store, global: { plugins: [pinia] } }
+  return { store, global: { plugins: [pinia], stubs: { teleport: true } } }
 }
 
 describe('NGG-80 staging surfaces', () => {

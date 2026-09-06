@@ -24,6 +24,7 @@ export const GRAPH_WORKSPACE_COPY = {
   workingTree: 'Working tree',
   current: 'Current workspace',
   inspect: (path: string) => `Inspect working changes in ${path}`,
+  history: 'Commit history',
   revealUnavailable: 'The selected item is not in the loaded history.',
   noMatches: 'No commits or worktrees match your search.',
   resize: (label: string) => `Resize ${label} column`,

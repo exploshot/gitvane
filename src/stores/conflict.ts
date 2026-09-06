@@ -247,6 +247,7 @@ export const useConflictStore = defineStore('conflict', {
       tab.state.loadState = 'loading'
       tab.state.error = null
       tab.state.submitError = null
+      tab.state.submitting = false
       tab.state.conflicts = []
       try {
         const result = await commands.getMergeConflicts(repoPath)

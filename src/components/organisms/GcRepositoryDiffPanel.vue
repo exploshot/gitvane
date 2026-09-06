@@ -42,12 +42,12 @@ defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; 
 
 <style scoped>
 .repo-diff { min-width: 0; display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--gc-bg); font-size: 12px; }
-header, .comparison { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid #2a2f3a; }
-header { background: #191d27; }
+header, .comparison { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--gc-bd); }
+header { background: var(--gc-elev2); }
 button { padding: 3px 7px; border-radius: 3px; white-space: nowrap; }
-button:hover, button[aria-pressed=true] { background: #332d50; }
+button:hover, button[aria-pressed=true] { background: var(--gc-acbg); }
 .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; }
-.comparison { color: #a8aebb; font-size: 11px; justify-content: space-between; }
+.comparison { color: var(--gc-tx2); font-size: 11px; justify-content: space-between; }
 .comparison span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context-unavailable { flex: none; padding: 4px 10px; color: var(--gc-tx3); font-size: 11px; }
 .diff-actions { display: flex; align-items: center; flex: none; gap: 8px; }

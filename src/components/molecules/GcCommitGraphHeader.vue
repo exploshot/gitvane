@@ -11,8 +11,8 @@ defineEmits<{ resize: [column: GraphColumnId, width: number] }>()
 </script>
 
 <template>
-  <div role="row" class="grid h-gc-28 shrink-0 border-b border-bd bg-panel text-gc-10 font-medium uppercase tracking-gc-column text-tx3" :style="{ gridTemplateColumns: graphGridTemplate(widths) }">
-    <div v-for="column in GRAPH_COLUMN_IDS" :key="column" role="columnheader" class="relative flex min-w-0 items-center px-gc-8">
+  <div data-graph-header class="grid h-gc-28 shrink-0 border-b border-bd bg-panel text-gc-10 font-medium uppercase tracking-gc-column text-tx3" :style="{ gridTemplateColumns: graphGridTemplate(widths) }">
+    <div v-for="column in GRAPH_COLUMN_IDS" :key="column" class="relative flex min-w-0 items-center px-gc-8">
       <span class="truncate">{{ GRAPH_WORKSPACE_COPY[column] }}</span>
       <GcResizeHandle
         :model-value="widths[column]" :min="column === 'graph' ? requiredRail : GRAPH_COLUMN_MINIMUMS[column]"

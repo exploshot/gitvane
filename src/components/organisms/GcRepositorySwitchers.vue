@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
+import { trapTab } from '@/composables/useFocusTrap'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -78,6 +79,7 @@ async function toggle(kind: 'repositories' | 'branches'): Promise<void> {
   search.value?.focus()
 }
 function move(event: KeyboardEvent): void {
+  if (event.key === 'Tab') { trapTab(panel.value, event); return }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
   const buttons = [...(panel.value?.querySelectorAll<HTMLButtonElement>('[data-switch-option]:not(:disabled)') ?? [])]
   if (buttons.length === 0) return

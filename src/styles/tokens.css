@@ -76,6 +76,8 @@
   --gc-pink: #f472b6;
   --gc-rail: #0e1015;
   --gc-topbar: #0f1117;
+  --gc-scrim: rgba(4, 6, 10, 0.62);
+  --gc-shadow: rgba(0, 0, 0, 0.4);
   --gc-scrollbar: #4a4f5d;
   --gc-scrollbar-hover: #606978;
   --gc-scrollbar-active: #98a1b1;

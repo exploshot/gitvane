@@ -37,17 +37,17 @@ const tab = ref<RepoSettingsTab>('general')
 </template>
 
 <style scoped>
-.repo-settings { display: flex; min-height: 0; flex: 1; overflow: auto; background: #11151e; font-size: 13px; }
-nav { width: 230px; flex: none; padding: 16px; border-right: 1px solid #292e3b; }
+.repo-settings { display: flex; min-height: 0; flex: 1; overflow: auto; background: var(--gc-bg); font-size: 13px; }
+nav { width: 230px; flex: none; padding: 16px; border-right: 1px solid var(--gc-bd); }
 nav button { width: 100%; text-align: left; padding: 8px; border-radius: 4px; }
 nav button:first-child { margin-bottom: 18px; }
-nav button:hover, nav button[aria-pressed=true] { background: #302940; }
+nav button:hover, nav button[aria-pressed=true] { background: var(--gc-acbg); }
 h1 { margin: 0 8px 4px; font-size: 14px; }
-nav p { margin: 0 8px 22px; color: #929bad; }
+nav p { margin: 0 8px 22px; color: var(--gc-tx2); }
 .settings-content { padding: 28px; min-width: 0; max-width: 850px; }
 h2 { font-size: 19px; margin-bottom: 22px; }
 dl { display: grid; grid-template-columns: 150px minmax(0,1fr); gap: 18px; margin-bottom: 28px; }
-dt { color: #929bad; } dd { overflow-wrap: anywhere; }
-p { line-height: 1.7; color: #afb7c6; }
+dt { color: var(--gc-tx2); } dd { overflow-wrap: anywhere; }
+p { line-height: 1.7; color: var(--gc-tx2); }
 @media(max-width:700px) { nav { width: 180px; } .settings-content { padding: 16px; } dl { grid-template-columns: 1fr; gap: 10px; } }
 </style>

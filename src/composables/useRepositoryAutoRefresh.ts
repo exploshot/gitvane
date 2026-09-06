@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
-import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
@@ -74,7 +74,7 @@ export function useRepositoryAutoRefresh() {
       const result = await commands.getRepositoryChangeToken(path)
       if (!mounted || !visible() || current !== generation || path !== store.repoPath) return
       if (result.status === 'error') throw result.error
-      if (typeof result.data !== 'string' || !REPOSITORY_REFRESH.tokenPattern.test(result.data)) {
+      if (!isRepositoryChangeToken(result.data)) {
         throw { code: 'validation', message: REFRESH_COPY.invalid }
       }
       if (result.data !== accepted || store.refreshState === 'error') {
@@ -97,10 +97,20 @@ export function useRepositoryAutoRefresh() {
       }
     }
   }
+  function seedAcceptedToken(): void {
+    const path = store.repoPath
+    if (path === null || store.loadState !== 'ready' || !isRepositoryChangeToken(store.loadChangeToken)) return
+    const key = tabKey()
+    const loadGeneration = store.loadGeneration
+    const known = tokens.get(key)
+    if (known?.repoPath === path && known.loadGeneration === loadGeneration) return
+    tokens.set(key, { repoPath: path, loadGeneration, token: store.loadChangeToken })
+  }
   function restart(): void {
     generation += 1
     pendingInvalidation = false
     forgetClosedTabs()
+    seedAcceptedToken()
     clearTimer()
     void poll()
   }

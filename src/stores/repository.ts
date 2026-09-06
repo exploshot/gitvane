@@ -20,7 +20,7 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 
-import { fetchBranches, fetchCommitGraph, fetchDiff, fetchRepositoryStatus } from '@/composables/useRepository'
+import { fetchBranches, fetchCommitGraph, fetchDiff, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
@@ -78,6 +78,7 @@ export interface RepositoryTabState {
   commitDiffError: IpcError | null
   repoPath: string | null
   loadState: RepositoryLoadState
+  loadChangeToken: string | null
   error: IpcError | null
   commitGraph: CommitNode[]
   branches: BranchRef[]
@@ -137,6 +138,7 @@ function initialTabState(): RepositoryTabState {
     commitDiffError: null,
     repoPath: null,
     loadState: 'idle',
+    loadChangeToken: null,
     error: null,
     commitGraph: [],
     branches: [],
@@ -182,6 +184,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     commitDiffError: source.commitDiffError,
     repoPath: source.repoPath,
     loadState: source.loadState,
+    loadChangeToken: source.loadChangeToken,
     error: source.error,
     commitGraph: source.commitGraph,
     branches: source.branches,
@@ -1052,10 +1055,16 @@ export const useRepositoryStore = defineStore('repository', {
       const generation = ++tab.handles.loadGeneration
       tab.state.repoPath = repoPath
       tab.state.loadState = 'loading'
+      tab.state.loadChangeToken = null
       tab.state.error = null
       tab.state.commitGraph = []
       tab.state.branches = []
       tab.state.status = null
+
+      const changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
+
+      const seeded = this.resolveTab(scope)
+      if (seeded === null || generation !== seeded.handles.loadGeneration) return
 
       let graphResult: Result<CommitNode[], IpcError>
       let branchesResult: Result<BranchRef[], IpcError>
@@ -1106,6 +1115,7 @@ export const useRepositoryStore = defineStore('repository', {
       live.state.commitGraph = graphResult.data
       live.state.branches = branchesResult.data
       live.state.status = statusResult.data
+      live.state.loadChangeToken = changeToken
       live.state.loadState = 'ready'
       useRecentRepositories().recordRepository(repoPath)
     },

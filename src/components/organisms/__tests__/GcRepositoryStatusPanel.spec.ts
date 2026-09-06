@@ -13,16 +13,18 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS }
 import { WORKING_TREE_COLUMN_IDS, WORKING_TREE_COPY } from '@/constants/workingTree'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
-const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus } = vi.hoisted(() => ({
+const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
   fetchBranches: vi.fn(),
   fetchRepositoryStatus: vi.fn(),
+  fetchRepositoryChangeTokenSeed: vi.fn(),
 }))
 
 vi.mock('@/composables/useRepository', () => ({
   fetchCommitGraph,
   fetchBranches,
   fetchRepositoryStatus,
+  fetchRepositoryChangeTokenSeed,
 }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -52,6 +54,7 @@ beforeEach(() => {
   fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchBranches.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: emptyStatus })
+  fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(null)
   localStorage.clear()
 })
 

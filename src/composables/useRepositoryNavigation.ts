@@ -1,4 +1,5 @@
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
+import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
@@ -14,23 +15,27 @@ export function useRepositoryNavigation() {
     const tabId = workspace.openRepositoryTab(repoPath)
     const target = repository.resolveTab(tabId)
     if (target === null) return
-    shell.setActiveView('repository')
-    if (target.state.repoPath === repoPath && target.state.loadState === 'ready') return
-    if (target.state.loadState === 'loading' || target.state.branchCheckoutPending) return
-    shell.repositorySurface = 'graph'
+    const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready'
+    const busy = target.state.loadState === 'loading' || target.state.branchCheckoutPending
+    const resuming = opened || busy
+    shell.navigate({
+      view: 'repository',
+      surface: resuming ? shell.repositorySurface : DEFAULT_REPOSITORY_SURFACE,
+    })
+    if (resuming) return
     shell.managingWorktrees = false
     await repository.loadRepository(repoPath, tabId)
   }
 
   function activateTab(tabId: TabId): boolean {
     if (!workspace.activateTab(tabId)) return false
-    shell.setActiveView('repository')
+    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
     return true
   }
 
   function closeTab(tabId: TabId): TabId | null {
     const successor = workspace.closeTab(tabId)
-    if (successor === null) shell.setActiveView('home')
+    if (successor === null) shell.navigate({ view: 'home', surface: shell.repositorySurface })
     return successor
   }
 

@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 
 const { open } = vi.hoisted(() => ({ open: vi.fn() }))
 
@@ -27,7 +28,7 @@ describe('useOpenRepository', () => {
     open.mockResolvedValue(path)
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
     const shell = useShellStore()
-    const setView = vi.spyOn(shell, 'setActiveView')
+    const navigate = vi.spyOn(shell, 'navigate')
     const picker = useOpenRepository()
 
     await picker.openRepository()
@@ -38,8 +39,8 @@ describe('useOpenRepository', () => {
     const tab = useWorkspaceStore().repositoryTabFor(path)
     expect(tab).not.toBeNull()
     expect(load).toHaveBeenCalledWith(path, tab?.id)
-    expect(setView).toHaveBeenCalledTimes(1)
-    expect(setView).toHaveBeenCalledWith('repository')
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(navigate).toHaveBeenCalledWith({ view: 'repository', surface: DEFAULT_REPOSITORY_SURFACE })
     expect(shell.activeView).toBe('repository')
     expect(picker.error.value).toBeNull()
     expect(picker.opening.value).toBe(false)
@@ -51,15 +52,15 @@ describe('useOpenRepository', () => {
     repository.repoPath = '/existing'
     const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
     const shell = useShellStore()
-    shell.setActiveView('agents')
-    const setView = vi.spyOn(shell, 'setActiveView')
+    shell.activeView = 'agents'
+    const navigate = vi.spyOn(shell, 'navigate')
     const picker = useOpenRepository()
 
     await picker.openRepository()
 
     expect(open).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
-    expect(setView).toHaveBeenCalledTimes(0)
+    expect(navigate).toHaveBeenCalledTimes(0)
     expect(repository.repoPath).toBe('/existing')
     expect(shell.activeView).toBe('agents')
     expect(picker.error.value).toBeNull()
@@ -70,14 +71,14 @@ describe('useOpenRepository', () => {
     const failure = new Error('Dialog unavailable')
     open.mockRejectedValue(failure)
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
-    const setView = vi.spyOn(useShellStore(), 'setActiveView')
+    const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
     await picker.openRepository()
 
     expect(open).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
-    expect(setView).toHaveBeenCalledTimes(0)
+    expect(navigate).toHaveBeenCalledTimes(0)
     expect(picker.error.value).toBe(failure.message)
     expect(picker.opening.value).toBe(false)
   })
@@ -85,14 +86,14 @@ describe('useOpenRepository', () => {
   it('rejects an unexpected multiple-selection response', async () => {
     open.mockResolvedValue(['/first', '/second'])
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
-    const setView = vi.spyOn(useShellStore(), 'setActiveView')
+    const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
     await picker.openRepository()
 
     expect(open).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
-    expect(setView).toHaveBeenCalledTimes(0)
+    expect(navigate).toHaveBeenCalledTimes(0)
     expect(picker.error.value).toBe(REPOSITORY_COPY.invalidSelection)
   })
 
@@ -100,7 +101,7 @@ describe('useOpenRepository', () => {
     let cancel: (path: null) => void = () => { throw new Error('Dialog was not invoked') }
     open.mockImplementation(() => new Promise<null>((resolve) => { cancel = resolve }))
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
-    const setView = vi.spyOn(useShellStore(), 'setActiveView')
+    const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
     const pending = picker.openRepository()
@@ -111,7 +112,7 @@ describe('useOpenRepository', () => {
     await pending
 
     expect(load).toHaveBeenCalledTimes(0)
-    expect(setView).toHaveBeenCalledTimes(0)
+    expect(navigate).toHaveBeenCalledTimes(0)
     expect(picker.opening.value).toBe(false)
   })
 

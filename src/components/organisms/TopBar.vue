@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcNavigationHistory from '@/components/molecules/GcNavigationHistory.vue'
 import SearchField from '@/components/molecules/SearchField.vue'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -12,6 +13,7 @@ const { openRepository, opening, error } = useOpenRepository()
 <template>
   <header class="flex h-full items-center gap-gc-14 border-b border-bd bg-topbar px-gc-28">
     <span class="text-gc-15 font-bold">{{ SHELL_COPY.brand }}</span>
+    <GcNavigationHistory />
     <GcWorkspaceTabs />
     <div class="flex-1" />
     <SearchField class="hidden lg:flex" />

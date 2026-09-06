@@ -106,6 +106,7 @@ export const REPOSITORY_SURFACES = [
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']
+export const DEFAULT_REPOSITORY_SURFACE: RepositorySurface = 'graph'
 export const REPOSITORY_SURFACE_COPY = {
   navigation: 'Repository tools',
   manageWorktrees: 'Manage worktrees',

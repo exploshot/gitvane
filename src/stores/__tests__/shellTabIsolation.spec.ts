@@ -88,7 +88,7 @@ describe('shell tab isolation', () => {
     const shell = useShellStore()
     const navigation = useRepositoryNavigation()
     const only = workspace.openRepositoryTab(FIRST_REPO)
-    shell.setActiveView('repository')
+    shell.activeView = 'repository'
     shell.repositorySurface = 'conflicts'
     shell.managingWorktrees = true
 

@@ -37,14 +37,6 @@ describe('useShellStore', () => {
     expect(shell.activeView).toBe('home')
   })
 
-  it('changes the active view', () => {
-    const shell = useShellStore()
-    shell.setActiveView('agents')
-    expect(shell.activeView).toBe('agents')
-    shell.setActiveView('home')
-    expect(shell.activeView).toBe('home')
-  })
-
   it('derives repositoryOpen from the repository store', () => {
     const repository = useRepositoryStore()
     const shell = useShellStore()

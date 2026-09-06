@@ -48,7 +48,7 @@ describe('GcWorkspaceTabs', () => {
     const target = workspace.tabs.at(1)
     if (target === undefined) throw new Error('Missing fixture tab')
     workspace.activateTab(target.id)
-    shell.setActiveView('repository')
+    shell.activeView = 'repository'
     await nextTick()
     const current = wrapper.findAll('[aria-current="true"]')
     expect(current).toHaveLength(1)
@@ -60,7 +60,7 @@ describe('GcWorkspaceTabs', () => {
     const target = workspace.tabs[0]
     if (target === undefined) throw new Error('Missing fixture tab')
     workspace.activateTab(target.id)
-    shell.setActiveView('home')
+    shell.activeView = 'home'
     await nextTick()
     const current = wrapper.findAll('[aria-current="true"]')
     expect(current).toHaveLength(1)
@@ -70,7 +70,7 @@ describe('GcWorkspaceTabs', () => {
   it('marks no member current when activeView is agents, while still rendering every member', async () => {
     const { wrapper, shell, workspace } = setup()
     expect(workspace.tabCount).toBeGreaterThan(1)
-    shell.setActiveView('agents')
+    shell.activeView = 'agents'
     await nextTick()
     expect(wrapper.findAll('[aria-current="true"]')).toHaveLength(0)
     expect(members(wrapper)).toHaveLength(workspace.tabCount + 1)
@@ -78,7 +78,7 @@ describe('GcWorkspaceTabs', () => {
 
   it('activates an inactive repository member through the composable on click', async () => {
     const { wrapper, shell, workspace } = setup()
-    shell.setActiveView('home')
+    shell.activeView = 'home'
     const target = workspace.tabs.at(1)
     if (target === undefined) throw new Error('Missing fixture tab')
     expect(workspace.activeTabId).not.toBe(target.id)
@@ -89,7 +89,7 @@ describe('GcWorkspaceTabs', () => {
 
   it('selecting the Dashboard member switches to home without disturbing the active tab', async () => {
     const { wrapper, shell, workspace } = setup()
-    shell.setActiveView('repository')
+    shell.activeView = 'repository'
     const activeBefore = workspace.activeTabId
     expect(activeBefore).not.toBeNull()
     await wrapper.get('[data-member-id="dashboard"]').trigger('click')
@@ -149,7 +149,7 @@ describe('GcWorkspaceTabs', () => {
     const workspace = useWorkspaceStore(pinia)
     const onlyId = workspace.openRepositoryTab(FIRST_REPO)
     expect(workspace.tabCount).toBe(1)
-    shell.setActiveView('repository')
+    shell.activeView = 'repository'
     const wrapper = mount(GcWorkspaceTabs, { attachTo: document.body, global: { plugins: [pinia] } })
     await closeButton(wrapper, onlyId).trigger('click')
     await flushPromises()

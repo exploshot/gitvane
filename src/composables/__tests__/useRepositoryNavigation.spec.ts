@@ -122,7 +122,7 @@ describe('useRepositoryNavigation', () => {
     vi.spyOn(repository, 'loadRepository').mockImplementation(() => new Promise<void>((resolve) => { complete = resolve }))
     const pending = useRepositoryNavigation().openPath('/repo')
     const shell = useShellStore()
-    shell.setActiveView('home')
+    shell.activeView = 'home'
     complete()
     await pending
     expect(shell.activeView).toBe('home')
@@ -181,7 +181,7 @@ describe('useRepositoryNavigation', () => {
     const firstTab = workspace.activeTabId
     await navigation.openPath('/second')
     if (firstTab === null) throw new Error('The first tab must be registered')
-    shell.setActiveView('home')
+    shell.activeView = 'home'
 
     expect(navigation.activateTab(firstTab)).toBe(true)
 

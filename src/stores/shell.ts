@@ -1,13 +1,22 @@
 import { defineStore } from 'pinia'
 
+import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
+import { NAVIGATION_HISTORY_LIMIT } from '@/constants/shell'
 import type { ShellView } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 
+export interface NavigationEntry {
+  view: ShellView
+  surface: RepositorySurface
+}
+
 interface ShellTabState {
   repositorySurface: RepositorySurface
   managingWorktrees: boolean
+  past: NavigationEntry[]
+  future: NavigationEntry[]
 }
 
 interface ShellStoreState extends ShellTabState {
@@ -18,11 +27,16 @@ interface ShellStoreState extends ShellTabState {
 }
 
 function initialTabState(): ShellTabState {
-  return { repositorySurface: 'graph', managingWorktrees: false }
+  return { repositorySurface: DEFAULT_REPOSITORY_SURFACE, managingWorktrees: false, past: [], future: [] }
 }
 
 function snapshotTabState(source: ShellTabState): ShellTabState {
-  return { repositorySurface: source.repositorySurface, managingWorktrees: source.managingWorktrees }
+  return {
+    repositorySurface: source.repositorySurface,
+    managingWorktrees: source.managingWorktrees,
+    past: [...source.past],
+    future: [...source.future],
+  }
 }
 
 function applyTabState(target: ShellTabState, source: ShellTabState): void {
@@ -41,11 +55,14 @@ export const useShellStore = defineStore('shell', {
     repositoryOpen(): boolean {
       return useRepositoryStore().repoPath !== null
     },
+    canGoBack(state): boolean {
+      return state.activeTabId !== null && state.past.length > 0
+    },
+    canGoForward(state): boolean {
+      return state.activeTabId !== null && state.future.length > 0
+    },
   },
   actions: {
-    setActiveView(view: ShellView): void {
-      this.activeView = view
-    },
     registerTab(tabId: TabId): boolean {
       if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
       if (this.activeTabId === null) {
@@ -73,6 +90,35 @@ export const useShellStore = defineStore('shell', {
       if (this.activeTabId !== tabId) return
       this.activeTabId = null
       applyTabState(this, initialTabState())
+    },
+    navigate(entry: NavigationEntry): void {
+      const previous: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }
+      const changed = previous.view !== entry.view || previous.surface !== entry.surface
+      this.activeView = entry.view
+      this.repositorySurface = entry.surface
+      if (this.activeTabId === null || !changed) return
+      this.past.push(previous)
+      if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
+      this.future = []
+    },
+    goBack(): void {
+      if (!this.canGoBack) return
+      const current: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }
+      const previous = this.past.pop()
+      if (previous === undefined) return
+      this.future.push(current)
+      this.activeView = previous.view
+      this.repositorySurface = previous.surface
+    },
+    goForward(): void {
+      if (!this.canGoForward) return
+      const current: NavigationEntry = { view: this.activeView, surface: this.repositorySurface }
+      const next = this.future.pop()
+      if (next === undefined) return
+      this.past.push(current)
+      if (this.past.length > NAVIGATION_HISTORY_LIMIT) this.past.shift()
+      this.activeView = next.view
+      this.repositorySurface = next.surface
     },
   },
 })

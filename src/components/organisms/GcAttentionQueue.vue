@@ -20,9 +20,8 @@ const { openPath } = useRepositoryNavigation()
 
 function act(action: DashboardAction): void {
   if (loadState.value !== 'ready') return
-  shell.repositorySurface = action === 'conflicts' ? 'conflicts' : 'graph'
+  shell.navigate({ view: 'repository', surface: action === 'conflicts' ? 'conflicts' : 'graph' })
   if (action === 'changes') repository.selectUncommitted()
-  shell.setActiveView('repository')
 }
 </script>
 

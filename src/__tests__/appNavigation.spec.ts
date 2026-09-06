@@ -12,9 +12,9 @@ it('does not hijack a dashboard return when a pending repository load finishes',
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
   repository.$patch({ repoPath: '/repo', loadState: 'loading' })
-  shell.setActiveView('repository')
+  shell.activeView = 'repository'
   const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
-  shell.setActiveView('home')
+  shell.activeView = 'home'
   repository.loadState = 'ready'
   await nextTick()
   expect(shell.activeView).toBe('home')

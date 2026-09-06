@@ -38,7 +38,7 @@ function isTabCurrent(tabId: TabId): boolean {
 }
 
 function selectDashboard(): void {
-  shell.setActiveView('home')
+  shell.navigate({ view: 'home', surface: shell.repositorySurface })
 }
 
 function selectTab(tabId: TabId): void {

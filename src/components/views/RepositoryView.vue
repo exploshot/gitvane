@@ -40,7 +40,8 @@ import type { TabId } from '@/stores/workspace'
 const repository = useRepositoryStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, remoteNames, status,
   diffFiles, diffTarget, diffLoadState, diffError, stagingError, stagingPending } = storeToRefs(repository)
-const { repositorySurface: surface, managingWorktrees } = storeToRefs(useShellStore())
+const shell = useShellStore()
+const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const navigation = useRepositoryNavigation()
 const inspection = useWorktreeInspection()
 const { path: inspectionPath, comparison: inspectionComparison, files: inspectionFiles,
@@ -164,7 +165,7 @@ watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; ta
     <div v-show="!settingsOpen" class="repo-body">
       <nav :aria-label="REPOSITORY_SURFACE_COPY.navigation" class="repo-surfaces">
         <button v-for="destination in REPOSITORY_SURFACES" :key="destination.id" :data-repository-surface="destination.id"
-          :aria-pressed="surface === destination.id" @click="surface = destination.id">{{ destination.id === 'graph' ? copy.history : destination.label }}</button>
+          :aria-pressed="surface === destination.id" @click="shell.navigate({ view: 'repository', surface: destination.id })">{{ destination.id === 'graph' ? copy.history : destination.label }}</button>
       </nav>
       <div v-if="surface === 'graph'" class="repo-columns">
         <div class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">

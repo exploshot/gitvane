@@ -14,7 +14,7 @@ const shell = useShellStore()
 const { activeView, repositoryOpen } = storeToRefs(shell)
 
 function navigate(view: ShellView): void {
-  if (view === 'home' || repositoryOpen.value) shell.setActiveView(view)
+  if (view === 'home' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
 }
 </script>
 

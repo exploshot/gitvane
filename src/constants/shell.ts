@@ -21,6 +21,15 @@ export const RAIL_DESTINATIONS = [
   { view: 'agents', icon: 'agents' },
 ] as const satisfies readonly { view: ShellView; icon: IconName }[]
 
+export const NAVIGATION_HISTORY_LIMIT = 50
+
+export const NAVIGATION_COPY = {
+  back: 'Go back',
+  forward: 'Go forward',
+} as const
+
+export const NAVIGATION_HISTORY_BUTTON_CLASSES = 'flex h-gc-30 w-gc-30 items-center justify-center rounded-gc-8 text-tx3 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed'
+
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 
 export const BUTTON_SIZES = {

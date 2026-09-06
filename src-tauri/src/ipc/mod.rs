@@ -507,12 +507,23 @@ pub async fn get_worktree_view_state(
 ) -> Result<WorktreeViewRead, IpcError> {
     let store = Arc::clone(store_handle.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        validate_repository_directory(&repo_path)?;
-        let result =
-            store::get_worktree_view_state(store.as_ref(), std::path::Path::new(&repo_path))?;
-        Ok(WorktreeViewRead { state: result.state, recovery: result.recovery.map(IpcError::from) })
+        read_worktree_view_state(&repo_path, store.as_ref())
     })
     .await
+}
+
+fn read_worktree_view_state(
+    repo_path: &str,
+    store: &store::StoreHandle,
+) -> shared_errors::Result<WorktreeViewRead> {
+    validate_repository_directory(repo_path)?;
+    let result = store::get_worktree_view_state(store, std::path::Path::new(repo_path))?;
+    // NGG-206: rebind the alias only after canonical store validation.
+    let state = result.state.map(|mut state| {
+        state.worktree_path = repo_path.to_owned();
+        state
+    });
+    Ok(WorktreeViewRead { state, recovery: result.recovery.map(IpcError::from) })
 }
 
 #[tauri::command]
@@ -679,3 +690,7 @@ pub async fn unwatch_repository(
     run_git_operation(GitOperationKind::Read, move || service.unsubscribe(&owner, subscription))
         .await
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/worktree_view_state.rs"]
+mod worktree_view_state_tests;

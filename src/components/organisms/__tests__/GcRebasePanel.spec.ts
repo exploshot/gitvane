@@ -5,7 +5,7 @@ import { nextTick } from 'vue'
 
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
-import { REBASE_ACTIONS, REBASE_COPY } from '@/constants/rebase'
+import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
@@ -16,7 +16,7 @@ const { commands } = vi.hoisted(() => ({ commands: {
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.resetAllMocks(); commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [] }) })
+beforeEach(() => { vi.resetAllMocks(); commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } }) })
 
 const path = '/rebase-ui'
 const plan: RebasePlan = {
@@ -45,9 +45,32 @@ function panel(execution: RebaseExecution | null = null) {
 }
 
 describe('GcRebasePanel', () => {
+  it('shows a corrupt recovery beside a usable pause without offering actions on the corrupt entry', async () => {
+    const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
+    const unavailable = { sequencerPath: '/corrupt-sequencer', reason: 'sessionUnreadable', detail: 'Retained session contains invalid JSON' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [
+      { kind: 'unavailable', value: unavailable }, { kind: 'available', value: recovery },
+    ] } })
+    const { wrapper, session } = panel()
+    await flushPromises()
+    expect(session.recoveryState).toBe('ready')
+    expect(session.recoveryError).toBeNull()
+    expect(session.recoveries).toEqual([recovery])
+    expect(session.unavailableRecoveries).toEqual([unavailable])
+    expect(wrapper.findAll('[data-rebase-recovery]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-rebase-recovery-unavailable]')).toHaveLength(1)
+    const corrupt = wrapper.get('[data-rebase-recovery-unavailable]')
+    expect(corrupt.text()).toContain(REBASE_RECOVERY_UNAVAILABLE_REASONS.sessionUnreadable)
+    expect(corrupt.text()).toContain(unavailable.sequencerPath)
+    expect(corrupt.text()).toContain(unavailable.detail)
+    expect(corrupt.find('button').exists()).toBe(false)
+    expect(wrapper.find('[data-rebase-abort]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(REBASE_COPY.noRecoveries)
+  })
+
   it('discovers a retained pause, confirms abort explicitly, and displays retained state without rollback claims', async () => {
     const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Retained edit checkpoint' }
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [recovery] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
     const { wrapper } = panel(paused)
     await flushPromises()
     expect(commands.listRebaseRecoveries).toHaveBeenCalledWith(path)
@@ -56,7 +79,7 @@ describe('GcRebasePanel', () => {
     expect(wrapper.get('[role="alertdialog"]').text()).toContain(REBASE_COPY.abortWarning)
     const aborted = { ...recovery, phase: 'aborted', canContinue: false, canAbort: false, detail: 'Edits retained' }
     commands.abortRebase.mockResolvedValue({ status: 'ok', data: aborted })
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [aborted] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: aborted }] } })
     await wrapper.get('[data-rebase-abort-confirm]').trigger('click')
     await flushPromises()
     expect(commands.abortRebase).toHaveBeenCalledWith(path, paused.pause)
@@ -67,8 +90,8 @@ describe('GcRebasePanel', () => {
   })
 
   it('offers inspection but no abort for publication recovery', async () => {
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [{ plan, execution: paused,
-      phase: 'publishing', canContinue: true, canAbort: false, detail: 'Publication may have started' }] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: { plan, execution: paused,
+      phase: 'publishing', canContinue: true, canAbort: false, detail: 'Publication may have started' } }] } })
     const { wrapper } = panel(paused)
     await flushPromises()
     expect(wrapper.findAll('[data-rebase-recovery]')).toHaveLength(1)

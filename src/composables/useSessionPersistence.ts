@@ -74,18 +74,18 @@ export function persistSession(): Promise<boolean> {
   return saveInFlight
 }
 
-async function readSession(): Promise<WorkspaceSession | null> {
+async function readSession(): Promise<WorkspaceSession | null | undefined> {
   const settings = useSettingsStore()
   try {
     const result = await commands.getWorkspaceSession()
     if (result.status === 'error') {
       settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${result.error.message}`)
-      return null
+      return undefined
     }
     return result.data
   } catch (reason: unknown) {
     settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${reasonText(reason)}`)
-    return null
+    return undefined
   }
 }
 
@@ -104,11 +104,13 @@ async function activateRestoredTab(tabId: TabId, repositoryPath: string): Promis
 
 export async function restoreSession(): Promise<boolean> {
   const settings = useSettingsStore()
+  if (!settings.loaded) return false
   if (!settings.restoreSessionOnLaunch) {
     restoreSettled = true
     return false
   }
   const session = await readSession()
+  if (session === undefined) return false
   if (session === null || session.tabs.length === 0) {
     restoreSettled = true
     return false

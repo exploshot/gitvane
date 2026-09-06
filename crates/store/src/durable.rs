@@ -34,18 +34,14 @@ pub fn get_workspace_session(database: &Database) -> Result<Option<WorkspaceSess
     read_record(database, WORKSPACE_SESSION_TABLE, WORKSPACE_SESSION_CURRENT_SLOT)
 }
 
-pub fn put_workspace_session(
-    database: &Database,
-    session: &WorkspaceSession,
-) -> Result<(), Error> {
+pub fn put_workspace_session(database: &Database, session: &WorkspaceSession) -> Result<(), Error> {
     write_record(database, WORKSPACE_SESSION_TABLE, WORKSPACE_SESSION_CURRENT_SLOT, session)
 }
 
 pub fn store_identity(database: &Database) -> Result<StoreIdentity, Error> {
     let read_txn = database.begin_read().map_err(durable_err("begin_read", META_TABLE.name()))?;
-    let meta = read_txn
-        .open_table(META_TABLE)
-        .map_err(durable_err("open_table", META_TABLE.name()))?;
+    let meta =
+        read_txn.open_table(META_TABLE).map_err(durable_err("open_table", META_TABLE.name()))?;
     let schema_version = meta
         .get(SCHEMA_VERSION_KEY)
         .map_err(durable_err("get", META_TABLE.name()))?
@@ -56,13 +52,14 @@ pub fn store_identity(database: &Database) -> Result<StoreIdentity, Error> {
             detail: "store has no schema version".to_string(),
         })?;
 
-    let count = |table: TableDefinition<'static, &'static str, &'static [u8]>| -> Result<u64, Error> {
-        read_txn
-            .open_table(table)
-            .map_err(durable_err("open_table", table.name()))?
-            .len()
-            .map_err(durable_err("len", table.name()))
-    };
+    let count =
+        |table: TableDefinition<'static, &'static str, &'static [u8]>| -> Result<u64, Error> {
+            read_txn
+                .open_table(table)
+                .map_err(durable_err("open_table", table.name()))?
+                .len()
+                .map_err(durable_err("len", table.name()))
+        };
 
     let commit_graph_cache_rows = read_txn
         .open_table(COMMIT_GRAPH_CACHE_TABLE)
@@ -86,8 +83,7 @@ fn read_record<T: DeserializeOwned>(
     key: &str,
 ) -> Result<Option<T>, Error> {
     let read_txn = database.begin_read().map_err(durable_err("begin_read", table.name()))?;
-    let opened =
-        read_txn.open_table(table).map_err(durable_err("open_table", table.name()))?;
+    let opened = read_txn.open_table(table).map_err(durable_err("open_table", table.name()))?;
     let Some(guard) = opened.get(key).map_err(durable_err("get", table.name()))? else {
         return Ok(None);
     };
@@ -105,9 +101,7 @@ fn write_record<T: Serialize>(
     {
         let mut opened =
             write_txn.open_table(table).map_err(durable_err("open_table", table.name()))?;
-        opened
-            .insert(key, encoded.as_slice())
-            .map_err(durable_err("insert", table.name()))?;
+        opened.insert(key, encoded.as_slice()).map_err(durable_err("insert", table.name()))?;
     }
     write_txn.commit().map_err(durable_err("commit", table.name()))?;
     Ok(())
@@ -125,10 +119,7 @@ fn encode_record<T: Serialize>(
         return Err(Error::Store {
             operation: OVERSIZED_OPERATION,
             table: table.name().to_string(),
-            detail: format!(
-                "{} bytes exceeds budget {DURABLE_RECORD_BUDGET_BYTES}",
-                encoded.len()
-            ),
+            detail: format!("{} bytes exceeds budget {DURABLE_RECORD_BUDGET_BYTES}", encoded.len()),
         });
     }
     Ok(encoded)

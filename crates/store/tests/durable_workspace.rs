@@ -16,8 +16,7 @@ fn seed_store_at_version_one(path: &std::path::Path) {
     {
         let mut meta = write_txn.open_table(META_TABLE).expect("open meta");
         meta.insert(SCHEMA_VERSION_KEY, 1u32).expect("seed version");
-        let mut cache =
-            write_txn.open_table(COMMIT_GRAPH_CACHE_TABLE).expect("open legacy cache");
+        let mut cache = write_txn.open_table(COMMIT_GRAPH_CACHE_TABLE).expect("open legacy cache");
         cache.insert(V1_CACHE_KEY, V1_CACHE_VALUE).expect("seed cache row");
     }
     write_txn.commit().expect("commit legacy store");

@@ -97,7 +97,10 @@ pub enum Error {
         local_oid: String,
     },
 
-    #[error("push to '{remote_name}' was rejected by the remote: {}", render_push_rejections(rejections))]
+    #[error(
+        "push to '{remote_name}' was rejected by the remote: {}",
+        render_push_rejections(rejections)
+    )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
     #[error("credential for '{host}' is missing")]

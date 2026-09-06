@@ -38,8 +38,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
-  await settings.load()
-  await restoreSession()
+  if (await settings.load()) await restoreSession()
 })
 
 onBeforeUnmount(() => {

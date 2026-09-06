@@ -9,6 +9,7 @@ name = "store"
 path = "src/lib.rs"
 
 [dependencies]
+serde = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 redb = { workspace = true }

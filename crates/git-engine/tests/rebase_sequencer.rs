@@ -182,7 +182,6 @@ fn assert_session_cleanup_rejected(
     assert!(target.exists(), "rejected cleanup must preserve the target directory");
 }
 
-
 fn sequencer_recoveries(
     repo_path: &str,
 ) -> Result<Vec<shared_types::RebaseRecovery>, shared_errors::Error> {

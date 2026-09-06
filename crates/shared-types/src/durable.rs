@@ -1,14 +1,11 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum SurfaceDensity {
+    #[default]
     Comfortable,
     Compact,
-}
-
-impl Default for SurfaceDensity {
-    fn default() -> Self {
-        Self::Comfortable
-    }
 }
 
 #[derive(

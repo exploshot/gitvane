@@ -5,6 +5,7 @@ import GcBrandMark from '@/components/atoms/GcBrandMark.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import RailItem from '@/components/molecules/RailItem.vue'
+import GcFeedbackButton from '@/components/organisms/GcFeedbackButton.vue'
 import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { SHELL_COPY } from '@/constants/copy'
 import { SETTINGS_COPY, SETTINGS_ICON } from '@/constants/settings'
@@ -44,6 +45,7 @@ function navigate(view: ShellView): void {
       />
     </div>
     <div class="mt-auto flex flex-col items-center gap-gc-14 pb-gc-4">
+      <GcFeedbackButton />
       <button type="button" disabled :title="SHELL_COPY.searchUnavailable" :aria-label="SHELL_COPY.searchUnavailable" class="text-tx3">
         <GcIcon name="search" size="utility" />
       </button>

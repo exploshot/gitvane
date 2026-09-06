@@ -93,7 +93,6 @@ fn edit_session(pause: &RebasePause, change: impl FnOnce(&mut serde_json::Value)
     fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
 }
 
-
 fn recovery_entries(repo_path: &str) -> Vec<shared_types::RebaseRecoveryEntry> {
     git_engine::list_rebase_recoveries(repo_path).unwrap().entries
 }
@@ -127,8 +126,7 @@ fn discovers_paused_rebase_after_reopening_and_continues_it() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
     let reopened = Repository::open(fixture.path()).unwrap();
-    let recoveries =
-        available_recoveries(reopened.workdir().unwrap().to_str().unwrap()).unwrap();
+    let recoveries = available_recoveries(reopened.workdir().unwrap().to_str().unwrap()).unwrap();
     assert!(!recoveries.is_empty(), "registered recovery population");
     assert_eq!(recoveries.len(), 1);
     let recovery = &recoveries[0];

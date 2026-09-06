@@ -297,7 +297,9 @@ fn tree_path_entry(
         if entry.kind() != Some(ObjectType::Tree) {
             return Ok(None);
         }
-        current = repo.find_tree(entry.id()).map_err(|error| git_err(operation, error))?;
+        let entry_id = entry.id();
+        drop(entry);
+        current = repo.find_tree(entry_id).map_err(|error| git_err(operation, error))?;
     }
     Ok(None)
 }

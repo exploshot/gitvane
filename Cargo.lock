@@ -4338,10 +4338,12 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "redb",
+ "serde",
  "serde_json",
  "sha2",
  "shared-errors",
  "shared-types",
+ "tempfile",
 ]
 
 [[package]]

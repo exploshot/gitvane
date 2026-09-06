@@ -17,8 +17,7 @@ pub const COMMIT_GRAPH_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
 pub const WORKTREE_VIEW_STATE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("worktree_view_state");
 
-pub const APP_SETTINGS_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("app_settings");
+pub const APP_SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("app_settings");
 
 pub const WORKSPACE_SESSION_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("workspace_session");

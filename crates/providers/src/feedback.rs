@@ -15,8 +15,10 @@ const MAX_RESPONSE_BYTES: usize = 131_072;
 const MAX_KIND_COUNT: usize = 64;
 const TIMEOUT_SECONDS: u64 = 15;
 const PROVIDER: &str = "YouTrack feedback";
-const CONTRACT_CHANGED: &str = "The feedback form has changed or requires browser verification. Submission is unavailable.";
-const CONNECTION_FAILED: &str = "Could not reach the feedback service. Check your connection and try again.";
+const CONTRACT_CHANGED: &str =
+    "The feedback form has changed or requires browser verification. Submission is unavailable.";
+const CONNECTION_FAILED: &str =
+    "Could not reach the feedback service. Check your connection and try again.";
 const SUBMISSION_UNCERTAIN: &str = "Submission could not be confirmed. It may have reached YouTrack. Check your email before submitting again.";
 const CONFIG_FIELDS: &str = "form(uuid,useCaptcha,disabled,allowedOrigins,blocks(id,$type,projectField(id,$type,canBeEmpty,field(name,fieldType(isMultiValue,isBundleType,valueType)))))";
 static SUBMISSION: Semaphore = Semaphore::const_new(1);
@@ -67,7 +69,10 @@ pub fn validate_draft(draft: &FeedbackDraft) -> Result<()> {
         || draft.kind_id.is_empty()
         || draft.kind_id.len() > FEEDBACK_MAX_SUMMARY_BYTES
     {
-        return Err(Error::Validation { reason: "Provide a valid email, summary and feedback type within the form limits.".into() });
+        return Err(Error::Validation {
+            reason: "Provide a valid email, summary and feedback type within the form limits."
+                .into(),
+        });
     }
     Ok(())
 }
@@ -102,7 +107,8 @@ pub fn form_field(config: &Value) -> Result<(String, String)> {
                     return Err(failure(CONTRACT_CHANGED));
                 }
                 let block_id = block["id"].as_str().ok_or_else(|| failure(CONTRACT_CHANGED))?;
-                let field_id = project_field["id"].as_str().ok_or_else(|| failure(CONTRACT_CHANGED))?;
+                let field_id =
+                    project_field["id"].as_str().ok_or_else(|| failure(CONTRACT_CHANGED))?;
                 if !valid_id(block_id) || !valid_id(field_id) {
                     return Err(failure(CONTRACT_CHANGED));
                 }
@@ -118,23 +124,37 @@ pub fn form_field(config: &Value) -> Result<(String, String)> {
 }
 
 fn valid_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= FEEDBACK_MAX_SUMMARY_BYTES
+    !value.is_empty()
+        && value.len() <= FEEDBACK_MAX_SUMMARY_BYTES
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 async fn configuration(client: &Client) -> Result<(String, Vec<FeedbackKind>)> {
-    let response = client.get(endpoint()).query(&[("fields", CONFIG_FIELDS)]).send().await
+    let response = client
+        .get(endpoint())
+        .query(&[("fields", CONFIG_FIELDS)])
+        .send()
+        .await
         .map_err(|_| failure(CONNECTION_FAILED))?;
     let config = read_json(response, false).await?;
     let (block_id, field_id) = form_field(&config)?;
-    let response = client.get(format!("{}/form/blocks/{block_id}/possibleValues", endpoint()))
-        .query(&[("fields", "id,name"), ("$top", "65")]).send().await
+    let response = client
+        .get(format!("{}/form/blocks/{block_id}/possibleValues", endpoint()))
+        .query(&[("fields", "id,name"), ("$top", "65")])
+        .send()
+        .await
         .map_err(|_| failure(CONNECTION_FAILED))?;
     let values = read_json(response, false).await?;
-    let kinds: Vec<FeedbackKind> = serde_json::from_value(values).map_err(|_| failure(CONTRACT_CHANGED))?;
-    if kinds.is_empty() || kinds.len() > MAX_KIND_COUNT
-        || kinds.iter().any(|kind| !valid_id(&kind.id) || kind.name.is_empty()
-            || kind.name.len() > FEEDBACK_MAX_SUMMARY_BYTES || kind.name.chars().any(char::is_control))
+    let kinds: Vec<FeedbackKind> =
+        serde_json::from_value(values).map_err(|_| failure(CONTRACT_CHANGED))?;
+    if kinds.is_empty()
+        || kinds.len() > MAX_KIND_COUNT
+        || kinds.iter().any(|kind| {
+            !valid_id(&kind.id)
+                || kind.name.is_empty()
+                || kind.name.len() > FEEDBACK_MAX_SUMMARY_BYTES
+                || kind.name.chars().any(char::is_control)
+        })
     {
         return Err(failure(CONTRACT_CHANGED));
     }
@@ -146,7 +166,11 @@ pub async fn feedback_kinds() -> Result<Vec<FeedbackKind>> {
     Ok(kinds)
 }
 
-pub fn submission_payload(draft: &FeedbackDraft, field_id: &str, kinds: &[FeedbackKind]) -> Result<Value> {
+pub fn submission_payload(
+    draft: &FeedbackDraft,
+    field_id: &str,
+    kinds: &[FeedbackKind],
+) -> Result<Value> {
     validate_draft(draft)?;
     if !valid_id(field_id) || !kinds.iter().any(|kind| kind.id == draft.kind_id) {
         return Err(failure(CONTRACT_CHANGED));
@@ -157,16 +181,23 @@ pub fn submission_payload(draft: &FeedbackDraft, field_id: &str, kinds: &[Feedba
 
 pub async fn submit_feedback(draft: FeedbackDraft) -> Result<FeedbackReceipt> {
     validate_draft(&draft)?;
-    let _permit = SUBMISSION.try_acquire().map_err(|_| failure("A feedback submission is already in progress."))?;
+    let _permit = SUBMISSION
+        .try_acquire()
+        .map_err(|_| failure("A feedback submission is already in progress."))?;
     let client = client()?;
     let (field_id, kinds) = configuration(&client).await?;
     let payload = submission_payload(&draft, &field_id, &kinds)?;
-    let response = client.post(format!("{}/submit", endpoint()))
+    let response = client
+        .post(format!("{}/submit", endpoint()))
         .query(&[("fields", "idReadable")])
         .multipart(multipart::Form::new().text("feedbackForm", payload.to_string()))
-        .send().await.map_err(|_| failure(SUBMISSION_UNCERTAIN))?;
+        .send()
+        .await
+        .map_err(|_| failure(SUBMISSION_UNCERTAIN))?;
     let receipt = read_json(response, true).await?;
     let id = receipt["idReadable"].as_str().ok_or_else(|| failure(SUBMISSION_UNCERTAIN))?;
-    if !valid_id(id) { return Err(failure(SUBMISSION_UNCERTAIN)); }
+    if !valid_id(id) {
+        return Err(failure(SUBMISSION_UNCERTAIN));
+    }
     Ok(FeedbackReceipt { issue_id: id.to_string() })
 }

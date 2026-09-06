@@ -48,10 +48,7 @@ fn tag_pointing_at_a_blob_is_skipped_without_failing_the_listing() {
     let fixture = Fixture::new("tag-blob-target");
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     let signature = test_signature();
-    fixture
-        .repo
-        .tag(COMMIT_TAG, head.as_object(), &signature, COMMIT_TAG, false)
-        .unwrap();
+    fixture.repo.tag(COMMIT_TAG, head.as_object(), &signature, COMMIT_TAG, false).unwrap();
     let blob = fixture.repo.blob(BLOB_CONTENT.as_bytes()).unwrap();
     let blob_object = fixture.repo.find_object(blob, Some(ObjectType::Blob)).unwrap();
     fixture.repo.tag(BLOB_TAG, &blob_object, &signature, BLOB_TAG, false).unwrap();
@@ -75,10 +72,7 @@ fn tag_pointing_at_a_blob_is_skipped_without_failing_the_listing() {
 fn tag_whose_target_object_is_absent_from_the_odb_fails_the_listing() {
     let fixture = Fixture::new("tag-missing-object");
     let missing = Oid::from_str(MISSING_OID).unwrap();
-    fixture
-        .repo
-        .reference(&format!("refs/tags/{BROKEN_TAG}"), missing, false, BROKEN_TAG)
-        .unwrap();
+    fixture.repo.reference(&format!("refs/tags/{BROKEN_TAG}"), missing, false, BROKEN_TAG).unwrap();
 
     let failure = list_branches(fixture.path()).unwrap_err();
 

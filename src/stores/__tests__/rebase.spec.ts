@@ -36,7 +36,7 @@ beforeEach(() => {
     status: 'ok', data: candidate,
   }))
   commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: paused })
-  commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } })
 })
 
 async function prepared() {
@@ -51,7 +51,7 @@ async function prepared() {
 describe('rebase store', () => {
   it('restores the exact retained plan and pause into a fresh repository session', async () => {
     const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [recovery] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
     const store = useRebaseStore()
     await store.loadRecoveries(path)
     const session = store.sessionFor(path)
@@ -67,7 +67,7 @@ describe('rebase store', () => {
 
   it('requires current explicit abort confirmation and keeps retained data on failure', async () => {
     const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [recovery] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
     const store = useRebaseStore()
     await store.loadRecoveries(path)
     await store.confirmAbort(path)
@@ -87,8 +87,8 @@ describe('rebase store', () => {
   })
 
   it('invalidates abort confirmation on recovery refresh', async () => {
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [{ plan, execution: paused,
-      phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: { plan, execution: paused,
+      phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' } }] } })
     const store = useRebaseStore()
     await store.loadRecoveries(path)
     store.requestAbort(path)
@@ -101,11 +101,11 @@ describe('rebase store', () => {
   it('refuses continuation for an interrupted application and abort for publishing', async () => {
     const store = useRebaseStore()
     const recovery = { plan, execution: paused, phase: 'applying', canContinue: false, canAbort: true, detail: 'Inspect first' }
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [recovery] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
     await store.loadRecoveries(path)
     await store.continuePlan(path)
     expect(commands.continueRebasePlan).not.toHaveBeenCalled()
-    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: [{ ...recovery, phase: 'publishing', canContinue: true, canAbort: false }] })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: { ...recovery, phase: 'publishing', canContinue: true, canAbort: false } }] } })
     await store.loadRecoveries(path)
     store.requestAbort(path)
     await store.confirmAbort(path)
@@ -115,9 +115,9 @@ describe('rebase store', () => {
   it('rejects malformed recovery capabilities and retains the previous validated list', async () => {
     const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
     const store = useRebaseStore()
-    commands.listRebaseRecoveries.mockResolvedValueOnce({ status: 'ok', data: [recovery] })
+    commands.listRebaseRecoveries.mockResolvedValueOnce({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
     await store.loadRecoveries(path)
-    commands.listRebaseRecoveries.mockResolvedValueOnce({ status: 'ok', data: [{ ...recovery, phase: 'aborted' }] })
+    commands.listRebaseRecoveries.mockResolvedValueOnce({ status: 'ok', data: { entries: [{ kind: 'available', value: { ...recovery, phase: 'aborted' } }] } })
     await store.loadRecoveries(path)
     expect(store.sessionFor(path).recoveries).toHaveLength(1)
     expect(store.sessionFor(path).recoveries[0]).toEqual(recovery)
@@ -132,7 +132,7 @@ describe('rebase store', () => {
     const session = store.sessionFor(path)
     session.generation += 1
     session.plan = { ...plan, headOid: 'newer-plan' }
-    resolve({ status: 'ok', data: [{ plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }] })
+    resolve({ status: 'ok', data: { entries: [{ kind: 'available', value: { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' } }] } })
     await loading
     expect(session.plan.headOid).toBe('newer-plan')
     expect(session.execution).toBeNull()

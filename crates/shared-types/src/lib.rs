@@ -181,7 +181,10 @@ pub enum DiffTarget {
     WorkdirToIndex,
     IndexToHead,
     #[serde(rename_all = "camelCase")]
-    TreeToTree { old_sha: String, new_sha: String },
+    TreeToTree {
+        old_sha: String,
+        new_sha: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -5,6 +5,7 @@ use std::path::Path;
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::{Oid, Repository};
 use git_engine::{get_diff, get_diff_context};
+use shared_errors::Error;
 use shared_types::{DiffContextRequest, DiffFile, DiffTarget};
 
 const NESTED_DIRECTORY: &str = "nested/deep";
@@ -18,6 +19,7 @@ const CONTEXT_COUNT: u32 = 5;
 const MISSING_REASON: &str = "Diff source is no longer available. Reload the comparison.";
 const EXPECTED_DELTA_COUNT: usize = 1;
 const EXPECTED_FILE_POPULATION: usize = 2;
+const LOOSE_OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 
 struct Fixture {
     directory: std::path::PathBuf,
@@ -73,10 +75,7 @@ impl Fixture {
     }
 
     fn target(&self) -> DiffTarget {
-        DiffTarget::TreeToTree {
-            old_sha: self.base.to_string(),
-            new_sha: self.head.to_string(),
-        }
+        DiffTarget::TreeToTree { old_sha: self.base.to_string(), new_sha: self.head.to_string() }
     }
 }
 
@@ -124,4 +123,39 @@ fn a_path_whose_parent_subtree_is_absent_reports_unavailable_rather_than_failing
 
     assert!(file.context.is_none());
     assert_eq!(file.context_unavailable_reason.as_deref(), Some(MISSING_REASON));
+}
+
+#[test]
+fn an_existing_subtree_missing_from_the_object_database_returns_a_typed_git_error() {
+    let fixture = Fixture::new("context-deleted-subtree-object");
+    let files = get_diff(fixture.path(), &fixture.target()).unwrap();
+    assert_eq!(files.len(), EXPECTED_FILE_POPULATION);
+    let context = delta(&files, EXISTING_FILE).context.clone().unwrap();
+    let subtree_object_path = {
+        let repo = Repository::open(&fixture.directory).unwrap();
+        let commit = repo.find_commit(fixture.base).unwrap();
+        let tree = commit.tree().unwrap();
+        let subtree_entry = tree.get_path(Path::new(NESTED_DIRECTORY)).unwrap();
+        let subtree_oid = subtree_entry.id();
+        assert_eq!(repo.find_tree(subtree_oid).unwrap().len(), EXPECTED_DELTA_COUNT);
+        let object_name = subtree_oid.to_string();
+        let (directory, filename) = object_name.split_at(LOOSE_OBJECT_DIRECTORY_PREFIX_LENGTH);
+        repo.path().join("objects").join(directory).join(filename)
+    };
+    assert!(subtree_object_path.is_file());
+    std::fs::remove_file(&subtree_object_path).unwrap();
+    assert!(!subtree_object_path.exists());
+
+    let error = get_diff_context(
+        fixture.path(),
+        &DiffContextRequest {
+            context,
+            old_start: CONTEXT_START,
+            new_start: CONTEXT_START,
+            count: CONTEXT_COUNT,
+        },
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::Git { operation: "context_tree_path", .. }));
 }

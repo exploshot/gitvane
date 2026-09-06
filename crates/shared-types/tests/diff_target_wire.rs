@@ -8,7 +8,8 @@ fn diff_target_variants_round_trip_with_camel_case_fields() {
         DiffTarget::IndexToHead,
         DiffTarget::TreeToTree { old_sha: "before".into(), new_sha: "after".into() },
     ];
-    let values: Vec<_> = targets.iter().map(|target| serde_json::to_value(target).unwrap()).collect();
+    let values: Vec<_> =
+        targets.iter().map(|target| serde_json::to_value(target).unwrap()).collect();
     assert_eq!(values.len(), targets.len());
     assert!(values.len() > 1);
     assert_eq!(values[2], json!({"kind": "treeToTree", "oldSha": "before", "newSha": "after"}));

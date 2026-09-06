@@ -5,12 +5,13 @@ pub mod feedback;
 
 use dispatch::{run_git_operation, run_repository_job, run_repository_operation, GitOperationKind};
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchRef, CheckoutOutcome, CheckoutRequest,
-    CommitNode, CommitOutcome, CommitRequest, ConflictResolution, DiffContextRequest, DiffFile,
-    DiffLine, DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, HunkSelection,
-    AppSettings, ApplicationIdentity, JobCancelRequest, JobId, JobProgress, MergeConflict, PushOutcome, PushRequest, RebaseExecution,
-    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity,
-    WorkspaceSession, Worktree, WorktreeState, WorktreeViewState,
+    AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
+    CheckoutOutcome, CheckoutRequest, CommitNode, CommitOutcome, CommitRequest, ConflictResolution,
+    DiffContextRequest, DiffFile, DiffLine, DiffTarget, FetchOutcome, FetchRequest, GraphPage,
+    GraphPageRequest, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
+    RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity, WorkspaceSession,
+    Worktree, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 
@@ -524,9 +525,7 @@ pub async fn cancel_job(request: JobCancelRequest) -> Result<JobProgress, IpcErr
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_rebase_recoveries(
-    repo_path: String,
-) -> Result<RebaseRecoveryListing, IpcError> {
+pub async fn list_rebase_recoveries(repo_path: String) -> Result<RebaseRecoveryListing, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         git_engine::list_rebase_recoveries(&repo_path)
     })

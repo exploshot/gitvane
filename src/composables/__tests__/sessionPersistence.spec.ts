@@ -51,11 +51,33 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   resetSessionPersistence()
+  useSettingsStore().loaded = true
   commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: session })
   commands.saveWorkspaceSession.mockResolvedValue({ status: 'ok', data: null })
 })
 
 describe('session restore', () => {
+  it('keeps persistence disarmed when settings could not be read', async () => {
+    useSettingsStore().loaded = false
+    useSessionPersistence()
+    expect(await restoreSession()).toBe(false)
+    useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
+    await nextTick()
+    expect(commands.getWorkspaceSession).not.toHaveBeenCalled()
+    expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
+  })
+
+  it('keeps persistence disarmed when the saved session cannot be read', async () => {
+    enableRestore()
+    commands.getWorkspaceSession.mockRejectedValue(new Error('corrupt record'))
+    useSessionPersistence()
+    expect(await restoreSession()).toBe(false)
+    useWorkspaceStore().openRepositoryTab(PRESENT_REPO)
+    await nextTick()
+    expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
+    expect(useSettingsStore().sessionError).toContain('corrupt record')
+  })
+
   it('does not restore when the setting is off', async () => {
     expect(await restoreSession()).toBe(false)
     expect(commands.getWorkspaceSession).not.toHaveBeenCalled()

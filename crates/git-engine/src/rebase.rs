@@ -393,8 +393,7 @@ fn retained_recovery(
     source: &Repository,
     sequencer_path: &str,
 ) -> Result<RebaseRecovery, RecoveryFailure> {
-    let unavailable =
-        |reason: RebaseRecoveryUnavailableReason| move |error: Error| (reason, error);
+    let unavailable = |reason: RebaseRecoveryUnavailableReason| move |error: Error| (reason, error);
 
     let path = validate_sequencer_path(source, sequencer_path)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::RegistrationInvalid))?;

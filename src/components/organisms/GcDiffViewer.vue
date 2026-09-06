@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
@@ -92,9 +93,9 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
             <button v-if="hasExpanded" class="p-gc-6 text-gc-11 text-tx2" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</button>
             <p v-if="selectedFile.binary" data-diff-binary class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.binary }}</p>
             <p v-else-if="selectedFile.hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ DIFF_COPY.noHunks }}</p>
-            <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :selectable="diffTarget.kind !== 'treeToTree'" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" bounded @expand-context="context.expand" @less-context="context.showLess">
+            <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="diffContextKey" :gaps="gaps" :selectable="isWorkingDiffTarget(diffTarget)" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" bounded @expand-context="context.expand" @less-context="context.showLess">
                 <template #actions="{ selection, selectedCount }">
-                  <div v-if="selection !== null && diffTarget.kind !== 'treeToTree'" class="flex gap-gc-8 p-gc-6">
+                  <div v-if="selection !== null && isWorkingDiffTarget(diffTarget)" class="flex gap-gc-8 p-gc-6">
                     <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" :data-staging-verb="diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage'" @click="store.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">
                       {{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}
                     </GcButton>

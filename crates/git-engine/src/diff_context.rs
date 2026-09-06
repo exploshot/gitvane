@@ -123,12 +123,14 @@ pub fn get_diff_context(
     {
         context_path(path)?;
     }
-    if let DiffTarget::TreeToTree { old_sha, new_sha } = &request.context.target {
-        for sha in [old_sha, new_sha] {
-            if sha.len() != SNAPSHOT_HEX_LENGTH || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-            {
-                return Err(context_error(STALE_REASON));
-            }
+    let revisions: &[&str] = match &request.context.target {
+        DiffTarget::TreeToTree { old_sha, new_sha } => &[old_sha, new_sha],
+        DiffTarget::EmptyTreeToTree { new_sha } => &[new_sha],
+        DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => &[],
+    };
+    for sha in revisions {
+        if sha.len() != SNAPSHOT_HEX_LENGTH || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(context_error(STALE_REASON));
         }
     }
     let repo = open_repository(repo_path)?;
@@ -256,6 +258,11 @@ fn source(
         }
         (DiffTarget::TreeToTree { old_sha, new_sha }, _) => {
             let tree = resolve_tree(repo, if old { old_sha } else { new_sha })?;
+            tree_source(repo, &tree, &path, "context_tree_path")
+        }
+        (DiffTarget::EmptyTreeToTree { .. }, true) => Ok(Source::Bytes(Vec::new())),
+        (DiffTarget::EmptyTreeToTree { new_sha }, false) => {
+            let tree = resolve_tree(repo, new_sha)?;
             tree_source(repo, &tree, &path, "context_tree_path")
         }
     }

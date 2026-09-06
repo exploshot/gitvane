@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
-use git2::{DiffOptions, Patch, Repository};
+use git2::{Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
-use crate::diff::{live_diff, resolve_tree, validate_single_file};
+use crate::diff::{live_diff, tree_diff, validate_single_file};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_path;
 
@@ -43,13 +43,9 @@ fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<Diff
         DiffTarget::WorkdirToIndex => live_diff(repo, false, false, Some(path))?,
         DiffTarget::IndexToHead => live_diff(repo, true, false, Some(path))?,
         DiffTarget::TreeToTree { old_sha, new_sha } => {
-            let old_tree = resolve_tree(repo, old_sha)?;
-            let new_tree = resolve_tree(repo, new_sha)?;
-            let mut options = DiffOptions::new();
-            options.disable_pathspec_match(true).pathspec(path);
-            repo.diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
-                .map_err(|error| git_err("diff_count_tree_to_tree", error))?
+            tree_diff(repo, Some(old_sha), new_sha, Some(path))?
         }
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha, Some(path))?,
     };
     validate_single_file(&diff, Some(path))?;
     let patch = Patch::from_diff(&diff, 0).map_err(|error| git_err("diff_count_patch", error))?;

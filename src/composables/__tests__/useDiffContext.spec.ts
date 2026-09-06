@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, shallowRef } from 'vue'
 
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { useDiffContext } from '@/composables/useDiffContext'
+import { isDiffContext, useDiffContext } from '@/composables/useDiffContext'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContext, DiffFile, DiffLine, IpcError, Result } from '@/types/generated/bindings'
 
@@ -56,6 +56,20 @@ function deferred() {
 }
 
 describe('omitted diff context', () => {
+  it('accepts root context with no old lines and exposes no unchanged expansion', async () => {
+    const rootContext: DiffContext = { ...context, target: { kind: 'emptyTreeToTree', newSha: 'a'.repeat(40) },
+      oldPathBytes: null, oldLineCount: 0, newLineCount: 3 }
+    const file: DiffFile = { ...fixture(), status: 'added', oldPath: null, context: rootContext,
+      hunks: [{ ...mixedHunk, selection: null, oldStart: 0, oldLines: 0, newStart: 1, newLines: 3 }] }
+    expect(isDiffContext(rootContext)).toBe(true)
+    const { state } = setup(file)
+    expect(state.gaps.value).toHaveLength(2)
+    expect(state.gaps.value.map(gap => gap.count)).toEqual([0, 0])
+    expect(state.unavailableReason.value).toBeNull()
+    await state.expand(0, 'up')
+    expect(getDiffContext).not.toHaveBeenCalled()
+  })
+
   it('derives before, between and after gaps with unequal hunk line counts', () => {
     const { state } = setup()
     expect(state.gaps.value).toHaveLength(3)

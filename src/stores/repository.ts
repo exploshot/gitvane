@@ -1,3 +1,4 @@
+import { commitDiffTarget } from '@/composables/useDiffTarget'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isWorkingFileSave } from '@/composables/useWorkingFileEditor'
@@ -1013,9 +1014,8 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const path = tab.state[pathKey]
       const commit = history ? selectedCommitOf(tab.state) : undefined
-      const parent = commit?.parents[FIRST_PARENT_INDEX]
       const target: DiffTarget | null = history
-        ? commit === undefined || parent === undefined ? null : { kind: 'treeToTree', oldSha: parent, newSha: commit.sha }
+        ? commit === undefined ? null : commitDiffTarget(commit)
         : { ...tab.state.diffTarget }
       if (!preserve || !tab.state[filesKey].some(file => diffFilePath(file) === path)) tab.state[filesKey] = []
       tab.state[errorKey] = null
@@ -1065,12 +1065,6 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const commit = selectedCommitOf(tab.state)
       if (repoPath === null || commit === undefined) return
-      const parent = commit.parents[FIRST_PARENT_INDEX]
-      if (parent === undefined) {
-        tab.state.commitDiffLoadState = 'error'
-        tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.rootCommitDiff }
-        return
-      }
       const current = (): RepositoryTabSlice | null => {
         const live = this.resolveTab(scope)
         return live !== null && generation === live.handles.commitDiffGeneration
@@ -1079,7 +1073,7 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.commitDiffLoadState = 'loading'
       try {
-        const result = await fetchDiffFiles(repoPath, { kind: 'treeToTree', oldSha: parent, newSha: commit.sha })
+        const result = await fetchDiffFiles(repoPath, commitDiffTarget(commit))
         const live = current()
         if (live === null) return
         if (result.status === 'error') {
@@ -1133,7 +1127,8 @@ export const useRepositoryStore = defineStore('repository', {
       if (!preserve) { tab.state.diffFiles = []; tab.state.diffFileSummaries = [] }
       tab.state.diffError = null
       tab.state.diffLoadState = 'loading'
-      if (repoPath === null || (target.kind === 'treeToTree' && (!target.oldSha.trim() || !target.newSha.trim()))) {
+      if (repoPath === null || (target.kind === 'treeToTree' && (!target.oldSha.trim() || !target.newSha.trim()))
+        || (target.kind === 'emptyTreeToTree' && !target.newSha.trim())) {
         tab.state.diffLoadState = 'error'
         tab.state.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
         return

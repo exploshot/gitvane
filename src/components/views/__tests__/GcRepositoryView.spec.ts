@@ -15,6 +15,7 @@ import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import type { DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
@@ -48,6 +49,19 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it('labels an empty-tree comparison and keeps its diff read-only', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', diffTarget: { kind: 'emptyTreeToTree', newSha: rootCommit.sha },
+      diffFileSummaries: summaries([diffFile]), diffFiles: [diffFile], workingDiffPath: 'after.ts', diffLoadState: 'ready' })
+    await nextTick()
+    const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+    expect(panel.props('comparison')).toBe(DIFF_COPY.emptyTreeToTree)
+    expect(panel.props('editable')).toBe(false)
+    expect(panel.props('selectable')).toBe(false)
+    expect(panel.find('[data-ui="repo.diff.edit"]').exists()).toBe(false)
+  })
+
   it('routes the current worktree to editable changes without offering to open it again', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })

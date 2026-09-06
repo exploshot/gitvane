@@ -95,32 +95,42 @@ pub fn diff_tree_to_tree(
     old_sha: &str,
     new_sha: &str,
 ) -> Result<Vec<DiffFile>, Error> {
-    tree_diff_files(repo_path, old_sha, new_sha, None)
+    tree_diff_files(repo_path, Some(old_sha), new_sha, None)
 }
 
-fn tree_diff_files(
-    repo_path: &str,
-    old_sha: &str,
+pub(crate) fn tree_diff<'repo>(
+    repo: &'repo Repository,
+    old_sha: Option<&str>,
     new_sha: &str,
     path: Option<&str>,
-) -> Result<Vec<DiffFile>, Error> {
-    let repo = open_repository(repo_path)?;
-    let old_tree = resolve_tree(&repo, old_sha)?;
-    let new_tree = resolve_tree(&repo, new_sha)?;
+) -> Result<Diff<'repo>, Error> {
+    let old_tree = old_sha.map(|sha| resolve_tree(repo, sha)).transpose()?;
+    let new_tree = resolve_tree(repo, new_sha)?;
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true);
     if let Some(path) = path {
         options.pathspec(path);
     }
+    repo.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), Some(&mut options))
+        .map_err(|err| git_err("diff_tree_to_tree", err))
+}
 
-    let diff = repo
-        .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
-        .map_err(|err| git_err("diff_tree_to_tree", err))?;
-
+fn tree_diff_files(
+    repo_path: &str,
+    old_sha: Option<&str>,
+    new_sha: &str,
+    path: Option<&str>,
+) -> Result<Vec<DiffFile>, Error> {
+    let repo = open_repository(repo_path)?;
+    let diff = tree_diff(&repo, old_sha, new_sha, path)?;
     validate_single_file(&diff, path)?;
     let mut files = collect_diff_files(&diff)?;
-    let target =
-        DiffTarget::TreeToTree { old_sha: old_sha.to_string(), new_sha: new_sha.to_string() };
+    let target = match old_sha {
+        Some(old_sha) => {
+            DiffTarget::TreeToTree { old_sha: old_sha.to_string(), new_sha: new_sha.to_string() }
+        }
+        None => DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_string() },
+    };
     crate::diff_context::attach_context(&repo, &diff, &mut files, &target)?;
     Ok(files)
 }
@@ -132,6 +142,7 @@ pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, E
         DiffTarget::TreeToTree { old_sha, new_sha } => {
             diff_tree_to_tree(repo_path, old_sha, new_sha)
         }
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff_files(repo_path, None, new_sha, None),
     }
 }
 
@@ -144,11 +155,9 @@ pub fn list_diff_files(
         DiffTarget::WorkdirToIndex => live_diff(&repo, false, false, None)?,
         DiffTarget::IndexToHead => live_diff(&repo, true, false, None)?,
         DiffTarget::TreeToTree { old_sha, new_sha } => {
-            let old_tree = resolve_tree(&repo, old_sha)?;
-            let new_tree = resolve_tree(&repo, new_sha)?;
-            repo.diff_tree_to_tree(Some(&old_tree), Some(&new_tree), None)
-                .map_err(|error| git_err("diff_tree_to_tree", error))?
+            tree_diff(&repo, Some(old_sha), new_sha, None)?
         }
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, None)?,
     };
     Ok(diff
         .deltas()
@@ -166,7 +175,10 @@ pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result
         DiffTarget::WorkdirToIndex => selectable_diff(repo_path, false, Some(path))?,
         DiffTarget::IndexToHead => selectable_diff(repo_path, true, Some(path))?,
         DiffTarget::TreeToTree { old_sha, new_sha } => {
-            tree_diff_files(repo_path, old_sha, new_sha, Some(path))?
+            tree_diff_files(repo_path, Some(old_sha), new_sha, Some(path))?
+        }
+        DiffTarget::EmptyTreeToTree { new_sha } => {
+            tree_diff_files(repo_path, None, new_sha, Some(path))?
         }
     };
     files.into_iter().next().ok_or_else(missing_diff_file)

@@ -99,6 +99,26 @@ describe('GcCommitDetailPanel', () => {
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noBody)
   })
 
+  it('counts root additions with the empty-tree target and labels the comparison', async () => {
+    commands.getDiffFileStats.mockResolvedValue({ status: 'ok', data: [
+      { kind: 'ready', path: firstPath, additions: 3, deletions: 0, binary: false },
+      { kind: 'ready', path: SECOND_PATH, additions: 0, deletions: 0, binary: true },
+    ] })
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: '/repo', commitGraph: [rootCommit], selectedSha: rootCommit.sha,
+      commitDiffFileSummaries: summaries(files), commitDiffFiles: [], commitDiffLoadState: 'ready' })
+    await nextTick()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await flushPromises()
+    expect(commands.getDiffFileStats).toHaveBeenCalledTimes(1)
+    expect(commands.getDiffFileStats).toHaveBeenCalledWith('/repo',
+      { kind: 'emptyTreeToTree', newSha: rootCommit.sha }, [firstPath, SECOND_PATH])
+    expect(wrapper.findAllComponents(GcCommitFileRow)).toHaveLength(files.length)
+    expect(wrapper.getComponent(GcCommitStatSummary).props('stats')).toEqual({ additions: 3, deletions: 0 })
+    expect(wrapper.get('[data-root-commit-comparison]').text()).toBe(REPOSITORY_COPY.rootCommitDiff)
+    expect(wrapper.get('[data-parent-sha]').find('button').exists()).toBe(false)
+  })
+
   it('shows the diff load state and a typed IPC error instead of stale files', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({

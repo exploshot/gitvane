@@ -32,7 +32,7 @@ export const REPOSITORY_COPY = {
   commitLabel: 'commit',
   parentLabel: 'parent',
   rootCommit: 'root commit',
-  rootCommitDiff: 'A root commit has no parent to compare against.',
+  rootCommitDiff: 'First commit — all files are additions against an empty tree.',
   noSelection: 'Select a commit to see its detail.',
   unknownCommit: 'That commit is not in the loaded graph.',
   unknownFile: 'That file is not in the loaded commit diff.',

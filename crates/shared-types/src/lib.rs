@@ -210,6 +210,10 @@ pub enum DiffTarget {
         old_sha: String,
         new_sha: String,
     },
+    #[serde(rename_all = "camelCase")]
+    EmptyTreeToTree {
+        new_sha: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

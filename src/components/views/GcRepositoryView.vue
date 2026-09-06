@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -110,7 +111,7 @@ watch(workingDiffPath, path => { workingPath.value = path })
 const file = computed(() => inspectionPath.value !== null ? inspection.selectedFile.value : selectedSha.value !== null ? selectedDiffFile.value : workingFile.value)
 const filePath = computed(() => file.value === undefined ? null : diffFilePath(file.value))
 const showDiff = computed(() => !diffClosed.value && file.value !== undefined && filePath.value !== null)
-const canStage = computed(() => inspectionPath.value === null && selectedSha.value === null && diffTarget.value.kind !== 'treeToTree')
+const canStage = computed(() => inspectionPath.value === null && selectedSha.value === null && isWorkingDiffTarget(diffTarget.value))
 const canEditSource = computed(() => canStage.value && diffTarget.value.kind === 'workdirToIndex')
 const saveWorkingFile: SaveWorkingFile = (path, content, version) => repository.saveWorkingFile(path, content, version)
 const diffContextKey = computed(() => JSON.stringify([repoPath.value, inspectionPath.value, selectedSha.value,

@@ -92,15 +92,38 @@ describe('repository store commit selection', () => {
     expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownCommit)
   })
 
-  it('explains that a root commit has no parent to diff against', async () => {
+  it('loads root metadata and only the selected body against the explicit empty tree', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
     const store = openStore()
     await store.selectCommit(rootCommit.sha)
+    const target = { kind: 'emptyTreeToTree', newSha: rootCommit.sha }
 
-    expect(commands.listDiffFiles).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, target)
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
+    expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH, target, firstPath)
     expect(store.selectedSha).toBe(rootCommit.sha)
     expect(store.selectedParentSha).toBeNull()
-    expect(store.commitDiffLoadState).toBe('error')
-    expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.rootCommitDiff)
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(store.commitDiffError).toBeNull()
+    expect(store.commitDiffFileSummaries).toHaveLength(2)
+    expect(store.commitDiffFiles).toHaveLength(1)
+    await store.selectPath(SECOND_PATH)
+    expect(commands.getDiffFile).toHaveBeenLastCalledWith(REPO_PATH, target, SECOND_PATH)
+    expect(store.commitDiffFiles).toEqual([secondFile])
+  })
+
+  it('keeps merge comparisons relative to the first parent', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const store = openStore()
+    store.commitGraph = [{ ...childCommit, parents: [rootCommit.sha, 'c'.repeat(40)] }, rootCommit]
+    await store.selectCommit(childCommit.sha)
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
+    })
+    expect(store.commitDiffFileSummaries).toHaveLength(0)
+    expect(store.commitDiffError).toBeNull()
   })
 
   it('surfaces a rejected diff and a malformed payload as typed errors', async () => {

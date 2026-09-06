@@ -1,3 +1,4 @@
+import { sameDiffTarget } from '@/composables/useDiffTarget'
 import { getCurrentScope, onScopeDispose, shallowRef } from 'vue'
 
 import { diffFilePath, fileDiffStats } from '@/composables/useDiffStats'
@@ -61,8 +62,7 @@ export function useDiffFileStats() {
     updating.value = new Set([...updating.value].filter(path => !completed.has(path)))
   }
   function start(repoPath: string, nextTarget: DiffTarget, entries: readonly DiffFileSummary[], isCurrent: () => boolean = () => true, preserve = false): void {
-    const sameTarget = target.kind === nextTarget.kind && (target.kind !== 'treeToTree'
-      || (nextTarget.kind === 'treeToTree' && target.oldSha === nextTarget.oldSha && target.newSha === nextTarget.newSha))
+    const sameTarget = sameDiffTarget(target, nextTarget)
     const retained = preserve && repository === repoPath && sameTarget ? stats.value : {}
     cancel()
     repository = repoPath

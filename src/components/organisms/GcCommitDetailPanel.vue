@@ -10,6 +10,7 @@ import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
 import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
 import { diffFilePath } from '@/composables/useDiffStats'
+import { commitDiffTarget } from '@/composables/useDiffTarget'
 import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -45,11 +46,10 @@ watch(() => [store.activeTabId, store.repoPath, store.commitDiffGeneration, comm
     else fileStats.invalidate()
     const path = store.repoPath
     const commit = selectedCommit.value
-    const parent = commit?.parents[0]
-    if (path === null || commit === undefined || parent === undefined) { fileStats.stop(); return }
+    if (path === null || commit === undefined) { fileStats.stop(); return }
     const owner = store.activeTabId
     const generation = store.commitDiffGeneration
-    fileStats.start(path, { kind: 'treeToTree', oldSha: parent, newSha: commit.sha }, commitDiffFileSummaries.value,
+    fileStats.start(path, commitDiffTarget(commit), commitDiffFileSummaries.value,
       () => store.activeTabId === owner && store.repoPath === path && store.commitDiffGeneration === generation, true)
     if (store.commitDiffLoadState === 'loading') fileStats.pause()
     else if (selectedDiffFile.value !== undefined) fileStats.hydrate(selectedDiffFile.value)
@@ -99,6 +99,9 @@ const selectedFilePath = computed(() => {
             <dd data-parent-sha class="text-tx2">{{ REPOSITORY_COPY.rootCommit }}</dd>
           </div>
         </dl>
+        <p v-if="selectedCommit.parents.length === 0" class="mt-gc-8 text-gc-11_5 text-tx2" data-root-commit-comparison>
+          {{ REPOSITORY_COPY.rootCommitDiff }}
+        </p>
         <p v-if="selectedCommit.parents.length > 1" class="mt-gc-8 text-gc-11_5 text-tx2">
           {{ COMMIT_HASH_COPY.mergeExplanation }}
         </p>

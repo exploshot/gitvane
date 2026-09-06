@@ -162,6 +162,27 @@ describe('progressive diff counts', () => {
     expect(counts.stats.value['after.ts']).toMatchObject({ binary: true, additions: 0, deletions: 0 })
   })
 
+  it('clears counts and discards an old batch when switching between two root commits', async () => {
+    const counts = scan()
+    const oldTarget = { kind: 'emptyTreeToTree' as const, newSha: 'first-root' }
+    const newTarget = { kind: 'emptyTreeToTree' as const, newSha: 'second-root' }
+    counts.start('/repo', oldTarget, entries(1))
+    await vi.advanceTimersByTimeAsync(0)
+    counts.hydrate({ ...diffFile, oldPath: null, newPath: 'file-0.ts' })
+    expect(Object.keys(counts.stats.value)).toHaveLength(1)
+    counts.start('/repo', newTarget, entries(1), () => true, true)
+    expect(counts.stats.value).toEqual({})
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pending).toHaveLength(2)
+    settle(pending[0])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.stats.value).toEqual({})
+    settle(pending[1])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getDiffFileStats).toHaveBeenLastCalledWith('/repo', newTarget, ['file-0.ts'])
+    expect(Object.keys(counts.stats.value)).toHaveLength(1)
+  })
+
   it.each([
     { repository: '/other', target: { kind: 'workdirToIndex' as const } },
     { repository: '/repo', target: { kind: 'indexToHead' as const } },

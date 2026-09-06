@@ -1,18 +1,55 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
+import { open } from '@tauri-apps/plugin-dialog'
+
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
-import { CLOSED_TAB_COUNT_DELTA, NEXT_TAB_OFFSET, PREVIOUS_TAB_OFFSET, WORKSPACE_TAB_COPY } from '@/constants/workspace'
+import {
+  CLASS_SEPARATOR,
+  CLOSED_TAB_COUNT_DELTA,
+  NEXT_TAB_OFFSET,
+  PREVIOUS_TAB_OFFSET,
+  UNAVAILABLE_TAB_DIM_CLASS,
+  WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_SURFACE_CLASSES,
+} from '@/constants/workspace'
+import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
 const THIRD_REPO = '/Volumes/repos/store'
 
+const PICKED_REPO = '/Volumes/repos/gitvane'
+
+const DECORATIVE_ICONS_PER_MEMBER = 1
+const DASHBOARD_MEMBER_COUNT = 1
+const NEW_TAB_CONTROL_COUNT = 1
+const TAB_SURFACE_CLASS = 'border-b-2'
+const CURRENT_TAB_SURFACE_CLASSES = WORKSPACE_TAB_SURFACE_CLASSES.current.split(CLASS_SEPARATOR)
+const SURFACE_SELECTOR = '[data-ui="workspace-tab"]'
+const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
+const CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
+const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
+const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
+
+const TOKENS_PATH = 'src/styles/tokens.css'
+const HEIGHT_CLASS_PREFIX = 'h-gc-'
+const WIDTH_CLASS_PREFIX = 'w-gc-'
+const MINIMUM_HIT_TARGET_PX = 24
+
 enableAutoUnmount(afterEach)
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 function setup() {
   const pinia = createPinia()
@@ -33,12 +70,34 @@ function closeButton(wrapper: VueWrapper, tabId: string) {
   return wrapper.get(`[data-tab-id="${tabId}"] [data-ui="workspace-tab-close"]`)
 }
 
+function tokenPixels(token: string): number {
+  const tokens = readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8')
+  const match = new RegExp(`--gc-size-${token}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(tokens)
+  if (match === null || match[1] === undefined) throw new Error(`Missing --gc-size-${token} in ${TOKENS_PATH}`)
+  return Number(match[1])
+}
+
+function classToken(classes: string[], prefix: string): string {
+  const matches = classes.filter((candidate) => candidate.startsWith(prefix))
+  const token = matches[0]
+  if (matches.length !== 1 || token === undefined) throw new Error(`Expected exactly one ${prefix}* class in ${classes.join(CLASS_SEPARATOR)}`)
+  return token.slice(prefix.length)
+}
+
+function hitTargetPixels(control: DOMWrapper<Element>): { width: number; height: number } {
+  const classes = control.classes()
+  return {
+    width: tokenPixels(classToken(classes, WIDTH_CLASS_PREFIX)),
+    height: tokenPixels(classToken(classes, HEIGHT_CLASS_PREFIX)),
+  }
+}
+
 describe('GcWorkspaceTabs', () => {
   it('renders one member per open tab plus the Dashboard member, in tabs order', () => {
     const { wrapper, workspace } = setup()
     expect(workspace.tabCount).toBeGreaterThan(1)
     const rows = members(wrapper)
-    expect(rows).toHaveLength(workspace.tabCount + 1)
+    expect(rows).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
     expect(rows[0]?.attributes('data-member-id')).toBe('dashboard')
     expect(rows.slice(1).map((row) => row.attributes('data-member-id'))).toEqual(workspace.tabs.map((tab) => tab.id))
   })
@@ -73,7 +132,7 @@ describe('GcWorkspaceTabs', () => {
     shell.activeView = 'agents'
     await nextTick()
     expect(wrapper.findAll('[aria-current="true"]')).toHaveLength(0)
-    expect(members(wrapper)).toHaveLength(workspace.tabCount + 1)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
   })
 
   it('activates an inactive repository member through the composable on click', async () => {
@@ -166,6 +225,12 @@ describe('GcWorkspaceTabs', () => {
     await nextTick()
     const member = wrapper.get(`[data-member-id="${target.id}"]`)
     expect(member.attributes('disabled')).toBeDefined()
+    expect(member.classes()).toContain(UNAVAILABLE_TAB_DIM_CLASS)
+    const surface = wrapper.get(`[data-tab-id="${target.id}"]`)
+    expect(surface.classes()).not.toContain(UNAVAILABLE_TAB_DIM_CLASS)
+    const close = closeButton(wrapper, target.id)
+    expect(close.classes()).not.toContain(UNAVAILABLE_TAB_DIM_CLASS)
+    expect(close.attributes('disabled')).toBeUndefined()
     const activeBefore = workspace.activeTabId
     const viewBefore = shell.activeView
     await member.trigger('click')
@@ -177,6 +242,32 @@ describe('GcWorkspaceTabs', () => {
     expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
   })
 
+  it('gives every member a decorative leading icon and shares one tab surface with the close control', async () => {
+    const { wrapper, shell, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const target = workspace.tabs.at(1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    workspace.activateTab(target.id)
+    shell.activeView = 'repository'
+    await nextTick()
+
+    expect(wrapper.get(DASHBOARD_SELECTOR).findAll('svg')).toHaveLength(DECORATIVE_ICONS_PER_MEMBER)
+    expect(CURRENT_TAB_SURFACE_CLASSES.length).toBeGreaterThan(0)
+    for (const tab of workspace.tabs) {
+      const surface = wrapper.get(`[data-tab-id="${tab.id}"]`)
+      const member = surface.get(MEMBER_SELECTOR)
+      expect(member.findAll('svg')).toHaveLength(DECORATIVE_ICONS_PER_MEMBER)
+      expect(surface.find(CLOSE_SELECTOR).exists()).toBe(true)
+      expect(surface.classes()).toContain(TAB_SURFACE_CLASS)
+      expect(member.classes()).not.toContain(TAB_SURFACE_CLASS)
+      for (const surfaceClass of CURRENT_TAB_SURFACE_CLASSES) {
+        expect(member.classes()).not.toContain(surfaceClass)
+        expect(surface.classes().includes(surfaceClass)).toBe(tab.id === target.id)
+      }
+      for (const icon of surface.findAll('svg')) expect(icon.attributes('aria-hidden')).toBe('true')
+    }
+  })
+
   it('names the tab in its close button accessible name', () => {
     const { wrapper, workspace } = setup()
     expect(workspace.tabCount).toBeGreaterThan(1)
@@ -185,5 +276,64 @@ describe('GcWorkspaceTabs', () => {
       expect(label).toBe(WORKSPACE_TAB_COPY.closeTabLabel(tab.label))
       expect(label).toContain(tab.label)
     }
+  })
+
+  it('keeps every icon-only control at or above the minimum accessible hit target', () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const controls = [...wrapper.findAll(CLOSE_SELECTOR), ...wrapper.findAll(NEW_TAB_SELECTOR)]
+    expect(controls.length).toBeGreaterThan(workspace.tabCount)
+    for (const control of controls) {
+      const target = hitTargetPixels(control)
+      expect(target.width).toBeGreaterThanOrEqual(MINIMUM_HIT_TARGET_PX)
+      expect(target.height).toBeGreaterThanOrEqual(MINIMUM_HIT_TARGET_PX)
+    }
+  })
+
+  it('renders the new-tab control after the last tab without counting it as a tab', () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const control = wrapper.get(NEW_TAB_SELECTOR)
+    expect(control.attributes('aria-current')).toBeUndefined()
+    expect(control.attributes('data-member-id')).toBeUndefined()
+    expect(control.attributes('data-tab-id')).toBeUndefined()
+    expect(control.attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.newTabLabel)
+    expect(control.attributes('title')).toBe(WORKSPACE_TAB_COPY.newTabLabel)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(wrapper.findAll(MEMBER_SELECTOR)).toHaveLength(workspace.tabCount)
+
+    const strip = Array.from(wrapper.element.querySelectorAll(`${SURFACE_SELECTOR}, ${NEW_TAB_SELECTOR}`))
+    expect(strip).toHaveLength(workspace.tabCount + NEW_TAB_CONTROL_COUNT)
+    expect(strip.at(-1)).toBe(control.element)
+  })
+
+  it('disables the new-tab control while a repository picker is already open', async () => {
+    const { wrapper, shell } = setup()
+    expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeUndefined()
+    shell.repositoryPickerOpen = true
+    await nextTick()
+    expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeDefined()
+  })
+
+  it('routes the new-tab control through the picker exactly once and opens the selection as a tab', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const repository = useRepositoryStore(pinia)
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    vi.mocked(open).mockResolvedValue(PICKED_REPO)
+    workspace.openRepositoryTab(FIRST_REPO)
+    const countBefore = workspace.tabCount
+    expect(workspace.repositoryTabFor(PICKED_REPO)).toBeNull()
+    const wrapper = mount(GcWorkspaceTabs, { attachTo: document.body, global: { plugins: [pinia] } })
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    const opened = workspace.repositoryTabFor(PICKED_REPO)
+    expect(opened).not.toBeNull()
+    expect(workspace.tabCount).toBeGreaterThan(countBefore)
+    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id)
   })
 })

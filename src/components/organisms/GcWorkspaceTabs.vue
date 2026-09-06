@@ -3,9 +3,18 @@ import { storeToRefs } from 'pinia'
 import { nextTick, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
+import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
-import { PREVIOUS_TAB_OFFSET, WORKSPACE_TAB_COPY } from '@/constants/workspace'
+import {
+  DASHBOARD_TAB_ICON,
+  NEW_TAB_ICON,
+  PREVIOUS_TAB_OFFSET,
+  WORKSPACE_TABS_LAYOUT_CLASSES,
+  WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_SURFACE_CLASSES,
+} from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -17,6 +26,7 @@ const workspace = useWorkspaceStore()
 const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
+const { openRepository, opening } = useOpenRepository()
 
 const dashboardRef = ref<HTMLButtonElement | null>(null)
 const tabRefs = new Map<TabId, InstanceType<typeof GcWorkspaceTab>>()
@@ -72,7 +82,7 @@ function closeTab(tabId: TabId): void {
 <template>
   <nav
     :aria-label="WORKSPACE_TAB_COPY.openWorkspacesLabel"
-    class="flex h-full min-w-0 shrink items-stretch"
+    :class="WORKSPACE_TABS_LAYOUT_CLASSES"
   >
     <button
       ref="dashboardRef"
@@ -80,10 +90,11 @@ function closeTab(tabId: TabId): void {
       data-ui="workspace-tab-dashboard"
       :data-member-id="DASHBOARD_MEMBER_ID"
       :aria-current="isDashboardCurrent() ? 'true' : undefined"
-      :class="isDashboardCurrent() ? 'border-ac bg-elev text-tx' : 'border-transparent text-tx3'"
-      class="flex h-full shrink-0 items-center border-b-2 px-gc-16 text-gc-12 focus-visible:outline focus-visible:outline-ac"
+      :class="isDashboardCurrent() ? WORKSPACE_TAB_SURFACE_CLASSES.current : WORKSPACE_TAB_SURFACE_CLASSES.inactive"
+      class="flex h-full shrink-0 items-center gap-gc-7 border-b-2 px-gc-16 text-gc-12 focus-visible:outline focus-visible:outline-ac"
       @click="selectDashboard"
     >
+      <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />
       {{ WORKSPACE_TAB_COPY.dashboardLabel }}
     </button>
     <div class="flex min-w-0 flex-1 overflow-x-auto">
@@ -97,5 +108,16 @@ function closeTab(tabId: TabId): void {
         @close="closeTab(tab.id)"
       />
     </div>
+    <button
+      type="button"
+      data-ui="workspace-tab-new"
+      :title="WORKSPACE_TAB_COPY.newTabLabel"
+      :aria-label="WORKSPACE_TAB_COPY.newTabLabel"
+      :disabled="opening"
+      class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx3 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed"
+      @click="openRepository"
+    >
+      <GcIcon :name="NEW_TAB_ICON" size="branch" />
+    </button>
   </nav>
 </template>

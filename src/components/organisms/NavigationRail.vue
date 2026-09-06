@@ -5,13 +5,19 @@ import GcBrandMark from '@/components/atoms/GcBrandMark.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import RailItem from '@/components/molecules/RailItem.vue'
+import { reservesMacOsChromeInset } from '@/composables/usePlatform'
 import { SHELL_COPY } from '@/constants/copy'
-import { RAIL_DESTINATIONS } from '@/constants/shell'
+import {
+  NAVIGATION_RAIL_BASE_TOP_INSET_CLASS,
+  NAVIGATION_RAIL_TOP_INSET_CLASS,
+  RAIL_DESTINATIONS,
+} from '@/constants/shell'
 import type { ShellView } from '@/constants/shell'
 import { useShellStore } from '@/stores/shell'
 
 const shell = useShellStore()
 const { activeView, repositoryOpen } = storeToRefs(shell)
+const topInsetClass = reservesMacOsChromeInset() ? NAVIGATION_RAIL_TOP_INSET_CLASS : NAVIGATION_RAIL_BASE_TOP_INSET_CLASS
 
 function navigate(view: ShellView): void {
   if (view === 'home' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
@@ -19,7 +25,11 @@ function navigate(view: ShellView): void {
 </script>
 
 <template>
-  <nav :aria-label="SHELL_COPY.navigation" class="flex h-full flex-col items-center border-r border-bd bg-rail py-gc-10">
+  <nav
+    :aria-label="SHELL_COPY.navigation"
+    :class="topInsetClass"
+    class="flex h-full flex-col items-center border-r border-bd bg-rail pb-gc-10"
+  >
     <GcBrandMark class="mb-gc-16" />
     <div class="flex w-full flex-col items-center gap-gc-4">
       <RailItem

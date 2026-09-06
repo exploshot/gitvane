@@ -23,6 +23,14 @@ export const RAIL_DESTINATIONS = [
 
 export const NAVIGATION_HISTORY_LIMIT = 50
 
+export const NAVIGATION_RAIL_TOP_INSET_CLASS = 'pt-gc-34'
+export const NAVIGATION_RAIL_BASE_TOP_INSET_CLASS = 'pt-gc-10'
+
+export const MACOS_PLATFORM_TOKENS: readonly string[] = ['darwin', 'macos']
+export const UNKNOWN_HOST_RESERVES_CHROME_INSET = true
+
+export const TOPBAR_DRAG_REGION_CLASSES = 'grow shrink-0 self-stretch min-w-gc-56'
+
 export const NAVIGATION_COPY = {
   back: 'Go back',
   forward: 'Go forward',

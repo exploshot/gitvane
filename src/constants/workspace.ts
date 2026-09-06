@@ -1,3 +1,5 @@
+import type { IconName } from '@/constants/shell'
+
 export const WORKSPACE_TAB_ID_PREFIX = 'tab-'
 export const REPOSITORY_TAB_KIND = 'repository'
 export const FIRST_TAB_SEQUENCE = 1
@@ -15,9 +17,25 @@ export const REDUNDANT_SEPARATOR_PATTERN = /([\\/])[\\/]+/g
 export const REDUNDANT_SEPARATOR_REPLACEMENT = '$1'
 export const TRAILING_SEPARATOR_PATTERN = /[\\/]+$/
 
+export const WORKSPACE_TAB_ICONS: Record<typeof REPOSITORY_TAB_KIND, IconName> = {
+  [REPOSITORY_TAB_KIND]: 'repository',
+}
+
+export const DASHBOARD_TAB_ICON: IconName = 'home'
+export const NEW_TAB_ICON: IconName = 'plus'
+
+export const CLASS_SEPARATOR = ' '
+export const UNAVAILABLE_TAB_DIM_CLASS = 'opacity-dimmed'
+export const WORKSPACE_TABS_LAYOUT_CLASSES = 'flex h-full min-w-0 shrink items-stretch'
+export const WORKSPACE_TAB_SURFACE_CLASSES = {
+  current: 'border-ac bg-elev text-tx',
+  inactive: 'border-transparent text-tx3',
+} as const
+
 export const WORKSPACE_TAB_COPY = {
   unnamedRepository: 'Repository',
   openWorkspacesLabel: 'Open workspaces',
   dashboardLabel: 'Dashboard',
+  newTabLabel: 'Open a repository in a new tab',
   closeTabLabel: (label: string) => `Close ${label}`,
 } as const

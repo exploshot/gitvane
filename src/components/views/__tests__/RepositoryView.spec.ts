@@ -146,6 +146,60 @@ describe('RepositoryView', () => {
     expect(wrapper.get('.repo-inspector').attributes('style')).toContain('320px')
   })
 
+  it('reloads a tab whose refresh settled while it was parked', async () => {
+    const { store } = mountView()
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo', diffLoadState: 'ready', diffFiles: [diffFile] })
+    store.registerTab('tab-b')
+    const parkedB = store.tabStates['tab-b']
+    if (parkedB === undefined) throw new Error('Missing parked tab-b state')
+    parkedB.repoPath = '/other'
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await flushPromises()
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    const parkedA = store.tabStates['tab-a']
+    if (parkedA === undefined) throw new Error('Missing parked tab-a state')
+    const before = parkedA.refreshRevision
+    parkedA.refreshRevision = before + 1
+    expect(parkedA.refreshRevision).toBeGreaterThan(before)
+
+    const settled = commands.getDiff.mock.calls.length
+    store.activateTab('tab-a')
+    await flushPromises()
+    expect(commands.getDiff.mock.calls.length).toBeGreaterThan(settled)
+  })
+
+  it('does not reload the diff when a switch alone moves refreshRevision', async () => {
+    const { store } = mountView()
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo', diffLoadState: 'ready', diffFiles: [diffFile] })
+    store.registerTab('tab-b')
+    const parkedB = store.tabStates['tab-b']
+    if (parkedB === undefined) throw new Error('Missing parked tab-b state')
+    parkedB.repoPath = '/other'
+    parkedB.diffLoadState = 'ready'
+    parkedB.refreshRevision = store.refreshRevision + 2
+    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await flushPromises()
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    store.activateTab('tab-a')
+    await flushPromises()
+
+    const parked = store.tabStates['tab-b']
+    if (parked === undefined) throw new Error('Missing parked tab-b state')
+    expect(parked.refreshRevision).not.toBe(store.refreshRevision)
+    const settled = commands.getDiff.mock.calls.length
+    expect(settled).toBeGreaterThan(0)
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    expect(commands.getDiff.mock.calls.length).toBe(settled)
+  })
+
   it('preserves selected commit, file and graph search when returning from settings', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ commitGraph: [childCommit], selectedSha: childCommit.sha, commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })

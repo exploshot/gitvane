@@ -2,9 +2,27 @@ import { onBeforeUnmount, onMounted, watch } from 'vue'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
+import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError } from '@/types/generated/bindings'
+
+interface RepositoryChangeToken {
+  repoPath: string
+  loadGeneration: number
+  token: string
+}
+
+const repositoryChangeTokens = new WeakMap<object, Map<TabId, RepositoryChangeToken>>()
+
+function changeTokens(store: object): Map<TabId, RepositoryChangeToken> {
+  const existing = repositoryChangeTokens.get(store)
+  if (existing !== undefined) return existing
+  const created = new Map<TabId, RepositoryChangeToken>()
+  repositoryChangeTokens.set(store, created)
+  return created
+}
 
 function refreshError(reason: unknown): IpcError {
   if (typeof reason === 'object' && reason !== null && 'code' in reason && 'message' in reason
@@ -19,8 +37,13 @@ export function useRepositoryAutoRefresh() {
   let mounted = false
   let generation = 0
   let running: number | null = null
-  let token: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
+  const tokens = changeTokens(store)
+  function tabKey(): TabId { return store.activeTabId ?? UNATTACHED_TAB_KEY }
+  function forgetClosedTabs(): void {
+    const live = new Set<TabId>([...Object.keys(store.tabStates), tabKey()])
+    for (const key of [...tokens.keys()]) if (!live.has(key)) tokens.delete(key)
+  }
   function clearTimer(): void { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
   function visible(): boolean { return document.visibilityState !== 'hidden' }
   function schedule(): void {
@@ -33,6 +56,10 @@ export function useRepositoryAutoRefresh() {
     const current = generation
     const path = store.repoPath
     if (!mounted || !visible() || path === null || store.loadState !== 'ready' || running === current) return
+    const key = tabKey()
+    const loadGeneration = store.loadGeneration
+    const known = tokens.get(key)
+    const accepted = known?.repoPath === path && known.loadGeneration === loadGeneration ? known.token : null
     running = current
     clearTimer()
     try {
@@ -42,9 +69,11 @@ export function useRepositoryAutoRefresh() {
       if (typeof result.data !== 'string' || !REPOSITORY_REFRESH.tokenPattern.test(result.data)) {
         throw { code: 'validation', message: REFRESH_COPY.invalid }
       }
-      if (result.data !== token || store.refreshState === 'error') {
+      if (result.data !== accepted || store.refreshState === 'error') {
         const refreshed = await store.refreshRepository()
-        if (refreshed && mounted && current === generation && path === store.repoPath) token = result.data
+        if (refreshed && mounted && current === generation && path === store.repoPath) {
+          tokens.set(key, { repoPath: path, loadGeneration, token: result.data })
+        }
       }
     } catch (reason: unknown) {
       if (mounted && current === generation && path === store.repoPath) {
@@ -58,7 +87,7 @@ export function useRepositoryAutoRefresh() {
   }
   function restart(): void {
     generation += 1
-    token = null
+    forgetClosedTabs()
     clearTimer()
     void poll()
   }
@@ -66,7 +95,7 @@ export function useRepositoryAutoRefresh() {
     if (visible()) void poll()
     else clearTimer()
   }
-  watch(() => [store.repoPath, store.loadGeneration, store.loadState], restart)
+  watch(() => [store.activeTabId, store.repoPath, store.loadGeneration, store.loadState], restart)
   onMounted(() => {
     mounted = true
     window.addEventListener('focus', wake)

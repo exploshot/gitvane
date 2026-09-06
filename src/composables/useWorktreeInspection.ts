@@ -35,6 +35,7 @@ export function useWorktreeInspection() {
     const repository = store.repoPath
     const repositoryGeneration = store.loadGeneration
     const worktreeGeneration = store.worktreeGeneration
+    const tabEpoch = store.activeTabEpoch
     if (!preserve) { files.value = []; selectedPath.value = null }
     error.value = null
     loading.value = true
@@ -45,7 +46,8 @@ export function useWorktreeInspection() {
     }
     try {
       const result = await fetchDiff(requestedPath, { kind: comparison.value })
-      if (request !== generation || repository !== store.repoPath || repositoryGeneration !== store.loadGeneration) return
+      if (request !== generation || repository !== store.repoPath || repositoryGeneration !== store.loadGeneration
+        || tabEpoch !== store.activeTabEpoch) return
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
         return
@@ -53,8 +55,10 @@ export function useWorktreeInspection() {
       if (result.status === 'error') { error.value = result.error; return }
       const current = () => request === generation && repository === store.repoPath
         && repositoryGeneration === store.loadGeneration && worktreeGeneration === store.worktreeGeneration
+        && tabEpoch === store.activeTabEpoch
       const valid = await validateDiffFiles(result.data, current)
-      if (request !== generation || repository !== store.repoPath || repositoryGeneration !== store.loadGeneration) return
+      if (request !== generation || repository !== store.repoPath || repositoryGeneration !== store.loadGeneration
+        || tabEpoch !== store.activeTabEpoch) return
       if (worktreeGeneration !== store.worktreeGeneration) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
         return
@@ -67,7 +71,9 @@ export function useWorktreeInspection() {
           ? previousPath : result.data.length > 0 ? diffFilePath(result.data[0]) : null
       }
     } catch (reason: unknown) {
-      if (request === generation && repository === store.repoPath) error.value = worktreeError(reason)
+      if (request === generation && repository === store.repoPath && tabEpoch === store.activeTabEpoch) {
+        error.value = worktreeError(reason)
+      }
     } finally {
       if (request === generation) loading.value = false
     }
@@ -78,7 +84,7 @@ export function useWorktreeInspection() {
     comparison.value = entries.some(entry => entry.worktreeStatus !== 'unmodified') ? 'workdirToIndex' : 'indexToHead'
     await load()
   }
-  watch(() => [store.repoPath, store.loadGeneration], close)
+  watch(() => [store.activeTabEpoch, store.repoPath, store.loadGeneration], close)
   watch(() => store.worktreeRows.some(entry => entry.worktree.path === path.value), exists => {
     if (path.value === null || exists) return
     generation += 1

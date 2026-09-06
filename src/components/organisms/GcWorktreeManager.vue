@@ -7,27 +7,32 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
+import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
+import type { TabId } from '@/stores/workspace'
 
 const store = useRepositoryStore()
 const {
-  repoPath, loadGeneration, worktreeRows, worktreeLoadState, worktreeError,
+  repoPath, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
   worktreeMutationPending, worktreeConfirmation,
 } = storeToRefs(store)
-const name = ref('')
-const path = ref('')
-const branch = ref('')
 const confirmationElement = ref<HTMLElement | null>(null)
 const busy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value)
 const canPrune = computed(() => worktreeRows.value.some((row) => row.worktree.prunable))
+const loadedGeneration = new Map<TabId, number>()
 
-watch([repoPath, loadGeneration], () => {
-  name.value = ''
-  path.value = ''
-  branch.value = ''
-  void store.loadWorktrees()
-}, { immediate: true })
+// NGG-150: a tab switch alone must not re-trigger a load.
+watch(
+  () => [store.activeTabId, repoPath.value, loadGeneration.value] as const,
+  ([tabId, , generation]) => {
+    const key = tabId ?? UNATTACHED_TAB_KEY
+    if (loadedGeneration.get(key) === generation) return
+    loadedGeneration.set(key, generation)
+    void store.loadWorktrees()
+  },
+  { immediate: true },
+)
 
 watch(worktreeConfirmation, async (confirmation) => {
   if (confirmation !== null) {
@@ -37,11 +42,9 @@ watch(worktreeConfirmation, async (confirmation) => {
 })
 
 async function createWorktree(): Promise<void> {
-  if (await store.addWorktree(name.value, path.value, branch.value)) {
-    name.value = ''
-    path.value = ''
-    branch.value = ''
-  }
+  const scope = store.activeTabId
+  const { name, path, branch } = worktreeDraft.value
+  if (await store.addWorktree(name, path, branch, scope)) store.resetWorktreeDraft(scope)
 }
 </script>
 
@@ -59,15 +62,15 @@ async function createWorktree(): Promise<void> {
         <form class="flex flex-col gap-gc-8" @submit.prevent="createWorktree">
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.name }}
-            <input v-model="name" name="worktreeName" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+            <input v-model="worktreeDraft.name" name="worktreeName" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
           </label>
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.path }}
-            <input v-model="path" name="worktreePath" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+            <input v-model="worktreeDraft.path" name="worktreePath" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
           </label>
           <label class="flex flex-col gap-gc-4">
             {{ WORKTREE_COPY.branch }}
-            <input v-model="branch" name="worktreeBranch" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
+            <input v-model="worktreeDraft.branch" name="worktreeBranch" :disabled="busy" class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac">
           </label>
           <GcButton type="submit" variant="primary" :disabled="busy || worktreeConfirmation !== null">
             {{ WORKTREE_COPY.add }}

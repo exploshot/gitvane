@@ -296,4 +296,28 @@ describe('repository tab isolation', () => {
     expect(store.diffGeneration).toBe(before + 1)
     expect({ ...workspace.tabFor(first) }).toEqual(snapshot)
   })
+
+  it('advances activeTabEpoch on every activation and never revisits a prior value', () => {
+    const { workspace, store, first, second } = openTabs()
+    const openTabCount = workspace.tabs.length
+    const activations: Array<() => void> = [
+      () => workspace.activateTab(second),
+      () => workspace.activateTab(first),
+      () => workspace.activateTab(second),
+      () => workspace.closeTab(second),
+    ]
+    const seen = [store.activeTabEpoch]
+
+    for (const activation of activations) {
+      activation()
+      seen.push(store.activeTabEpoch)
+    }
+
+    expect(activations.length).toBeGreaterThan(openTabCount)
+    expect(seen).toHaveLength(activations.length + 1)
+    for (let index = 1; index < seen.length; index += 1) {
+      expect(seen[index]).toBeGreaterThan(seen[index - 1])
+    }
+    expect(new Set(seen).size).toBe(seen.length)
+  })
 })

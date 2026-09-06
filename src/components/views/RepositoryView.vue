@@ -32,8 +32,10 @@ import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkb
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import type { TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, remoteNames, status,
@@ -129,10 +131,18 @@ function selectRef(sha: string): void {
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
 async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
 watch(selectedSha, sha => { if (sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false } })
-watch(() => repository.refreshRevision, () => {
-  if (inspectionPath.value !== null) void inspection.load(true)
-  else if (selectedSha.value === null && diffLoadState.value !== 'idle') void repository.loadDiff(true)
-})
+const reloadedRevision = new Map<TabId, number>()
+// NGG-150: a tab switch alone must not re-trigger a reload.
+watch(
+  () => [repository.activeTabId, repository.refreshRevision] as const,
+  ([tabId, revision]) => {
+    const key = tabId ?? UNATTACHED_TAB_KEY
+    if (reloadedRevision.get(key) === revision) return
+    reloadedRevision.set(key, revision)
+    if (inspectionPath.value !== null) void inspection.load(true)
+    else if (selectedSha.value === null && diffLoadState.value !== 'idle') void repository.loadDiff(true)
+  },
+)
 watch(selectedPath, () => { diffClosed.value = false })
 watch(repoPath, () => { graphReveal.value = null; settingsOpen.value = false; tab.value = 'history'; focused.value = false; workingPath.value = null; workingRowKey.value = null; diffClosed.value = false })
 </script>

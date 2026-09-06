@@ -8,6 +8,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
+import type { WorktreeDraft } from '@/stores/repository'
 import type { RepositoryStatus, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -32,6 +33,10 @@ const status: RepositoryStatus = {
   ],
 }
 const failure = { code: 'worktree', message: 'The directory cannot be removed' }
+const DRAFT_FIELDS = { name: 'worktreeName', path: 'worktreePath', branch: 'worktreeBranch' } as const
+const EMPTY_DRAFT: WorktreeDraft = { name: '', path: '', branch: '' }
+const DRAFT_A: WorktreeDraft = { name: 'alpha', path: 'trees/alpha', branch: 'alpha-branch' }
+const DRAFT_B: WorktreeDraft = { name: 'beta', path: 'trees/beta', branch: 'beta-branch' }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -60,6 +65,33 @@ async function mountManager() {
 }
 
 type ManagerWrapper = Awaited<ReturnType<typeof mountManager>>['wrapper']
+
+async function mountTabbedManager() {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  store.registerTab('tab-a')
+  store.repoPath = current.path
+  store.registerTab('tab-b')
+  const parked = store.tabStates['tab-b']
+  if (parked === undefined) throw new Error('Missing parked tab-b state')
+  parked.repoPath = current.path
+  const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+  await flushPromises()
+  expect(store.activeTabId).toBe('tab-a')
+  expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+  return { wrapper, store }
+}
+
+async function setDraft(wrapper: ManagerWrapper, draft: WorktreeDraft): Promise<void> {
+  await wrapper.get(`[name="${DRAFT_FIELDS.name}"]`).setValue(draft.name)
+  await wrapper.get(`[name="${DRAFT_FIELDS.path}"]`).setValue(draft.path)
+  await wrapper.get(`[name="${DRAFT_FIELDS.branch}"]`).setValue(draft.branch)
+}
+
+function draftValues(wrapper: ManagerWrapper): WorktreeDraft {
+  const field = (name: string): string => wrapper.get<HTMLInputElement>(`[name="${name}"]`).element.value
+  return { name: field(DRAFT_FIELDS.name), path: field(DRAFT_FIELDS.path), branch: field(DRAFT_FIELDS.branch) }
+}
 
 function button(wrapper: ManagerWrapper, label: string) {
   const buttons = wrapper.findAll('button')
@@ -187,6 +219,66 @@ describe('GcWorktreeManager', () => {
     expect(rows).toHaveLength(records.length)
     expect(wrapper.find(`[data-worktree-path="${linked.path}"]`).exists()).toBe(true)
     expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads each tab once and reissues listWorktrees only on a genuine reload', async () => {
+    const { store } = await mountTabbedManager()
+    const afterMount = commands.listWorktrees.mock.calls.length
+    expect(afterMount).toBeGreaterThan(0)
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    const afterFirstVisit = commands.listWorktrees.mock.calls.length
+    expect(afterFirstVisit).toBeGreaterThan(afterMount)
+
+    store.activateTab('tab-a')
+    await flushPromises()
+    store.activateTab('tab-b')
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(afterFirstVisit)
+
+    store.$patch({ loadGeneration: store.loadGeneration + 1 })
+    await flushPromises()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(afterFirstVisit + 1)
+  })
+
+  it('parks each tab worktree draft with its tab and submits only the active one', async () => {
+    const { store, wrapper } = await mountTabbedManager()
+    await setDraft(wrapper, DRAFT_A)
+    expect(draftValues(wrapper)).toEqual(DRAFT_A)
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    expect(draftValues(wrapper)).toEqual(EMPTY_DRAFT)
+    await setDraft(wrapper, DRAFT_B)
+
+    store.activateTab('tab-a')
+    await flushPromises()
+    expect(draftValues(wrapper)).toEqual(DRAFT_A)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.addWorktree).toHaveBeenCalledTimes(1)
+    expect(commands.addWorktree).toHaveBeenCalledWith(current.path, DRAFT_A.name, DRAFT_A.path, DRAFT_A.branch)
+    expect(commands.addWorktree).not.toHaveBeenCalledWith(current.path, DRAFT_B.name, DRAFT_B.path, DRAFT_B.branch)
+    expect(draftValues(wrapper)).toEqual(EMPTY_DRAFT)
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    expect(draftValues(wrapper)).toEqual(DRAFT_B)
+  })
+
+  it('keeps a typed worktree draft across a same-tab reload', async () => {
+    const { store, wrapper } = await mountManager()
+    await setDraft(wrapper, DRAFT_A)
+    expect(draftValues(wrapper)).toEqual(DRAFT_A)
+
+    const callsBeforeReload = commands.listWorktrees.mock.calls.length
+    store.$patch({ loadGeneration: store.loadGeneration + 1 })
+    await flushPromises()
+
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(callsBeforeReload + 1)
+    expect(draftValues(wrapper)).toEqual(DRAFT_A)
   })
 
   it('renders missing-directory status errors while retaining the prune action', async () => {

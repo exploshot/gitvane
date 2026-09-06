@@ -68,6 +68,58 @@ describe('worktree inspection', () => {
     expect(inspection.files.value).toEqual([])
     expect(inspection.loading.value).toBe(false)
   })
+  it('rejects a response that arrives after a switch away and back to the same tab', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useRepositoryStore()
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo', worktreeRows: [row()] })
+    store.registerTab('tab-b')
+    const tabB = store.tabStates['tab-b']
+    if (tabB === undefined) throw new Error('Missing parked tab-b state')
+    tabB.repoPath = '/repo'
+    tabB.worktreeRows = [row()]
+    let inspection!: ReturnType<typeof useWorktreeInspection>
+    mount(defineComponent({ setup() { inspection = useWorktreeInspection(); return () => null } }), { global: { plugins: [pinia] } })
+
+    const pending = deferred()
+    getDiff.mockReturnValue(pending.promise)
+    const load = inspection.inspect('/worktree')
+    await nextTick()
+    store.activateTab('tab-b')
+    store.activateTab('tab-a')
+    pending.resolve({ status: 'ok', data: [diffFile] })
+    await load
+
+    expect(inspection.files.value).toEqual([])
+    expect(inspection.loading.value).toBe(false)
+  })
+  it('rejects a response whose continuation is already queued when a tab switch changes the epoch', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useRepositoryStore()
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo', worktreeRows: [row()] })
+    store.registerTab('tab-b')
+    const tabB = store.tabStates['tab-b']
+    if (tabB === undefined) throw new Error('Missing parked tab-b state')
+    tabB.repoPath = '/repo'
+    tabB.worktreeRows = [row()]
+    let inspection!: ReturnType<typeof useWorktreeInspection>
+    mount(defineComponent({ setup() { inspection = useWorktreeInspection(); return () => null } }), { global: { plugins: [pinia] } })
+
+    const pending = deferred()
+    getDiff.mockReturnValue(pending.promise)
+    const load = inspection.inspect('/worktree')
+    await nextTick()
+    pending.resolve({ status: 'ok', data: [diffFile] })
+    store.activateTab('tab-b')
+    store.activateTab('tab-a')
+    await load
+
+    expect(inspection.files.value).toEqual([])
+    expect(inspection.loading.value).toBe(false)
+  })
   it('keeps the newer comparison when responses finish out of order', async () => {
     const { inspection } = setup()
     const old = deferred()

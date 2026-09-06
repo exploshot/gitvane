@@ -44,6 +44,12 @@ function refreshEntries(store: object): Map<string, RepositoryRefreshEntry> {
   return created
 }
 
+export interface WorktreeDraft {
+  name: string
+  path: string
+  branch: string
+}
+
 export interface RepositoryTabState {
   branchCheckoutPending: boolean
   branchCheckoutError: IpcError | null
@@ -58,6 +64,7 @@ export interface RepositoryTabState {
   worktreeError: IpcError | null
   worktreeMutationPending: boolean
   worktreeConfirmation: WorktreeConfirmation | null
+  worktreeDraft: WorktreeDraft
   diffTarget: DiffTarget
   diffFiles: DiffFile[]
   diffLoadState: RepositoryLoadState
@@ -91,8 +98,14 @@ export interface RepositoryTabSlice {
 
 interface RepositoryStoreState extends RepositoryTabState, RepositoryTabHandles {
   activeTabId: TabId | null
+  // NGG-150: monotonic, never reused across a tab round trip.
+  activeTabEpoch: number
   tabStates: Record<TabId, RepositoryTabState>
   tabHandles: Record<TabId, RepositoryTabHandles>
+}
+
+function emptyWorktreeDraft(): WorktreeDraft {
+  return { name: '', path: '', branch: '' }
 }
 
 function initialTabState(): RepositoryTabState {
@@ -110,6 +123,7 @@ function initialTabState(): RepositoryTabState {
     worktreeError: null,
     worktreeMutationPending: false,
     worktreeConfirmation: null,
+    worktreeDraft: emptyWorktreeDraft(),
     diffTarget: { kind: 'workdirToIndex' },
     diffFiles: [],
     diffLoadState: 'idle',
@@ -154,6 +168,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     worktreeError: source.worktreeError,
     worktreeMutationPending: source.worktreeMutationPending,
     worktreeConfirmation: source.worktreeConfirmation,
+    worktreeDraft: { ...source.worktreeDraft },
     diffTarget: source.diffTarget,
     diffFiles: source.diffFiles,
     diffLoadState: source.diffLoadState,
@@ -282,6 +297,7 @@ export const useRepositoryStore = defineStore('repository', {
     ...initialTabState(),
     ...initialTabHandles(),
     activeTabId: null,
+    activeTabEpoch: 0,
     tabStates: {},
     tabHandles: {},
   }),
@@ -341,6 +357,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
       if (this.activeTabId === null) {
         this.activeTabId = tabId
+        this.activeTabEpoch += 1
         return true
       }
       this.tabStates[tabId] = initialTabState()
@@ -358,6 +375,7 @@ export const useRepositoryStore = defineStore('repository', {
         this.tabHandles[previous] = snapshotTabHandles(this)
       }
       this.activeTabId = tabId
+      this.activeTabEpoch += 1
       applyTabState(this, incomingState)
       applyTabHandles(this, incomingHandles)
       delete this.tabStates[tabId]
@@ -370,6 +388,7 @@ export const useRepositoryStore = defineStore('repository', {
       refreshEntries(this).delete(tabId)
       if (this.activeTabId !== tabId) return
       this.activeTabId = null
+      this.activeTabEpoch += 1
       applyTabState(this, initialTabState())
       applyTabHandles(this, initialTabHandles())
     },
@@ -684,6 +703,11 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.worktreeError = null
       tab.state.worktreeMutationPending = false
       tab.state.worktreeConfirmation = null
+    },
+    resetWorktreeDraft(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.worktreeDraft = emptyWorktreeDraft()
     },
     async loadWorktrees(tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId

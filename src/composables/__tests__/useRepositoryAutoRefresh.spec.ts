@@ -75,6 +75,51 @@ describe('automatic repository refresh', () => {
     await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+  it('keeps each tab change token so a bare switch never refreshes', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo', loadState: 'ready' })
+    store.registerTab('tab-b')
+    const parked = store.tabStates['tab-b']
+    if (parked === undefined) throw new Error('Missing parked tab-b state')
+    expect(parked.loadState).not.toBe('ready')
+    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+    wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    store.activateTab('tab-a')
+    await flushPromises()
+    expect(getToken).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+  it('refreshes each ready tab exactly once across a round trip and skips repeat visits', async () => {
+    const pinia = createPinia()
+    const store = useRepositoryStore(pinia)
+    store.registerTab('tab-a')
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready' })
+    store.registerTab('tab-b')
+    const parkedB = store.tabStates['tab-b']
+    if (parkedB === undefined) throw new Error('Missing parked tab-b state')
+    parkedB.repoPath = '/repo-b'
+    parkedB.loadState = 'ready'
+    const readyTabCount = Object.keys(store.tabStates).length + 1
+    const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
+    wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
+    await flushPromises()
+
+    store.activateTab('tab-b')
+    await flushPromises()
+    store.activateTab('tab-a')
+    await flushPromises()
+    store.activateTab('tab-b')
+    await flushPromises()
+
+    expect(refresh).toHaveBeenCalledTimes(readyTabCount)
+  })
   it('reports failed checks and retries without accepting a malformed token', async () => {
     getToken.mockResolvedValueOnce({ status: 'ok', data: 'malformed' })
     const { store, refresh } = setup()

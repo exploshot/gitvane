@@ -10,10 +10,10 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
 
-const { getDiff } = vi.hoisted(() => ({ getDiff: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { getDiff } }))
+const { getDiff, getWorktreeState } = vi.hoisted(() => ({ getDiff: vi.fn(), getWorktreeState: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getDiff, getWorktreeState } }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { getDiff.mockReset(); localStorage.clear() })
+beforeEach(() => { getDiff.mockReset(); getWorktreeState.mockReset(); localStorage.clear() })
 const tree = { path: '/worktree', branchName: 'feature', headOid: 'sha', locked: false, prunable: false }
 function row(): WorktreeRow {
   return { worktree: tree, state: { worktree: tree, isCurrent: false,
@@ -35,6 +35,20 @@ function deferred() {
 }
 
 describe('worktree inspection', () => {
+  it('loads deferred status only for the inspected worktree before choosing its diff', async () => {
+    const { store, inspection } = setup()
+    const expected = row().state
+    store.worktreeRows[0].state = null
+    getWorktreeState.mockResolvedValue({ status: 'ok', data: expected })
+    getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    expect(getWorktreeState).not.toHaveBeenCalled()
+    await inspection.inspect('/worktree')
+    expect(getWorktreeState).toHaveBeenCalledOnce()
+    expect(getWorktreeState).toHaveBeenCalledWith('/repo', '/worktree')
+    expect(getDiff).toHaveBeenCalledWith('/worktree', { kind: 'workdirToIndex' })
+    expect(store.worktreeRows[0].state).toEqual(expected)
+    expect(inspection.error.value).toBeNull()
+  })
   it('reads a known checkout without changing the active repository or staging', async () => {
     const { store, inspection } = setup()
     getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
@@ -48,9 +62,13 @@ describe('worktree inspection', () => {
   })
   it.each(['missing', 'unavailable'] as const)('refuses a %s worktree before IPC', async mode => {
     const { store, inspection } = setup()
-    if (mode === 'unavailable') store.worktreeRows[0].state = null
+    if (mode === 'unavailable') {
+      store.worktreeRows[0].state = null
+      store.worktreeRows[0].error = { code: 'worktree', message: 'Worktree is unavailable' }
+    }
     await inspection.inspect(mode === 'missing' ? '/unknown' : '/worktree')
     expect(getDiff).not.toHaveBeenCalled()
+    expect(getWorktreeState).not.toHaveBeenCalled()
     expect(inspection.error.value?.code).toBe('worktree')
   })
   it.each(['reload', 'removed', 'close'] as const)('rejects stale results after %s', async action => {

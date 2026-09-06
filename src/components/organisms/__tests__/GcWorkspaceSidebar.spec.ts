@@ -163,6 +163,10 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const { store, wrapper } = mountSidebar(true)
     await flushPromises()
     expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
+    expect(commands.getWorktreeState).not.toHaveBeenCalled()
+    expect(wrapper.get(`${ui('explorer-ref')} [data-worktree-path="${LINKED_PATH}"]`).text()).toContain(EXPLORER_COPY.statusUnknown)
+    await store.loadWorktrees()
+    await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(worktrees.length)
     const badges = wrapper.findAll(ui('explorer-worktree-badge'))
     expect(badges.length).toBeGreaterThan(0)
@@ -181,7 +185,10 @@ describe('GcWorkspaceSidebar Explorer', () => {
 
   it('does not call a failed worktree status clean', async () => {
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Permission denied' } })
-    const { wrapper } = mountSidebar(true)
+    const { store, wrapper } = mountSidebar(true)
+    await flushPromises()
+    expect(commands.getWorktreeState).not.toHaveBeenCalled()
+    await store.loadWorktrees()
     await flushPromises()
     const rows = wrapper.findAll(ui('explorer-worktree'))
     expect(rows.length).toBeGreaterThan(0)

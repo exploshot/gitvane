@@ -199,7 +199,10 @@ describe('repository refresh reconciliation', () => {
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Missing worktree' } })
     expect(await store.refreshRepository()).toBe(true)
     expect(store.worktreeRows).toHaveLength(2)
-    expect(store.worktreeRows.every(row => row.state === null && row.error?.code === 'worktree')).toBe(true)
+    const failedRows = store.worktreeRows.filter(row => row.worktree.path !== repoPath)
+    expect(failedRows.length).toBeGreaterThan(0)
+    expect(failedRows.every(row => row.state === null && row.error?.code === 'worktree')).toBe(true)
+    expect(store.worktreeRows.find(row => row.worktree.path === repoPath)?.state?.status).toEqual(clean)
   })
 
   it('preserves a working comparison during background loading but prevents hunk mutation', async () => {

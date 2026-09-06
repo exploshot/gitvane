@@ -3,11 +3,12 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { fetchDiff } from '@/composables/useRepository'
-import { worktreeError } from '@/composables/useWorktrees'
+import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
 import type { DiffFile, IpcError } from '@/types/generated/bindings'
+import { commands } from '@/types/generated/bindings'
 
 export function useWorktreeInspection() {
   const store = useRepositoryStore()
@@ -80,6 +81,30 @@ export function useWorktreeInspection() {
   }
   async function inspect(nextPath: string): Promise<void> {
     path.value = nextPath
+    if (row.value !== undefined && row.value.state === null && row.value.error === null && store.repoPath !== null) {
+      const request = ++generation
+      const repository = store.repoPath
+      const tabEpoch = store.activeTabEpoch
+      const worktreeGeneration = store.worktreeGeneration
+      loading.value = true
+      error.value = null
+      try {
+        const result = await commands.getWorktreeState(repository, nextPath)
+        if (request !== generation || repository !== store.repoPath || tabEpoch !== store.activeTabEpoch
+          || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath) return
+        if (result.status === 'error') { error.value = result.error; return }
+        if (!isWorktreeState(result.data) || result.data.worktree.path !== nextPath) {
+          error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
+          return
+        }
+        row.value.state = result.data
+      } catch (reason: unknown) {
+        if (request === generation) error.value = worktreeError(reason)
+        return
+      } finally {
+        if (request === generation) loading.value = false
+      }
+    }
     const entries = row.value?.state?.status.entries ?? []
     comparison.value = entries.some(entry => entry.worktreeStatus !== 'unmodified') ? 'workdirToIndex' : 'indexToHead'
     await load()

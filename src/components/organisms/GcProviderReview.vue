@@ -14,6 +14,7 @@ const file = computed(() => props.detail.files.items.find((file) => file.path ==
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
 const approvalWithoutComment = computed(() => props.kind === 'gitLab' && props.action === 'approve')
 const canSubmit = computed(() => !props.busy && !props.submitting && props.detail.request.state === 'open'
+  && props.detail.actions.includes(props.action)
   && (props.receipt === null || props.receipt.confirmed)
   && (approvalWithoutComment.value ? props.draft.trim().length === 0 : props.draft.trim().length > 0))
 const actionLabels: Record<ProviderReviewAction, string> = { comment: copy.comment, approve: copy.approve, requestChanges: copy.requestChanges }

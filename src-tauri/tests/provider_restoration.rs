@@ -61,6 +61,7 @@ fn profile(id: u64) -> ProviderProfile {
         token_kind: ProviderTokenKind::PersonalAccess,
         proxy: None,
         trusted_root_pem: None,
+        oauth: None,
     }
 }
 

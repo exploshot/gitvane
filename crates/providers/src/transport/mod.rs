@@ -133,11 +133,27 @@ impl HttpTransport for ReqwestTransport {
 pub struct ApiClient {
     credential: BoundCredential,
     transport: Arc<dyn HttpTransport>,
+    session: Option<Arc<crate::oauth::session::OAuthSession>>,
 }
 
 impl ApiClient {
     pub fn new(credential: BoundCredential, transport: Arc<dyn HttpTransport>) -> Self {
-        Self { credential, transport }
+        Self { credential, transport, session: None }
+    }
+
+    pub fn with_session(
+        mut self,
+        session: Arc<crate::oauth::session::OAuthSession>,
+    ) -> Result<Self> {
+        if session.scope() != self.credential.scope() {
+            return Err(invalid("OAuth session does not belong to this provider account"));
+        }
+        self.session = Some(session);
+        Ok(self)
+    }
+
+    pub fn session(&self) -> Option<&Arc<crate::oauth::session::OAuthSession>> {
+        self.session.as_ref()
     }
 
     pub async fn authenticate(mut self) -> Result<(Self, String)> {
@@ -258,7 +274,13 @@ impl ApiClient {
         url: Url,
         body: Option<Vec<u8>>,
     ) -> Result<HttpResponse> {
-        let (name, value) = self.credential.authorize(&url)?;
+        let (name, value) = match &self.session {
+            None => self.credential.authorize(&url)?,
+            Some(session) => {
+                let token = session.access_token().await?;
+                self.credential.authorize_with(&url, &token)?
+            }
+        };
         let mut request = Request::new(method, url);
         let headers = request.headers_mut();
         headers.insert(name, value);

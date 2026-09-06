@@ -66,6 +66,15 @@ fn main() {
 
     let context = tauri::generate_context!();
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            for window in app.webview_windows().values() {
+                if let Err(error) = window.set_focus() {
+                    eprintln!("cannot focus the existing window: {error}");
+                }
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(specta_builder.invoke_handler())
         .on_page_load(|webview, payload| {
@@ -103,7 +112,29 @@ fn main() {
             let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
             app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
             let store_handle = Arc::new(store::open_app_store(&app_data_dir)?);
-            app.manage(ngg::provider_commands::ProviderService::new(Arc::clone(&store_handle))?);
+            let providers =
+                Arc::new(ngg::provider_commands::ProviderService::new(Arc::clone(&store_handle))?);
+            let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;
+            app.manage(providers);
+            app.manage(Arc::clone(&registry));
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                #[cfg(any(windows, target_os = "linux"))]
+                app.deep_link().register_all()?;
+                app.deep_link().on_open_url(move |event| {
+                    for url in event.urls() {
+                        let registry = Arc::clone(&registry);
+                        let raw = url.to_string();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) =
+                                ngg::oauth_commands::deliver_oauth_callback(&registry, &raw).await
+                            {
+                                eprintln!("provider sign-in callback rejected: {error}");
+                            }
+                        });
+                    }
+                });
+            }
             let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
             app.manage(Arc::new(graph_cache));
             let store_managed = app.manage(store_handle);

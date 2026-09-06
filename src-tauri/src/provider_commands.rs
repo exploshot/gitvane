@@ -8,10 +8,16 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
+use providers::oauth::attempt::{Clock, SignInCompletion, SystemClock};
+use providers::oauth::config::{api_origin, scopes_for, web_origin, wire_kind, OAuthClientConfig};
+use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
+use providers::oauth::session::{
+    MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
+};
 use providers::transport::{
     origin::InstanceOrigin,
     pagination::{Page, PageCursor},
-    ApiClient, ReqwestTransport, TransportConfig,
+    ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
 };
 use shared_errors::Error;
 use shared_types::provider::*;
@@ -21,6 +27,7 @@ use crate::error::IpcError;
 
 const MAX_CONNECTIONS: usize = 16;
 const CONNECT_PENDING_ACCOUNT: &str = "pending";
+const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
 
 enum Adapter {
     GitHub(GithubAdapter),
@@ -169,6 +176,22 @@ struct Connection {
     account: ProviderAccount,
     adapter: Adapter,
     verified: tokio::sync::Mutex<bool>,
+    session: Option<Arc<OAuthSession>>,
+}
+
+impl Connection {
+    fn can_review(&self) -> bool {
+        match &self.session {
+            None => true,
+            Some(session) => {
+                let required = match session.scope().instance().kind() {
+                    identity::ProviderKind::GitHub => "repo",
+                    identity::ProviderKind::GitLab => "api",
+                };
+                session.scopes().iter().any(|scope| scope == required)
+            }
+        }
+    }
 }
 
 struct ProviderConnections {
@@ -176,9 +199,42 @@ struct ProviderConnections {
     unavailable: Vec<ProviderAccountUnavailable>,
 }
 
+pub struct ProfileMetadataSink {
+    database: Arc<store::StoreHandle>,
+}
+
+impl OAuthMetadataSink for ProfileMetadataSink {
+    fn record(
+        &self,
+        scope: identity::AccountScope,
+        record: ProviderOAuthGrantRecord,
+    ) -> MetadataFuture<'_> {
+        let database = Arc::clone(&self.database);
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let connection_id = scope.id();
+                let mut profile = store::get_provider_profile(&database, &connection_id)?
+                    .ok_or_else(|| invalid("Provider profile does not exist"))?;
+                profile.oauth = Some(record);
+                store::validate_provider_profile(&profile)?;
+                store::put_provider_profile(&database, &profile)
+            })
+            .await
+            .map_err(|_| invalid("Provider OAuth metadata task failed"))?
+        })
+    }
+}
+
+struct SessionDependencies {
+    oauth_credentials: Arc<dyn OAuthCredentialStore>,
+    metadata: Arc<dyn OAuthMetadataSink>,
+    clock: Arc<dyn Clock>,
+}
+
 pub struct ProviderService {
     database: Arc<store::StoreHandle>,
     credentials: Arc<dyn ApiCredentialStore>,
+    sessions: Arc<SessionDependencies>,
     state: tokio::sync::Mutex<ProviderConnections>,
 }
 
@@ -191,9 +247,15 @@ impl ProviderService {
         database: Arc<store::StoreHandle>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Self {
+        let sessions = Arc::new(SessionDependencies {
+            oauth_credentials: Arc::new(OsOAuthCredentialStore),
+            metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
+            clock: Arc::new(SystemClock),
+        });
         Self {
             database,
             credentials,
+            sessions,
             state: tokio::sync::Mutex::new(ProviderConnections {
                 connections: HashMap::new(),
                 unavailable: Vec::new(),
@@ -205,8 +267,21 @@ impl ProviderService {
         database: Arc<store::StoreHandle>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
-        let restored = restore_connections(&database, credentials.as_ref())?;
-        Ok(Self { database, credentials, state: tokio::sync::Mutex::new(restored) })
+        Self::with_stores(database, credentials, Arc::new(OsOAuthCredentialStore))
+    }
+
+    pub fn with_stores(
+        database: Arc<store::StoreHandle>,
+        credentials: Arc<dyn ApiCredentialStore>,
+        oauth_credentials: Arc<dyn OAuthCredentialStore>,
+    ) -> Result<Self, Error> {
+        let sessions = Arc::new(SessionDependencies {
+            oauth_credentials,
+            metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
+            clock: Arc::new(SystemClock),
+        });
+        let restored = restore_connections(&database, credentials.as_ref(), &sessions)?;
+        Ok(Self { database, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
     }
 
     pub async fn accounts(&self) -> ProviderAccountListing {
@@ -215,10 +290,16 @@ impl ProviderService {
 
     pub async fn restore(&self) -> Result<ProviderAccountListing, Error> {
         let mut state = self.state.lock().await;
+        for connection in state.connections.values() {
+            if let Some(session) = &connection.session {
+                session.retire().await?;
+            }
+        }
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);
+        let sessions = Arc::clone(&self.sessions);
         *state = tokio::task::spawn_blocking(move || {
-            restore_connections(&database, credentials.as_ref())
+            restore_connections(&database, credentials.as_ref(), &sessions)
         })
         .await
         .map_err(|_| invalid("Provider restoration task failed"))??;
@@ -309,12 +390,14 @@ impl ProviderService {
             token_kind: request.token_kind,
             proxy: request.proxy,
             trusted_root_pem: request.trusted_root_pem,
+            oauth: None,
         };
         store::validate_provider_profile(&profile)?;
         let connection = Arc::new(Connection {
             account: account.clone(),
             adapter,
             verified: tokio::sync::Mutex::new(true),
+            session: None,
         });
         let mut state = self.state.lock().await;
         if state.connections.len() >= MAX_CONNECTIONS
@@ -322,13 +405,22 @@ impl ProviderService {
         {
             return Err(invalid("Provider account limit reached"));
         }
+        if let Some(previous) = state.connections.get(&account.connection_id) {
+            if let Some(session) = &previous.session {
+                session.retire().await?;
+            }
+        }
         let persist = Arc::clone(&connection);
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);
+        let oauth_credentials = Arc::clone(&self.sessions.oauth_credentials);
         tokio::task::spawn_blocking(move || {
-            persist_profile_with_credential(&database, &profile, || {
-                persist.adapter.save(credentials.as_ref())
-            })
+            persist_pat_profile_with_credential(
+                &database,
+                &profile,
+                oauth_credentials.as_ref(),
+                || persist.adapter.save(credentials.as_ref()),
+            )
         })
         .await
         .map_err(|_| {
@@ -339,19 +431,145 @@ impl ProviderService {
         Ok(account)
     }
 
+    pub async fn connect_oauth(
+        &self,
+        completion: SignInCompletion,
+    ) -> Result<ProviderAccount, Error> {
+        let kind = completion.kind;
+        let api = InstanceOrigin::parse(api_origin(kind))?;
+        let web = InstanceOrigin::parse(web_origin(kind))?;
+        let instance =
+            identity::ProviderInstance::new(kind, identity::Deployment::Cloud, api.clone(), web);
+        let pending = identity::AccountScope::new(
+            instance,
+            identity::AccountId::new(CONNECT_PENDING_ACCOUNT)?,
+        );
+        let token = completion.token.access.to_api_token()?;
+        let credential = BoundCredential::new(pending, api, AuthScheme::Bearer, token)?;
+        let transport: Arc<dyn HttpTransport> =
+            Arc::new(ReqwestTransport::new(TransportConfig::default())?);
+        let (client, login) =
+            ApiClient::new(credential, Arc::clone(&transport)).authenticate().await?;
+        let scope = client.scope().clone();
+        let prepared = OAuthSession::prepare(
+            OAuthSessionParts {
+                scope: scope.clone(),
+                config: OAuthClientConfig::new(kind, &completion.client_id)?,
+                grant: completion.grant,
+                scopes: scopes_for(kind, completion.scope_profile),
+                credentials: Arc::clone(&self.sessions.oauth_credentials),
+                metadata: Arc::clone(&self.sessions.metadata),
+                transport: Arc::clone(&transport),
+                clock: Arc::clone(&self.sessions.clock),
+            },
+            completion.token,
+        )?;
+        let adapter = match kind {
+            identity::ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
+            identity::ProviderKind::GitLab => Adapter::GitLab(GitlabAdapter::new(client)?),
+        };
+        let version = match &adapter {
+            Adapter::GitHub(adapter) => adapter.verify_connection().await?,
+            Adapter::GitLab(adapter) => adapter.verify_connection().await?,
+        };
+        let account = ProviderAccount {
+            connection_id: scope.id(),
+            kind: wire_kind(kind),
+            deployment: ProviderDeployment::Cloud,
+            account_id: scope.account().as_str().to_owned(),
+            login,
+            api_origin: scope.instance().origin().canonical(),
+            web_origin: scope.instance().web_origin().canonical(),
+            server_version: version.release().map(str::to_string),
+        };
+        let session = Arc::new(prepared.session);
+        let credential = BoundCredential::new(
+            scope.clone(),
+            scope.instance().origin().clone(),
+            AuthScheme::Bearer,
+            prepared.token,
+        )?;
+        let client = ApiClient::new(credential, transport).with_session(session.clone())?;
+        let adapter = match kind {
+            identity::ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
+            identity::ProviderKind::GitLab => Adapter::GitLab(GitlabAdapter::new(client)?),
+        };
+        let profile = ProviderProfile {
+            account: account.clone(),
+            token_kind: ProviderTokenKind::OAuth,
+            proxy: None,
+            trusted_root_pem: None,
+            oauth: Some(prepared.record),
+        };
+        store::validate_provider_profile(&profile)?;
+        let connection = Arc::new(Connection {
+            account: account.clone(),
+            adapter,
+            verified: tokio::sync::Mutex::new(true),
+            session: Some(session),
+        });
+        let mut state = self.state.lock().await;
+        if state.connections.len() >= MAX_CONNECTIONS
+            && !state.connections.contains_key(&account.connection_id)
+        {
+            return Err(invalid("Provider account limit reached"));
+        }
+        store::preflight_provider_profile(&self.database, &profile)?;
+        let publication = completion.publication.acquire().await?;
+        if let Some(previous) = state.connections.get(&account.connection_id) {
+            if let Some(session) = &previous.session {
+                session.retire().await?;
+            }
+        }
+        let database = Arc::clone(&self.database);
+        let credentials = Arc::clone(&self.sessions.oauth_credentials);
+        let envelope = prepared.envelope;
+        tokio::task::spawn_blocking(move || {
+            persist_profile_with_credential(&database, &profile, || {
+                credentials.save(&scope, &envelope)
+            })
+        })
+        .await
+        .map_err(|_| {
+            invalid("Provider credential task failed; reconnect to inspect saved state")
+        })??;
+        state.unavailable.retain(|entry| entry.connection_id != account.connection_id);
+        state.connections.insert(account.connection_id.clone(), connection);
+        publication.complete(account.clone()).await;
+        Ok(account)
+    }
+
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().await;
+        if let Some(connection) = state.connections.get(id) {
+            if let Some(session) = &connection.session {
+                if let Err(error) = session.disconnect().await {
+                    state.connections.remove(id);
+                    state.unavailable.retain(|entry| entry.connection_id != id);
+                    state.unavailable.push(ProviderAccountUnavailable {
+                        connection_id: id.to_owned(),
+                        detail: error.to_string(),
+                        can_disconnect: true,
+                    });
+                    return Err(error);
+                }
+            }
+        }
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);
+        let oauth = Arc::clone(&self.sessions.oauth_credentials);
         let id_owned = id.to_string();
         let result = tokio::task::spawn_blocking(move || {
             let profile = store::get_provider_profile(&database, &id_owned)?
                 .ok_or_else(|| invalid("Provider profile does not exist"))?;
             let scope = profile_scope(&profile)?;
             credentials.disconnect(&scope)?;
+            if profile.oauth.is_some() {
+                oauth.disconnect(&scope)?;
+            }
             store::remove_provider_profile(&database, &id_owned).map_err(|error| Error::Store {
                 operation: "remove_provider_profile_after_credential",
-                table: "provider_profiles_v1".into(),
+                table: PROVIDER_PROFILE_TABLE.into(),
                 detail: format!(
                     "Credential removed, but profile removal failed; retry disconnect: {error}"
                 ),
@@ -373,6 +591,30 @@ impl ProviderService {
     }
 }
 
+fn persist_pat_profile_with_credential(
+    database: &store::StoreHandle,
+    profile: &ProviderProfile,
+    oauth_credentials: &dyn OAuthCredentialStore,
+    save_credential: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let previous = store::get_provider_profile(database, &profile.account.connection_id)?;
+    let previous_scope = match previous.filter(|value| value.oauth.is_some()) {
+        Some(value) => Some(profile_scope(&value)?),
+        None => None,
+    };
+    persist_profile_with_credential(database, profile, || {
+        save_credential()?;
+        if let Some(scope) = previous_scope {
+            oauth_credentials.disconnect(&scope).map_err(|_| Error::Store {
+                operation: "replace_oauth_credential",
+                table: PROVIDER_PROFILE_TABLE.into(),
+                detail: "New credential saved, but previous OAuth credential removal failed; reconnect or disconnect to retry".into(),
+            })?;
+        }
+        Ok(())
+    })
+}
+
 fn persist_profile_with_credential(
     database: &store::StoreHandle,
     profile: &ProviderProfile,
@@ -382,7 +624,7 @@ fn persist_profile_with_credential(
     save_credential()?;
     store::put_provider_profile(database, profile).map_err(|error| Error::Store {
         operation: "save_provider_profile_after_credential",
-        table: "provider_profiles_v1".into(),
+        table: PROVIDER_PROFILE_TABLE.into(),
         detail: format!(
             "Credential saved, but profile persistence failed; reconnect to retry: {error}"
         ),
@@ -424,19 +666,14 @@ fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Er
 fn restore_connection(
     profile: &ProviderProfile,
     credentials: &dyn ApiCredentialStore,
+    sessions: &Arc<SessionDependencies>,
 ) -> Result<Arc<Connection>, Error> {
     let scope = profile_scope(profile)?;
     let scheme = match (profile.account.kind, profile.token_kind) {
         (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => AuthScheme::GitLabPrivateToken,
         _ => AuthScheme::Bearer,
     };
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        scheme,
-        credentials.load(&scope)?,
-    )?;
-    let transport = ReqwestTransport::new(TransportConfig {
+    let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(TransportConfig {
         proxy: profile.proxy.clone(),
         trusted_root_pem: profile
             .trusted_root_pem
@@ -444,8 +681,40 @@ fn restore_connection(
             .map(|pem| pem.as_bytes().to_vec())
             .collect(),
         ..TransportConfig::default()
-    })?;
-    let client = ApiClient::new(credential, Arc::new(transport));
+    })?);
+    let mut restored_session = None;
+    let client = match &profile.oauth {
+        None => {
+            let credential = BoundCredential::new(
+                scope.clone(),
+                scope.instance().origin().clone(),
+                scheme,
+                credentials.load(&scope)?,
+            )?;
+            ApiClient::new(credential, transport)
+        }
+        Some(record) => {
+            let (session, token) = OAuthSession::restore(OAuthSessionParts {
+                scope: scope.clone(),
+                config: OAuthClientConfig::new(scope.instance().kind(), &record.client_id)?,
+                grant: record.grant,
+                scopes: record.scopes.clone(),
+                credentials: Arc::clone(&sessions.oauth_credentials),
+                metadata: Arc::clone(&sessions.metadata),
+                transport: Arc::clone(&transport),
+                clock: Arc::clone(&sessions.clock),
+            })?;
+            let credential = BoundCredential::new(
+                scope.clone(),
+                scope.instance().origin().clone(),
+                scheme,
+                token,
+            )?;
+            let session = Arc::new(session);
+            restored_session = Some(Arc::clone(&session));
+            ApiClient::new(credential, transport).with_session(session)?
+        }
+    };
     let adapter = match profile.account.kind {
         ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
         ProviderKind::GitLab => Adapter::GitLab(GitlabAdapter::new(client)?),
@@ -454,12 +723,14 @@ fn restore_connection(
         account: profile.account.clone(),
         adapter,
         verified: tokio::sync::Mutex::new(false),
+        session: restored_session,
     }))
 }
 
 fn restore_connections(
     database: &store::StoreHandle,
     credentials: &dyn ApiCredentialStore,
+    sessions: &Arc<SessionDependencies>,
 ) -> Result<ProviderConnections, Error> {
     let loaded = store::list_provider_profiles(database)?;
     let mut state = ProviderConnections {
@@ -475,7 +746,7 @@ fn restore_connections(
             .collect(),
     };
     for profile in loaded.profiles {
-        match restore_connection(&profile, credentials) {
+        match restore_connection(&profile, credentials, sessions) {
             Ok(connection) => {
                 state.connections.insert(profile.account.connection_id.clone(), connection);
             }
@@ -493,7 +764,7 @@ fn restore_connections(
 #[tauri::command]
 #[specta::specta]
 pub async fn connect_provider(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     request: ProviderConnectRequest,
 ) -> Result<ProviderAccount, IpcError> {
     state.connect(request).await.map_err(IpcError::from)
@@ -502,7 +773,7 @@ pub async fn connect_provider(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_provider_accounts(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
 ) -> Result<ProviderAccountListing, IpcError> {
     state.restore().await.map_err(IpcError::from)
 }
@@ -510,7 +781,7 @@ pub async fn list_provider_accounts(
 #[tauri::command]
 #[specta::specta]
 pub async fn disconnect_provider(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     connection_id: String,
 ) -> Result<(), IpcError> {
     state.disconnect(&connection_id).await.map_err(IpcError::from)
@@ -519,7 +790,7 @@ pub async fn disconnect_provider(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_provider_repositories(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     connection_id: String,
     cursor: Option<String>,
 ) -> Result<ProviderRepositoryPage, IpcError> {
@@ -538,7 +809,7 @@ pub async fn list_provider_repositories(
 #[tauri::command]
 #[specta::specta]
 pub async fn map_provider_repository(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     connection_id: String,
     full_path: String,
 ) -> Result<ProviderRepository, IpcError> {
@@ -550,7 +821,7 @@ pub async fn map_provider_repository(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_provider_change_requests(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     repository: ProviderRepository,
     cursor: Option<String>,
 ) -> Result<ProviderChangeRequestPage, IpcError> {
@@ -566,7 +837,7 @@ pub async fn list_provider_change_requests(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_provider_review(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     repository: ProviderRepository,
     number: u64,
 ) -> Result<ProviderReviewDetail, IpcError> {
@@ -608,25 +879,29 @@ pub async fn get_provider_review(
             ProviderCheckPage { items: Vec::new(), next_cursor: None }
         }
     };
-    let actions = match &connection.adapter {
-        Adapter::GitHub(_) => vec![
-            ProviderReviewAction::Comment,
-            ProviderReviewAction::Approve,
-            ProviderReviewAction::RequestChanges,
-        ],
-        Adapter::GitLab(adapter) => match adapter.approvals(&repository, number).await {
-            Ok(CapabilityOutcome::Available(_)) => {
-                vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
-            }
-            Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                diagnostics.push(format!("Approvals: {detail}"));
-                vec![ProviderReviewAction::Comment]
-            }
-            Err(error) => {
-                diagnostics.push(format!("Approvals: {error}"));
-                vec![ProviderReviewAction::Comment]
-            }
-        },
+    let actions = if !connection.can_review() {
+        Vec::new()
+    } else {
+        match &connection.adapter {
+            Adapter::GitHub(_) => vec![
+                ProviderReviewAction::Comment,
+                ProviderReviewAction::Approve,
+                ProviderReviewAction::RequestChanges,
+            ],
+            Adapter::GitLab(adapter) => match adapter.approvals(&repository, number).await {
+                Ok(CapabilityOutcome::Available(_)) => {
+                    vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
+                }
+                Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
+                    diagnostics.push(format!("Approvals: {detail}"));
+                    vec![ProviderReviewAction::Comment]
+                }
+                Err(error) => {
+                    diagnostics.push(format!("Approvals: {error}"));
+                    vec![ProviderReviewAction::Comment]
+                }
+            },
+        }
     };
     Ok(ProviderReviewDetail {
         request: request_dto(request),
@@ -642,7 +917,7 @@ pub async fn get_provider_review(
 #[tauri::command]
 #[specta::specta]
 pub async fn load_provider_review_page(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     repository: ProviderRepository,
     number: u64,
     expected_head: String,
@@ -676,10 +951,13 @@ pub async fn load_provider_review_page(
 #[tauri::command]
 #[specta::specta]
 pub async fn submit_provider_review(
-    state: State<'_, ProviderService>,
+    state: State<'_, Arc<ProviderService>>,
     request: ProviderReviewSubmit,
 ) -> Result<ProviderReviewReceipt, IpcError> {
     let connection = state.connection(&request.repository.connection_id).await?;
+    if !connection.can_review() {
+        return Err(invalid("This account is connected with read-only OAuth permissions.").into());
+    }
     let repository = repository_identity(&connection.adapter, &request.repository)?;
     let receipt = match &connection.adapter {
         Adapter::GitHub(adapter) => {
@@ -916,6 +1194,7 @@ mod durability_tests {
             token_kind: ProviderTokenKind::PersonalAccess,
             proxy: None,
             trusted_root_pem: None,
+            oauth: None,
         }
     }
 
@@ -951,6 +1230,10 @@ mod durability_tests {
         assert_eq!(store::list_provider_profiles(&database).expect("profiles").profiles.len(), 16);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_oauth_sessions.rs"]
+mod oauth_session_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/provider_startup.rs"]

@@ -2,12 +2,16 @@ use std::fmt::Display;
 
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderKind, ProviderProfile};
+use shared_types::provider::{
+    ProviderDeployment, ProviderKind, ProviderOAuthGrant, ProviderProfile, ProviderTokenKind,
+};
 use url::Url;
 
 use crate::schema::PROVIDER_PROFILES_TABLE;
 
-pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 1;
+pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 2;
+pub const PROVIDER_PROFILE_LEGACY_ENCODING_VERSION: u8 = 1;
+pub const PROVIDER_PROFILE_MAX_SCOPES: usize = 16;
 pub const PROVIDER_PROFILE_LIMIT: u64 = 16;
 pub const PROVIDER_PROFILE_BUDGET_BYTES: usize = 256 * 1024;
 const MAX_ORIGIN_BYTES: usize = 512;
@@ -53,6 +57,55 @@ pub fn validate_provider_profile(profile: &ProviderProfile) -> Result<()> {
     }
     if let Some(pem) = &profile.trusted_root_pem {
         validate_certificates(pem)?;
+    }
+    if let Some(record) = &profile.oauth {
+        validate_grant_record(record)?;
+        let (expected_api, expected_web, grant) = match account.kind {
+            ProviderKind::GitHub => (
+                "https://api.github.com:443",
+                "https://github.com:443",
+                ProviderOAuthGrant::DeviceCode,
+            ),
+            ProviderKind::GitLab => (
+                "https://gitlab.com:443/api/v4",
+                "https://gitlab.com:443",
+                ProviderOAuthGrant::AuthorizationCodePkce,
+            ),
+        };
+        if profile.token_kind != ProviderTokenKind::OAuth
+            || account.deployment != ProviderDeployment::Cloud
+            || api != canonical_origin(expected_api, false)?
+            || canonical_origin(&account.web_origin, false)?
+                != canonical_origin(expected_web, false)?
+            || record.grant != grant
+        {
+            return Err(invalid(
+                "provider OAuth profile does not match its cloud origin, authentication or grant",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_grant_record(record: &shared_types::provider::ProviderOAuthGrantRecord) -> Result<()> {
+    if record.grant == ProviderOAuthGrant::None {
+        return Err(invalid("provider profile records an OAuth grant without a grant kind"));
+    }
+    validate_label(&record.client_id)?;
+    if record.client_id.chars().any(|character| !character.is_ascii_graphic()) {
+        return Err(invalid("provider profile OAuth client identifier is invalid"));
+    }
+    if record.scopes.is_empty() || record.scopes.len() > PROVIDER_PROFILE_MAX_SCOPES {
+        return Err(invalid("provider profile OAuth scope set is invalid"));
+    }
+    for scope in &record.scopes {
+        validate_label(scope)?;
+        if scope.chars().any(|character| !character.is_ascii_graphic()) {
+            return Err(invalid("provider profile OAuth scope is invalid"));
+        }
+    }
+    if record.expires_at.is_some_and(|expiry| expiry <= 0) {
+        return Err(invalid("provider profile OAuth expiry is invalid"));
     }
     Ok(())
 }
@@ -216,13 +269,18 @@ pub fn remove_provider_profile(database: &Database, id: &str) -> Result<()> {
 
 fn decode_profile(id: &str, value: &[u8]) -> Result<ProviderProfile> {
     validate_key(id)?;
-    if value.len() > PROVIDER_PROFILE_BUDGET_BYTES
-        || value.first() != Some(&PROVIDER_PROFILE_ENCODING_VERSION)
-    {
+    let supported = matches!(
+        value.first(),
+        Some(&PROVIDER_PROFILE_ENCODING_VERSION) | Some(&PROVIDER_PROFILE_LEGACY_ENCODING_VERSION)
+    );
+    if value.len() > PROVIDER_PROFILE_BUDGET_BYTES || !supported {
         return Err(invalid("provider profile has an unsupported encoding or size"));
     }
     let profile: ProviderProfile = serde_json::from_slice(&value[1..])
         .map_err(|_| invalid("provider profile metadata is corrupt"))?;
+    if value.first() == Some(&PROVIDER_PROFILE_LEGACY_ENCODING_VERSION) && profile.oauth.is_some() {
+        return Err(invalid("provider profile version 1 cannot carry an OAuth grant"));
+    }
     validate_provider_profile(&profile)?;
     if profile.account.connection_id != id {
         return Err(invalid("provider profile key does not match its identity"));

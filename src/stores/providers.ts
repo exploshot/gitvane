@@ -1,14 +1,19 @@
 import { defineStore } from 'pinia'
 
-import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
+import {
+  PROVIDER_COPY, PROVIDER_PAGE_LIMIT, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
+} from '@/constants/providers'
 import { commands } from '@/types/generated/bindings'
 import type {
   ProviderAccount, ProviderConnectRequest, ProviderRepository, ProviderChangeRequest,
   ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewAction, ProviderReviewSection, ProviderAccountUnavailable,
+  ProviderKind, ProviderOAuthAvailability, ProviderScopeProfile, ProviderSignInState, ProviderSignInStatus,
 } from '@/types/generated/bindings'
 
 interface ProviderState {
   accounts: ProviderAccount[]
+  accountsLoading: boolean
+  accountLoadGeneration: number
   unavailable: ProviderAccountUnavailable[]
   accountId: string | null
   repositories: ProviderRepository[]
@@ -26,18 +31,41 @@ interface ProviderState {
   drafts: Record<string, string>
   action: ProviderReviewAction
   receipt: ProviderReviewReceipt | null
+  availability: ProviderOAuthAvailability | null
+  signIn: ProviderSignInStatus | null
+  signInGeneration: number
+  signInStarting: number | null
+  signInCancelling: boolean
 }
 
 function message(reason: unknown): string {
   return reason instanceof Error ? reason.message : PROVIDER_COPY.operationFailed
 }
 
+function active(state: ProviderSignInState): boolean {
+  return (PROVIDER_SIGN_IN_ACTIVE as readonly string[]).includes(state)
+}
+
+function pollDelay(status: ProviderSignInStatus): number {
+  const seconds = status.pollIntervalSeconds ?? PROVIDER_SIGN_IN_POLL.defaultSeconds
+  const bounded = Math.min(
+    Math.max(seconds, PROVIDER_SIGN_IN_POLL.minimumSeconds),
+    PROVIDER_SIGN_IN_POLL.maximumSeconds,
+  )
+  return bounded * 1000
+}
+
+function pause(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, milliseconds) })
+}
+
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
-    accounts: [], unavailable: [], accountId: null, repositories: [], repositoryCursor: null,
+    accounts: [], accountsLoading: false, accountLoadGeneration: 0, unavailable: [], accountId: null, repositories: [], repositoryCursor: null,
     repository: null, requests: [], requestCursor: null, review: null, error: null,
     busy: false, connecting: false, submitting: false, generation: 0, pages: 0,
     drafts: {}, action: 'comment', receipt: null,
+    availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
   }),
   getters: {
     account(state): ProviderAccount | null {
@@ -49,6 +77,13 @@ export const useProvidersStore = defineStore('providers', {
     },
     draftBody(): string {
       return this.draftKey === null ? '' : this.drafts[this.draftKey] ?? ''
+    },
+    signingIn(state): boolean {
+      return state.signInStarting !== null || state.signInCancelling || (state.signIn !== null && active(state.signIn.state))
+    },
+    signInConfigured(state) {
+      return (kind: ProviderKind): boolean =>
+        state.availability?.providers.find((entry) => entry.kind === kind)?.configured ?? false
     },
   },
   actions: {
@@ -68,9 +103,11 @@ export const useProvidersStore = defineStore('providers', {
     },
     async loadAccounts(): Promise<void> {
       const generation = this.generation
+      const request = ++this.accountLoadGeneration
+      this.accountsLoading = true
       try {
         const result = await commands.listProviderAccounts()
-        if (generation !== this.generation) return
+        if (request !== this.accountLoadGeneration || generation !== this.generation) return
         if (result.status === 'error') { this.error = result.error.message; return }
         this.accounts = result.data.accounts
         this.unavailable = result.data.unavailable
@@ -81,10 +118,14 @@ export const useProvidersStore = defineStore('providers', {
           this.resetSelection()
         }
         if (this.accountId === null && this.accounts.length > 0) await this.selectAccount(this.accounts[0].connectionId)
-      } catch (reason: unknown) { this.error = message(reason) }
+      } catch (reason: unknown) {
+        if (request === this.accountLoadGeneration && generation === this.generation) this.error = message(reason)
+      } finally {
+        if (request === this.accountLoadGeneration) this.accountsLoading = false
+      }
     },
     async connect(request: ProviderConnectRequest): Promise<boolean> {
-      if (this.connecting) return false
+      if (this.connecting || this.signingIn) return false
       this.connecting = true
       this.error = null
       try {
@@ -96,6 +137,91 @@ export const useProvidersStore = defineStore('providers', {
         return true
       } catch { this.error = PROVIDER_COPY.connectFailed; return false }
       finally { this.connecting = false }
+    },
+    async loadOAuthAvailability(): Promise<void> {
+      try {
+        const result = await commands.getProviderOauthAvailability()
+        if (result.status === 'error') { this.error = result.error.message; return }
+        this.availability = result.data
+      } catch (reason: unknown) { this.error = message(reason) }
+    },
+    async startSignIn(kind: ProviderKind, scopeProfile: ProviderScopeProfile): Promise<void> {
+      if (this.signingIn || this.connecting) return
+      const generation = ++this.signInGeneration
+      this.signInStarting = generation
+      this.error = null
+      this.signIn = null
+      try {
+        const result = await commands.beginProviderSignIn({ kind, scopeProfile })
+        if (generation !== this.signInGeneration) {
+          if (this.signInStarting === generation) this.signInStarting = null
+          if (result.status === 'ok') await this.cancelAttempt(result.data)
+          return
+        }
+        if (result.status === 'error') { this.error = result.error.message; return }
+        this.signIn = result.data
+        if (this.signInStarting === generation) this.signInStarting = null
+        await this.followSignIn(generation, result.data.attemptId)
+      } catch (reason: unknown) {
+        if (generation === this.signInGeneration) this.error = message(reason)
+      } finally {
+        if (this.signInStarting === generation) this.signInStarting = null
+      }
+    },
+    async followSignIn(generation: number, attemptId: string): Promise<void> {
+      try {
+        while (generation === this.signInGeneration) {
+          const current = this.signIn
+          if (current === null || current.attemptId !== attemptId) return
+          if (current.state === 'connected' && current.account !== null) {
+            await this.adoptSignedInAccount(current.account)
+            return
+          }
+          if (!active(current.state)) {
+            if (current.failure !== null) this.error = current.failure.message
+            return
+          }
+          await pause(pollDelay(current))
+          if (generation !== this.signInGeneration) return
+          const result = await commands.pollProviderSignIn(attemptId)
+          if (generation !== this.signInGeneration) return
+          if (result.status === 'error') { this.error = result.error.message; return }
+          if (result.data.attemptId !== attemptId) { this.error = PROVIDER_COPY.signInMismatch; return }
+          this.signIn = result.data
+        }
+      } catch (reason: unknown) {
+        if (generation === this.signInGeneration) this.error = message(reason)
+      }
+    },
+    async adoptSignedInAccount(account: ProviderAccount): Promise<void> {
+      this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== account.connectionId)
+      this.accounts = [...this.accounts.filter((entry) => entry.connectionId !== account.connectionId), account]
+      await this.selectAccount(account.connectionId)
+    },
+    async cancelAttempt(current: ProviderSignInStatus): Promise<void> {
+      const generation = this.signInGeneration
+      this.signInCancelling = true
+      this.signIn = current
+      try {
+        const result = await commands.cancelProviderSignIn(current.attemptId)
+        if (generation !== this.signInGeneration) return
+        if (result.status === 'error') { this.error = result.error.message; return }
+        if (result.data.attemptId !== current.attemptId) { this.error = PROVIDER_COPY.signInMismatch; return }
+        this.signIn = result.data
+        this.signInCancelling = false
+        await this.followSignIn(generation, current.attemptId)
+      } catch (reason: unknown) {
+        if (generation === this.signInGeneration) this.error = message(reason)
+      } finally {
+        if (generation === this.signInGeneration) this.signInCancelling = false
+      }
+    },
+    async cancelSignIn(): Promise<void> {
+      if (this.signInCancelling) return
+      const current = this.signIn
+      this.signInGeneration++
+      if (current === null || !active(current.state)) return
+      await this.cancelAttempt(current)
     },
     async selectAccount(id: string): Promise<void> {
       if (this.submitting) return
@@ -237,6 +363,7 @@ export const useProvidersStore = defineStore('providers', {
     },
     async submit(): Promise<void> {
       if (this.submitting || this.repository === null || this.review === null || this.draftKey === null) return
+      if (!this.review.actions.includes(this.action)) { this.error = PROVIDER_COPY.reviewUnavailable; return }
       if (this.receipt !== null && !this.receipt.confirmed) return
       const key = this.draftKey
       const generation = this.generation

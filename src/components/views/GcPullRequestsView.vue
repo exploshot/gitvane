@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
@@ -15,8 +15,14 @@ const repositoryPath = ref('')
 
 onMounted(() => { void providers.loadAccounts() })
 
+watch(() => providers.signIn?.state, (state) => { if (state === 'connected') showConnect.value = false })
+
 async function connect(request: ProviderConnectRequest): Promise<void> {
   if (await providers.connect(request)) showConnect.value = false
+}
+function toggleConnect(): void {
+  showConnect.value = !showConnect.value
+  if (!showConnect.value) void providers.cancelSignIn()
 }
 function selectAccount(event: Event): void {
   if (event.target instanceof HTMLSelectElement) void providers.selectAccount(event.target.value)
@@ -31,8 +37,9 @@ function selectRepository(event: Event): void {
 
 <template>
   <div class="provider-workspace">
-    <header class="provider-title"><h1>{{ copy.title }}</h1><GcButton v-if="providers.accounts.length" :disabled="providers.submitting" @click="showConnect = !showConnect">{{ showConnect ? copy.closeConnect : copy.addAccount }}</GcButton></header>
+    <header class="provider-title"><h1>{{ copy.title }}</h1><GcButton v-if="providers.accounts.length" :disabled="providers.submitting" @click="toggleConnect">{{ showConnect ? copy.closeConnect : copy.addAccount }}</GcButton></header>
     <div v-if="providers.error" class="provider-error" role="alert">{{ providers.error }}</div>
+    <p v-if="providers.accountsLoading" class="provider-loading" role="status" data-ui="provider.accounts-loading">{{ copy.restoringAccounts }}</p>
     <section v-if="providers.unavailable.length" class="provider-error" role="alert">
       <h2>{{ copy.unavailableAccount }}</h2>
       <div v-for="entry in providers.unavailable" :key="entry.connectionId">
@@ -42,7 +49,7 @@ function selectRepository(event: Event): void {
       <GcButton :disabled="providers.busy || providers.submitting" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
     </section>
     <GcCard v-if="!providers.accounts.length || showConnect">
-      <p v-if="!providers.accounts.length" class="provider-intro">{{ copy.noAccounts }}</p>
+      <p v-if="!providers.accounts.length && !providers.accountsLoading" class="provider-intro">{{ copy.noAccounts }}</p>
       <GcProviderConnectionForm :busy="providers.connecting" @connect="connect" />
     </GcCard>
     <template v-if="providers.accounts.length">

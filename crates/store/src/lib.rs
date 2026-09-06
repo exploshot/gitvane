@@ -38,6 +38,6 @@ pub use provider_profiles::{
     get_provider_profile, list_provider_profiles, preflight_provider_profile, put_provider_profile,
     remove_provider_profile, validate_provider_profile, ProviderProfileFailure,
     ProviderProfileLoad, PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
-    PROVIDER_PROFILE_LIMIT,
+    PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, PROVIDER_PROFILE_MAX_SCOPES,
 };
 pub use schema::PROVIDER_PROFILES_TABLE;

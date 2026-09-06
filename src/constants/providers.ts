@@ -1,6 +1,7 @@
 export const PROVIDER_COPY = {
   unavailableAccount: 'Saved account unavailable',
   retryAccounts: 'Retry saved accounts',
+  restoringAccounts: 'Restoring saved accounts…',
   title: 'Pull requests', connectTitle: 'Connect an account', connect: 'Connect account',
   github: 'GitHub', gitlab: 'GitLab', cloud: 'Cloud', selfHosted: 'Self-hosted',
   provider: 'Provider', hosting: 'Hosting', apiOrigin: 'API URL', webOrigin: 'Web URL',
@@ -24,10 +25,26 @@ export const PROVIDER_COPY = {
   openProvider: 'Open in provider', closeConnect: 'Close connection form',
   connectFailed: 'Could not connect the account.', operationFailed: 'Provider operation failed.',
   pageLimit: 'The page limit was reached. Narrow the selection or open the provider.',
+  reviewUnavailable: 'This account does not have permission for that review action.',
   noSelection: 'Select a request to review.', missingConnection: 'Select a connected account.',
   missingRepository: 'Select a repository.', missingReview: 'Select a review.',
   emptyReview: 'Enter a review comment.', head: 'Head', partial: 'Some provider data could not be loaded:',
   closed: 'closed', merged: 'merged', locked: 'locked', open: 'open',
+  signInGithub: 'Sign in with GitHub', signInGitlab: 'Sign in with GitLab',
+  signInMismatch: 'The sign-in response belongs to another attempt. Retry or cancel this sign-in.',
+  signInTitle: 'Sign in', signInHelp: 'GitVane opens your browser to authorise this device. Tokens are saved in the OS keychain.',
+  signInOpening: 'Opening your browser…', signInWaiting: 'Waiting for your approval…',
+  signInExchanging: 'Finishing sign-in…', signInConnected: 'Account connected.',
+  signInCancelled: 'Sign-in cancelled.', signInCancel: 'Cancel sign-in',
+  signInCode: 'Enter this code in your browser', signInLink: 'Verification page',
+  signInCodeHelp: 'GitHub asks for this one-time code. GitVane never shows your access token.',
+  signInBrowserFailed: 'GitVane could not open your browser. Open the verification page manually.',
+  signInUnavailable: 'Sign-in is not configured in this build.',
+  signInUnavailableHelp: 'This build has no public OAuth client identifier. Set it before building, then reopen this dialog.',
+  signInScopes: 'Requested permissions', signInReadOnly: 'Read-only (no review comments or approvals)',
+  signInFull: 'Full review access', signInScopeLabel: 'GitLab access level',
+  signInExpires: 'Expires in', signInSeconds: 's',
+  advanced: 'Advanced: connect with a token',
 } as const
 
 export const PROVIDER_ENDPOINTS = {
@@ -36,3 +53,11 @@ export const PROVIDER_ENDPOINTS = {
 } as const
 
 export const PROVIDER_PAGE_LIMIT = 20
+
+export const PROVIDER_SIGN_IN_POLL = {
+  defaultSeconds: 5,
+  minimumSeconds: 1,
+  maximumSeconds: 60,
+} as const
+
+export const PROVIDER_SIGN_IN_ACTIVE = ['idle', 'opening', 'waiting', 'exchanging'] as const

@@ -46,6 +46,37 @@ async function openedReview() {
 }
 
 describe('provider workflow', () => {
+  it('retains only the latest account restoration result and its loading state', async () => {
+    const store = useProvidersStore()
+    let first!: (value: unknown) => void
+    let second!: (value: unknown) => void
+    commands.listProviderAccounts.mockImplementationOnce(() => new Promise(resolve => { first = resolve }))
+    commands.listProviderAccounts.mockImplementationOnce(() => new Promise(resolve => { second = resolve }))
+    const older = store.loadAccounts()
+    const newer = store.loadAccounts()
+    expect(store.accountsLoading).toBe(true)
+    const unavailable = { connectionId: account.connectionId, detail: 'Permission denied', canDisconnect: true }
+    second({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+    await newer
+    expect(store.accountsLoading).toBe(false)
+    expect(store.unavailable).toEqual([unavailable])
+    first({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+    await older
+    expect(store.accounts).toHaveLength(0)
+    expect(store.unavailable).toEqual([unavailable])
+    expect(store.accountsLoading).toBe(false)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+  })
+  it('refuses review submission for a read-only account without sending IPC', async () => {
+    const store = await openedReview()
+    store.review = { ...review(), actions: [] }
+    store.setDraft('Retained read-only review draft')
+    await store.submit()
+    expect(commands.submitProviderReview).not.toHaveBeenCalled()
+    expect(store.draftBody).toBe('Retained read-only review draft')
+    expect(store.error).toContain('permission')
+  })
+
   it.each(['keychain failure', 'profile removal failure', 'IPC rejection'] as const)('reconciles accounts after %s while preserving the disconnect diagnostic', async failure => {
     const store = await openedReview()
     const diagnostic = failure === 'keychain failure' ? 'OS credential store could not remove the API credential'

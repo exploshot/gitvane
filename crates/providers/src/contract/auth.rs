@@ -144,14 +144,18 @@ impl BoundCredential {
     }
 
     pub fn authorize(&self, url: &Url) -> Result<(HeaderName, HeaderValue)> {
+        self.authorize_with(url, &self.token)
+    }
+
+    pub fn authorize_with(&self, url: &Url, token: &ApiToken) -> Result<(HeaderName, HeaderValue)> {
         if !self.origin.contains(url) {
             return Err(Error::Validation { reason: CROSS_ORIGIN_CREDENTIAL.to_owned() });
         }
         match self.scheme {
-            AuthScheme::Bearer => Ok((AUTHORIZATION, self.token.header_value(BEARER_PREFIX)?)),
+            AuthScheme::Bearer => Ok((AUTHORIZATION, token.header_value(BEARER_PREFIX)?)),
             AuthScheme::GitLabPrivateToken => {
                 let name = HeaderName::from_static(GITLAB_PRIVATE_TOKEN_HEADER);
-                Ok((name, self.token.header_value("")?))
+                Ok((name, token.header_value("")?))
             }
         }
     }

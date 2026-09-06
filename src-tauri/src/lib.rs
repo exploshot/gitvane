@@ -1,6 +1,7 @@
 pub mod error;
 pub mod graph_cache;
 pub mod ipc;
+pub mod oauth_commands;
 pub mod provider_commands;
 pub mod repository_watch;
 
@@ -15,6 +16,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         provider_commands::get_provider_review,
         provider_commands::load_provider_review_page,
         provider_commands::submit_provider_review,
+        oauth_commands::get_provider_oauth_availability,
+        oauth_commands::begin_provider_sign_in,
+        oauth_commands::poll_provider_sign_in,
+        oauth_commands::cancel_provider_sign_in,
         ipc::feedback::get_feedback_kinds,
         ipc::feedback::submit_feedback,
         ipc::get_commit_graph,

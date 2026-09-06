@@ -212,6 +212,27 @@ pub struct ProviderReviewReceipt {
     pub detail: String,
 }
 
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderOAuthGrant {
+    #[default]
+    None,
+    DeviceCode,
+    AuthorizationCodePkce,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderOAuthGrantRecord {
+    pub grant: ProviderOAuthGrant,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub expires_at: Option<i64>,
+    pub refreshable: bool,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderProfile {
@@ -219,6 +240,8 @@ pub struct ProviderProfile {
     pub token_kind: ProviderTokenKind,
     pub proxy: Option<String>,
     pub trusted_root_pem: Option<String>,
+    #[serde(default)]
+    pub oauth: Option<ProviderOAuthGrantRecord>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -234,4 +257,86 @@ pub struct ProviderAccountUnavailable {
 pub struct ProviderAccountListing {
     pub accounts: Vec<ProviderAccount>,
     pub unavailable: Vec<ProviderAccountUnavailable>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderScopeProfile {
+    Full,
+    ReadOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderSignInState {
+    Idle,
+    Opening,
+    Waiting,
+    Exchanging,
+    Connected,
+    Cancelled,
+    Expired,
+    Denied,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderSignInErrorCode {
+    NotConfigured,
+    BrowserLaunchFailed,
+    ProviderRejected,
+    Network,
+    CallbackRejected,
+    Cancelled,
+    Expired,
+    Denied,
+    AttemptLimit,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderSignInFailure {
+    pub code: ProviderSignInErrorCode,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderSignInRequest {
+    pub kind: ProviderKind,
+    pub scope_profile: ProviderScopeProfile,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSignInStatus {
+    pub attempt_id: String,
+    pub kind: ProviderKind,
+    pub state: ProviderSignInState,
+    pub verification_url: Option<String>,
+    pub user_code: Option<String>,
+    pub expires_in_seconds: Option<u32>,
+    pub poll_interval_seconds: Option<u32>,
+    pub account: Option<ProviderAccount>,
+    pub failure: Option<ProviderSignInFailure>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderOAuthProviderAvailability {
+    pub kind: ProviderKind,
+    pub configured: bool,
+    pub configuration_error: Option<String>,
+    pub client_id_variable: String,
+    pub scopes: Vec<String>,
+    pub read_only_scopes: Vec<String>,
+    pub grant: ProviderOAuthGrant,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderOAuthAvailability {
+    pub providers: Vec<ProviderOAuthProviderAvailability>,
 }

@@ -95,7 +95,7 @@ verify: gate-lock-acquire
 		git rev-parse HEAD > .gate.sha; \
 		echo "GATE GREEN"; \
 	else \
-		{ echo "GATE RED"; echo "failing tests:"; grep -E "FAILED|^FAIL |Error: exit code:" "$(GATE_RAW_LOG)" || echo "  (see log below)"; echo "---"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
+		{ python3 tools/agent-queue/agentq_gate.py summary "$(GATE_RAW_LOG)"; echo "---"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		echo "GATE RED"; \
 		exit 1; \

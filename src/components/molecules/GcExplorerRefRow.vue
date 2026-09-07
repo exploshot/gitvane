@@ -5,9 +5,10 @@ import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import type { ExplorerWorktree } from '@/composables/useExplorer'
 import type { BranchRef } from '@/types/generated/bindings'
+import { commands } from '@/types/generated/bindings'
 
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
-const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: ExplorerWorktree[]; compact?: boolean }>(), { worktrees: () => [], compact: false })
+const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: ExplorerWorktree[]; compact?: boolean; repositoryKey?: string | null }>(), { worktrees: () => [], compact: false, repositoryKey: null })
 
 function contextActions() {
   const worktree = props.worktrees[0]
@@ -53,7 +54,7 @@ function contextActions() {
     ...(!remote ? [{ id: 'rename', label: `Rename ${props.branch.name}`, disabled: true, disabledReason: unavailableMutation }] : []),
     { id: 'separator-copy', label: '', separator: true },
     { id: 'copy-sha', label: 'Copy commit SHA' },
-    { id: 'copy-remote-link', label: remote ? `Copy link to branch: ${props.branch.fullName}` : 'Copy link to branch', disabled: true, disabledReason: unavailableIntegration },
+    { id: 'copy-remote-link', label: remote ? `Copy link to branch: ${props.branch.fullName}` : 'Copy link to branch', disabled: !remote || props.repositoryKey === null, disabledReason: unavailableIntegration },
     { id: 'separator-view', label: '', separator: true },
     { id: 'hide', label: 'Hide', disabled: true, disabledReason: unavailableView },
     { id: 'pin', label: 'Pin to Left', disabled: true, disabledReason: unavailableView },
@@ -72,6 +73,18 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'create-worktree') emit('createWorktree', props.branch.fullName)
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
+  else if (action === 'copy-remote-link' && props.repositoryKey !== null) {
+    const remoteName = props.branch.name.split('/')[0]
+    const remotes = await commands.listRemotes(props.repositoryKey)
+    if (remotes.status === 'ok') {
+      const remote = remotes.data.find(entry => entry.name === remoteName)
+      if (remote !== undefined) {
+        const base = remote.sanitizedUrl.replace(/\.git$/, '').replace(/^git@([^:]+):/, 'https://$1/')
+        const branch = props.branch.name.slice(remoteName.length + 1).split('/').map(encodeURIComponent).join('/')
+        await navigator.clipboard.writeText(`${base}/tree/${branch}`)
+      }
+    }
+  }
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
 }
 </script>

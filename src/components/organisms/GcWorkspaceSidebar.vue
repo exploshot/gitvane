@@ -210,6 +210,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         <div v-if="pinned" data-ui="explorer-pinned-ref">
           <GcExplorerRefRow
             :branch="pinned"
+            :repository-key="repoPath"
             :worktrees="treesForBranch(pinned.name)"
             @select="emit('selectRef', $event)"
             @inspect-worktree="emit('inspectWorktree', $event)"
@@ -225,6 +226,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="REPOSITORY_COPY.countMeta(branches.length)">
         <GcVirtualRefList
           :branches="branches"
+          :repository-key="repoPath"
           :trees-for-branch="treesForBranch"
           @select="emit('selectRef', $event)"
           @inspect-worktree="emit('inspectWorktree', $event)"
@@ -238,7 +240,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
-        <GcVirtualRemoteList :remotes="remotes" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
+        <GcVirtualRemoteList :remotes="remotes" :repository-key="repoPath" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
         <p v-if="remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
         </p>
@@ -334,7 +336,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(filteredTags.length)">
-        <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />
+        <GcVirtualRefList :branches="filteredTags" :repository-key="repoPath" @select="emit('selectRef', $event)" />
         <p v-if="filteredTags.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ tags.length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches }}</p>
       </GcWorkspaceSection>
       <GcWorkspaceSection :label="REPOSITORY_COPY.stashes">

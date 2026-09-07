@@ -10,6 +10,7 @@ import type { BranchRef } from '@/types/generated/bindings'
 const props = withDefaults(defineProps<{
   branches: readonly BranchRef[]
   treesForBranch?: (name: string) => ExplorerWorktree[]
+  repositoryKey?: string | null
 }>(), { treesForBranch: () => [] })
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
 
@@ -52,7 +53,7 @@ async function navigate(event: KeyboardEvent): Promise<void> {
       <GcExplorerRefRow
         v-for="(branch, index) in visibleItems"
         :key="branch.fullName"
-        :branch="branch"
+        :branch="branch" :repository-key="repositoryKey"
         compact
         :worktrees="treesForBranch(branch.name)"
         class="absolute inset-x-0"

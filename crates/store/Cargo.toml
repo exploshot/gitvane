@@ -17,6 +17,10 @@ bincode = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
 url = { workspace = true }
+diesel = { workspace = true }
+diesel_migrations = { workspace = true }
+rusqlite = { workspace = true }
+rustix = { workspace = true }
 
 [dev-dependencies]
 redb = { workspace = true }

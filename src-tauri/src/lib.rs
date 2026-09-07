@@ -52,6 +52,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::save_working_file,
         ipc::stage_file,
         ipc::ignore_file,
+        ipc::open_workdir_file,
+        ipc::reveal_workdir_file,
         ipc::unstage_file,
         ipc::stage_hunk,
         ipc::unstage_hunk,

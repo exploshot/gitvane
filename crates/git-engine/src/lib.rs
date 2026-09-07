@@ -19,6 +19,7 @@ mod status;
 mod submodules;
 mod validation;
 mod watch_paths;
+mod workdir_paths;
 mod working_file;
 mod worktrees;
 
@@ -57,6 +58,7 @@ pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_fil
 pub use status::get_repository_status;
 pub use submodules::{inspect_submodule, list_submodules};
 pub use watch_paths::repository_watch_paths;
+pub use workdir_paths::resolve_workdir_file;
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{
     add_worktree, get_worktree_state, list_worktrees, prune_worktrees, remove_worktree,

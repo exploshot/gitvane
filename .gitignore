@@ -20,4 +20,4 @@ src-tauri/gen
 /qa/output/
 
 .pnpm-store/
-src/components/.DS_Store
+.DS_Store

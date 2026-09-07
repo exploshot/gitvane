@@ -32,6 +32,13 @@ const DELETION_ORIGIN: char = '-';
 const NEWLINE: u8 = b'\n';
 const INVALIDATED_STAT_TIME: i32 = 0;
 const INVALIDATED_STAT_NANOSECONDS: u32 = 0;
+const GITIGNORE_FILE: &str = ".gitignore";
+const GITIGNORE_ANCHOR: char = '/';
+const GITIGNORE_ESCAPE: char = '\\';
+const GITIGNORE_ESCAPED: [char; 8] = ['\\', '#', '!', '[', ']', '*', '?', ' '];
+const READ_GITIGNORE: &str = "read_gitignore";
+const WRITE_GITIGNORE: &str = "write_gitignore";
+const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
@@ -68,33 +75,48 @@ pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     index.write().map_err(|err| staging_err("index_write", err))
 }
 
+fn gitignore_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len() + GITIGNORE_ANCHOR.len_utf8());
+    pattern.push(GITIGNORE_ANCHOR);
+    for character in path.chars() {
+        if GITIGNORE_ESCAPED.contains(&character) {
+            pattern.push(GITIGNORE_ESCAPE);
+        }
+        pattern.push(character);
+    }
+    pattern
+}
+
 pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     validated_repo_path(&repo, path)?;
-    let workdir = repo.workdir().ok_or_else(|| Error::Validation {
-        reason: "repository must have a working directory".to_string(),
-    })?;
-    let gitignore = workdir.join(".gitignore");
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: GITIGNORE_WORKDIR_REQUIRED.to_string() })?;
+    let gitignore = workdir.join(GITIGNORE_FILE);
     let existing = match std::fs::read_to_string(&gitignore) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(Error::Repo {
-            operation: "read_gitignore",
-            path: Some(gitignore.clone()),
-            detail: error.to_string(),
-        }),
+        Err(error) => {
+            return Err(Error::Repo {
+                operation: READ_GITIGNORE,
+                path: Some(gitignore.clone()),
+                detail: error.to_string(),
+            })
+        }
     };
-    if existing.lines().any(|line| line.trim() == path) {
+    let pattern = gitignore_pattern(path);
+    if existing.lines().any(|line| line == pattern) {
         return Ok(());
     }
     let mut updated = existing;
     if !updated.is_empty() && !updated.ends_with('\n') {
         updated.push('\n');
     }
-    updated.push_str(path);
+    updated.push_str(&pattern);
     updated.push('\n');
     std::fs::write(&gitignore, updated).map_err(|error| Error::Repo {
-        operation: "write_gitignore",
+        operation: WRITE_GITIGNORE,
         path: Some(gitignore),
         detail: error.to_string(),
     })

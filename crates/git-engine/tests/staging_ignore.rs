@@ -1,0 +1,161 @@
+pub mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::scratch_repo_path;
+use git2::Repository;
+
+const EXPECTED_ESCAPE_CASES: usize = 4;
+const EXPECTED_DEDUP_CALLS: usize = 3;
+const EXPECTED_DEDUP_LINES: usize = 1;
+const EXPECTED_APPENDED_LINES: usize = 2;
+const SEEDED_PATTERNS: [&str; 2] = ["/notes.md", "/keep.txt"];
+const GITIGNORE: &str = ".gitignore";
+const DOCUMENT_DIRECTORY: &str = "docs";
+const RAW_BRACKET_PATH: &str = "a[1].txt";
+const ESCAPED_BRACKET_PATTERN: &str = "/a\\[1\\].txt";
+
+struct Case {
+    target: &'static str,
+    pattern: &'static str,
+    companion: &'static str,
+}
+
+const CASES: [Case; EXPECTED_ESCAPE_CASES] = [
+    Case { target: "#notes.md", pattern: "/\\#notes.md", companion: "notes.md" },
+    Case { target: "!keep.txt", pattern: "/\\!keep.txt", companion: "keep.txt" },
+    Case { target: RAW_BRACKET_PATH, pattern: ESCAPED_BRACKET_PATTERN, companion: "a1.txt" },
+    Case { target: "README.md", pattern: "/README.md", companion: "docs/README.md" },
+];
+
+struct Scratch {
+    path: PathBuf,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
+    let path = scratch_repo_path(name);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
+    Repository::init(&path).expect("repository must be initializable");
+    let canonical = path.canonicalize().expect("scratch path must be canonicalizable");
+    Scratch { path: canonical }
+}
+
+fn repo_argument(scratch: &Scratch) -> &str {
+    scratch.path.to_str().expect("scratch path must be valid utf8")
+}
+
+fn gitignore_lines(scratch: &Scratch) -> Vec<String> {
+    std::fs::read_to_string(scratch.path.join(GITIGNORE))
+        .expect("gitignore must be readable")
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn ignored(scratch: &Scratch, path: &str) -> bool {
+    Repository::open(&scratch.path)
+        .expect("repository must be reopenable")
+        .is_path_ignored(Path::new(path))
+        .expect("ignore rules must be evaluable")
+}
+
+#[test]
+fn ignore_file_writes_anchored_escaped_patterns() {
+    let scratch = scratch("ignore-escape");
+    std::fs::create_dir_all(scratch.path.join(DOCUMENT_DIRECTORY))
+        .expect("document directory must be creatable");
+    let seeded = SEEDED_PATTERNS.map(|pattern| format!("{pattern}\n")).concat();
+    std::fs::write(scratch.path.join(GITIGNORE), seeded).expect("seed must be writable");
+    for case in &CASES {
+        std::fs::write(scratch.path.join(case.target), case.target)
+            .expect("target file must be writable");
+    }
+    std::fs::write(scratch.path.join(CASES[2].companion), CASES[2].companion)
+        .expect("companion file must be writable");
+    std::fs::write(scratch.path.join(CASES[3].companion), CASES[3].companion)
+        .expect("companion file must be writable");
+
+    let mut checked = 0usize;
+    for case in &CASES {
+        let companion_before = ignored(&scratch, case.companion);
+        git_engine::ignore_file(repo_argument(&scratch), case.target)
+            .expect("ignore_file must succeed");
+        assert!(ignored(&scratch, case.target), "{} must be ignored", case.target);
+        assert_eq!(
+            ignored(&scratch, case.companion),
+            companion_before,
+            "{} must keep its ignore state",
+            case.companion
+        );
+        checked += 1;
+    }
+
+    assert_eq!(checked, EXPECTED_ESCAPE_CASES);
+    let lines = gitignore_lines(&scratch);
+    assert_eq!(lines.len(), SEEDED_PATTERNS.len() + checked);
+    let written = CASES.iter().filter(|case| lines.iter().any(|line| line == case.pattern)).count();
+    assert_eq!(written, checked);
+}
+
+#[test]
+fn ignore_file_appends_each_pattern_once() {
+    let scratch = scratch("ignore-dedup");
+    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), RAW_BRACKET_PATH)
+        .expect("target file must be writable");
+
+    let mut calls = 0usize;
+    for _ in 0..EXPECTED_DEDUP_CALLS {
+        git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH)
+            .expect("ignore_file must succeed");
+        calls += 1;
+    }
+
+    assert_eq!(calls, EXPECTED_DEDUP_CALLS);
+    let lines = gitignore_lines(&scratch);
+    assert_eq!(lines.len(), EXPECTED_DEDUP_LINES);
+    let matching = lines.iter().filter(|line| *line == ESCAPED_BRACKET_PATTERN).count();
+    assert_eq!(matching, EXPECTED_DEDUP_LINES);
+    assert!(ignored(&scratch, RAW_BRACKET_PATH));
+}
+
+#[test]
+fn ignore_file_does_not_treat_an_unescaped_line_as_the_pattern() {
+    let scratch = scratch("ignore-desync");
+    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), RAW_BRACKET_PATH)
+        .expect("target file must be writable");
+    std::fs::write(scratch.path.join(GITIGNORE), format!("{RAW_BRACKET_PATH}\n"))
+        .expect("seed must be writable");
+    assert!(!ignored(&scratch, RAW_BRACKET_PATH));
+
+    git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH)
+        .expect("ignore_file must succeed");
+
+    let lines = gitignore_lines(&scratch);
+    assert_eq!(lines.len(), EXPECTED_APPENDED_LINES);
+    assert_eq!(lines[EXPECTED_APPENDED_LINES - 1], ESCAPED_BRACKET_PATTERN);
+    assert!(ignored(&scratch, RAW_BRACKET_PATH));
+}
+
+#[test]
+fn ignore_file_separates_a_file_without_a_trailing_newline() {
+    let scratch = scratch("ignore-newline");
+    std::fs::write(scratch.path.join(GITIGNORE), SEEDED_PATTERNS[0])
+        .expect("seed must be writable");
+    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), RAW_BRACKET_PATH)
+        .expect("target file must be writable");
+
+    git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH)
+        .expect("ignore_file must succeed");
+
+    let lines = gitignore_lines(&scratch);
+    assert_eq!(lines.len(), EXPECTED_APPENDED_LINES);
+    assert_eq!(lines[0], SEEDED_PATTERNS[0]);
+    assert_eq!(lines[EXPECTED_APPENDED_LINES - 1], ESCAPED_BRACKET_PATTERN);
+}

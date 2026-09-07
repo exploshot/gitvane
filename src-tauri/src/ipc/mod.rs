@@ -23,6 +23,10 @@ use crate::repository_watch::{RepositoryWatchService, RepositoryWatchSubscriptio
 const APPLICATION_NAME: &str = "GitVane";
 const VALIDATE_REPOSITORY_DIRECTORY_OPERATION: &str = "validate_repository_directory";
 const REPOSITORY_DIRECTORY_REQUIRED: &str = "repository path must identify a directory";
+const OPEN_WORKDIR_FILE_FAILED: &str =
+    "the file could not be opened with the system default application";
+const REVEAL_WORKDIR_FILE_FAILED: &str =
+    "the file could not be revealed in the system file manager";
 
 fn validate_repository_directory(repo_path: &str) -> shared_errors::Result<()> {
     let path = std::path::Path::new(repo_path);
@@ -204,6 +208,30 @@ pub async fn unstage_file(repo_path: String, path: String) -> Result<(), IpcErro
 pub async fn ignore_file(repo_path: String, path: String) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
         git_engine::ignore_file(&repo_path, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        let target = git_engine::resolve_workdir_file(&repo_path, &path)?;
+        tauri_plugin_opener::open_path(target, None::<&str>).map_err(|error| {
+            shared_errors::Error::Ipc { detail: format!("{OPEN_WORKDIR_FILE_FAILED}: {error}") }
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reveal_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        let target = git_engine::resolve_workdir_file(&repo_path, &path)?;
+        tauri_plugin_opener::reveal_item_in_dir(target).map_err(|error| shared_errors::Error::Ipc {
+            detail: format!("{REVEAL_WORKDIR_FILE_FAILED}: {error}"),
+        })
     })
     .await
 }

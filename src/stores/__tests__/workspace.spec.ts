@@ -15,6 +15,26 @@ const ABSENT_TAB = 'tab-absent'
 beforeEach(() => { setActivePinia(createPinia()) })
 
 describe('useWorkspaceStore', () => {
+  it('keeps explorer offsets per tab and removes closed-tab positions', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    expect(store.rememberExplorerScroll(first, 671)).toBe(true)
+    expect(store.rememberExplorerScroll(second, 125)).toBe(true)
+    store.activateTab(first)
+    expect(store.explorerScrollFor(first)).toBe(671)
+    expect(store.explorerScrollFor(second)).toBe(125)
+    store.closeTab(first)
+    expect(store.explorerScrolls[first]).toBeUndefined()
+    expect(store.rememberExplorerScroll(first, 200)).toBe(false)
+    expect(store.explorerScrollFor(second)).toBe(125)
+    const reopened = store.openRepositoryTab(FIRST_REPO)
+    expect(reopened).not.toBe(first)
+    expect(store.explorerScrollFor(reopened)).toBe(0)
+    expect(store.rememberExplorerScroll(reopened, Number.NaN)).toBe(false)
+    expect(store.rememberExplorerScroll(reopened, -1)).toBe(false)
+  })
+
   it('opens one tab per repository path and activates an existing tab instead of duplicating it', () => {
     const store = useWorkspaceStore()
     const first = store.openRepositoryTab(FIRST_REPO)

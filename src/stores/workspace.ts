@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
 import { canonicalRepositoryPath, repositoryTabLabel } from '@/composables/useRepositoryPath'
+import { EXPLORER_SCROLL_START } from '@/constants/explorer'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import {
   FIRST_TAB_SEQUENCE,
@@ -69,6 +70,7 @@ interface WorkspaceStoreState {
   inspectionViews: Record<TabId, WorktreeInspectionViewRecord>
   repositoryViews: Record<TabId, RepositoryTabViewRecord>
   parentTabs: Record<TabId, TabId>
+  explorerScrolls: Record<TabId, number>
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
@@ -79,6 +81,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     inspectionViews: {},
     repositoryViews: {},
     parentTabs: {},
+    explorerScrolls: {},
   }),
   getters: {
     activeTab(state): WorkspaceTab | null {
@@ -149,6 +152,14 @@ export const useWorkspaceStore = defineStore('workspace', {
       const parentId = this.parentTabs[id]
       return parentId === undefined ? null : this.tabFor(parentId)
     },
+    explorerScrollFor(id: TabId): number {
+      return this.explorerScrolls[id] ?? EXPLORER_SCROLL_START
+    },
+    rememberExplorerScroll(id: TabId, offset: number): boolean {
+      if (this.tabFor(id) === null || !Number.isFinite(offset) || offset < EXPLORER_SCROLL_START) return false
+      this.explorerScrolls[id] = offset
+      return true
+    },
     // see NGG-136 unit 6
     setTabAvailability(id: TabId, available: boolean): boolean {
       const tab = this.tabFor(id)
@@ -178,6 +189,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       delete this.inspectionViews[id]
       delete this.repositoryViews[id]
       delete this.parentTabs[id]
+      delete this.explorerScrolls[id]
       for (const [child, parent] of Object.entries(this.parentTabs)) {
         if (parent === id) delete this.parentTabs[child]
       }

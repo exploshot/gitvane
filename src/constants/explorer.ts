@@ -20,6 +20,7 @@ export const EXPLORER_COPY = {
 } as const
 
 export const EXPLORER_UNCHANGED_STATUSES = ['unmodified', 'ignored'] as const
+export const EXPLORER_SCROLL_START = 0
 
 export const EXPLORER_REF_ROW_HEIGHT_PX = 28
 export const EXPLORER_LIST_OVERSCAN_ROWS = 8

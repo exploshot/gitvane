@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
@@ -19,6 +19,7 @@ import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { IpcError, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -49,12 +50,41 @@ const emit = defineEmits<{
 }>()
 
 const store = useRepositoryStore()
+const workspace = useWorkspaceStore()
+const scrollElement = ref<HTMLElement | null>(null)
+let pendingScroll: { owner: string; offset: number } | null = null
 const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError } = storeToRefs(store)
 const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
 watch(() => props.query, value => { if (value !== explorerQuery.value) explorerQuery.value = value }, { immediate: true })
 watch(explorerQuery, value => emit('update:query', value))
 const treesOpen = ref(true)
 const issuesOpen = ref(false)
+
+function rememberScroll(): void {
+  if (pendingScroll !== null || workspace.activeTabId === null || scrollElement.value === null) return
+  workspace.rememberExplorerScroll(workspace.activeTabId, scrollElement.value.scrollTop)
+}
+function cancelScrollRestore(): void {
+  pendingScroll = null
+  rememberScroll()
+}
+async function restoreExplorerScroll(): Promise<void> {
+  const pending = pendingScroll
+  if (pending === null) return
+  await nextTick()
+  if (pendingScroll !== pending || workspace.activeTabId !== pending.owner || props.collapsed) return
+  if (!['ready', 'error'].includes(props.submoduleState) || !['ready', 'error'].includes(worktreeLoadState.value)) return
+  if (scrollElement.value === null) return
+  scrollElement.value.scrollTop = pending.offset
+  pendingScroll = null
+}
+watch(() => workspace.activeTabId, owner => {
+  pendingScroll = owner === null ? null : { owner, offset: workspace.explorerScrollFor(owner) }
+  void restoreExplorerScroll()
+}, { immediate: true, flush: 'sync' })
+watch(() => [props.submoduleState, worktreeLoadState.value, props.collapsed], () => {
+  void restoreExplorerScroll()
+}, { flush: 'post' })
 
 function toggleTrees(): void {
   treesOpen.value = props.collapsed || !treesOpen.value
@@ -128,7 +158,8 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcExplorerAction>
     </nav>
 
-    <div v-show="!collapsed" data-ui="explorer-content" class="min-h-0 flex-1 overflow-y-auto pb-gc-12">
+    <div ref="scrollElement" v-show="!collapsed" data-ui="explorer-content" class="min-h-0 flex-1 overflow-y-auto pb-gc-12"
+      @scroll.passive="rememberScroll" @wheel.passive="cancelScrollRestore" @pointerdown="cancelScrollRestore" @keydown="cancelScrollRestore">
       <section v-if="issuesOpen" data-ui="explorer-issues-panel" class="border-b border-bd p-gc-8 text-gc-11 text-tx3">
         <p class="font-semibold text-tx2">{{ EXPLORER_COPY.issuesUnavailable }}</p>
         <p class="py-gc-4">{{ EXPLORER_COPY.issuesDetail }}</p>

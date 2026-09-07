@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import { useWorkspaceStore } from '@/stores/workspace'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -88,7 +89,69 @@ function mountSidebar(open = false, options: { collapsed?: boolean; managingWork
 
 const ui = (name: string): string => `[data-ui="${name}"]`
 
+function mountScrollingSidebar() {
+  const pinia = createPinia()
+  const workspace = useWorkspaceStore(pinia)
+  const parent = workspace.openRepositoryTab(REPO_PATH)
+  workspace.rememberExplorerScroll(parent, 671)
+  const store = useRepositoryStore(pinia)
+  store.$patch({ repoPath: REPO_PATH, worktreeLoadState: 'ready' })
+  const wrapper = mount(GcWorkspaceSidebar, {
+    props: { submoduleState: 'loading' }, global: { plugins: [pinia] },
+  })
+  const scroller = wrapper.get(ui('explorer-content'))
+  let maximum = 60
+  let offset = maximum
+  Object.defineProperty(scroller.element, 'scrollTop', {
+    configurable: true,
+    get: () => offset,
+    set: value => { offset = Math.min(value, maximum) },
+  })
+  return { workspace, store, parent, wrapper, scroller, renderedRows: () => { maximum = 1000 } }
+}
+
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('restores the exact parent offset after asynchronous submodule rows create enough scroll height', async () => {
+    const { workspace, parent, wrapper, scroller, renderedRows } = mountScrollingSidebar()
+    await flushPromises()
+    await scroller.trigger('scroll')
+    expect(scroller.element.scrollTop).toBe(60)
+    expect(workspace.explorerScrollFor(parent)).toBe(671)
+    renderedRows()
+    await wrapper.setProps({ submodules, submoduleState: 'ready' })
+    await flushPromises()
+    expect(scroller.element.scrollTop).toBe(671)
+  })
+
+  it('does not jump after the user scrolls while restored rows are still loading', async () => {
+    const { workspace, parent, wrapper, scroller, renderedRows } = mountScrollingSidebar()
+    await flushPromises()
+    await scroller.trigger('wheel')
+    scroller.element.scrollTop = 25
+    await scroller.trigger('scroll')
+    renderedRows()
+    await wrapper.setProps({ submodules, submoduleState: 'ready' })
+    await flushPromises()
+    expect(scroller.element.scrollTop).toBe(25)
+    expect(workspace.explorerScrollFor(parent)).toBe(25)
+  })
+
+  it('discards a pending parent restore when another tab becomes active', async () => {
+    const { workspace, store, parent, wrapper, scroller, renderedRows } = mountScrollingSidebar()
+    await flushPromises()
+    const other = workspace.openRepositoryTab(LINKED_PATH)
+    workspace.rememberExplorerScroll(other, 125)
+    workspace.activateTab(parent)
+    workspace.activateTab(other)
+    store.$patch({ repoPath: LINKED_PATH })
+    await flushPromises()
+    renderedRows()
+    await wrapper.setProps({ submodules, submoduleState: 'ready' })
+    await flushPromises()
+    expect(scroller.element.scrollTop).toBe(125)
+    expect(workspace.explorerScrollFor(parent)).toBe(671)
+  })
+
   it('keeps empty and unavailable data explicit without invoking IPC before a repository opens', () => {
     const { wrapper } = mountSidebar()
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRepositoryOpen)

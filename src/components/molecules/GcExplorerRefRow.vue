@@ -13,6 +13,7 @@ const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: Explorer
 function contextActions() {
   const worktree = props.worktrees[0]
   const remote = props.branch.kind === 'remoteBranch'
+  const hasRemoteLink = props.repositoryKey !== null && (remote || props.branch.upstream !== null)
   const unavailableMutation = 'Git mutation is not available from this menu yet.'
   const unavailableIntegration = 'Provider integration is not connected yet.'
   const unavailableView = 'This graph action is not available from this menu yet.'
@@ -54,7 +55,7 @@ function contextActions() {
     ...(!remote ? [{ id: 'rename', label: `Rename ${props.branch.name}`, disabled: true, disabledReason: unavailableMutation }] : []),
     { id: 'separator-copy', label: '', separator: true },
     { id: 'copy-sha', label: 'Copy commit SHA' },
-    { id: 'copy-remote-link', label: remote ? `Copy link to branch: ${props.branch.fullName}` : 'Copy link to branch', disabled: !remote || props.repositoryKey === null, disabledReason: unavailableIntegration },
+    { id: 'copy-remote-link', label: 'Copy link to branch', disabled: !hasRemoteLink, disabledReason: unavailableIntegration },
     { id: 'separator-view', label: '', separator: true },
     { id: 'hide', label: 'Hide', disabled: true, disabledReason: unavailableView },
     { id: 'pin', label: 'Pin to Left', disabled: true, disabledReason: unavailableView },
@@ -74,13 +75,17 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
   else if (action === 'copy-remote-link' && props.repositoryKey !== null) {
-    const remoteName = props.branch.name.split('/')[0]
+    const upstream = props.branch.upstream
+    const remoteRef = remote ? props.branch.name : upstream?.replace(/^refs\/remotes\//, '') ?? ''
+    const separator = remoteRef.indexOf('/')
+    if (separator < 1) return
+    const remoteName = remoteRef.slice(0, separator)
     const remotes = await commands.listRemotes(props.repositoryKey)
     if (remotes.status === 'ok') {
       const remote = remotes.data.find(entry => entry.name === remoteName)
       if (remote !== undefined) {
         const base = remote.sanitizedUrl.replace(/\.git$/, '').replace(/^git@([^:]+):/, 'https://$1/')
-        const branch = props.branch.name.slice(remoteName.length + 1).split('/').map(encodeURIComponent).join('/')
+        const branch = remoteRef.slice(separator + 1).split('/').map(encodeURIComponent).join('/')
         await navigator.clipboard.writeText(`${base}/tree/${branch}`)
       }
     }

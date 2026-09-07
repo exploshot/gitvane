@@ -74,6 +74,27 @@ describe('working changes groups', () => {
     expect(getDiffFileStats).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' }, ['active.ts', 'staged.ts'])
   })
 
+  it('activates the focused staging control with Enter and Space', async () => {
+    const wrapper = create()
+    await wrapper.setProps({ stagingEnabled: true })
+    const action = wrapper.get('[data-staging-verb="stage"]')
+    await action.trigger('keydown', { key: 'Enter' })
+    await action.trigger('keydown', { key: ' ' })
+    expect(wrapper.emitted('mutateFile')).toEqual([['active.ts', 'stage'], ['active.ts', 'stage']])
+  })
+
+  it('keeps side-panel bulk actions in the group headers and file actions out of row flow', async () => {
+    const wrapper = create()
+    await wrapper.setProps({ stagingEnabled: true })
+    const unstaged = wrapper.get(groupSelector('workdirToIndex'))
+    const staged = wrapper.get(groupSelector('indexToHead'))
+    expect(unstaged.get('[data-stage-all]').classes()).toContain('changes-bulk-action-stage')
+    expect(staged.get('[data-unstage-all]').classes()).toContain('changes-bulk-action-unstage')
+    expect(unstaged.get('[data-stage-all]').element.parentElement?.className).toContain('changes-heading')
+    expect(unstaged.get('.changes-file-action-row').classes()).toContain('changes-file-action-row')
+    expect(unstaged.get('.changes-file-action').classes()).toContain('changes-file-action-stage')
+  })
+
   it('retains row identity and counts during revision refresh and discards out-of-order results', async () => {
     const wrapper = create()
     await resolve(0, [file('peer.ts')])

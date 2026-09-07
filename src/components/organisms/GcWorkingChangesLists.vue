@@ -29,8 +29,9 @@ const props = defineProps<{
   collectionRevision?: number
   stagingEnabled?: boolean
 }>()
-const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage'] }>()
+const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = ref(false)
+const bulkProgress = ref<{ verb: 'stage' | 'unstage'; current: number; total: number } | null>(null)
 const query = computed({ get: () => props.query, set: value => emit('update:query', value) })
 const comparisons: WorkingComparison[] = ['workdirToIndex', 'indexToHead']
 const expanded = ref<Record<WorkingComparison, boolean>>({ workdirToIndex: true, indexToHead: true })
@@ -80,9 +81,16 @@ async function mutateAll(comparison: WorkingComparison): Promise<void> {
   const group = groups.value.find(item => item.comparison === comparison)
   if (group === undefined || group.rows.length === 0) return
   bulkPending.value = true
+  bulkProgress.value = { verb: comparison === 'indexToHead' ? 'unstage' : 'stage', current: 0, total: group.rows.length }
   try {
-    for (const row of group.rows) emit('mutateFile', row.path, comparison === 'indexToHead' ? 'unstage' : 'stage')
-  } finally { bulkPending.value = false }
+    for (const [index, row] of group.rows.entries()) {
+      bulkProgress.value = { ...bulkProgress.value, current: index + 1 }
+      emit('mutateFile', row.path, comparison === 'indexToHead' ? 'unstage' : 'stage')
+    }
+  } finally {
+    bulkPending.value = false
+    bulkProgress.value = null
+  }
 }
 
 function fileActions(comparison: WorkingComparison, path: string) {
@@ -93,7 +101,7 @@ function fileActions(comparison: WorkingComparison, path: string) {
     { id: 'copy-path', label: 'Copy file path' },
     { id: verb, label: verb === 'stage' ? 'Stage' : 'Unstage', disabled: props.stagingEnabled !== true, disabledReason: readOnly },
     { id: 'separator-files', label: '', separator: true },
-    { id: 'ignore', label: 'Ignore', disabled: true, disabledReason: 'Ignore rules are not available from this menu yet.' },
+    { id: 'ignore', label: 'Ignore', disabled: props.stagingEnabled !== true, disabledReason: props.stagingEnabled === true ? undefined : 'This History view inspector is read-only.' },
     { id: 'stash', label: 'Stash file', disabled: true, disabledReason: readOnly },
     { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External diff-tool selection is not connected yet.' },
     { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor selection is not connected yet.' },
@@ -111,8 +119,32 @@ async function chooseFileAction(action: string, path: string, comparison: Workin
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
   else if (action === 'stage' && props.stagingEnabled === true) emit('mutateFile', path, 'stage')
   else if (action === 'unstage' && props.stagingEnabled === true) emit('mutateFile', path, 'unstage')
+  else if (action === 'ignore' && props.stagingEnabled === true) emit('ignoreFile', path)
   else if (action === 'default-program') await openPath(`${props.repoPath}/${path}`)
   else if (action === 'finder') await revealItemInDir(`${props.repoPath}/${path}`)
+}
+
+function activateFileAction(event: KeyboardEvent, action: string, path: string, comparison: WorkingComparison): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  void chooseFileAction(action, path, comparison)
+}
+
+function onFileShortcut(event: KeyboardEvent, path: string, comparison: WorkingComparison): void {
+  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  if (props.stagingEnabled !== true || bulkPending.value) return
+  event.preventDefault()
+  void chooseFileAction(event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', path, comparison)
+}
+
+function onSelectedFileShortcut(event: KeyboardEvent): void {
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
+  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  if (props.stagingEnabled !== true || bulkPending.value || props.selectedPath === null) return
+  const group = groups.value.find(item => item.active && item.rows.some(row => row.path === props.selectedPath))
+  if (group === undefined) return
+  event.preventDefault()
+  void chooseFileAction(event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', props.selectedPath, group.comparison)
 }
 async function loadPeer(): Promise<void> {
   const request = ++generation
@@ -153,8 +185,11 @@ onScopeDispose(() => { generation += 1 })
 </script>
 
 <template>
-  <div class="working-changes-lists" data-working-changes-lists>
+  <div class="working-changes-lists" data-working-changes-lists @keydown="onSelectedFileShortcut">
     <GcFileSearch v-model="query" :matched="matched" :total="total" />
+    <p v-if="bulkProgress" role="status" class="changes-bulk-progress">
+      {{ bulkProgress.verb === 'stage' ? 'Staging' : 'Unstaging' }} {{ bulkProgress.current }} of {{ bulkProgress.total }}…
+    </p>
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] }" :data-comparison="group.comparison">
       <div class="changes-heading" role="button" tabindex="0" :aria-expanded="expanded[group.comparison]" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]" @keydown.enter.prevent="expanded[group.comparison] = !expanded[group.comparison]" @keydown.space.prevent="expanded[group.comparison] = !expanded[group.comparison]">
         <span aria-hidden="true">{{ expanded[group.comparison] ? '▾' : '▸' }}</span>
@@ -166,7 +201,7 @@ onScopeDispose(() => { generation += 1 })
       </div>
       <div v-show="expanded[group.comparison]" :ref="element => setViewport(group.comparison, element)" class="changes-files">
         <GcContextMenu v-for="row in group.rows" :key="row.path" :actions="fileActions(group.comparison, row.path)" @select="chooseFileAction($event, row.path, group.comparison)">
-          <div class="changes-file-action-row">
+          <div class="changes-file-action-row" @keydown="onFileShortcut($event, row.path, group.comparison)">
             <GcCommitFileRow :file="row.file" :path="row.path" :stats="group.stats[row.path]" :updating="group.updating?.has(row.path) ?? false" :selected="group.active && row.path === selectedPath" @select="path => emit('select', path, group.comparison)" />
             <button
               type="button"
@@ -177,6 +212,7 @@ onScopeDispose(() => { generation += 1 })
               :title="stagingEnabled === true ? undefined : 'This History view inspector is read-only.'"
               :data-staging-verb="group.comparison === 'workdirToIndex' ? 'stage' : 'unstage'"
               @click="chooseFileAction(group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
+              @keydown="activateFileAction($event, group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
             >{{ group.comparison === 'workdirToIndex' ? '+' : '−' }}</button>
           </div>
         </GcContextMenu>
@@ -192,6 +228,7 @@ onScopeDispose(() => { generation += 1 })
 
 <style scoped>
 .working-changes-lists { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.changes-bulk-progress { flex: none; padding: var(--gc-size-5) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); font-size: var(--gc-size-11); }
 .changes-group { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .changes-group.collapsed { flex: none; }
 .changes-heading { display: flex; align-items: center; flex: none; gap: var(--gc-size-6); height: var(--gc-size-32); padding: 0 var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); color: var(--gc-tx2); font-size: var(--gc-size-12); text-align: left; }
@@ -205,8 +242,7 @@ onScopeDispose(() => { generation += 1 })
 .changes-file-action-row { display: flex; min-width: 0; align-items: center; }
 .changes-file-action-row :deep([data-commit-file-row]) { min-width: 0; flex: 1; }
 .changes-file-action { width: 0; height: var(--gc-size-28); flex: none; margin-right: 0; overflow: hidden; border: 0 solid currentColor; border-radius: var(--gc-size-4); background: var(--gc-panel); font-size: var(--gc-size-15); font-weight: 700; line-height: 1; opacity: 0; pointer-events: none; transition: width 140ms ease, margin-right 140ms ease, opacity 100ms ease, border-width 140ms ease; }
-.changes-file-action-row:hover .changes-file-action, .changes-file-action-row:focus-within .changes-file-action { width: var(--gc-size-28); margin-right: var(--gc-size-4); border-width: var(--gc-size-1); opacity: 1; pointer-events: auto; }
-.changes-file-action-row:hover .changes-file-action, .changes-file-action-row:focus-within .changes-file-action { visibility: visible; }
+.changes-file-action-row:hover .changes-file-action, .changes-file-action-row:has(.changes-file-action:focus-visible) .changes-file-action { width: var(--gc-size-28); margin-right: var(--gc-size-4); border-width: var(--gc-size-1); opacity: 1; pointer-events: auto; }
 .changes-file-action-stage { color: var(--gc-green); }
 .changes-file-action-unstage { color: var(--gc-red); }
 .changes-file-action:hover:not(:disabled) { background: var(--gc-elev); }

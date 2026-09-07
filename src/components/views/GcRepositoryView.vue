@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { commands } from '@/types/generated/bindings'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -43,7 +44,7 @@ import type { WorktreeViewState } from '@/types/generated/bindings'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
-import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
+import { CHANGES_VIEW_ENABLED, REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
@@ -130,6 +131,21 @@ const comparisonLabel = computed(() => inspectionPath.value !== null
 const inspectorEntries = computed(() => inspectionPath.value !== null ? inspectionFiles.value : diffFileSummaries.value)
 const fileQuery = ref('')
 const workingComparison = computed<WorkingComparison>(() => inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex')
+function onWorkspaceStagingShortcut(event: KeyboardEvent): void {
+  if (event.defaultPrevented) return
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) return
+  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  if (!canStage.value || workingDiffPath.value === null) return
+  event.preventDefault()
+  const verb = event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage'
+  void repository.mutateFile(workingDiffPath.value, verb)
+}
+function onWorkspaceKeydown(event: KeyboardEvent): void {
+  viewPersistence.interact(event)
+  onWorkspaceStagingShortcut(event)
+}
+onMounted(() => window.addEventListener('keydown', onWorkspaceStagingShortcut))
+onBeforeUnmount(() => window.removeEventListener('keydown', onWorkspaceStagingShortcut))
 watch(() => [repository.activeTabId, repoPath.value, inspectionPath.value], (current, previous) => {
   if (previous && current.every((value, index) => value === previous[index])) return
   fileQuery.value = '' })
@@ -146,6 +162,7 @@ async function focusCommit(): Promise<void> {
   commitComposer.value?.focus()
 }
 async function showChanges(): Promise<void> {
+  if (!CHANGES_VIEW_ENABLED) { showHistory(); return }
   graphReveal.value = null
   inspection.close()
   submodules.clearInspection()
@@ -201,6 +218,12 @@ async function selectChangesFile(path: string, comparison: WorkingComparison): P
     repository.setDiffTarget({ kind: comparison })
     await repository.loadDiff(false, null, path)
   }
+}
+async function ignoreWorkingFile(path: string): Promise<void> {
+  if (repoPath.value === null || inspectionPath.value !== null) return
+  const result = await commands.ignoreFile(repoPath.value, path)
+  if (result.status === 'error') repository.stagingError = result.error
+  else await Promise.all([repository.refreshStagingStatus(), repository.loadDiff(false)])
 }
 function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {
@@ -277,7 +300,7 @@ function snapshotRepositoryView(): RepositoryTabViewRecord {
   }
 }
 function applyRepositoryView(view: RepositoryTabViewRecord | null): void {
-  tab.value = view?.surface ?? 'history'
+  tab.value = view?.surface === 'changes' && !CHANGES_VIEW_ENABLED ? 'history' : view?.surface ?? 'history'
   search.value = view?.search ?? ''
   graphReveal.value = view?.graphReveal ?? null
   workingPath.value = view?.workingPath ?? null
@@ -403,7 +426,7 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   leftCollapsed.value = state.layout.explorerCollapsed
   rightCollapsed.value = state.layout.inspectorCollapsed
   diffClosed.value = state.layout.diffClosed
-  tab.value = state.surface
+  tab.value = state.surface === 'changes' && !CHANGES_VIEW_ENABLED ? 'history' : state.surface
   if (state.graphReveal !== null) {
     const reveal = state.graphReveal
     const exists = reveal.kind === 'commit' ? repository.commitGraph.some(commit => commit.sha === reveal.sha)
@@ -435,7 +458,7 @@ watch(tab, async value => {
 </script>
 
 <template>
-  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="viewPersistence.interact">
+  <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <header class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent">‹ {{ parentTab.label }}</button>
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
@@ -473,7 +496,7 @@ watch(tab, async value => {
         <section class="repo-center" :aria-label="copy.history">
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ copy.history }}</button>
-            <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
+            <button v-if="CHANGES_VIEW_ENABLED" data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
@@ -518,7 +541,8 @@ watch(tab, async value => {
                 :loading="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'"
                 :revision="repository.refreshRevision" :collection-revision="inspectionPath === null ? repository.diffGeneration : repository.worktreeGeneration" @select="selectChangesFile"
                 @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)"
-                @mutate-file="(path, verb) => repository.mutateFile(path, verb)" />
+                @mutate-file="(path, verb) => repository.mutateFile(path, verb)"
+                @ignore-file="ignoreWorkingFile" />
             </template>
           </div>
           <div v-if="!rightCollapsed && inspectionPath === null && selectedSha === null && repoPath !== null" class="inspector-composer">

@@ -114,3 +114,5 @@ export const REPOSITORY_SURFACE_COPY = {
   preview: 'Result preview',
   noPreview: 'Prepare a rebase plan to preview the resulting commits.',
 } as const
+
+export const CHANGES_VIEW_ENABLED = false

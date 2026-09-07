@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
+import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
@@ -72,6 +74,26 @@ const selectedFilePath = computed(() => {
   const file = selectedDiffFile.value
   return file === undefined ? null : diffFilePath(file)
 })
+
+function fileActions(path: string) {
+  return [
+    { id: 'inspect', label: 'Open diff' },
+    { id: 'copy-path', label: 'Copy file path' },
+    { id: 'default-program', label: 'Open file in default program' },
+    { id: 'finder', label: 'Show in Finder' },
+    { id: 'separator', label: '', separator: true },
+    { id: 'patch', label: 'Create patch from file changes', disabled: true, disabledReason: 'Patch export is not available from this menu yet.' },
+    { id: 'edit', label: 'Edit file', disabled: true, disabledReason: 'Committed files are read-only in History.' },
+    { id: 'delete', label: 'Delete file', disabled: true, disabledReason: `Deleting ${path} is not available from this menu yet.`, destructive: true },
+  ]
+}
+
+async function chooseFileAction(action: string, path: string): Promise<void> {
+  if (action === 'inspect') await store.selectPath(path)
+  else if (action === 'copy-path') await navigator.clipboard.writeText(path)
+  else if (action === 'default-program' && store.repoPath !== null) await openPath(`${store.repoPath}/${path}`)
+  else if (action === 'finder' && store.repoPath !== null) await revealItemInDir(`${store.repoPath}/${path}`)
+}
 </script>
 
 <template>
@@ -127,15 +149,15 @@ const selectedFilePath = computed(() => {
         <p v-if="commitDiffLoadState === 'loading'" role="status" class="px-gc-16 text-gc-12 text-tx3">{{ DIFF_COPY.loading }}</p>
         <p v-if="commitDiffError !== null" role="alert" class="px-gc-16 text-gc-12 text-red">{{ commitDiffError.code }}: {{ commitDiffError.message }}</p>
         <div class="py-gc-6">
-          <GcCommitFileRow
-            v-for="entry in pathedFiles"
-            :key="entry.path"
-            :file="entry.file"
-            :path="entry.path"
-            :stats="counts[entry.path]" :updating="fileStats.updating.value.has(entry.path)"
-            :selected="entry.path === selectedPath"
-            @select="store.selectPath($event)"
-          />
+          <GcContextMenu v-for="entry in pathedFiles" :key="entry.path" :actions="fileActions(entry.path)" @select="chooseFileAction($event, entry.path)">
+            <GcCommitFileRow
+              :file="entry.file"
+              :path="entry.path"
+              :stats="counts[entry.path]" :updating="fileStats.updating.value.has(entry.path)"
+              :selected="entry.path === selectedPath"
+              @select="store.selectPath($event)"
+            />
+          </GcContextMenu>
         </div>
         <GcCommitDiffPreview
           v-if="inlineDiff && selectedDiffFile !== undefined && selectedFilePath !== null"

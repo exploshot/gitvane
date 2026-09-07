@@ -18,6 +18,7 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/re
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
 
 withDefaults(defineProps<{ selectedKey?: string | null }>(), { selectedKey: null })
 
@@ -33,6 +34,8 @@ watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
 const listRef = ref<HTMLElement | null>(null)
 const scrollbarWidth = useScrollbarWidth(listRef)
 const bulkPending = ref(false)
+const bulkProgress = ref<{ verb: 'stage' | 'unstage'; current: number; total: number } | null>(null)
+const bulkFailures = ref<Array<{ path: string; message: string }>>([])
 
 const stageableRows = () => rows.value.filter(row => row.group !== 'staged')
 const unstageableRows = () => rows.value.filter(row => row.group === 'staged')
@@ -43,10 +46,17 @@ async function mutateAll(kind: 'stage' | 'unstage'): Promise<void> {
   const targets = (kind === 'stage' ? stageableRows() : unstageableRows()).map(row => row.entry.path)
   if (targets.length === 0) return
   bulkPending.value = true
+  bulkFailures.value = []
+  bulkProgress.value = { verb: kind, current: 0, total: targets.length }
   try {
-    for (const path of targets) await store.mutateFile(path, kind)
+    for (const [index, path] of targets.entries()) {
+      bulkProgress.value = { verb: kind, current: index + 1, total: targets.length }
+      await store.mutateFile(path, kind)
+      if (store.stagingError !== null) bulkFailures.value.push({ path, message: store.stagingError.message })
+    }
   } finally {
     bulkPending.value = false
+    bulkProgress.value = null
   }
 }
 
@@ -57,7 +67,7 @@ function fileActions(group: RepositoryStatusGroup, path: string) {
     { id: 'inspect', label: 'Open diff' },
     { id: 'copy-path', label: 'Copy file path' },
     { id: 'separator-files', label: '', separator: true },
-    { id: 'ignore', label: 'Ignore', disabled: true, disabledReason: 'Ignore rules are not available from this menu yet.' },
+    { id: 'ignore', label: 'Ignore' },
     { id: 'stash', label: 'Stash file', disabled: true, disabledReason: 'File-level stashing is not available from this menu yet.' },
     { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External diff-tool selection is not connected yet.' },
     { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor selection is not connected yet.' },
@@ -74,8 +84,30 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
   if (action === 'stage' || action === 'unstage') await store.mutateFile(path, action)
   else if (action === 'inspect') emit('select', path, group)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
+  else if (action === 'ignore' && repoPath.value !== null) {
+    const result = await commands.ignoreFile(repoPath.value, path)
+    if (result.status === 'error') store.stagingError = result.error
+    else await Promise.all([store.refreshStagingStatus(), store.loadDiff(false)])
+  }
   else if (action === 'default-program' && repoPath.value !== null) await openPath(`${repoPath.value}/${path}`)
   else if (action === 'finder' && repoPath.value !== null) await revealItemInDir(`${repoPath.value}/${path}`)
+}
+
+function onFileShortcut(event: KeyboardEvent, path: string, group: RepositoryStatusGroup): void {
+  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  if (bulkPending.value) return
+  event.preventDefault()
+  void chooseFileAction(group === 'staged' || event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', path, group)
+}
+
+function onSelectedFileShortcut(event: KeyboardEvent): void {
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
+  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  if (bulkPending.value || props.selectedKey === null) return
+  const row = rows.value.find(item => item.key === props.selectedKey)
+  if (row === undefined) return
+  event.preventDefault()
+  void chooseFileAction(event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', row.entry.path, row.group)
 }
 </script>
 
@@ -84,8 +116,16 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
     :aria-label="REPOSITORY_STATUS_COPY.heading"
     :aria-busy="loadState === 'loading'"
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg font-sans"
+    @keydown="onSelectedFileShortcut"
   >
     <p v-if="stagingError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
+      <p v-if="bulkProgress" role="status" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-tx2">
+        {{ bulkProgress.verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage }} {{ bulkProgress.current }} of {{ bulkProgress.total }}…
+      </p>
+      <div v-if="bulkFailures.length > 0" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">
+        <p>{{ bulkFailures.length }} file{{ bulkFailures.length === 1 ? '' : 's' }} failed.</p>
+        <p v-for="failure in bulkFailures" :key="failure.path">{{ failure.path }}: {{ failure.message }}</p>
+      </div>
     <template v-if="loadState === 'ready' && valid">
       <GcFileSearch v-model="query" :matched="filtered.length" :total="rows.length" />
       <p v-if="!clean && query.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>
@@ -107,6 +147,7 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
             :key="row.key"
             :actions="fileActions(row.group, row.entry.path)"
             @select="chooseFileAction($event, row.entry.path, row.group)"
+            @keydown="onFileShortcut($event, row.entry.path, row.group)"
           >
             <GcWorkingTreeRow
               :group="row.group"

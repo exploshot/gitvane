@@ -68,6 +68,38 @@ pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     index.write().map_err(|err| staging_err("index_write", err))
 }
 
+pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    validated_repo_path(&repo, path)?;
+    let workdir = repo.workdir().ok_or_else(|| Error::Validation {
+        reason: "repository must have a working directory".to_string(),
+    })?;
+    let gitignore = workdir.join(".gitignore");
+    let existing = match std::fs::read_to_string(&gitignore) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(Error::Repo {
+            operation: "read_gitignore",
+            path: Some(gitignore.clone()),
+            detail: error.to_string(),
+        }),
+    };
+    if existing.lines().any(|line| line.trim() == path) {
+        return Ok(());
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(path);
+    updated.push('\n');
+    std::fs::write(&gitignore, updated).map_err(|error| Error::Repo {
+        operation: "write_gitignore",
+        path: Some(gitignore),
+        detail: error.to_string(),
+    })
+}
+
 pub fn stage_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
     apply_selection(repo_path, selection, false, false, ApplyLocation::Index)
 }

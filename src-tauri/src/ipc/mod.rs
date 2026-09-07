@@ -201,6 +201,15 @@ pub async fn unstage_file(repo_path: String, path: String) -> Result<(), IpcErro
 
 #[tauri::command]
 #[specta::specta]
+pub async fn ignore_file(repo_path: String, path: String) -> Result<(), IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        git_engine::ignore_file(&repo_path, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn stage_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
         git_engine::stage_hunk(&repo_path, &selection)

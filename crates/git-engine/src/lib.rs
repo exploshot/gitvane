@@ -53,7 +53,7 @@ pub use remotes::{
     RefUpdate, RemoteEntry,
 };
 pub use repository::repository_identity;
-pub use staging::{discard_hunk, stage_file, stage_hunk, unstage_file, unstage_hunk};
+pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use status::get_repository_status;
 pub use submodules::{inspect_submodule, list_submodules};
 pub use watch_paths::repository_watch_paths;

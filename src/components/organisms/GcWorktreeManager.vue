@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
@@ -11,9 +12,11 @@ import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { TabId } from '@/stores/workspace'
 
 const store = useRepositoryStore()
+const navigation = useRepositoryNavigation()
 const {
   repoPath, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
   worktreeMutationPending, worktreeConfirmation,
@@ -38,6 +41,11 @@ async function createWorktree(): Promise<void> {
   const scope = store.activeTabId
   const { name, path, branch } = worktreeDraft.value
   if (await store.addWorktree(name, path, branch, scope)) store.resetWorktreeDraft(scope)
+}
+
+async function chooseWorktreeAction(action: string, path: string): Promise<void> {
+  if (action === 'open') await navigation.openPath(path)
+  if (action === 'remove') store.requestWorktreeRemoval(path)
 }
 </script>
 
@@ -99,14 +107,16 @@ async function createWorktree(): Promise<void> {
           <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>
           <p v-if="worktreeRows.length === 0" class="text-tx3">{{ WORKTREE_COPY.empty }}</p>
           <ul v-else class="flex flex-col gap-gc-12">
-            <li
-              v-for="row in worktreeRows"
-              :key="row.worktree.path"
-              :data-worktree-path="row.worktree.path"
-              :data-current="row.state?.isCurrent === true"
-              class="overflow-hidden rounded-gc-8 border"
-              :class="row.state?.isCurrent ? 'border-ac bg-acbg' : 'border-bd bg-panel'"
-            >
+            <GcContextMenu v-for="row in worktreeRows" :key="row.worktree.path" :actions="[
+              { id: 'open', label: WORKTREE_COPY.open, disabled: busy },
+              { id: 'remove', label: WORKTREE_COPY.remove, disabled: busy || row.worktree.locked || row.state?.locked === true || row.state?.isCurrent === true, destructive: true },
+            ]" @select="chooseWorktreeAction($event, row.worktree.path)">
+              <li
+                :data-worktree-path="row.worktree.path"
+                :data-current="row.state?.isCurrent === true"
+                class="overflow-hidden rounded-gc-8 border"
+                :class="row.state?.isCurrent ? 'border-ac bg-acbg' : 'border-bd bg-panel'"
+              >
               <div class="flex flex-col gap-gc-8 p-gc-12">
                 <p class="break-all font-mono">{{ row.worktree.path }}</p>
                 <p class="break-all text-tx2">{{ row.worktree.branchName === null ? WORKTREE_COPY.detached : row.worktree.branchName }}</p>
@@ -131,7 +141,8 @@ async function createWorktree(): Promise<void> {
                 </div>
               </div>
               <GcWorktreeStatus v-if="row.state !== null" :status="row.state.status" />
-            </li>
+              </li>
+            </GcContextMenu>
           </ul>
         </template>
       </template>

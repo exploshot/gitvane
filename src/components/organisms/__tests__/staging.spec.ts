@@ -116,6 +116,19 @@ describe('NGG-80 staging surfaces', () => {
     expect(wrapper.get('[data-status-group="untracked"]').text()).toContain('new.ts')
   })
 
+  it('stages all unstaged files and unstages all staged files through file mutations', async () => {
+    const { store, global } = setup()
+    const wrapper = mount(GcRepositoryStatusPanel, { global })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue()
+    await wrapper.get('[data-stage-all]').trigger('click')
+    expect(mutate).toHaveBeenCalledWith('unstaged.ts', 'stage')
+    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')
+    await wrapper.get('[data-unstage-all]').trigger('click')
+    expect(mutate).toHaveBeenCalledWith('staged.ts', 'unstage')
+    expect(mutate).toHaveBeenCalledTimes(3)
+    expect(wrapper.findAll('[data-staging-verb="stage"]').length).toBeGreaterThan(0)
+  })
+
   it.each<{ target: DiffTarget; verbs: string[] }>([
     { target: { kind: 'workdirToIndex' }, verbs: ['stage', 'discard'] },
     { target: { kind: 'indexToHead' }, verbs: ['unstage'] },

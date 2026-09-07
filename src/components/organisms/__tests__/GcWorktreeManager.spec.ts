@@ -8,6 +8,7 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeDraft } from '@/stores/repository'
 import type { RepositoryStatus, Worktree } from '@/types/generated/bindings'
 
@@ -54,6 +55,7 @@ beforeEach(() => {
 async function mountManager() {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  const workspace = useWorkspaceStore(pinia)
   store.repoPath = current.path
   const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
@@ -61,7 +63,7 @@ async function mountManager() {
   const rows = wrapper.findAll('[data-worktree-path]')
   expect(rows.length).toBeGreaterThan(0)
   expect(rows).toHaveLength(records.length)
-  return { wrapper, store }
+  return { wrapper, store, workspace }
 }
 
 type ManagerWrapper = Awaited<ReturnType<typeof mountManager>>['wrapper']
@@ -102,6 +104,34 @@ function button(wrapper: ManagerWrapper, label: string) {
 }
 
 describe('GcWorktreeManager', () => {
+  it('offers meaningful worktree actions from the context menu', async () => {
+    const { wrapper, store, workspace } = await mountManager()
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    await row.trigger('contextmenu', { clientX: 40, clientY: 40 })
+    const menu = wrapper.get('[role="menu"]')
+    expect(menu.text()).toContain(WORKTREE_COPY.open)
+    expect(menu.text()).toContain(WORKTREE_COPY.remove)
+    await menu.get('button').trigger('click')
+    await flushPromises()
+    expect(workspace.repositoryTabFor(linked.path)).not.toBeNull()
+
+    await wrapper.get(`[data-worktree-path="${linked.path}"]`).trigger('contextmenu', { clientX: 40, clientY: 40 })
+    const remove = wrapper.get('[role="menu"]').findAll('button')
+      .find((button) => button.text() === WORKTREE_COPY.remove)
+    if (remove === undefined) throw new Error('Missing remove context-menu action')
+    await remove.trigger('click')
+    await flushPromises()
+    expect(store.worktreeConfirmation?.kind).toBe('remove')
+
+    const currentRow = wrapper.get(`[data-worktree-path="${current.path}"]`)
+    await currentRow.trigger('contextmenu', { clientX: 40, clientY: 40 })
+    const currentRemove = wrapper.get('[role="menu"]').findAll('button')
+      .find((button) => button.text() === WORKTREE_COPY.remove)
+    expect(currentRemove?.attributes('disabled')).toBeDefined()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+  })
+
   it('renders locked as its own state', async () => {
     const { wrapper } = await mountManager()
     const badges = wrapper.findAll('[data-worktree-state="locked"]')

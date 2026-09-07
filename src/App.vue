@@ -36,13 +36,27 @@ function onKeydown(event: KeyboardEvent): void {
   shell.openSettings()
 }
 
+function onContextMenu(event: MouseEvent): void {
+  event.preventDefault()
+}
+
+function onMouseDown(event: MouseEvent): void {
+  if (event.button !== 2) return
+  event.preventDefault()
+  window.getSelection()?.removeAllRanges()
+}
+
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
+  document.addEventListener('mousedown', onMouseDown, true)
+  document.addEventListener('contextmenu', onContextMenu)
   if (await settings.load()) await restoreSession()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('mousedown', onMouseDown, true)
+  document.removeEventListener('contextmenu', onContextMenu)
 })
 
 </script>
@@ -55,3 +69,11 @@ onBeforeUnmount(() => {
     <template #statusbar><GcStatusBar /></template>
   </GcAppShell>
 </template>
+
+<style>
+button,
+[role='button'] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+</style>

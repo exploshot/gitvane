@@ -4,6 +4,7 @@ import { nextTick, ref, watch } from 'vue'
 
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
@@ -11,6 +12,7 @@ import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { useExplorer } from '@/composables/useExplorer'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { EXPLORER_COPY } from '@/constants/explorer'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
@@ -51,6 +53,7 @@ const emit = defineEmits<{
 
 const store = useRepositoryStore()
 const workspace = useWorkspaceStore()
+const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
 const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError } = storeToRefs(store)
@@ -94,6 +97,28 @@ function toggleTrees(): void {
 function toggleIssues(): void {
   issuesOpen.value = props.collapsed || !issuesOpen.value
   if (props.collapsed) emit('toggleCollapsed')
+}
+
+function worktreeContextActions(tree: typeof trees.value[number]) {
+  return [
+    { id: 'inspect', label: 'Open this worktree' },
+    { id: 'open-new-tab', label: 'Open worktree in new tab' },
+    { id: 'separator-remove', label: '', separator: true },
+    {
+      id: 'remove', label: WORKTREE_COPY.remove,
+      disabled: tree.row.state?.isCurrent === true || tree.row.worktree.locked || tree.row.state?.locked === true,
+      destructive: true,
+    },
+    { id: 'remove-branch', label: 'Remove worktree and delete branch', disabled: true, disabledReason: 'Deleting the associated branch is not available yet.', destructive: true },
+    { id: 'separator-lock', label: '', separator: true },
+    { id: 'lock', label: 'Lock this worktree', disabled: true, disabledReason: 'Worktree locking is not available yet.' },
+  ]
+}
+
+async function chooseWorktreeAction(action: string, path: string): Promise<void> {
+  if (action === 'inspect') emit('inspectWorktree', path)
+  else if (action === 'open-new-tab') await navigation.openPath(path)
+  else if (action === 'remove') store.requestWorktreeRemoval(path)
 }
 
 watch(repoPath, () => {
@@ -236,22 +261,24 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             <p v-if="worktreeLoadState === 'loading'" role="status" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ WORKTREE_COPY.loading }}</p>
             <p v-else-if="worktreeError" role="alert" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ worktreeError.message }}</p>
             <p v-else-if="trees.length === 0" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noWorktrees }}</p>
-            <div v-for="tree in trees" :key="tree.row.worktree.path" data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5">
-              <GcExplorerAction
-                :label="tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
-                :title="tree.row.worktree.path"
-                :active="tree.row.state?.isCurrent === true"
-                :aria-current="tree.row.state?.isCurrent ? 'true' : undefined"
-                icon="worktree"
-                data-ui="explorer-inspect-worktree"
-                @click="emit('inspectWorktree', tree.row.worktree.path)"
-              >
-                <GcIcon v-if="tree.row.state?.isCurrent" name="check" size="branch" />
-              </GcExplorerAction>
-              <p :title="tree.row.worktree.path" class="truncate pl-gc-22 pr-gc-4 text-gc-10 text-tx3">{{ tree.row.worktree.path }}</p>
-              <GcExplorerWorktreeBadge :path="tree.row.worktree.path" :dirty-count="tree.dirtyCount" class="ml-gc-22" @inspect="emit('inspectWorktree', $event)" />
-              <p v-if="tree.row.error" role="status" class="break-words px-gc-8 text-gc-10 text-red">{{ tree.row.error.message }}</p>
-            </div>
+            <GcContextMenu v-for="tree in trees" :key="tree.row.worktree.path" :actions="worktreeContextActions(tree)" @select="chooseWorktreeAction($event, tree.row.worktree.path)">
+              <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5">
+                <GcExplorerAction
+                  :label="tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
+                  :title="tree.row.worktree.path"
+                  :active="tree.row.state?.isCurrent === true"
+                  :aria-current="tree.row.state?.isCurrent ? 'true' : undefined"
+                  icon="worktree"
+                  data-ui="explorer-inspect-worktree"
+                  @click="emit('inspectWorktree', tree.row.worktree.path)"
+                >
+                  <GcIcon v-if="tree.row.state?.isCurrent" name="check" size="branch" />
+                </GcExplorerAction>
+                <p :title="tree.row.worktree.path" class="truncate pl-gc-22 pr-gc-4 text-gc-10 text-tx3">{{ tree.row.worktree.path }}</p>
+                <GcExplorerWorktreeBadge :path="tree.row.worktree.path" :dirty-count="tree.dirtyCount" class="ml-gc-22" @inspect="emit('inspectWorktree', $event)" />
+                <p v-if="tree.row.error" role="status" class="break-words px-gc-8 text-gc-10 text-red">{{ tree.row.error.message }}</p>
+              </div>
+            </GcContextMenu>
           </slot>
         </div>
       </section>

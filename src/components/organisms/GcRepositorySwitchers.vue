@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { trapTab } from '@/composables/useFocusTrap'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -108,6 +109,13 @@ async function chooseBranch(branch: BranchRef): Promise<void> {
     close(true)
   }
 }
+
+function branchContextActions(branch: BranchRef) {
+  const occupied = occupiedPath(branch)
+  return [
+    { id: 'choose', label: branch.isHead ? copy.current : occupied === null ? copy.checkout : copy.openWorktree, disabled: branch.isHead || branchBusy.value },
+  ]
+}
 onBeforeUnmount(removeListeners)
 </script>
 
@@ -149,10 +157,12 @@ onBeforeUnmount(removeListeners)
         </template>
         <template v-else>
           <GcTooltip v-for="branch in branches" :key="branch.fullName" v-slot="{ describedBy }" :text="[branch.name, occupiedPath(branch)].filter(Boolean).join('\n')">
-          <button type="button" :aria-describedby="describedBy" data-switch-option :data-branch-target="branch.fullName" :disabled="branchBusy" @click="chooseBranch(branch)">
-            <GcIcon :name="occupiedPath(branch) ? 'worktree' : 'branch'" size="control" /><span><b>{{ branch.name }}</b><small v-if="occupiedPath(branch)">{{ occupiedPath(branch) }}</small></span>
-            <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
-          </button>
+          <GcContextMenu :actions="branchContextActions(branch)" @select="chooseBranch(branch)">
+            <button type="button" :aria-describedby="describedBy" data-switch-option :data-branch-target="branch.fullName" :disabled="branchBusy" @click="chooseBranch(branch)">
+              <GcIcon :name="occupiedPath(branch) ? 'worktree' : 'branch'" size="control" /><span><b>{{ branch.name }}</b><small v-if="occupiedPath(branch)">{{ occupiedPath(branch) }}</small></span>
+              <em>{{ branch.isHead ? copy.current : occupiedPath(branch) ? copy.openWorktree : copy.checkout }}</em>
+            </button>
+          </GcContextMenu>
           </GcTooltip>
           <p v-if="!branches.length">{{ copy.noBranches }}</p>
         </template>

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useId, watch } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcGraphRefMenu from '@/components/organisms/GcGraphRefMenu.vue'
 import { graphGridTemplate } from '@/composables/useGraphColumns'
@@ -162,6 +163,37 @@ function onRowClick(event: MouseEvent): void {
   emit('select', props.commit.sha)
 }
 
+function commitActions() {
+  const unavailableMutation = 'Commit history mutation is not available from this menu yet.'
+  const unavailableIntegration = 'Provider integration is not connected yet.'
+  return [
+    { id: 'select', label: 'Select commit' },
+    { id: 'copy-sha', label: 'Copy commit SHA' },
+    { id: 'separator-branch', label: '', separator: true },
+    { id: 'pull', label: 'Pull (fast-forward if possible)', disabled: true, disabledReason: 'Pull is available from the repository command bar.' },
+    { id: 'push', label: 'Push', disabled: true, disabledReason: 'Push is available from the repository command bar.' },
+    { id: 'create-branch', label: 'Create branch here', disabled: true, disabledReason: unavailableMutation },
+    { id: 'reset', label: 'Reset current branch to this commit', disabled: true, disabledReason: unavailableMutation },
+    { id: 'separator-history', label: '', separator: true },
+    { id: 'edit-message', label: 'Edit commit message', disabled: true, disabledReason: unavailableMutation },
+    { id: 'revert', label: 'Revert commit', disabled: true, disabledReason: unavailableMutation, destructive: true },
+    { id: 'drop', label: 'Drop commit', disabled: true, disabledReason: unavailableMutation, destructive: true },
+    { id: 'move-down', label: 'Move commit down', disabled: true, disabledReason: unavailableMutation },
+    { id: 'separator-review', label: '', separator: true },
+    { id: 'pull-request', label: 'Start a pull request', disabled: true, disabledReason: unavailableIntegration },
+    { id: 'explain', label: 'Explain Branch Changes (Preview)', disabled: true, disabledReason: 'AI review actions are not connected yet.' },
+    { id: 'separator-view', label: '', separator: true },
+    { id: 'compare', label: 'Compare commit against working directory', disabled: true, disabledReason: 'Commit comparison is not available from this menu yet.' },
+    { id: 'tag', label: 'Create tag here', disabled: true, disabledReason: unavailableMutation },
+    { id: 'annotated-tag', label: 'Create annotated tag here', disabled: true, disabledReason: unavailableMutation },
+  ]
+}
+
+async function chooseCommitAction(action: string): Promise<void> {
+  if (action === 'select') emit('select', props.commit.sha)
+  else if (action === 'copy-sha') await navigator.clipboard.writeText(props.commit.sha)
+}
+
 function onTriggerClick(): void {
   if (menuOpen.value && pinned.value) { closeMenu(true); return }
   openMenu(true)
@@ -190,6 +222,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
+  <GcContextMenu :actions="commitActions()" @select="chooseCommitAction">
   <div v-bind="rootAttrs()" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" @click="onRowClick" :class="selected ? 'bg-acbg' : 'hover:bg-elev'"
     class="grid items-center border-b border-bd2 text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }">
@@ -217,4 +250,5 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
       @act="onAct" @hover-enter="clearCloseTimer" @hover-leave="scheduleClose" />
   </div>
+  </GcContextMenu>
 </template>

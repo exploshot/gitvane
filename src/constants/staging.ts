@@ -3,6 +3,8 @@ import type { HunkLineSelection } from '@/types/generated/bindings'
 export const STAGING_COPY = {
   stage: 'Stage',
   unstage: 'Unstage',
+  stageAll: 'Stage All Changes',
+  unstageAll: 'Unstage All Changes',
   discard: 'Discard hunk',
   cancel: 'Cancel',
   confirm: 'Permanently discard hunk',

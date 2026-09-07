@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 
 import { TOOLTIP_GEOMETRY } from '@/constants/tooltip'
 
-const props = defineProps<{ text: string }>()
+const props = defineProps<{ text: string; triggerClass?: string }>()
 defineSlots<{ default(props: { describedBy: string | undefined }): unknown }>()
 const id = `gc-tooltip-${useId()}`
 const trigger = ref<HTMLElement | null>(null)
@@ -71,7 +71,7 @@ onBeforeUnmount(removeListeners)
 </script>
 
 <template>
-  <span ref="trigger" class="inline-flex min-w-0" @mouseenter="enterTrigger" @mouseleave="leaveTrigger" @focusin="focusTrigger" @focusout="blurTrigger">
+  <span ref="trigger" :class="['inline-flex min-w-0', props.triggerClass]" @mouseenter="enterTrigger" @mouseleave="leaveTrigger" @focusin="focusTrigger" @focusout="blurTrigger">
     <slot :describedBy="visible ? id : undefined" />
   </span>
   <Teleport to="body">

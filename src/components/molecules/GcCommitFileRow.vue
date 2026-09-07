@@ -36,3 +36,4 @@ const binary = computed(() => 'hunks' in props.file ? props.file.binary : props.
     <span v-else-if="!counts" class="shrink-0 text-gc-11 text-tx3" :title="stats?.kind === 'unavailable' ? stats.reason : DIFF_FILE_STATS.pending" :aria-label="stats?.kind === 'unavailable' ? stats.reason : DIFF_FILE_STATS.pending">{{ stats?.kind === 'unavailable' ? DIFF_FILE_STATS.unavailable : DIFF_FILE_STATS.unknown }}</span>
   </button>
 </template>
+

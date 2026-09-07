@@ -15,6 +15,7 @@ export const WORKTREE_COPY = {
   detached: 'No branch',
   unborn: 'No HEAD commit',
   remove: 'Remove',
+  open: 'Open worktree',
   prune: 'Prune worktrees',
   confirmRemove: 'Remove this worktree and its directory?',
   confirmPrune: 'Prune stale worktree registrations in this repository?',

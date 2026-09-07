@@ -514,9 +514,11 @@ watch(tab, async value => {
                 :stats="inspectionPath !== null ? inspection.counts.stats.value : workingStats"
                 :active-updating="inspectionPath !== null ? inspection.counts.updating.value : workingCounts.updating.value"
                 :selected-path="inspectionPath !== null ? inspectionSelectedPath : workingDiffPath"
+                :staging-enabled="inspectionPath === null && repoPath !== null"
                 :loading="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'"
                 :revision="repository.refreshRevision" :collection-revision="inspectionPath === null ? repository.diffGeneration : repository.worktreeGeneration" @select="selectChangesFile"
-                @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)" />
+                @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)"
+                @mutate-file="(path, verb) => repository.mutateFile(path, verb)" />
             </template>
           </div>
           <div v-if="!rightCollapsed && inspectionPath === null && selectedSha === null && repoPath !== null" class="inspector-composer">

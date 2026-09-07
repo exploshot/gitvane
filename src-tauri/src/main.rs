@@ -52,6 +52,7 @@ mod mcp {
 }
 
 const NORMAL_EXIT_CODE: i32 = 0;
+const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 
 fn main() {
     let runtime = match tokio::runtime::Runtime::new() {
@@ -141,6 +142,13 @@ fn main() {
             if !store_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {
                     detail: "commit graph store state is already managed".to_string(),
+                }));
+            }
+            let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+            let sql_managed = app.manage(sql_store);
+            if !sql_managed {
+                return Err(Box::new(shared_errors::Error::Ipc {
+                    detail: SQL_STORE_ALREADY_MANAGED.to_string(),
                 }));
             }
             Ok(())

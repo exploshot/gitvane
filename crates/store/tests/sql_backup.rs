@@ -1,0 +1,75 @@
+mod sql_support;
+
+use store::{LocalDirectoryPath, RepositoryRecord, SqlStore};
+
+use crate::sql_support::{repository, scratch, seeded_id, BASE_TIMESTAMP};
+
+const APP_DATA_CHILD: &str = "gitvane";
+const BACKUP_CHILD: &str = "backups";
+const BACKUP_FILE_NAME: &str = "state.sqlite3.bak";
+const SECOND_REPOSITORY_SEED: &str = "5c";
+const SECOND_REPOSITORY_GIT_DIR: &str = "/workspace/ngg-review/.git";
+const SECOND_REPOSITORY_NAME: &str = "ngg-review";
+const SECOND_PINNED_RANK: i32 = 2;
+const ROWS_BEFORE_BACKUP: usize = 1;
+const ROWS_AFTER_MUTATION: usize = 2;
+
+fn second_repository() -> RepositoryRecord {
+    RepositoryRecord {
+        id: seeded_id(SECOND_REPOSITORY_SEED),
+        canonical_git_dir: LocalDirectoryPath::parse(SECOND_REPOSITORY_GIT_DIR)
+            .expect("second canonical git dir"),
+        display_name: SECOND_REPOSITORY_NAME.to_string(),
+        last_opened_at: BASE_TIMESTAMP,
+        pinned_rank: Some(SECOND_PINNED_RANK),
+    }
+}
+
+async fn row_count(sql_store: &SqlStore) -> usize {
+    sql_store.list_repositories().await.expect("repository listing").len()
+}
+
+#[tokio::test]
+async fn a_backup_restores_the_row_set_it_captured() {
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
+
+    sql_store.upsert_repository(repository()).await.expect("first repository written");
+    assert_eq!(row_count(&sql_store).await, ROWS_BEFORE_BACKUP);
+
+    sql_store.backup_to(backup_path.clone()).await.expect("backup taken");
+    assert!(backup_path.exists());
+
+    sql_store.upsert_repository(second_repository()).await.expect("second repository written");
+    assert_eq!(row_count(&sql_store).await, ROWS_AFTER_MUTATION);
+
+    sql_store.restore_from(backup_path).await.expect("backup restored");
+    assert_eq!(row_count(&sql_store).await, ROWS_BEFORE_BACKUP);
+
+    let survivors = sql_store.list_repositories().await.expect("repository listing");
+    assert_eq!(survivors.first(), Some(&repository()));
+    assert_eq!(
+        sql_store
+            .find_repository(seeded_id(SECOND_REPOSITORY_SEED))
+            .await
+            .expect("second repository lookup"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_restored_store_keeps_serving_writes() {
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
+
+    sql_store.upsert_repository(repository()).await.expect("first repository written");
+    sql_store.backup_to(backup_path.clone()).await.expect("backup taken");
+    sql_store.restore_from(backup_path).await.expect("backup restored");
+
+    sql_store.upsert_repository(second_repository()).await.expect("second repository written");
+    assert_eq!(row_count(&sql_store).await, ROWS_AFTER_MUTATION);
+}

@@ -2,7 +2,7 @@
   description = "NGG dev shell: Rust, node/pnpm, Tauri deps, Dagger, watchexec";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     rust-overlay.url = "github:oxalica/rust-overlay";
     rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
@@ -92,16 +92,7 @@
             ];
 
           darwinTauriDeps = with pkgs;
-            lib.optionals stdenv.isDarwin (
-              with pkgs.darwin.apple_sdk.frameworks; [
-                WebKit
-                AppKit
-                Security
-                CoreServices
-                Carbon
-                IOKit
-              ]
-            );
+            lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
         {
           devShells.default = pkgs.mkShell {
@@ -118,7 +109,7 @@
             ] ++ linuxTauriDeps ++ darwinTauriDeps;
 
             shellHook = ''
-              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:${nodeRuntime}/bin:${pnpmCli}/bin:$HOME/.local/bin:$PATH"
+              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
             '';
           };
         });

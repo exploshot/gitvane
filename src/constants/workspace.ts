@@ -31,6 +31,7 @@ export const WORKSPACE_TAB_SURFACE_CLASSES = {
   current: 'border-ac bg-elev text-tx',
   inactive: 'border-transparent text-tx3',
 } as const
+export const WORKSPACE_TAB_ERROR_CLASSES = 'min-w-0 max-w-xs shrink self-center truncate px-[var(--gc-shell-tab-padding-x)] text-gc-11 text-red'
 
 export const WORKSPACE_TAB_COPY = {
   unnamedRepository: 'Repository',

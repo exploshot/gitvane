@@ -9,6 +9,7 @@ import { nextTick } from 'vue'
 import { open } from '@tauri-apps/plugin-dialog'
 
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
+import { REPOSITORY_COPY } from '@/constants/copy'
 import {
   CLASS_SEPARATOR,
   CLOSED_TAB_COUNT_DELTA,
@@ -40,6 +41,16 @@ const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
 const CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
 const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
+const PICKER_ERROR_SELECTOR = '[data-ui="workspace-tab-error"]'
+const ALERT_SELECTOR = '[role="alert"]'
+const SINGLE_PICKER_ATTEMPT = 1
+const RETRIED_PICKER_ATTEMPTS = 2
+const PICKER_ERROR_COUNT = 1
+const NO_PICKER_ERROR_COUNT = 0
+const OPENED_TAB_COUNT_DELTA = 1
+const EMPTY_SELECTION = ''
+const MARKUP_ERROR_MESSAGE = '<img src=x onerror="alert(1)"> chooser crashed'
+const INJECTED_ELEMENT_SELECTOR = 'img'
 
 const TOKENS_PATH = 'src/styles/tokens.css'
 const HEIGHT_CLASS_PREFIX = 'h-gc-'
@@ -59,7 +70,11 @@ function setup() {
   workspace.openRepositoryTab(SECOND_REPO)
   workspace.openRepositoryTab(THIRD_REPO)
   const wrapper = mount(GcWorkspaceTabs, { attachTo: document.body, global: { plugins: [pinia] } })
-  return { wrapper, shell, workspace }
+  return { wrapper, pinia, shell, workspace }
+}
+
+function context(shell: ReturnType<typeof useShellStore>, workspace: ReturnType<typeof useWorkspaceStore>) {
+  return { view: shell.activeView, activeTabId: workspace.activeTabId, tabIds: workspace.tabs.map((tab) => tab.id) }
 }
 
 function members(wrapper: VueWrapper): DOMWrapper<Element>[] {
@@ -335,5 +350,104 @@ describe('GcWorkspaceTabs', () => {
     expect(opened).not.toBeNull()
     expect(workspace.tabCount).toBeGreaterThan(countBefore)
     expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id)
+  })
+
+  it('surfaces a rejected picker dialog in the tab strip and keeps every open tab and its context', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    const before = context(shell, workspace)
+    const failure = new Error('Dialog unavailable')
+    vi.mocked(open).mockRejectedValue(failure)
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+    expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(failure.message)
+    expect(wrapper.get(PICKER_ERROR_SELECTOR).attributes('title')).toBe(failure.message)
+    expect(context(shell, workspace)).toEqual(before)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeUndefined()
+  })
+
+  it('surfaces an invalid picker selection in the tab strip and keeps every open tab and its context', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const before = context(shell, workspace)
+    vi.mocked(open).mockResolvedValue(EMPTY_SELECTION)
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(REPOSITORY_COPY.invalidSelection)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+    expect(context(shell, workspace)).toEqual(before)
+  })
+
+  it('stays silent when the picker is cancelled', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const before = context(shell, workspace)
+    vi.mocked(open).mockResolvedValue(null)
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(context(shell, workspace)).toEqual(before)
+  })
+
+  it('clears the picker error when a retry succeeds', async () => {
+    const { wrapper, pinia, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const countBefore = workspace.tabCount
+    const load = vi.spyOn(useRepositoryStore(pinia), 'loadRepository').mockResolvedValue()
+    vi.mocked(open).mockRejectedValue(new Error('Dialog unavailable'))
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+
+    vi.mocked(open).mockResolvedValue(PICKED_REPO)
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(RETRIED_PICKER_ATTEMPTS)
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    const opened = workspace.repositoryTabFor(PICKED_REPO)
+    expect(opened).not.toBeNull()
+    expect(workspace.tabCount).toBe(countBefore + OPENED_TAB_COUNT_DELTA)
+    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id)
+  })
+
+  it('renders picker failure text as text, never as markup', async () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    vi.mocked(open).mockRejectedValue(new Error(MARKUP_ERROR_MESSAGE))
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    const alert = wrapper.get(PICKER_ERROR_SELECTOR)
+    expect(alert.text()).toBe(MARKUP_ERROR_MESSAGE)
+    expect(alert.element.querySelectorAll(INJECTED_ELEMENT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(alert.element.children).toHaveLength(NO_PICKER_ERROR_COUNT)
   })
 })

@@ -13,6 +13,7 @@ import {
   PREVIOUS_TAB_OFFSET,
   WORKSPACE_TABS_LAYOUT_CLASSES,
   WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_ERROR_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
@@ -26,7 +27,7 @@ const workspace = useWorkspaceStore()
 const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
-const { openRepository, opening } = useOpenRepository()
+const { openRepository, opening, error: openError } = useOpenRepository()
 
 const dashboardRef = ref<HTMLButtonElement | null>(null)
 const tabRefs = new Map<TabId, InstanceType<typeof GcWorkspaceTab>>()
@@ -119,5 +120,14 @@ function closeTab(tabId: TabId): void {
     >
       <GcIcon :name="NEW_TAB_ICON" size="branch" />
     </button>
+    <p
+      v-if="openError !== null"
+      role="alert"
+      data-ui="workspace-tab-error"
+      :title="openError"
+      :class="WORKSPACE_TAB_ERROR_CLASSES"
+    >
+      {{ openError }}
+    </p>
   </nav>
 </template>

@@ -7,10 +7,16 @@ read-dagger-var = $(strip $(shell for f in $(DAGGER_ENV_FILES); do if [ -f "$$f"
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
 
-ifeq ($(DAGGER_ENGINE),)
-ifneq ($(origin DAGGER_ENGINE),command line)
-$(error no Dagger engine: export _EXPERIMENTAL_DAGGER_RUNNER_HOST, name one in .env.dagger, or pass DAGGER_ENGINE= for a local one)
+DAGGER_ENGINE_OPTIONAL :=
+ifeq ($(origin DAGGER_ENGINE),command line)
+DAGGER_ENGINE_OPTIONAL := yes
 endif
+ifeq ($(origin DAGGER_RUN),command line)
+DAGGER_ENGINE_OPTIONAL := yes
+endif
+
+ifeq ($(DAGGER_ENGINE)$(DAGGER_ENGINE_OPTIONAL),)
+$(error no Dagger engine: export _EXPERIMENTAL_DAGGER_RUNNER_HOST, name one in .env.dagger, or pass DAGGER_ENGINE= for a local one)
 endif
 
 export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)

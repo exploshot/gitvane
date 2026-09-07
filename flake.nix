@@ -89,6 +89,8 @@
               librsvg
               libsoup_3
               patchelf
+              desktop-file-utils
+              shared-mime-info
             ];
 
           darwinTauriDeps = with pkgs;

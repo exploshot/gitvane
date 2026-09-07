@@ -71,12 +71,19 @@ describe('repository tools', () => {
 
   it('clears the worktree branch prefill once the manager is closed', async () => {
     const { wrapper, repository } = mountView()
+    repository.registerTab('tab-a')
+    repository.registerTab('tab-b')
     repository.repoPath = '/repo'
     await flushPromises()
+    const setWorktreeDraftBranch = vi.spyOn(repository, 'setWorktreeDraftBranch')
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('createWorktree', 'alpha')
     await flushPromises()
+    // NGG-221 F21: the prefill must route through the tab-scoped action, not a
+    // hand write to worktreeDraft, so a reverted GcWorktreeManager is caught.
+    expect(setWorktreeDraftBranch).toHaveBeenCalledWith('alpha')
     const branchField = () => wrapper.getComponent(GcWorktreeManager).get<HTMLInputElement>('input[name="worktreeBranch"]')
     expect(branchField().element.value).toBe('alpha')
+    expect(repository.resolveTab('tab-b')?.state.worktreeDraft.branch).toBe('')
     repository.resetWorktreeDraft()
     await nextTick()
     expect(branchField().element.value).toBe('')

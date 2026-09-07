@@ -19,6 +19,7 @@ pub enum IpcErrorCode {
     Validation,
     GitDirectoryAccessRefused,
     NonRegularFileAccessRefused,
+    ExecutableFileAccessRefused,
     Credential,
     Transport,
     Checkout,
@@ -65,6 +66,9 @@ impl From<shared_errors::Error> for IpcError {
             }
             shared_errors::Error::NonRegularFileAccessRefused { .. } => {
                 IpcErrorCode::NonRegularFileAccessRefused
+            }
+            shared_errors::Error::ExecutableFileAccessRefused { .. } => {
+                IpcErrorCode::ExecutableFileAccessRefused
             }
             shared_errors::Error::GraphCursorRejected { .. } => IpcErrorCode::GraphCursor,
             shared_errors::Error::JobCancelled { .. } => IpcErrorCode::JobCancelled,

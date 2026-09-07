@@ -1,6 +1,7 @@
 pub mod common;
 
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::Repository;
@@ -8,6 +9,11 @@ use shared_errors::Error;
 
 const TRACKED_FILE: &str = "tracked.txt";
 const TRACKED_CONTENT: &str = "hello\n";
+const EXECUTABLE_FILE: &str = "release-notes.command";
+const EXECUTABLE_CONTENT: &str = "#!/bin/sh\necho owned\n";
+const EXECUTABLE_MODE: u32 = 0o755;
+const REGULAR_MODE: u32 = 0o644;
+const EXECUTE_MASK: u32 = 0o111;
 const GIT_CONFIG_PATH: &str = ".git/config";
 const DIRECTORY_ENTRY: &str = "docs";
 const DIRECTORY_MEMBER: &str = "docs/note.txt";
@@ -35,9 +41,13 @@ impl Fixture {
         let repo = Repository::init(&repo_dir).unwrap();
 
         write_file(&repo_dir, TRACKED_FILE, TRACKED_CONTENT);
+        set_mode(&repo_dir.join(TRACKED_FILE), REGULAR_MODE);
+        write_file(&repo_dir, EXECUTABLE_FILE, EXECUTABLE_CONTENT);
+        set_mode(&repo_dir.join(EXECUTABLE_FILE), EXECUTABLE_MODE);
         std::fs::create_dir_all(repo_dir.join(DIRECTORY_ENTRY)).unwrap();
         write_file(&repo_dir, DIRECTORY_MEMBER, "note\n");
         stage(&repo, TRACKED_FILE);
+        stage(&repo, EXECUTABLE_FILE);
         stage(&repo, DIRECTORY_MEMBER);
         commit_all(&repo, "initial commit", None);
 
@@ -47,6 +57,18 @@ impl Fixture {
     fn repo_path(&self) -> &str {
         self.repo_dir.to_str().unwrap()
     }
+
+    fn canonical(&self, relative: &str) -> PathBuf {
+        self.repo_dir.join(relative).canonicalize().unwrap()
+    }
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn on_disk_execute_bits(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & EXECUTE_MASK
 }
 
 fn stage(repo: &Repository, path: &str) {
@@ -102,4 +124,63 @@ fn a_symlink_escaping_the_workdir_is_refused() {
         other => panic!("expected the existing escape check to fire, got: {other}"),
     };
     assert!(reason.contains(ESCAPE_MESSAGE_FRAGMENT), "{reason}");
+}
+
+#[test]
+fn an_executable_regular_file_is_refused_on_the_open_path() {
+    let fixture = Fixture::new("workdir-paths-open-executable");
+    let target = fixture.canonical(EXECUTABLE_FILE);
+
+    assert!(std::fs::metadata(&target).unwrap().is_file(), "the fixture must be a regular file");
+    assert_ne!(
+        on_disk_execute_bits(&target),
+        0,
+        "the fixture must carry execute bits for this test to mean anything"
+    );
+
+    let error = git_engine::resolve_workdir_file_for_open(fixture.repo_path(), EXECUTABLE_FILE)
+        .expect_err("an executable file must not reach the OS handler");
+
+    assert!(
+        matches!(error, Error::ExecutableFileAccessRefused { .. }),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn a_non_executable_regular_file_still_resolves_on_the_open_path() {
+    let fixture = Fixture::new("workdir-paths-open-regular");
+    let expected = fixture.canonical(TRACKED_FILE);
+
+    assert_eq!(
+        on_disk_execute_bits(&expected),
+        0,
+        "the fixture must have no execute bits for this test to mean anything"
+    );
+
+    let resolved = git_engine::resolve_workdir_file_for_open(fixture.repo_path(), TRACKED_FILE)
+        .expect("a non-executable regular file must still open");
+
+    assert_eq!(resolved, expected);
+}
+
+#[test]
+fn the_reveal_path_still_accepts_an_executable_file() {
+    let fixture = Fixture::new("workdir-paths-reveal-executable");
+    let expected = fixture.canonical(EXECUTABLE_FILE);
+
+    assert_ne!(
+        on_disk_execute_bits(&expected),
+        0,
+        "the fixture must carry execute bits for this test to mean anything"
+    );
+    assert!(
+        git_engine::resolve_workdir_file_for_open(fixture.repo_path(), EXECUTABLE_FILE).is_err(),
+        "the open path must disagree with the reveal path for this test to mean anything"
+    );
+
+    let resolved = git_engine::resolve_workdir_file(fixture.repo_path(), EXECUTABLE_FILE)
+        .expect("revealing an executable file must remain allowed");
+
+    assert_eq!(resolved, expected);
 }

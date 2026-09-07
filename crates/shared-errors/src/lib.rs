@@ -123,6 +123,9 @@ pub enum Error {
     #[error("access to '{path}' refused: not a regular file")]
     NonRegularFileAccessRefused { path: String },
 
+    #[error("opening '{path}' refused: the file is executable")]
+    ExecutableFileAccessRefused { path: String },
+
     #[error("graph page cursor for snapshot '{snapshot_id}' is invalid or expired: {detail}")]
     GraphCursorRejected { snapshot_id: String, detail: String },
 

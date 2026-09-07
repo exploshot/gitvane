@@ -34,18 +34,6 @@ const MAX_SECOND: i64 = 60;
 const MAX_OFFSET_HOURS: i64 = 23;
 const MIN_YEAR: i64 = 1_970;
 const MAX_YEAR: i64 = 9_999;
-const DAYS_PER_LEAP_PERIOD: i64 = 1_460;
-const DAYS_PER_CENTURY: i64 = 36_524;
-const LAST_DAY_OF_ERA: i64 = 146_096;
-const LEAP_YEAR_PERIOD: i64 = 4;
-const CENTURY_YEARS: i64 = 100;
-const MONTH_ROLLOVER: i64 = 10;
-
-pub const MIN_EPOCH_SECONDS: i64 = 0;
-pub const MAX_EPOCH_SECONDS: i64 = 253_402_300_799;
-
-const EPOCH_FIELD: &str = "epoch seconds";
-const SYSTEM_CLOCK_FIELD: &str = "system clock";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Timestamp {
@@ -86,36 +74,8 @@ impl Timestamp {
         }
     }
 
-    pub fn from_epoch_seconds(epoch_seconds: i64) -> Result<Self> {
-        if !(MIN_EPOCH_SECONDS..=MAX_EPOCH_SECONDS).contains(&epoch_seconds) {
-            return Err(rejected(EPOCH_FIELD));
-        }
-        let (year, month, day) = civil_from_days(epoch_seconds.div_euclid(SECONDS_PER_DAY));
-        let clock = epoch_seconds.rem_euclid(SECONDS_PER_DAY);
-        let hour = clock / SECONDS_PER_HOUR;
-        let minute = (clock % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE;
-        let second = clock % SECONDS_PER_MINUTE;
-        let raw = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z");
-        Ok(Self { epoch_seconds, raw })
-    }
-
-    pub fn plus_seconds(&self, seconds: u64) -> Result<Self> {
-        let offset = i64::try_from(seconds).map_err(|_| rejected(EPOCH_FIELD))?;
-        let shifted =
-            self.epoch_seconds.checked_add(offset).ok_or_else(|| rejected(EPOCH_FIELD))?;
-        Self::from_epoch_seconds(shifted)
-    }
-
     pub fn epoch_seconds(&self) -> i64 {
         self.epoch_seconds
-    }
-
-    pub fn seconds_since_epoch(&self) -> u64 {
-        self.epoch_seconds.max(MIN_EPOCH_SECONDS).unsigned_abs()
-    }
-
-    pub fn seconds_since(&self, earlier: &Self) -> i64 {
-        self.epoch_seconds.saturating_sub(earlier.epoch_seconds)
     }
 
     pub fn as_str(&self) -> &str {
@@ -202,46 +162,6 @@ fn numeric(part: Option<&str>, width: usize, field: &str) -> Result<i64> {
         return Err(rejected(field));
     }
     digits.parse::<i64>().map_err(|_| rejected(field))
-}
-
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let shifted = days + UNIX_EPOCH_DAY_OFFSET;
-    let era = if shifted >= 0 { shifted } else { shifted - LAST_DAY_OF_ERA } / DAYS_PER_ERA;
-    let day_of_era = shifted - era * DAYS_PER_ERA;
-    let year_of_era = (day_of_era - day_of_era / DAYS_PER_LEAP_PERIOD
-        + day_of_era / DAYS_PER_CENTURY
-        - day_of_era / LAST_DAY_OF_ERA)
-        / DAYS_PER_YEAR;
-    let day_of_year = day_of_era
-        - (DAYS_PER_YEAR * year_of_era + year_of_era / LEAP_YEAR_PERIOD
-            - year_of_era / CENTURY_YEARS);
-    let shifted_month = (MONTH_DENOMINATOR * day_of_year + MONTH_BIAS) / MONTH_NUMERATOR;
-    let day =
-        day_of_year - (MONTH_NUMERATOR * shifted_month + MONTH_BIAS) / MONTH_DENOMINATOR + 1;
-    let month = if shifted_month < MONTH_ROLLOVER {
-        shifted_month + MARCH_SHIFT
-    } else {
-        shifted_month - MONTH_WRAP
-    };
-    let year = year_of_era + era * YEARS_PER_ERA;
-    (if month <= MONTH_BIAS { year + 1 } else { year }, month, day)
-}
-
-pub trait Clock: Send + Sync {
-    fn now(&self) -> Result<Timestamp>;
-}
-
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> Result<Timestamp> {
-        let elapsed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| rejected(SYSTEM_CLOCK_FIELD))?;
-        let seconds =
-            i64::try_from(elapsed.as_secs()).map_err(|_| rejected(SYSTEM_CLOCK_FIELD))?;
-        Timestamp::from_epoch_seconds(seconds)
-    }
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {

@@ -91,6 +91,7 @@
               patchelf
               desktop-file-utils
               shared-mime-info
+              gsettings-desktop-schemas
             ];
 
           darwinTauriDeps = with pkgs;
@@ -112,6 +113,8 @@
 
             shellHook = ''
               export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
+            '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+              export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
             '';
           };
         });

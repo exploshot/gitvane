@@ -247,7 +247,7 @@ fn execute_plan(
     })?;
     let operation_lock = lock_session(&repository)?;
     let result = run_session(&source, &repository, &path, &mut session);
-    drop(operation_lock);
+    let result = release_session(result, operation_lock);
     drop(repository);
     finish_session(result, &path, &source)
 }
@@ -313,14 +313,20 @@ pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<Rebas
             let head = apply_index(&repository, step, &commit)?;
             checkpoint_commit(&repository, &mut session, head)?;
             if matches!(session.phase, SessionPhase::Edit) {
-                return paused_execution(&repository, &path, &session);
+                return release_session(
+                    paused_execution(&repository, &path, &session),
+                    operation_lock,
+                );
             }
         }
         SessionPhase::Committing { ref head_oid } => {
             let head = parse_oid(head_oid)?;
             finish_commit(&repository, &mut session, head)?;
             if matches!(session.phase, SessionPhase::Edit) {
-                return paused_execution(&repository, &path, &session);
+                return release_session(
+                    paused_execution(&repository, &path, &session),
+                    operation_lock,
+                );
             }
         }
         SessionPhase::Applying => {
@@ -329,7 +335,7 @@ pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<Rebas
         SessionPhase::Replay | SessionPhase::Complete { .. } => {}
     }
     let result = run_session(&source, &repository, &path, &mut session);
-    drop(operation_lock);
+    let result = release_session(result, operation_lock);
     drop(repository);
     finish_session(result, &path, &source)
 }
@@ -434,7 +440,7 @@ pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(),
     drop(repository);
     fs::remove_dir_all(&path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    drop(operation_lock);
+    operation_lock.release()?;
     remove_recovery_registration(&source, &path)
 }
 
@@ -502,7 +508,7 @@ fn retained_recovery(
     if initial.source_git_dir != canonical_source {
         return Err((RebaseRecoveryUnavailableReason::SessionForeign, invalid_recovery()));
     }
-    let _operation_lock = lock_session(&repository)
+    let operation_lock = lock_session(&repository)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionLocked))?;
     let session = read_rebase_session(&repository)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionUnreadable))?;
@@ -514,6 +520,9 @@ fn retained_recovery(
         .ok_or_else(|| (RebaseRecoveryUnavailableReason::SessionNotPaused, invalid_recovery()))?;
     validate_rebase_session(source, &repository, pause, &session)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionForeign))?;
+    operation_lock
+        .release()
+        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionLocked))?;
     Ok(recovery_state(session, execution))
 }
 
@@ -527,7 +536,7 @@ pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecover
     let repository = open_repository(path_to_str(&path)?)?;
     let initial = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &initial)?;
-    let _operation_lock = lock_session(&repository)?;
+    let operation_lock = lock_session(&repository)?;
     let mut session = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &session)?;
     if matches!(session.phase, SessionPhase::Complete { .. }) {
@@ -536,7 +545,7 @@ pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecover
     session.aborted = true;
     write_rebase_session(&repository, &session)?;
     let execution = paused_execution(&repository, &path, &session)?;
-    Ok(recovery_state(session, execution))
+    release_session(Ok(recovery_state(session, execution)), operation_lock)
 }
 
 fn recovery_state(session: RebaseSession, execution: RebaseExecution) -> RebaseRecovery {
@@ -728,7 +737,42 @@ fn read_bounded_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, Error> 
     Ok(bytes)
 }
 
-fn lock_session(repository: &Repository) -> Result<fs::File, Error> {
+struct SessionOperationLock {
+    file: fs::File,
+    released: bool,
+}
+
+impl SessionOperationLock {
+    fn release(mut self) -> Result<(), Error> {
+        self.file.unlock().map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+        self.released = true;
+        Ok(())
+    }
+}
+
+impl Drop for SessionOperationLock {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        if let Err(error) = self.file.unlock() {
+            eprintln!("{}", rebase_error(REBASE_EXECUTE_STEP, error.to_string()));
+        }
+    }
+}
+
+fn release_session<T>(result: Result<T, Error>, lock: SessionOperationLock) -> Result<T, Error> {
+    match (result, lock.release()) {
+        (Err(error), Err(unlock_error)) => {
+            eprintln!("{unlock_error}");
+            Err(error)
+        }
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Ok(value), Ok(())) => Ok(value),
+    }
+}
+
+fn lock_session(repository: &Repository) -> Result<SessionOperationLock, Error> {
     let path = repository.path().join(SESSION_OPERATION_LOCK);
     match fs::symlink_metadata(&path) {
         Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
@@ -746,8 +790,12 @@ fn lock_session(repository: &Repository) -> Result<fs::File, Error> {
         .open(path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
     file.try_lock().map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    Ok(file)
+    Ok(SessionOperationLock { file, released: false })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/rebase_session_lock.rs"]
+mod session_lock_tests;
 
 impl SequencerRepository {
     fn new(source_repository: &Repository, upstream: Oid) -> Result<Self, Error> {

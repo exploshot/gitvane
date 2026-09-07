@@ -7,6 +7,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
+import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { CONFLICT_COPY } from '@/constants/conflict'
@@ -66,6 +67,24 @@ describe('repository tools', () => {
     expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
     await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
     expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(false)
+  })
+
+  it('clears the worktree branch prefill once the manager is closed', async () => {
+    const { wrapper, repository } = mountView()
+    repository.repoPath = '/repo'
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('createWorktree', 'alpha')
+    await flushPromises()
+    const branchField = () => wrapper.getComponent(GcWorktreeManager).get<HTMLInputElement>('input[name="worktreeBranch"]')
+    expect(branchField().element.value).toBe('alpha')
+    repository.resetWorktreeDraft()
+    await nextTick()
+    expect(branchField().element.value).toBe('')
+    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
+    expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(false)
+    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
+    await flushPromises()
+    expect(branchField().element.value).toBe('')
   })
 
   it('reaches conflict resolution and renders the delivered organism with store context', async () => {

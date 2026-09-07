@@ -37,7 +37,7 @@ function worktreeActions(row: typeof worktreeRows.value[number]): ContextMenuAct
   ]
 }
 const loadedGeneration = new Map<TabId, number>()
-watch(() => props.initialBranch, branch => { if (branch.trim()) store.worktreeDraft.branch = branch }, { immediate: true })
+watch(() => props.initialBranch, branch => { if (branch.trim()) store.setWorktreeDraftBranch(branch) }, { immediate: true })
 
 // NGG-150: a tab switch alone must not re-trigger a load.
 watch(

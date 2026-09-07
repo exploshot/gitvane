@@ -60,7 +60,47 @@ pub(crate) fn canonical_existing_repo_path(
             reason: format!("path '{path}' resolves outside the repository root"),
         });
     }
+    reject_git_directory_path(repo, path, &canonical_target)?;
+    reject_non_regular_file(path, &canonical_target)?;
     Ok(canonical_target)
+}
+
+fn reject_git_directory_path(
+    repo: &Repository,
+    path: &str,
+    canonical_target: &Path,
+) -> Result<(), Error> {
+    for git_dir in canonical_git_directories(repo)? {
+        if canonical_target.starts_with(&git_dir) {
+            return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
+        }
+    }
+    Ok(())
+}
+
+fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
+    let mut directories = vec![canonicalize_git_directory(repo.path())?];
+    let commondir = canonicalize_git_directory(repo.commondir())?;
+    if !directories.contains(&commondir) {
+        directories.push(commondir);
+    }
+    Ok(directories)
+}
+
+fn canonicalize_git_directory(path: &Path) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("repository git directory cannot be canonicalized: {err}"),
+    })
+}
+
+fn reject_non_regular_file(path: &str, canonical_target: &Path) -> Result<(), Error> {
+    let metadata = std::fs::metadata(canonical_target).map_err(|err| Error::Validation {
+        reason: format!("path '{path}' metadata cannot be read: {err}"),
+    })?;
+    if !metadata.is_file() {
+        return Err(Error::NonRegularFileAccessRefused { path: path.to_string() });
+    }
+    Ok(())
 }
 
 pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {

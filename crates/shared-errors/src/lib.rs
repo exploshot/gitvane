@@ -117,6 +117,12 @@ pub enum Error {
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 
+    #[error("access to '{path}' refused: inside the git directory")]
+    GitDirectoryAccessRefused { path: String },
+
+    #[error("access to '{path}' refused: not a regular file")]
+    NonRegularFileAccessRefused { path: String },
+
     #[error("graph page cursor for snapshot '{snapshot_id}' is invalid or expired: {detail}")]
     GraphCursorRejected { snapshot_id: String, detail: String },
 

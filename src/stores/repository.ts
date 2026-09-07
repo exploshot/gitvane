@@ -825,6 +825,11 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       tab.state.worktreeDraft = emptyWorktreeDraft()
     },
+    setWorktreeDraftBranch(branch: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.worktreeDraft = { ...tab.state.worktreeDraft, branch }
+    },
     async loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)

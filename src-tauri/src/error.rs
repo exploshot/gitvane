@@ -17,6 +17,8 @@ pub enum IpcErrorCode {
     Agent,
     Ipc,
     Validation,
+    GitDirectoryAccessRefused,
+    NonRegularFileAccessRefused,
     Credential,
     Transport,
     Checkout,
@@ -58,6 +60,12 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::Agent { .. } => IpcErrorCode::Agent,
             shared_errors::Error::Ipc { .. } => IpcErrorCode::Ipc,
             shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,
+            shared_errors::Error::GitDirectoryAccessRefused { .. } => {
+                IpcErrorCode::GitDirectoryAccessRefused
+            }
+            shared_errors::Error::NonRegularFileAccessRefused { .. } => {
+                IpcErrorCode::NonRegularFileAccessRefused
+            }
             shared_errors::Error::GraphCursorRejected { .. } => IpcErrorCode::GraphCursor,
             shared_errors::Error::JobCancelled { .. } => IpcErrorCode::JobCancelled,
             shared_errors::Error::JobNotFound { .. } => IpcErrorCode::JobNotFound,

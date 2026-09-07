@@ -99,6 +99,20 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
+  it('keeps every working-tree row a direct list item of the scroll list', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ status: changedStatus, loadState: 'ready' })
+    await nextTick()
+    const list = wrapper.get('[data-ui="working-tree-scroll"]')
+    expect(list.element.tagName).toBe('UL')
+    const children = [...list.element.children]
+    expect(children.length).toBeGreaterThan(REPOSITORY_STATUS_GROUPS.length)
+    expect(children).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
+    expect(children.filter(child => child.tagName === 'LI')).toHaveLength(children.length)
+    const rowHosts = children.filter(child => child.querySelector('[data-working-tree-row]') !== null)
+    expect(rowHosts).toHaveLength(EXPECTED_ROW_COUNT)
+  })
+
   it('collapses every empty group to nothing behind the shared column header', async () => {
     const { store, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)

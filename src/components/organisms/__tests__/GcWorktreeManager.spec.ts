@@ -135,6 +135,16 @@ describe('GcWorktreeManager', () => {
     expect(wrapper.findAll('[role="menu"]')).toHaveLength(0)
   })
 
+  it('keeps every worktree row a direct list item of its list', async () => {
+    const { wrapper } = await mountManager()
+    const list = wrapper.get(`[data-worktree-path="${current.path}"]`).element.closest('ul')
+    expect(list).not.toBeNull()
+    const children = [...(list?.children ?? [])]
+    expect(children.length).toBeGreaterThan(0)
+    expect(children).toHaveLength(records.length)
+    expect(children.filter((child) => child.tagName === 'LI')).toHaveLength(children.length)
+  })
+
   it('renders locked as its own state', async () => {
     const { wrapper } = await mountManager()
     const badges = wrapper.findAll('[data-worktree-state="locked"]')

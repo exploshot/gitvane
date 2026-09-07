@@ -229,6 +229,13 @@ pub(super) fn sanitized_url(raw: &str) -> Result<SubmoduleUrl, SubmoduleIssueRea
     if raw.is_empty() || raw.len() > MAX_URL_BYTES || raw.chars().any(char::is_control) {
         return Err(SubmoduleIssueReason::UrlRejected);
     }
+    if Path::new(raw).is_absolute() {
+        return Ok(SubmoduleUrl {
+            display: raw.to_string(),
+            scheme: SubmoduleUrlScheme::File,
+            redacted: false,
+        });
+    }
     let without_fragment = match raw.find(FRAGMENT_SEPARATOR) {
         Some(index) => &raw[..index],
         None => raw,

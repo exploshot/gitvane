@@ -179,7 +179,7 @@ export const SUBMODULE_URL_SCHEME_LABELS = {
   ssh: 'SSH',
   git: 'Git',
   scpLike: 'SSH (scp-like)',
-  file: 'File',
+  file: 'Local path',
   relative: 'Relative',
 } as const satisfies Record<SubmoduleUrlScheme, string>
 

@@ -2,14 +2,63 @@ use std::path::Path;
 
 use git2::{Repository, Signature};
 use shared_types::{
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleMetadata, SubmodulePin,
-    SubmoduleRefusal,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleIssueReason,
+    SubmoduleMetadata, SubmodulePin, SubmoduleRefusal, SubmoduleUrlScheme,
 };
 
 fn configured(parent: &Path, name: &str, path: &str) {
     std::fs::write(parent.join(".gitmodules"), format!(
         "[SuBmOdUlE \"{name}\"]\n\tpath = \"{path}\"\n\turl = https://user:secret@example.invalid/repo?token=secret#secret\n"
     )).unwrap();
+}
+
+#[test]
+fn absolute_local_url_preserves_literal_path_without_accessing_its_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    Repository::init(&parent).unwrap();
+    let local_url = directory.path().join("missing-source@host?part#fragment");
+    assert!(!local_url.exists());
+    let display = local_url.to_str().unwrap();
+    std::fs::write(
+        parent.join(".gitmodules"),
+        format!("[submodule \"child\"]\n\tpath = child\n\turl = \"{display}\"\n"),
+    )
+    .unwrap();
+    let listing = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(())).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert!(listing.issues.is_empty(), "{:?}", listing.issues);
+    let SubmoduleMetadata::Configured { url: Some(url), .. } = &listing.entries[0].metadata else {
+        panic!("expected the configured local URL");
+    };
+    assert_eq!(url.display, display);
+    assert_eq!(url.scheme, SubmoduleUrlScheme::File);
+    assert!(!url.redacted);
+    assert!(!local_url.exists());
+}
+
+#[test]
+fn local_url_paths_still_enforce_byte_and_control_character_bounds() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    Repository::init(&parent).unwrap();
+    for declaration in ["/tmp/source\\nname".to_string(), format!("/{}", "x".repeat(2048))] {
+        std::fs::write(
+            parent.join(".gitmodules"),
+            format!("[submodule \"child\"]\n\tpath = child\n\turl = \"{declaration}\"\n"),
+        )
+        .unwrap();
+        let listing = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(())).unwrap();
+        assert_eq!(listing.entries.len(), 1);
+        assert!(listing
+            .issues
+            .iter()
+            .any(|issue| issue.reason == SubmoduleIssueReason::UrlRejected));
+        assert!(matches!(
+            listing.entries[0].metadata,
+            SubmoduleMetadata::Configured { url: None, .. }
+        ));
+    }
 }
 
 #[test]

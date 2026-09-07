@@ -9,7 +9,7 @@ import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vu
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { CommitIdentity, IpcError, Result } from '@/types/generated/bindings'
+import type { CommitIdentity, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -21,7 +21,7 @@ const OTHER = '/other'
 const configured = { name: 'Configured Author', email: 'configured@example.test' }
 const otherIdentity = { name: 'Other Repository', email: 'other@example.test' }
 const field = (name: string) => `[data-ui="commit.${name}"]`
-const statusOf = (headSha: string | null) => ({
+const statusOf = (headSha: string | null): RepositoryStatus => ({
   head: 'main', headSha, detached: false,
   entries: [{ path: 'a.ts', origPath: null, indexStatus: 'modified', worktreeStatus: 'unmodified' }],
 })
@@ -304,7 +304,7 @@ describe('commit draft receipt', () => {
     expect(value(wrapper, 'summary')).toBe('Untouched second tab draft')
   })
 
-  it('keeps a newer draft typed in the same tab while the commit was in flight', async () => {
+  it('keeps a newer draft revision recorded while the commit was in flight', async () => {
     const pending = deferredCommit()
     commands.createCommit.mockReturnValue(pending.promise)
     const context = setup()
@@ -312,12 +312,20 @@ describe('commit draft receipt', () => {
     await flushPromises()
     await wrapper.get(field('summary')).setValue('Submitted text')
     await wrapper.get('form').trigger('submit')
-    await wrapper.get(field('summary')).setValue('Typed while committing')
+    const submitted = context.workspace.commitDrafts[context.tab]?.revision
+    expect(submitted).not.toBeUndefined()
+    expect(wrapper.get(field('summary')).attributes('disabled')).toBeDefined()
+    context.workspace.setCommitDraft(context.tab, {
+      repoPath: REPO, summary: 'Newer draft', description: '', amend: false,
+      amendHeadSha: null, amendStale: false, authorOverride: null,
+    })
+    const newer = context.workspace.commitDrafts[context.tab]?.revision
+    expect(newer).not.toBe(submitted)
     pending.resolve({ status: 'ok', data: { commitOid: sha } })
     await flushPromises()
 
-    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Typed while committing')
-    expect(value(wrapper, 'summary')).toBe('Typed while committing')
+    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Newer draft')
+    expect(context.workspace.commitDrafts[context.tab]?.revision).toBe(newer)
   })
 
   it('clears a composer remounted while the commit was still in flight', async () => {

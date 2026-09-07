@@ -22,6 +22,7 @@ export default [
     ignores: [
       '.claude/**',
       'dist/**',
+      'docs/**',
       'node_modules/**',
       'vendor/**',
       'src/types/generated/**',

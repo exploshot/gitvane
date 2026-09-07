@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -109,7 +110,7 @@ it('does not release a newer command lock when an old refresh settles after retu
   refresh.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
   mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
   const first = actions.commit('message', 'Reviewer', 'reviewer@example.test')
-  await Promise.resolve()
+  await flushPromises()
   expect(refresh).toHaveBeenCalledTimes(1)
   repository.activeTabId = 'temporary-tab'; await nextTick()
   repository.activeTabId = null; await nextTick()

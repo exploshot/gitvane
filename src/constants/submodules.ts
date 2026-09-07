@@ -60,7 +60,7 @@ export const SUBMODULE_COPY = {
   indexPinHelp: 'The commit the parent index records for this submodule, staged for the next commit.',
   detachedHelp: 'The checkout is on a detached HEAD rather than on a branch.',
   truncated: 'The listing stopped at the discovery budget and is incomplete.',
-  dirtyTruncated: 'The scan stopped at its budget; the counts below are a lower bound.',
+  dirtyTruncated: 'Inspection is incomplete; these counts are a lower bound.',
   modified: (count: number) => `${count} modified`,
   staged: (count: number) => `${count} staged`,
   untracked: (count: number) => `${count} untracked`,

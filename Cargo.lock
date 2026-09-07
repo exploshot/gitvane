@@ -4667,6 +4667,7 @@ dependencies = [
  "bincode",
  "diesel",
  "diesel_migrations",
+ "getrandom 0.3.4",
  "redb",
  "rusqlite",
  "rustix",
@@ -4676,6 +4677,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "tempfile",
+ "tokio",
  "url",
 ]
 

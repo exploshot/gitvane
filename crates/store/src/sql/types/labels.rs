@@ -1,0 +1,77 @@
+use shared_errors::{Error, Result};
+
+use crate::sql::error::bounded_value;
+use crate::sql::types::text_column;
+
+const INVALID_LABEL: &str = "stored column label is not a known variant";
+
+macro_rules! labelled_enum {
+    ($name:ident { $($variant:ident => $label:literal),+ $(,)? }) => {
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            diesel::expression::AsExpression,
+            diesel::deserialize::FromSqlRow,
+        )]
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub fn as_str(&self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label),+
+                }
+            }
+
+            pub fn parse(raw: &str) -> Result<Self> {
+                match raw {
+                    $($label => Ok(Self::$variant),)+
+                    other => Err(Error::Validation {
+                        reason: format!("{INVALID_LABEL}: {}", bounded_value(other)),
+                    }),
+                }
+            }
+        }
+
+        text_column!($name);
+    };
+}
+
+labelled_enum!(StoredProviderKind { GitHub => "github", GitLab => "gitlab" });
+
+labelled_enum!(StoredDeployment { Cloud => "cloud", SelfHosted => "self_hosted" });
+
+labelled_enum!(PullRequestState {
+    Open => "open",
+    Merged => "merged",
+    Closed => "closed",
+    Locked => "locked",
+});
+
+labelled_enum!(ReviewDraftState {
+    Drafting => "drafting",
+    Submitting => "submitting",
+    Submitted => "submitted",
+});
+
+labelled_enum!(ReviewDraftVerdict {
+    Approved => "approved",
+    ChangesRequested => "changes_requested",
+    Commented => "commented",
+    Pending => "pending",
+    Dismissed => "dismissed",
+});
+
+labelled_enum!(DiffSide { Original => "original", Modified => "modified" });
+
+labelled_enum!(AnchorState { Fresh => "fresh", Stale => "stale" });
+
+labelled_enum!(WorktreePresence { Present => "present", Missing => "missing" });

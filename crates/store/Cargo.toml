@@ -21,9 +21,14 @@ diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 rusqlite = { workspace = true }
 rustix = { workspace = true }
+getrandom = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+diesel = { workspace = true }
+diesel_migrations = { workspace = true }

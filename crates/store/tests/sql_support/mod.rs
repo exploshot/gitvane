@@ -1,0 +1,172 @@
+#![allow(dead_code)]
+
+use std::path::Path;
+
+use diesel::SqliteConnection;
+use store::{
+    open_migrated, sql_database_path, CommitOid, CredentialReference, DiffSide, DraftCommentRecord,
+    LocalDirectoryPath, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
+    ReviewDraftState, ReviewDraftVerdict, SavedPrViewRecord, SavedViewFilter, StoredDeployment,
+    StoredProviderKind, WorktreePresence, WorktreeRecord, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+};
+use tempfile::TempDir;
+
+pub const REPOSITORY_ID_SEED: &str = "a1";
+pub const WORKTREE_ID_SEED: &str = "b2";
+pub const PROVIDER_ACCOUNT_ID_SEED: &str = "c3";
+pub const PROVIDER_REPOSITORY_ID_SEED: &str = "d4";
+pub const PULL_REQUEST_ID_SEED: &str = "e5";
+pub const REVIEW_DRAFT_ID_SEED: &str = "f6";
+pub const DRAFT_COMMENT_ID_SEED: &str = "07";
+pub const SAVED_VIEW_ID_SEED: &str = "18";
+pub const BASE_TIMESTAMP: i64 = 1_700_000_000;
+
+pub fn scratch() -> TempDir {
+    TempDir::new().expect("temporary directory")
+}
+
+pub fn open_in(directory: &Path) -> SqliteConnection {
+    open_migrated(&sql_database_path(directory)).expect("migrated database")
+}
+
+pub fn seeded_id(seed: &str) -> RecordId {
+    let repeated = seed.repeat(RECORD_ID_LENGTH / seed.len());
+    RecordId::parse(&repeated).expect("seeded record id")
+}
+
+pub fn seeded_oid(seed: &str) -> CommitOid {
+    let repeated = seed.repeat(SHORT_OID_LENGTH / seed.len());
+    CommitOid::parse(&repeated).expect("seeded commit oid")
+}
+
+pub fn repository() -> RepositoryRecord {
+    RepositoryRecord {
+        id: seeded_id(REPOSITORY_ID_SEED),
+        canonical_git_dir: LocalDirectoryPath::parse("/workspace/ngg/.git")
+            .expect("canonical git dir"),
+        display_name: "ngg".to_string(),
+        last_opened_at: BASE_TIMESTAMP,
+        pinned_rank: Some(1),
+    }
+}
+
+pub fn worktree() -> WorktreeRecord {
+    WorktreeRecord {
+        id: seeded_id(WORKTREE_ID_SEED),
+        repository_id: seeded_id(REPOSITORY_ID_SEED),
+        last_known_path: LocalDirectoryPath::parse("/workspace/ngg").expect("worktree path"),
+        last_seen_at: BASE_TIMESTAMP,
+        presence: WorktreePresence::Present,
+    }
+}
+
+pub fn provider_account() -> ProviderAccountRecord {
+    ProviderAccountRecord {
+        id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: "github.com".to_string(),
+        remote_account_id: "4711".to_string(),
+        credential_reference: CredentialReference::parse("keychain:github.com/ngg")
+            .expect("credential reference"),
+    }
+}
+
+pub fn provider_repository() -> ProviderRepositoryRecord {
+    ProviderRepositoryRecord {
+        id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        remote_repository_id: "99001".to_string(),
+        display_name: "exploshot/ngg".to_string(),
+    }
+}
+
+pub fn pull_request(head: &CommitOid) -> PullRequestRecord {
+    PullRequestRecord {
+        id: seeded_id(PULL_REQUEST_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+        remote_pull_request_id: "pr-22".to_string(),
+        number: 22,
+        title: "embedded sql slice".to_string(),
+        state: PullRequestState::Open,
+        head_oid: head.clone(),
+        fetched_at: BASE_TIMESTAMP,
+    }
+}
+
+pub fn review_draft(head: &CommitOid, state: ReviewDraftState) -> ReviewDraftRecord {
+    ReviewDraftRecord {
+        id: seeded_id(REVIEW_DRAFT_ID_SEED),
+        pull_request_id: seeded_id(PULL_REQUEST_ID_SEED),
+        local_repository_id: seeded_id(REPOSITORY_ID_SEED),
+        worktree_id: Some(seeded_id(WORKTREE_ID_SEED)),
+        base_oid: seeded_oid("10"),
+        head_oid: head.clone(),
+        state,
+        verdict: ReviewDraftVerdict::Pending,
+        body: "first pass".to_string(),
+        updated_at: BASE_TIMESTAMP,
+    }
+}
+
+pub fn draft_comment(id_seed: &str, anchor: &CommitOid) -> DraftCommentRecord {
+    DraftCommentRecord {
+        id: seeded_id(id_seed),
+        review_draft_id: seeded_id(REVIEW_DRAFT_ID_SEED),
+        path: RepoRelativePath::parse("crates/store/src/sql/store.rs").expect("comment path"),
+        side: DiffSide::Modified,
+        line_start: 12,
+        line_end: 18,
+        context_hash: "9f1c".to_string(),
+        body: "this needs a bound".to_string(),
+        anchor_head_oid: anchor.clone(),
+        updated_at: BASE_TIMESTAMP,
+    }
+}
+
+pub fn saved_pr_view() -> SavedPrViewRecord {
+    SavedPrViewRecord {
+        id: seeded_id(SAVED_VIEW_ID_SEED),
+        name: "open pull requests".to_string(),
+        filter: SavedViewFilter::All(vec![
+            SavedViewFilter::StateEquals(PullRequestState::Open),
+            SavedViewFilter::TitleContains("sql".to_string()),
+        ]),
+        sort_order: 0,
+        updated_at: BASE_TIMESTAMP,
+    }
+}
+
+pub fn seed_chain(connection: &mut SqliteConnection, head: &CommitOid) {
+    store::upsert_repository(connection, &repository()).expect("repository written");
+    store::upsert_worktree(connection, &worktree()).expect("worktree written");
+    store::upsert_provider_account(connection, &provider_account()).expect("account written");
+    store::upsert_provider_repository(connection, &provider_repository())
+        .expect("provider repository written");
+    store::upsert_pull_request(connection, &pull_request(head)).expect("pull request written");
+}
+
+pub mod catalog {
+    diesel::table! {
+        sqlite_master (name) {
+            #[sql_name = "type"]
+            object_type -> Text,
+            name -> Text,
+        }
+    }
+}
+
+pub const TABLE_OBJECT_TYPE: &str = "table";
+
+pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
+    use diesel::prelude::*;
+
+    catalog::sqlite_master::table
+        .filter(catalog::sqlite_master::object_type.eq(TABLE_OBJECT_TYPE))
+        .filter(catalog::sqlite_master::name.not_like(store::SQLITE_INTERNAL_TABLE_PATTERN))
+        .filter(catalog::sqlite_master::name.ne(store::DIESEL_MIGRATION_TABLE))
+        .select(catalog::sqlite_master::name)
+        .load::<String>(connection)
+        .expect("catalog listing")
+}

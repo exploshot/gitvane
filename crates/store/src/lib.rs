@@ -6,6 +6,8 @@ mod durable;
 mod provider_profiles;
 mod recovery;
 mod schema;
+mod secure_fs;
+mod sql;
 mod view_state;
 
 pub use commit_graph::{
@@ -41,3 +43,35 @@ pub use provider_profiles::{
     PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, PROVIDER_PROFILE_MAX_SCOPES,
 };
 pub use schema::PROVIDER_PROFILES_TABLE;
+
+pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
+pub use sql::schema as sql_schema;
+pub use sql::{
+    advance_pull_request_head, append_draft_comment, count_draft_comments, find_provider_account,
+    find_provider_account_by_natural_key, find_provider_repository, find_pull_request,
+    find_repository, find_repository_by_canonical_git_dir, find_review_draft, find_saved_pr_view,
+    find_worktree, list_draft_comments, list_provider_accounts, list_provider_repositories,
+    list_pull_requests, list_repositories, list_review_drafts_by_state,
+    list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views, open_app_sql_store,
+    open_migrated, save_review_draft, sidecar_path, sql_database_path, upsert_provider_account,
+    upsert_provider_repository, upsert_pull_request, upsert_repository, upsert_saved_pr_view,
+    upsert_worktree, validate_body_field, validate_text_field, AnchorState, CommitOid,
+    CredentialReference, DiffSide, DraftCommentRecord, HeadReconciliation, LocalDirectoryPath,
+    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    RepoRelativePath, RepositoryRecord, ReviewDraftRecord, ReviewDraftState, ReviewDraftVerdict,
+    SavedPrViewFailure, SavedPrViewLoad, SavedPrViewRecord, SavedViewFilter, SqlStore,
+    StoredDeployment, StoredDraftComment, StoredProviderKind, WorktreePresence, WorktreeRecord,
+    BUSY_TIMEOUT_MILLISECONDS, CREDENTIAL_REFERENCE_MAX_BYTES,
+    CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, DIESEL_MIGRATION_TABLE,
+    DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE, LONG_OID_LENGTH, MAX_BODY_BYTES,
+    MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_PATH_BYTES, MAX_TEXT_FIELD_BYTES, MIGRATIONS,
+    MIN_LINE_NUMBER, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_TABLE,
+    PROVIDER_REPOSITORY_LIST_LIMIT, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_LIST_LIMIT,
+    PULL_REQUEST_TABLE, RECORD_ID_BYTES, RECORD_ID_LENGTH, REJECTED_VALUE_PREFIX_CHARS,
+    REPOSITORY_LIST_LIMIT, REPOSITORY_TABLE, REVIEW_DRAFT_LIST_LIMIT, REVIEW_DRAFT_TABLE,
+    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_TABLE, SAVED_VIEW_FILTER_MAX_CLAUSES,
+    SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHM_SIDECAR_SUFFIX,
+    SHORT_OID_LENGTH, SQLITE_INTERNAL_TABLE_PATTERN, SQL_DATABASE_FILE_NAME, SQL_DATABASE_SUBJECT,
+    SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, SQL_WORKER_QUEUE_CAPACITY, WAL_AUTOCHECKPOINT_PAGES,
+    WAL_SIDECAR_SUFFIX, WORKTREE_LIST_LIMIT, WORKTREE_TABLE,
+};

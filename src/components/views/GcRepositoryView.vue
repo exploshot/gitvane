@@ -233,6 +233,10 @@ async function ignoreWorkingFile(path: string): Promise<void> {
   if (result.status === 'error') repository.stagingError = result.error
   else await Promise.all([repository.refreshStagingStatus(), repository.loadDiff(false)])
 }
+async function mutateWorkingFile(path: string, verb: 'stage' | 'unstage'): Promise<boolean> {
+  await repository.mutateFile(path, verb)
+  return repository.stagingError === null
+}
 function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {
   inspection.close()
@@ -550,6 +554,7 @@ watch(tab, async value => {
                 :revision="repository.refreshRevision" :collection-revision="inspectionPath === null ? repository.diffGeneration : repository.worktreeGeneration" @select="selectChangesFile"
                 @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)"
                 @mutate-file="(path, verb) => repository.mutateFile(path, verb)"
+                :mutate-file="mutateWorkingFile"
                 @ignore-file="ignoreWorkingFile" />
             </template>
           </div>

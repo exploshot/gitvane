@@ -28,10 +28,12 @@ const props = defineProps<{
   revision: number
   collectionRevision?: number
   stagingEnabled?: boolean
+  mutateFile?: (path: string, verb: 'stage' | 'unstage') => Promise<boolean>
 }>()
 const emit = defineEmits<{ select: [path: string, comparison: WorkingComparison]; 'update:query': [query: string]; prioritize: [paths: readonly string[]]; mutateFile: [path: string, verb: 'stage' | 'unstage']; ignoreFile: [path: string] }>()
 const bulkPending = ref(false)
 const bulkProgress = ref<{ verb: 'stage' | 'unstage'; current: number; total: number } | null>(null)
+const bulkFailures = ref<Array<{ path: string; message: string }>>([])
 const query = computed({ get: () => props.query, set: value => emit('update:query', value) })
 const comparisons: WorkingComparison[] = ['workdirToIndex', 'indexToHead']
 const expanded = ref<Record<WorkingComparison, boolean>>({ workdirToIndex: true, indexToHead: true })
@@ -81,11 +83,14 @@ async function mutateAll(comparison: WorkingComparison): Promise<void> {
   const group = groups.value.find(item => item.comparison === comparison)
   if (group === undefined || group.rows.length === 0) return
   bulkPending.value = true
+  bulkFailures.value = []
   bulkProgress.value = { verb: comparison === 'indexToHead' ? 'unstage' : 'stage', current: 0, total: group.rows.length }
   try {
     for (const [index, row] of group.rows.entries()) {
       bulkProgress.value = { ...bulkProgress.value, current: index + 1 }
-      emit('mutateFile', row.path, comparison === 'indexToHead' ? 'unstage' : 'stage')
+      const verb = comparison === 'indexToHead' ? 'unstage' : 'stage'
+      const succeeded = props.mutateFile === undefined ? (emit('mutateFile', row.path, verb), true) : await props.mutateFile(row.path, verb)
+      if (!succeeded) bulkFailures.value.push({ path: row.path, message: 'The file mutation failed.' })
     }
   } finally {
     bulkPending.value = false
@@ -117,8 +122,8 @@ function fileActions(comparison: WorkingComparison, path: string) {
 async function chooseFileAction(action: string, path: string, comparison: WorkingComparison): Promise<void> {
   if (action === 'inspect') emit('select', path, comparison)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
-  else if (action === 'stage' && props.stagingEnabled === true) emit('mutateFile', path, 'stage')
-  else if (action === 'unstage' && props.stagingEnabled === true) emit('mutateFile', path, 'unstage')
+  else if (action === 'stage' && props.stagingEnabled === true) await (props.mutateFile?.(path, 'stage') ?? Promise.resolve(emit('mutateFile', path, 'stage')))
+  else if (action === 'unstage' && props.stagingEnabled === true) await (props.mutateFile?.(path, 'unstage') ?? Promise.resolve(emit('mutateFile', path, 'unstage')))
   else if (action === 'ignore' && props.stagingEnabled === true) emit('ignoreFile', path)
   else if (action === 'default-program') await openPath(`${props.repoPath}/${path}`)
   else if (action === 'finder') await revealItemInDir(`${props.repoPath}/${path}`)
@@ -190,6 +195,10 @@ onScopeDispose(() => { generation += 1 })
     <p v-if="bulkProgress" role="status" class="changes-bulk-progress">
       {{ bulkProgress.verb === 'stage' ? 'Staging' : 'Unstaging' }} {{ bulkProgress.current }} of {{ bulkProgress.total }}…
     </p>
+    <div v-if="bulkFailures.length > 0" role="alert" class="changes-bulk-failures">
+      <p>{{ bulkFailures.length }} file{{ bulkFailures.length === 1 ? '' : 's' }} failed.</p>
+      <p v-for="failure in bulkFailures" :key="failure.path">{{ failure.path }}: {{ failure.message }}</p>
+    </div>
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] }" :data-comparison="group.comparison">
       <div class="changes-heading" role="button" tabindex="0" :aria-expanded="expanded[group.comparison]" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]" @keydown.enter.prevent="expanded[group.comparison] = !expanded[group.comparison]" @keydown.space.prevent="expanded[group.comparison] = !expanded[group.comparison]">
         <span aria-hidden="true">{{ expanded[group.comparison] ? '▾' : '▸' }}</span>
@@ -229,6 +238,7 @@ onScopeDispose(() => { generation += 1 })
 <style scoped>
 .working-changes-lists { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .changes-bulk-progress { flex: none; padding: var(--gc-size-5) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); font-size: var(--gc-size-11); }
+.changes-bulk-failures { flex: none; padding: var(--gc-size-5) var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-red); font-size: var(--gc-size-11); }
 .changes-group { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .changes-group.collapsed { flex: none; }
 .changes-heading { display: flex; align-items: center; flex: none; gap: var(--gc-size-6); height: var(--gc-size-32); padding: 0 var(--gc-size-8); border-bottom: var(--gc-size-1) solid var(--gc-bd); background: var(--gc-panel); color: var(--gc-tx2); font-size: var(--gc-size-12); text-align: left; }

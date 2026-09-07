@@ -1,0 +1,6 @@
+[print_schema]
+file = "src/sql/schema.rs"
+patch_file = "schema.patch"
+
+[migrations_directory]
+dir = "migrations"

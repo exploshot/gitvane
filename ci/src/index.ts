@@ -38,6 +38,11 @@ const AGENTQ_WEB_LOCKFILE_INVALID = 'tools/agent-queue/web/pnpm-lock.yaml: lockf
 const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
+const DIESEL_CLI_VERSION = '2.3.3'
+const SQL_MIGRATIONS_DIR = '/src/crates/store/migrations'
+const SQL_SCHEMA_DATABASE = '/tmp/schema-probe.sqlite3'
+const SQL_SCHEMA_PATH = '/src/crates/store/src/sql/schema.rs'
+const SQL_SCHEMA_EMPTY = 'crates/store/src/sql/schema.rs: print-schema produced no nonempty module'
 
 function isExecFailure(value: unknown): value is { stdout: string; stderr: string } {
   return (
@@ -202,6 +207,24 @@ export class Ci {
         `pnpm install --frozen-lockfile --ignore-scripts || { echo '${AGENTQ_WEB_LOCKFILE_INVALID}' >&2; exit 1; }`,
       ])
       .file(AGENTQ_WEB_LOCKFILE)
+  }
+
+  @func()
+  sqlSchema(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
+    return this.rustToolchainContainer(source)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'sqlite3', 'libsqlite3-dev'])
+      .withExec(['cargo', 'install', 'diesel_cli', '--version', DIESEL_CLI_VERSION, '--no-default-features', '--features', 'sqlite', '--locked'])
+      .withExec([
+        'sh',
+        '-ec',
+        `for migration in ${SQL_MIGRATIONS_DIR}/*/up.sql; do sqlite3 ${SQL_SCHEMA_DATABASE} ".read $migration"; done`,
+      ])
+      .withWorkdir('/src/crates/store')
+      .withEnvVariable('DATABASE_URL', SQL_SCHEMA_DATABASE)
+      .withExec(['sh', '-ec', `diesel print-schema > ${SQL_SCHEMA_PATH}`])
+      .withExec(['sh', '-ec', `test -s ${SQL_SCHEMA_PATH} || { echo '${SQL_SCHEMA_EMPTY}' >&2; exit 1; }`])
+      .file(SQL_SCHEMA_PATH)
   }
 
   @func()

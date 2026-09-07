@@ -1,0 +1,56 @@
+--- a/crates/store/src/sql/schema.rs
++++ b/crates/store/src/sql/schema.rs
+@@ -12,7 +12,7 @@
+         body -> Text,
+         anchor_head_oid -> Text,
+         anchor_state -> Text,
+-        updated_at -> Integer,
++        updated_at -> BigInt,
+     }
+ }
+ 
+@@ -45,7 +45,7 @@
+         title -> Text,
+         state -> Text,
+         head_oid -> Text,
+-        fetched_at -> Integer,
++        fetched_at -> BigInt,
+     }
+ }
+ 
+@@ -54,7 +54,7 @@
+         id -> Text,
+         canonical_git_dir -> Text,
+         display_name -> Text,
+-        last_opened_at -> Integer,
++        last_opened_at -> BigInt,
+         pinned_rank -> Nullable<Integer>,
+     }
+ }
+@@ -70,7 +70,7 @@
+         state -> Text,
+         verdict -> Text,
+         body -> Text,
+-        updated_at -> Integer,
++        updated_at -> BigInt,
+     }
+ }
+ 
+@@ -80,7 +80,7 @@
+         name -> Text,
+         validated_filter_json -> Text,
+         sort_order -> Integer,
+-        updated_at -> Integer,
++        updated_at -> BigInt,
+     }
+ }
+ 
+@@ -89,7 +89,7 @@
+         id -> Text,
+         repository_id -> Text,
+         last_known_path -> Text,
+-        last_seen_at -> Integer,
++        last_seen_at -> BigInt,
+         presence -> Text,
+     }
+ }

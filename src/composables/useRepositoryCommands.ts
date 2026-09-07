@@ -104,11 +104,17 @@ export function useRepositoryCommands() {
     } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
   }
   function invalid(): Promise<boolean> { error.value = copy.invalidInput; return Promise.resolve(false) }
-  function commit(message: string, name: string, email: string, amend = false): Promise<boolean> {
+  // see NGG-136: the receipt reports a confirmed backend commit even when the
+  // originating tab is gone; execute keeps its own epoch guards for the view.
+  function commit(message: string, name: string, email: string, amend = false, onCommitted?: (commitOid: string) => void): Promise<boolean> {
     if (!message.trim() || !name.trim() || !email.trim() || stagedCount.value === 0 || amend && !repository.status?.headSha) return invalid()
     const date = new Date()
     const request = { message, author: { name: name.trim(), email: email.trim(), timestamp: Math.floor(date.getTime() / SIGNATURE_MILLISECONDS_PER_SECOND), offsetMinutes: -date.getTimezoneOffset() } }
-    return execute(path => amend ? commands.amendCommit(path, request) : commands.createCommit(path, request), data => record(data) && validOid(data.commitOid))
+    return execute(async path => {
+      const result = await (amend ? commands.amendCommit(path, request) : commands.createCommit(path, request))
+      if (result.status === 'ok' && record(result.data) && validOid(result.data.commitOid)) onCommitted?.(result.data.commitOid)
+      return result
+    }, data => record(data) && validOid(data.commitOid))
   }
   function createBranch(branchName: string, startPoint: string): Promise<boolean> {
     if (!branchName.trim() || !startPoint.trim()) return invalid()

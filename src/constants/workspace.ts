@@ -11,6 +11,10 @@ export const NEXT_TAB_OFFSET = 1
 export const SINGLE_TAB_REMOVAL = 1
 export const CLOSED_TAB_COUNT_DELTA = 1
 export const UNATTACHED_TAB_KEY = 'unattached'
+export const COMMIT_DRAFT_INITIAL_SEQUENCE = 0
+export const COMMIT_DRAFT_REVISION_STEP = 1
+export const COMMIT_DRAFT_SUSPENSION_NONE = 0
+export const COMMIT_DRAFT_SUSPENSION_STEP = 1
 
 export const UNC_PATH_PREFIX = '\\\\'
 export const REDUNDANT_SEPARATOR_PATTERN = /([\\/])[\\/]+/g

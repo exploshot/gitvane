@@ -5,7 +5,7 @@ import { repositoryTabLabel } from '@/composables/useRepositoryPath'
 import { WORKSPACE_TAB_COPY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { RepositoryTabViewRecord, WorktreeInspectionViewRecord } from '@/stores/workspace'
+import type { CommitDraftInput, RepositoryTabViewRecord, WorktreeInspectionViewRecord } from '@/stores/workspace'
 
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
@@ -251,6 +251,105 @@ describe('workspace view records', () => {
     expect(reopened).not.toBe(first)
     expect(store.repositoryViewFor(reopened)).toBeNull()
     expect(store.inspectionViewFor(reopened)).toBeNull()
+  })
+})
+
+const draft: CommitDraftInput = {
+  repoPath: FIRST_REPO, summary: 'Add draft retention', description: 'Keep typing across tabs.',
+  amend: false, amendHeadSha: null, amendStale: false, authorOverride: null,
+}
+
+describe('commit drafts', () => {
+  it('keeps one draft per tab and returns it only for the live tab and its own path', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    const firstRevision = store.setCommitDraft(first, draft)
+    const secondRevision = store.setCommitDraft(second, { ...draft, repoPath: SECOND_REPO, summary: 'Other work' })
+
+    expect(firstRevision).not.toBeNull()
+    expect(secondRevision).not.toBe(firstRevision)
+    store.activateTab(first)
+    expect(store.commitDraftFor(first, FIRST_REPO)?.summary).toBe('Add draft retention')
+    expect(store.commitDraftFor(second, SECOND_REPO)?.summary).toBe('Other work')
+    expect(store.commitDraftFor(first, SECOND_REPO)).toBeNull()
+    expect(store.commitDraftFor(ABSENT_TAB, FIRST_REPO)).toBeNull()
+  })
+
+  it('refuses a draft for an absent tab or a path the live tab does not own', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+
+    expect(store.setCommitDraft(ABSENT_TAB, draft)).toBeNull()
+    expect(store.setCommitDraft(first, { ...draft, repoPath: SECOND_REPO })).toBeNull()
+    expect(store.commitDrafts[ABSENT_TAB]).toBeUndefined()
+    expect(store.commitDrafts[first]).toBeUndefined()
+    expect(store.setCommitDraft(first, draft)).not.toBeNull()
+    expect(store.commitDrafts[first]?.repoPath).toBe(FIRST_REPO)
+  })
+
+  it('preserves exact whitespace and deletes only a truly empty draft', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const spaced = { ...draft, summary: '  ', description: '\n\t' }
+
+    expect(store.setCommitDraft(first, spaced)).not.toBeNull()
+    expect(store.commitDraftFor(first, FIRST_REPO)?.summary).toBe('  ')
+    expect(store.commitDraftFor(first, FIRST_REPO)?.description).toBe('\n\t')
+    expect(store.setCommitDraft(first, { ...draft, summary: '', description: '' })).toBeNull()
+    expect(store.commitDrafts[first]).toBeUndefined()
+    expect(store.setCommitDraft(first, { ...draft, summary: '', description: '', amend: true })).not.toBeNull()
+    expect(store.setCommitDraft(first, { ...draft, summary: '', description: '', authorOverride: { name: '', email: '' } })).not.toBeNull()
+  })
+
+  it('reuses the revision of an unchanged draft and never reuses one after deletion', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const submitted = store.setCommitDraft(first, draft)
+
+    expect(store.setCommitDraft(first, { ...draft })).toBe(submitted)
+    expect(store.setCommitDraft(first, { ...draft, summary: '', description: '' })).toBeNull()
+    const replacement = store.setCommitDraft(first, { ...draft, summary: 'A different draft' })
+    expect(replacement).not.toBe(submitted)
+    expect(submitted).not.toBeNull()
+    expect(replacement).not.toBeNull()
+    expect(store.clearCommitDraft(first, FIRST_REPO, submitted ?? 0)).toBe(false)
+    expect(store.commitDraftFor(first, FIRST_REPO)?.summary).toBe('A different draft')
+    expect(store.clearCommitDraft(first, FIRST_REPO, replacement ?? 0)).toBe(true)
+    expect(store.commitDrafts[first]).toBeUndefined()
+  })
+
+  it('clears only an exact key, path and revision match', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    const revision = store.setCommitDraft(first, draft) ?? 0
+    store.setCommitDraft(second, { ...draft, repoPath: SECOND_REPO })
+
+    expect(store.clearCommitDraft(second, SECOND_REPO, revision)).toBe(false)
+    expect(store.clearCommitDraft(first, SECOND_REPO, revision)).toBe(false)
+    expect(store.clearCommitDraft(first, FIRST_REPO, revision + 1)).toBe(false)
+    expect(store.clearCommitDraft(ABSENT_TAB, FIRST_REPO, revision)).toBe(false)
+    expect(store.commitDraftFor(first, FIRST_REPO)).not.toBeNull()
+    expect(store.clearCommitDraft(first, FIRST_REPO, revision)).toBe(true)
+  })
+
+  it('drops a closed tab draft and never attaches it to a reopened tab', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    const revision = store.setCommitDraft(first, draft) ?? 0
+    store.setCommitDraft(second, { ...draft, repoPath: SECOND_REPO, summary: 'Other work' })
+
+    store.closeTab(first)
+    expect(store.commitDrafts[first]).toBeUndefined()
+    expect(store.commitDraftFor(first, FIRST_REPO)).toBeNull()
+    expect(store.setCommitDraft(first, draft)).toBeNull()
+    expect(store.clearCommitDraft(first, FIRST_REPO, revision)).toBe(false)
+    const reopened = store.openRepositoryTab(FIRST_REPO)
+    expect(reopened).not.toBe(first)
+    expect(store.commitDraftFor(reopened, FIRST_REPO)).toBeNull()
+    expect(store.commitDraftFor(second, SECOND_REPO)?.summary).toBe('Other work')
   })
 })
 

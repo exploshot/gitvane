@@ -1,9 +1,24 @@
-SHELL := /bin/bash
+SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-DAGGER_ENGINE_REMOTE := tcp://internal-host.example:1234
-DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(DAGGER_ENGINE_REMOTE))
+DAGGER_ENV_FILES := .env.dagger .env.dagger.local
+read-dagger-var = $(strip $(shell for f in $(DAGGER_ENV_FILES); do if [ -f "$$f" ]; then sed -n 's/^export $(1)="\(.*\)"$$/\1/p' "$$f"; fi; done | tail -n1))
+
+DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
+DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
+
+ifeq ($(DAGGER_ENGINE),)
+ifneq ($(origin DAGGER_ENGINE),command line)
+$(error no Dagger engine: export _EXPERIMENTAL_DAGGER_RUNNER_HOST, name one in .env.dagger, or pass DAGGER_ENGINE= for a local one)
+endif
+endif
+
 export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
+ifeq ($(DAGGER_ENGINE),)
+unexport DOCKER_HOST
+else ifneq ($(DAGGER_DOCKER_HOST),)
+export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
+endif
 
 DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)

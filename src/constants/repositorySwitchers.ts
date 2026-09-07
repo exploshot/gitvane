@@ -12,6 +12,8 @@ export const SWITCHER_COPY = {
   localOnly: 'Local branches · branches in use open their worktree.',
   switching: 'Switching branch…',
   invalid: 'Select an available local branch.',
+  noRepositoryOpen: 'Open a repository before switching branches.',
+  remoteHead: 'A remote default-branch pointer cannot be checked out. Choose a branch beneath it.',
   busy: 'Wait for the current repository operation to finish.',
   failed: 'Could not switch branch.',
   dirty: 'Local changes prevent this checkout. Commit or stash them before switching.',

@@ -127,9 +127,12 @@ describe('GcWorktreeManager', () => {
     await currentRow.trigger('contextmenu', { clientX: 40, clientY: 40 })
     const currentRemove = wrapper.get('[role="menu"]').findAll('button')
       .find((button) => button.text() === WORKTREE_COPY.remove)
+    expect(currentRemove).toBeDefined()
     expect(currentRemove?.attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('[role="menu"]')).toHaveLength(1)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    await flushPromises()
+    expect(wrapper.findAll('[role="menu"]')).toHaveLength(0)
   })
 
   it('renders locked as its own state', async () => {

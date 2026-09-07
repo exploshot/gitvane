@@ -12,6 +12,8 @@ import { refLabel, refTone } from '@/composables/useRefTone'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { signatureLabel } from '@/composables/useSignature'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
@@ -163,29 +165,29 @@ function onRowClick(event: MouseEvent): void {
   emit('select', props.commit.sha)
 }
 
-function commitActions() {
-  const unavailableMutation = 'Commit history mutation is not available from this menu yet.'
-  const unavailableIntegration = 'Provider integration is not connected yet.'
+const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
+
+function commitActions(): ContextMenuAction[] {
   return [
-    { id: 'select', label: 'Select commit' },
-    { id: 'copy-sha', label: 'Copy commit SHA' },
-    { id: 'separator-branch', label: '', separator: true },
-    { id: 'pull', label: 'Pull (fast-forward if possible)', disabled: true, disabledReason: 'Pull is available from the repository command bar.' },
-    { id: 'push', label: 'Push', disabled: true, disabledReason: 'Push is available from the repository command bar.' },
-    { id: 'create-branch', label: 'Create branch here', disabled: true, disabledReason: unavailableMutation },
-    { id: 'reset', label: 'Reset current branch to this commit', disabled: true, disabledReason: unavailableMutation },
-    { id: 'separator-history', label: '', separator: true },
-    { id: 'edit-message', label: 'Edit commit message', disabled: true, disabledReason: unavailableMutation },
-    { id: 'revert', label: 'Revert commit', disabled: true, disabledReason: unavailableMutation, destructive: true },
-    { id: 'drop', label: 'Drop commit', disabled: true, disabledReason: unavailableMutation, destructive: true },
-    { id: 'move-down', label: 'Move commit down', disabled: true, disabledReason: unavailableMutation },
-    { id: 'separator-review', label: '', separator: true },
-    { id: 'pull-request', label: 'Start a pull request', disabled: true, disabledReason: unavailableIntegration },
-    { id: 'explain', label: 'Explain Branch Changes (Preview)', disabled: true, disabledReason: 'AI review actions are not connected yet.' },
-    { id: 'separator-view', label: '', separator: true },
-    { id: 'compare', label: 'Compare commit against working directory', disabled: true, disabledReason: 'Commit comparison is not available from this menu yet.' },
-    { id: 'tag', label: 'Create tag here', disabled: true, disabledReason: unavailableMutation },
-    { id: 'annotated-tag', label: 'Create annotated tag here', disabled: true, disabledReason: unavailableMutation },
+    menuItem('select', menuLabels.selectCommit),
+    menuItem('copy-sha', menuLabels.copyCommitSha),
+    menuSeparator('separator-branch'),
+    disabledItem('pull', menuLabels.pull, unavailable.pullFromBar),
+    disabledItem('push', menuLabels.push, unavailable.pushFromBar),
+    disabledItem('create-branch', menuLabels.createBranchHere, unavailable.commitMutation),
+    disabledItem('reset', menuLabels.resetCurrentBranch, unavailable.commitMutation),
+    menuSeparator('separator-history'),
+    disabledItem('edit-message', menuLabels.editCommitMessage, unavailable.commitMutation),
+    disabledItem('revert', menuLabels.revertCommit, unavailable.commitMutation, true),
+    disabledItem('drop', menuLabels.dropCommit, unavailable.commitMutation, true),
+    disabledItem('move-down', menuLabels.moveCommitDown, unavailable.commitMutation),
+    menuSeparator('separator-review'),
+    disabledItem('pull-request', menuLabels.startPullRequest, unavailable.providerIntegration),
+    disabledItem('explain', menuLabels.explainBranchChanges, unavailable.aiReview),
+    menuSeparator('separator-view'),
+    disabledItem('compare', menuLabels.compareWithWorkingDirectory, unavailable.commitComparison),
+    disabledItem('tag', menuLabels.createTag, unavailable.commitMutation),
+    disabledItem('annotated-tag', menuLabels.createAnnotatedTag, unavailable.commitMutation),
   ]
 }
 

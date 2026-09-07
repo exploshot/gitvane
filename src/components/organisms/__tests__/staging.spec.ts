@@ -119,7 +119,7 @@ describe('NGG-80 staging surfaces', () => {
   it('stages all unstaged files and unstages all staged files through file mutations', async () => {
     const { store, global } = setup()
     const wrapper = mount(GcRepositoryStatusPanel, { global })
-    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue()
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
     await wrapper.get('[data-stage-all]').trigger('click')
     expect(mutate).toHaveBeenCalledWith('unstaged.ts', 'stage')
     expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')

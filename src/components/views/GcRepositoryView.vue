@@ -2,7 +2,6 @@
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { commands } from '@/types/generated/bindings'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -181,6 +180,7 @@ function createWorktreeFromBranch(branch: string): void {
   worktreeInitialBranch.value = branch
   managingWorktrees.value = true
 }
+watch(managingWorktrees, (managing) => { if (!managing) worktreeInitialBranch.value = '' })
 async function inspectWorktree(path: string, reveal = false): Promise<void> {
   submodules.clearInspection()
   graphReveal.value = reveal ? { kind: 'worktree', path } : null
@@ -228,14 +228,11 @@ async function selectChangesFile(path: string, comparison: WorkingComparison): P
   }
 }
 async function ignoreWorkingFile(path: string): Promise<void> {
-  if (repoPath.value === null || inspectionPath.value !== null) return
-  const result = await commands.ignoreFile(repoPath.value, path)
-  if (result.status === 'error') repository.stagingError = result.error
-  else await Promise.all([repository.refreshStagingStatus(), repository.loadDiff(false)])
+  if (inspectionPath.value !== null) return
+  await repository.ignoreFile(path)
 }
-async function mutateWorkingFile(path: string, verb: 'stage' | 'unstage'): Promise<boolean> {
-  await repository.mutateFile(path, verb)
-  return repository.stagingError === null
+function mutateWorkingFile(path: string, verb: 'stage' | 'unstage'): Promise<boolean> {
+  return repository.mutateFile(path, verb)
 }
 function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {

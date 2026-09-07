@@ -1,4 +1,5 @@
 import { commitDiffTarget } from '@/composables/useDiffTarget'
+import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTargets'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isWorkingFileSave } from '@/composables/useWorkingFileEditor'
@@ -238,6 +239,24 @@ function localBranchesOf(state: RepositoryTabState): BranchRef[] {
   return state.branches.filter((branch) => branch.kind === 'localBranch')
 }
 
+function remoteBranchOf(state: RepositoryTabState, fullName: string): BranchRef | undefined {
+  return state.branches.find((branch) => branch.kind === 'remoteBranch' && branch.fullName === fullName)
+}
+
+function resolveCheckoutBranch(state: RepositoryTabState, target: string): BranchRef | null {
+  const local = localBranchesOf(state).find((branch) => branch.fullName === target)
+  if (local !== undefined) return local
+  const remote = remoteBranchOf(state, target)
+  if (remote === undefined) return null
+  const name = localBranchNameOf(remote)
+  if (name === null) return null
+  return localBranchesOf(state).find((branch) => branch.name === name) ?? remote
+}
+
+function checkoutRefusal(state: RepositoryTabState, target: string): string {
+  return remoteBranchOf(state, target) === undefined ? SWITCHER_COPY.invalid : SWITCHER_COPY.remoteHead
+}
+
 function selectedCommitOf(state: RepositoryTabState): CommitNode | undefined {
   return state.commitGraph.find((commit) => commit.sha === state.selectedSha)
 }
@@ -421,20 +440,30 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(scope)
       if (tab === null) return false
       if (tab.state.branchCheckoutPending || tab.state.loadState !== 'ready' || tab.state.worktreeMutationPending
-        || Object.values(tab.state.stagingPending).some(Boolean)) return false
+        || Object.values(tab.state.stagingPending).some(Boolean)) {
+        tab.state.branchCheckoutError = { code: 'validation', message: SWITCHER_COPY.busy }
+        return false
+      }
       const repoPath = tab.state.repoPath
       const generation = tab.handles.loadGeneration
-      const branch = localBranchesOf(tab.state).find(item => item.fullName === target)
-      if (repoPath === null || branch === undefined) {
-        tab.state.branchCheckoutError = { code: 'validation', message: SWITCHER_COPY.invalid }
+      if (repoPath === null) {
+        tab.state.branchCheckoutError = { code: 'validation', message: SWITCHER_COPY.noRepositoryOpen }
+        return false
+      }
+      const branch = resolveCheckoutBranch(tab.state, target)
+      const expectedName = branch === null ? null : localBranchNameOf(branch)
+      const expectedFullName = branch === null ? null : localFullNameOf(branch)
+      if (branch === null || expectedName === null || expectedFullName === null) {
+        tab.state.branchCheckoutError = { code: 'validation', message: checkoutRefusal(tab.state, target) }
         return false
       }
       if (branch.isHead) return true
+      const request = branch.fullName
       this.cancelRepositoryRefresh(scope)
       tab.state.branchCheckoutPending = true
       tab.state.branchCheckoutError = null
       try {
-        const result = await commands.checkoutBranch(repoPath, { target })
+        const result = await commands.checkoutBranch(repoPath, { target: request })
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') { live.state.branchCheckoutError = result.error; return false }
@@ -442,7 +471,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.branchCheckoutError = { code: 'git', message: SWITCHER_COPY.dirty }
           return false
         }
-        if (result.data.refusalReason !== null || result.data.branchName !== branch.name
+        if (result.data.refusalReason !== null || result.data.branchName !== expectedName
           || typeof result.data.headOid !== 'string' || !/^[a-f0-9]{40}$/i.test(result.data.headOid)) {
           live.state.branchCheckoutError = { code: 'validation', message: SHELL_COPY.invalidDto }
           return false
@@ -464,7 +493,7 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.worktreeRefreshFailed }
           return false
         }
-        if (currentBranchOf(settled.state)?.fullName !== target) {
+        if (currentBranchOf(settled.state)?.fullName !== expectedFullName) {
           settled.state.branchCheckoutError = { code: 'git', message: SWITCHER_COPY.changedDuringReload }
           return false
         }
@@ -600,7 +629,10 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
-      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending['repository-command']) return false
+      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending['repository-command']) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.busy }
+        return false
+      }
       this.cancelRepositoryRefresh(scope)
       const repoPath = tab.state.repoPath
       const generation = tab.handles.loadGeneration
@@ -664,15 +696,16 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.stagingError = rejectedIpcError(reason)
       }
     },
-    async mutateFile(path: string, verb: StagingVerb, tabId: TabId | null = null): Promise<void> {
+    async mutateFile(path: string, verb: StagingVerb, tabId: TabId | null = null): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
-      if (tab === null) return
+      if (tab === null) return false
       const repoPath = tab.state.repoPath
       if (repoPath === null || !tab.state.status?.entries.some((entry) => entry.path === path)) {
         tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
-        return
+        return false
       }
+      const generation = tab.handles.loadGeneration
       const previousStatus = tab.state.status
       if (previousStatus !== null) {
         tab.state.status = {
@@ -689,8 +722,23 @@ export const useRepositoryStore = defineStore('repository', {
         ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope)
       if (!completed) {
         const live = this.resolveTab(scope)
-        if (live !== null && previousStatus !== null) live.state.status = previousStatus
+        if (live !== null && previousStatus !== null
+          && generation === live.handles.loadGeneration && repoPath === live.state.repoPath) {
+          live.state.status = previousStatus
+        }
       }
+      return completed
+    },
+    async ignoreFile(path: string, tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || !tab.state.status?.entries.some((entry) => entry.path === path)) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return false
+      }
+      return this.mutateStaging(stagingKey('ignore', path), () => commands.ignoreFile(repoPath, path), scope)
     },
     async saveWorkingFile(path: string, content: string, version: WorkingFileVersion, tabId: TabId | null = null): Promise<IpcError | null> {
       const scope = tabId ?? this.activeTabId

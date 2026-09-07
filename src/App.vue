@@ -36,12 +36,18 @@ function onKeydown(event: KeyboardEvent): void {
   shell.openSettings()
 }
 
+function editableTarget(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return true
+  return target instanceof HTMLElement && target.isContentEditable
+}
+
 function onContextMenu(event: MouseEvent): void {
+  if (editableTarget(event.target)) return
   event.preventDefault()
 }
 
 function onMouseDown(event: MouseEvent): void {
-  if (event.button !== 2) return
+  if (event.button !== 2 || editableTarget(event.target)) return
   event.preventDefault()
   window.getSelection()?.removeAllRanges()
 }

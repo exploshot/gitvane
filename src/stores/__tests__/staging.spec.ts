@@ -3,13 +3,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { stagingKey } from '@/constants/staging'
+import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
-  unstageHunk: vi.fn(), discardHunk: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+  unstageHunk: vi.fn(), discardHunk: vi.fn(), ignoreFile: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -37,6 +37,7 @@ beforeEach(() => {
   commands.stageHunk.mockResolvedValue({ status: 'ok', data: null })
   commands.unstageHunk.mockResolvedValue({ status: 'ok', data: null })
   commands.discardHunk.mockResolvedValue({ status: 'ok', data: null })
+  commands.ignoreFile.mockResolvedValue({ status: 'ok', data: null })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
 })
@@ -215,6 +216,61 @@ describe('NGG-80 staging', () => {
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
     expect(commands.listDiffFiles).not.toHaveBeenCalled()
+  })
+
+  it.each(['stage', 'unstage'] as const)('%s file returns the outcome so callers can surface the failure', async verb => {
+    const store = readyStore()
+    expect(store.status?.entries.some(entry => entry.path === 'after.ts')).toBe(true)
+    expect(await store.mutateFile('after.ts', verb)).toBe(true)
+    expect(store.stagingError).toBeNull()
+    commands[verb === 'stage' ? 'stageFile' : 'unstageFile'].mockResolvedValue({ status: 'error', error: { code: 'staging', message: 'Index locked' } })
+    expect(await store.mutateFile('after.ts', verb)).toBe(false)
+    expect(store.stagingError).toEqual({ code: 'staging', message: 'Index locked' })
+  })
+
+  it('reports a typed busy refusal instead of a silent false while another mutation runs', async () => {
+    let resolve!: (value: unknown) => void
+    commands.stageFile.mockReturnValue(new Promise(done => { resolve = done }))
+    const store = readyStore()
+    expect(store.status?.entries.length).toBeGreaterThan(0)
+    const pending = store.mutateFile('after.ts', 'stage')
+    expect(store.stagingError).toBeNull()
+    expect(await store.mutateFile('after.ts', 'unstage')).toBe(false)
+    expect(store.stagingError).toEqual({ code: 'validation', message: STAGING_COPY.busy })
+    expect(commands.unstageFile).not.toHaveBeenCalled()
+    resolve({ status: 'ok', data: null })
+    expect(await pending).toBe(true)
+  })
+
+  it('does not roll optimistic status back onto a repository that changed under the mutation', async () => {
+    let resolve!: (value: unknown) => void
+    commands.stageFile.mockReturnValue(new Promise(done => { resolve = done }))
+    const store = readyStore()
+    store.status!.entries[0] = { ...store.status!.entries[0]!, indexStatus: 'unmodified', worktreeStatus: 'modified' }
+    const pending = store.mutateFile('after.ts', 'stage')
+    expect(store.status?.entries[0]?.indexStatus).toBe('modified')
+    const replacement: RepositoryStatus = {
+      head: 'other', headSha: null, detached: false,
+      entries: [{ path: 'other.ts', origPath: null, indexStatus: 'added', worktreeStatus: 'unmodified' }],
+    }
+    ++store.loadGeneration
+    store.repoPath = '/other'
+    store.status = replacement
+    resolve({ status: 'error', error: { code: 'staging', message: 'Index locked' } })
+    expect(await pending).toBe(false)
+    expect(store.status).toBe(replacement)
+    expect(store.status?.entries.map(entry => entry.path)).toEqual(['other.ts'])
+  })
+
+  it('routes ignore through the staging guard and refetches on success', async () => {
+    const store = readyStore()
+    expect(store.status?.entries.some(entry => entry.path === 'after.ts')).toBe(true)
+    expect(await store.ignoreFile('after.ts')).toBe(true)
+    expect(commands.ignoreFile).toHaveBeenCalledWith('/repo', 'after.ts')
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
+    expect(await store.ignoreFile('absent.ts')).toBe(false)
+    expect(store.stagingError).toEqual({ code: 'validation', message: STAGING_COPY.invalid })
+    expect(commands.ignoreFile).toHaveBeenCalledTimes(1)
   })
 
   it('diff target changes invalidate discard confirmation', async () => {

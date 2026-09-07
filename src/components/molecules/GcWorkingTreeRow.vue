@@ -16,13 +16,15 @@ withDefaults(defineProps<{
   label: string
   selected: boolean
   interactive?: boolean
-}>(), { interactive: true })
+  as?: string
+}>(), { interactive: true, as: 'li' })
 
 const emit = defineEmits<{ select: [] }>()
 </script>
 
 <template>
-  <li
+  <component
+    :is="as"
     :data-status-group="group"
     :data-working-tree-row="entry.path"
     :data-selected="selected"
@@ -48,10 +50,10 @@ const emit = defineEmits<{ select: [] }>()
       <span class="min-w-0 truncate px-gc-8 font-mono text-gc-11_5 text-tx2">{{ label }}</span>
     </component>
     <span
-      :class="selected ? 'opacity-100' : 'opacity-100'"
+      :class="selected ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100'"
       class="flex items-center justify-end px-gc-8"
     >
       <slot name="actions" :entry="entry" />
     </span>
-  </li>
+  </component>
 </template>

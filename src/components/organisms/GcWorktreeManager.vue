@@ -9,6 +9,8 @@ import GcModal from '@/components/atoms/GcModal.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
+import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
@@ -24,6 +26,16 @@ const {
 } = storeToRefs(store)
 const busy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value)
 const canPrune = computed(() => worktreeRows.value.some((row) => row.worktree.prunable))
+const { unavailable: menuUnavailable } = CONTEXT_MENU_COPY
+
+function worktreeActions(row: typeof worktreeRows.value[number]): ContextMenuAction[] {
+  const removable = !row.worktree.locked && row.state?.locked !== true && row.state?.isCurrent !== true
+  return [
+    conditionalItem(!busy.value, 'open', WORKTREE_COPY.open, menuUnavailable.worktreeBusy),
+    conditionalItem(!busy.value && removable, 'remove', WORKTREE_COPY.remove,
+      busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval, true),
+  ]
+}
 const loadedGeneration = new Map<TabId, number>()
 watch(() => props.initialBranch, branch => { if (branch.trim()) store.worktreeDraft.branch = branch }, { immediate: true })
 
@@ -109,11 +121,9 @@ async function chooseWorktreeAction(action: string, path: string): Promise<void>
           <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>
           <p v-if="worktreeRows.length === 0" class="text-tx3">{{ WORKTREE_COPY.empty }}</p>
           <ul v-else class="flex flex-col gap-gc-12">
-            <GcContextMenu v-for="row in worktreeRows" :key="row.worktree.path" :actions="[
-              { id: 'open', label: WORKTREE_COPY.open, disabled: busy },
-              { id: 'remove', label: WORKTREE_COPY.remove, disabled: busy || row.worktree.locked || row.state?.locked === true || row.state?.isCurrent === true, destructive: true },
-            ]" @select="chooseWorktreeAction($event, row.worktree.path)">
-              <li
+            <GcContextMenu v-for="row in worktreeRows" :key="row.worktree.path" as="li"
+              :actions="worktreeActions(row)" @select="chooseWorktreeAction($event, row.worktree.path)">
+              <div
                 :data-worktree-path="row.worktree.path"
                 :data-current="row.state?.isCurrent === true"
                 class="overflow-hidden rounded-gc-8 border"
@@ -143,7 +153,7 @@ async function chooseWorktreeAction(action: string, path: string): Promise<void>
                 </div>
               </div>
               <GcWorktreeStatus v-if="row.state !== null" :status="row.state.status" />
-              </li>
+              </div>
             </GcContextMenu>
           </ul>
         </template>

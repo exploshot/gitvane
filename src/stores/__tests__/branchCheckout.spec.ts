@@ -112,7 +112,7 @@ describe('branch checkout store action', () => {
     expect(store.branchCheckoutPending).toBe(false)
   })
 
-  it.each(['', 'topic', 'refs/heads/missing', 'refs/remotes/origin/topic', 'refs/tags/topic'])('refuses unavailable or non-local target %s before IPC', async target => {
+  it.each(['', 'topic', 'refs/heads/missing', 'refs/tags/topic'])('refuses unavailable or non-local target %s before IPC', async target => {
     const store = ready()
     store.branches.push({ ...topic, name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch' },
       { ...topic, fullName: 'refs/tags/topic', kind: 'tag' })
@@ -121,6 +121,70 @@ describe('branch checkout store action', () => {
     expect(store.branchCheckoutError).toEqual({ code: 'validation', message: SWITCHER_COPY.invalid })
     expect(commands.checkoutBranch).not.toHaveBeenCalled()
     expect(store.selectedSha).toBe(rootCommit.sha)
+  })
+
+  it('resolves a remote-tracking target onto its existing local branch before IPC', async () => {
+    const store = ready()
+    store.branches.push({ ...topic, name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch', isHead: false })
+    expect(store.branches.filter(branch => branch.kind === 'remoteBranch')).toHaveLength(1)
+    expect(store.localBranches.some(branch => branch.name === 'topic')).toBe(true)
+    expect(await store.checkoutBranch('refs/remotes/origin/topic')).toBe(true)
+    expect(commands.checkoutBranch).toHaveBeenCalledTimes(1)
+    expect(commands.checkoutBranch).toHaveBeenCalledWith(repoPath, { target: topic.fullName })
+    expect(store.branchCheckoutError).toBeNull()
+    expect(store.currentBranch?.fullName).toBe(topic.fullName)
+  })
+
+  it('checks out a remote-only branch through its remote ref and verifies the created local branch', async () => {
+    const store = ready()
+    const remote = { ...topic, name: 'origin/feature', fullName: 'refs/remotes/origin/feature', kind: 'remoteBranch' as const, isHead: false }
+    const created = { ...makeBranch('feature', childCommit.sha), fullName: 'refs/heads/feature', isHead: true }
+    store.branches.push(remote)
+    expect(store.branches).toContain(remote)
+    expect(store.localBranches.some(branch => branch.name === 'feature')).toBe(false)
+    const featureWorktree = { ...worktree, branchName: 'feature' }
+    const featureStatus = { ...status, head: 'feature', headSha: childCommit.sha }
+    commands.checkoutBranch.mockResolvedValue({ status: 'ok', data: { ...outcome, branchName: 'feature' } })
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [{ ...main, isHead: false }, created] })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: featureStatus })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [featureWorktree] })
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: { worktree: featureWorktree, isCurrent: true, status: featureStatus } })
+    expect(await store.checkoutBranch(remote.fullName)).toBe(true)
+    expect(commands.checkoutBranch).toHaveBeenCalledWith(repoPath, { target: 'refs/remotes/origin/feature' })
+    expect(store.localBranches.map(branch => branch.fullName)).toContain('refs/heads/feature')
+    expect(store.currentBranch?.fullName).toBe('refs/heads/feature')
+    expect(store.branchCheckoutError).toBeNull()
+  })
+
+  it('refuses a remote default-branch pointer with a distinct message', async () => {
+    const store = ready()
+    store.branches.push({ ...topic, name: 'origin/HEAD', fullName: 'refs/remotes/origin/HEAD', kind: 'remoteBranch', isHead: false })
+    expect(store.branches.filter(branch => branch.kind === 'remoteBranch')).toHaveLength(1)
+    expect(await store.checkoutBranch('refs/remotes/origin/HEAD')).toBe(false)
+    expect(store.branchCheckoutError).toEqual({ code: 'validation', message: SWITCHER_COPY.remoteHead })
+    expect(commands.checkoutBranch).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a typed busy refusal when another checkout is still running', async () => {
+    const store = ready()
+    const request = deferred<unknown>()
+    commands.checkoutBranch.mockReturnValue(request.promise)
+    const first = store.checkoutBranch(topic.fullName)
+    expect(store.branchCheckoutPending).toBe(true)
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(store.branchCheckoutError).toEqual({ code: 'validation', message: SWITCHER_COPY.busy })
+    request.resolve({ status: 'error', error: { code: 'git', message: 'Refused' } })
+    expect(await first).toBe(false)
+  })
+
+  it('refuses before IPC when no repository is open', async () => {
+    const store = useRepositoryStore()
+    store.$patch({ loadState: 'ready', branches: [main, topic] })
+    expect(store.repoPath).toBeNull()
+    expect(store.localBranches.length).toBeGreaterThan(0)
+    expect(await store.checkoutBranch(topic.fullName)).toBe(false)
+    expect(store.branchCheckoutError).toEqual({ code: 'validation', message: SWITCHER_COPY.noRepositoryOpen })
+    expect(commands.checkoutBranch).not.toHaveBeenCalled()
   })
 
   it('clears a previous repository checkout failure when opening another repository', async () => {

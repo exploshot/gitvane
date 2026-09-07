@@ -74,12 +74,15 @@ describe('working changes groups', () => {
     expect(getDiffFileStats).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' }, ['active.ts', 'staged.ts'])
   })
 
-  it('activates the focused staging control with Enter and Space', async () => {
+  it('mutates once per activation and stages the row from the plus shortcut', async () => {
     const wrapper = create()
     await wrapper.setProps({ stagingEnabled: true })
     const action = wrapper.get('[data-staging-verb="stage"]')
+    expect(action.attributes('disabled')).toBeUndefined()
+    await action.trigger('click')
     await action.trigger('keydown', { key: 'Enter' })
-    await action.trigger('keydown', { key: ' ' })
+    expect(wrapper.emitted('mutateFile')).toEqual([['active.ts', 'stage']])
+    await wrapper.get('.changes-file-action-row').trigger('keydown', { key: '+' })
     expect(wrapper.emitted('mutateFile')).toEqual([['active.ts', 'stage'], ['active.ts', 'stage']])
   })
 
@@ -91,8 +94,11 @@ describe('working changes groups', () => {
     expect(unstaged.get('[data-stage-all]').classes()).toContain('changes-bulk-action-stage')
     expect(staged.get('[data-unstage-all]').classes()).toContain('changes-bulk-action-unstage')
     expect(unstaged.get('[data-stage-all]').element.parentElement?.className).toContain('changes-heading')
-    expect(unstaged.get('.changes-file-action-row').classes()).toContain('changes-file-action-row')
-    expect(unstaged.get('.changes-file-action').classes()).toContain('changes-file-action-stage')
+    const actionRow = unstaged.get('.changes-file-action-row')
+    expect(actionRow.findAll('[data-commit-file-row]')).toHaveLength(1)
+    expect(actionRow.get('[data-commit-file-row]').find('[data-staging-verb]').exists()).toBe(false)
+    expect(actionRow.get('[data-staging-verb]').attributes('data-staging-verb')).toBe('stage')
+    expect(actionRow.get('.changes-file-action').classes()).toContain('changes-file-action-stage')
   })
 
   it('retains row identity and counts during revision refresh and discards out-of-order results', async () => {

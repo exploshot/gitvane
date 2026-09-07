@@ -5,6 +5,8 @@ import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 
 import GcFileSearch from '@/components/molecules/GcFileSearch.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
 import { useFuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -18,14 +20,13 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/re
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
-import { commands } from '@/types/generated/bindings'
 
-withDefaults(defineProps<{ selectedKey?: string | null }>(), { selectedKey: null })
+const props = withDefaults(defineProps<{ selectedKey?: string | null }>(), { selectedKey: null })
 
 const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup] }>()
 
 const store = useRepositoryStore()
-const { loadState, error, stagingPending, stagingError } = storeToRefs(store)
+const { loadState, error, repoPath, stagingPending, stagingError } = storeToRefs(store)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
 watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
@@ -51,8 +52,10 @@ async function mutateAll(kind: 'stage' | 'unstage'): Promise<void> {
   try {
     for (const [index, path] of targets.entries()) {
       bulkProgress.value = { verb: kind, current: index + 1, total: targets.length }
-      await store.mutateFile(path, kind)
-      if (store.stagingError !== null) bulkFailures.value.push({ path, message: store.stagingError.message })
+      const completed = await store.mutateFile(path, kind)
+      if (completed) continue
+      const failure = store.stagingError
+      bulkFailures.value.push({ path, message: failure === null ? STAGING_COPY.failed : failure.message })
     }
   } finally {
     bulkPending.value = false
@@ -60,23 +63,25 @@ async function mutateAll(kind: 'stage' | 'unstage'): Promise<void> {
   }
 }
 
-function fileActions(group: RepositoryStatusGroup, path: string) {
+const { labels, unavailable } = CONTEXT_MENU_COPY
+
+function fileActions(group: RepositoryStatusGroup, path: string): ContextMenuAction[] {
   const verb = group === 'staged' ? 'unstage' : 'stage'
   return [
-    { id: verb, label: group === 'staged' ? STAGING_COPY.unstage : STAGING_COPY.stage },
-    { id: 'inspect', label: 'Open diff' },
-    { id: 'copy-path', label: 'Copy file path' },
-    { id: 'separator-files', label: '', separator: true },
-    { id: 'ignore', label: 'Ignore' },
-    { id: 'stash', label: 'Stash file', disabled: true, disabledReason: 'File-level stashing is not available from this menu yet.' },
-    { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External diff-tool selection is not connected yet.' },
-    { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor selection is not connected yet.' },
-    { id: 'default-program', label: 'Open file in default program' },
-    { id: 'finder', label: 'Show in Finder' },
-    { id: 'separator-patch', label: '', separator: true },
-    { id: 'patch', label: 'Create patch from file changes', disabled: true, disabledReason: 'Patch export is not available from this menu yet.' },
-    { id: 'edit', label: 'Edit file', disabled: true, disabledReason: 'Open the file diff to edit it.' },
-    { id: 'delete', label: 'Delete file', disabled: true, disabledReason: `Deleting ${path} is not available from this menu yet.`, destructive: true },
+    menuItem(verb, group === 'staged' ? STAGING_COPY.unstage : STAGING_COPY.stage),
+    menuItem('inspect', labels.openDiff),
+    menuItem('copy-path', labels.copyFilePath),
+    menuSeparator('separator-files'),
+    menuItem('ignore', labels.ignoreFile),
+    disabledItem('stash', labels.stashFile, unavailable.fileStash),
+    disabledItem('external-diff', labels.openInExternalDiff, unavailable.externalDiff),
+    disabledItem('external-editor', labels.openInExternalEditor, unavailable.externalEditor),
+    menuItem('default-program', labels.openInDefaultProgram),
+    menuItem('finder', labels.showInFinder),
+    menuSeparator('separator-patch'),
+    disabledItem('patch', labels.createPatchFromFile, unavailable.patchExport),
+    disabledItem('edit', labels.editFile, unavailable.editViaDiff),
+    disabledItem('delete', labels.deleteFile, unavailable.deleteFile(path), true),
   ]
 }
 
@@ -84,11 +89,7 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
   if (action === 'stage' || action === 'unstage') await store.mutateFile(path, action)
   else if (action === 'inspect') emit('select', path, group)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
-  else if (action === 'ignore' && repoPath.value !== null) {
-    const result = await commands.ignoreFile(repoPath.value, path)
-    if (result.status === 'error') store.stagingError = result.error
-    else await Promise.all([store.refreshStagingStatus(), store.loadDiff(false)])
-  }
+  else if (action === 'ignore') await store.ignoreFile(path)
   else if (action === 'default-program' && repoPath.value !== null) await openPath(`${repoPath.value}/${path}`)
   else if (action === 'finder' && repoPath.value !== null) await revealItemInDir(`${repoPath.value}/${path}`)
 }
@@ -101,6 +102,7 @@ function onFileShortcut(event: KeyboardEvent, path: string, group: RepositorySta
 }
 
 function onSelectedFileShortcut(event: KeyboardEvent): void {
+  if (event.defaultPrevented) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
   if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
   if (bulkPending.value || props.selectedKey === null) return
@@ -120,11 +122,11 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
   >
     <p v-if="stagingError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ stagingError.code }}: {{ stagingError.message }}</p>
       <p v-if="bulkProgress" role="status" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-tx2">
-        {{ bulkProgress.verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage }} {{ bulkProgress.current }} of {{ bulkProgress.total }}…
+        {{ STAGING_COPY.progress(bulkProgress.verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage, bulkProgress.current, bulkProgress.total) }}
       </p>
       <div v-if="bulkFailures.length > 0" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">
-        <p>{{ bulkFailures.length }} file{{ bulkFailures.length === 1 ? '' : 's' }} failed.</p>
-        <p v-for="failure in bulkFailures" :key="failure.path">{{ failure.path }}: {{ failure.message }}</p>
+        <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
+        <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
       </div>
     <template v-if="loadState === 'ready' && valid">
       <GcFileSearch v-model="query" :matched="filtered.length" :total="rows.length" />
@@ -145,11 +147,13 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
           <GcContextMenu
             v-for="row in rowsForGroup(group)"
             :key="row.key"
+            as="li"
             :actions="fileActions(row.group, row.entry.path)"
             @select="chooseFileAction($event, row.entry.path, row.group)"
             @keydown="onFileShortcut($event, row.entry.path, row.group)"
           >
             <GcWorkingTreeRow
+              as="div"
               :group="row.group"
               :entry="row.entry"
               :status="row.status"

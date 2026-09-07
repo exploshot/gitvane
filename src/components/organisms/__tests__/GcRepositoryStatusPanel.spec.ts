@@ -52,6 +52,7 @@ const changedStatus: RepositoryStatus = {
 }
 const EXPECTED_ROWS_PER_GROUP = { staged: 2, unstaged: 2, untracked: 1 } as const
 const EXPECTED_ROW_COUNT = 5
+const EXPECTED_LIST_ITEM_COUNT = EXPECTED_ROW_COUNT + REPOSITORY_STATUS_GROUPS.length
 const SHARED_PATH = 'both.ts'
 const EXPECTED_SHARED_ROW_GROUPS = ['staged', 'unstaged'] as const
 const SCROLL_HOST_WIDTH_PX = 400
@@ -90,7 +91,7 @@ describe('GcRepositoryStatusPanel', () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ status: changedStatus, loadState: 'ready' })
     await nextTick()
-    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_ROW_COUNT)
+    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
     store.loadState = 'loading'
     await nextTick()
     expect(wrapper.get('section').attributes('aria-busy')).toBe('true')
@@ -212,7 +213,7 @@ describe('GcRepositoryStatusPanel', () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })
     await nextTick()
-    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_ROW_COUNT)
+    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
     const error = { code: 'status', message: 'Status unavailable' }
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
     await store.loadRepository(REPO_PATH)
@@ -237,7 +238,7 @@ describe('GcRepositoryStatusPanel', () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })
     await nextTick()
-    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_ROW_COUNT)
+    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
     fetchRepositoryStatus.mockResolvedValue({
       status: 'ok',
       data: { ...emptyStatus, entries: [{ path: '<script>bad</script>', indexStatus: 'unknown' }] },
@@ -268,6 +269,38 @@ describe('GcRepositoryStatusPanel', () => {
     })
     await nextTick()
     expect(wrapper.getComponent({ name: 'GcCommitGraphList' }).props('commits')).toEqual(store.commitGraph)
-    expect(wrapper.getComponent(GcRepositoryStatusPanel).findAll('li')).toHaveLength(EXPECTED_ROW_COUNT)
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
+  })
+
+  it('stages and unstages the selected row from the plus and minus keys', async () => {
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    expect(wrapper.findAll('[data-working-tree-row]')).toHaveLength(EXPECTED_ROW_COUNT)
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('untracked', 'new.ts') })
+    await wrapper.get('section').trigger('keydown', { key: '+' })
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('staged', SHARED_PATH) })
+    await wrapper.get('section').trigger('keydown', { key: '-' })
+    expect(mutate).toHaveBeenCalledTimes(2)
+    expect(mutate).toHaveBeenLastCalledWith(SHARED_PATH, 'unstage')
+    await wrapper.setProps({ selectedKey: null })
+    await wrapper.get('section').trigger('keydown', { key: '+' })
+    expect(mutate).toHaveBeenCalledTimes(2)
+  })
+
+  it('mutates once when the row shortcut and the panel selection cover the same row', async () => {
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    const rows = wrapper.findAll('[data-working-tree-row]')
+    expect(rows).toHaveLength(EXPECTED_ROW_COUNT)
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('untracked', 'new.ts') })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await rows[4].trigger('keydown', { key: '+' })
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')
   })
 })

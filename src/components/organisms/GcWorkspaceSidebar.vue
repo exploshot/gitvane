@@ -5,6 +5,8 @@ import { nextTick, ref, watch } from 'vue'
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
@@ -39,6 +41,8 @@ const props = withDefaults(defineProps<{
   submodules: () => [], submoduleState: 'idle', submoduleError: null,
   submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
 })
+const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
+
 const emit = defineEmits<{
   toggleCollapsed: []
   inspectWorktree: [path: string]
@@ -102,19 +106,16 @@ function toggleIssues(): void {
   if (props.collapsed) emit('toggleCollapsed')
 }
 
-function worktreeContextActions(tree: typeof trees.value[number]) {
+function worktreeContextActions(tree: typeof trees.value[number]): ContextMenuAction[] {
+  const removable = tree.row.state?.isCurrent !== true && !tree.row.worktree.locked && tree.row.state?.locked !== true
   return [
-    { id: 'inspect', label: 'Open this worktree' },
-    { id: 'open-new-tab', label: 'Open worktree in new tab' },
-    { id: 'separator-remove', label: '', separator: true },
-    {
-      id: 'remove', label: WORKTREE_COPY.remove,
-      disabled: tree.row.state?.isCurrent === true || tree.row.worktree.locked || tree.row.state?.locked === true,
-      destructive: true,
-    },
-    { id: 'remove-branch', label: 'Remove worktree and delete branch', disabled: true, disabledReason: 'Deleting the associated branch is not available yet.', destructive: true },
-    { id: 'separator-lock', label: '', separator: true },
-    { id: 'lock', label: 'Lock this worktree', disabled: true, disabledReason: 'Worktree locking is not available yet.' },
+    menuItem('inspect', menuLabels.openThisWorktree),
+    menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),
+    menuSeparator('separator-remove'),
+    conditionalItem(removable, 'remove', WORKTREE_COPY.remove, menuUnavailable.worktreeRemoval, true),
+    disabledItem('remove-branch', menuLabels.removeWorktreeAndBranch, menuUnavailable.worktreeBranchDelete, true),
+    menuSeparator('separator-lock'),
+    disabledItem('lock', menuLabels.lockWorktree, menuUnavailable.worktreeLock),
   ]
 }
 
@@ -210,7 +211,6 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         <div v-if="pinned" data-ui="explorer-pinned-ref">
           <GcExplorerRefRow
             :branch="pinned"
-            :repository-key="repoPath"
             :worktrees="treesForBranch(pinned.name)"
             @select="emit('selectRef', $event)"
             @inspect-worktree="emit('inspectWorktree', $event)"
@@ -226,7 +226,6 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="REPOSITORY_COPY.countMeta(branches.length)">
         <GcVirtualRefList
           :branches="branches"
-          :repository-key="repoPath"
           :trees-for-branch="treesForBranch"
           @select="emit('selectRef', $event)"
           @inspect-worktree="emit('inspectWorktree', $event)"
@@ -240,7 +239,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
-        <GcVirtualRemoteList :remotes="remotes" :repository-key="repoPath" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
+        <GcVirtualRemoteList :remotes="remotes" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
         <p v-if="remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
         </p>
@@ -336,7 +335,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(filteredTags.length)">
-        <GcVirtualRefList :branches="filteredTags" :repository-key="repoPath" @select="emit('selectRef', $event)" />
+        <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />
         <p v-if="filteredTags.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ tags.length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches }}</p>
       </GcWorkspaceSection>
       <GcWorkspaceSection :label="REPOSITORY_COPY.stashes">

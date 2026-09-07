@@ -10,7 +10,10 @@ import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffF
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { fuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
+import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
+import { STAGING_COPY } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { commands } from '@/types/generated/bindings'
@@ -90,7 +93,7 @@ async function mutateAll(comparison: WorkingComparison): Promise<void> {
       bulkProgress.value = { ...bulkProgress.value, current: index + 1 }
       const verb = comparison === 'indexToHead' ? 'unstage' : 'stage'
       const succeeded = props.mutateFile === undefined ? (emit('mutateFile', row.path, verb), true) : await props.mutateFile(row.path, verb)
-      if (!succeeded) bulkFailures.value.push({ path: row.path, message: 'The file mutation failed.' })
+      if (!succeeded) bulkFailures.value.push({ path: row.path, message: STAGING_COPY.mutationFailed })
     }
   } finally {
     bulkPending.value = false
@@ -98,24 +101,26 @@ async function mutateAll(comparison: WorkingComparison): Promise<void> {
   }
 }
 
-function fileActions(comparison: WorkingComparison, path: string) {
+const { labels, unavailable } = CONTEXT_MENU_COPY
+
+function fileActions(comparison: WorkingComparison, path: string): ContextMenuAction[] {
+  const staging = props.stagingEnabled === true
   const verb = comparison === 'indexToHead' ? 'unstage' : 'stage'
-  const readOnly = props.stagingEnabled === true ? undefined : 'This History view inspector is read-only.'
   return [
-    { id: 'inspect', label: 'Open diff' },
-    { id: 'copy-path', label: 'Copy file path' },
-    { id: verb, label: verb === 'stage' ? 'Stage' : 'Unstage', disabled: props.stagingEnabled !== true, disabledReason: readOnly },
-    { id: 'separator-files', label: '', separator: true },
-    { id: 'ignore', label: 'Ignore', disabled: props.stagingEnabled !== true, disabledReason: props.stagingEnabled === true ? undefined : 'This History view inspector is read-only.' },
-    { id: 'stash', label: 'Stash file', disabled: true, disabledReason: readOnly },
-    { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External diff-tool selection is not connected yet.' },
-    { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor selection is not connected yet.' },
-    { id: 'default-program', label: 'Open file in default program' },
-    { id: 'finder', label: 'Show in Finder' },
-    { id: 'separator-patch', label: '', separator: true },
-    { id: 'patch', label: 'Create patch from file changes', disabled: true, disabledReason: 'Patch export is not available from this menu yet.' },
-    { id: 'edit', label: 'Edit file', disabled: true, disabledReason: readOnly ?? 'Open the file diff to edit it.' },
-    { id: 'delete', label: 'Delete file', disabled: true, disabledReason: `Deleting ${path} is not available from this menu yet.`, destructive: true },
+    menuItem('inspect', labels.openDiff),
+    menuItem('copy-path', labels.copyFilePath),
+    conditionalItem(staging, verb, verb === 'stage' ? STAGING_COPY.stage : STAGING_COPY.unstage, unavailable.historyReadOnly),
+    menuSeparator('separator-files'),
+    conditionalItem(staging, 'ignore', labels.ignoreFile, unavailable.historyReadOnly),
+    disabledItem('stash', labels.stashFile, staging ? unavailable.fileStash : unavailable.historyReadOnly),
+    disabledItem('external-diff', labels.openInExternalDiff, unavailable.externalDiff),
+    disabledItem('external-editor', labels.openInExternalEditor, unavailable.externalEditor),
+    menuItem('default-program', labels.openInDefaultProgram),
+    menuItem('finder', labels.showInFinder),
+    menuSeparator('separator-patch'),
+    disabledItem('patch', labels.createPatchFromFile, unavailable.patchExport),
+    disabledItem('edit', labels.editFile, staging ? unavailable.editViaDiff : unavailable.historyReadOnly),
+    disabledItem('delete', labels.deleteFile, unavailable.deleteFile(path), true),
   ]
 }
 
@@ -129,12 +134,6 @@ async function chooseFileAction(action: string, path: string, comparison: Workin
   else if (action === 'finder') await revealItemInDir(`${props.repoPath}/${path}`)
 }
 
-function activateFileAction(event: KeyboardEvent, action: string, path: string, comparison: WorkingComparison): void {
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  void chooseFileAction(action, path, comparison)
-}
-
 function onFileShortcut(event: KeyboardEvent, path: string, comparison: WorkingComparison): void {
   if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
   if (props.stagingEnabled !== true || bulkPending.value) return
@@ -143,6 +142,7 @@ function onFileShortcut(event: KeyboardEvent, path: string, comparison: WorkingC
 }
 
 function onSelectedFileShortcut(event: KeyboardEvent): void {
+  if (event.defaultPrevented) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
   if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
   if (props.stagingEnabled !== true || bulkPending.value || props.selectedPath === null) return
@@ -193,11 +193,11 @@ onScopeDispose(() => { generation += 1 })
   <div class="working-changes-lists" data-working-changes-lists @keydown="onSelectedFileShortcut">
     <GcFileSearch v-model="query" :matched="matched" :total="total" />
     <p v-if="bulkProgress" role="status" class="changes-bulk-progress">
-      {{ bulkProgress.verb === 'stage' ? 'Staging' : 'Unstaging' }} {{ bulkProgress.current }} of {{ bulkProgress.total }}…
+      {{ STAGING_COPY.progress(bulkProgress.verb === 'stage' ? STAGING_COPY.staging : STAGING_COPY.unstaging, bulkProgress.current, bulkProgress.total) }}
     </p>
     <div v-if="bulkFailures.length > 0" role="alert" class="changes-bulk-failures">
-      <p>{{ bulkFailures.length }} file{{ bulkFailures.length === 1 ? '' : 's' }} failed.</p>
-      <p v-for="failure in bulkFailures" :key="failure.path">{{ failure.path }}: {{ failure.message }}</p>
+      <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
+      <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
     </div>
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] }" :data-comparison="group.comparison">
       <div class="changes-heading" role="button" tabindex="0" :aria-expanded="expanded[group.comparison]" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]" @keydown.enter.prevent="expanded[group.comparison] = !expanded[group.comparison]" @keydown.space.prevent="expanded[group.comparison] = !expanded[group.comparison]">
@@ -205,8 +205,8 @@ onScopeDispose(() => { generation += 1 })
         <span>{{ group.title }}</span>
         <span class="changes-count">{{ group.total }}</span>
         <span v-if="group.loading" class="changes-loading">{{ copy.loading }}</span>
-        <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">Stage All Changes</button>
-        <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">Unstage All Changes</button>
+        <button v-if="stagingEnabled && group.comparison === 'workdirToIndex'" type="button" class="changes-bulk-action changes-bulk-action-stage" :disabled="bulkPending || group.rows.length === 0" data-stage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.stageAll }}</button>
+        <button v-if="stagingEnabled && group.comparison === 'indexToHead'" type="button" class="changes-bulk-action changes-bulk-action-unstage" :disabled="bulkPending || group.rows.length === 0" data-unstage-all @click.stop="mutateAll(group.comparison)">{{ STAGING_COPY.unstageAll }}</button>
       </div>
       <div v-show="expanded[group.comparison]" :ref="element => setViewport(group.comparison, element)" class="changes-files">
         <GcContextMenu v-for="row in group.rows" :key="row.path" :actions="fileActions(group.comparison, row.path)" @select="chooseFileAction($event, row.path, group.comparison)">
@@ -217,12 +217,11 @@ onScopeDispose(() => { generation += 1 })
               class="changes-file-action"
               :class="group.comparison === 'workdirToIndex' ? 'changes-file-action-stage' : 'changes-file-action-unstage'"
               :disabled="stagingEnabled !== true || bulkPending || group.updating?.has(row.path) === true"
-              :aria-label="group.comparison === 'workdirToIndex' ? `Stage ${row.path}` : `Unstage ${row.path}`"
-              :title="stagingEnabled === true ? undefined : 'This History view inspector is read-only.'"
+              :aria-label="group.comparison === 'workdirToIndex' ? STAGING_COPY.stageFile(row.path) : STAGING_COPY.unstageFile(row.path)"
+              :title="stagingEnabled === true ? undefined : CONTEXT_MENU_COPY.unavailable.historyReadOnly"
               :data-staging-verb="group.comparison === 'workdirToIndex' ? 'stage' : 'unstage'"
               @click="chooseFileAction(group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
-              @keydown="activateFileAction($event, group.comparison === 'workdirToIndex' ? 'stage' : 'unstage', row.path, group.comparison)"
-            >{{ group.comparison === 'workdirToIndex' ? '+' : '−' }}</button>
+            >{{ group.comparison === 'workdirToIndex' ? STAGING_COPY.stageGlyph : STAGING_COPY.unstageGlyph }}</button>
           </div>
         </GcContextMenu>
         <p v-if="!group.loading && group.rows.length === 0 && group.error === null" class="changes-message">{{ query.trim() ? FILE_SEARCH_COPY.empty : copy.empty }}</p>

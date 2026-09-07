@@ -17,6 +17,8 @@ import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
+import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
 import { DIFF_COPY } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -75,16 +77,18 @@ const selectedFilePath = computed(() => {
   return file === undefined ? null : diffFilePath(file)
 })
 
-function fileActions(path: string) {
+const { labels, unavailable } = CONTEXT_MENU_COPY
+
+function fileActions(path: string): ContextMenuAction[] {
   return [
-    { id: 'inspect', label: 'Open diff' },
-    { id: 'copy-path', label: 'Copy file path' },
-    { id: 'default-program', label: 'Open file in default program' },
-    { id: 'finder', label: 'Show in Finder' },
-    { id: 'separator', label: '', separator: true },
-    { id: 'patch', label: 'Create patch from file changes', disabled: true, disabledReason: 'Patch export is not available from this menu yet.' },
-    { id: 'edit', label: 'Edit file', disabled: true, disabledReason: 'Committed files are read-only in History.' },
-    { id: 'delete', label: 'Delete file', disabled: true, disabledReason: `Deleting ${path} is not available from this menu yet.`, destructive: true },
+    menuItem('inspect', labels.openDiff),
+    menuItem('copy-path', labels.copyFilePath),
+    menuItem('default-program', labels.openInDefaultProgram),
+    menuItem('finder', labels.showInFinder),
+    menuSeparator('separator'),
+    disabledItem('patch', labels.createPatchFromFile, unavailable.patchExport),
+    disabledItem('edit', labels.editFile, unavailable.committedFiles),
+    disabledItem('delete', labels.deleteFile, unavailable.deleteFile(path), true),
   ]
 }
 

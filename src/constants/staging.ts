@@ -10,7 +10,18 @@ export const STAGING_COPY = {
   confirm: 'Permanently discard hunk',
   warning: 'This destroys uncommitted work and cannot be undone here.',
   invalid: 'The staging item is unavailable or has changed. Refresh and try again.',
+  busy: 'Another staging operation is still running. Wait for it to finish.',
   failed: 'The staging operation failed.',
+  mutationFailed: 'The file mutation failed.',
+  staging: 'Staging',
+  unstaging: 'Unstaging',
+  stageGlyph: '+',
+  unstageGlyph: '−',
+  stageFile: (path: string) => `Stage ${path}`,
+  unstageFile: (path: string) => `Unstage ${path}`,
+  progress: (verb: string, current: number, total: number) => `${verb} ${current} of ${total}…`,
+  failureCount: (count: number) => count === 1 ? '1 file failed.' : `${count} files failed.`,
+  failureDetail: (path: string, message: string) => `${path}: ${message}`,
 } as const
 
 export type StagingVerb = 'stage' | 'unstage'
@@ -24,6 +35,6 @@ export interface DiscardConfirmation {
   lines: HunkLineSelection
 }
 
-export function stagingKey(kind: 'file' | 'hunk' | 'source', id: string): string {
+export function stagingKey(kind: 'file' | 'hunk' | 'source' | 'ignore', id: string): string {
   return JSON.stringify([kind, id])
 }

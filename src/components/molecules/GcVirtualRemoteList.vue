@@ -8,7 +8,7 @@ import { EXPLORER_COPY, EXPLORER_LIST_MAX_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS
 import type { BranchRef } from '@/types/generated/bindings'
 
 type RemoteRow = { kind: 'remote'; key: string; name: string } | { kind: 'branch'; key: string; branch: BranchRef }
-const props = defineProps<{ remotes: readonly ExplorerRemote[]; repositoryKey?: string | null }>()
+const props = defineProps<{ remotes: readonly ExplorerRemote[] }>()
 const emit = defineEmits<{ select: [sha: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
 const items = computed<RemoteRow[]>(() => props.remotes.flatMap(remote => [
   { kind: 'remote' as const, key: `remote:${remote.name}`, name: remote.name },
@@ -52,7 +52,7 @@ async function navigate(event: KeyboardEvent): Promise<void> {
           <p class="truncate text-tx2" :title="row.name">{{ row.name }} · {{ EXPLORER_COPY.providerUnknown }}</p>
           <p class="truncate text-tx3" :title="EXPLORER_COPY.remoteDetailsUnavailable">{{ EXPLORER_COPY.remoteDetailsUnavailable }}</p>
         </div>
-        <GcExplorerRefRow v-else :branch="row.branch" :repository-key="repositoryKey" compact class="h-full" @select="emit('select', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
+        <GcExplorerRefRow v-else :branch="row.branch" compact class="h-full" @select="emit('select', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
       </div>
     </div>
   </div>

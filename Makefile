@@ -58,6 +58,10 @@ check-tauri-mcp:
 test-fe:
 	$(DAGGER_RUN) vitest --source=.
 
+.PHONY: test-ci
+test-ci:
+	$(DAGGER_RUN) ci-tests --source=.
+
 typecheck:
 	$(DAGGER_RUN) typecheck --source=.
 

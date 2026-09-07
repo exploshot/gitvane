@@ -24,6 +24,9 @@ const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh']
+const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/tests/**', 'Makefile', 'eslint.config.js']
+const SOURCE_FILTER_PROBE = '/source-filter-probe'
+const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const VERIFY_OUTPUT_SEPARATOR = '\n\n'
 const VERIFY_FAILED = 'FAILED'
 const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -265,6 +268,27 @@ export class Ci {
   }
 
   @func()
+  async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    let probe = dag.directory()
+    for (const path of SOURCE_FILTER_PATHS) {
+      probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')
+    }
+    return dag.container()
+      .from(YOUTRACK_IMAGE)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'make'])
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
+      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
+      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))
+      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/eslint`, dag.directory().withDirectory('/', probe, { include: ESLINT_SOURCE, exclude: ESLINT_SOURCE_IGNORE }))
+      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/youtrack`, dag.directory().withDirectory('/', probe, { include: YOUTRACK_SOURCE }))
+      .withEnvVariable('NGG_SOURCE_FILTER_PROBE', SOURCE_FILTER_PROBE)
+      .withWorkdir('/src')
+      .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
+      .stdout()
+  }
+
+  @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true): Promise<string> {
     let rust = this.rustToolchainContainer(source)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
@@ -287,6 +311,7 @@ export class Ci {
         { name: 'youtrackTests', run: () => this.youtrackTests(source) },
         { name: 'agentqWeb', run: () => this.agentqWeb(source) },
         { name: 'tauriMcp', run: () => this.tauriMcpTests(source) },
+        { name: 'ciTests', run: () => this.ciTests(source) },
       )
     }
 

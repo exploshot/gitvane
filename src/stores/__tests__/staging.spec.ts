@@ -90,6 +90,19 @@ describe('NGG-80 staging', () => {
     expect(commands.stageFile).toHaveBeenCalledWith('/repo', 'after.ts')
   })
 
+  it('moves a file optimistically and restores it when staging fails', async () => {
+    let resolve!: (value: unknown) => void
+    commands.stageFile.mockReturnValue(new Promise(done => { resolve = done }))
+    const store = readyStore()
+    store.status!.entries[0] = { ...store.status!.entries[0]!, indexStatus: 'unmodified', worktreeStatus: 'modified' }
+    const pending = store.mutateFile('after.ts', 'stage')
+    expect(store.status?.entries[0]?.indexStatus).toBe('modified')
+    resolve({ status: 'error', error: { code: 'staging', message: 'Index locked' } })
+    await pending
+    expect(store.status?.entries[0]?.indexStatus).toBe('unmodified')
+    expect(store.stagingError?.message).toBe('Index locked')
+  })
+
   it('unstage file sends the exact command payload', async () => {
     await readyStore().mutateFile('after.ts', 'unstage')
     expect(commands.unstageFile).toHaveBeenCalledTimes(1)

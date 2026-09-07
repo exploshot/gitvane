@@ -27,7 +27,15 @@ const prune = ref(false)
 const tags = ref(true)
 const pullPolicy = ref<PullPolicy | ''>('')
 
+defineExpose({ openBranch })
+
 function close(): void { active.value = null; trigger.value?.focus() }
+async function openBranch(start: string): Promise<void> {
+  active.value = 'branch'
+  startPoint.value = start
+  await nextTick()
+  panel.value?.querySelector<HTMLInputElement>('input')?.focus()
+}
 async function toggle(kind: NonNullable<typeof active.value>, event: MouseEvent): Promise<void> {
   if (kind === 'commit' && props.inlineCommit) { active.value = null; emit('focusCommit'); return }
   if (active.value === kind) { close(); return }

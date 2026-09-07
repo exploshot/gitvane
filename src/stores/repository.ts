@@ -673,8 +673,24 @@ export const useRepositoryStore = defineStore('repository', {
         tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
         return
       }
-      await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
+      const previousStatus = tab.state.status
+      if (previousStatus !== null) {
+        tab.state.status = {
+          ...previousStatus,
+          entries: previousStatus.entries.map(entry => entry.path !== path ? entry : {
+            ...entry,
+            indexStatus: verb === 'stage'
+              ? entry.worktreeStatus === 'untracked' ? 'added' : entry.worktreeStatus
+              : entry.worktreeStatus === 'conflicted' ? 'conflicted' : 'unmodified',
+          }),
+        }
+      }
+      const completed = await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
         ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope)
+      if (!completed) {
+        const live = this.resolveTab(scope)
+        if (live !== null && previousStatus !== null) live.state.status = previousStatus
+      }
     },
     async saveWorkingFile(path: string, content: string, version: WorkingFileVersion, tabId: TabId | null = null): Promise<IpcError | null> {
       const scope = tabId ?? this.activeTabId

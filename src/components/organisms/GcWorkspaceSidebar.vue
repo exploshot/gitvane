@@ -47,6 +47,9 @@ const emit = defineEmits<{
   changes: []
   settings: []
   selectRef: [sha: string]
+  createBranch: [sha: string]
+  checkoutBranch: [target: string]
+  createWorktree: [branch: string]
   manageWorktrees: []
   'update:query': [value: string]
 }>()
@@ -210,6 +213,9 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             :worktrees="treesForBranch(pinned.name)"
             @select="emit('selectRef', $event)"
             @inspect-worktree="emit('inspectWorktree', $event)"
+            @create-branch="emit('createBranch', $event)"
+            @checkout-branch="emit('checkoutBranch', $event)"
+            @create-worktree="emit('createWorktree', $event)"
           />
         </div>
         <p v-else class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
@@ -222,6 +228,9 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
           :trees-for-branch="treesForBranch"
           @select="emit('selectRef', $event)"
           @inspect-worktree="emit('inspectWorktree', $event)"
+          @create-branch="emit('createBranch', $event)"
+          @checkout-branch="emit('checkoutBranch', $event)"
+          @create-worktree="emit('createWorktree', $event)"
         />
         <p v-if="branches.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : localBranches.length === 0 ? REPOSITORY_COPY.noBranches : '' }}
@@ -229,7 +238,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
-        <GcVirtualRemoteList :remotes="remotes" @select="emit('selectRef', $event)" />
+        <GcVirtualRemoteList :remotes="remotes" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
         <p v-if="remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
           {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
         </p>

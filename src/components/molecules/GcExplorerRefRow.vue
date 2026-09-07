@@ -6,7 +6,7 @@ import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import type { ExplorerWorktree } from '@/composables/useExplorer'
 import type { BranchRef } from '@/types/generated/bindings'
 
-const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string] }>()
+const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
 const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: ExplorerWorktree[]; compact?: boolean }>(), { worktrees: () => [], compact: false })
 
 function contextActions() {
@@ -16,9 +16,9 @@ function contextActions() {
   const unavailableIntegration = 'Provider integration is not connected yet.'
   const unavailableView = 'This graph action is not available from this menu yet.'
   const initialActions = remote ? [
-    { id: 'checkout', label: `Checkout ${props.branch.fullName}`, disabled: true, disabledReason: 'Remote branch checkout is not available from this menu yet.' },
-    { id: 'create-worktree', label: `Create worktree from ${props.branch.fullName}`, disabled: true, disabledReason: 'Creating a worktree from a remote branch is not available yet.' },
-    { id: 'create-branch', label: 'Create branch here', disabled: true, disabledReason: unavailableMutation },
+    { id: 'checkout', label: `Checkout ${props.branch.fullName}` },
+    { id: 'create-worktree', label: `Create worktree from ${props.branch.fullName}` },
+    { id: 'create-branch', label: 'Create branch here' },
     { id: 'reset', label: `Reset ${props.branch.name} to this commit`, disabled: true, disabledReason: unavailableMutation },
   ] : [
     { id: 'select', label: 'Select commit' },
@@ -27,7 +27,7 @@ function contextActions() {
     { id: 'pull', label: 'Pull (fast-forward if possible)', disabled: true, disabledReason: 'Pull is available from the repository command bar, not this menu.' },
     { id: 'push', label: 'Push', disabled: true, disabledReason: 'Push is available from the repository command bar, not this menu.' },
     { id: 'upstream', label: 'Set Upstream', disabled: true, disabledReason: 'Upstream configuration is not available from this menu yet.' },
-    { id: 'create-branch', label: 'Create branch here', disabled: true, disabledReason: unavailableMutation },
+    { id: 'create-branch', label: 'Create branch here' },
     { id: 'reset', label: 'Reset branch to this commit', disabled: true, disabledReason: unavailableMutation },
   ]
   return [
@@ -67,6 +67,9 @@ function contextActions() {
 
 async function chooseContextAction(action: string): Promise<void> {
   if (action === 'select') emit('select', props.branch.targetSha)
+  else if (action === 'create-branch') emit('createBranch', props.branch.targetSha)
+  else if (action === 'checkout') emit('checkoutBranch', props.branch.fullName)
+  else if (action === 'create-worktree') emit('createWorktree', props.branch.fullName)
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)

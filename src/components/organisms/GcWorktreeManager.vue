@@ -16,6 +16,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import type { TabId } from '@/stores/workspace'
 
 const store = useRepositoryStore()
+const props = withDefaults(defineProps<{ initialBranch?: string }>(), { initialBranch: '' })
 const navigation = useRepositoryNavigation()
 const {
   repoPath, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
@@ -24,6 +25,7 @@ const {
 const busy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value)
 const canPrune = computed(() => worktreeRows.value.some((row) => row.worktree.prunable))
 const loadedGeneration = new Map<TabId, number>()
+watch(() => props.initialBranch, branch => { if (branch.trim()) store.worktreeDraft.branch = branch }, { immediate: true })
 
 // NGG-150: a tab switch alone must not re-trigger a load.
 watch(

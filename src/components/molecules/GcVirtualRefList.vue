@@ -11,7 +11,7 @@ const props = withDefaults(defineProps<{
   branches: readonly BranchRef[]
   treesForBranch?: (name: string) => ExplorerWorktree[]
 }>(), { treesForBranch: () => [] })
-const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string] }>()
+const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
 
 const items = computed(() => props.branches)
 const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(
@@ -59,6 +59,9 @@ async function navigate(event: KeyboardEvent): Promise<void> {
         :style="{ top: `${(range.first + index) * EXPLORER_REF_ROW_HEIGHT_PX}px`, height: `${EXPLORER_REF_ROW_HEIGHT_PX}px` }"
         @select="emit('select', $event)"
         @inspect-worktree="emit('inspectWorktree', $event)"
+        @create-branch="emit('createBranch', $event)"
+        @checkout-branch="emit('checkoutBranch', $event)"
+        @create-worktree="emit('createWorktree', $event)"
       />
     </div>
   </div>

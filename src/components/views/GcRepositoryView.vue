@@ -72,6 +72,8 @@ const { entries: submoduleEntries, issues: submoduleIssues, truncation: submodul
   openable: submoduleOpenable } = submodules
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
+const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
+const worktreeInitialBranch = ref('')
 const inspectionStatsViewport = useDiffStatsViewport(inspectorContent, inspection.counts.prioritize)
 watch(inspectionFiles, inspectionStatsViewport.refresh, { flush: 'post' })
 const now = useClock()
@@ -173,6 +175,12 @@ async function showChanges(): Promise<void> {
   await repository.loadDiff()
 }
 function showHistory(): void { tab.value = 'history'; focused.value = false }
+function createBranchAt(sha: string): void { repositoryCommands.value?.openBranch(sha) }
+async function checkoutBranch(target: string): Promise<void> { await repository.checkoutBranch(target) }
+function createWorktreeFromBranch(branch: string): void {
+  worktreeInitialBranch.value = branch
+  managingWorktrees.value = true
+}
 async function inspectWorktree(path: string, reveal = false): Promise<void> {
   submodules.clearInspection()
   graphReveal.value = reveal ? { kind: 'worktree', path } : null
@@ -464,7 +472,7 @@ watch(tab, async value => {
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       <div class="repo-tools">
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
-        <GcRepositoryCommands inline-commit @focus-commit="focusCommit" />
+        <GcRepositoryCommands ref="repositoryCommands" inline-commit @focus-commit="focusCommit" />
       </div>
       <button :title="copy.providerUnknown" class="remote-label" @click="settingsOpen = true"><GcIcon name="remote" size="branch" />{{ remoteNames.join(', ') || copy.noRemotes }}</button>
       <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
@@ -488,8 +496,8 @@ watch(tab, async value => {
             :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
             @toggle-collapsed="leftCollapsed = !leftCollapsed" @changes="showChanges" @settings="settingsOpen = true"
             @inspect-worktree="inspectWorktree($event, true)" @inspect-submodule="inspectSubmodule" @reload-submodules="submodules.reload()"
-            @select-ref="selectRef" @manage-worktrees="managingWorktrees = !managingWorktrees">
-            <template v-if="managingWorktrees" #worktrees><GcWorktreeManager /></template>
+            @select-ref="selectRef" @create-branch="createBranchAt" @checkout-branch="checkoutBranch" @create-worktree="createWorktreeFromBranch" @manage-worktrees="managingWorktrees = !managingWorktrees">
+            <template v-if="managingWorktrees" #worktrees><GcWorktreeManager :initial-branch="worktreeInitialBranch" /></template>
           </GcWorkspaceSidebar>
         </div>
         <GcResizeHandle v-if="!leftCollapsed" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />

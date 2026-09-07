@@ -14,8 +14,12 @@ const TABLE_OBJECT_TYPE: &str = "table";
 const INSPECT_OPERATION: &str = "sql_schema_inspect";
 const MIGRATE_OPERATION: &str = "sql_schema_migrate";
 const VERSION_OPERATION: &str = "sql_schema_version";
+const RESTORE_SOURCE_OPERATION: &str = "sql_schema_restore_source";
 const UNVERSIONED_POPULATED_DATABASE: &str =
     "database holds tables but records no schema version; recovery requires review";
+const UNVERSIONED_RESTORE_SOURCE: &str =
+    "restore source records no schema version and is not a database this build wrote";
+const EMPTY_RESTORE_SOURCE: &str = "restore source holds no application tables";
 
 pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
@@ -36,6 +40,31 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
     let embedded = embedded_migration_count()?;
     if applied > embedded {
         return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()> {
+    if !migration_table_present(connection)? {
+        return Err(sql_failure(
+            RESTORE_SOURCE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            UNVERSIONED_RESTORE_SOURCE.to_string(),
+        ));
+    }
+
+    let applied = applied_migration_count(connection)?;
+    let embedded = embedded_migration_count()?;
+    if applied == 0 || applied > embedded {
+        return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    }
+
+    if user_table_count(connection)? == 0 {
+        return Err(sql_failure(
+            RESTORE_SOURCE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            EMPTY_RESTORE_SOURCE.to_string(),
+        ));
     }
     Ok(())
 }

@@ -20,9 +20,11 @@ url = { workspace = true }
 diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 rusqlite = { workspace = true }
-rustix = { workspace = true }
 getrandom = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
 
 [dev-dependencies]
 redb = { workspace = true }

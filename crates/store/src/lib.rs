@@ -47,11 +47,11 @@ pub use schema::PROVIDER_PROFILES_TABLE;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::schema as sql_schema;
 pub use sql::{
-    advance_pull_request_head, append_draft_comment, count_draft_comments, find_provider_account,
-    find_provider_account_by_natural_key, find_provider_repository, find_pull_request,
-    find_repository, find_repository_by_canonical_git_dir, find_review_draft, find_saved_pr_view,
-    find_worktree, list_draft_comments, list_provider_accounts, list_provider_repositories,
-    list_pull_requests, list_repositories, list_review_drafts_by_state,
+    advance_pull_request_head, append_draft_comment, contain_job_panic, count_draft_comments,
+    find_provider_account, find_provider_account_by_natural_key, find_provider_repository,
+    find_pull_request, find_repository, find_repository_by_canonical_git_dir, find_review_draft,
+    find_saved_pr_view, find_worktree, list_draft_comments, list_provider_accounts,
+    list_provider_repositories, list_pull_requests, list_repositories, list_review_drafts_by_state,
     list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views, open_app_sql_store,
     open_migrated, save_review_draft, sidecar_path, sql_database_path, upsert_provider_account,
     upsert_provider_repository, upsert_pull_request, upsert_repository, upsert_saved_pr_view,

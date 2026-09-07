@@ -1,3 +1,5 @@
+use std::any::Any;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -7,9 +9,9 @@ use shared_errors::{Error, Result};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::create_private_directory;
-use crate::sql::backup::{backup_to, restore_from};
+use crate::sql::backup::{backup_to, RestoreCandidate};
 use crate::sql::connection::{checkpoint, establish};
-use crate::sql::error::{sql_err, sql_failure};
+use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
@@ -32,6 +34,10 @@ const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
 const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
+const RESTORE_OPERATION: &str = "sql_store_restore";
+const JOB_PANICKED: &str = "sql store job panicked and was contained";
+const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
+const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
 const QUEUE_STEP: u32 = 1;
 
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
@@ -67,6 +73,63 @@ impl WorkerState {
 pub struct SqlStore {
     sender: mpsc::Sender<Job>,
     queued: Arc<AtomicU32>,
+}
+
+struct QueueSlot {
+    queued: Arc<AtomicU32>,
+}
+
+impl QueueSlot {
+    fn acquire(queued: &Arc<AtomicU32>) -> Self {
+        let queued = Arc::clone(queued);
+        queued.fetch_add(QUEUE_STEP, Ordering::SeqCst);
+        Self { queued }
+    }
+}
+
+impl Drop for QueueSlot {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(QUEUE_STEP, Ordering::SeqCst);
+    }
+}
+
+pub fn contain_job_panic<T, F>(work: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T>,
+{
+    match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(outcome) => outcome,
+        Err(payload) => Err(sql_failure(
+            DISPATCH_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            format!("{JOB_PANICKED}: {}", panic_detail(payload)),
+        )),
+    }
+}
+
+fn panic_detail(payload: Box<dyn Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        return bounded_value(message);
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return bounded_value(message);
+    }
+    UNRENDERABLE_PANIC.to_string()
+}
+
+fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
+    let candidate = RestoreCandidate::stage(&state.path, source)?;
+    state.connection = None;
+    let applied = candidate.apply(&state.path);
+    let discarded = candidate.discard();
+    match state.reopen() {
+        Ok(()) => applied.and(discarded),
+        Err(error) => Err(sql_failure(
+            RESTORE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            format!("{STORE_NEEDS_REOPEN}: {error}"),
+        )),
+    }
 }
 
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
@@ -274,12 +337,7 @@ impl SqlStore {
     }
 
     pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
-        self.with_state(move |state| {
-            state.connection = None;
-            restore_from(&state.path, &source)?;
-            state.reopen()
-        })
-        .await
+        self.with_state(move |state| restore_database(state, &source)).await
     }
 
     async fn call<T, F>(&self, work: F) -> Result<T>
@@ -300,18 +358,13 @@ impl SqlStore {
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
         let (responder, response) = oneshot::channel::<Result<T>>();
-        let queued = Arc::clone(&self.queued);
-        queued.fetch_add(QUEUE_STEP, Ordering::SeqCst);
-        let accounting = Arc::clone(&self.queued);
+        let slot = QueueSlot::acquire(&self.queued);
         let job: Job = Box::new(move |state| {
-            let outcome = work(state);
-            accounting.fetch_sub(QUEUE_STEP, Ordering::SeqCst);
+            let outcome = contain_job_panic(|| work(state));
+            drop(slot);
             drop(responder.send(outcome));
         });
-        if let Err(error) = self.dispatch(job) {
-            queued.fetch_sub(QUEUE_STEP, Ordering::SeqCst);
-            return Err(error);
-        }
+        self.dispatch(job)?;
         match response.await {
             Ok(outcome) => outcome,
             Err(_) => Err(sql_failure(

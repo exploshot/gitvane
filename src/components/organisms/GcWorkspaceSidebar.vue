@@ -15,15 +15,32 @@ import { REPOSITORY_COPY } from '@/constants/copy'
 import { EXPLORER_COPY } from '@/constants/explorer'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
+import type { SubmoduleLoadState } from '@/composables/useSubmodules'
+import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
+import type { IpcError, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ collapsed?: boolean; managingWorktrees?: boolean; query?: string }>(), {
+const props = withDefaults(defineProps<{
+  collapsed?: boolean
+  managingWorktrees?: boolean
+  query?: string
+  submodules?: SubmoduleEntry[]
+  submoduleState?: SubmoduleLoadState
+  submoduleError?: IpcError | null
+  submoduleIssues?: SubmoduleIssue[]
+  submoduleTruncation?: SubmoduleTruncation | null
+  selectedSubmodule?: string | null
+}>(), {
   collapsed: false, managingWorktrees: false, query: '',
+  submodules: () => [], submoduleState: 'idle', submoduleError: null,
+  submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
 })
 const emit = defineEmits<{
   toggleCollapsed: []
   inspectWorktree: [path: string]
+  inspectSubmodule: [path: string]
+  reloadSubmodules: []
   changes: []
   settings: []
   selectRef: [sha: string]
@@ -207,6 +224,47 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
           </slot>
         </div>
       </section>
+
+      <GcWorkspaceSection
+        :label="SUBMODULE_COPY.heading"
+        :meta="submoduleState === 'ready' ? SUBMODULE_COPY.countMeta(submodules.length) : '—'"
+      >
+        <div data-ui="explorer-submodules-list">
+          <GcExplorerAction
+            :label="SUBMODULE_COPY.refresh"
+            icon="clone"
+            :disabled="repoPath === null || submoduleState === 'loading'"
+            data-ui="explorer-submodules-refresh"
+            @click="emit('reloadSubmodules')"
+          />
+          <p v-if="repoPath === null || submoduleState === 'idle'" data-ui="explorer-submodules-idle" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ SUBMODULE_COPY.idle }}</p>
+          <p v-else-if="submoduleState === 'loading'" role="status" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ SUBMODULE_COPY.loading }}</p>
+          <p v-else-if="submoduleError" role="alert" data-ui="explorer-submodules-error" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ submoduleError.message }}</p>
+          <template v-else>
+            <p v-if="submodules.length === 0 && submoduleIssues.length === 0" data-ui="explorer-submodules-empty" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ SUBMODULE_COPY.empty }}</p>
+            <section v-if="submoduleIssues.length > 0" data-ui="explorer-submodules-issues" :aria-label="SUBMODULE_COPY.repositoryIssues" class="px-gc-12 py-gc-6">
+              <p class="text-gc-10 text-tx3">{{ SUBMODULE_COPY.repositoryIssues }}</p>
+              <p v-for="issue in submoduleIssues" :key="`${issue.path}:${issue.reason}`" data-ui="explorer-submodules-issue" class="break-words py-gc-2 text-gc-11 text-tx2"><span v-if="issue.path !== null">{{ issue.path }} · </span>{{ SUBMODULE_ISSUE_LABELS[issue.reason] }}</p>
+            </section>
+          </template>
+          <div v-for="submodule in submodules" :key="submodule.path" data-ui="explorer-submodule" class="px-gc-4">
+            <GcExplorerAction
+              :label="submodule.path"
+              :title="SUBMODULE_COPY.select(submodule.path)"
+              :active="submodule.path === selectedSubmodule"
+              :aria-current="submodule.path === selectedSubmodule ? 'true' : undefined"
+              icon="repository"
+              data-ui="explorer-inspect-submodule"
+              @click="emit('inspectSubmodule', submodule.path)"
+            >
+              <span class="truncate">{{ SUBMODULE_PRESENCE_LABELS[submodule.presence.kind] }}</span>
+            </GcExplorerAction>
+          </div>
+          <p v-if="submoduleTruncation" role="status" data-ui="explorer-submodules-truncated" class="px-gc-12 py-gc-6 text-gc-10 text-tx3">
+            {{ SUBMODULE_TRUNCATION_LABELS[submoduleTruncation] }}
+          </p>
+        </div>
+      </GcWorkspaceSection>
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(filteredTags.length)">
         <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />

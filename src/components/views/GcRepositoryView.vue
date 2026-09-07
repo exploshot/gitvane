@@ -22,6 +22,7 @@ import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vu
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
+import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
@@ -32,6 +33,8 @@ import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
+import { useSubmodules } from '@/composables/useSubmodules'
+import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
@@ -61,6 +64,11 @@ const navigation = useRepositoryNavigation()
 const inspection = useWorktreeInspection()
 const { path: inspectionPath, comparison: inspectionComparison, entries: inspectionFiles,
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
+const submodules = useSubmodules()
+const { entries: submoduleEntries, issues: submoduleIssues, truncation: submoduleTruncation, listState: submoduleListState,
+  listError: submoduleListError, selectedPath: submodulePath, selectedEntry: submoduleEntry,
+  inspection: submoduleInspection, inspectState: submoduleInspectState, inspectError: submoduleInspectError,
+  openable: submoduleOpenable } = submodules
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const inspectionStatsViewport = useDiffStatsViewport(inspectorContent, inspection.counts.prioritize)
@@ -129,6 +137,7 @@ const changeCount = computed(() => status.value?.entries.filter(entry => entry.i
 
 async function focusCommit(): Promise<void> {
   inspection.close()
+  submodules.clearInspection()
   repository.selectUncommitted()
   rightCollapsed.value = false
   focused.value = false
@@ -139,6 +148,7 @@ async function focusCommit(): Promise<void> {
 async function showChanges(): Promise<void> {
   graphReveal.value = null
   inspection.close()
+  submodules.clearInspection()
   repository.selectUncommitted()
   tab.value = 'changes'
   focused.value = false
@@ -147,6 +157,7 @@ async function showChanges(): Promise<void> {
 }
 function showHistory(): void { tab.value = 'history'; focused.value = false }
 async function inspectWorktree(path: string, reveal = false): Promise<void> {
+  submodules.clearInspection()
   graphReveal.value = reveal ? { kind: 'worktree', path } : null
   if (reveal) search.value = ''
   tab.value = 'history'
@@ -162,6 +173,7 @@ async function inspectWorktree(path: string, reveal = false): Promise<void> {
   await inspection.inspect(path)
 }
 async function selectStatusFile(path: string, group: RepositoryStatusGroup): Promise<void> {
+  submodules.clearInspection()
   repository.setDiffTarget({ kind: group === 'staged' ? 'indexToHead' : 'workdirToIndex' })
   workingPath.value = path
   workingRowKey.value = workingTreeRowKey(group, path)
@@ -193,6 +205,7 @@ async function selectChangesFile(path: string, comparison: WorkingComparison): P
 function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {
   inspection.close()
+  submodules.clearInspection()
   tab.value = 'history'
   focused.value = false
   diffClosed.value = false
@@ -202,6 +215,30 @@ function selectRef(sha: string): void {
     void repository.selectCommit(sha)
   }
 }
+function inspectSubmodule(path: string): void {
+  rightCollapsed.value = false
+  void submodules.select(path)
+}
+function retrySubmodule(): void {
+  if (submodulePath.value !== null) void submodules.select(submodulePath.value)
+}
+async function openSubmodule(workdirPath: string): Promise<void> {
+  const parentTabId = workspace.activeTabId
+  if (parentTabId === null || submodulePath.value === null || !submodules.openable.value
+    || submodules.checkout.value?.workdirPath !== workdirPath) return
+  await navigation.openPath(workdirPath, parentTabId)
+}
+const parentTab = computed(() => workspace.activeTabId === null ? null : workspace.parentTabFor(workspace.activeTabId))
+function backToParent(): void {
+  const parent = parentTab.value
+  if (parent !== null) navigation.activateTab(parent.id)
+}
+watch(() => [repository.activeTabId, repository.activeTabEpoch, repoPath.value, repository.loadGeneration, repository.refreshRevision] as const,
+  (current, previous) => {
+    if (previous && current.every((value, index) => value === previous[index])) return
+    if (repoPath.value === null) return
+    void submodules.reload()
+  }, { immediate: true })
 function closeDiff(): void { diffClosed.value = true; focused.value = false }
 async function refresh(): Promise<void> { if (repoPath.value !== null) await repository.refreshRepository() }
 watch(() => [repository.activeTabId, selectedSha.value] as const, ([owner, sha], [previousOwner, previousSha]) => {
@@ -400,6 +437,7 @@ watch(tab, async value => {
 <template>
   <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="viewPersistence.interact">
     <header class="repo-toolbar">
+      <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent">‹ {{ parentTab.label }}</button>
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       <div class="repo-tools">
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
@@ -422,8 +460,12 @@ watch(tab, async value => {
       <div v-if="surface === 'graph'" class="repo-columns">
         <div class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
           <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees"
+            :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
+            :submodule-issues="submoduleIssues"
+            :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
             @toggle-collapsed="leftCollapsed = !leftCollapsed" @changes="showChanges" @settings="settingsOpen = true"
-            @inspect-worktree="inspectWorktree($event, true)" @select-ref="selectRef" @manage-worktrees="managingWorktrees = !managingWorktrees">
+            @inspect-worktree="inspectWorktree($event, true)" @inspect-submodule="inspectSubmodule" @reload-submodules="submodules.reload()"
+            @select-ref="selectRef" @manage-worktrees="managingWorktrees = !managingWorktrees">
             <template v-if="managingWorktrees" #worktrees><GcWorktreeManager /></template>
           </GcWorkspaceSidebar>
         </div>
@@ -434,7 +476,7 @@ watch(tab, async value => {
             <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); diffClosed = false" />
+          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>
@@ -453,8 +495,13 @@ watch(tab, async value => {
         </section>
         <GcResizeHandle v-if="!rightCollapsed" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
         <aside class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
-          <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed">{{ rightCollapsed ? '«' : '»' }}</button><span v-if="!rightCollapsed">{{ inspectionPath ? copy.worktree : copy.inspector }}</span></header>
-          <div ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
+          <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed">{{ rightCollapsed ? '«' : '»' }}</button><span v-if="!rightCollapsed">{{ submodulePath ? SUBMODULE_COPY.inspector : inspectionPath ? copy.worktree : copy.inspector }}</span></header>
+          <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
+            <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
+              :state="submoduleInspectState" :error="submoduleInspectError" :issues="submodules.issuesFor(submodulePath)" :openable="submoduleOpenable"
+              @close="submodules.clearInspection()" @retry="retrySubmodule" @open="openSubmodule" />
+          </div>
+          <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button @click="navigation.openPath(inspectionPath)">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small></template></div>
             </template>
@@ -495,6 +542,7 @@ watch(tab, async value => {
 .view-state-note { flex: none; padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-toolbar { min-height: var(--gc-size-42); display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-5) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); flex: none; }
 .refresh-note { font-size: var(--gc-size-11); color: var(--gc-tx2); white-space: nowrap; }
+.parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-tools { display: flex; margin: 0 auto; }
 button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-size-3); }
 button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }

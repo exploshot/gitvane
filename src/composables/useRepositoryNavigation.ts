@@ -10,9 +10,11 @@ export function useRepositoryNavigation() {
   const shell = useShellStore()
   const workspace = useWorkspaceStore()
 
-  async function openPath(path: string): Promise<void> {
+  async function openPath(path: string, parent: TabId | null = null): Promise<void> {
     const repoPath = canonicalRepositoryPath(path)
+    const origin = parent !== null && workspace.activeTabId === parent ? parent : null
     const tabId = workspace.openRepositoryTab(repoPath)
+    if (origin !== null) workspace.linkParentTab(tabId, origin)
     const target = repository.resolveTab(tabId)
     if (target === null) return
     const opened = target.state.repoPath === repoPath && target.state.loadState === 'ready'

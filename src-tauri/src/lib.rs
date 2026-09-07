@@ -41,6 +41,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::get_repository_change_token,
         ipc::watch_repository,
         ipc::unwatch_repository,
+        ipc::list_submodules,
+        ipc::inspect_submodule,
         ipc::get_diff,
         ipc::list_diff_files,
         ipc::get_diff_file,

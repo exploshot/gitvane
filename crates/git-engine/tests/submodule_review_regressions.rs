@@ -1,0 +1,144 @@
+use std::path::Path;
+
+use git2::{Repository, Signature};
+use shared_types::{
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleMetadata, SubmodulePin,
+    SubmoduleRefusal,
+};
+
+fn configured(parent: &Path, name: &str, path: &str) {
+    std::fs::write(parent.join(".gitmodules"), format!(
+        "[SuBmOdUlE \"{name}\"]\n\tpath = \"{path}\"\n\turl = https://user:secret@example.invalid/repo?token=secret#secret\n"
+    )).unwrap();
+}
+
+#[test]
+fn configured_quoted_space_path_and_slash_name_keep_exact_relationship() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    Repository::init(&parent).unwrap();
+    Repository::init(parent.join(" child ")).unwrap();
+    Repository::init(parent.join("child")).unwrap();
+    configured(&parent, "nested/child", " child ");
+    let listing = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(())).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].path, " child ");
+    let SubmoduleMetadata::Configured { name, url: Some(url) } = &listing.entries[0].metadata
+    else {
+        panic!("expected declared metadata");
+    };
+    assert_eq!(name, "nested/child");
+    assert_eq!(url.display, "https://example.invalid/repo");
+    assert!(url.redacted);
+    assert!(git_engine::inspect_submodule(parent.to_str().unwrap(), "child", || Ok(())).is_err());
+    let inspected =
+        git_engine::inspect_submodule(parent.to_str().unwrap(), " child ", || Ok(())).unwrap();
+    assert!(matches!(inspected.checkout, SubmoduleCheckout::Available { .. }));
+}
+
+#[test]
+fn corrupt_head_tree_is_unavailable_instead_of_unborn() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    let repository = Repository::init(&parent).unwrap();
+    configured(&parent, "child", "child");
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.write().unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = repository.find_tree(tree_oid).unwrap();
+    let signature = Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "parent", &tree, &[]).unwrap();
+    drop(tree);
+    drop(index);
+    let encoded = tree_oid.to_string();
+    let object = repository.path().join("objects").join(&encoded[..2]).join(&encoded[2..]);
+    drop(repository);
+    std::fs::remove_file(object).unwrap();
+    let listing = git_engine::list_submodules(parent.to_str().unwrap(), || Ok(())).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].head_pin, SubmodulePin::Unavailable);
+    assert!(!listing.issues.is_empty());
+}
+
+#[test]
+fn external_gitdir_is_refused_before_loading_its_invalid_configuration() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    Repository::init(&parent).unwrap();
+    let outside = Repository::init(directory.path().join("outside")).unwrap();
+    let gitdir = outside.path().to_path_buf();
+    drop(outside);
+    std::fs::write(gitdir.join("config"), "invalid external configuration\n").unwrap();
+    std::fs::create_dir(parent.join("child")).unwrap();
+    std::fs::write(parent.join("child/.git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+    configured(&parent, "child", "child");
+    let inspected =
+        git_engine::inspect_submodule(parent.to_str().unwrap(), "child", || Ok(())).unwrap();
+    assert_eq!(
+        inspected.checkout,
+        SubmoduleCheckout::Refused { reason: SubmoduleRefusal::GitdirEscapesRepository }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_child_config_is_refused_before_libgit2_can_block_on_open() {
+    use rustix::fs::{mkfifoat, Mode, CWD};
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    Repository::init(&parent).unwrap();
+    let child = Repository::init(parent.join("child")).unwrap();
+    let config = child.path().join("config");
+    drop(child);
+    std::fs::remove_file(&config).unwrap();
+    mkfifoat(CWD, &config, Mode::RUSR | Mode::WUSR).unwrap();
+    configured(&parent, "child", "child");
+    let inspected =
+        git_engine::inspect_submodule(parent.to_str().unwrap(), "child", || Ok(())).unwrap();
+    assert_eq!(
+        inspected.checkout,
+        SubmoduleCheckout::Refused { reason: SubmoduleRefusal::GitdirUnreadable }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_ignore_input_is_incomplete_without_hiding_confirmed_tracked_changes() {
+    use rustix::fs::{mkfifoat, Mode, CWD};
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    Repository::init(&parent).unwrap();
+    let child_path = parent.join("child");
+    let child = Repository::init(&child_path).unwrap();
+    std::fs::write(child_path.join("tracked"), b"original\n").unwrap();
+    let mut index = child.index().unwrap();
+    index.add_path(Path::new("tracked")).unwrap();
+    index.write().unwrap();
+    let tree = child.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    child.commit(Some("HEAD"), &signature, &signature, "child", &tree, &[]).unwrap();
+    drop(tree);
+    drop(index);
+    drop(child);
+    configured(&parent, "child", "child");
+    mkfifoat(CWD, child_path.join(".gitignore"), Mode::RUSR | Mode::WUSR).unwrap();
+    std::fs::write(child_path.join("untracked"), b"untracked\n").unwrap();
+    std::fs::write(child_path.join("tracked"), b"changed tracked content\n").unwrap();
+    let inspected =
+        git_engine::inspect_submodule(parent.to_str().unwrap(), "child", || Ok(())).unwrap();
+    let SubmoduleCheckout::Available { dirty, .. } = inspected.checkout else {
+        panic!("expected readable child");
+    };
+    assert!(matches!(dirty, SubmoduleDirty::Dirty { modified: 1, truncated: true, .. }));
+    std::fs::write(child_path.join("tracked"), b"original\n").unwrap();
+    let inspected =
+        git_engine::inspect_submodule(parent.to_str().unwrap(), "child", || Ok(())).unwrap();
+    let SubmoduleCheckout::Available { dirty, .. } = inspected.checkout else {
+        panic!("expected readable child");
+    };
+    assert_eq!(
+        dirty,
+        SubmoduleDirty::Unknown { reason: SubmoduleDirtyUnknown::UnsupportedIgnoreRules }
+    );
+}

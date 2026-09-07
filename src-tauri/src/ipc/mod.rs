@@ -11,9 +11,9 @@ use shared_types::{
     DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, HunkSelection,
     JobCancelRequest, JobId, JobProgress, MergeConflict, PullOutcome, PullRequest, PullStatus,
     PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeState,
-    WorktreeViewState,
+    RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity, SubmoduleInspection,
+    SubmoduleListing, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
+    Worktree, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 
@@ -689,6 +689,30 @@ pub async fn unwatch_repository(
     let owner = window.label().to_string();
     run_git_operation(GitOperationKind::Read, move || service.unsubscribe(&owner, subscription))
         .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_submodules(repo_path: String, job: JobId) -> Result<SubmoduleListing, IpcError> {
+    run_repository_job(repo_path.clone(), GitOperationKind::Read, job, move |context| {
+        validate_repository_directory(&repo_path)?;
+        git_engine::list_submodules(&repo_path, || context.checkpoint())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn inspect_submodule(
+    repo_path: String,
+    submodule_path: String,
+    job: JobId,
+) -> Result<SubmoduleInspection, IpcError> {
+    run_repository_job(repo_path.clone(), GitOperationKind::HeavyRead, job, move |context| {
+        validate_repository_directory(&repo_path)?;
+        git_engine::inspect_submodule(&repo_path, &submodule_path, || context.checkpoint())
+    })
+    .await
 }
 
 #[cfg(test)]

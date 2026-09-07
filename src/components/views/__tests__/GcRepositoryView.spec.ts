@@ -12,8 +12,11 @@ import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
+import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection } from '@/composables/__tests__/submoduleFixtures'
+import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
@@ -24,6 +27,7 @@ const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
   getWorktreeViewState: vi.fn(), saveWorktreeViewState: vi.fn(),
+  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -37,6 +41,9 @@ beforeEach(() => {
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
   commands.saveWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
+  commands.listSubmodules.mockResolvedValue({ status: 'ok', data: submoduleListing() })
+  commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection() })
+  commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
 })
 
 function mountView() {
@@ -60,6 +67,43 @@ describe('GcRepositoryView', () => {
     expect(panel.props('editable')).toBe(false)
     expect(panel.props('selectable')).toBe(false)
     expect(panel.find('[data-ui="repo.diff.edit"]').exists()).toBe(false)
+  })
+
+  it('refreshes the selected submodule after repository revision changes and yields to explicit graph selection', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    expect(wrapper.get('.repo-inspector > header').text()).toContain(SUBMODULE_COPY.inspector)
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(commands.inspectSubmodule).toHaveBeenCalledTimes(1)
+    commands.inspectSubmodule.mockResolvedValueOnce({ status: 'ok', data: submoduleInspection({
+      checkout: submoduleCheckout({ dirty: { kind: 'dirty', staged: 1, modified: 2, untracked: 0, truncated: false } }),
+    }) })
+    store.refreshRevision += 1
+    await flushPromises()
+    expect(commands.inspectSubmodule).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="submodule-inspector.dirty-counts"]').text()).toContain(SUBMODULE_COPY.modified(2))
+    expect(wrapper.get('[data-ui="submodule-inspector.dirty-counts"]').text()).toContain(SUBMODULE_COPY.staged(1))
+    wrapper.getComponent(GcCommitGraphPanel).vm.$emit('select', childCommit.sha)
+    await nextTick()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
+  })
+
+  it('closes submodule inspection when the current working tree is explicitly selected', async () => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/repo')
+    await flushPromises()
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
+    expect(store.selectedSha).toBeNull()
   })
 
   it('routes the current worktree to editable changes without offering to open it again', async () => {

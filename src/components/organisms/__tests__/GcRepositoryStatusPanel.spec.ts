@@ -13,11 +13,15 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS }
 import { WORKING_TREE_COLUMN_IDS, WORKING_TREE_COPY } from '@/constants/workingTree'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
-const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
+const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed,
+  fetchSubmodules, fetchSubmoduleInspection, cancelSubmoduleJob } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
   fetchBranches: vi.fn(),
   fetchRepositoryStatus: vi.fn(),
   fetchRepositoryChangeTokenSeed: vi.fn(),
+  fetchSubmodules: vi.fn(),
+  fetchSubmoduleInspection: vi.fn(),
+  cancelSubmoduleJob: vi.fn(),
 }))
 
 vi.mock('@/composables/useRepository', () => ({
@@ -25,6 +29,9 @@ vi.mock('@/composables/useRepository', () => ({
   fetchBranches,
   fetchRepositoryStatus,
   fetchRepositoryChangeTokenSeed,
+  fetchSubmodules,
+  fetchSubmoduleInspection,
+  cancelSubmoduleJob,
 }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -55,6 +62,9 @@ beforeEach(() => {
   fetchBranches.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: emptyStatus })
   fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(null)
+  fetchSubmodules.mockReset().mockResolvedValue({ status: 'ok', data: { entries: [], truncation: null, issues: [] } })
+  fetchSubmoduleInspection.mockReset()
+  cancelSubmoduleJob.mockReset().mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
   localStorage.clear()
 })
 

@@ -68,6 +68,7 @@ interface WorkspaceStoreState {
   sequence: number
   inspectionViews: Record<TabId, WorktreeInspectionViewRecord>
   repositoryViews: Record<TabId, RepositoryTabViewRecord>
+  parentTabs: Record<TabId, TabId>
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
@@ -77,6 +78,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     sequence: FIRST_TAB_SEQUENCE,
     inspectionViews: {},
     repositoryViews: {},
+    parentTabs: {},
   }),
   getters: {
     activeTab(state): WorkspaceTab | null {
@@ -134,6 +136,19 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.activeTabId = id
       return true
     },
+    // see NGG-208: a child tab owns its own link back to the tab that opened it.
+    linkParentTab(id: TabId, parentId: TabId): boolean {
+      if (id === parentId || this.tabFor(id) === null || this.tabFor(parentId) === null) return false
+      for (let ancestor: TabId | undefined = parentId; ancestor !== undefined; ancestor = this.parentTabs[ancestor]) {
+        if (ancestor === id) return false
+      }
+      this.parentTabs[id] = parentId
+      return true
+    },
+    parentTabFor(id: TabId): WorkspaceTab | null {
+      const parentId = this.parentTabs[id]
+      return parentId === undefined ? null : this.tabFor(parentId)
+    },
     // see NGG-136 unit 6
     setTabAvailability(id: TabId, available: boolean): boolean {
       const tab = this.tabFor(id)
@@ -162,6 +177,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.tabs.splice(index, SINGLE_TAB_REMOVAL)
       delete this.inspectionViews[id]
       delete this.repositoryViews[id]
+      delete this.parentTabs[id]
+      for (const [child, parent] of Object.entries(this.parentTabs)) {
+        if (parent === id) delete this.parentTabs[child]
+      }
       const repository = useRepositoryStore()
       const conflict = useConflictStore()
       const rebase = useRebaseStore()

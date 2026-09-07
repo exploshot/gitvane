@@ -16,6 +16,7 @@ mod remotes;
 mod repository;
 mod staging;
 mod status;
+mod submodules;
 mod validation;
 mod watch_paths;
 mod working_file;
@@ -54,6 +55,7 @@ pub use remotes::{
 pub use repository::repository_identity;
 pub use staging::{discard_hunk, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use status::get_repository_status;
+pub use submodules::{inspect_submodule, list_submodules};
 pub use watch_paths::repository_watch_paths;
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{

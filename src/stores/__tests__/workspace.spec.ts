@@ -233,3 +233,68 @@ describe('workspace view records', () => {
     expect(store.inspectionViewFor(reopened)).toBeNull()
   })
 })
+
+describe('parent tab links', () => {
+  it('links a child tab to the tab that opened it and resolves the live parent', () => {
+    const store = useWorkspaceStore()
+    const parent = store.openRepositoryTab(FIRST_REPO)
+    const child = store.openRepositoryTab(SECOND_REPO)
+
+    expect(store.linkParentTab(child, parent)).toBe(true)
+    expect(store.parentTabFor(child)?.id).toBe(parent)
+    expect(store.parentTabFor(child)?.label).toBe('next-git-gui')
+    expect(store.parentTabFor(parent)).toBeNull()
+  })
+
+  it('refuses a self link, an unknown tab and a cycle', () => {
+    const store = useWorkspaceStore()
+    const parent = store.openRepositoryTab(FIRST_REPO)
+    const child = store.openRepositoryTab(SECOND_REPO)
+    const grandchild = store.openRepositoryTab(THIRD_REPO)
+
+    expect(store.linkParentTab(child, child)).toBe(false)
+    expect(store.linkParentTab(child, ABSENT_TAB)).toBe(false)
+    expect(store.linkParentTab(ABSENT_TAB, parent)).toBe(false)
+    expect(store.parentTabFor(child)).toBeNull()
+
+    expect(store.linkParentTab(child, parent)).toBe(true)
+    expect(store.linkParentTab(grandchild, child)).toBe(true)
+    expect(store.linkParentTab(parent, grandchild)).toBe(false)
+    expect(store.parentTabFor(parent)).toBeNull()
+  })
+
+  it('reports no parent once the parent tab is closed and keeps the child usable', () => {
+    const store = useWorkspaceStore()
+    const parent = store.openRepositoryTab(FIRST_REPO)
+    const child = store.openRepositoryTab(SECOND_REPO)
+    store.linkParentTab(child, parent)
+
+    expect(store.closeTab(parent)).toBe(child)
+    expect(store.parentTabFor(child)).toBeNull()
+    expect(store.tabFor(child)).not.toBeNull()
+    expect(store.activeTabId).toBe(child)
+  })
+
+  it('drops the link when the child itself is closed rather than leaking it to a reopened tab', () => {
+    const store = useWorkspaceStore()
+    const parent = store.openRepositoryTab(FIRST_REPO)
+    const child = store.openRepositoryTab(SECOND_REPO)
+    store.linkParentTab(child, parent)
+
+    store.closeTab(child)
+    expect(store.parentTabs[child]).toBeUndefined()
+    const reopened = store.openRepositoryTab(SECOND_REPO)
+    expect(reopened).not.toBe(child)
+    expect(store.parentTabFor(reopened)).toBeNull()
+  })
+
+  it('serializes the link registry as plain data', () => {
+    const store = useWorkspaceStore()
+    const parent = store.openRepositoryTab(FIRST_REPO)
+    const child = store.openRepositoryTab(SECOND_REPO)
+    store.linkParentTab(child, parent)
+
+    expect(Object.keys(store.parentTabs)).toHaveLength(1)
+    expect(JSON.parse(JSON.stringify(store.parentTabs))).toEqual({ [child]: parent })
+  })
+})

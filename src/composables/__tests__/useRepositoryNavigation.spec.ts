@@ -5,6 +5,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import type { RepositoryTabViewRecord } from '@/stores/workspace'
 
 const SLOW_REPO = '/repos/slow'
 const SECOND_REPO = '/repos/second'
@@ -211,5 +212,155 @@ describe('useRepositoryNavigation', () => {
     expect(shell.repositorySurface).toBe('graph')
     expect(shell.managingWorktrees).toBe(false)
     expect(shell.activeView).toBe('home')
+  })
+})
+
+const PARENT_REPO = '/repos/parent'
+const CHILD_REPO = '/repos/parent/vendor/child'
+const parentView: RepositoryTabViewRecord = {
+  surface: 'history', search: 'author:alice', graphReveal: { kind: 'commit', sha: 'chosen' },
+  workingPath: 'selected.ts', workingRowKey: 'unstaged:selected.ts', diffClosed: false,
+  explorerWidth: 280, inspectorWidth: 380, diffHeight: 240, explorerQuery: 'vendor',
+  graphScrollTop: 360, diffScrollTop: 120, diffScrollLeft: 40,
+  explorerCollapsed: false, inspectorCollapsed: false, focused: true,
+}
+
+function readyNavigation() {
+  const repository = useRepositoryStore()
+  const workspace = useWorkspaceStore()
+  vi.spyOn(repository, 'loadRepository').mockImplementation(async (path) => {
+    repository.$patch({ repoPath: path, loadState: 'ready' })
+  })
+  return { repository, workspace, navigation: useRepositoryNavigation() }
+}
+
+describe('child repository tabs', () => {
+  it('links a newly opened child to the tab that requested it', async () => {
+    const { workspace, navigation } = readyNavigation()
+    await navigation.openPath(PARENT_REPO)
+    const parent = workspace.activeTabId
+    if (parent === null) throw new Error('The parent repository must own a tab')
+
+    await navigation.openPath(CHILD_REPO, parent)
+    const child = workspace.activeTabId
+    if (child === null) throw new Error('The child repository must own a tab')
+
+    expect(workspace.tabCount).toBe(2)
+    expect(child).not.toBe(parent)
+    expect(workspace.parentTabFor(child)?.id).toBe(parent)
+    expect(workspace.parentTabFor(parent)).toBeNull()
+  })
+
+  it('returns to the parent with its search, scroll and selection intact', async () => {
+    const { repository, workspace, navigation } = readyNavigation()
+    await navigation.openPath(PARENT_REPO)
+    const parent = workspace.activeTabId
+    if (parent === null) throw new Error('The parent repository must own a tab')
+    repository.$patch({ selectedSha: 'commit', selectedPath: 'src/file.ts' })
+    workspace.setRepositoryView(parent, { ...parentView })
+
+    await navigation.openPath(CHILD_REPO, parent)
+    const child = workspace.activeTabId
+    if (child === null) throw new Error('The child repository must own a tab')
+    expect(repository.repoPath).toBe(CHILD_REPO)
+
+    expect(navigation.activateTab(parent)).toBe(true)
+    expect(repository.repoPath).toBe(PARENT_REPO)
+    expect(repository.selectedSha).toBe('commit')
+    expect(repository.selectedPath).toBe('src/file.ts')
+    expect(workspace.repositoryViewFor(parent)).toEqual(parentView)
+    expect(workspace.parentTabFor(child)?.id).toBe(parent)
+  })
+
+  it('never backlinks an unrelated tab that became active while the child was opening', async () => {
+    const { workspace, navigation } = readyNavigation()
+    await navigation.openPath(PARENT_REPO)
+    const parent = workspace.activeTabId
+    await navigation.openPath(SECOND_REPO)
+    const unrelated = workspace.activeTabId
+    if (parent === null || unrelated === null) throw new Error('Both repositories must own a tab')
+
+    await navigation.openPath(CHILD_REPO, parent)
+    const child = workspace.activeTabId
+    if (child === null) throw new Error('The child repository must own a tab')
+
+    expect(workspace.parentTabFor(child)).toBeNull()
+    expect(workspace.parentTabFor(unrelated)).toBeNull()
+  })
+
+  it('hands an already open child tab back to the parent that navigated to it', async () => {
+    const { repository, workspace, navigation } = readyNavigation()
+    await navigation.openPath(CHILD_REPO)
+    const existing = workspace.activeTabId
+    await navigation.openPath(PARENT_REPO)
+    const parent = workspace.activeTabId
+    if (existing === null || parent === null) throw new Error('Both repositories must own a tab')
+    repository.$patch({ selectedSha: 'commit', selectedPath: 'src/file.ts' })
+    workspace.setRepositoryView(parent, { ...parentView })
+
+    await navigation.openPath(CHILD_REPO, parent)
+
+    expect(workspace.tabCount).toBe(2)
+    expect(workspace.activeTabId).toBe(existing)
+    expect(workspace.parentTabFor(existing)?.id).toBe(parent)
+    expect(navigation.activateTab(parent)).toBe(true)
+    expect(repository.repoPath).toBe(PARENT_REPO)
+    expect(repository.selectedSha).toBe('commit')
+    expect(repository.selectedPath).toBe('src/file.ts')
+    expect(workspace.repositoryViewFor(parent)).toEqual(parentView)
+  })
+
+  it('replaces an earlier origin only for the parent that is navigating now', async () => {
+    const { workspace, navigation } = readyNavigation()
+    await navigation.openPath(PARENT_REPO)
+    const parent = workspace.activeTabId
+    if (parent === null) throw new Error('The parent repository must own a tab')
+    await navigation.openPath(CHILD_REPO, parent)
+    const child = workspace.activeTabId
+    await navigation.openPath(SECOND_REPO)
+    const second = workspace.activeTabId
+    if (child === null || second === null) throw new Error('Every repository must own a tab')
+    expect(workspace.parentTabFor(child)?.id).toBe(parent)
+
+    await navigation.openPath(CHILD_REPO, second)
+
+    expect(workspace.tabCount).toBe(3)
+    expect(workspace.parentTabFor(child)?.id).toBe(second)
+  })
+
+  it('refuses a backlink onto the navigating tab itself or one that would form a cycle', async () => {
+    const { workspace, navigation } = readyNavigation()
+    await navigation.openPath(CHILD_REPO)
+    const child = workspace.activeTabId
+    if (child === null) throw new Error('The child repository must own a tab')
+
+    await navigation.openPath(CHILD_REPO, child)
+    expect(workspace.parentTabFor(child)).toBeNull()
+
+    await navigation.openPath(PARENT_REPO, child)
+    const parent = workspace.activeTabId
+    if (parent === null) throw new Error('The parent repository must own a tab')
+    expect(workspace.parentTabFor(parent)?.id).toBe(child)
+
+    await navigation.openPath(CHILD_REPO, parent)
+
+    expect(workspace.tabCount).toBe(2)
+    expect(workspace.parentTabFor(child)).toBeNull()
+    expect(workspace.parentTabFor(parent)?.id).toBe(child)
+  })
+
+  it('drops the backlink when the parent tab is closed and leaves the child on its own repository', async () => {
+    const { repository, workspace, navigation } = readyNavigation()
+    await navigation.openPath(PARENT_REPO)
+    const parent = workspace.activeTabId
+    if (parent === null) throw new Error('The parent repository must own a tab')
+    await navigation.openPath(CHILD_REPO, parent)
+    const child = workspace.activeTabId
+    if (child === null) throw new Error('The child repository must own a tab')
+
+    expect(navigation.closeTab(parent)).toBe(child)
+    expect(workspace.parentTabFor(child)).toBeNull()
+    expect(workspace.activeTabId).toBe(child)
+    expect(repository.repoPath).toBe(CHILD_REPO)
   })
 })

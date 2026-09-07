@@ -6,7 +6,8 @@ import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import type { BranchRef, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
+import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
+import type { BranchRef, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
@@ -42,6 +43,16 @@ const worktrees: Worktree[] = [
   { path: REPO_PATH, branchName: ROOT_BRANCH, headOid: HEAD_SHA, locked: false, prunable: false },
   { path: LINKED_PATH, branchName: LINKED_BRANCH, headOid: FEATURE_SHA, locked: false, prunable: false },
 ]
+const submodules: SubmoduleEntry[] = [
+  {
+    path: 'vendor/present', metadata: { kind: 'configured', name: 'present', url: { display: 'https://example.test/present.git', scheme: 'https', redacted: false } },
+    headPin: { kind: 'pinned', oid: HEAD_SHA }, indexPin: { kind: 'staged', oid: HEAD_SHA }, presence: { kind: 'present' },
+  },
+  {
+    path: 'vendor/absent', metadata: { kind: 'undeclared' },
+    headPin: { kind: 'pinned', oid: FEATURE_SHA }, indexPin: { kind: 'absent' }, presence: { kind: 'missing' },
+  },
+]
 const head: BranchRef = { ...makeBranch(ROOT_BRANCH, HEAD_SHA), isHead: true, ahead: 2, behind: 1 }
 const feature = makeBranch(LINKED_BRANCH, FEATURE_SHA)
 const remote = makeBranch('origin/main', HEAD_SHA, 'remoteBranch')
@@ -61,12 +72,14 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-function mountSidebar(open = false, options: { collapsed?: boolean; managingWorktrees?: boolean; slot?: string } = {}) {
+type SidebarProps = InstanceType<typeof GcWorkspaceSidebar>['$props']
+
+function mountSidebar(open = false, options: { collapsed?: boolean; managingWorktrees?: boolean; slot?: string; submodule?: Partial<SidebarProps> } = {}) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
   if (open) store.$patch({ repoPath: REPO_PATH, branches: [feature, head, remote, tag], status, loadState: 'ready' })
   const wrapper = mount(GcWorkspaceSidebar, {
-    props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees },
+    props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees, ...options.submodule },
     slots: options.slot === undefined ? {} : { worktrees: options.slot },
     global: { plugins: [pinia] },
   })
@@ -301,5 +314,99 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
     await wrapper.get(`[data-ref="${tag.fullName}"] ${ui('explorer-select-ref')}`).trigger('click')
     expect(wrapper.emitted('selectRef')).toEqual([[FEATURE_SHA]])
+  })
+})
+
+describe('GcWorkspaceSidebar submodules', () => {
+  it('says nothing about submodules before a repository opens', () => {
+    const { wrapper } = mountSidebar()
+    expect(wrapper.get(ui('explorer-submodules-list')).text()).toContain(SUBMODULE_COPY.idle)
+    expect(wrapper.findAll(ui('explorer-inspect-submodule'))).toHaveLength(0)
+    expect(wrapper.get(ui('explorer-submodules-refresh')).attributes('disabled')).toBeDefined()
+  })
+
+  it('lists each declared submodule with its presence and inspects without switching repository', async () => {
+    const { store, wrapper } = mountSidebar(true, { submodule: { submodules, submoduleState: 'ready' } })
+    await flushPromises()
+    expect(submodules.length).toBeGreaterThan(0)
+    const rows = wrapper.findAll(ui('explorer-inspect-submodule'))
+    expect(rows).toHaveLength(submodules.length)
+    expect(rows.map(row => row.attributes('aria-label'))).toEqual(submodules.map(submodule => submodule.path))
+    expect(wrapper.get(ui('explorer-submodules-list')).text()).toContain(SUBMODULE_PRESENCE_LABELS.missing)
+    await rows[1]!.trigger('click')
+    expect(wrapper.emitted('inspectSubmodule')).toEqual([[submodules[1]!.path]])
+    expect(wrapper.emitted('selectRef')).toBeUndefined()
+    expect(store.repoPath).toBe(REPO_PATH)
+  })
+
+  it('marks only the selected submodule as current', async () => {
+    const selected = submodules[1]!.path
+    const { wrapper } = mountSidebar(true, { submodule: { submodules, submoduleState: 'ready', selectedSubmodule: selected } })
+    await flushPromises()
+    const current = wrapper.findAll(ui('explorer-inspect-submodule')).filter(row => row.attributes('aria-current') === 'true')
+    expect(current).toHaveLength(1)
+    expect(current[0]!.attributes('aria-label')).toBe(selected)
+  })
+
+  it('reports a truncated discovery instead of implying the listing is complete', async () => {
+    const { wrapper } = mountSidebar(true, { submodule: { submodules, submoduleState: 'ready', submoduleTruncation: 'entryBudgetExhausted' } })
+    await flushPromises()
+    expect(wrapper.get(ui('explorer-submodules-truncated')).text()).toBe(SUBMODULE_TRUNCATION_LABELS.entryBudgetExhausted)
+  })
+
+  it('reports a failed listing rather than claiming there are no submodules', async () => {
+    const { wrapper } = mountSidebar(true, { submodule: { submoduleState: 'error', submoduleError: { code: 'git', message: 'Submodule discovery rejected' } } })
+    await flushPromises()
+    expect(wrapper.get(ui('explorer-submodules-error')).text()).toBe('Submodule discovery rejected')
+    expect(wrapper.get(ui('explorer-submodules-list')).text()).not.toContain(SUBMODULE_COPY.empty)
+  })
+
+  it('separates an unopened repository from a repository with nothing to declare', async () => {
+    const idle = mountSidebar(true, { submodule: { submoduleState: 'idle' } })
+    await flushPromises()
+    expect(idle.wrapper.get(ui('explorer-submodules-idle')).text()).toBe(SUBMODULE_COPY.idle)
+    expect(idle.wrapper.find(ui('explorer-submodules-empty')).exists()).toBe(false)
+    const ready = mountSidebar(true, { submodule: { submoduleState: 'ready' } })
+    await flushPromises()
+    expect(ready.wrapper.find(ui('explorer-submodules-idle')).exists()).toBe(false)
+    expect(ready.wrapper.get(ui('explorer-submodules-empty')).text()).toBe(SUBMODULE_COPY.empty)
+  })
+
+  it('surfaces repository-wide discovery problems instead of claiming there are no submodules', async () => {
+    const issues: SubmoduleIssue[] = [{ path: null, reason: 'gitmodulesMalformed' }, { path: null, reason: 'headUnreadable' }]
+    const { wrapper } = mountSidebar(true, { submodule: { submoduleState: 'ready', submoduleIssues: issues } })
+    await flushPromises()
+    expect(issues.length).toBeGreaterThan(0)
+    const reported = wrapper.findAll(ui('explorer-submodules-issue'))
+    expect(reported).toHaveLength(issues.length)
+    expect(reported.map(node => node.text())).toEqual(issues.map(issue => SUBMODULE_ISSUE_LABELS[issue.reason]))
+    expect(wrapper.get(ui('explorer-submodules-issues')).attributes('aria-label')).toBe(SUBMODULE_COPY.repositoryIssues)
+    expect(wrapper.find(ui('explorer-submodules-empty')).exists()).toBe(false)
+    expect(wrapper.find(ui('explorer-submodules-error')).exists()).toBe(false)
+  })
+
+  it('keeps reporting problems beside the submodules it did discover', async () => {
+    const issues: SubmoduleIssue[] = [{ path: null, reason: 'gitmodulesTooLarge' }]
+    const { wrapper } = mountSidebar(true, { submodule: { submodules, submoduleState: 'ready', submoduleIssues: issues } })
+    await flushPromises()
+    expect(wrapper.findAll(ui('explorer-inspect-submodule'))).toHaveLength(submodules.length)
+    expect(wrapper.get(ui('explorer-submodules-issue')).text()).toBe(SUBMODULE_ISSUE_LABELS.gitmodulesTooLarge)
+    expect(wrapper.find(ui('explorer-submodules-empty')).exists()).toBe(false)
+  })
+
+  it('shows path-specific discovery issues even when their entry could not be listed', async () => {
+    const issues: SubmoduleIssue[] = [{ path: 'vendor/missing', reason: 'gitmodulesMalformed' }]
+    const { wrapper } = mountSidebar(true, { submodule: { submoduleState: 'ready', submoduleIssues: issues } })
+    await flushPromises()
+    expect(wrapper.get(ui('explorer-submodules-issue')).text()).toContain('vendor/missing')
+    expect(wrapper.get(ui('explorer-submodules-issue')).text()).toContain(SUBMODULE_ISSUE_LABELS.gitmodulesMalformed)
+    expect(wrapper.find(ui('explorer-submodules-empty')).exists()).toBe(false)
+  })
+
+  it('asks the parent to reload the listing', async () => {
+    const { wrapper } = mountSidebar(true, { submodule: { submodules, submoduleState: 'ready' } })
+    await flushPromises()
+    await wrapper.get(ui('explorer-submodules-refresh')).trigger('click')
+    expect(wrapper.emitted('reloadSubmodules')).toEqual([[]])
   })
 })

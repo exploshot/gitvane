@@ -3,18 +3,26 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     rust-overlay.url = "github:oxalica/rust-overlay";
     rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, rust-overlay, flake-utils }:
+  outputs = { self, nixpkgs, nixpkgs-unstable, rust-overlay, flake-utils }:
     flake-utils.lib.eachSystem
       [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]
       (system:
         let
           overlays = [ rust-overlay.overlays.default ];
           pkgs = import nixpkgs { inherit system overlays; };
+          claudeCodeAllowUnfreePredicate = pkg:
+            builtins.elem (pkgs.lib.getName pkg) [ "claude-code" ];
+          pkgsUnstable = import nixpkgs-unstable {
+            inherit system;
+            config.allowUnfreePredicate = claudeCodeAllowUnfreePredicate;
+          };
+          unstableSupportsSystem = !(pkgs.stdenv.isDarwin && pkgs.stdenv.isx86_64);
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           nodeRuntime =
             if pkgs.lib.versionAtLeast pkgs.nodejs_22.version "22.13"
@@ -109,7 +117,8 @@
               pkgs.openssl
               pkgs.direnv
               pkgs.python3
-            ] ++ linuxTauriDeps ++ darwinTauriDeps;
+            ] ++ linuxTauriDeps ++ darwinTauriDeps
+            ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
               export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
+import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 
 import GcFileSearch from '@/components/molecules/GcFileSearch.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -58,10 +59,10 @@ function fileActions(group: RepositoryStatusGroup, path: string) {
     { id: 'separator-files', label: '', separator: true },
     { id: 'ignore', label: 'Ignore', disabled: true, disabledReason: 'Ignore rules are not available from this menu yet.' },
     { id: 'stash', label: 'Stash file', disabled: true, disabledReason: 'File-level stashing is not available from this menu yet.' },
-    { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External tool integration is not connected yet.' },
-    { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor integration is not connected yet.' },
-    { id: 'default-program', label: 'Open file in default program', disabled: true, disabledReason: 'Default-program integration is not connected yet.' },
-    { id: 'finder', label: 'Show in Finder', disabled: true, disabledReason: 'Finder integration is not available yet.' },
+    { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External diff-tool selection is not connected yet.' },
+    { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor selection is not connected yet.' },
+    { id: 'default-program', label: 'Open file in default program' },
+    { id: 'finder', label: 'Show in Finder' },
     { id: 'separator-patch', label: '', separator: true },
     { id: 'patch', label: 'Create patch from file changes', disabled: true, disabledReason: 'Patch export is not available from this menu yet.' },
     { id: 'edit', label: 'Edit file', disabled: true, disabledReason: 'Open the file diff to edit it.' },
@@ -73,6 +74,8 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
   if (action === 'stage' || action === 'unstage') await store.mutateFile(path, action)
   else if (action === 'inspect') emit('select', path, group)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
+  else if (action === 'default-program' && repoPath.value !== null) await openPath(`${repoPath.value}/${path}`)
+  else if (action === 'finder' && repoPath.value !== null) await revealItemInDir(`${repoPath.value}/${path}`)
 }
 </script>
 

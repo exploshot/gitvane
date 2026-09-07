@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
+import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
@@ -94,10 +95,10 @@ function fileActions(comparison: WorkingComparison, path: string) {
     { id: 'separator-files', label: '', separator: true },
     { id: 'ignore', label: 'Ignore', disabled: true, disabledReason: 'Ignore rules are not available from this menu yet.' },
     { id: 'stash', label: 'Stash file', disabled: true, disabledReason: readOnly },
-    { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External tool integration is not connected yet.' },
-    { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor integration is not connected yet.' },
-    { id: 'default-program', label: 'Open file in default program', disabled: true, disabledReason: 'Default-program integration is not connected yet.' },
-    { id: 'finder', label: 'Show in Finder', disabled: true, disabledReason: 'Finder integration is not available yet.' },
+    { id: 'external-diff', label: 'Open in external diff tool', disabled: true, disabledReason: 'External diff-tool selection is not connected yet.' },
+    { id: 'external-editor', label: 'Open in external editor', disabled: true, disabledReason: 'External editor selection is not connected yet.' },
+    { id: 'default-program', label: 'Open file in default program' },
+    { id: 'finder', label: 'Show in Finder' },
     { id: 'separator-patch', label: '', separator: true },
     { id: 'patch', label: 'Create patch from file changes', disabled: true, disabledReason: 'Patch export is not available from this menu yet.' },
     { id: 'edit', label: 'Edit file', disabled: true, disabledReason: readOnly ?? 'Open the file diff to edit it.' },
@@ -110,6 +111,8 @@ async function chooseFileAction(action: string, path: string, comparison: Workin
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
   else if (action === 'stage' && props.stagingEnabled === true) emit('mutateFile', path, 'stage')
   else if (action === 'unstage' && props.stagingEnabled === true) emit('mutateFile', path, 'unstage')
+  else if (action === 'default-program') await openPath(`${props.repoPath}/${path}`)
+  else if (action === 'finder') await revealItemInDir(`${props.repoPath}/${path}`)
 }
 async function loadPeer(): Promise<void> {
   const request = ++generation

@@ -5,6 +5,8 @@ import { canonicalRepositoryPath, repositoryTabLabel } from '@/composables/useRe
 import { EXPLORER_SCROLL_START } from '@/constants/explorer'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import {
+  COMMIT_DRAFT_INITIAL_SEQUENCE,
+  COMMIT_DRAFT_REVISION_STEP,
   FIRST_TAB_SEQUENCE,
   NO_TAB_INDEX,
   PREVIOUS_TAB_OFFSET,
@@ -53,6 +55,25 @@ export interface RepositoryTabViewRecord {
   focused: boolean
 }
 
+// NGG-136: runtime-only commit draft, one record per tab, never persisted.
+export interface CommitAuthorOverride {
+  name: string
+  email: string
+}
+
+export interface CommitDraftRecord {
+  repoPath: string
+  summary: string
+  description: string
+  amend: boolean
+  amendHeadSha: string | null
+  amendStale: boolean
+  authorOverride: CommitAuthorOverride | null
+  revision: number
+}
+
+export type CommitDraftInput = Omit<CommitDraftRecord, 'revision'>
+
 export interface RepositoryWorkspaceTab {
   id: TabId
   kind: typeof REPOSITORY_TAB_KIND
@@ -71,6 +92,25 @@ interface WorkspaceStoreState {
   repositoryViews: Record<TabId, RepositoryTabViewRecord>
   parentTabs: Record<TabId, TabId>
   explorerScrolls: Record<TabId, number>
+  commitDrafts: Record<TabId, CommitDraftRecord>
+  // NGG-136: never reused, so a deleted and recreated draft cannot inherit a
+  // revision an in-flight commit still holds.
+  commitDraftSequence: number
+}
+
+// see NGG-136: exact strings, so whitespace a user typed survives; submission
+// separately requires a non-empty trimmed summary.
+function emptyCommitDraft(draft: CommitDraftInput): boolean {
+  return draft.summary.length === 0 && draft.description.length === 0
+    && !draft.amend && draft.authorOverride === null
+}
+
+function sameCommitDraft(record: CommitDraftRecord, draft: CommitDraftInput): boolean {
+  return record.repoPath === draft.repoPath && record.summary === draft.summary
+    && record.description === draft.description && record.amend === draft.amend
+    && record.amendHeadSha === draft.amendHeadSha && record.amendStale === draft.amendStale
+    && record.authorOverride?.name === draft.authorOverride?.name
+    && record.authorOverride?.email === draft.authorOverride?.email
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
@@ -82,6 +122,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     repositoryViews: {},
     parentTabs: {},
     explorerScrolls: {},
+    commitDrafts: {},
+    commitDraftSequence: COMMIT_DRAFT_INITIAL_SEQUENCE,
   }),
   getters: {
     activeTab(state): WorkspaceTab | null {
@@ -181,6 +223,35 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (this.tabFor(id) === null) return
       this.repositoryViews[id] = view
     },
+    commitDraftOwner(key: TabId, repoPath: string): boolean {
+      const tab = this.tabFor(key)
+      return tab !== null && tab.repoPath === repoPath
+    },
+    // see NGG-136: drafts survive refresh, tab switching and remount; only an
+    // exact live-tab, path and revision match may drop one.
+    commitDraftFor(key: TabId, repoPath: string): CommitDraftRecord | null {
+      const record = this.commitDrafts[key]
+      if (record === undefined || record.repoPath !== repoPath) return null
+      return this.commitDraftOwner(key, repoPath) ? record : null
+    },
+    setCommitDraft(key: TabId, draft: CommitDraftInput): number | null {
+      if (!this.commitDraftOwner(key, draft.repoPath)) return null
+      if (emptyCommitDraft(draft)) {
+        delete this.commitDrafts[key]
+        return null
+      }
+      const previous = this.commitDrafts[key]
+      if (previous !== undefined && sameCommitDraft(previous, draft)) return previous.revision
+      this.commitDraftSequence += COMMIT_DRAFT_REVISION_STEP
+      this.commitDrafts[key] = { ...draft, revision: this.commitDraftSequence }
+      return this.commitDraftSequence
+    },
+    clearCommitDraft(key: TabId, repoPath: string, revision: number): boolean {
+      const record = this.commitDrafts[key]
+      if (record === undefined || record.repoPath !== repoPath || record.revision !== revision) return false
+      delete this.commitDrafts[key]
+      return true
+    },
     closeTab(id: TabId): TabId | null {
       const index = this.tabs.findIndex((tab) => tab.id === id)
       if (index === NO_TAB_INDEX) return this.activeTabId
@@ -190,6 +261,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       delete this.repositoryViews[id]
       delete this.parentTabs[id]
       delete this.explorerScrolls[id]
+      delete this.commitDrafts[id]
       for (const [child, parent] of Object.entries(this.parentTabs)) {
         if (parent === id) delete this.parentTabs[child]
       }

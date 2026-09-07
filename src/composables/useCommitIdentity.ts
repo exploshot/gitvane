@@ -20,15 +20,31 @@ export function useCommitIdentity() {
   const loading = ref(false)
   const missing = ref(false)
   const error = ref<string | null>(null)
+  const overridden = ref(false)
   let request = 0
 
   function reset(): void {
     request += 1
     name.value = ''; email.value = ''; editing.value = false
     loading.value = false; missing.value = false; error.value = null
+    overridden.value = false
   }
+  // see NGG-136: a deliberate author edit outranks the configured default,
+  // including an emptied field, which stays an invalid draft.
+  function applyOverride(nextName: string, nextEmail: string): void {
+    name.value = nextName; email.value = nextEmail
+    editing.value = true; overridden.value = true
+  }
+  function markOverride(): boolean {
+    if (!editing.value || loading.value) return false
+    overridden.value = true
+    return true
+  }
+  function clearOverride(): void { overridden.value = false }
   async function load(): Promise<void> {
+    const override = overridden.value ? { name: name.value, email: email.value } : null
     reset()
+    if (override !== null) applyOverride(override.name, override.email)
     const path = repository.repoPath
     if (path === null) return
     const currentRequest = request
@@ -45,11 +61,12 @@ export function useCommitIdentity() {
       if (result.status === 'error') { error.value = result.error.message; editing.value = true; return }
       if (result.data === null) { missing.value = true; editing.value = true; return }
       if (!isIdentity(result.data)) { error.value = copy.invalid; editing.value = true; return }
+      if (overridden.value) return
       name.value = result.data.name; email.value = result.data.email
     } catch (reason: unknown) {
       if (current()) { error.value = reason instanceof Error ? reason.message : copy.identityFailed; editing.value = true }
     } finally { if (current()) loading.value = false }
   }
   onScopeDispose(reset)
-  return { name, email, editing, loading, missing, error, load, reset }
+  return { name, email, editing, loading, missing, error, overridden, load, reset, applyOverride, markOverride, clearOverride }
 }

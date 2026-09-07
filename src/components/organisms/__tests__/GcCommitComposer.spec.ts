@@ -1,37 +1,70 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import type { Pinia } from 'pinia'
 
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { CommitIdentity, IpcError, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIdentity: vi.fn(), createCommit: vi.fn(), amendCommit: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 const sha = 'a'.repeat(40)
+const nextSha = 'b'.repeat(40)
+const REPO = '/repo'
+const OTHER = '/other'
 const configured = { name: 'Configured Author', email: 'configured@example.test' }
+const otherIdentity = { name: 'Other Repository', email: 'other@example.test' }
 const field = (name: string) => `[data-ui="commit.${name}"]`
+const statusOf = (headSha: string | null) => ({
+  head: 'main', headSha, detached: false,
+  entries: [{ path: 'a.ts', origPath: null, indexStatus: 'modified', worktreeStatus: 'unmodified' }],
+})
 function setup() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const repository = useRepositoryStore(pinia)
-  repository.$patch({ repoPath: '/repo', loadState: 'ready', status: { head: 'main', headSha: sha, detached: false,
-    entries: [{ path: 'a.ts', origPath: null, indexStatus: 'modified', worktreeStatus: 'unmodified' }] } })
+  const workspace = useWorkspaceStore(pinia)
+  const tab = workspace.openRepositoryTab(REPO)
+  repository.$patch({ repoPath: REPO, loadState: 'ready', status: statusOf(sha) })
   const refresh = vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
-  return { pinia, repository, refresh }
+  return { pinia, repository, workspace, refresh, tab }
+}
+type Context = ReturnType<typeof setup>
+function mountComposer(pinia: Pinia, active = true) {
+  return mount(GcCommitComposer, { props: { active }, global: { plugins: [pinia] } })
 }
 function composer(active = true) {
   const context = setup()
-  const wrapper = mount(GcCommitComposer, { props: { active }, global: { plugins: [context.pinia] } })
-  return { ...context, wrapper }
+  return { ...context, wrapper: mountComposer(context.pinia, active) }
+}
+function openTab(context: Context, path: string) {
+  const id = context.workspace.openRepositoryTab(path)
+  context.repository.$patch({ repoPath: path, loadState: 'ready', status: statusOf(sha) })
+  return id
+}
+function activateTab(context: Context, id: string, path: string) {
+  context.workspace.activateTab(id)
+  context.repository.$patch({ repoPath: path, loadState: 'ready', status: statusOf(sha) })
+}
+function value(wrapper: ReturnType<typeof mountComposer>, name: string) {
+  return (wrapper.get(field(name)).element as HTMLInputElement | HTMLTextAreaElement).value
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
 }
 function deferredIdentity() {
-  let resolve!: (value: Result<CommitIdentity | null, IpcError>) => void
-  const promise = new Promise<Result<CommitIdentity | null, IpcError>>(done => { resolve = done })
-  return { promise, resolve }
+  return deferred<Result<CommitIdentity | null, IpcError>>()
+}
+function deferredCommit() {
+  return deferred<Result<{ commitOid: string }, IpcError>>()
 }
 beforeEach(() => {
   localStorage.clear()
@@ -47,7 +80,7 @@ describe('GcCommitComposer', () => {
     const { wrapper, refresh } = composer()
     await flushPromises()
     expect(commands.getCommitIdentity).toHaveBeenCalledTimes(1)
-    expect(commands.getCommitIdentity).toHaveBeenCalledWith('/repo')
+    expect(commands.getCommitIdentity).toHaveBeenCalledWith(REPO)
     expect(wrapper.get(field('identity')).text()).toBe(copy.identity(configured.name, configured.email))
     expect(wrapper.find(field('authorName')).exists()).toBe(false)
     expect(wrapper.get('details').attributes('open')).toBeUndefined()
@@ -56,14 +89,14 @@ describe('GcCommitComposer', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(commands.createCommit).toHaveBeenCalledTimes(1)
-    expect(commands.createCommit).toHaveBeenCalledWith('/repo', {
+    expect(commands.createCommit).toHaveBeenCalledWith(REPO, {
       message: 'Add configured identity\n\nKeep the effective repository author.\nAllow an explicit override.',
       author: { ...configured, timestamp: expect.any(Number), offsetMinutes: expect.any(Number) },
     })
     expect(commands.amendCommit).not.toHaveBeenCalled()
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('committed')).toHaveLength(1)
-    expect((wrapper.get(field('summary')).element as HTMLInputElement).value).toBe('')
+    expect(value(wrapper, 'summary')).toBe('')
   })
 
   it('allows an explicit author override and amend without changing configured identity', async () => {
@@ -79,7 +112,7 @@ describe('GcCommitComposer', () => {
     await flushPromises()
     expect(commands.createCommit).not.toHaveBeenCalled()
     expect(commands.amendCommit).toHaveBeenCalledTimes(1)
-    expect(commands.amendCommit).toHaveBeenCalledWith('/repo', {
+    expect(commands.amendCommit).toHaveBeenCalledWith(REPO, {
       message: 'Amended summary', author: { name: 'Other Author', email: 'other@example.test',
         timestamp: expect.any(Number), offsetMinutes: expect.any(Number) },
     })
@@ -94,7 +127,7 @@ describe('GcCommitComposer', () => {
     await flushPromises()
     expect(wrapper.text()).toContain(copy.identityMissing)
     expect(wrapper.get('details').attributes('open')).toBeDefined()
-    expect((wrapper.get(field('authorName')).element as HTMLInputElement).value).toBe('')
+    expect(value(wrapper, 'authorName')).toBe('')
     await wrapper.get(field('summary')).setValue('First commit')
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
     await wrapper.get('form').trigger('submit')
@@ -115,29 +148,32 @@ describe('GcCommitComposer', () => {
     expect(commands.createCommit).not.toHaveBeenCalled()
   })
 
-  it('discards a late identity response and the draft when switching repositories', async () => {
-    const old = deferredIdentity()
+  it('discards a late identity response for the previous tab and keeps that tab draft', async () => {
+    const previous = deferredIdentity()
     const fresh = deferredIdentity()
-    commands.getCommitIdentity.mockImplementationOnce(() => old.promise).mockImplementationOnce(() => fresh.promise)
-    const { wrapper, repository } = composer()
-    await wrapper.get(field('summary')).setValue('Draft from previous repository')
-    repository.repoPath = '/other'
+    commands.getCommitIdentity.mockImplementation((path: string) => path === OTHER ? fresh.promise : previous.promise)
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await wrapper.get(field('summary')).setValue('Draft from the first tab')
+    const second = openTab(context, OTHER)
     await nextTick()
-    expect(commands.getCommitIdentity).toHaveBeenCalledTimes(2)
-    expect(commands.getCommitIdentity).toHaveBeenLastCalledWith('/other')
-    fresh.resolve({ status: 'ok', data: { name: 'Other Repository', email: 'other@example.test' } })
+    expect(commands.getCommitIdentity).toHaveBeenLastCalledWith(OTHER)
+    fresh.resolve({ status: 'ok', data: otherIdentity })
     await flushPromises()
-    old.resolve({ status: 'ok', data: configured })
+    previous.resolve({ status: 'ok', data: configured })
     await flushPromises()
-    expect(wrapper.get(field('identity')).text()).toContain('other@example.test')
+    expect(wrapper.get(field('identity')).text()).toContain(otherIdentity.email)
     expect(wrapper.text()).not.toContain(configured.email)
-    expect((wrapper.get(field('summary')).element as HTMLInputElement).value).toBe('')
-    await wrapper.get(field('summary')).setValue('Other repository commit')
+    expect(value(wrapper, 'summary')).toBe('')
+    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Draft from the first tab')
+    await wrapper.get(field('summary')).setValue('Second tab commit')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(commands.createCommit).toHaveBeenCalledTimes(1)
-    expect(commands.createCommit.mock.calls[0]?.[0]).toBe('/other')
-    expect(commands.createCommit.mock.calls[0]?.[1].author.email).toBe('other@example.test')
+    expect(commands.createCommit.mock.calls[0]?.[0]).toBe(OTHER)
+    expect(commands.createCommit.mock.calls[0]?.[1].author.email).toBe(otherIdentity.email)
+    expect(context.workspace.commitDrafts[second]).toBeUndefined()
+    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Draft from the first tab')
   })
 
   it('invalidates a pending request on close and rereads config when activated again', async () => {
@@ -169,9 +205,347 @@ describe('GcCommitComposer', () => {
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain(copy.identityFailed)
     expect(wrapper.get('details').attributes('open')).toBeDefined()
-    expect((wrapper.get(field('authorEmail')).element as HTMLInputElement).value).toBe('')
+    expect(value(wrapper, 'authorEmail')).toBe('')
     expect(wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
     expect(commands.createCommit).not.toHaveBeenCalled()
+  })
+})
+
+describe('commit draft retention', () => {
+  it('keeps a separate draft per tab across switching back and forth', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('First tab summary')
+    await wrapper.get(field('description')).setValue('First tab body')
+
+    const second = openTab(context, OTHER)
+    await flushPromises()
+    expect(value(wrapper, 'summary')).toBe('')
+    expect(value(wrapper, 'description')).toBe('')
+    await wrapper.get(field('summary')).setValue('Second tab summary')
+
+    activateTab(context, context.tab, REPO)
+    await flushPromises()
+    expect(value(wrapper, 'summary')).toBe('First tab summary')
+    expect(value(wrapper, 'description')).toBe('First tab body')
+
+    activateTab(context, second, OTHER)
+    await flushPromises()
+    expect(value(wrapper, 'summary')).toBe('Second tab summary')
+    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('First tab summary')
+    expect(context.workspace.commitDrafts[second]?.summary).toBe('Second tab summary')
+  })
+
+  it('restores the draft when the composer unmounts and mounts again', async () => {
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('summary')).setValue('Survives navigation')
+    await first.get(field('description')).setValue('  spaced body  ')
+    first.unmount()
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    expect(value(second, 'summary')).toBe('Survives navigation')
+    expect(value(second, 'description')).toBe('  spaced body  ')
+  })
+
+  it('keeps the draft and its revision through a repository refresh', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Kept across a refresh')
+    const revision = context.workspace.commitDrafts[context.tab]?.revision
+
+    context.repository.loadGeneration += 1
+    await flushPromises()
+    expect(value(wrapper, 'summary')).toBe('Kept across a refresh')
+    expect(context.workspace.commitDrafts[context.tab]?.revision).toBe(revision)
+    expect(commands.getCommitIdentity).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the draft of a closed tab without touching the surviving tab', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Closed tab draft')
+    const second = openTab(context, OTHER)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Surviving draft')
+
+    context.workspace.closeTab(context.tab)
+    await flushPromises()
+    expect(context.workspace.commitDrafts[context.tab]).toBeUndefined()
+    expect(context.workspace.commitDrafts[second]?.summary).toBe('Surviving draft')
+  })
+})
+
+describe('commit draft receipt', () => {
+  it('clears only the submitted draft when the commit confirms after a tab switch', async () => {
+    const pending = deferredCommit()
+    commands.createCommit.mockReturnValue(pending.promise)
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Submitted from the first tab')
+    const submitted = context.workspace.commitDrafts[context.tab]?.revision
+    await wrapper.get('form').trigger('submit')
+
+    const second = openTab(context, OTHER)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Untouched second tab draft')
+    pending.resolve({ status: 'ok', data: { commitOid: sha } })
+    await flushPromises()
+
+    expect(submitted).not.toBeUndefined()
+    expect(context.workspace.commitDrafts[context.tab]).toBeUndefined()
+    expect(context.workspace.commitDrafts[second]?.summary).toBe('Untouched second tab draft')
+    expect(value(wrapper, 'summary')).toBe('Untouched second tab draft')
+  })
+
+  it('keeps a newer draft typed in the same tab while the commit was in flight', async () => {
+    const pending = deferredCommit()
+    commands.createCommit.mockReturnValue(pending.promise)
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Submitted text')
+    await wrapper.get('form').trigger('submit')
+    await wrapper.get(field('summary')).setValue('Typed while committing')
+    pending.resolve({ status: 'ok', data: { commitOid: sha } })
+    await flushPromises()
+
+    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Typed while committing')
+    expect(value(wrapper, 'summary')).toBe('Typed while committing')
+  })
+
+  it('clears a composer remounted while the commit was still in flight', async () => {
+    const pending = deferredCommit()
+    commands.createCommit.mockReturnValue(pending.promise)
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('summary')).setValue('Submitted before leaving')
+    await first.get('form').trigger('submit')
+    first.unmount()
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    expect(value(second, 'summary')).toBe('Submitted before leaving')
+    pending.resolve({ status: 'ok', data: { commitOid: sha } })
+    await flushPromises()
+
+    expect(context.workspace.commitDrafts[context.tab]).toBeUndefined()
+    expect(value(second, 'summary')).toBe('')
+  })
+
+  it('keeps text typed after a remount when the earlier commit confirms', async () => {
+    const pending = deferredCommit()
+    commands.createCommit.mockReturnValue(pending.promise)
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('summary')).setValue('Submitted before leaving')
+    await first.get('form').trigger('submit')
+    first.unmount()
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    await second.get(field('summary')).setValue('Typed after coming back')
+    pending.resolve({ status: 'ok', data: { commitOid: sha } })
+    await flushPromises()
+
+    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Typed after coming back')
+    expect(value(second, 'summary')).toBe('Typed after coming back')
+  })
+
+  it.each([
+    ['a typed refusal', { status: 'error', error: { code: 'commit', message: 'Refused' } }],
+    ['a malformed response', { status: 'ok', data: { commitOid: 'not-an-oid' } }],
+  ])('retains the draft after %s', async (_case, response) => {
+    commands.createCommit.mockResolvedValue(response)
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Retained after failure')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(context.workspace.commitDrafts[context.tab]?.summary).toBe('Retained after failure')
+    expect(value(wrapper, 'summary')).toBe('Retained after failure')
+    expect(wrapper.emitted('committed')).toBeUndefined()
+  })
+
+  it('clears the submitted draft even when the refresh after a successful commit fails', async () => {
+    const context = setup()
+    context.refresh.mockResolvedValue(false)
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Committed with a failed refresh')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(commands.createCommit).toHaveBeenCalledTimes(1)
+    expect(context.workspace.commitDrafts[context.tab]).toBeUndefined()
+    expect(value(wrapper, 'summary')).toBe('')
+    expect(wrapper.text()).toContain(copy.refreshFailed)
+  })
+})
+
+describe('commit draft author override', () => {
+  it('keeps a manual author through deactivation, remount and a refresh while a commit is pending', async () => {
+    const pending = deferredCommit()
+    commands.createCommit.mockReturnValue(pending.promise)
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('editIdentity')).trigger('click')
+    await first.get(field('authorName')).setValue('Manual Author')
+    await first.get(field('authorEmail')).setValue('manual@example.test')
+    await first.get(field('summary')).setValue('Manual author draft')
+    await first.get('form').trigger('submit')
+    const submitted = context.workspace.commitDrafts[context.tab]?.revision
+
+    await first.setProps({ active: false })
+    await flushPromises()
+    await first.setProps({ active: true })
+    await flushPromises()
+    expect(value(first, 'authorName')).toBe('Manual Author')
+    context.repository.loadGeneration += 1
+    await flushPromises()
+    expect(value(first, 'authorName')).toBe('Manual Author')
+    first.unmount()
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    expect(value(second, 'authorName')).toBe('Manual Author')
+    expect(value(second, 'authorEmail')).toBe('manual@example.test')
+    expect(context.workspace.commitDrafts[context.tab]?.revision).toBe(submitted)
+
+    pending.resolve({ status: 'ok', data: { commitOid: sha } })
+    await flushPromises()
+    expect(context.workspace.commitDrafts[context.tab]).toBeUndefined()
+    expect(second.get(field('identity')).text()).toContain(configured.email)
+  })
+
+  it('keeps an emptied manual author as an invalid retained draft', async () => {
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('editIdentity')).trigger('click')
+    await first.get(field('authorName')).setValue('')
+    await first.get(field('summary')).setValue('Needs an author')
+    await first.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(commands.createCommit).not.toHaveBeenCalled()
+    expect(first.get(field('submit')).attributes('disabled')).toBeDefined()
+    expect(context.workspace.commitDrafts[context.tab]?.authorOverride).toEqual({ name: '', email: configured.email })
+    first.unmount()
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    expect(value(second, 'authorName')).toBe('')
+    expect(value(second, 'summary')).toBe('Needs an author')
+    expect(commands.createCommit).not.toHaveBeenCalled()
+  })
+
+  it('does not write a draft when the configured identity loads without a user edit', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    expect(context.workspace.commitDrafts[context.tab]).toBeUndefined()
+    await wrapper.get(field('summary')).setValue('Only the summary was typed')
+    const revision = context.workspace.commitDrafts[context.tab]?.revision
+    expect(context.workspace.commitDrafts[context.tab]?.authorOverride).toBeNull()
+
+    context.repository.loadGeneration += 1
+    await flushPromises()
+    expect(context.workspace.commitDrafts[context.tab]?.revision).toBe(revision)
+    expect(context.workspace.commitDrafts[context.tab]?.authorOverride).toBeNull()
+  })
+})
+
+describe('commit draft amend target', () => {
+  it('blocks a stale amend and keeps the message until the user retargets HEAD', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Amend the current commit')
+    await wrapper.get(field('amend')).setValue(true)
+    context.repository.$patch({ status: statusOf(nextSha) })
+    await flushPromises()
+
+    expect(wrapper.get(field('amendStale')).text()).toBe(copy.amendHeadChanged)
+    expect(wrapper.get(field('submit')).attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.amendCommit).not.toHaveBeenCalled()
+    expect(commands.createCommit).not.toHaveBeenCalled()
+    expect(value(wrapper, 'summary')).toBe('Amend the current commit')
+
+    await wrapper.get(field('amendRetarget')).trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.amendCommit).toHaveBeenCalledTimes(1)
+    expect(commands.createCommit).not.toHaveBeenCalled()
+  })
+
+  it('turns a stale amend into a normal commit only when the user unchecks amend', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Amend or commit')
+    await wrapper.get(field('amend')).setValue(true)
+    context.repository.$patch({ status: statusOf(nextSha) })
+    await flushPromises()
+    await wrapper.get(field('amend')).setValue(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find(field('amendStale')).exists()).toBe(false)
+    expect(commands.amendCommit).not.toHaveBeenCalled()
+    expect(commands.createCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('blocks an amend while HEAD is unknown without inventing a target', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Amend without a head')
+    await wrapper.get(field('amend')).setValue(true)
+    context.repository.$patch({ status: statusOf(null) })
+    await flushPromises()
+
+    expect(wrapper.get(field('amendUnknown')).text()).toBe(copy.amendHeadUnknown)
+    expect(wrapper.find(field('amendRetarget')).exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.amendCommit).not.toHaveBeenCalled()
+    expect(commands.createCommit).not.toHaveBeenCalled()
+    expect(value(wrapper, 'summary')).toBe('Amend without a head')
+  })
+
+  it('keeps a hydrated amend blocked when HEAD moved while the composer was unmounted', async () => {
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('summary')).setValue('Amend after remount')
+    await first.get(field('amend')).setValue(true)
+    first.unmount()
+    context.repository.$patch({ status: statusOf(nextSha) })
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    expect((second.get(field('amend')).element as HTMLInputElement).checked).toBe(true)
+    expect(second.get(field('amendStale')).text()).toBe(copy.amendHeadChanged)
+    expect(second.get(field('submit')).attributes('disabled')).toBeDefined()
+    await second.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.amendCommit).not.toHaveBeenCalled()
+    expect(commands.createCommit).not.toHaveBeenCalled()
+    expect(value(second, 'summary')).toBe('Amend after remount')
   })
 })
 

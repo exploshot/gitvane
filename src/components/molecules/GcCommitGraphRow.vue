@@ -224,10 +224,11 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu :actions="commitActions()" @select="chooseCommitAction">
-  <div v-bind="rootAttrs()" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" @click="onRowClick" :class="selected ? 'bg-acbg' : 'hover:bg-elev'"
+  <GcContextMenu v-bind="rootAttrs()" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected"
+    :actions="commitActions()" :class="selected ? 'bg-acbg' : 'hover:bg-elev'"
     class="grid items-center border-b border-bd2 text-gc-12"
-    :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }">
+    :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
+    @click="onRowClick" @select="chooseCommitAction">
     <span data-ref-column :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
       <span v-if="worktreePaths.length > 0" :title="worktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
       <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
@@ -251,6 +252,5 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
       @act="onAct" @hover-enter="clearCloseTimer" @hover-leave="scheduleClose" />
-  </div>
   </GcContextMenu>
 </template>

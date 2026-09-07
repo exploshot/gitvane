@@ -1,6 +1,7 @@
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toRaw } from 'vue'
 
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
@@ -258,7 +259,7 @@ describe('NGG-80 staging', () => {
     store.status = replacement
     resolve({ status: 'error', error: { code: 'staging', message: 'Index locked' } })
     expect(await pending).toBe(false)
-    expect(store.status).toBe(replacement)
+    expect(toRaw(store.status)).toBe(replacement)
     expect(store.status?.entries.map(entry => entry.path)).toEqual(['other.ts'])
   })
 

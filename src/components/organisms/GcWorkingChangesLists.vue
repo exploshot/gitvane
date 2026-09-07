@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
-import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
@@ -10,6 +9,7 @@ import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffF
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { fuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
+import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
@@ -46,6 +46,7 @@ const peerComparison = computed<WorkingComparison>(() => props.activeComparison 
 const peerEntries = shallowRef<DiffFileSummary[]>([])
 const peerLoading = ref(false)
 const peerError = ref<string | null>(null)
+const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 const peerCounts = useDiffFileStats()
 const peerViewport = computed(() => peerComparison.value === 'workdirToIndex' ? unstagedViewport.value : stagedViewport.value)
 const viewport = useDiffStatsViewport(peerViewport, peerCounts.prioritize)
@@ -130,8 +131,8 @@ async function chooseFileAction(action: string, path: string, comparison: Workin
   else if (action === 'stage' && props.stagingEnabled === true) await (props.mutateFile?.(path, 'stage') ?? Promise.resolve(emit('mutateFile', path, 'stage')))
   else if (action === 'unstage' && props.stagingEnabled === true) await (props.mutateFile?.(path, 'unstage') ?? Promise.resolve(emit('mutateFile', path, 'unstage')))
   else if (action === 'ignore' && props.stagingEnabled === true) emit('ignoreFile', path)
-  else if (action === 'default-program') await openPath(`${props.repoPath}/${path}`)
-  else if (action === 'finder') await revealItemInDir(`${props.repoPath}/${path}`)
+  else if (action === 'default-program') await openWorkdirFile(props.repoPath, path)
+  else if (action === 'finder') await revealWorkdirFile(props.repoPath, path)
 }
 
 function onFileShortcut(event: KeyboardEvent, path: string, comparison: WorkingComparison): void {
@@ -199,6 +200,7 @@ onScopeDispose(() => { generation += 1 })
       <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
       <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
     </div>
+    <p v-if="workdirFileError" role="alert" class="changes-error">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <section v-for="group in groups" :key="group.comparison" class="changes-group" :class="{ collapsed: !expanded[group.comparison] }" :data-comparison="group.comparison">
       <div class="changes-heading" role="button" tabindex="0" :aria-expanded="expanded[group.comparison]" :aria-busy="group.loading" @click="expanded[group.comparison] = !expanded[group.comparison]" @keydown.enter.prevent="expanded[group.comparison] = !expanded[group.comparison]" @keydown.space.prevent="expanded[group.comparison] = !expanded[group.comparison]">
         <span aria-hidden="true">{{ expanded[group.comparison] ? '▾' : '▸' }}</span>

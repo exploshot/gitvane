@@ -1,7 +1,7 @@
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { markRaw } from 'vue'
+import { markRaw, toRaw } from 'vue'
 
 import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
@@ -140,7 +140,7 @@ describe('branch checkout store action', () => {
     const remote = { ...topic, name: 'origin/feature', fullName: 'refs/remotes/origin/feature', kind: 'remoteBranch' as const, isHead: false }
     const created = { ...makeBranch('feature', childCommit.sha), fullName: 'refs/heads/feature', isHead: true }
     store.branches.push(remote)
-    expect(store.branches).toContain(remote)
+    expect(store.branches.map(toRaw)).toContain(remote)
     expect(store.localBranches.some(branch => branch.name === 'feature')).toBe(false)
     const featureWorktree = { ...worktree, branchName: 'feature' }
     const featureStatus = { ...status, head: 'feature', headSha: childCommit.sha }

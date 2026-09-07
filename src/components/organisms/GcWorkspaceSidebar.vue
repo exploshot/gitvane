@@ -107,7 +107,7 @@ function toggleIssues(): void {
 }
 
 function worktreeContextActions(tree: typeof trees.value[number]): ContextMenuAction[] {
-  const removable = tree.row.state?.isCurrent !== true && !tree.row.worktree.locked && tree.row.state?.locked !== true
+  const removable = tree.row.state?.isCurrent !== true && !tree.row.worktree.locked
   return [
     menuItem('inspect', menuLabels.openThisWorktree),
     menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),

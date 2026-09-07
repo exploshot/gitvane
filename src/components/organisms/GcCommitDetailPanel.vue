@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
@@ -15,6 +14,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { commitDiffTarget } from '@/composables/useDiffTarget'
 import { useDiffFileStats } from '@/composables/useDiffFileStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
+import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { COMMIT_HASH_COPY } from '@/constants/commitHash'
 import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
@@ -77,6 +77,8 @@ const selectedFilePath = computed(() => {
   return file === undefined ? null : diffFilePath(file)
 })
 
+const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
+
 const { labels, unavailable } = CONTEXT_MENU_COPY
 
 function fileActions(path: string): ContextMenuAction[] {
@@ -95,8 +97,8 @@ function fileActions(path: string): ContextMenuAction[] {
 async function chooseFileAction(action: string, path: string): Promise<void> {
   if (action === 'inspect') await store.selectPath(path)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
-  else if (action === 'default-program' && store.repoPath !== null) await openPath(`${store.repoPath}/${path}`)
-  else if (action === 'finder' && store.repoPath !== null) await revealItemInDir(`${store.repoPath}/${path}`)
+  else if (action === 'default-program' && store.repoPath !== null) await openWorkdirFile(store.repoPath, path)
+  else if (action === 'finder' && store.repoPath !== null) await revealWorkdirFile(store.repoPath, path)
 }
 </script>
 
@@ -152,6 +154,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         <p v-else class="px-gc-16 py-gc-8 text-gc-12 text-tx3">{{ REPOSITORY_COPY.files(pathedFiles.length) }}</p>
         <p v-if="commitDiffLoadState === 'loading'" role="status" class="px-gc-16 text-gc-12 text-tx3">{{ DIFF_COPY.loading }}</p>
         <p v-if="commitDiffError !== null" role="alert" class="px-gc-16 text-gc-12 text-red">{{ commitDiffError.code }}: {{ commitDiffError.message }}</p>
+        <p v-if="workdirFileError" role="alert" class="px-gc-16 text-gc-12 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
         <div class="py-gc-6">
           <GcContextMenu v-for="entry in pathedFiles" :key="entry.path" :actions="fileActions(entry.path)" @select="chooseFileAction($event, entry.path)">
             <GcCommitFileRow

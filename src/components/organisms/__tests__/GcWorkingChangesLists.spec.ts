@@ -4,14 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'vue'
 
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
+import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import type { DiffFileSummary, IpcError, Result } from '@/types/generated/bindings'
 
-const { listDiffFiles, getDiffFileStats, refresh, viewport } = vi.hoisted(() => ({
-  listDiffFiles: vi.fn(), getDiffFileStats: vi.fn(), refresh: vi.fn(), viewport: vi.fn(),
+const { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile, refresh, viewport } = vi.hoisted(() => ({
+  listDiffFiles: vi.fn(), getDiffFileStats: vi.fn(), openWorkdirFile: vi.fn(), revealWorkdirFile: vi.fn(),
+  refresh: vi.fn(), viewport: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFileStats } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFileStats, openWorkdirFile, revealWorkdirFile } }))
 vi.mock('@/composables/useDiffStatsViewport', () => ({ useDiffStatsViewport: viewport }))
 
 type Pending = { resolve: (value: Result<DiffFileSummary[], IpcError>) => void }
@@ -41,6 +43,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   pending = []; wrappers = []
   listDiffFiles.mockReset(); getDiffFileStats.mockReset(); refresh.mockReset(); viewport.mockReset()
+  openWorkdirFile.mockReset(); revealWorkdirFile.mockReset()
   viewport.mockImplementation(() => ({ refresh }))
   listDiffFiles.mockImplementation(() => new Promise<Result<DiffFileSummary[], IpcError>>(resolve => pending.push({ resolve })))
   getDiffFileStats.mockImplementation(async (_path: string, _target: unknown, paths: string[]) => ({ status: 'ok', data: paths.map(path => ({ kind: 'ready', path, additions: 3, deletions: 1, binary: false })) }))
@@ -52,6 +55,12 @@ afterEach(async () => {
   await vi.runAllTimersAsync()
   vi.useRealTimers()
 })
+
+function contextMenuItems(): HTMLButtonElement[] {
+  const panels = document.body.querySelectorAll('[data-ui="context-menu"]')
+  const panel = panels[panels.length - 1]
+  return panel === undefined ? [] : [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+}
 
 describe('working changes groups', () => {
   it('renders active rows immediately, reads only the peer, and emits its comparison without changing selection', async () => {
@@ -167,6 +176,23 @@ describe('working changes groups', () => {
     expect(stagedHeading.attributes('aria-expanded')).toBe('true')
     expect(unstaged.element.style.display).toBe('none')
     expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
+  it('opens a working file through the validating IPC command and surfaces its refusal', async () => {
+    const refusal: IpcError = { code: 'validation', message: 'Outside the working directory' }
+    openWorkdirFile.mockResolvedValue({ status: 'error', error: refusal })
+    const wrapper = create()
+    await resolve(0, [])
+    await wrapper.get(`${groupSelector('workdirToIndex')} .changes-file-action-row`).trigger('contextmenu')
+    const items = contextMenuItems()
+    expect(items.length).toBeGreaterThan(0)
+    const openItem = items.find(item => item.textContent === CONTEXT_MENU_COPY.labels.openInDefaultProgram)
+    expect(openItem).toBeDefined()
+    openItem?.click()
+    await flushPromises()
+    expect(openWorkdirFile).toHaveBeenCalledTimes(1)
+    expect(openWorkdirFile).toHaveBeenCalledWith('/repo', 'active.ts')
+    expect(wrapper.get('[role="alert"]').text()).toContain(refusal.message)
   })
 
   it('keeps valid peer rows on refresh failure and exposes invalid data and retry', async () => {

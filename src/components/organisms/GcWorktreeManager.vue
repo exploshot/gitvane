@@ -29,7 +29,7 @@ const canPrune = computed(() => worktreeRows.value.some((row) => row.worktree.pr
 const { unavailable: menuUnavailable } = CONTEXT_MENU_COPY
 
 function worktreeActions(row: typeof worktreeRows.value[number]): ContextMenuAction[] {
-  const removable = !row.worktree.locked && row.state?.locked !== true && row.state?.isCurrent !== true
+  const removable = !row.worktree.locked && row.state?.isCurrent !== true
   return [
     conditionalItem(!busy.value, 'open', WORKTREE_COPY.open, menuUnavailable.worktreeBusy),
     conditionalItem(!busy.value && removable, 'remove', WORKTREE_COPY.remove,

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
-import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 
 import GcFileSearch from '@/components/molecules/GcFileSearch.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -14,6 +13,7 @@ import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
+import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { useWorkingTreeRows } from '@/composables/useWorkingTreeRows'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
@@ -37,6 +37,7 @@ const scrollbarWidth = useScrollbarWidth(listRef)
 const bulkPending = ref(false)
 const bulkProgress = ref<{ verb: 'stage' | 'unstage'; current: number; total: number } | null>(null)
 const bulkFailures = ref<Array<{ path: string; message: string }>>([])
+const { error: workdirFileError, open: openWorkdirFile, reveal: revealWorkdirFile } = useWorkdirFileOpener()
 
 const stageableRows = () => rows.value.filter(row => row.group !== 'staged')
 const unstageableRows = () => rows.value.filter(row => row.group === 'staged')
@@ -90,8 +91,8 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
   else if (action === 'inspect') emit('select', path, group)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
   else if (action === 'ignore') await store.ignoreFile(path)
-  else if (action === 'default-program' && repoPath.value !== null) await openPath(`${repoPath.value}/${path}`)
-  else if (action === 'finder' && repoPath.value !== null) await revealItemInDir(`${repoPath.value}/${path}`)
+  else if (action === 'default-program' && repoPath.value !== null) await openWorkdirFile(repoPath.value, path)
+  else if (action === 'finder' && repoPath.value !== null) await revealWorkdirFile(repoPath.value, path)
 }
 
 function onFileShortcut(event: KeyboardEvent, path: string, group: RepositoryStatusGroup): void {
@@ -128,6 +129,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
         <p>{{ STAGING_COPY.failureCount(bulkFailures.length) }}</p>
         <p v-for="failure in bulkFailures" :key="failure.path">{{ STAGING_COPY.failureDetail(failure.path, failure.message) }}</p>
       </div>
+      <p v-if="workdirFileError" role="alert" class="shrink-0 border-b border-bd px-gc-8 py-gc-6 text-gc-11_5 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
     <template v-if="loadState === 'ready' && valid">
       <GcFileSearch v-model="query" :matched="filtered.length" :total="rows.length" />
       <p v-if="!clean && query.trim() && !filtered.length" class="p-gc-12 text-gc-12 text-tx3">{{ FILE_SEARCH_COPY.empty }}</p>

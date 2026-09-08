@@ -46,8 +46,7 @@ let synced: CommitDraftOwner | null = null
 function sameOwner(one: CommitDraftOwner | null, other: CommitDraftOwner | null): boolean {
   return one?.key === other?.key && one?.path === other?.path
 }
-// see NGG-136: only explicit user edits write a draft, so identity defaults,
-// hydration and post-commit cleanup never bump a revision.
+// see NGG-136: identity defaults and post-commit cleanup never bump a revision.
 function withSuspended(change: () => void): void {
   suspended += COMMIT_DRAFT_SUSPENSION_STEP
   try { change() } finally { suspended -= COMMIT_DRAFT_SUSPENSION_STEP }
@@ -65,8 +64,14 @@ function persistDraft(): number | null {
   return workspace.setCommitDraft(owner.key, draftInput(owner.path))
 }
 function reconcileAmend(): void {
-  if (!amend.value || amendHeadSha.value === null) return
-  if (headSha.value !== null && headSha.value !== amendHeadSha.value) amendStale.value = true
+  const owner = draftOwner.value
+  if (!props.active || owner === null || !sameOwner(owner, synced)) return
+  if (!amend.value || amendHeadSha.value === null || headSha.value === null
+    || headSha.value === amendHeadSha.value) return
+  amendStale.value = true
+  const record = workspace.commitDraftFor(owner.key, owner.path)
+  if (record === null || !record.amend || record.amendHeadSha !== amendHeadSha.value || record.amendStale) return
+  workspace.setCommitDraft(owner.key, { ...record, amendStale: true })
 }
 function clearLocalDraft(): void {
   withSuspended(() => {
@@ -92,7 +97,6 @@ function hydrate(): void {
     optionsOpen.value = record?.authorOverride != null
     if (record?.authorOverride != null) identity.applyOverride(record.authorOverride.name, record.authorOverride.email)
     else identity.clearOverride()
-    reconcileAmend()
   })
   synced = owner
 }
@@ -120,7 +124,8 @@ watch(() => [props.active, repository.repoPath, repository.activeTabId, reposito
     else identity.reset()
   }, { immediate: true, flush: 'sync' })
 watch(editing, value => { if (value) optionsOpen.value = true }, { flush: 'sync' })
-watch(headSha, reconcileAmend, { flush: 'sync' })
+watch(() => [headSha.value, draftOwner.value?.key, draftOwner.value?.path, props.active],
+  reconcileAmend, { immediate: true, flush: 'post' })
 function toggleOptions(event: Event): void {
   if (event.target instanceof HTMLDetailsElement) optionsOpen.value = event.target.open
 }

@@ -476,6 +476,88 @@ describe('commit draft author override', () => {
 })
 
 describe('commit draft amend target', () => {
+  it('does not invalidate either tab from the other repository HEAD while switching', async () => {
+    const context = setup()
+    const wrapper = mountComposer(context.pinia)
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('First repository amend')
+    await wrapper.get(field('amend')).setValue(true)
+    const second = openTab(context, OTHER)
+    context.repository.$patch({ status: statusOf(nextSha) })
+    await flushPromises()
+    await wrapper.get(field('summary')).setValue('Second repository amend')
+    await wrapper.get(field('amend')).setValue(true)
+    const firstRevision = context.workspace.commitDrafts[context.tab]?.revision
+    const secondRevision = context.workspace.commitDrafts[second]?.revision
+
+    context.workspace.activateTab(context.tab)
+    await flushPromises()
+    expect(wrapper.find(field('amendStale')).exists()).toBe(false)
+    context.workspace.activateTab(second)
+    await flushPromises()
+    expect(wrapper.find(field('amendStale')).exists()).toBe(false)
+    expect(context.workspace.commitDrafts[context.tab]?.revision).toBe(firstRevision)
+    expect(context.workspace.commitDrafts[second]?.revision).toBe(secondRevision)
+  })
+
+  it('retains observed amend invalidation after HEAD returns and the composer remounts', async () => {
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('summary')).setValue('Keep the original amend decision')
+    await first.get(field('amend')).setValue(true)
+    context.repository.$patch({ status: statusOf(nextSha) })
+    await flushPromises()
+    expect(context.workspace.commitDrafts[context.tab]?.amendStale).toBe(true)
+    const invalidatedRevision = context.workspace.commitDrafts[context.tab]?.revision
+    first.unmount()
+    context.repository.$patch({ status: statusOf(sha) })
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    expect(second.get(field('amendStale')).text()).toBe(copy.amendHeadChanged)
+    expect(second.get(field('submit')).attributes('disabled')).toBeDefined()
+    expect(context.workspace.commitDrafts[context.tab]?.revision).toBe(invalidatedRevision)
+    await second.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.amendCommit).not.toHaveBeenCalled()
+    await second.get(field('amendRetarget')).trigger('click')
+    expect(context.workspace.commitDrafts[context.tab]?.amendStale).toBe(false)
+    await second.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.amendCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists HEAD drift first observed during hydration without revising unrelated draft fields', async () => {
+    const context = setup()
+    const first = mountComposer(context.pinia)
+    await flushPromises()
+    await first.get(field('summary')).setValue('Retain the hydrated message')
+    await first.get(field('description')).setValue('Keep this description')
+    await first.get(field('amend')).setValue(true)
+    const original = context.workspace.commitDrafts[context.tab]
+    expect(original).toBeDefined()
+    first.unmount()
+    context.repository.$patch({ status: statusOf(nextSha) })
+
+    const second = mountComposer(context.pinia)
+    await flushPromises()
+    expect(context.workspace.commitDrafts[context.tab]).toMatchObject({
+      ...original, amendStale: true, revision: expect.any(Number),
+    })
+    expect(context.workspace.commitDrafts[context.tab]?.revision).not.toBe(original?.revision)
+    second.unmount()
+    context.repository.$patch({ status: statusOf(sha) })
+    const third = mountComposer(context.pinia)
+    await flushPromises()
+    expect(third.get(field('submit')).attributes('disabled')).toBeDefined()
+    expect(value(third, 'summary')).toBe('Retain the hydrated message')
+    expect(value(third, 'description')).toBe('Keep this description')
+    await third.get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.amendCommit).not.toHaveBeenCalled()
+  })
+
   it('blocks a stale amend and keeps the message until the user retargets HEAD', async () => {
     const context = setup()
     const wrapper = mountComposer(context.pinia)

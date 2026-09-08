@@ -4,19 +4,24 @@ import { storeToRefs } from 'pinia'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
-import { repositoryWatchStatus } from '@/composables/useRepositoryWatch'
 import { SHELL_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
-const { repoPath, loadState, status, currentBranch } = storeToRefs(useRepositoryStore())
+const { repoPath, loadState, status, currentBranch, watchStatus } = storeToRefs(useRepositoryStore())
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { sessionError } = storeToRefs(settings)
 
 function openSessionSettings(): void {
   shell.openSettings()
+}
+
+function watchStatusLabel(): string {
+  if (watchStatus.value.kind === 'active') return SHELL_COPY.watchActive
+  if (watchStatus.value.kind === 'starting') return SHELL_COPY.watchStarting
+  return SHELL_COPY.watchPolling
 }
 </script>
 
@@ -29,7 +34,7 @@ function openSessionSettings(): void {
       <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
     </template>
     <span v-else class="truncate font-mono">{{ repoPath ?? SHELL_COPY.noRepository }}</span>
-    <span v-if="repoPath !== null && repositoryWatchStatus.kind !== 'idle'" class="truncate" :title="repositoryWatchStatus.message" :aria-label="repositoryWatchStatus.message">{{ repositoryWatchStatus.kind === 'active' ? 'Live updates' : repositoryWatchStatus.kind === 'starting' ? 'Connecting updates…' : 'Periodic updates' }}</span>
+    <span v-if="repoPath !== null && watchStatus.kind !== 'idle'" class="truncate" :title="watchStatus.message" :aria-label="watchStatus.message">{{ watchStatusLabel() }}</span>
     <span v-if="sessionError !== null" role="status" data-ui="session-degraded-notice" class="flex shrink-0 items-center gap-gc-7 text-amber">
       <GcIcon name="warning" size="status" />
       <span class="truncate" :title="sessionError">{{ SHELL_COPY.sessionDegraded }}</span>

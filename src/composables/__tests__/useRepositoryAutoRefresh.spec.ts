@@ -5,49 +5,57 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
-import { repositoryWatchStatus } from '@/composables/useRepositoryWatch'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 
 const { getToken } = vi.hoisted(() => ({ getToken: vi.fn() }))
-const watchMock = vi.hoisted(() => ({ changed: () => {}, rebuild: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: getToken } }))
-vi.mock('@/composables/useRepositoryWatch', async () => {
-  const { shallowRef } = await import('vue')
-  const status = shallowRef({ kind: 'polling', message: '' })
-  return {
-    repositoryWatchStatus: status,
-    useRepositoryWatch: (_path: unknown, _revision: unknown, changed: () => void) => {
-      watchMock.changed = changed
-      return { status, rebuild: watchMock.rebuild }
-    },
-  }
-})
+
+interface WatchInstance { rebuild: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; invalidate: () => void }
+const watchInstances = new Map<string, WatchInstance>()
+
+vi.mock('@/composables/useRepositoryWatch', () => ({
+  useRepositoryWatch: (tabId: string, _repoPath: unknown, _revision: unknown, onInvalidation: () => void) => {
+    const rebuild = vi.fn().mockResolvedValue(undefined)
+    const stop = vi.fn()
+    watchInstances.set(tabId, { rebuild, stop, invalidate: onInvalidation })
+    return { rebuild, stop }
+  },
+}))
+
 const TOKEN_A = 'a'.repeat(40)
 const TOKEN_B = 'b'.repeat(40)
 let wrapper: VueWrapper | undefined
 let visibility: 'visible' | 'hidden'
+
 beforeEach(() => {
   vi.useFakeTimers()
   getToken.mockReset().mockResolvedValue({ status: 'ok', data: TOKEN_A })
-  watchMock.rebuild.mockReset().mockResolvedValue(undefined)
-  repositoryWatchStatus.value = { kind: 'polling', message: '' }
+  watchInstances.clear()
   visibility = 'visible'
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
-function setup() {
+
+function setup(tabId = 'tab-a') {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
+  store.registerTab(tabId)
   store.$patch({ repoPath: '/repo', loadState: 'ready' })
   const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
   wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
-  return { store, refresh }
+  return { store, refresh, tabId }
 }
+function watchFor(tabId: string): WatchInstance {
+  const instance = watchInstances.get(tabId)
+  if (instance === undefined) throw new Error(`Expected a watch instance for ${tabId}`)
+  return instance
+}
+
 describe('automatic repository refresh', () => {
   it('uses native invalidations without walking change tokens and retains periodic reconciliation', async () => {
-    repositoryWatchStatus.value = { kind: 'active', message: '' }
-    const { refresh } = setup()
+    const { store, refresh, tabId } = setup()
+    store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
     await flushPromises()
     const initialChecks = getToken.mock.calls.length
     expect(initialChecks).toBe(1)
@@ -55,21 +63,21 @@ describe('automatic repository refresh', () => {
     expect(initialRefreshes).toBe(1)
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs * 2)
     expect(getToken).toHaveBeenCalledTimes(initialChecks)
-    watchMock.changed()
+    watchFor(tabId).invalidate()
     await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 1)
     expect(getToken).toHaveBeenCalledTimes(initialChecks)
-    expect(watchMock.rebuild).toHaveBeenCalledOnce()
+    expect(watchFor(tabId).rebuild).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
     expect(getToken).toHaveBeenCalledTimes(initialChecks + 1)
     expect(refresh).toHaveBeenCalledTimes(initialRefreshes + 2)
   })
 
   it('reschedules the shorter fallback check when the native watcher fails', async () => {
-    repositoryWatchStatus.value = { kind: 'active', message: '' }
-    setup()
+    const { store, tabId } = setup()
+    store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
     await flushPromises()
-    repositoryWatchStatus.value = { kind: 'polling', message: 'watcher failed' }
+    store.setTabWatchStatus(tabId, { kind: 'polling', message: 'watcher failed' })
     await nextTick()
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(getToken).toHaveBeenCalledTimes(2)
@@ -86,20 +94,20 @@ describe('automatic repository refresh', () => {
       expect(refresh).toHaveBeenCalledTimes(tick + 1)
     }
     expect(refresh).toHaveBeenCalledTimes(ticks + 1)
-    expect(watchMock.rebuild).not.toHaveBeenCalled()
+    expect(watchFor('tab-a').rebuild).not.toHaveBeenCalled()
   })
   it('rebuilds the native watcher only when a reconciled token actually changed', async () => {
-    repositoryWatchStatus.value = { kind: 'active', message: '' }
-    const { refresh } = setup()
+    const { store, refresh, tabId } = setup()
+    store.setTabWatchStatus(tabId, { kind: 'active', message: '' })
     await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
     expect(refresh).toHaveBeenCalledTimes(2)
-    expect(watchMock.rebuild).not.toHaveBeenCalled()
+    expect(watchFor(tabId).rebuild).not.toHaveBeenCalled()
     getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.reconciliationMs)
     expect(refresh).toHaveBeenCalledTimes(3)
-    expect(watchMock.rebuild).toHaveBeenCalledOnce()
+    expect(watchFor(tabId).rebuild).toHaveBeenCalledOnce()
   })
   it('reloads on foreground wake even when the bounded token is unchanged', async () => {
     const { refresh } = setup()
@@ -219,6 +227,7 @@ describe('automatic repository refresh', () => {
   it('skips the duplicate open refresh when loadRepository seeded the same change token', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
+    store.registerTab('tab-a')
     store.$patch({ repoPath: '/repo', loadState: 'ready', loadChangeToken: TOKEN_A })
     const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
     wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
@@ -232,6 +241,7 @@ describe('automatic repository refresh', () => {
   it('still refreshes on open when the seeded token no longer matches the live one', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
+    store.registerTab('tab-a')
     store.$patch({ repoPath: '/repo', loadState: 'ready', loadChangeToken: TOKEN_A })
     const refresh = vi.spyOn(store, 'refreshRepository').mockResolvedValue(true)
     getToken.mockResolvedValue({ status: 'ok', data: TOKEN_B })

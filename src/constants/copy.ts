@@ -80,6 +80,9 @@ export const SHELL_COPY = {
   sessionDegraded: 'Session persistence is degraded',
   sessionDegradedAction: 'Review in Settings',
   dismiss: 'Dismiss',
+  watchActive: 'Live updates',
+  watchStarting: 'Connecting updates…',
+  watchPolling: 'Periodic updates',
 } as const
 
 export const DASHBOARD_COPY = {

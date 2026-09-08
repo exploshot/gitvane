@@ -6,8 +6,6 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { open } from '@tauri-apps/plugin-dialog'
-
 import App from '@/App.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
@@ -28,8 +26,7 @@ import {
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
+import { commands } from '@/types/generated/bindings'
 
 const TAURI_PLATFORM_ENV = 'TAURI_ENV_PLATFORM'
 const USER_AGENT_DATA_PROPERTY = 'userAgentData'
@@ -160,7 +157,7 @@ describe('GcNavigationRail', () => {
   it('opens a repository from the top bar and updates the main and status regions', async () => {
     const pinia = createPinia()
     const repository = useRepositoryStore(pinia)
-    vi.mocked(open).mockResolvedValue('/selected-repository')
+    const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: { kind: 'local', path: '/selected-repository' } })
     const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path: string) => {
       repository.$patch({
         repoPath: path,
@@ -180,7 +177,7 @@ describe('GcNavigationRail', () => {
     expect(openButton).toBeDefined()
     await openButton!.trigger('click')
     await flushPromises()
-    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    expect(openRepository).toHaveBeenCalledTimes(1)
     const tab = useWorkspaceStore(pinia).repositoryTabFor('/selected-repository')
     expect(tab).not.toBeNull()
     expect(load).toHaveBeenCalledWith('/selected-repository', tab?.id)

@@ -100,10 +100,17 @@ class MountedSourceFilters(unittest.TestCase):
         self.assertIn('src/control.ts', self.original)
         self.assertEqual(mounted, {'src/control.ts'})
 
-    def test_actual_dagger_youtrack_mount_retains_both_legitimate_hooks(self):
+    def test_youtrack_mount_covers_hooks_without_unrelated_claude_files(self):
+        claude_files = {path for path in self.original if path.startswith('.claude/')}
+        self.assertTrue(REQUIRED_HOOKS <= claude_files)
+        self.assertGreater(len(claude_files), len(REQUIRED_HOOKS))
+        self.assertIn('.claude/briefs/control.md', claude_files)
+        youtrack_files = {path for path in self.original if path.startswith('tools/youtrack/')}
+        self.assertGreater(len(youtrack_files), 0)
+        self.assertIn('tools/youtrack/yt', youtrack_files)
         mounted = self.files('youtrack')
-        self.assertEqual(self.original & REQUIRED_HOOKS, REQUIRED_HOOKS)
-        self.assertEqual(mounted, REQUIRED_HOOKS | {'tools/youtrack/yt'})
+        self.assertEqual(mounted & claude_files, REQUIRED_HOOKS)
+        self.assertEqual(mounted, REQUIRED_HOOKS | youtrack_files)
 
 
 if __name__ == '__main__':

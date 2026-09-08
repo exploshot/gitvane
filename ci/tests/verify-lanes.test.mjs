@@ -3,8 +3,88 @@ import { test } from 'node:test'
 import { verifyLanes } from '../src/verify-lanes.ts'
 
 const DEADLINE_MS = 1000
-const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS }
+const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
 const stuck = () => new Promise(() => {})
+
+test('default scheduling starts each lane only after its predecessor settles', async () => {
+  const events = []
+  const names = ['first', 'second', 'third']
+  const report = await verifyLanes(names.map(name => ({
+    name,
+    run: async () => {
+      events.push(`start ${name}`)
+      await new Promise(resolve => setImmediate(resolve))
+      events.push(`end ${name}`)
+      return name
+    },
+  })))
+  assert.deepEqual(events, names.flatMap(name => [`start ${name}`, `end ${name}`]))
+  assert.equal(report, names.map(name => `[${name}]\n${name}`).join('\n\n'))
+})
+
+test('bounded scheduling fills released slots and preserves report order', async () => {
+  const started = []
+  const releases = new Map()
+  const names = ['first', 'second', 'third', 'fourth']
+  const report = verifyLanes(names.map(name => ({
+    name,
+    run: () => {
+      started.push(name)
+      return new Promise(resolve => releases.set(name, resolve))
+    },
+  })), OPTIONS)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, ['first', 'second'])
+  releases.get('second')('second')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, ['first', 'second', 'third'])
+  releases.get('third')('third')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, names)
+  releases.get('fourth')('fourth')
+  releases.get('first')('first')
+  assert.equal(await report, names.map(name => `[${name}]\n${name}`).join('\n\n'))
+})
+
+test('a synchronous failure leaves queued lanes incomplete without starting them', async () => {
+  const started = []
+  await assert.rejects(verifyLanes([
+    { name: 'failed', run: () => { started.push('failed'); throw new Error('refusal') } },
+    { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
+  ]), error => {
+    assert.match(error.message, /\[failed\] FAILED/)
+    assert.match(error.message, /\[queued\] INCOMPLETE/)
+    return true
+  })
+  assert.deepEqual(started, ['failed'])
+})
+
+test('a draining sibling completion cannot start queued lanes after failure', async () => {
+  const started = []
+  await assert.rejects(verifyLanes([
+    { name: 'failed', run: async () => { throw new Error('refusal') } },
+    { name: 'running', run: () => new Promise(resolve => setImmediate(() => resolve('complete'))) },
+    { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
+  ], OPTIONS), error => {
+    assert.match(error.message, /\[failed\] FAILED/)
+    assert.match(error.message, /\[running\]\ncomplete/)
+    assert.match(error.message, /\[queued\] INCOMPLETE/)
+    return true
+  })
+  assert.deepEqual(started, [])
+})
+
+test('invalid concurrency limits reject before starting lanes', async () => {
+  const started = []
+  const limits = [0, -1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]
+  assert.ok(limits.length > 0)
+  for (const maxConcurrent of limits) {
+    await assert.rejects(verifyLanes([
+      { name: 'one', run: async () => { started.push('one'); return 'unexpected' } },
+    ], { maxConcurrent }), /concurrency/)
+  }
+  assert.deepEqual(started, [])
+})
 
 test('a failed lane rejects within a bounded margin despite a hung sibling', { timeout: DEADLINE_MS }, async () => {
   const started = performance.now()
@@ -52,9 +132,18 @@ test('success waits for every lane and retains declaration order', async () => {
 })
 
 test('a wholly hung gate times out and names unfinished lanes', { timeout: DEADLINE_MS }, async () => {
-  await assert.rejects(verifyLanes([{ name: 'blocked', run: stuck }], {
+  const started = []
+  await assert.rejects(verifyLanes([
+    { name: 'blocked', run: stuck },
+    { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
+  ], {
     failureDrainMs: 10, timeoutMs: 30,
-  }), /\[blocked\] TIMED OUT/)
+  }), error => {
+    assert.match(error.message, /\[blocked\] TIMED OUT/)
+    assert.match(error.message, /\[queued\] TIMED OUT/)
+    return true
+  })
+  assert.deepEqual(started, [])
 })
 
 test('synchronous exceptions and late rejections are handled', async () => {
@@ -82,7 +171,7 @@ test('drain includes a later failure without waiting for a stuck sibling', { tim
     { name: 'first', run: async () => { throw new Error('first') } },
     { name: 'later', run: () => new Promise((resolve, reject) => setTimeout(() => reject(new Error('later')), 5)) },
     { name: 'stuck', run: stuck },
-  ], { failureDrainMs: 50, timeoutMs: DEADLINE_MS }), error => {
+  ], { failureDrainMs: 50, timeoutMs: DEADLINE_MS, maxConcurrent: 3 }), error => {
     assert.match(error.message, /\[first\] FAILED/)
     assert.match(error.message, /\[later\] FAILED/)
     assert.match(error.message, /\[stuck\] INCOMPLETE/)

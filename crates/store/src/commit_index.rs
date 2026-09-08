@@ -399,7 +399,7 @@ where
             return Ok(Some(position));
         }
     }
-    let mut start = covered.map_or(0, |count| count).min(indexed);
+    let mut start = covered.map_or(0, |count| count.min(indexed));
     while start < indexed {
         checkpoint()?;
         let read = db.begin_read().map_err(failure)?;

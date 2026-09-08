@@ -262,7 +262,7 @@ fn raw_preparation_uses_committer_time_and_ignores_message_and_signature_headers
     for (index, time) in times.iter().enumerate() {
         let raw = format!(
             "tree {tree}\nauthor Other <other@example.test> 99999 +0000\ncommitter Name > Alias <committer@example.test> {time}\ngpgsig fake\n committer Fake <fake@example.test> 999999 +0000\n\ncommit {index}\n\ncommitter Message <message@example.test> 999999 +0000\nparent {}\n",
-            Oid::zero()
+            Oid::ZERO_SHA1
         );
         let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, raw.as_bytes()).unwrap();
         repo.reference(&format!("refs/heads/time-{index}"), oid, false, "fixture").unwrap();

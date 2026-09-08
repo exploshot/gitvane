@@ -668,12 +668,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             }],
             deleted_refs: vec!["refs/heads/topic".into()],
             discarded_paths: vec!["src/lib.rs".into()],
+            changed_paths: vec![],
             removed_worktree_paths: vec![],
             truncated: false,
             blockers: vec![ConsequenceBlocker::DirtyWorktree]
         },
         [
             "blockers",
+            "changedPaths",
             "deletedRefs",
             "discardedCommits",
             "discardedPaths",

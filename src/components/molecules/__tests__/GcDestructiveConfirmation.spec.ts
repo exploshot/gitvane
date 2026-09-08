@@ -41,6 +41,7 @@ function makeConsequence(operation: DestructiveOperation, overrides: Partial<Ope
     discardedCommits: [],
     deletedRefs: [],
     discardedPaths: [],
+    changedPaths: [],
     removedWorktreePaths: [],
     truncated: false,
     blockers: [],
@@ -58,7 +59,7 @@ const OPERATIONS = {
 const CONSEQUENCES: Record<DestructiveOperation['kind'], OperationConsequence> = {
   resetHard: makeConsequence(OPERATIONS.resetHard, { discardedCommits: [childCommit], discardedPaths: ['src/main.ts'] }),
   dropCommit: makeConsequence(OPERATIONS.dropCommit, { discardedCommits: [childCommit] }),
-  revertCommit: makeConsequence(OPERATIONS.revertCommit, { discardedPaths: ['src/revert.ts'] }),
+  revertCommit: makeConsequence(OPERATIONS.revertCommit, { changedPaths: ['src/revert.ts'] }),
   removeWorktreeWithBranch: makeConsequence(OPERATIONS.removeWorktreeWithBranch, { removedWorktreePaths: [WORKTREE_PATH], deletedRefs: [`refs/heads/${BRANCH_NAME}`] }),
 }
 
@@ -125,6 +126,7 @@ describe('GcDestructiveConfirmation', () => {
         ['discardedCommits', consequence.discardedCommits.length],
         ['deletedRefs', consequence.deletedRefs.length],
         ['discardedPaths', consequence.discardedPaths.length],
+        ['changedPaths', consequence.changedPaths.length],
         ['removedWorktreePaths', consequence.removedWorktreePaths.length],
       ] as const
       expect(populated.filter(([, count]) => count > 0).length).toBeGreaterThan(0)
@@ -135,6 +137,8 @@ describe('GcDestructiveConfirmation', () => {
       }
       for (const commit of consequence.discardedCommits) expect(text).toContain(DESTRUCTIVE_CONFIRMATION_COPY.commitEntry(commit.sha, commit.summary))
       for (const path of consequence.discardedPaths) expect(text).toContain(path)
+      for (const path of consequence.changedPaths) expect(text).toContain(path)
+      for (const path of consequence.removedWorktreePaths) expect(text).toContain(path)
       for (const reference of consequence.deletedRefs) expect(text).toContain(reference)
       expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').attributes('disabled')).toBeUndefined()
       wrapper.unmount()
@@ -199,6 +203,21 @@ describe('GcDestructiveConfirmation', () => {
     const wrapper = mountConfirmation(OPERATIONS.revertCommit, { consequence: CONSEQUENCES.revertCommit, mainlineCandidates: single, selectedMainlineIndex: 1 })
     expect(wrapper.find('[data-ui="destructive-confirmation.mainline"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-ui="destructive-confirmation.mainline-option"]')).toHaveLength(0)
+  })
+
+  it('renders a revert consequence in changedPaths with copy distinct from discardedPaths', () => {
+    expect(CONSEQUENCES.revertCommit.discardedPaths).toHaveLength(0)
+    expect(CONSEQUENCES.revertCommit.changedPaths.length).toBeGreaterThan(0)
+    const wrapper = mountConfirmation(OPERATIONS.revertCommit, { consequence: CONSEQUENCES.revertCommit })
+    expect(wrapper.find('[data-ui="destructive-confirmation.discardedPaths"]').exists()).toBe(false)
+    const changed = wrapper.get('[data-ui="destructive-confirmation.changedPaths"]')
+    expect(changed.text()).toContain(DESTRUCTIVE_CONFIRMATION_COPY.sections.changedPaths(CONSEQUENCES.revertCommit.changedPaths.length))
+    expect(DESTRUCTIVE_CONFIRMATION_COPY.sections.changedPaths(1)).not.toContain('discarded')
+    expect(DESTRUCTIVE_CONFIRMATION_COPY.sections.changedPaths(1)).not.toContain('uncommitted')
+    for (const path of CONSEQUENCES.revertCommit.changedPaths) expect(changed.text()).toContain(path)
+
+    const resetHardWrapper = mountConfirmation(OPERATIONS.resetHard, { consequence: CONSEQUENCES.resetHard })
+    expect(resetHardWrapper.find('[data-ui="destructive-confirmation.changedPaths"]').exists()).toBe(false)
   })
 
   it('offers one option per parent of a merge commit and reports the chosen mainline', async () => {

@@ -1,8 +1,8 @@
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    Branch, BranchType, ErrorCode, Reference, Repository, Worktree as GitWorktree,
-    WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
+    Branch, BranchType, ErrorCode, Reference, Repository, Status as GitStatus, StatusOptions,
+    Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -12,7 +12,7 @@ use shared_types::{
 
 use crate::{
     checkout::{branch_is_merged, delete_branch},
-    consequences::MAX_CONSEQUENCE_DISCARDED_PATHS,
+    consequences::MAX_CONSEQUENCE_ENTRIES,
     repository::{git_err, open_repository},
     status::get_repository_status,
     validation::{local_branch_name_is_valid, validated_repo_path},
@@ -20,6 +20,7 @@ use crate::{
 
 const ADD_OPERATION: &str = "add";
 const ALREADY_LOCKED: &str = "worktree is already locked";
+const BLOCKER_SEPARATOR: &str = "; ";
 const BRANCH_NOT_FOUND: &str = "local branch does not exist";
 const BRANCH_OPERATION: &str = "branch";
 const COMMONDIR_FILE: &str = "commondir";
@@ -161,20 +162,18 @@ pub fn remove_worktree_with_branch(
     if !blockers.is_empty() {
         return Err(invalid_worktree(
             REMOVE_WITH_BRANCH_OPERATION,
-            &format!("{REMOVAL_BLOCKED}: {blockers:?}"),
+            &format!("{REMOVAL_BLOCKED}: {}", describe_blockers(&blockers)),
         ));
     }
 
     let removed = remove_worktree(repo_path, &state.worktree.path)?;
     let delete_request = BranchDeleteRequest { branch_name: request.branch_name.clone() };
     delete_branch(repo_path, &delete_request, false).map_err(|err| {
-        worktree_err(
-            REMOVE_WITH_BRANCH_OPERATION,
-            &format!(
-                "worktree '{}' was removed but branch '{}' survives: {err}",
-                removed.worktree.path, request.branch_name
-            ),
-        )
+        Error::WorktreeRemovalPartiallySucceeded {
+            worktree_path: removed.worktree.path.clone(),
+            branch_name: request.branch_name.clone(),
+            detail: err.to_string(),
+        }
     })?;
 
     Ok(removed)
@@ -185,14 +184,7 @@ pub fn preview_worktree_removal_with_branch(
     request: &WorktreeRemoveWithBranchRequest,
 ) -> Result<OperationConsequence, Error> {
     let (state, blockers) = inspect_worktree_removal(repo_path, request, PREVIEW_OPERATION)?;
-    let entry_count = state.status.entries.len();
-    let discarded_paths = state
-        .status
-        .entries
-        .iter()
-        .take(MAX_CONSEQUENCE_DISCARDED_PATHS)
-        .map(|entry| entry.path.clone())
-        .collect();
+    let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
     let worktree_path = state.worktree.path;
 
     Ok(OperationConsequence {
@@ -203,10 +195,61 @@ pub fn preview_worktree_removal_with_branch(
         discarded_commits: Vec::new(),
         deleted_refs: vec![format!("{LOCAL_BRANCH_PREFIX}{}", request.branch_name)],
         discarded_paths,
+        changed_paths: Vec::new(),
         removed_worktree_paths: vec![worktree_path],
-        truncated: entry_count > MAX_CONSEQUENCE_DISCARDED_PATHS,
+        truncated,
         blockers,
     })
+}
+
+fn bounded_worktree_status_paths(worktree_path: &str) -> Result<(Vec<String>, bool), Error> {
+    let repo = open_repository(worktree_path)?;
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .renames_head_to_index(true)
+        .renames_index_to_workdir(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|err| git_err(PREVIEW_OPERATION, err))?;
+
+    let mut paths = Vec::new();
+    let mut truncated = false;
+    for entry in statuses.iter() {
+        if entry.status() == GitStatus::CURRENT {
+            continue;
+        }
+        if paths.len() >= MAX_CONSEQUENCE_ENTRIES {
+            truncated = true;
+            break;
+        }
+        paths.push(entry.path().map_err(|err| git_err(PREVIEW_OPERATION, err))?.to_string());
+    }
+    Ok((paths, truncated))
+}
+
+fn describe_blockers(blockers: &[ConsequenceBlocker]) -> String {
+    blockers.iter().map(describe_blocker).collect::<Vec<_>>().join(BLOCKER_SEPARATOR)
+}
+
+fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
+    match blocker {
+        ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path } => {
+            format!("the branch is checked out in another worktree: {worktree_path}")
+        }
+        ConsequenceBlocker::WorktreeIsCurrent => "the worktree is the current worktree".to_string(),
+        ConsequenceBlocker::WorktreeLocked => "the worktree is locked".to_string(),
+        ConsequenceBlocker::BranchUnmerged { branch_name } => {
+            format!("branch '{branch_name}' is not fully merged")
+        }
+        ConsequenceBlocker::DirtyWorktree => "the worktree has uncommitted changes".to_string(),
+        ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
+            format!("commit {commit_oid} is outside the rewritable range")
+        }
+        ConsequenceBlocker::MergeCommitUnsupported { commit_oid } => {
+            format!("commit {commit_oid} is a merge commit, which is unsupported")
+        }
+    }
 }
 
 pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {

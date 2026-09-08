@@ -32,7 +32,10 @@ const records = [current, linked, locked, prunable, detached]
 const menuLabels = CONTEXT_MENU_COPY.labels
 const menuUnavailable = CONTEXT_MENU_COPY.unavailable
 const lockRefusal = { code: 'worktree_lock_refused', message: 'The worktree is already locked' }
-const branchSurvivesFailure = { code: 'worktree', message: "worktree '/repo/linked' was removed but branch 'feature' survives" }
+const branchSurvivesFailure = {
+  code: 'worktree_removal_partially_succeeded',
+  message: "worktree '/repo/linked' was removed, but branch 'feature' could not be deleted: branch survives",
+}
 
 function consequenceFor(operation: DestructiveOperation): OperationConsequence {
   return {
@@ -40,6 +43,7 @@ function consequenceFor(operation: DestructiveOperation): OperationConsequence {
     discardedCommits: [],
     deletedRefs: [],
     discardedPaths: [],
+    changedPaths: [],
     removedWorktreePaths: [],
     truncated: false,
     blockers: [],
@@ -511,6 +515,28 @@ describe('GcWorktreeManager', () => {
     const entry = menuEntry(entries, menuLabels.removeWorktreeAndBranch)
     expect(entry.attributes('disabled')).toBeDefined()
     expect(menuReasons(wrapper)).toContain(WORKTREE_COPY.noBranch)
+    await entry.trigger('click')
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.removeWorktreeWithBranch).not.toHaveBeenCalled()
+  })
+
+  it('disables removing the worktree with its branch when the worktree is locked', async () => {
+    const { wrapper } = await mountManager()
+    const entries = await openRowMenu(wrapper, locked.path)
+    const entry = menuEntry(entries, menuLabels.removeWorktreeAndBranch)
+    expect(entry.attributes('disabled')).toBeDefined()
+    await entry.trigger('click')
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.removeWorktreeWithBranch).not.toHaveBeenCalled()
+  })
+
+  it('disables removing the worktree with its branch for the current worktree', async () => {
+    const { wrapper } = await mountManager()
+    const entries = await openRowMenu(wrapper, current.path)
+    const entry = menuEntry(entries, menuLabels.removeWorktreeAndBranch)
+    expect(entry.attributes('disabled')).toBeDefined()
     await entry.trigger('click')
     await flushPromises()
     expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()

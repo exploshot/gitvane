@@ -254,7 +254,7 @@ describe('graph commit actions', () => {
   function consequence(blockers: ConsequenceBlocker[] = []): OperationConsequence {
     return {
       operation: { kind: 'dropCommit', commit_oid: childCommit.sha },
-      discardedCommits: [], deletedRefs: [], discardedPaths: [], removedWorktreePaths: [],
+      discardedCommits: [], deletedRefs: [], discardedPaths: [], changedPaths: [], removedWorktreePaths: [],
       truncated: false, blockers,
     }
   }

@@ -55,6 +55,11 @@ const localBranch: BranchRef = {
   name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch',
   targetSha: 'a1b2c3', isHead: false, upstream: 'origin/topic', ahead: 1, behind: 2,
 }
+const MUTATION_ENTRY_LABELS = [
+  labels.resetCurrentBranchSoft, labels.resetCurrentBranchMixed, labels.resetCurrentBranchHard,
+  labels.editCommitMessage, labels.revertCommit, labels.dropCommit, labels.moveCommitDown,
+  labels.applyPatch, labels.renameRef(localBranch.name), labels.createTag, labels.createAnnotatedTag,
+]
 const headBranch: BranchRef = {
   name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
   targetSha: 'f00dbeef', isHead: true, upstream: null, ahead: 0, behind: 0,
@@ -77,6 +82,7 @@ function consequence(operation: DestructiveOperation, blockers: ConsequenceBlock
     discardedCommits: [],
     deletedRefs: [],
     discardedPaths: [],
+    changedPaths: [],
     removedWorktreePaths: [],
     truncated: false,
     blockers,
@@ -405,10 +411,8 @@ describe('GcExplorerRefRow', () => {
   it('disables every mutation entry while a confirmation is open', async () => {
     const wrapper = await chooseFromMenu(localBranch, labels.dropCommit)
     const items = await reopenMenu(wrapper)
-    const reset = itemFor(items, labels.resetCurrentBranchSoft)
-    expect(reset.attributes('disabled')).toBeDefined()
+    for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('disabled')).toBeDefined()
     const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
-    expect(reasons.length).toBeGreaterThan(0)
-    expect(reasons).toContain(BRANCH_ACTION_COPY.unavailable.busy)
+    expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(MUTATION_ENTRY_LABELS.length)
   })
 })

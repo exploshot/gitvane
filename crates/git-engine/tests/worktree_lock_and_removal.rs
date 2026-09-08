@@ -3,7 +3,7 @@ use std::{
     process,
 };
 
-use git2::{BranchType, Repository, Signature, WorktreeLockStatus};
+use git2::{BranchType, Repository, RepositoryState, Signature, WorktreeLockStatus};
 use shared_errors::Error;
 use shared_types::{
     ConsequenceBlocker, DestructiveOperation, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
@@ -15,6 +15,10 @@ const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
 const README_FILE: &str = "README.md";
 const AHEAD_FILE: &str = "ahead.txt";
+const MAIN_AHEAD_FILE: &str = "main-ahead.txt";
+const DIVERGE_BRANCH: &str = "diverge";
+const DIVERGE_FILE: &str = "diverge.txt";
+const REGULAR_FILE_MODE: i32 = 0o100_644;
 const LOCK_REASON: &str = "held while the review sandbox is running";
 const EXCESSIVE_LOCK_REASON_LENGTH: usize = 513;
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
@@ -122,6 +126,47 @@ fn commit_ahead_of_main(worktree_path: &str) {
     let signature = test_signature();
     repo.commit(Some("HEAD"), &signature, &signature, "ahead commit", &tree, &[&parent])
         .expect("ahead commit must succeed");
+}
+
+fn commit_on_main(fixture: &Fixture, file_name: &str, contents: &str) {
+    std::fs::write(fixture.path.join(file_name), contents).expect("main file must be writable");
+    let mut index = fixture.repo.index().expect("main index must be readable");
+    index.add_path(Path::new(file_name)).expect("main file must be stageable");
+    index.write().expect("main index must be writable");
+    let tree_oid = index.write_tree().expect("main tree must be writable");
+    let tree = fixture.repo.find_tree(tree_oid).expect("main tree must be findable");
+    let parent = fixture
+        .repo
+        .head()
+        .expect("main head must be readable")
+        .peel_to_commit()
+        .expect("main head must peel to a commit");
+    let signature = test_signature();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "main advance commit", &tree, &[&parent])
+        .expect("main advance commit must succeed");
+}
+
+fn commit_divergent_branch(
+    repo: &Repository,
+    base: &git2::Commit<'_>,
+    branch_name: &str,
+    file_name: &str,
+    contents: &str,
+) -> git2::Oid {
+    let blob_oid = repo.blob(contents.as_bytes()).expect("divergent blob must be writable");
+    let base_tree = base.tree().expect("base tree must be readable");
+    let mut builder = repo.treebuilder(Some(&base_tree)).expect("tree builder must be creatable");
+    builder
+        .insert(file_name, blob_oid, REGULAR_FILE_MODE)
+        .expect("divergent blob must be insertable");
+    let tree_oid = builder.write().expect("divergent tree must be writable");
+    let tree = repo.find_tree(tree_oid).expect("divergent tree must be findable");
+    let signature = test_signature();
+    let full_ref = format!("refs/heads/{branch_name}");
+    repo.commit(Some(&full_ref), &signature, &signature, "divergent commit", &tree, &[base])
+        .expect("divergent commit must succeed")
 }
 
 fn lock_request(worktree_path: &str, locked: bool, reason: Option<&str>) -> WorktreeLockRequest {
@@ -490,5 +535,83 @@ fn consequence_preview_reports_dirty_paths_and_the_dirty_blocker() {
     assert_eq!(
         std::fs::read_to_string(linked.join(DIRTY_FILE)).expect("untracked file must survive"),
         "untracked\n"
+    );
+}
+
+#[test]
+fn remove_worktree_with_branch_reports_partial_success_when_branch_delete_fails() {
+    let fixture = build_fixture("remove-partial");
+    let worktree_path = add_feature_worktree(&fixture);
+
+    let base = fixture
+        .repo
+        .head()
+        .expect("main head must be readable")
+        .peel_to_commit()
+        .expect("main head must peel to a commit");
+    commit_on_main(&fixture, MAIN_AHEAD_FILE, "ahead\n");
+    let diverge_oid =
+        commit_divergent_branch(&fixture.repo, &base, DIVERGE_BRANCH, DIVERGE_FILE, "diverge\n");
+    let diverge_commit =
+        fixture.repo.find_commit(diverge_oid).expect("divergent commit must be findable");
+    let annotated = fixture
+        .repo
+        .find_annotated_commit(diverge_commit.id())
+        .expect("divergent commit must be annotatable");
+    fixture.repo.merge(&[&annotated], None, None).expect("merge must start on the main repository");
+    assert_eq!(
+        fixture.repo.state(),
+        RepositoryState::Merge,
+        "main repository must be mid-merge before removal is attempted"
+    );
+    assert!(
+        fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
+        "the feature branch must exist before removal"
+    );
+
+    let err = git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .expect_err("branch deletion must fail while the main repository is mid-merge");
+    assert!(
+        matches!(
+            &err,
+            Error::WorktreeRemovalPartiallySucceeded { worktree_path: reported_path, branch_name, .. }
+                if reported_path == &worktree_path && branch_name == FEATURE_BRANCH
+        ),
+        "unexpected error: {err}"
+    );
+    assert!(!Path::new(&worktree_path).exists(), "the worktree directory must be removed");
+    assert!(
+        fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
+        "the branch must survive when its deletion fails"
+    );
+}
+
+#[test]
+fn remove_worktree_with_branch_blocker_message_is_human_readable_not_debug_formatted() {
+    let fixture = build_fixture("remove-locked-message");
+    let worktree_path = add_feature_worktree(&fixture);
+    git_engine::set_worktree_lock(
+        repo_path(&fixture),
+        &lock_request(&worktree_path, true, Some(LOCK_REASON)),
+    )
+    .expect("worktree must lock");
+
+    let err = git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .expect_err("removing a locked worktree must be refused");
+    let message = err.to_string();
+    assert!(message.contains("locked"), "message must describe the blocker in words: {message}");
+    assert!(
+        !message.contains("WorktreeLocked"),
+        "message must not leak the Debug-formatted enum variant name: {message}"
+    );
+    assert!(
+        !message.contains('[') && !message.contains(']'),
+        "message must not leak Debug-formatted Vec syntax: {message}"
     );
 }

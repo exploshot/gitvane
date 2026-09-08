@@ -66,13 +66,13 @@ const LOCKED_PATH = '/tmp/next-git-gui-locked'
 const LOCKED_BRANCH = 'agentq/locked'
 const lockedWorktree: Worktree = { path: LOCKED_PATH, branchName: LOCKED_BRANCH, headOid: FEATURE_SHA, locked: true, prunable: false }
 const lockRefusal = { code: 'worktree_lock_refused', message: 'The worktree is already locked' }
-const branchSurvivesRefusal = { code: 'worktree', message: `worktree '${LINKED_PATH}' was removed but branch '${LINKED_BRANCH}' survives` }
+const branchSurvivesRefusal = { code: 'worktree_removal_partially_succeeded', message: `worktree '${LINKED_PATH}' was removed but branch '${LINKED_BRANCH}' survives` }
 const menuLabels = CONTEXT_MENU_COPY.labels
 
 function consequenceFor(operation: DestructiveOperation): OperationConsequence {
   return {
     operation, discardedCommits: [], deletedRefs: [], discardedPaths: [],
-    removedWorktreePaths: [], truncated: false, blockers: [],
+    changedPaths: [], removedWorktreePaths: [], truncated: false, blockers: [],
   }
 }
 

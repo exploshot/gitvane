@@ -61,6 +61,7 @@ pub fn reset_hard_consequence(
         discarded_commits,
         deleted_refs: Vec::new(),
         discarded_paths,
+        changed_paths: Vec::new(),
         removed_worktree_paths: Vec::new(),
         truncated: commits_truncated || paths_truncated,
         blockers: Vec::new(),

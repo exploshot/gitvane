@@ -52,6 +52,7 @@ export const DESTRUCTIVE_CONFIRMATION_COPY = {
     discardedCommits: (count: number) => `${plural(count, 'commit', 'commits')} discarded`,
     deletedRefs: (count: number) => `${plural(count, 'ref', 'refs')} deleted`,
     discardedPaths: (count: number) => `${plural(count, 'path', 'paths')} with uncommitted changes discarded`,
+    changedPaths: (count: number) => `${plural(count, 'path', 'paths')} this operation will change`,
     removedWorktreePaths: (count: number) => `${plural(count, 'worktree', 'worktrees')} removed`,
   },
   commitEntry: (oid: string, summary: string) => `${shortOid(oid)} ${summary}`,
@@ -118,6 +119,7 @@ export function consequenceSections(consequence: OperationConsequence): Conseque
     { key: 'discardedCommits', label: copy.discardedCommits(consequence.discardedCommits.length), entries: consequence.discardedCommits.map(commit => DESTRUCTIVE_CONFIRMATION_COPY.commitEntry(commit.sha, commit.summary)) },
     { key: 'deletedRefs', label: copy.deletedRefs(consequence.deletedRefs.length), entries: consequence.deletedRefs },
     { key: 'discardedPaths', label: copy.discardedPaths(consequence.discardedPaths.length), entries: consequence.discardedPaths },
+    { key: 'changedPaths', label: copy.changedPaths(consequence.changedPaths.length), entries: consequence.changedPaths },
     { key: 'removedWorktreePaths', label: copy.removedWorktreePaths(consequence.removedWorktreePaths.length), entries: consequence.removedWorktreePaths },
   ]
   return sections.filter(section => section.entries.length > 0)

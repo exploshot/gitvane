@@ -74,7 +74,7 @@ pub fn revert_commit_consequence(
     validated_mainline(&target, commit_oid, mainline_parent_index)?;
     let parent = mainline_parent(&target, mainline_parent_index)?;
     let diff = tree_diff(&repo, Some(&target.id().to_string()), &parent.id().to_string(), None)?;
-    let (discarded_paths, truncated) = bounded_diff_paths(&diff)?;
+    let (changed_paths, truncated) = bounded_diff_paths(&diff)?;
     let blockers = if has_uncommitted_changes(&repo)? {
         vec![ConsequenceBlocker::DirtyWorktree]
     } else {
@@ -87,7 +87,8 @@ pub fn revert_commit_consequence(
         },
         discarded_commits: vec![commit_node(&repo, target.id())?],
         deleted_refs: Vec::new(),
-        discarded_paths,
+        discarded_paths: Vec::new(),
+        changed_paths,
         removed_worktree_paths: Vec::new(),
         truncated,
         blockers,

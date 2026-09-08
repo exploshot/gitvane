@@ -47,6 +47,7 @@ pub enum IpcErrorCode {
     RevertConflict,
     RevertMainlineInvalid,
     HistoryEditRefused,
+    WorktreeRemovalPartiallySucceeded,
     Unknown,
 }
 
@@ -114,6 +115,9 @@ impl From<shared_errors::Error> for IpcError {
                 IpcErrorCode::RevertMainlineInvalid
             }
             shared_errors::Error::HistoryEditRefused { .. } => IpcErrorCode::HistoryEditRefused,
+            shared_errors::Error::WorktreeRemovalPartiallySucceeded { .. } => {
+                IpcErrorCode::WorktreeRemovalPartiallySucceeded
+            }
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message }

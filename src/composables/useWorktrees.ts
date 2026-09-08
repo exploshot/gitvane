@@ -12,6 +12,7 @@ export const IPC_ERROR_CODES = [
   'reset_refused', 'branch_rename_refused', 'tag_exists', 'tag_target_invalid',
   'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
   'revert_refused', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
+  'worktree_removal_partially_succeeded',
 ] as const satisfies readonly IpcErrorCode[]
 
 // NGG-221: fails typecheck the moment a Rust IpcErrorCode variant

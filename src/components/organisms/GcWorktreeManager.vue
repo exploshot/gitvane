@@ -49,7 +49,7 @@ function worktreeActions(row: WorktreeRow): ContextMenuAction[] {
       busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval, true),
     conditionalItem(!busy.value, row.worktree.locked ? 'unlock' : 'lock',
       row.worktree.locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree, menuUnavailable.worktreeBusy),
-    conditionalItem(!busy.value && branchName !== null, 'remove-with-branch', menuLabels.removeWorktreeAndBranch,
+    conditionalItem(!busy.value && removable && branchName !== null, 'remove-with-branch', menuLabels.removeWorktreeAndBranch,
       busy.value ? menuUnavailable.worktreeBusy : WORKTREE_COPY.noBranch, true),
   ]
 }

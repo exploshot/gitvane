@@ -83,11 +83,12 @@ export function useWorktreeActions() {
       await repository.loadWorktrees()
       return
     }
-    await repository.loadWorktrees()
-    if (repository.worktreeRows.some(row => row.worktree.path === worktreePath)) {
-      throw new WorktreeActionFailure(result.error)
+    if (result.error.code === 'worktree_removal_partially_succeeded') {
+      partialRemoval.value = { worktreePath, branchName, message: result.error.message }
+      await repository.loadWorktrees()
+      return
     }
-    partialRemoval.value = { worktreePath, branchName, message: result.error.message }
+    throw new WorktreeActionFailure(result.error)
   }
 
   confirmation.onConfirmed(async (operation: DestructiveOperation): Promise<void> => {

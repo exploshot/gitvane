@@ -776,6 +776,7 @@ pub struct OperationConsequence {
     pub discarded_commits: Vec<CommitNode>,
     pub deleted_refs: Vec<String>,
     pub discarded_paths: Vec<String>,
+    pub changed_paths: Vec<String>,
     pub removed_worktree_paths: Vec<String>,
     pub truncated: bool,
     pub blockers: Vec<ConsequenceBlocker>,

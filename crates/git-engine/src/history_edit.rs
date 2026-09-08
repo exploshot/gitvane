@@ -74,6 +74,7 @@ pub fn preview_drop_commit(
         discarded_commits: vec![commit_node(&repository, target)?],
         deleted_refs: Vec::new(),
         discarded_paths: Vec::new(),
+        changed_paths: Vec::new(),
         removed_worktree_paths: Vec::new(),
         truncated,
         blockers,

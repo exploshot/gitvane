@@ -7,7 +7,6 @@ use crate::{
 };
 
 pub(crate) const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
-pub(crate) const MAX_CONSEQUENCE_DISCARDED_PATHS: usize = 1_000;
 
 pub fn preview_destructive_operation(
     repo_path: &str,

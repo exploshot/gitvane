@@ -37,7 +37,6 @@ export const BRANCH_ACTION_COPY = {
   refreshFailed: 'The action reached the engine but the repository view could not be refreshed.',
   unsupportedOperation: 'This confirmation does not belong to a branch action.',
   renamed: (name: string) => `The branch is now ${name}.`,
-  historyEditPaused: (oid: string) => `The history edit paused at ${oid}. Resolve the conflict before continuing.`,
   patchApplied: (count: number) => `${plural(count, 'path', 'paths')} applied`,
   patchConflicted: (count: number) => `${plural(count, 'path', 'paths')} conflicted`,
   patchSkipped: (count: number) => `${plural(count, 'path', 'paths')} skipped`,

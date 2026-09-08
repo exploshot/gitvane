@@ -273,7 +273,8 @@ fn revert_commit_consequence_agrees_with_the_revert_it_previews() {
     assert!(consequence.removed_worktree_paths.is_empty());
     assert!(!consequence.truncated);
     assert_eq!(consequence.blockers.len(), 0);
-    assert!(!consequence.discarded_paths.is_empty());
+    assert!(consequence.discarded_paths.is_empty());
+    assert!(!consequence.changed_paths.is_empty());
 
     let before = snapshot(&workdir);
     assert!(before.len() > SINGLE_ENTRY);
@@ -281,7 +282,7 @@ fn revert_commit_consequence_agrees_with_the_revert_it_previews() {
     let after = snapshot(&workdir);
     let changed = changed_paths(&before, &after);
     assert!(!changed.is_empty());
-    assert_eq!(consequence.discarded_paths, changed);
+    assert_eq!(consequence.changed_paths, changed);
 }
 
 #[test]

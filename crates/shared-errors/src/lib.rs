@@ -191,6 +191,12 @@ pub enum Error {
 
     #[error("history edit of {commit_oid} refused: {detail}")]
     HistoryEditRefused { commit_oid: String, detail: String },
+
+    #[error(
+        "worktree '{worktree_path}' was removed, but branch '{branch_name}' could not be \
+         deleted: {detail}"
+    )]
+    WorktreeRemovalPartiallySucceeded { worktree_path: String, branch_name: String, detail: String },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

@@ -7,12 +7,12 @@ import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { BRANCH_ACTION_COPY as copy } from '@/constants/branchActions'
 import type { BranchActionPrompt, BranchActionPromptKind } from '@/constants/branchActions'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { shortOid } from '@/constants/destructiveConfirmation'
 import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
 import {
   CONFIRMED_RESET_MODE,
   FIRST_MAINLINE_PARENT_INDEX,
   HISTORY_ACTION_COPY as history,
+  historyEditSummary,
   MOVE_COMMIT_DOWN_DIRECTION,
   taggerSignature,
 } from '@/constants/historyActions'
@@ -20,7 +20,7 @@ import type { DirectResetMode } from '@/constants/historyActions'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type {
-  BranchRef, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, RebaseExecution, Result,
+  BranchRef, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, Result,
   TagCreateOutcome,
 } from '@/types/generated/bindings'
 
@@ -40,10 +40,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function branchActionMessage(reason: unknown): string {
   if (isRecord(reason) && typeof reason.message === 'string' && typeof reason.code === 'string' && isIpcErrorCode(reason.code)) return reason.message
   return reason instanceof Error ? reason.message : copy.failed
-}
-
-function historyEditSummary(completed: string): (execution: RebaseExecution) => string {
-  return execution => execution.pause === null ? completed : copy.historyEditPaused(shortOid(execution.pause.editCommitOid))
 }
 
 function emptyPrompt(kind: BranchActionPromptKind): BranchActionPrompt {

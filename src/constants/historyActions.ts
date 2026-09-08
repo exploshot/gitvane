@@ -1,5 +1,6 @@
+import { shortOid } from '@/constants/destructiveConfirmation'
 import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
-import type { CommitMoveDirection, ResetMode, Signature } from '@/types/generated/bindings'
+import type { CommitMoveDirection, RebaseExecution, ResetMode, Signature } from '@/types/generated/bindings'
 
 export const FIRST_MAINLINE_PARENT_INDEX = 1
 export const ROOT_COMMIT_PARENT_COUNT = 0
@@ -65,6 +66,7 @@ export const HISTORY_ACTION_COPY = {
     moved: 'The commit was moved down.',
     reworded: 'The commit message was rewritten.',
     tagCreated: (name: string) => `Created tag ${name}.`,
+    historyEditPaused: (oid: string) => `The history edit paused at ${oid}. Resolve the conflict before continuing.`,
   },
   cancel: 'Cancel',
   close: 'Close',
@@ -77,4 +79,8 @@ export function taggerSignature(identity: { name: string, email: string }, now: 
     timestamp: Math.floor(now.getTime() / MILLISECONDS_PER_SECOND),
     offsetMinutes: -now.getTimezoneOffset(),
   }
+}
+
+export function historyEditSummary(completed: string): (execution: RebaseExecution) => string {
+  return execution => execution.pause === null ? completed : HISTORY_ACTION_COPY.outcomes.historyEditPaused(shortOid(execution.pause.editCommitOid))
 }

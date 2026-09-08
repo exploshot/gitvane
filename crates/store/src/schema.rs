@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -120,3 +120,6 @@ pub(crate) fn cache_repository_prefix(key: &[u8]) -> Result<&[u8], shared_errors
 
 pub const PROVIDER_PROFILES_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("provider_profiles_v1");
+
+pub const AUTHORIZED_REPOSITORY_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("authorized_repositories_v1");

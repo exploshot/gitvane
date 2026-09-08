@@ -68,4 +68,17 @@ describe('computeCommitGraphLayout', () => {
     expect(layout).toHaveLength(1)
     expect(layout[0]?.edges).toEqual([])
   })
+
+  it('releases a lane reserved for a truncated tip instead of leaking it (NGG-158)', () => {
+    const POPULATION = 500
+    const commits = Array.from({ length: POPULATION }, (_unused, index) =>
+      makeCommit(`tip-${index}`, [`missing-ancestor-${index}`]))
+
+    const layout = computeCommitGraphLayout(commits)
+    expect(layout).toHaveLength(POPULATION)
+
+    const laneCount = countCommitGraphLanes(layout)
+    expect(laneCount).toBeLessThan(POPULATION)
+    expect(laneCount).toBeLessThanOrEqual(1)
+  })
 })

@@ -1,5 +1,13 @@
 use std::net::IpAddr;
 
+pub mod contract;
+pub mod feedback;
+pub mod github;
+pub mod gitlab;
+pub mod oauth;
+pub mod transport;
+mod wire;
+
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,
     SecretBytes,
@@ -129,5 +137,13 @@ impl<B: KeychainBackend> CredentialSource for KeychainCredentialSource<B> {
             }
             RemoteScheme::Https | RemoteScheme::Ssh => Err(self.missing()),
         }
+    }
+}
+
+pub struct OsCredentialSource;
+
+impl CredentialSource for OsCredentialSource {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        KeychainCredentialSource::new(request, OsKeychain).credential(request)
     }
 }

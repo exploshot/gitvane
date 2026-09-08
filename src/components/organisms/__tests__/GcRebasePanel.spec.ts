@@ -1,22 +1,22 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
-import { REBASE_ACTIONS, REBASE_COPY } from '@/constants/rebase'
+import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
-  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(),
+  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(), abortRebase: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => { vi.resetAllMocks(); commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } }) })
 
 const path = '/rebase-ui'
 const plan: RebasePlan = {
@@ -45,6 +45,85 @@ function panel(execution: RebaseExecution | null = null) {
 }
 
 describe('GcRebasePanel', () => {
+  it('shows a corrupt recovery beside a usable pause without offering actions on the corrupt entry', async () => {
+    const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
+    const unavailable = { registrationPath: '/repo/.git/ngg-rebase-recoveries/corrupt.json', sequencerPath: '/corrupt-sequencer', reason: 'sessionUnreadable', detail: 'Retained session contains invalid JSON' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [
+      { kind: 'unavailable', value: unavailable }, { kind: 'available', value: recovery },
+    ] } })
+    const { wrapper, session } = panel()
+    await flushPromises()
+    expect(session.recoveryState).toBe('ready')
+    expect(session.recoveryError).toBeNull()
+    expect(session.recoveries).toEqual([recovery])
+    expect(session.unavailableRecoveries).toEqual([unavailable])
+    expect(wrapper.findAll('[data-rebase-recovery]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-rebase-recovery-unavailable]')).toHaveLength(1)
+    const corrupt = wrapper.get('[data-rebase-recovery-unavailable]')
+    expect(corrupt.text()).toContain(REBASE_RECOVERY_UNAVAILABLE_REASONS.sessionUnreadable)
+    expect(corrupt.text()).toContain(unavailable.sequencerPath)
+    expect(corrupt.text()).toContain(unavailable.detail)
+    expect(corrupt.find('button').exists()).toBe(false)
+    expect(session.recovery).toBeNull()
+    expect(wrapper.find('[data-rebase-abort]').exists()).toBe(false)
+    await wrapper.get('[data-rebase-recovery] button').trigger('click')
+    expect(session.recovery).toEqual(recovery)
+    expect(session.execution).toEqual(paused)
+    expect(wrapper.find('[data-rebase-abort]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain(REBASE_COPY.noRecoveries)
+  })
+
+  it('renders distinct malformed registration identities and retries without mutation controls', async () => {
+    const entries = ['first.json', 'second.json'].map(name => ({ kind: 'unavailable', value: {
+      registrationPath: `/repo/.git/ngg-rebase-recoveries/${name}`, sequencerPath: '', reason: 'registrationInvalid', detail: 'Malformed registration',
+    } }))
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries } })
+    const { wrapper } = panel()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-rebase-recovery-unavailable]')
+    expect(rows).toHaveLength(2)
+    for (const [index, row] of rows.entries()) {
+      expect(row.text()).toContain(entries[index]!.value.registrationPath)
+      expect(row.findAll('button')).toHaveLength(0)
+    }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } })
+    await wrapper.get('[data-rebase-recoveries-refresh]').trigger('click')
+    await flushPromises()
+    expect(commands.listRebaseRecoveries).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('[data-rebase-recovery-unavailable]')).toHaveLength(0)
+  })
+
+  it('discovers a retained pause, confirms abort explicitly, and displays retained state without rollback claims', async () => {
+    const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Retained edit checkpoint' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
+    const { wrapper } = panel(paused)
+    await flushPromises()
+    expect(commands.listRebaseRecoveries).toHaveBeenCalledWith(path)
+    await wrapper.get('[data-rebase-abort]').trigger('click')
+    expect(commands.abortRebase).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain(REBASE_COPY.abortWarning)
+    const aborted = { ...recovery, phase: 'aborted', canContinue: false, canAbort: false, detail: 'Edits retained' }
+    commands.abortRebase.mockResolvedValue({ status: 'ok', data: aborted })
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: aborted }] } })
+    await wrapper.get('[data-rebase-abort-confirm]').trigger('click')
+    await flushPromises()
+    expect(commands.abortRebase).toHaveBeenCalledWith(path, paused.pause)
+    expect(wrapper.get('[role="status"]').text()).toContain(REBASE_COPY.aborted)
+    expect(wrapper.get('[role="status"]').text()).not.toContain(REBASE_COPY.continue)
+    expect(wrapper.get('[role="status"]').text()).not.toContain(REBASE_COPY.completed)
+    expect(wrapper.text()).toContain(paused.pause!.sequencerPath)
+  })
+
+  it('offers inspection but no abort for publication recovery', async () => {
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: { plan, execution: paused,
+      phase: 'publishing', canContinue: true, canAbort: false, detail: 'Publication may have started' } }] } })
+    const { wrapper } = panel(paused)
+    await flushPromises()
+    expect(wrapper.findAll('[data-rebase-recovery]')).toHaveLength(1)
+    expect(wrapper.find('[data-rebase-abort]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Publication may have started')
+  })
+
   it('renders a distinct paused state with the received commit and next step index', () => {
     const { wrapper } = panel(paused)
     const status = wrapper.get('[role="status"]')

@@ -32,7 +32,7 @@ export const REPOSITORY_COPY = {
   commitLabel: 'commit',
   parentLabel: 'parent',
   rootCommit: 'root commit',
-  rootCommitDiff: 'A root commit has no parent to compare against.',
+  rootCommitDiff: 'First commit — all files are additions against an empty tree.',
   noSelection: 'Select a commit to see its detail.',
   unknownCommit: 'That commit is not in the loaded graph.',
   unknownFile: 'That file is not in the loaded commit diff.',
@@ -51,6 +51,7 @@ export const REPOSITORY_COPY = {
 } as const
 
 export const SHELL_COPY = {
+  settings: 'Settings',
   brand: 'GitVane',
   navigation: 'Main navigation',
   home: 'Home',
@@ -76,6 +77,9 @@ export const SHELL_COPY = {
   ipcFailed: 'IPC invocation failed',
   invalidDto: 'IPC response shape did not match the expected DTO',
   changes: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`,
+  sessionDegraded: 'Session persistence is degraded',
+  sessionDegradedAction: 'Review in Settings',
+  dismiss: 'Dismiss',
 } as const
 
 export const DASHBOARD_COPY = {

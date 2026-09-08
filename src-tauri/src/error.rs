@@ -17,6 +17,37 @@ pub enum IpcErrorCode {
     Agent,
     Ipc,
     Validation,
+    GitDirectoryAccessRefused,
+    NonRegularFileAccessRefused,
+    ExecutableFileAccessRefused,
+    Credential,
+    Transport,
+    Checkout,
+    Commit,
+    PushNonFastForward,
+    PushRejected,
+    GraphCursor,
+    JobCancelled,
+    JobNotFound,
+    SchedulerSaturated,
+    ViewStateRecovery,
+    WorkingFileStale,
+    WorkingFileUnsupported,
+    WorkingFilePublished,
+    WorkingFile,
+    ResetRefused,
+    BranchRenameRefused,
+    TagExists,
+    TagTargetInvalid,
+    PatchRejected,
+    PatchPathRefused,
+    PatchConflict,
+    WorktreeLockRefused,
+    RevertRefused,
+    RevertConflict,
+    RevertMainlineInvalid,
+    HistoryEditRefused,
+    WorktreeRemovalPartiallySucceeded,
     Unknown,
 }
 
@@ -43,6 +74,50 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::Agent { .. } => IpcErrorCode::Agent,
             shared_errors::Error::Ipc { .. } => IpcErrorCode::Ipc,
             shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,
+            shared_errors::Error::GitDirectoryAccessRefused { .. } => {
+                IpcErrorCode::GitDirectoryAccessRefused
+            }
+            shared_errors::Error::NonRegularFileAccessRefused { .. } => {
+                IpcErrorCode::NonRegularFileAccessRefused
+            }
+            shared_errors::Error::ExecutableFileAccessRefused { .. } => {
+                IpcErrorCode::ExecutableFileAccessRefused
+            }
+            shared_errors::Error::GraphCursorRejected { .. } => IpcErrorCode::GraphCursor,
+            shared_errors::Error::JobCancelled { .. } => IpcErrorCode::JobCancelled,
+            shared_errors::Error::JobNotFound { .. } => IpcErrorCode::JobNotFound,
+            shared_errors::Error::SchedulerSaturated { .. } => IpcErrorCode::SchedulerSaturated,
+            shared_errors::Error::ViewStateRecovery { .. } => IpcErrorCode::ViewStateRecovery,
+            shared_errors::Error::Transport { .. } => IpcErrorCode::Transport,
+            shared_errors::Error::Authentication { .. }
+            | shared_errors::Error::MissingCredential { .. } => IpcErrorCode::Credential,
+            shared_errors::Error::CheckoutRefused { .. } => IpcErrorCode::Checkout,
+            shared_errors::Error::Commit { .. } => IpcErrorCode::Commit,
+            shared_errors::Error::PushNonFastForward { .. } => IpcErrorCode::PushNonFastForward,
+            shared_errors::Error::PushRejected { .. } => IpcErrorCode::PushRejected,
+            shared_errors::Error::WorkingFileStale { .. } => IpcErrorCode::WorkingFileStale,
+            shared_errors::Error::WorkingFileUnsupported { .. } => {
+                IpcErrorCode::WorkingFileUnsupported
+            }
+            shared_errors::Error::WorkingFilePublished { .. } => IpcErrorCode::WorkingFilePublished,
+            shared_errors::Error::WorkingFile { .. } => IpcErrorCode::WorkingFile,
+            shared_errors::Error::ResetRefused { .. } => IpcErrorCode::ResetRefused,
+            shared_errors::Error::BranchRenameRefused { .. } => IpcErrorCode::BranchRenameRefused,
+            shared_errors::Error::TagExists { .. } => IpcErrorCode::TagExists,
+            shared_errors::Error::TagTargetInvalid { .. } => IpcErrorCode::TagTargetInvalid,
+            shared_errors::Error::PatchRejected { .. } => IpcErrorCode::PatchRejected,
+            shared_errors::Error::PatchPathRefused { .. } => IpcErrorCode::PatchPathRefused,
+            shared_errors::Error::PatchConflict { .. } => IpcErrorCode::PatchConflict,
+            shared_errors::Error::WorktreeLockRefused { .. } => IpcErrorCode::WorktreeLockRefused,
+            shared_errors::Error::RevertRefused { .. } => IpcErrorCode::RevertRefused,
+            shared_errors::Error::RevertConflict { .. } => IpcErrorCode::RevertConflict,
+            shared_errors::Error::RevertMainlineInvalid { .. } => {
+                IpcErrorCode::RevertMainlineInvalid
+            }
+            shared_errors::Error::HistoryEditRefused { .. } => IpcErrorCode::HistoryEditRefused,
+            shared_errors::Error::WorktreeRemovalPartiallySucceeded { .. } => {
+                IpcErrorCode::WorktreeRemovalPartiallySucceeded
+            }
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message }

@@ -1,0 +1,363 @@
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+
+import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules } from '@/composables/useRepository'
+import {
+  SUBMODULE_COPY,
+  SUBMODULE_CHECKOUT_LABELS,
+  SUBMODULE_DIRTY_LABELS,
+  SUBMODULE_DIRTY_UNKNOWN_LABELS,
+  SUBMODULE_FIRST_JOB_SEQUENCE,
+  SUBMODULE_HEAD_LABELS,
+  SUBMODULE_HEAD_PIN_LABELS,
+  SUBMODULE_INDEX_PIN_LABELS,
+  SUBMODULE_INSPECT_JOB_PREFIX,
+  SUBMODULE_ISSUE_LABELS,
+  SUBMODULE_JOB_SEQUENCE_STEP,
+  SUBMODULE_LIST_JOB_PREFIX,
+  SUBMODULE_MAX_BRANCH_LENGTH,
+  SUBMODULE_MAX_ENTRIES,
+  SUBMODULE_MAX_ISSUES,
+  SUBMODULE_MAX_NAME_LENGTH,
+  SUBMODULE_MAX_PATH_LENGTH,
+  SUBMODULE_MAX_URL_LENGTH,
+  SUBMODULE_OID_PATTERN,
+  SUBMODULE_OPENABLE_CHECKOUT,
+  SUBMODULE_OPEN_FAILURE_LABELS,
+  SUBMODULE_PRESENCE_LABELS,
+  SUBMODULE_REFUSAL_LABELS,
+  SUBMODULE_TRUNCATION_LABELS,
+  SUBMODULE_URL_SCHEME_LABELS,
+} from '@/constants/submodules'
+import { useRepositoryStore } from '@/stores/repository'
+import type {
+  IpcError,
+  JobId,
+  SubmoduleCheckout,
+  SubmoduleDirty,
+  SubmoduleEntry,
+  SubmoduleHead,
+  SubmoduleIndexPin,
+  SubmoduleInspection,
+  SubmoduleIssue,
+  SubmoduleListing,
+  SubmoduleMetadata,
+  SubmodulePin,
+  SubmodulePresence,
+  SubmoduleTruncation,
+  SubmoduleUrl,
+} from '@/types/generated/bindings'
+
+export type SubmoduleLoadState = 'idle' | 'loading' | 'ready' | 'error'
+
+export interface SubmoduleCheckoutDetail {
+  workdirPath: string
+  head: SubmoduleHead
+  dirty: SubmoduleDirty
+  matchesHeadPin: boolean | null
+  matchesIndexPin: boolean | null
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function bounded(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= limit
+}
+
+function oid(value: unknown): value is string {
+  return typeof value === 'string' && SUBMODULE_OID_PATTERN.test(value)
+}
+
+function nullableOid(value: unknown): value is string | null {
+  return value === null || oid(value)
+}
+
+function labelled<T extends Record<string, string>>(labels: T, value: unknown): boolean {
+  return typeof value === 'string' && Object.hasOwn(labels, value)
+}
+
+function isUrl(value: unknown): value is SubmoduleUrl {
+  return record(value) && bounded(value.display, SUBMODULE_MAX_URL_LENGTH)
+    && labelled(SUBMODULE_URL_SCHEME_LABELS, value.scheme) && typeof value.redacted === 'boolean'
+}
+
+function isMetadata(value: unknown): value is SubmoduleMetadata {
+  if (!record(value)) return false
+  if (value.kind === 'undeclared') return true
+  return value.kind === 'configured' && bounded(value.name, SUBMODULE_MAX_NAME_LENGTH)
+    && (value.url === null || isUrl(value.url))
+}
+
+function isHeadPin(value: unknown): value is SubmodulePin {
+  if (!record(value) || !labelled(SUBMODULE_HEAD_PIN_LABELS, value.kind)) return false
+  return value.kind !== 'pinned' || oid(value.oid)
+}
+
+function isIndexPin(value: unknown): value is SubmoduleIndexPin {
+  if (!record(value) || !labelled(SUBMODULE_INDEX_PIN_LABELS, value.kind)) return false
+  if (value.kind === 'staged') return oid(value.oid)
+  if (value.kind === 'conflicted') return nullableOid(value.base) && nullableOid(value.ours) && nullableOid(value.theirs)
+  return true
+}
+
+function isPresence(value: unknown): value is SubmodulePresence {
+  if (!record(value) || !labelled(SUBMODULE_PRESENCE_LABELS, value.kind)) return false
+  return value.kind !== 'refused' || labelled(SUBMODULE_REFUSAL_LABELS, value.reason)
+}
+
+function isEntry(value: unknown): value is SubmoduleEntry {
+  return record(value) && bounded(value.path, SUBMODULE_MAX_PATH_LENGTH) && isMetadata(value.metadata)
+    && isHeadPin(value.headPin) && isIndexPin(value.indexPin) && isPresence(value.presence)
+}
+
+function isIssue(value: unknown): value is SubmoduleIssue {
+  return record(value) && labelled(SUBMODULE_ISSUE_LABELS, value.reason)
+    && (value.path === null || bounded(value.path, SUBMODULE_MAX_PATH_LENGTH))
+}
+
+function isTruncation(value: unknown): value is SubmoduleTruncation | null {
+  return value === null || labelled(SUBMODULE_TRUNCATION_LABELS, value)
+}
+
+export function isSubmoduleListing(value: unknown): value is SubmoduleListing {
+  if (!record(value) || !Array.isArray(value.entries) || !Array.isArray(value.issues)) return false
+  if (value.entries.length > SUBMODULE_MAX_ENTRIES || value.issues.length > SUBMODULE_MAX_ISSUES) return false
+  if (!isTruncation(value.truncation) || !value.entries.every(isEntry) || !value.issues.every(isIssue)) return false
+  return new Set(value.entries.map(entry => entry.path)).size === value.entries.length
+}
+
+function isChildHead(value: unknown): value is SubmoduleHead {
+  if (!record(value) || !labelled(SUBMODULE_HEAD_LABELS, value.kind)) return false
+  if (value.kind === 'detached') return oid(value.oid)
+  return value.kind !== 'branch' || oid(value.oid) && bounded(value.name, SUBMODULE_MAX_BRANCH_LENGTH)
+}
+
+function isDirty(value: unknown): value is SubmoduleDirty {
+  if (!record(value) || !labelled(SUBMODULE_DIRTY_LABELS, value.kind)) return false
+  if (value.kind === 'unknown') return labelled(SUBMODULE_DIRTY_UNKNOWN_LABELS, value.reason)
+  if (value.kind !== 'dirty') return true
+  return [value.modified, value.staged, value.untracked].every(count => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)
+    && typeof value.truncated === 'boolean'
+}
+
+function nullableFlag(value: unknown): value is boolean | null {
+  return value === null || typeof value === 'boolean'
+}
+
+function isCheckout(value: unknown): value is SubmoduleCheckout {
+  if (!record(value) || !labelled(SUBMODULE_CHECKOUT_LABELS, value.kind)) return false
+  if (value.kind === 'refused') return labelled(SUBMODULE_REFUSAL_LABELS, value.reason)
+  if (value.kind === 'unreadable') return labelled(SUBMODULE_OPEN_FAILURE_LABELS, value.reason)
+  if (value.kind !== SUBMODULE_OPENABLE_CHECKOUT) return true
+  return bounded(value.workdirPath, SUBMODULE_MAX_PATH_LENGTH) && isChildHead(value.head) && isDirty(value.dirty)
+    && nullableFlag(value.matchesHeadPin) && nullableFlag(value.matchesIndexPin)
+}
+
+export function isSubmoduleInspection(value: unknown): value is SubmoduleInspection {
+  return record(value) && isEntry(value.entry) && isCheckout(value.checkout)
+}
+
+export function submoduleCheckoutDetail(checkout: SubmoduleCheckout): SubmoduleCheckoutDetail | null {
+  if (checkout.kind !== SUBMODULE_OPENABLE_CHECKOUT) return null
+  return {
+    workdirPath: checkout.workdirPath,
+    head: checkout.head,
+    dirty: checkout.dirty,
+    matchesHeadPin: checkout.matchesHeadPin,
+    matchesIndexPin: checkout.matchesIndexPin,
+  }
+}
+
+export function submoduleError(reason: unknown): IpcError {
+  if (record(reason) && typeof reason.message === 'string' && reason.message.length > 0) {
+    return { code: 'ipc', message: reason.message }
+  }
+  return { code: 'ipc', message: SUBMODULE_COPY.failed }
+}
+
+export function useSubmodules() {
+  const repository = useRepositoryStore()
+  const entries = shallowRef<SubmoduleEntry[]>([])
+  const issues = shallowRef<SubmoduleIssue[]>([])
+  const truncation = ref<SubmoduleTruncation | null>(null)
+  const listState = ref<SubmoduleLoadState>('idle')
+  const listError = ref<IpcError | null>(null)
+  const selectedPath = ref<string | null>(null)
+  const inspection = shallowRef<SubmoduleInspection | null>(null)
+  const inspectState = ref<SubmoduleLoadState>('idle')
+  const inspectError = ref<IpcError | null>(null)
+
+  const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
+  const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
+  let listSequence = SUBMODULE_FIRST_JOB_SEQUENCE
+  let inspectSequence = SUBMODULE_FIRST_JOB_SEQUENCE
+  let listGeneration = 0
+  let inspectGeneration = 0
+  let reloadGeneration = 0
+  let listJob: JobId | null = null
+  let inspectJob: JobId | null = null
+  let disposed = false
+
+  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration])
+  const selectedEntry = computed(() => entries.value.find(entry => entry.path === selectedPath.value) ?? null)
+  const checkout = computed(() => inspection.value === null ? null : submoduleCheckoutDetail(inspection.value.checkout))
+  const openable = computed(() => checkout.value !== null && inspectState.value === 'ready'
+    && listState.value !== 'loading' && listState.value !== 'error')
+  const issuesFor = (path: string | null) => issues.value.filter(issue => issue.path === path)
+
+  async function releaseJob(job: JobId | null): Promise<void> {
+    if (job === null) return
+    try {
+      await cancelSubmoduleJob(job)
+    } catch {
+      return
+    }
+  }
+
+  function clearInspection(): void {
+    inspectGeneration += 1
+    reloadGeneration += 1
+    const job = inspectJob
+    inspectJob = null
+    selectedPath.value = null
+    inspection.value = null
+    inspectError.value = null
+    inspectState.value = 'idle'
+    void releaseJob(job)
+  }
+
+  function reset(): void {
+    listGeneration += 1
+    const job = listJob
+    listJob = null
+    entries.value = []
+    issues.value = []
+    truncation.value = null
+    listError.value = null
+    listState.value = 'idle'
+    void releaseJob(job)
+    clearInspection()
+  }
+
+  async function load(): Promise<void> {
+    const path = repository.repoPath
+    const context = scope()
+    const request = ++listGeneration
+    const superseded = listJob
+    listJob = null
+    void releaseJob(superseded)
+    if (path === null) {
+      entries.value = []
+      issues.value = []
+      truncation.value = null
+      listError.value = null
+      listState.value = 'idle'
+      return
+    }
+    const current = () => !disposed && request === listGeneration && context === scope()
+    const job: JobId = { queryKey: listQueryKey, sequence: listSequence += SUBMODULE_JOB_SEQUENCE_STEP }
+    listJob = job
+    listState.value = 'loading'
+    listError.value = null
+    try {
+      const result = await fetchSubmodules(path, job)
+      if (!current()) return
+      if (result.status === 'error') {
+        listError.value = result.error
+        listState.value = 'error'
+        return
+      }
+      if (!isSubmoduleListing(result.data)) {
+        listError.value = { code: 'ipc', message: SUBMODULE_COPY.invalid }
+        listState.value = 'error'
+        return
+      }
+      entries.value = result.data.entries
+      issues.value = result.data.issues
+      truncation.value = result.data.truncation
+      listState.value = 'ready'
+      if (selectedPath.value !== null && !result.data.entries.some(entry => entry.path === selectedPath.value)) clearInspection()
+    } catch (reason: unknown) {
+      if (!current()) return
+      listError.value = submoduleError(reason)
+      listState.value = 'error'
+    } finally {
+      if (request === listGeneration) listJob = null
+    }
+  }
+
+  async function inspect(path: string, preserve: boolean): Promise<void> {
+    const repoPath = repository.repoPath
+    const context = scope()
+    const request = ++inspectGeneration
+    const superseded = inspectJob
+    inspectJob = null
+    void releaseJob(superseded)
+    selectedPath.value = path
+    if (!preserve || inspection.value?.entry.path !== path) inspection.value = null
+    inspectError.value = null
+    if (repoPath === null) {
+      inspectState.value = 'idle'
+      return
+    }
+    const current = () => !disposed && request === inspectGeneration && context === scope() && selectedPath.value === path
+    const job: JobId = { queryKey: inspectQueryKey, sequence: inspectSequence += SUBMODULE_JOB_SEQUENCE_STEP }
+    inspectJob = job
+    inspectState.value = 'loading'
+    try {
+      const result = await fetchSubmoduleInspection(repoPath, path, job)
+      if (!current()) return
+      if (result.status === 'error') {
+        inspectError.value = result.error
+        inspectState.value = 'error'
+        return
+      }
+      if (!isSubmoduleInspection(result.data) || result.data.entry.path !== path) {
+        inspectError.value = { code: 'ipc', message: SUBMODULE_COPY.invalid }
+        inspectState.value = 'error'
+        return
+      }
+      inspection.value = result.data
+      inspectState.value = 'ready'
+    } catch (reason: unknown) {
+      if (!current()) return
+      inspectError.value = submoduleError(reason)
+      inspectState.value = 'error'
+    } finally {
+      if (request === inspectGeneration) inspectJob = null
+    }
+  }
+
+  function select(path: string): Promise<void> {
+    reloadGeneration += 1
+    return inspect(path, false)
+  }
+
+  async function reload(): Promise<void> {
+    const request = ++reloadGeneration
+    const context = scope()
+    const path = selectedPath.value
+    await load()
+    if (disposed || request !== reloadGeneration || context !== scope()) return
+    if (path === null || selectedPath.value !== path) return
+    if (!entries.value.some(entry => entry.path === path)) return
+    await inspect(path, true)
+  }
+
+  watch(() => scope(), (current, previous) => {
+    if (current === previous) return
+    reset()
+  }, { flush: 'sync' })
+
+  onScopeDispose(() => {
+    disposed = true
+    reset()
+  })
+
+  return {
+    entries, issues, truncation, listState, listError, load, reload,
+    selectedPath, selectedEntry, inspection, inspectState, inspectError, checkout, openable,
+    select, clearInspection, issuesFor,
+  }
+}

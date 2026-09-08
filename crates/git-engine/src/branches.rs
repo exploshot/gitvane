@@ -67,16 +67,17 @@ fn collect_remote_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Resul
 fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error> {
     let tag_names = repo.tag_names(None).map_err(|err| git_err("tag_names", err))?;
 
-    for name in tag_names.iter().flatten() {
+    for name in tag_names.iter() {
+        let name = name.map_err(|err| git_err("tag_name", err))?.ok_or_else(|| Error::Git {
+            operation: "tag_name",
+            detail: "tag name is missing".to_string(),
+        })?;
         let full_name = format!("refs/tags/{name}");
         let reference =
             repo.find_reference(&full_name).map_err(|err| git_err("find_tag_reference", err))?;
         let object = reference.peel(ObjectType::Any).map_err(|err| git_err("tag_peel", err))?;
         let Some(commit) = object.as_commit() else {
-            return Err(Error::Git {
-                operation: "tag_target_not_commit",
-                detail: format!("tag {name} resolves to {:?}", object.kind()),
-            });
+            continue;
         };
         let target = commit.id();
 
@@ -102,10 +103,7 @@ fn branch_identity(branch: &Branch) -> Result<Option<(String, String, Oid)>, Err
     };
 
     let reference = branch.get();
-    let Some(full_name) = reference.name() else {
-        return Ok(None);
-    };
-    let full_name = full_name.to_string();
+    let full_name = reference.name().map_err(|err| git_err("reference_name", err))?.to_string();
 
     let Some(target) = reference.target() else {
         return Ok(None);

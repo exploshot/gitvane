@@ -1,0 +1,137 @@
+export const CONTEXT_MENU_GEOMETRY = {
+  panelWidth: 360,
+  viewportMargin: 12,
+  estimatedItemHeight: 36,
+  layer: 900,
+} as const
+
+export const CONTEXT_MENU_KEYS = {
+  dismiss: 'Escape',
+  next: 'ArrowDown',
+  previous: 'ArrowUp',
+  first: 'Home',
+  last: 'End',
+} as const
+
+export const CONTEXT_MENU_COPY = {
+  label: 'Context actions',
+  unavailable: {
+    branchMutation: 'Git mutation is not available from this menu yet.',
+    providerIntegration: 'Provider integration is not connected yet.',
+    providerLinks: 'A branch link needs a connected provider account (NGG-39).',
+    graphAction: 'This graph action is not available from this menu yet.',
+    pullFromMenu: 'Pull is available from the repository command bar, not this menu.',
+    pushFromMenu: 'Push is available from the repository command bar, not this menu.',
+    pullFromBar: 'Pull is available from the repository command bar.',
+    pushFromBar: 'Push is available from the repository command bar.',
+    upstream: 'Upstream configuration is not available from this menu yet.',
+    aiCommit: 'AI commit actions are not connected yet.',
+    aiReview: 'AI review actions are not connected yet.',
+    patchExport: 'Patch export is not available from this menu yet.',
+    fileStash: 'File-level stashing is not available from this menu yet.',
+    externalDiff: 'External diff-tool selection is not connected yet.',
+    externalEditor: 'External editor selection is not connected yet.',
+    editViaDiff: 'Open the file diff to edit it.',
+    committedFiles: 'Committed files are read-only in History.',
+    historyReadOnly: 'This History view inspector is read-only.',
+    worktreeBusy: 'Wait for the current worktree operation to finish.',
+    worktreeRemoval: 'This worktree cannot be removed while it is current or locked.',
+    pinRequiresRef: 'Pin to Left needs a branch or tag on this commit.',
+    revertRootCommit: 'A root commit has no parent line of development to revert onto.',
+    deleteFile: (path: string) => `Deleting ${path} is not available from this menu yet.`,
+  },
+  labels: {
+    selectCommit: 'Select commit',
+    copyBranchName: 'Copy branch name',
+    copyCommitSha: 'Copy commit SHA',
+    copyFilePath: 'Copy file path',
+    copyBranchLink: 'Copy link to branch',
+    openDiff: 'Open diff',
+    openWorktree: 'Open worktree',
+    openThisWorktree: 'Open this worktree',
+    openWorktreeInNewTab: 'Open worktree in new tab',
+    removeWorktreeAndBranch: 'Remove worktree and delete branch',
+    lockWorktree: 'Lock this worktree',
+    pull: 'Pull (fast-forward if possible)',
+    push: 'Push',
+    setUpstream: 'Set Upstream',
+    createBranchHere: 'Create branch here',
+    resetBranch: 'Reset branch to this commit',
+    resetCurrentBranchSoft: 'Reset current branch to this commit (soft)',
+    resetCurrentBranchMixed: 'Reset current branch to this commit (mixed)',
+    resetCurrentBranchHard: 'Reset current branch to this commit (hard)',
+    editCommitMessage: 'Edit commit message',
+    revertCommit: 'Revert commit',
+    recomposeCommit: 'Recompose commit with AI (Preview)',
+    dropCommit: 'Drop commit',
+    moveCommitDown: 'Move commit down',
+    startPullRequest: 'Start a pull request',
+    explainBranchChanges: 'Explain Branch Changes (Preview)',
+    viewPullRequestChanges: 'View pull request changes',
+    reviewOnGitKraken: 'Review on GitKraken.dev',
+    viewPullRequestOnGitHub: 'View pull request on GitHub.com',
+    applyPatch: 'Apply patch',
+    hide: 'Hide',
+    pinToLeft: 'Pin to Left',
+    unpinFromLeft: 'Unpin from Left',
+    solo: 'Solo',
+    compareWithWorkingDirectory: 'Compare commit against working directory',
+    createTag: 'Create tag here',
+    createAnnotatedTag: 'Create annotated tag here',
+    ignoreFile: 'Ignore',
+    stashFile: 'Stash file',
+    openInExternalDiff: 'Open in external diff tool',
+    openInExternalEditor: 'Open in external editor',
+    openInDefaultProgram: 'Open file in default program',
+    showInFinder: 'Show in Finder',
+    createPatchFromFile: 'Create patch from file changes',
+    editFile: 'Edit file',
+    deleteFile: 'Delete file',
+    checkout: (ref: string) => `Checkout ${ref}`,
+    createWorktreeFrom: (ref: string) => `Create worktree from ${ref}`,
+    resetRef: (name: string) => `Reset ${name} to this commit`,
+    renameRef: (name: string) => `Rename ${name}`,
+    deleteRef: (name: string) => `Delete ${name}`,
+    pullRequestTo: (ref: string) => `Start a pull request to ${ref}`,
+  },
+} as const
+
+export interface ContextMenuSeparator {
+  kind: 'separator'
+  id: string
+}
+
+export interface ContextMenuCommand {
+  kind: 'command'
+  id: string
+  label: string
+  destructive: boolean
+}
+
+export interface ContextMenuDisabledCommand {
+  kind: 'disabled'
+  id: string
+  label: string
+  reason: string
+  destructive: boolean
+}
+
+export type ContextMenuAction = ContextMenuSeparator | ContextMenuCommand | ContextMenuDisabledCommand
+
+export function menuSeparator(id: string): ContextMenuSeparator {
+  return { kind: 'separator', id }
+}
+
+export function menuItem(id: string, label: string, destructive = false): ContextMenuCommand {
+  return { kind: 'command', id, label, destructive }
+}
+
+export function disabledItem(id: string, label: string, reason: string, destructive = false): ContextMenuDisabledCommand {
+  return { kind: 'disabled', id, label, reason, destructive }
+}
+
+export function conditionalItem(
+  available: boolean, id: string, label: string, reason: string, destructive = false,
+): ContextMenuAction {
+  return available ? menuItem(id, label, destructive) : disabledItem(id, label, reason, destructive)
+}

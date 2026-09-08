@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcCommitDiffLine from '@/components/molecules/GcCommitDiffLine.vue'
+import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
@@ -11,12 +13,8 @@ import { diffFilePath, diffStatBar, fileDiffStats } from '@/composables/useDiffS
 import { relativeLong } from '@/composables/useRelativeTime'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
-import {
-  DIFF_STAT_BAR_SEGMENTS,
-  DIFF_STAT_BAR_TONES,
-  DIFF_STATUS_LETTERS,
-  DIFF_STATUS_TONES,
-} from '@/constants/repositoryView'
+import { DIFF_STAT_BAR_SEGMENTS, DIFF_STAT_BAR_TONES } from '@/constants/repositoryView'
+import { STATUS_CODE_LETTERS, STATUS_CODE_TONES } from '@/constants/repositoryStatus'
 import type { DiffFile } from '@/types/generated/bindings'
 import { diffFile, mixedHunk } from './diffFixtures'
 import { authorSignature, FIXTURE_NOW_MS } from './repositoryFixtures'
@@ -82,8 +80,8 @@ describe('GcCommitFileRow', () => {
     expect(stats.additions + stats.deletions).toBeGreaterThan(0)
     const wrapper = mount(GcCommitFileRow, { props: { file: diffFile, path: filePath, selected: false } })
     expect(wrapper.attributes('data-selected')).toBe('false')
-    expect(wrapper.text()).toContain(DIFF_STATUS_LETTERS[diffFile.status])
-    expect(wrapper.get(`.${DIFF_STATUS_TONES[diffFile.status]}`).text()).toBe(DIFF_STATUS_LETTERS[diffFile.status])
+    expect(wrapper.text()).toContain(STATUS_CODE_LETTERS[diffFile.status])
+    expect(wrapper.get(`.${STATUS_CODE_TONES[diffFile.status]}`).text()).toBe(STATUS_CODE_LETTERS[diffFile.status])
     expect(wrapper.get(`[title="${filePath}"]`).text()).toBe(filePath)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.additions(stats.additions))
     expect(wrapper.text()).toContain(REPOSITORY_COPY.deletions(stats.deletions))
@@ -122,31 +120,31 @@ describe('GcCommitDiffLine', () => {
 })
 
 describe('GcCommitDiffPreview', () => {
-  it('renders every hunk line under a unified header', () => {
+  it('renders a small diff through the shared unified viewport', () => {
     const wrapper = mount(GcCommitDiffPreview, { props: { file: diffFile, path: filePath } })
     expect(wrapper.get('header').text()).toContain(filePath)
     expect(wrapper.get('header').text()).toContain(REPOSITORY_COPY.unified)
-    const lines = wrapper.findAllComponents(GcCommitDiffLine)
+    const lines = wrapper.findAllComponents(GcDiffLine)
     expect(lines.length).toBeGreaterThan(0)
     expect(lines).toHaveLength(mixedHunk.lines.length)
-    expect(lines.map((line: VueWrapper<InstanceType<typeof GcCommitDiffLine>>) => line.props('line').origin))
+    expect(lines.map((line: VueWrapper<InstanceType<typeof GcDiffLine>>) => line.props('line').origin))
       .toEqual(mixedHunk.lines.map((line) => line.origin))
-    expect(wrapper.find('div.overflow-x-auto').exists()).toBe(true)
+    expect(wrapper.getComponent(GcVirtualDiff).props('hunks')).toEqual(diffFile.hunks)
   })
 
   it('explains a binary file instead of rendering lines', () => {
     const binary: DiffFile = { ...diffFile, binary: true }
     const wrapper = mount(GcCommitDiffPreview, { props: { file: binary, path: filePath } })
     expect(wrapper.text()).toContain(DIFF_COPY.binary)
-    expect(wrapper.findAllComponents(GcCommitDiffLine)).toHaveLength(0)
+    expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(0)
   })
 
   it('explains a file the core returned without hunks', () => {
     const populated = mount(GcCommitDiffPreview, { props: { file: diffFile, path: filePath } })
-    expect(populated.findAllComponents(GcCommitDiffLine).length).toBeGreaterThan(0)
+    expect(populated.findAllComponents(GcDiffLine).length).toBeGreaterThan(0)
     const empty: DiffFile = { ...diffFile, hunks: [] }
     const wrapper = mount(GcCommitDiffPreview, { props: { file: empty, path: filePath } })
     expect(wrapper.text()).toContain(DIFF_COPY.noHunks)
-    expect(wrapper.findAllComponents(GcCommitDiffLine)).toHaveLength(0)
+    expect(wrapper.findAllComponents(GcDiffLine)).toHaveLength(0)
   })
 })

@@ -1,7 +1,17 @@
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Oid, Repository};
+use git2::{Branch, Oid, Repository, RepositoryState};
 use shared_errors::Error;
+
+const REF_NAME_PREFIX: &str = "refs/";
+
+pub(crate) fn local_branch_name_is_valid(name: &str) -> Result<bool, git2::Error> {
+    Ok(!name.starts_with(REF_NAME_PREFIX) && Branch::name_is_valid(name)?)
+}
+
+pub(crate) fn repository_operation_in_progress(repo: &Repository) -> bool {
+    repo.state() != RepositoryState::Clean
+}
 
 pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {
     if path.is_empty() || path.as_bytes().contains(&0) {
@@ -60,7 +70,82 @@ pub(crate) fn canonical_existing_repo_path(
             reason: format!("path '{path}' resolves outside the repository root"),
         });
     }
+    reject_git_directory_path(repo, path, &canonical_target)?;
+    reject_non_regular_file(path, &canonical_target)?;
     Ok(canonical_target)
+}
+
+fn reject_git_directory_path(
+    repo: &Repository,
+    path: &str,
+    canonical_target: &Path,
+) -> Result<(), Error> {
+    for git_dir in canonical_git_directories(repo)? {
+        if canonical_target.starts_with(&git_dir) {
+            return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
+        }
+    }
+    Ok(())
+}
+
+fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
+    let mut directories = vec![canonicalize_git_directory(repo.path())?];
+    let commondir = canonicalize_git_directory(repo.commondir())?;
+    if !directories.contains(&commondir) {
+        directories.push(commondir);
+    }
+    Ok(directories)
+}
+
+fn canonicalize_git_directory(path: &Path) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|err| Error::Validation {
+        reason: format!("repository git directory cannot be canonicalized: {err}"),
+    })
+}
+
+fn reject_non_regular_file(path: &str, canonical_target: &Path) -> Result<(), Error> {
+    let metadata = std::fs::metadata(canonical_target).map_err(|err| Error::Validation {
+        reason: format!("path '{path}' metadata cannot be read: {err}"),
+    })?;
+    if !metadata.is_file() {
+        return Err(Error::NonRegularFileAccessRefused { path: path.to_string() });
+    }
+    Ok(())
+}
+
+pub(crate) fn reject_executable_file(path: &str, canonical_target: &Path) -> Result<(), Error> {
+    if is_executable_file(path, canonical_target)? {
+        return Err(Error::ExecutableFileAccessRefused { path: path.to_string() });
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+const EXECUTE_PERMISSION_MASK: u32 = 0o111;
+
+#[cfg(unix)]
+fn is_executable_file(path: &str, canonical_target: &Path) -> Result<bool, Error> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadata = std::fs::metadata(canonical_target).map_err(|err| Error::Validation {
+        reason: format!("path '{path}' metadata cannot be read: {err}"),
+    })?;
+    Ok(metadata.permissions().mode() & EXECUTE_PERMISSION_MASK != 0)
+}
+
+#[cfg(not(unix))]
+const EXECUTABLE_FILE_EXTENSIONS: &[&str] = &[
+    "bat", "cmd", "com", "cpl", "exe", "hta", "js", "jse", "lnk", "msc", "msi", "msp", "pif",
+    "ps1", "reg", "scr", "vbe", "vbs", "wsf", "wsh",
+];
+
+#[cfg(not(unix))]
+fn is_executable_file(_path: &str, canonical_target: &Path) -> Result<bool, Error> {
+    let Some(extension) = canonical_target.extension() else {
+        return Ok(false);
+    };
+    let extension = extension.to_string_lossy();
+    Ok(EXECUTABLE_FILE_EXTENSIONS.iter().any(|candidate| extension.eq_ignore_ascii_case(candidate)))
 }
 
 pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {

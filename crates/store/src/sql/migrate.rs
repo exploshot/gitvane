@@ -1,0 +1,103 @@
+use diesel::migration::MigrationSource;
+use diesel::prelude::*;
+use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
+use shared_errors::{Error, Result};
+
+use crate::sql::error::{sql_err, sql_failure};
+use crate::sql::sqlite_catalog::sqlite_master;
+use crate::sql::tables::SQL_DATABASE_SUBJECT;
+
+pub const DIESEL_MIGRATION_TABLE: &str = "__diesel_schema_migrations";
+pub const SQLITE_INTERNAL_TABLE_PATTERN: &str = "sqlite_%";
+
+const TABLE_OBJECT_TYPE: &str = "table";
+const INSPECT_OPERATION: &str = "sql_schema_inspect";
+const MIGRATE_OPERATION: &str = "sql_schema_migrate";
+const VERSION_OPERATION: &str = "sql_schema_version";
+const RESTORE_SOURCE_OPERATION: &str = "sql_schema_restore_source";
+const UNVERSIONED_POPULATED_DATABASE: &str =
+    "database holds tables but records no schema version; recovery requires review";
+const UNVERSIONED_RESTORE_SOURCE: &str =
+    "restore source records no schema version and is not a database this build wrote";
+const EMPTY_RESTORE_SOURCE: &str = "restore source holds no application tables";
+
+pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
+
+pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> {
+    if !migration_table_present(connection)? && user_table_count(connection)? > 0 {
+        return Err(sql_failure(
+            MIGRATE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            UNVERSIONED_POPULATED_DATABASE.to_string(),
+        ));
+    }
+
+    connection
+        .run_pending_migrations(MIGRATIONS)
+        .map_err(sql_err(MIGRATE_OPERATION, SQL_DATABASE_SUBJECT))?;
+
+    let applied = applied_migration_count(connection)?;
+    let embedded = embedded_migration_count()?;
+    if applied > embedded {
+        return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()> {
+    if !migration_table_present(connection)? {
+        return Err(sql_failure(
+            RESTORE_SOURCE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            UNVERSIONED_RESTORE_SOURCE.to_string(),
+        ));
+    }
+
+    let applied = applied_migration_count(connection)?;
+    let embedded = embedded_migration_count()?;
+    if applied == 0 || applied > embedded {
+        return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    }
+
+    if user_table_count(connection)? == 0 {
+        return Err(sql_failure(
+            RESTORE_SOURCE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            EMPTY_RESTORE_SOURCE.to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn applied_migration_count(connection: &mut SqliteConnection) -> Result<u32> {
+    let applied = connection
+        .applied_migrations()
+        .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    u32::try_from(applied.len()).map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+pub(crate) fn embedded_migration_count() -> Result<u32> {
+    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    u32::try_from(embedded.len()).map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+pub(crate) fn user_table_count(connection: &mut SqliteConnection) -> Result<i64> {
+    sqlite_master::table
+        .filter(sqlite_master::object_type.eq(TABLE_OBJECT_TYPE))
+        .filter(sqlite_master::name.not_like(SQLITE_INTERNAL_TABLE_PATTERN))
+        .filter(sqlite_master::name.ne(DIESEL_MIGRATION_TABLE))
+        .count()
+        .get_result(connection)
+        .map_err(sql_err(INSPECT_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+pub(crate) fn migration_table_present(connection: &mut SqliteConnection) -> Result<bool> {
+    let present: i64 = sqlite_master::table
+        .filter(sqlite_master::object_type.eq(TABLE_OBJECT_TYPE))
+        .filter(sqlite_master::name.eq(DIESEL_MIGRATION_TABLE))
+        .count()
+        .get_result(connection)
+        .map_err(sql_err(INSPECT_OPERATION, SQL_DATABASE_SUBJECT))?;
+    Ok(present > 0)
+}

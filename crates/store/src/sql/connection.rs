@@ -1,0 +1,50 @@
+use std::path::Path;
+
+use diesel::connection::SimpleConnection;
+use diesel::prelude::*;
+use shared_errors::Result;
+
+use crate::sql::error::{sql_err, sql_failure};
+use crate::sql::tables::SQL_DATABASE_SUBJECT;
+
+pub const BUSY_TIMEOUT_MILLISECONDS: u32 = 5_000;
+pub const WAL_AUTOCHECKPOINT_PAGES: u32 = 1_000;
+
+const JOURNAL_MODE_PRAGMA: &str = "PRAGMA journal_mode = WAL;";
+const SYNCHRONOUS_PRAGMA: &str = "PRAGMA synchronous = FULL;";
+const FOREIGN_KEYS_PRAGMA: &str = "PRAGMA foreign_keys = ON;";
+const BUSY_TIMEOUT_PRAGMA: &str = "PRAGMA busy_timeout";
+const WAL_AUTOCHECKPOINT_PRAGMA: &str = "PRAGMA wal_autocheckpoint";
+const CHECKPOINT_STATEMENT: &str = "PRAGMA wal_checkpoint(TRUNCATE);";
+
+const ESTABLISH_OPERATION: &str = "sql_connection_establish";
+const PRAGMA_OPERATION: &str = "sql_connection_pragmas";
+const CHECKPOINT_OPERATION: &str = "sql_connection_checkpoint";
+const NON_UTF8_PATH: &str = "database path is not valid utf-8";
+
+pub(crate) fn establish(path: &Path) -> Result<SqliteConnection> {
+    let rendered = path.to_str().ok_or_else(|| {
+        sql_failure(ESTABLISH_OPERATION, SQL_DATABASE_SUBJECT, NON_UTF8_PATH.to_string())
+    })?;
+    let mut connection = SqliteConnection::establish(rendered)
+        .map_err(sql_err(ESTABLISH_OPERATION, SQL_DATABASE_SUBJECT))?;
+    apply_pragmas(&mut connection)?;
+    Ok(connection)
+}
+
+pub(crate) fn apply_pragmas(connection: &mut SqliteConnection) -> Result<()> {
+    let batch = format!(
+        "{JOURNAL_MODE_PRAGMA}\n\
+         {SYNCHRONOUS_PRAGMA}\n\
+         {FOREIGN_KEYS_PRAGMA}\n\
+         {BUSY_TIMEOUT_PRAGMA} = {BUSY_TIMEOUT_MILLISECONDS};\n\
+         {WAL_AUTOCHECKPOINT_PRAGMA} = {WAL_AUTOCHECKPOINT_PAGES};"
+    );
+    connection.batch_execute(&batch).map_err(sql_err(PRAGMA_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+pub(crate) fn checkpoint(connection: &mut SqliteConnection) -> Result<()> {
+    connection
+        .batch_execute(CHECKPOINT_STATEMENT)
+        .map_err(sql_err(CHECKPOINT_OPERATION, SQL_DATABASE_SUBJECT))
+}

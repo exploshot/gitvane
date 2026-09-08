@@ -1,0 +1,215 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import GcSettingsView from '@/components/views/GcSettingsView.vue'
+import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
+import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
+import { useShellStore } from '@/stores/shell'
+
+const { commands, retrySessionPersistence } = vi.hoisted(() => ({
+  commands: {
+    getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(),
+    listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(),
+  },
+  retrySessionPersistence: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/composables/useSessionPersistence', () => ({ retrySessionPersistence }))
+enableAutoUnmount(afterEach)
+
+const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGraphCacheRows: 23, worktreeViewStateRows: 4, appSettingsRows: 1, workspaceSessionRows: 2 }
+const head = 'a'.repeat(40)
+const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
+const appearance = { density: 'comfortable' }
+const defaults = { general: { restoreSessionOnLaunch: false }, appearance }
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  commands.getAppSettings.mockResolvedValue({ status: 'ok', data: structuredClone(defaults) })
+  commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+  commands.getStoreIdentity.mockResolvedValue({ status: 'ok', data: structuredClone(identity) })
+  commands.getApplicationIdentity.mockResolvedValue({ status: 'ok', data: { name: 'GitVane Test', version: '2.3.4' } })
+  commands.listRemotes.mockResolvedValue({ status: 'ok', data: [remote] })
+  retrySessionPersistence.mockResolvedValue(undefined)
+})
+
+afterEach(() => { delete document.documentElement.dataset.gcDensity })
+
+async function panel(openRepository = false) {
+  const pinia = createPinia()
+  const shell = useShellStore(pinia)
+  shell.registerTab('settings-test')
+  shell.activeView = 'agents'
+  shell.openSettings()
+  const repository = useRepositoryStore(pinia)
+  if (openRepository) {
+    repository.$patch({
+      repoPath: '/repo', loadState: 'ready',
+      status: { head: 'main', headSha: head, detached: false, entries: [] },
+      branches: [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: head, isHead: true, upstream: null, ahead: 0, behind: 0 }],
+    })
+    vi.spyOn(repository, 'refreshRepository').mockResolvedValue(true)
+  }
+  const wrapper = mount(GcSettingsView, { global: { plugins: [pinia] } })
+  await flushPromises()
+  return { wrapper, shell, repository, settings: useSettingsStore(pinia) }
+}
+
+describe('GcSettingsView', () => {
+  it('renders all twelve section destinations and updates the selected heading', async () => {
+    const { wrapper } = await panel()
+    const destinations = wrapper.findAll('[data-settings-section]')
+    expect(destinations).toHaveLength(12)
+    expect(destinations.map(button => button.attributes('data-settings-section'))).toEqual(SETTINGS_SECTIONS.map(section => section.id))
+    await wrapper.get('[data-settings-section="storage"]').trigger('click')
+    expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe('Storage & cache')
+    expect(wrapper.get('[aria-current="page"]').attributes('data-settings-section')).toBe('storage')
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.storeRecords)
+  })
+
+  it('filters navigation without changing the selected section and allows clearing the query', async () => {
+    const { wrapper } = await panel()
+    expect(wrapper.findAll('[data-settings-section]')).toHaveLength(12)
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('model')
+    expect(wrapper.findAll('[data-settings-section]')).toHaveLength(1)
+    expect(wrapper.get('[data-settings-section]').text()).toBe('Model providers')
+    expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe('General')
+    await search.setValue('no matching setting')
+    expect(wrapper.text()).toContain(SETTINGS_DETAIL_COPY.noResults)
+    await search.setValue('')
+    expect(wrapper.findAll('[data-settings-section]')).toHaveLength(12)
+  })
+
+  it('uses the returned store identity in the navigation footer and reports absent migration metadata', async () => {
+    const { wrapper } = await panel()
+    const footer = wrapper.get('[data-settings-store-identity]')
+    expect(footer.text()).toContain(identity.fileName)
+    expect(footer.text()).toContain(`${SETTINGS_DETAIL_COPY.schema} ${identity.schemaVersion}`)
+    expect(footer.text()).toContain(SETTINGS_DETAIL_COPY.migrationUnavailable)
+    expect(footer.text()).not.toContain('2026')
+  })
+
+  it('persists a toggle immediately and updates the live effect without a save button', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance })
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffect)
+    expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
+  })
+
+  it('applies density globally and restores both controls and live effect when persistence fails', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="appearance"]').trigger('click')
+    const options = wrapper.findAll('.gc-settings-segmented button')
+    expect(options).toHaveLength(2)
+    commands.saveAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Disk is full' } })
+    await options[1].trigger('click')
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ ...defaults, appearance: { density: 'compact' } })
+    expect(document.documentElement.dataset.gcDensity).toBe('comfortable')
+    expect(options[0].attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain('Comfortable')
+    expect(wrapper.get('[role="alert"]').text()).toContain('Disk is full')
+  })
+
+  it('keeps every blocked section inspectable and shows its own unavailable reason without fake metrics', async () => {
+    const { wrapper } = await panel()
+    const blocked = SETTINGS_SECTIONS.filter(section => section.blockedBy !== null)
+    expect(blocked).toHaveLength(6)
+    expect(blocked.map(section => section.id)).not.toContain('engine')
+    for (const section of blocked) {
+      await wrapper.get(`[data-settings-section="${section.id}"]`).trigger('click')
+      expect(wrapper.get('.gc-settings-detail').text()).toContain(section.blockedBy)
+      expect(wrapper.find('.gc-settings-detail [aria-disabled="true"]').exists()).toBe(true)
+      expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.telemetry)
+      expect(wrapper.get('[data-settings-live-effect]').text()).toContain(section.blockedBy)
+      expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
+    }
+  })
+
+  it('refreshes real store counts and keeps unavailable disk usage explicit', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="storage"]').trigger('click')
+    commands.getStoreIdentity.mockResolvedValueOnce({ status: 'ok', data: { ...identity, commitGraphCacheRows: 98 } })
+    await wrapper.get('.gc-settings-detail button').trigger('click')
+    await flushPromises()
+    expect(commands.getStoreIdentity).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain('98')
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.diskReason)
+    expect(wrapper.get('[data-settings-live-effect]').text()).not.toContain('MB')
+  })
+
+  it('shows an unavailable identity after a failed read instead of an endless loading message', async () => {
+    commands.getStoreIdentity.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Unavailable store' } })
+    const { wrapper } = await panel()
+    expect(wrapper.get('[data-settings-store-identity]').text()).toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
+    await wrapper.get('[data-settings-section="storage"]').trigger('click')
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_DETAIL_COPY.identityUnavailable)
+    expect(wrapper.get('.gc-settings-detail').text()).not.toContain(SETTINGS_COPY.loading)
+  })
+
+  it('does not present default settings as live state when loading fails', async () => {
+    commands.getAppSettings.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Read failed' } })
+    const { wrapper } = await panel()
+    expect(wrapper.get('#restore-session').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.settingsUnavailable)
+    expect(wrapper.find('.gc-settings-effect-value').exists()).toBe(false)
+  })
+
+  it('navigates to a wired engine section that reports the active repository and its remotes', async () => {
+    const { wrapper } = await panel(true)
+    await wrapper.get('[data-settings-section="engine"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe('Engine & remotes')
+    expect(wrapper.get('.gc-settings-detail').text()).not.toContain(SETTINGS_COPY.unavailableTitle)
+    expect(wrapper.get('.gc-settings-detail').text()).not.toContain('NGG-141')
+    expect(commands.listRemotes).toHaveBeenCalledWith('/repo')
+    expect(wrapper.findAll('[data-settings-engine-remote]')).toHaveLength(1)
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(remote.sanitizedUrl)
+    const rail = wrapper.get('[data-settings-live-effect]')
+    expect(rail.get('.gc-settings-effect-value').text()).toBe('repo')
+    expect(rail.get('.font-mono').text()).toBe('main')
+    expect(rail.text()).toContain(SETTINGS_ENGINE_COPY.liveScope)
+    expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.telemetry)
+    expect(rail.text()).not.toContain(SETTINGS_DETAIL_COPY.immediate)
+    expect(wrapper.get('.gc-settings-toolbar').text()).toContain(SETTINGS_ENGINE_COPY.optionsNote)
+    expect(wrapper.get('.gc-settings-toolbar').text()).not.toContain(SETTINGS_COPY.persistedNote)
+  })
+
+  it('opens the engine section without a repository and mutates nothing', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="engine"]').trigger('click')
+    await flushPromises()
+    expect(commands.listRemotes).not.toHaveBeenCalled()
+    expect(commands.fetchRemote).not.toHaveBeenCalled()
+    expect(commands.pushBranch).not.toHaveBeenCalled()
+    expect(wrapper.get('.gc-settings-detail').text()).toContain(SETTINGS_ENGINE_COPY.noRepository)
+    expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_ENGINE_COPY.liveNoRepository)
+  })
+
+  it('keeps global preferences intact while the engine section is open', async () => {
+    const { wrapper } = await panel(true)
+    await wrapper.get('[data-settings-section="engine"]').trigger('click')
+    await flushPromises()
+    expect(commands.saveAppSettings).not.toHaveBeenCalled()
+    await wrapper.get('[data-settings-section="general"]').trigger('click')
+    await wrapper.get('#restore-session').setValue(true)
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance })
+  })
+
+  it('preserves session recovery retry and closes to the previous shell view', async () => {
+    const { wrapper, settings, shell } = await panel()
+    settings.reportSessionError('Session store is unavailable')
+    await flushPromises()
+    await wrapper.get('.gc-settings-session-error button').trigger('click')
+    await flushPromises()
+    expect(retrySessionPersistence).toHaveBeenCalledTimes(1)
+    await wrapper.get(`[aria-label="${SETTINGS_COPY.back}"]`).trigger('click')
+    expect(shell.activeView).toBe('agents')
+  })
+})

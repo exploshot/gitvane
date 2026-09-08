@@ -1,20 +1,29 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
+import GcRebaseRecoveryList from '@/components/molecules/GcRebaseRecoveryList.vue'
 import { rebaseGroups } from '@/composables/useRebasePlan'
-import { REBASE_COPY } from '@/constants/rebase'
+import { REBASE_COPY, REBASE_RECOVERY_PHASES } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
 const { repoPath, loadState, commitGraph } = storeToRefs(repository)
+const { activeTabId } = storeToRefs(useWorkspaceStore())
 const rebase = useRebaseStore()
 const session = computed(() => repoPath.value === null ? null : rebase.sessionFor(repoPath.value))
+watch([repoPath, loadState], ([path, state]) => {
+  if (path !== null && state === 'ready') void rebase.loadRecoveries(path)
+}, { immediate: true })
+watch(() => session.value?.busy, (busy, previous) => {
+  if (previous === true && busy === false && repoPath.value !== null) void rebase.loadRecoveries(repoPath.value)
+})
 const locked = computed(() => session.value === null || session.value.busy ||
   session.value.execution !== null || session.value.executionFailed || loadState.value !== 'ready')
 const commitsByOid = computed(() => new Map(commitGraph.value.map((commit) => [commit.sha, commit])))
@@ -36,12 +45,17 @@ const rows = computed(() => {
       <p v-if="!session || repoPath === null" class="text-gc-13 text-tx2">{{ REBASE_COPY.idle }}</p>
       <template v-else>
         <p v-if="loadState !== 'ready'" class="text-gc-13 text-tx2">{{ REBASE_COPY.unavailableRepository }}</p>
+        <GcRebaseRecoveryList :recoveries="session.recoveries" :unavailable-recoveries="session.unavailableRecoveries" :loading="session.recoveryState === 'loading'" :ready="session.recoveryState === 'ready'" :busy="session.busy" :error="session.recoveryError" :selected-path="session.recovery?.execution.pause?.sequencerPath ?? null" @refresh="rebase.loadRecoveries(repoPath)" @select="rebase.selectRecovery(repoPath, $event)" />
         <div v-if="session.error" role="alert" class="break-words text-gc-13 text-red">
           {{ session.error.code }}: {{ session.error.message }}
         </div>
         <p v-if="session.executionFailed" role="alert" class="text-gc-13 text-amber">{{ REBASE_COPY.uncertain }}</p>
         <div v-if="session.execution" role="status" class="flex flex-col gap-gc-8 rounded-gc-8 border p-gc-12" :class="session.execution.pause ? 'border-amber bg-running' : 'border-bd bg-passed'">
-          <GcStatusPill :tone="session.execution.pause ? 'running' : 'passed'" :label="session.execution.pause ? REBASE_COPY.paused : REBASE_COPY.completed" />
+          <GcStatusPill :tone="session.recovery?.phase === 'aborted' ? 'neutral' : session.execution.pause ? 'running' : 'passed'" :label="session.recovery?.phase === 'aborted' ? REBASE_COPY.aborted : session.execution.pause ? REBASE_COPY.paused : REBASE_COPY.completed" />
+          <template v-if="session.recovery">
+            <p class="text-gc-13 text-tx">{{ REBASE_RECOVERY_PHASES[session.recovery.phase] }}</p>
+            <p class="text-gc-12 text-tx2">{{ session.recovery.detail }}</p>
+          </template>
           <dl class="break-all text-gc-13 text-tx">
             <dt>{{ REBASE_COPY.sequencerHead }}</dt><dd>{{ session.execution.sequencerHeadOid }}</dd>
             <dt>{{ REBASE_COPY.applied }}</dt><dd>{{ session.execution.appliedStepCount }}</dd>
@@ -52,10 +66,20 @@ const rows = computed(() => {
             </template>
           </dl>
           <template v-if="session.execution.pause">
-            <p class="text-gc-13 text-tx">{{ REBASE_COPY.instructions }}</p>
-            <GcButton :disabled="session.busy || loadState !== 'ready'" variant="primary" @click="rebase.continuePlan(repoPath)">{{ REBASE_COPY.continue }}</GcButton>
+            <p v-if="session.recovery?.canContinue !== false" class="text-gc-13 text-tx">{{ REBASE_COPY.instructions }}</p>
+            <GcButton v-if="session.recovery?.canContinue !== false" :disabled="session.busy || loadState !== 'ready'" variant="primary" @click="rebase.continuePlan(repoPath, activeTabId)">{{ REBASE_COPY.continue }}</GcButton>
+            <GcButton v-if="session.recovery?.canAbort" :disabled="session.busy || session.recoveryState !== 'ready'" data-rebase-abort @click="rebase.requestAbort(repoPath)">{{ REBASE_COPY.abort }}</GcButton>
+            <GcButton v-if="session.recovery?.phase === 'aborted'" :disabled="session.busy" @click="rebase.closeAbortedRecovery(repoPath)">{{ REBASE_COPY.closeRecovery }}</GcButton>
           </template>
         </div>
+        <GcCard v-if="session.abortConfirmation" role="alertdialog" :aria-label="REBASE_COPY.abort" class="flex flex-col gap-gc-8 p-gc-12" @keydown.esc="rebase.cancelAbort(repoPath)">
+          <p class="text-gc-13 text-tx">{{ REBASE_COPY.abortWarning }}</p>
+          <p class="break-all font-mono text-gc-12 text-tx2">{{ session.abortConfirmation.pause.sequencerPath }}</p>
+          <div class="flex gap-gc-8">
+            <GcButton autofocus data-rebase-abort-cancel @click="rebase.cancelAbort(repoPath)">{{ REBASE_COPY.cancelAbort }}</GcButton>
+            <GcButton :disabled="session.busy" data-rebase-abort-confirm @click="rebase.confirmAbort(repoPath)">{{ REBASE_COPY.confirmAbort }}</GcButton>
+          </div>
+        </GcCard>
         <fieldset :disabled="session.busy || !!session.execution?.pause || session.executionFailed || loadState !== 'ready'" class="flex flex-col gap-gc-8">
           <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
             {{ REBASE_COPY.upstream }}
@@ -79,10 +103,9 @@ const rows = computed(() => {
               @move="rebase.moveStep(repoPath, index, $event)"
             />
           </ol>
-          <GcButton :disabled="locked || !rows.length" variant="primary" @click="rebase.executePlan(repoPath)">{{ REBASE_COPY.execute }}</GcButton>
+          <GcButton :disabled="locked || !rows.length" variant="primary" @click="rebase.executePlan(repoPath, activeTabId)">{{ REBASE_COPY.execute }}</GcButton>
         </template>
         <p v-if="session.busy" role="status" class="text-gc-13 text-tx2">{{ REBASE_COPY.busy }}</p>
-        <p class="text-gc-12 text-tx3">{{ REBASE_COPY.noAbort }}</p>
       </template>
     </GcCard>
   </section>

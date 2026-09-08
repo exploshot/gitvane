@@ -1,0 +1,345 @@
+pub mod common;
+
+use common::{
+    bare_remote::{BareRemoteFixture, MAIN_REF, REMOTE_CONTENT, TRACKED_FILE},
+    commit_all, write_file,
+};
+use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use shared_errors::{Error, Result};
+use shared_types::{PullPolicy, PullRefusalReason, PullRequest, PullStatus};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+#[derive(Default)]
+struct Credentials(AtomicUsize);
+impl CredentialSource for Credentials {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(Error::MissingCredential { host: request.remote().host().into(), username: None })
+    }
+}
+fn path(fixture: &BareRemoteFixture) -> &str {
+    fixture.local.workdir().unwrap().to_str().unwrap()
+}
+fn pull(fixture: &BareRemoteFixture, policy: PullPolicy) -> shared_types::PullOutcome {
+    git_engine::pull_branch(
+        path(fixture),
+        &PullRequest { policy },
+        &Credentials::default(),
+        &|| false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn pull_up_to_date_then_fast_forward_reports_exact_refs_and_oids() {
+    let fixture = BareRemoteFixture::new("pull-fast-forward");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::UpToDate);
+    let target = fixture.advance_remote();
+    let outcome = pull(&fixture, PullPolicy::FastForwardOnly);
+    assert_eq!(outcome.status, PullStatus::FastForwarded);
+    assert_eq!(outcome.branch_name.as_deref(), Some("main"));
+    assert_eq!(outcome.remote_name.as_deref(), Some("origin"));
+    assert_eq!(outcome.upstream_ref.as_deref(), Some("refs/remotes/origin/main"));
+    assert_eq!(outcome.previous_oid, Some(before.to_string()));
+    assert_eq!(outcome.target_oid, Some(target.to_string()));
+    assert_eq!(outcome.head_oid, Some(target.to_string()));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT
+    );
+}
+
+#[test]
+fn divergent_pull_requires_explicit_rebase_and_retains_conflict_recovery() {
+    let fixture = BareRemoteFixture::new("pull-diverged");
+    let (before, target) = fixture.diverge();
+    let refused = pull(&fixture, PullPolicy::FastForwardOnly);
+    assert_eq!(refused.refusal_reason, Some(PullRefusalReason::Diverged));
+    assert_eq!(refused.target_oid, Some(target.to_string()));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    let paused = pull(&fixture, PullPolicy::Rebase);
+    assert_eq!(paused.status, PullStatus::Paused);
+    let pause = paused.rebase.unwrap().pause.unwrap();
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    let listing = git_engine::list_rebase_recoveries(path(&fixture)).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let conflicts = git_engine::get_merge_conflicts(&pause.sequencer_path).unwrap();
+    assert!(!conflicts.is_empty(), "actual conflict population");
+    git_engine::abort_rebase(path(&fixture), pause.clone()).unwrap();
+    git_engine::cleanup_rebase_session(path(&fixture), pause).unwrap();
+}
+
+#[test]
+fn explicit_rebase_integrates_disjoint_local_work() {
+    let fixture = BareRemoteFixture::new("pull-rebase");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    write_file(fixture.local.workdir().unwrap(), "local.txt", "local\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new("local.txt")).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, "local", Some(before));
+    let target = fixture.advance_remote();
+    let outcome = pull(&fixture, PullPolicy::Rebase);
+    assert_eq!(outcome.status, PullStatus::Rebased);
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_id(0).unwrap(), target);
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join("local.txt")).unwrap(),
+        "local\n"
+    );
+}
+
+#[test]
+fn pull_refuses_dirty_detached_missing_upstream_and_active_operation_without_mutation() {
+    let fixture = BareRemoteFixture::new("pull-refusals");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    fixture.dirty_worktree();
+    let bytes = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+    assert_eq!(
+        pull(&fixture, PullPolicy::Rebase).refusal_reason,
+        Some(PullRefusalReason::DirtyWorktree)
+    );
+    assert_eq!(std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(), bytes);
+    fixture.local.set_head_detached(before).unwrap();
+    assert_eq!(
+        pull(&fixture, PullPolicy::FastForwardOnly).refusal_reason,
+        Some(PullRefusalReason::DetachedHead)
+    );
+    fixture.local.set_head(MAIN_REF).unwrap();
+    std::fs::write(fixture.local.path().join("MERGE_HEAD"), before.to_string()).unwrap();
+    assert_eq!(
+        pull(&fixture, PullPolicy::Rebase).refusal_reason,
+        Some(PullRefusalReason::OperationInProgress)
+    );
+    std::fs::remove_file(fixture.local.path().join("MERGE_HEAD")).unwrap();
+    fixture.local.find_branch("main", git2::BranchType::Local).unwrap().set_upstream(None).unwrap();
+    assert_eq!(
+        pull(&fixture, PullPolicy::FastForwardOnly).refusal_reason,
+        Some(PullRefusalReason::MissingUpstream)
+    );
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+}
+
+#[test]
+fn cancellation_before_and_after_fetch_never_moves_head() {
+    let fixture = BareRemoteFixture::new("pull-cancelled");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let target = fixture.advance_remote();
+    let source = Credentials::default();
+    let request = PullRequest { policy: PullPolicy::Rebase };
+    let cancelled = git_engine::pull_branch(path(&fixture), &request, &source, &|| true).unwrap();
+    assert_eq!(cancelled.status, PullStatus::Cancelled);
+    let checks = AtomicUsize::new(0);
+    let outcome = git_engine::pull_branch(path(&fixture), &request, &source, &|| {
+        checks.fetch_add(1, Ordering::SeqCst);
+        fixture.local.refname_to_id("refs/remotes/origin/main").unwrap() == target
+    })
+    .unwrap();
+    assert_eq!(outcome.status, PullStatus::Cancelled);
+    assert!(checks.load(Ordering::SeqCst) >= 2);
+    assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), target);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(source.0.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn remote_failure_is_reported_without_resetting_the_checkout() {
+    let fixture = BareRemoteFixture::new("pull-failure");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    fixture.local.remote_set_url("origin", "https://secret:token@127.0.0.1:1/repo").unwrap();
+    let error = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Transport { .. }), "expected typed transport error: {error:?}");
+    assert!(!error.to_string().contains("secret"));
+    assert!(!error.to_string().contains("token"));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+}
+
+fn retained_pause(fixture: &BareRemoteFixture) -> shared_types::RebasePause {
+    let listing = git_engine::list_rebase_recoveries(path(fixture)).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    match listing.entries.into_iter().next().unwrap() {
+        shared_types::RebaseRecoveryEntry::Available(recovery) => {
+            assert!(recovery.can_continue);
+            recovery.execution.pause.unwrap()
+        }
+        other => panic!("expected usable publication recovery: {other:?}"),
+    }
+}
+
+#[test]
+fn fast_forward_respects_concurrent_head_lock_and_can_retry_publication() {
+    let fixture = BareRemoteFixture::new("pull-head-lock");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let original_bytes =
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+    let target = fixture.advance_remote();
+    let concurrent = git2::Repository::open(path(&fixture)).unwrap();
+    let mut checkout_transaction = concurrent.transaction().unwrap();
+    checkout_transaction.lock_ref("HEAD").unwrap();
+    let error = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Rebase { .. }));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        original_bytes
+    );
+    let pause = retained_pause(&fixture);
+    drop(checkout_transaction);
+    let completed = git_engine::continue_rebase_plan(path(&fixture), pause).unwrap();
+    assert_eq!(completed.sequencer_head_oid, target.to_string());
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    assert!(git_engine::list_rebase_recoveries(path(&fixture)).unwrap().entries.is_empty());
+}
+
+#[test]
+fn checkout_switch_during_fetch_cannot_publish_into_the_other_branch() {
+    let fixture = BareRemoteFixture::new("pull-head-switch");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let original_bytes =
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+    fixture.local.branch("other", &fixture.local.find_commit(before).unwrap(), false).unwrap();
+    let target = fixture.advance_remote();
+    let switched = std::cell::Cell::new(false);
+    let outcome = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| {
+            if fixture.local.refname_to_id("refs/remotes/origin/main").unwrap() == target
+                && !switched.replace(true)
+            {
+                fixture.local.set_head("refs/heads/other").unwrap();
+            }
+            false
+        },
+    )
+    .unwrap();
+    assert!(switched.get());
+    assert_eq!(outcome.refusal_reason, Some(PullRefusalReason::HeadChanged));
+    assert_eq!(fixture.local.head().unwrap().name().unwrap(), "refs/heads/other");
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(fixture.local.refname_to_id("refs/heads/other").unwrap(), before);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        original_bytes
+    );
+}
+
+#[test]
+fn fast_forward_ref_publication_failure_retains_a_discoverable_retry() {
+    let fixture = BareRemoteFixture::new("pull-publication-failure");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let target = fixture.advance_remote();
+    let log_path = fixture.local.path().join("logs").join(MAIN_REF);
+    let log = std::fs::read(&log_path).unwrap();
+    std::fs::remove_file(&log_path).unwrap();
+    std::fs::create_dir(&log_path).unwrap();
+    std::fs::write(log_path.join("blocker"), "injected publication failure").unwrap();
+    let error = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Rebase { .. }));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    let reopened = git2::Repository::open(path(&fixture)).unwrap();
+    assert_eq!(
+        reopened.index().unwrap().write_tree().unwrap(),
+        reopened.find_commit(target).unwrap().tree_id()
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT
+    );
+    let pause = retained_pause(&fixture);
+    std::fs::remove_dir_all(&log_path).unwrap();
+    std::fs::write(&log_path, log).unwrap();
+    let completed = git_engine::continue_rebase_plan(path(&fixture), pause).unwrap();
+    assert_eq!(completed.sequencer_head_oid, target.to_string());
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    assert!(git_engine::list_rebase_recoveries(path(&fixture)).unwrap().entries.is_empty());
+}
+
+#[test]
+fn fast_forward_preserves_unrelated_ignored_files() {
+    let fixture = BareRemoteFixture::new("pull-ignored-noncollision");
+    let ignored = fixture.local.workdir().unwrap().join("build-cache.bin");
+    std::fs::write(fixture.local.path().join("info/exclude"), "build-cache.bin\n").unwrap();
+    std::fs::write(&ignored, b"local ignored bytes").unwrap();
+    assert!(fixture.local.is_path_ignored(Path::new("build-cache.bin")).unwrap());
+    let target = fixture.advance_remote();
+    let outcome = pull(&fixture, PullPolicy::FastForwardOnly);
+    assert_eq!(outcome.status, PullStatus::FastForwarded);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    assert_eq!(std::fs::read(&ignored).unwrap(), b"local ignored bytes");
+    assert_eq!(
+        std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT
+    );
+    let including_ignored = fixture.local.statuses(None).unwrap();
+    assert_eq!(including_ignored.len(), 1);
+    let ignored_entry = including_ignored.get(0).unwrap();
+    assert_eq!(ignored_entry.status(), git2::Status::IGNORED);
+    assert_eq!(ignored_entry.path().unwrap(), "build-cache.bin");
+    let mut tracked_options = git2::StatusOptions::new();
+    tracked_options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(false);
+    assert_eq!(fixture.local.statuses(Some(&mut tracked_options)).unwrap().len(), 0);
+}
+
+#[test]
+fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
+    let fixture = BareRemoteFixture::new("pull-ignored-collision");
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let original_tree = fixture.local.find_commit(before).unwrap().tree_id();
+    let ignored = fixture.local.workdir().unwrap().join("build-cache.bin");
+    std::fs::write(fixture.local.path().join("info/exclude"), "build-cache.bin\n").unwrap();
+    std::fs::write(&ignored, b"local ignored bytes").unwrap();
+    assert!(fixture.local.is_path_ignored(Path::new("build-cache.bin")).unwrap());
+    let parent = fixture.remote.find_commit(before).unwrap();
+    let mut builder = fixture.remote.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    let blob = fixture.remote.blob(b"incoming tracked bytes").unwrap();
+    builder.insert("build-cache.bin", blob, 0o100644).unwrap();
+    let tree = fixture.remote.find_tree(builder.write().unwrap()).unwrap();
+    let signature = common::test_signature();
+    let target = fixture
+        .remote
+        .commit(Some(MAIN_REF), &signature, &signature, "add ignored path", &tree, &[&parent])
+        .unwrap();
+    let error = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &Credentials::default(),
+        &|| false,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Rebase { .. }));
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(fixture.local.index().unwrap().write_tree().unwrap(), original_tree);
+    assert_eq!(std::fs::read(&ignored).unwrap(), b"local ignored bytes");
+    let pause = retained_pause(&fixture);
+    std::fs::remove_file(&ignored).unwrap();
+    let completed = git_engine::continue_rebase_plan(path(&fixture), pause).unwrap();
+    assert_eq!(completed.sequencer_head_oid, target.to_string());
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    assert_eq!(std::fs::read(&ignored).unwrap(), b"incoming tracked bytes");
+}

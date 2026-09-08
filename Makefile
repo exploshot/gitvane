@@ -1,16 +1,37 @@
-SHELL := /bin/bash
+SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-DAGGER_ENGINE_REMOTE := tcp://internal-host.example:1234
-DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(DAGGER_ENGINE_REMOTE))
+DAGGER_ENV_FILES := .env.dagger .env.dagger.local
+read-dagger-var = $(strip $(shell for f in $(DAGGER_ENV_FILES); do if [ -f "$$f" ]; then sed -n 's/^export $(1)="\(.*\)"$$/\1/p' "$$f"; fi; done | tail -n1))
+
+DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
+DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
+
+DAGGER_ENGINE_OPTIONAL :=
+ifeq ($(origin DAGGER_ENGINE),command line)
+DAGGER_ENGINE_OPTIONAL := yes
+endif
+ifeq ($(origin DAGGER_RUN),command line)
+DAGGER_ENGINE_OPTIONAL := yes
+endif
+
+ifeq ($(DAGGER_ENGINE)$(DAGGER_ENGINE_OPTIONAL),)
+$(error no Dagger engine: export _EXPERIMENTAL_DAGGER_RUNNER_HOST, name one in .env.dagger, or pass DAGGER_ENGINE= for a local one)
+endif
+
 export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
+ifeq ($(DAGGER_ENGINE),)
+unexport DOCKER_HOST
+else ifneq ($(DAGGER_DOCKER_HOST),)
+export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
+endif
 
 DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile typecheck lint-fe gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-sql-schema typecheck lint-fe gate-lock-acquire gate-lock-release
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -42,6 +63,28 @@ generate-web-lockfile:
 
 generate-cargo-lockfile:
 	$(call export-lockfile,Cargo.lock,cargo-lock)
+
+generate-sql-schema:
+	$(call export-lockfile,crates/store/src/sql/schema.rs,sql-schema)
+
+generate-tauri-mcp-lockfile:
+	$(call export-lockfile,tools/tauri-mcp/pnpm-lock.yaml,tauri-mcp-lock)
+
+generate-tauri-mcp-cargo-lockfile:
+	$(call export-lockfile,Cargo.lock,tauri-mcp-cargo-lock)
+
+test-tauri-mcp:
+	$(DAGGER_RUN) tauri-mcp-tests --source=.
+
+check-tauri-mcp:
+	$(DAGGER_RUN) tauri-mcp-rust --source=.
+
+test-fe:
+	$(DAGGER_RUN) vitest --source=.
+
+.PHONY: test-ci
+test-ci:
+	$(DAGGER_RUN) ci-tests --source=.
 
 typecheck:
 	$(DAGGER_RUN) typecheck --source=.
@@ -80,7 +123,7 @@ verify: gate-lock-acquire
 		git rev-parse HEAD > .gate.sha; \
 		echo "GATE GREEN"; \
 	else \
-		{ echo "GATE RED"; echo "failing tests:"; grep -E "FAILED|^FAIL |Error: exit code:" "$(GATE_RAW_LOG)" || echo "  (see log below)"; echo "---"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
+		{ python3 tools/agent-queue/agentq_gate.py summary "$(GATE_RAW_LOG)"; echo "---"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		echo "GATE RED"; \
 		exit 1; \

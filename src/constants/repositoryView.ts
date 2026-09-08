@@ -1,7 +1,7 @@
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { REBASE_COPY } from '@/constants/rebase'
 import type { IconName } from '@/constants/shell'
-import type { DiffFileStatus, DiffLineOrigin } from '@/types/generated/bindings'
+import type { DiffLineOrigin } from '@/types/generated/bindings'
 
 export type RefTone = 'head' | 'tracked' | 'untracked' | 'remote' | 'tag' | 'pending'
 export type WorkspaceTone = 'muted' | 'current' | 'accent' | 'tag'
@@ -51,14 +51,6 @@ export const AVATAR_SIZES = {
   detail: 'h-gc-26 w-gc-26 text-gc-10',
   rail: 'h-gc-30 w-gc-30 text-gc-11',
 } as const
-
-export const DIFF_STATUS_LETTERS = {
-  added: 'A', modified: 'M', deleted: 'D', renamed: 'R', copied: 'C',
-} as const satisfies Record<DiffFileStatus, string>
-
-export const DIFF_STATUS_TONES = {
-  added: 'text-green', modified: 'text-amber', deleted: 'text-red', renamed: 'text-blue', copied: 'text-ac2',
-} as const satisfies Record<DiffFileStatus, string>
 
 export const DIFF_ORIGIN_TONES = {
   context: 'text-tx2',
@@ -110,9 +102,11 @@ export const REPOSITORY_SURFACES = [
   { id: 'graph', label: 'Commit graph', icon: 'repository' },
   { id: 'rebase', label: REBASE_COPY.heading, icon: 'branch' },
   { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
+  { id: 'compare', label: 'Compare revisions', icon: 'file' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']
+export const DEFAULT_REPOSITORY_SURFACE: RepositorySurface = 'graph'
 export const REPOSITORY_SURFACE_COPY = {
   navigation: 'Repository tools',
   manageWorktrees: 'Manage worktrees',
@@ -120,3 +114,6 @@ export const REPOSITORY_SURFACE_COPY = {
   preview: 'Result preview',
   noPreview: 'Prepare a rebase plan to preview the resulting commits.',
 } as const
+
+// Parked; enable or delete in Phase 2. See NGG-245.
+export const CHANGES_VIEW_ENABLED = false

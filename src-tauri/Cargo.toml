@@ -5,22 +5,43 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
+
 [build-dependencies]
 tauri-build = { workspace = true }
+serde_json = { workspace = true }
+shared-errors = { workspace = true }
 
 [dependencies]
+notify = { workspace = true }
 tauri = { workspace = true }
+tauri-plugin-deep-link = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
+tauri-plugin-mcp-bridge = { workspace = true, optional = true }
+tauri-plugin-opener = { workspace = true }
 tauri-specta = { workspace = true }
 specta = { workspace = true }
 specta-typescript = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }
 store = { workspace = true }
+providers = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+tauri-plugin-single-instance = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tokio-tungstenite = { workspace = true }
+
+[[test]]
+name = "mcp_authentication"
+path = "../tools/tauri-mcp/vendor/tauri-plugin-mcp-bridge/tests/authentication.rs"
+required-features = ["mcp-bridge"]

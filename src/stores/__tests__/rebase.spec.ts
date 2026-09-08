@@ -9,7 +9,7 @@ import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 const { commands } = vi.hoisted(() => ({ commands: {
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
-  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(),
+  executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(), abortRebase: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -36,6 +36,7 @@ beforeEach(() => {
     status: 'ok', data: candidate,
   }))
   commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: paused })
+  commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } })
 })
 
 async function prepared() {
@@ -48,6 +49,95 @@ async function prepared() {
 }
 
 describe('rebase store', () => {
+  it('restores the exact retained plan and pause into a fresh repository session', async () => {
+    const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
+    const store = useRebaseStore()
+    await store.loadRecoveries(path)
+    const session = store.sessionFor(path)
+    expect(session.recoveries).toHaveLength(1)
+    expect(session.plan).toEqual(plan)
+    expect(session.execution).toEqual(paused)
+    expect(session.recovery?.phase).toBe('edit')
+    expect(session.upstreamOid).toBe(plan.upstreamOid)
+    commands.continueRebasePlan.mockResolvedValue({ status: 'error', error: failure })
+    await store.continuePlan(path)
+    expect(commands.continueRebasePlan).toHaveBeenCalledWith(path, paused.pause)
+  })
+
+  it('requires current explicit abort confirmation and keeps retained data on failure', async () => {
+    const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
+    const store = useRebaseStore()
+    await store.loadRecoveries(path)
+    await store.confirmAbort(path)
+    expect(commands.abortRebase).not.toHaveBeenCalled()
+    store.requestAbort(path)
+    store.cancelAbort(path)
+    await store.confirmAbort(path)
+    expect(commands.abortRebase).not.toHaveBeenCalled()
+    store.requestAbort(path)
+    commands.abortRebase.mockResolvedValue({ status: 'error', error: failure })
+    await store.confirmAbort(path)
+    expect(commands.abortRebase).toHaveBeenCalledTimes(1)
+    expect(commands.abortRebase).toHaveBeenCalledWith(path, paused.pause)
+    expect(store.sessionFor(path).execution).toEqual(paused)
+    expect(store.sessionFor(path).recovery).toEqual(recovery)
+    expect(store.sessionFor(path).error).toEqual(failure)
+  })
+
+  it('invalidates abort confirmation on recovery refresh', async () => {
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: { plan, execution: paused,
+      phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' } }] } })
+    const store = useRebaseStore()
+    await store.loadRecoveries(path)
+    store.requestAbort(path)
+    expect(store.sessionFor(path).abortConfirmation).not.toBeNull()
+    await store.loadRecoveries(path)
+    await store.confirmAbort(path)
+    expect(commands.abortRebase).not.toHaveBeenCalled()
+  })
+
+  it('refuses continuation for an interrupted application and abort for publishing', async () => {
+    const store = useRebaseStore()
+    const recovery = { plan, execution: paused, phase: 'applying', canContinue: false, canAbort: true, detail: 'Inspect first' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
+    await store.loadRecoveries(path)
+    await store.continuePlan(path)
+    expect(commands.continueRebasePlan).not.toHaveBeenCalled()
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: { ...recovery, phase: 'publishing', canContinue: true, canAbort: false } }] } })
+    await store.loadRecoveries(path)
+    store.requestAbort(path)
+    await store.confirmAbort(path)
+    expect(commands.abortRebase).not.toHaveBeenCalled()
+  })
+
+  it('rejects malformed recovery capabilities and retains the previous validated list', async () => {
+    const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
+    const store = useRebaseStore()
+    commands.listRebaseRecoveries.mockResolvedValueOnce({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
+    await store.loadRecoveries(path)
+    commands.listRebaseRecoveries.mockResolvedValueOnce({ status: 'ok', data: { entries: [{ kind: 'available', value: { ...recovery, phase: 'aborted' } }] } })
+    await store.loadRecoveries(path)
+    expect(store.sessionFor(path).recoveries).toHaveLength(1)
+    expect(store.sessionFor(path).recoveries[0]).toEqual(recovery)
+    expect(store.sessionFor(path).recoveryError?.code).toBe('validation')
+  })
+
+  it('does not let a late discovery response replace a newer rebase operation', async () => {
+    let resolve!: (value: unknown) => void
+    commands.listRebaseRecoveries.mockReturnValue(new Promise(done => { resolve = done }))
+    const store = useRebaseStore()
+    const loading = store.loadRecoveries(path)
+    const session = store.sessionFor(path)
+    session.generation += 1
+    session.plan = { ...plan, headOid: 'newer-plan' }
+    resolve({ status: 'ok', data: { entries: [{ kind: 'available', value: { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' } }] } })
+    await loading
+    expect(session.plan.headOid).toBe('newer-plan')
+    expect(session.execution).toBeNull()
+  })
+
   it('round trips the runtime population of all six actions through the payload', async () => {
     const { store, session } = await prepared()
     session.plan = {

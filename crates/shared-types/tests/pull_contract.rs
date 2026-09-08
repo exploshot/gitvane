@@ -1,0 +1,44 @@
+use serde_json::{json, Value};
+use shared_types::{PullOutcome, PullPolicy, PullRequest, PullStatus};
+
+#[test]
+fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
+    assert!(serde_json::from_value::<PullRequest>(json!({})).is_err());
+    assert!(serde_json::from_value::<PullRequest>(json!({"policy":"reset"})).is_err());
+    assert!(serde_json::from_value::<PullRequest>(json!({"policy":"rebase","force":true})).is_err());
+    let policies = [PullPolicy::FastForwardOnly, PullPolicy::Rebase];
+    let serialized: Vec<Value> = policies
+        .iter()
+        .map(|policy| serde_json::to_value(PullRequest { policy: *policy }).unwrap())
+        .collect();
+    assert_eq!(serialized.len(), 2);
+    assert_eq!(serialized, vec![json!({"policy":"fastForwardOnly"}), json!({"policy":"rebase"})]);
+    let outcome = PullOutcome {
+        branch_name: None,
+        remote_name: None,
+        upstream_ref: None,
+        previous_oid: None,
+        target_oid: None,
+        head_oid: None,
+        status: PullStatus::Refused,
+        refusal_reason: None,
+        rebase: None,
+    };
+    let value = serde_json::to_value(outcome).unwrap();
+    let keys: Vec<_> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys.len(), 9);
+    assert_eq!(
+        keys,
+        [
+            "branchName",
+            "headOid",
+            "previousOid",
+            "rebase",
+            "refusalReason",
+            "remoteName",
+            "status",
+            "targetOid",
+            "upstreamRef"
+        ]
+    );
+}

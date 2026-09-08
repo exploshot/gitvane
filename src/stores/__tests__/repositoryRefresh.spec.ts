@@ -1,0 +1,230 @@
+import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { markRaw } from 'vue'
+
+import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { useRepositoryStore } from '@/stores/repository'
+import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(), stageFile: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const repoPath = '/repo'
+const current: Worktree = { path: repoPath, branchName: 'main', headOid: childCommit.sha, locked: false, prunable: false }
+const linked: Worktree = { ...current, path: '/linked', branchName: 'feature' }
+const dirty: RepositoryStatus = { head: 'main', headSha: rootCommit.sha, detached: false, entries: [{ path: 'source.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] }
+const clean: RepositoryStatus = { ...dirty, headSha: childCommit.sha, entries: [] }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
+  localStorage.clear()
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit, rootCommit] })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: clean })
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [current, linked] })
+  commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+    const worktree = [current, linked].find(value => value.path === path)
+    if (worktree === undefined) throw new Error('Unknown fixture worktree')
+    return { status: 'ok', data: { worktree, isCurrent: path === repoPath, status: clean } }
+  })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+})
+
+function ready() {
+  const store = useRepositoryStore()
+  store.$patch({ repoPath, loadState: 'ready', commitGraph: [rootCommit], branches: [makeBranch('main', rootCommit.sha)], status: dirty,
+    selectedSha: rootCommit.sha, selectedPath: 'after.ts', commitDiffLoadState: 'ready', commitDiffFiles: markRaw([diffFile]),
+    worktreeLoadState: 'ready', worktreeRows: [{ worktree: linked, state: { worktree: linked, isCurrent: false, status: dirty }, error: null }],
+  })
+  return store
+}
+
+describe('repository refresh reconciliation', () => {
+  it('coalesces refreshes, retains the view during reads, and adopts externally committed clean state', async () => {
+    const store = ready()
+    const deferredGraph = deferred<unknown>()
+    commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
+    const oldGraph = store.commitGraph
+    const oldStatus = store.status
+    const oldDiff = store.commitDiffFiles
+    const first = store.refreshRepository()
+    const second = store.refreshRepository()
+    expect(store.refreshState).toBe('loading')
+    expect(store.loadState).toBe('ready')
+    expect(store.commitGraph).toBe(oldGraph)
+    expect(store.status).toBe(oldStatus)
+    expect(store.commitDiffFiles).toBe(oldDiff)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
+    deferredGraph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    expect(await first).toBe(true)
+    expect(await second).toBe(true)
+    expect(store.commitGraph).toHaveLength(2)
+    expect(store.commitGraph[0]!.sha).toBe(childCommit.sha)
+    expect(oldStatus!.entries.length).toBeGreaterThan(0)
+    expect(store.status).toEqual(clean)
+    expect(store.worktreeRows).toHaveLength(2)
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.filter(row => !row.state?.isCurrent).length)
+    expect(commands.getWorktreeState).not.toHaveBeenCalledWith(repoPath, repoPath)
+    expect(store.worktreeRows.every(row => row.state?.status.entries.length === 0)).toBe(true)
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(store.selectedPath).toBe('after.ts')
+    expect(store.commitDiffFiles).toBe(oldDiff)
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshRevision).toBe(1)
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
+  })
+
+  it('retains unchanged graph and metadata identities without examining immutable diff content', async () => {
+    const store = ready()
+    await store.refreshRepository()
+    const graph = store.commitGraph
+    const branches = store.branches
+    const status = store.status
+    const rows = store.worktreeRows
+    const diff = store.commitDiffFiles
+    Object.defineProperty(diffFile, 'toJSON', { configurable: true, value: () => { throw new Error('Do not serialize immutable diff payloads') } })
+    try {
+      expect(await store.refreshRepository()).toBe(true)
+      expect(store.commitGraph).toBe(graph)
+      expect(store.branches).toBe(branches)
+      expect(store.status).toBe(status)
+      expect(store.worktreeRows).toBe(rows)
+      expect(store.commitDiffFiles).toBe(diff)
+      expect(store.refreshRevision).toBe(2)
+    } finally {
+      Reflect.deleteProperty(diffFile, 'toJSON')
+    }
+  })
+
+  it.each(['error', 'rejection', 'invalid'] as const)('keeps the last visible snapshot on refresh %s', async (failure) => {
+    const store = ready()
+    const oldGraph = store.commitGraph
+    const oldStatus = store.status
+    if (failure === 'error') commands.getCommitGraph.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Repository unavailable' } })
+    if (failure === 'rejection') commands.getCommitGraph.mockRejectedValue(new Error('Disconnected'))
+    if (failure === 'invalid') commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { ...clean, entries: [null] } })
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.refreshState).toBe('error')
+    expect(store.refreshError?.code).toBe(failure === 'error' ? 'git' : failure === 'rejection' ? 'ipc' : 'validation')
+    if (failure === 'invalid') expect(store.refreshError?.message).toBe(SHELL_COPY.invalidDto)
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(store.commitGraph).toBe(oldGraph)
+    expect(store.status).toBe(oldStatus)
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(store.refreshRevision).toBe(0)
+  })
+
+  it('clears a selection that disappeared from the loaded graph and invalidates its pending diff', async () => {
+    const store = ready()
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit] })
+    const generation = store.commitDiffGeneration
+    expect(store.commitDiffFiles.length).toBeGreaterThan(0)
+    expect(await store.refreshRepository()).toBe(true)
+    expect(store.selectedSha).toBeNull()
+    expect(store.selectedPath).toBeNull()
+    expect(store.commitDiffFiles).toHaveLength(0)
+    expect(store.commitDiffGeneration).toBeGreaterThan(generation)
+    expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownCommit)
+  })
+
+  it('preserves the latest selection made while a refresh is in flight', async () => {
+    const store = ready()
+    store.commitGraph = [childCommit, rootCommit]
+    const graph = deferred<unknown>()
+    commands.getCommitGraph.mockReturnValue(graph.promise)
+    const refresh = store.refreshRepository()
+    await store.selectCommit(childCommit.sha)
+    await store.selectPath('after.ts')
+    const diff = store.commitDiffFiles
+    expect(diff).toHaveLength(1)
+    expect(store.selectedDiffFile).toBe(diff[0])
+    expect(store.commitDiffLoadState).toBe('ready')
+    graph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    expect(await refresh).toBe(true)
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('after.ts')
+    expect(store.commitDiffFiles).toBe(diff)
+  })
+
+  it.each(['navigation', 'repository', 'status', 'worktrees'] as const)('rejects a refresh superseded by %s', async (change) => {
+    const store = ready()
+    const graph = deferred<unknown>()
+    commands.getCommitGraph.mockReturnValueOnce(graph.promise)
+    const refresh = store.refreshRepository()
+    if (change === 'navigation') store.cancelRepositoryRefresh()
+    if (change === 'repository') await store.loadRepository('/other')
+    if (change === 'status') await store.refreshStagingStatus()
+    if (change === 'worktrees') await store.loadWorktrees()
+    const expectedGraph = store.commitGraph
+    const expectedStatus = store.status
+    graph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    expect(await refresh).toBe(false)
+    expect(store.commitGraph).toBe(expectedGraph)
+    expect(store.status).toBe(expectedStatus)
+    expect(store.refreshState).not.toBe('loading')
+    expect(store.refreshRevision).toBe(0)
+  })
+
+  it('lets a user mutation invalidate background reads and skips refresh during its pending operation', async () => {
+    const store = ready()
+    const graph = deferred<unknown>()
+    const mutation = deferred<Result<null, IpcError>>()
+    commands.getCommitGraph.mockReturnValue(graph.promise)
+    commands.stageFile.mockReturnValue(mutation.promise)
+    const refresh = store.refreshRepository()
+    const stage = store.mutateFile('source.ts', 'stage')
+    expect(commands.stageFile).toHaveBeenCalledTimes(1)
+    expect(await store.refreshRepository()).toBe(false)
+    graph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    expect(await refresh).toBe(false)
+    mutation.resolve({ status: 'error', error: { code: 'staging', message: 'User mutation result' } })
+    await stage
+    expect(store.stagingError?.message).toBe('User mutation result')
+    expect(store.commitGraph).toEqual([rootCommit])
+    expect(store.refreshRevision).toBe(0)
+  })
+
+  it('records unavailable worktree status explicitly instead of inventing a clean snapshot', async () => {
+    const store = ready()
+    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Missing worktree' } })
+    expect(await store.refreshRepository()).toBe(true)
+    expect(store.worktreeRows).toHaveLength(2)
+    const failedRows = store.worktreeRows.filter(row => row.worktree.path !== repoPath)
+    expect(failedRows.length).toBeGreaterThan(0)
+    expect(failedRows.every(row => row.state === null && row.error?.code === 'worktree')).toBe(true)
+    expect(store.worktreeRows.find(row => row.worktree.path === repoPath)?.state?.status).toEqual(clean)
+  })
+
+  it('preserves a working comparison during background loading but prevents hunk mutation', async () => {
+    const store = ready()
+    store.diffFiles = markRaw([diffFile])
+    store.diffLoadState = 'ready'
+    const previous = store.diffFiles
+    const response = deferred<unknown>()
+    commands.listDiffFiles.mockReturnValue(response.promise)
+    const pending = store.loadDiff(true)
+    expect(store.diffFiles).toBe(previous)
+    expect(store.diffLoadState).toBe('loading')
+    await store.mutateHunk('opaque-selection', 'stage')
+    expect(store.stagingError?.code).toBe('validation')
+    response.resolve({ status: 'ok', data: [] })
+    await pending
+    expect(store.diffFiles).toHaveLength(0)
+    expect(store.diffLoadState).toBe('ready')
+  })
+})

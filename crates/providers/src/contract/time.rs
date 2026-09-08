@@ -1,0 +1,177 @@
+use serde_json::Value;
+use shared_errors::Result;
+
+use crate::wire::{present, rejected, MAX_TIMESTAMP_BYTES};
+
+const DATE_LENGTH: usize = 10;
+const MINIMUM_LENGTH: usize = 20;
+const DATE_SEPARATOR: char = '-';
+const TIME_SEPARATOR: char = ':';
+const DATE_TIME_SEPARATOR: u8 = b'T';
+const ZULU: u8 = b'Z';
+const PLUS: u8 = b'+';
+const MINUS: u8 = b'-';
+const FRACTION_SEPARATOR: u8 = b'.';
+const SECONDS_PER_MINUTE: i64 = 60;
+const SECONDS_PER_HOUR: i64 = 3_600;
+const SECONDS_PER_DAY: i64 = 86_400;
+const DAYS_PER_ERA: i64 = 146_097;
+const YEARS_PER_ERA: i64 = 400;
+const DAYS_PER_YEAR: i64 = 365;
+const UNIX_EPOCH_DAY_OFFSET: i64 = 719_468;
+const MARCH_SHIFT: i64 = 3;
+const MONTH_WRAP: i64 = 9;
+const MONTH_NUMERATOR: i64 = 153;
+const MONTH_BIAS: i64 = 2;
+const MONTH_DENOMINATOR: i64 = 5;
+const MAX_MONTH: i64 = 12;
+const LONG_MONTH_DAYS: i64 = 31;
+const SHORT_MONTH_DAYS: i64 = 30;
+const FEBRUARY_DAYS: i64 = 28;
+const MAX_HOUR: i64 = 23;
+const MAX_MINUTE: i64 = 59;
+const MAX_SECOND: i64 = 60;
+const MAX_OFFSET_HOURS: i64 = 23;
+const MIN_YEAR: i64 = 1_970;
+const MAX_YEAR: i64 = 9_999;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Timestamp {
+    epoch_seconds: i64,
+    raw: String,
+}
+
+impl Timestamp {
+    pub fn parse(raw: &str, field: &str) -> Result<Self> {
+        let bytes = raw.as_bytes();
+        if raw.len() < MINIMUM_LENGTH || raw.len() > MAX_TIMESTAMP_BYTES || !raw.is_ascii() {
+            return Err(rejected(field));
+        }
+        let (date, remainder) = raw.split_at(DATE_LENGTH);
+        if bytes.get(DATE_LENGTH) != Some(&DATE_TIME_SEPARATOR) {
+            return Err(rejected(field));
+        }
+        let (year, month, day) = calendar_date(date, field)?;
+        let (clock, offset_seconds) = split_offset(&remainder[1..], field)?;
+        let (hour, minute, second) = clock_time(clock, field)?;
+        let days = days_from_civil(year, month, day);
+        let epoch_seconds =
+            days * SECONDS_PER_DAY + hour * SECONDS_PER_HOUR + minute * SECONDS_PER_MINUTE + second
+                - offset_seconds;
+        Ok(Self { epoch_seconds, raw: raw.to_owned() })
+    }
+
+    pub fn from_field(value: &Value, field: &str) -> Result<Self> {
+        let raw = present(value, field)?.as_str().ok_or_else(|| rejected(field))?;
+        Self::parse(raw, field)
+    }
+
+    pub fn optional_from_field(value: &Value, field: &str) -> Result<Option<Self>> {
+        match value.get(field) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(raw)) => Self::parse(raw, field).map(Some),
+            Some(_) => Err(rejected(field)),
+        }
+    }
+
+    pub fn epoch_seconds(&self) -> i64 {
+        self.epoch_seconds
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.raw
+    }
+
+    pub fn is_older_than(&self, other: &Self, tolerance_seconds: i64) -> bool {
+        other.epoch_seconds - self.epoch_seconds > tolerance_seconds
+    }
+}
+
+fn calendar_date(date: &str, field: &str) -> Result<(i64, i64, i64)> {
+    let mut parts = date.split(DATE_SEPARATOR);
+    let year = numeric(parts.next(), 4, field)?;
+    let month = numeric(parts.next(), 2, field)?;
+    let day = numeric(parts.next(), 2, field)?;
+    let in_range = (MIN_YEAR..=MAX_YEAR).contains(&year)
+        && (1..=MAX_MONTH).contains(&month)
+        && (1..=match month {
+            2 => FEBRUARY_DAYS + i64::from(year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)),
+            4 | 6 | 9 | 11 => SHORT_MONTH_DAYS,
+            _ => LONG_MONTH_DAYS,
+        })
+            .contains(&day)
+        && parts.next().is_none();
+    if !in_range {
+        return Err(rejected(field));
+    }
+    Ok((year, month, day))
+}
+
+fn clock_time(clock: &str, field: &str) -> Result<(i64, i64, i64)> {
+    let without_fraction =
+        match clock.as_bytes().iter().position(|byte| *byte == FRACTION_SEPARATOR) {
+            Some(position) => {
+                let (head, tail) = clock.split_at(position);
+                if tail.len() < 2 || !tail[1..].bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(rejected(field));
+                }
+                head
+            }
+            None => clock,
+        };
+    let mut parts = without_fraction.split(TIME_SEPARATOR);
+    let hour = numeric(parts.next(), 2, field)?;
+    let minute = numeric(parts.next(), 2, field)?;
+    let second = numeric(parts.next(), 2, field)?;
+    let in_range =
+        hour <= MAX_HOUR && minute <= MAX_MINUTE && second <= MAX_SECOND && parts.next().is_none();
+    if !in_range {
+        return Err(rejected(field));
+    }
+    Ok((hour, minute, second))
+}
+
+fn split_offset<'a>(remainder: &'a str, field: &str) -> Result<(&'a str, i64)> {
+    let bytes = remainder.as_bytes();
+    let last = bytes.last().ok_or_else(|| rejected(field))?;
+    if *last == ZULU {
+        return Ok((&remainder[..remainder.len() - 1], 0));
+    }
+    let position = bytes
+        .iter()
+        .rposition(|byte| *byte == PLUS || *byte == MINUS)
+        .ok_or_else(|| rejected(field))?;
+    let (clock, offset) = remainder.split_at(position);
+    let sign = if offset.as_bytes().first() == Some(&MINUS) { -1 } else { 1 };
+    let digits = &offset[1..];
+    let normalized = digits.replace(TIME_SEPARATOR, "");
+    if normalized.len() != 4 {
+        return Err(rejected(field));
+    }
+    let hours = numeric(Some(&normalized[..2]), 2, field)?;
+    let minutes = numeric(Some(&normalized[2..]), 2, field)?;
+    if hours > MAX_OFFSET_HOURS || minutes > MAX_MINUTE {
+        return Err(rejected(field));
+    }
+    Ok((clock, sign * (hours * SECONDS_PER_HOUR + minutes * SECONDS_PER_MINUTE)))
+}
+
+fn numeric(part: Option<&str>, width: usize, field: &str) -> Result<i64> {
+    let digits = part.ok_or_else(|| rejected(field))?;
+    if digits.len() != width || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(rejected(field));
+    }
+    digits.parse::<i64>().map_err(|_| rejected(field))
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let shifted_year = if month <= MONTH_BIAS { year - 1 } else { year };
+    let era = if shifted_year >= 0 { shifted_year } else { shifted_year - (YEARS_PER_ERA - 1) }
+        / YEARS_PER_ERA;
+    let year_of_era = shifted_year - era * YEARS_PER_ERA;
+    let shifted_month = if month > MONTH_BIAS { month - MARCH_SHIFT } else { month + MONTH_WRAP };
+    let day_of_year = (MONTH_NUMERATOR * shifted_month + MONTH_BIAS) / MONTH_DENOMINATOR + day - 1;
+    let day_of_era =
+        year_of_era * DAYS_PER_YEAR + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * DAYS_PER_ERA + day_of_era - UNIX_EPOCH_DAY_OFFSET
+}

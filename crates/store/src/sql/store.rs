@@ -1,0 +1,314 @@
+use diesel::prelude::*;
+use shared_errors::Result;
+
+use crate::sql::error::{unwrap_transaction, SqlTransactionError};
+use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::records::{
+    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+};
+use crate::sql::repositories::draft_comment::DraftCommentRepository;
+use crate::sql::repositories::provider_account::ProviderAccountRepository;
+use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
+use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
+use crate::sql::repositories::repository::RepositoryRepository;
+use crate::sql::repositories::review_draft::ReviewDraftRepository;
+use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
+use crate::sql::repositories::worktree::WorktreeRepository;
+use crate::sql::tables::{
+    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE,
+    REPOSITORY_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+};
+use crate::sql::types::{
+    AnchorState, CommitOid, LocalDirectoryPath, RecordId, ReviewDraftState, StoredProviderKind,
+};
+
+const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
+const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
+const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
+const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
+const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
+const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
+const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
+const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
+const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
+
+pub fn upsert_repository(
+    connection: &mut SqliteConnection,
+    record: &RepositoryRecord,
+) -> Result<()> {
+    unwrap_transaction(
+        UPSERT_REPOSITORY_OPERATION,
+        REPOSITORY_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            RepositoryRepository::upsert(connection, record)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn list_repositories(connection: &mut SqliteConnection) -> Result<Vec<RepositoryRecord>> {
+    RepositoryRepository::list(connection)
+}
+
+pub fn find_repository(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<RepositoryRecord>> {
+    RepositoryRepository::find(connection, id)
+}
+
+pub fn find_repository_by_canonical_git_dir(
+    connection: &mut SqliteConnection,
+    canonical_git_dir: &LocalDirectoryPath,
+) -> Result<Option<RepositoryRecord>> {
+    RepositoryRepository::find_by_canonical_git_dir(connection, canonical_git_dir)
+}
+
+pub fn upsert_worktree(connection: &mut SqliteConnection, record: &WorktreeRecord) -> Result<()> {
+    unwrap_transaction(
+        UPSERT_WORKTREE_OPERATION,
+        WORKTREE_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            WorktreeRepository::upsert(connection, record)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn list_worktrees(
+    connection: &mut SqliteConnection,
+    repository_id: &RecordId,
+) -> Result<Vec<WorktreeRecord>> {
+    WorktreeRepository::list_for_repository(connection, repository_id)
+}
+
+pub fn find_worktree(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<WorktreeRecord>> {
+    WorktreeRepository::find(connection, id)
+}
+
+pub fn upsert_provider_account(
+    connection: &mut SqliteConnection,
+    record: &ProviderAccountRecord,
+) -> Result<()> {
+    unwrap_transaction(
+        UPSERT_PROVIDER_ACCOUNT_OPERATION,
+        PROVIDER_ACCOUNT_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            ProviderAccountRepository::upsert(connection, record)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn list_provider_accounts(
+    connection: &mut SqliteConnection,
+) -> Result<Vec<ProviderAccountRecord>> {
+    ProviderAccountRepository::list(connection)
+}
+
+pub fn find_provider_account(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<ProviderAccountRecord>> {
+    ProviderAccountRepository::find(connection, id)
+}
+
+pub fn find_provider_account_by_natural_key(
+    connection: &mut SqliteConnection,
+    provider_kind: StoredProviderKind,
+    host: &str,
+    remote_account_id: &str,
+) -> Result<Option<ProviderAccountRecord>> {
+    ProviderAccountRepository::find_by_natural_key(
+        connection,
+        provider_kind,
+        host,
+        remote_account_id,
+    )
+}
+
+pub fn upsert_provider_repository(
+    connection: &mut SqliteConnection,
+    record: &ProviderRepositoryRecord,
+) -> Result<()> {
+    unwrap_transaction(
+        UPSERT_PROVIDER_REPOSITORY_OPERATION,
+        PROVIDER_REPOSITORY_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            ProviderRepositoryRepository::upsert(connection, record)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn list_provider_repositories(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+) -> Result<Vec<ProviderRepositoryRecord>> {
+    ProviderRepositoryRepository::list_for_account(connection, provider_account_id)
+}
+
+pub fn find_provider_repository(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<ProviderRepositoryRecord>> {
+    ProviderRepositoryRepository::find(connection, id)
+}
+
+pub fn upsert_pull_request(
+    connection: &mut SqliteConnection,
+    record: &PullRequestRecord,
+) -> Result<HeadReconciliation> {
+    unwrap_transaction(
+        UPSERT_PULL_REQUEST_OPERATION,
+        PULL_REQUEST_TABLE,
+        connection.transaction::<HeadReconciliation, SqlTransactionError, _>(|connection| {
+            PullRequestRepository::upsert_metadata(connection, record)?;
+            let reconciliation = PullRequestRepository::reconcile_head(
+                connection,
+                &record.id,
+                &record.head_oid,
+                record.fetched_at,
+            )?;
+            Ok(reconciliation)
+        }),
+    )
+}
+
+pub fn advance_pull_request_head(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+    head_oid: &CommitOid,
+    observed_at: i64,
+) -> Result<HeadReconciliation> {
+    unwrap_transaction(
+        ADVANCE_HEAD_OPERATION,
+        PULL_REQUEST_TABLE,
+        connection.transaction::<HeadReconciliation, SqlTransactionError, _>(|connection| {
+            let reconciliation = PullRequestRepository::reconcile_head(
+                connection,
+                pull_request_id,
+                head_oid,
+                observed_at,
+            )?;
+            Ok(reconciliation)
+        }),
+    )
+}
+
+pub fn list_pull_requests(
+    connection: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<PullRequestRecord>> {
+    PullRequestRepository::list_for_provider_repository(connection, provider_repository_id)
+}
+
+pub fn find_pull_request(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<PullRequestRecord>> {
+    PullRequestRepository::find(connection, id)
+}
+
+pub fn save_review_draft(
+    connection: &mut SqliteConnection,
+    draft: &ReviewDraftRecord,
+    comments: &[DraftCommentRecord],
+) -> Result<usize> {
+    unwrap_transaction(
+        SAVE_REVIEW_DRAFT_OPERATION,
+        REVIEW_DRAFT_TABLE,
+        connection.transaction::<usize, SqlTransactionError, _>(|connection| {
+            draft.validated()?;
+            for comment in comments {
+                comment.validated_for(draft)?;
+            }
+            ReviewDraftRepository::save_metadata(connection, draft)?;
+            let written = DraftCommentRepository::replace_for_draft(
+                connection,
+                &draft.id,
+                &draft.head_oid,
+                comments,
+            )?;
+            Ok(written)
+        }),
+    )
+}
+
+pub fn find_review_draft(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<ReviewDraftRecord>> {
+    ReviewDraftRepository::find(connection, id)
+}
+
+pub fn list_review_drafts_for_pull_request(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+) -> Result<Vec<ReviewDraftRecord>> {
+    ReviewDraftRepository::list_for_pull_request(connection, pull_request_id)
+}
+
+pub fn list_review_drafts_by_state(
+    connection: &mut SqliteConnection,
+    state: ReviewDraftState,
+) -> Result<Vec<ReviewDraftRecord>> {
+    ReviewDraftRepository::list_by_state(connection, state)
+}
+
+pub fn append_draft_comment(
+    connection: &mut SqliteConnection,
+    comment: &DraftCommentRecord,
+) -> Result<AnchorState> {
+    unwrap_transaction(
+        APPEND_DRAFT_COMMENT_OPERATION,
+        DRAFT_COMMENT_TABLE,
+        connection.transaction::<AnchorState, SqlTransactionError, _>(|connection| {
+            let anchor_state = DraftCommentRepository::append(connection, comment)?;
+            Ok(anchor_state)
+        }),
+    )
+}
+
+pub fn list_draft_comments(
+    connection: &mut SqliteConnection,
+    review_draft_id: &RecordId,
+) -> Result<Vec<StoredDraftComment>> {
+    DraftCommentRepository::list_for_draft(connection, review_draft_id)
+}
+
+pub fn count_draft_comments(
+    connection: &mut SqliteConnection,
+    review_draft_id: &RecordId,
+) -> Result<i64> {
+    DraftCommentRepository::count_for_draft(connection, review_draft_id)
+}
+
+pub fn upsert_saved_pr_view(
+    connection: &mut SqliteConnection,
+    record: &SavedPrViewRecord,
+) -> Result<()> {
+    unwrap_transaction(
+        UPSERT_SAVED_PR_VIEW_OPERATION,
+        SAVED_PR_VIEW_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            SavedPrViewRepository::upsert(connection, record)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn load_saved_pr_views(connection: &mut SqliteConnection) -> Result<SavedPrViewLoad> {
+    SavedPrViewRepository::load(connection)
+}
+
+pub fn find_saved_pr_view(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+) -> Result<Option<SavedPrViewRecord>> {
+    SavedPrViewRepository::find(connection, id)
+}

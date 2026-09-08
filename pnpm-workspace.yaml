@@ -1,2 +1,6 @@
 packages:
   - '.'
+ignoreScripts: true
+verifyStoreIntegrity: true
+verifyDepsBeforeRun: error
+pmOnFail: error

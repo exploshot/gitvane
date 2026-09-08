@@ -167,6 +167,12 @@ fn write_failure_recovers(kind: io::ErrorKind) {
         .unwrap();
     let transaction = database.begin_write().unwrap();
     transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
+    transaction.open_table(store::CACHE_ENTRY_BYTES_TABLE).unwrap();
+    transaction
+        .open_table(store::CACHE_TOTAL_BYTES_TABLE)
+        .unwrap()
+        .insert(b"".as_slice(), 0)
+        .unwrap();
     transaction.commit().unwrap();
     fail.store(true, Ordering::SeqCst);
     let key = store::commit_graph_cache_key("repository", &[]);

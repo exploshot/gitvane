@@ -1,0 +1,1090 @@
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::sync::Once;
+
+use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, Signature, WorktreeAddOptions};
+use shared_errors::Error;
+use shared_types::{
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
+    SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrl, SubmoduleUrlScheme,
+};
+
+const HEAD_REF: &str = "HEAD";
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const PARENT_DIRECTORY: &str = "parent";
+const OUTSIDE_DIRECTORY: &str = "outside";
+const LINKED_DIRECTORY: &str = "linked";
+const LINKED_WORKTREE_NAME: &str = "linked";
+const REAL_DIRECTORY: &str = "real";
+const LINK_DIRECTORY: &str = "link";
+const GITMODULES_FILE: &str = ".gitmodules";
+const PLANTED_GITMODULES: &str = "planted-gitmodules";
+const GIT_MARKER: &str = ".git";
+const INDEX_FILE: &str = "index";
+const CONFIG_FILE: &str = "config";
+const README_FILE: &str = "README.md";
+const README_BODY: &str = "parent\n";
+const CHILD_FILE: &str = "child.txt";
+const CHILD_BODY: &str = "child body\n";
+const CHILD_BODY_LONGER: &str = "child body with more text\n";
+const UNTRACKED_FILE: &str = "untracked.txt";
+const UNTRACKED_BODY: &str = "scratch\n";
+const PARENT_COMMIT: &str = "parent commit";
+const CHILD_COMMIT: &str = "child commit";
+const AUTOCRLF_KEY: &str = "core.autocrlf";
+const AUTOCRLF_DISABLED: &str = "false";
+const WORKTREE_KEY: &str = "core.worktree";
+const GITDIR_PREFIX: &str = "gitdir: ";
+const MODULES_DIRECTORY: &str = ".git/modules";
+const DELTA_GITDIR_PREFIX: &str = "../../";
+const DELTA_WORKTREE_PREFIX: &str = "../../../";
+
+const GITLINK_MODE: u32 = 0o160_000;
+const INDEX_STAGE_SHIFT: u16 = 12;
+const STAGE_MERGED: u16 = 0;
+const STAGE_BASE: u16 = 1;
+const STAGE_OURS: u16 = 2;
+const STAGE_THEIRS: u16 = 3;
+
+const MAX_SUBMODULE_ENTRIES: usize = 256;
+const OVERFLOW_GITLINK_COUNT: usize = 300;
+const OVERFLOW_PATH_PREFIX: &str = "vendor/child-";
+const OVERLONG_PATH_BYTES: usize = 1_100;
+const OVERLONG_PATH_CHARACTER: &str = "a";
+const MINIMUM_LISTED_ENTRIES: usize = 1;
+const MINIMUM_REPORTED_ISSUES: usize = 1;
+const MINIMUM_CHECKPOINT_CALLS: usize = 4;
+const CANCEL_AFTER_CALLS: usize = 3;
+const REJECTED_DECLARATION_COUNT: usize = 2;
+const DECLARED_PAIR_COUNT: usize = 2;
+const DECLARED_TRIPLE_COUNT: usize = 3;
+const SINGLE_ENTRY_COUNT: usize = 1;
+const NO_FINDINGS: u32 = 0;
+const ONE_FINDING: u32 = 1;
+
+const ALPHA_NAME: &str = "alpha";
+const ALPHA_ALIAS_NAME: &str = "alpha-again";
+const ALPHA_PATH: &str = "libs/alpha";
+const ALPHA_PARENT: &str = "libs";
+const BETA_NAME: &str = "beta";
+const BETA_PATH: &str = "vendor/beta";
+const GAMMA_NAME: &str = "gamma";
+const GAMMA_PATH: &str = "libs/gamma";
+const DELTA_NAME: &str = "delta";
+const DELTA_PATH: &str = "libs/delta";
+const DEEP_NAME: &str = "deep";
+const DEEP_PATH: &str = "libs/nested/deep";
+const CONTAINED_PATH: &str = "contained";
+const ESCAPING_NAME: &str = "escape";
+const ESCAPING_PATH: &str = "../escape";
+const DOTGIT_NAME: &str = "dotgit";
+const DOTGIT_PATH: &str = ".git/hooks";
+const OVERLONG_NAME: &str = "overlong";
+
+const HTTPS_URL: &str = "https://carol:s3cr3t@example.test/org/repo.git?token=abc#fragment";
+const HTTPS_DISPLAY: &str = "https://example.test/org/repo.git";
+const SCP_URL: &str = "git@example.test:org/repo.git";
+const SCP_DISPLAY: &str = "example.test:org/repo.git";
+const RELATIVE_URL: &str = "../sibling.git";
+const UNSUPPORTED_URL: &str = "telnet://example.test/repo.git";
+const SECRET_FRAGMENT: &str = "s3cr3t";
+const USERINFO_MARKER: char = '@';
+const QUERY_MARKER: char = '?';
+const FRAGMENT_MARKER: char = '#';
+
+static ISOLATE_CONFIG: Once = Once::new();
+const NO_CONFIG_SEARCH_PATH: &str = "";
+
+fn isolate_ambient_git_config() {
+    ISOLATE_CONFIG.call_once(|| {
+        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
+            unsafe {
+                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
+            }
+        }
+    });
+}
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    parent: Repository,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        isolate_ambient_git_config();
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(directory.path().join(PARENT_DIRECTORY)).unwrap();
+        std::fs::create_dir_all(directory.path().join(OUTSIDE_DIRECTORY)).unwrap();
+        let parent = Repository::init(directory.path().join(PARENT_DIRECTORY)).unwrap();
+        write_file(&directory.path().join(PARENT_DIRECTORY), README_FILE, README_BODY);
+        let mut index = parent.index().unwrap();
+        index.add_path(Path::new(README_FILE)).unwrap();
+        index.write().unwrap();
+        Self { directory, parent }
+    }
+
+    fn root(&self) -> &Path {
+        self.directory.path()
+    }
+
+    fn parent_path(&self) -> PathBuf {
+        self.root().join(PARENT_DIRECTORY)
+    }
+
+    fn outside_path(&self) -> PathBuf {
+        self.root().join(OUTSIDE_DIRECTORY)
+    }
+
+    fn parent_argument(&self) -> String {
+        self.parent_path().to_string_lossy().to_string()
+    }
+
+    fn commit_parent(&self) -> Oid {
+        commit(&self.parent, PARENT_COMMIT)
+    }
+
+    fn stage_gitmodules(&self) {
+        let mut index = self.parent.index().unwrap();
+        index.add_path(Path::new(GITMODULES_FILE)).unwrap();
+        index.write().unwrap();
+    }
+
+    fn stage_gitlink(&self, path: &str, oid: Oid) {
+        let mut index = self.parent.index().unwrap();
+        index.add(&gitlink_entry(path, oid, STAGE_MERGED)).unwrap();
+        index.write().unwrap();
+    }
+
+    fn declare(&self, declarations: &[Declaration<'_>]) {
+        write_gitmodules(&self.parent_path(), declarations);
+    }
+
+    fn list(&self) -> SubmoduleListing {
+        git_engine::list_submodules(&self.parent_argument(), || Ok(())).unwrap()
+    }
+
+    fn inspect(&self, path: &str) -> SubmoduleInspection {
+        git_engine::inspect_submodule(&self.parent_argument(), path, || Ok(())).unwrap()
+    }
+}
+
+struct Declaration<'a> {
+    name: &'a str,
+    path: &'a str,
+    url: &'a str,
+}
+
+fn declaration<'a>(name: &'a str, path: &'a str, url: &'a str) -> Declaration<'a> {
+    Declaration { name, path, url }
+}
+
+fn write_gitmodules(root: &Path, declarations: &[Declaration<'_>]) {
+    let mut text = String::new();
+    for declaration in declarations {
+        text.push_str(&format!("[submodule \"{}\"]\n", declaration.name));
+        text.push_str(&format!("\tpath = {}\n", declaration.path));
+        text.push_str(&format!("\turl = \"{}\"\n", declaration.url));
+    }
+    std::fs::write(root.join(GITMODULES_FILE), text).unwrap();
+}
+
+fn write_file(root: &Path, relative: &str, body: &str) {
+    let target = root.join(relative);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(target, body).unwrap();
+}
+
+fn signature() -> Signature<'static> {
+    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
+}
+
+fn commit(repository: &Repository, message: &str) -> Oid {
+    let mut index = repository.index().unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = repository.find_tree(tree_oid).unwrap();
+    let author = signature();
+    let parents = match repository.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
+    repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+}
+
+fn gitlink_entry(path: &str, oid: Oid, stage: u16) -> IndexEntry {
+    IndexEntry {
+        ctime: IndexTime::new(0, 0),
+        mtime: IndexTime::new(0, 0),
+        dev: 0,
+        ino: 0,
+        mode: GITLINK_MODE,
+        uid: 0,
+        gid: 0,
+        file_size: 0,
+        id: oid,
+        flags: stage << INDEX_STAGE_SHIFT,
+        flags_extended: 0,
+        path: path.as_bytes().to_vec(),
+    }
+}
+
+fn init_child(root: &Path, relative: &str, body: &str) -> Oid {
+    let path = root.join(relative);
+    std::fs::create_dir_all(&path).unwrap();
+    let child = Repository::init(&path).unwrap();
+    child.config().unwrap().set_str(AUTOCRLF_KEY, AUTOCRLF_DISABLED).unwrap();
+    std::fs::write(path.join(CHILD_FILE), body).unwrap();
+    let mut index = child.index().unwrap();
+    index.add_path(Path::new(CHILD_FILE)).unwrap();
+    index.write().unwrap();
+    commit(&child, CHILD_COMMIT)
+}
+
+fn synthetic_oid(seed: usize) -> Oid {
+    Oid::from_str(&format!("{:040x}", seed + 1)).unwrap()
+}
+
+fn overflow_path(position: usize) -> String {
+    format!("{OVERFLOW_PATH_PREFIX}{position:03}")
+}
+
+fn entry_at<'a>(listing: &'a SubmoduleListing, path: &str) -> &'a SubmoduleEntry {
+    listing
+        .entries
+        .iter()
+        .find(|entry| entry.path == path)
+        .unwrap_or_else(|| panic!("listing has no entry for {path}: {:?}", listing.entries))
+}
+
+fn pinned_oid(pin: &SubmodulePin) -> String {
+    match pin {
+        SubmodulePin::Pinned { oid } => oid.clone(),
+        other => panic!("expected a pinned head, got {other:?}"),
+    }
+}
+
+fn staged_oid(pin: &SubmoduleIndexPin) -> String {
+    match pin {
+        SubmoduleIndexPin::Staged { oid } => oid.clone(),
+        other => panic!("expected a staged index pin, got {other:?}"),
+    }
+}
+
+fn configured_url(metadata: &SubmoduleMetadata) -> Option<SubmoduleUrl> {
+    match metadata {
+        SubmoduleMetadata::Configured { url, .. } => url.clone(),
+        SubmoduleMetadata::Undeclared => panic!("expected configured metadata"),
+    }
+}
+
+fn configured_name(metadata: &SubmoduleMetadata) -> String {
+    match metadata {
+        SubmoduleMetadata::Configured { name, .. } => name.clone(),
+        SubmoduleMetadata::Undeclared => panic!("expected configured metadata"),
+    }
+}
+
+struct Checkout<'a> {
+    workdir: &'a str,
+    head: &'a SubmoduleHead,
+    dirty: &'a SubmoduleDirty,
+    matches_head: Option<bool>,
+    matches_index: Option<bool>,
+}
+
+fn available(checkout: &SubmoduleCheckout) -> Checkout<'_> {
+    match checkout {
+        SubmoduleCheckout::Available {
+            workdir_path,
+            head,
+            dirty,
+            matches_head_pin,
+            matches_index_pin,
+        } => Checkout {
+            workdir: workdir_path,
+            head,
+            dirty,
+            matches_head: *matches_head_pin,
+            matches_index: *matches_index_pin,
+        },
+        other => panic!("expected an available checkout, got {other:?}"),
+    }
+}
+
+fn head_oid(head: &SubmoduleHead) -> String {
+    match head {
+        SubmoduleHead::Detached { oid } => oid.clone(),
+        SubmoduleHead::Branch { oid, .. } => oid.clone(),
+        SubmoduleHead::Unborn => panic!("expected a resolved child head"),
+    }
+}
+
+fn issue_reasons(listing: &SubmoduleListing, path: Option<&str>) -> Vec<SubmoduleIssueReason> {
+    listing
+        .issues
+        .iter()
+        .filter(|issue: &&SubmoduleIssue| issue.path.as_deref() == path)
+        .map(|issue| issue.reason)
+        .collect()
+}
+
+#[test]
+fn lists_initialized_and_missing_children_with_declared_metadata() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    let beta = synthetic_oid(1);
+    fixture.declare(&[
+        declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL),
+        declaration(BETA_NAME, BETA_PATH, SCP_URL),
+    ]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.stage_gitlink(BETA_PATH, beta);
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(listing.entries.len(), DECLARED_PAIR_COUNT);
+    assert!(listing.issues.is_empty(), "unexpected issues: {:?}", listing.issues);
+    assert_eq!(listing.truncation, None);
+
+    let alpha_entry = entry_at(&listing, ALPHA_PATH);
+    assert_eq!(configured_name(&alpha_entry.metadata), ALPHA_NAME);
+    assert_eq!(pinned_oid(&alpha_entry.head_pin), alpha.to_string());
+    assert_eq!(staged_oid(&alpha_entry.index_pin), alpha.to_string());
+    assert_eq!(alpha_entry.presence, SubmodulePresence::Present);
+
+    let beta_entry = entry_at(&listing, BETA_PATH);
+    assert_eq!(configured_name(&beta_entry.metadata), BETA_NAME);
+    assert_eq!(pinned_oid(&beta_entry.head_pin), beta.to_string());
+    assert_eq!(staged_oid(&beta_entry.index_pin), beta.to_string());
+    assert_eq!(beta_entry.presence, SubmodulePresence::Missing);
+}
+
+#[test]
+fn head_pin_survives_staged_deletion_and_gitmodules_removal() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let mut index = fixture.parent.index().unwrap();
+    index.remove(Path::new(ALPHA_PATH), i32::from(STAGE_MERGED)).unwrap();
+    index.remove(Path::new(GITMODULES_FILE), i32::from(STAGE_MERGED)).unwrap();
+    index.write().unwrap();
+    std::fs::remove_file(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let entry = entry_at(&listing, ALPHA_PATH);
+    assert_eq!(entry.metadata, SubmoduleMetadata::Undeclared);
+    assert_eq!(pinned_oid(&entry.head_pin), alpha.to_string());
+    assert_eq!(entry.index_pin, SubmoduleIndexPin::Absent);
+    assert_eq!(entry.presence, SubmodulePresence::Present);
+}
+
+#[test]
+fn head_and_index_pins_report_distinct_commits() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path();
+    let first = init_child(&child_root, ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, first);
+    fixture.commit_parent();
+
+    let child = Repository::open(child_root.join(ALPHA_PATH)).unwrap();
+    std::fs::write(child_root.join(ALPHA_PATH).join(CHILD_FILE), CHILD_BODY_LONGER).unwrap();
+    let mut child_index = child.index().unwrap();
+    child_index.add_path(Path::new(CHILD_FILE)).unwrap();
+    child_index.write().unwrap();
+    let second = commit(&child, CHILD_COMMIT);
+    assert_ne!(first, second);
+    fixture.stage_gitlink(ALPHA_PATH, second);
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let entry = entry_at(&listing, ALPHA_PATH);
+    assert_eq!(pinned_oid(&entry.head_pin), first.to_string());
+    assert_eq!(staged_oid(&entry.index_pin), second.to_string());
+
+    let inspection = fixture.inspect(ALPHA_PATH);
+    let checkout = available(&inspection.checkout);
+    assert_eq!(head_oid(checkout.head), second.to_string());
+    assert_eq!(checkout.dirty, &SubmoduleDirty::Clean);
+    assert_eq!(checkout.matches_head, Some(false));
+    assert_eq!(checkout.matches_index, Some(true));
+}
+
+#[test]
+fn conflicted_gitlink_reports_every_stage() {
+    let fixture = Fixture::new();
+    let merged = synthetic_oid(10);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, merged);
+    fixture.commit_parent();
+
+    let base = synthetic_oid(11);
+    let ours = synthetic_oid(12);
+    let theirs = synthetic_oid(13);
+    let mut index = fixture.parent.index().unwrap();
+    index.remove(Path::new(ALPHA_PATH), i32::from(STAGE_MERGED)).unwrap();
+    index.add(&gitlink_entry(ALPHA_PATH, base, STAGE_BASE)).unwrap();
+    index.add(&gitlink_entry(ALPHA_PATH, ours, STAGE_OURS)).unwrap();
+    index.add(&gitlink_entry(ALPHA_PATH, theirs, STAGE_THEIRS)).unwrap();
+    index.write().unwrap();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let entry = entry_at(&listing, ALPHA_PATH);
+    assert_eq!(pinned_oid(&entry.head_pin), merged.to_string());
+    assert_eq!(
+        entry.index_pin,
+        SubmoduleIndexPin::Conflicted {
+            base: Some(base.to_string()),
+            ours: Some(ours.to_string()),
+            theirs: Some(theirs.to_string()),
+        }
+    );
+}
+
+#[test]
+fn undeclared_contained_repository_is_neither_listed_nor_inspectable() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    init_child(&fixture.parent_path(), CONTAINED_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert!(listing.entries.iter().all(|entry| entry.path != CONTAINED_PATH));
+
+    let refused =
+        git_engine::inspect_submodule(&fixture.parent_argument(), CONTAINED_PATH, || Ok(()));
+    assert!(matches!(refused, Err(Error::Validation { .. })), "got {refused:?}");
+}
+
+#[test]
+fn uninitialized_children_report_empty_and_not_a_repository() {
+    let fixture = Fixture::new();
+    let empty_path = ALPHA_PATH;
+    let filled_path = BETA_PATH;
+    std::fs::create_dir_all(fixture.parent_path().join(empty_path)).unwrap();
+    write_file(&fixture.parent_path().join(filled_path), CHILD_FILE, CHILD_BODY);
+    fixture.declare(&[
+        declaration(ALPHA_NAME, empty_path, HTTPS_URL),
+        declaration(BETA_NAME, filled_path, HTTPS_URL),
+    ]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(empty_path, synthetic_oid(20));
+    fixture.stage_gitlink(filled_path, synthetic_oid(21));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert_eq!(listing.entries.len(), DECLARED_PAIR_COUNT);
+    assert_eq!(entry_at(&listing, empty_path).presence, SubmodulePresence::Empty);
+    assert_eq!(entry_at(&listing, filled_path).presence, SubmodulePresence::NotARepository);
+
+    assert_eq!(fixture.inspect(empty_path).checkout, SubmoduleCheckout::NotARepository);
+    assert_eq!(fixture.inspect(filled_path).checkout, SubmoduleCheckout::NotARepository);
+}
+
+#[test]
+fn missing_child_inspection_reports_missing_checkout() {
+    let fixture = Fixture::new();
+    fixture.declare(&[declaration(BETA_NAME, BETA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(BETA_PATH, synthetic_oid(30));
+    fixture.commit_parent();
+
+    let inspection = fixture.inspect(BETA_PATH);
+    assert_eq!(inspection.entry.presence, SubmodulePresence::Missing);
+    assert_eq!(inspection.checkout, SubmoduleCheckout::Missing);
+}
+
+#[test]
+fn clean_child_reports_branch_head_and_matching_pins() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let child = Repository::open(fixture.parent_path().join(ALPHA_PATH)).unwrap();
+    let expected_branch = child.head().unwrap().shorthand().unwrap().to_string();
+    assert!(!expected_branch.is_empty());
+
+    let inspection = fixture.inspect(ALPHA_PATH);
+    let checkout = available(&inspection.checkout);
+    assert_eq!(
+        checkout.head,
+        &SubmoduleHead::Branch { name: expected_branch, oid: alpha.to_string() }
+    );
+    assert_eq!(checkout.dirty, &SubmoduleDirty::Clean);
+    assert_eq!(checkout.matches_head, Some(true));
+    assert_eq!(checkout.matches_index, Some(true));
+    assert!(Path::new(checkout.workdir).ends_with(ALPHA_PATH));
+}
+
+#[test]
+fn detached_child_head_is_reported_against_the_parent_pin() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
+    let first = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    let child = Repository::open(&child_root).unwrap();
+    let second = commit(&child, CHILD_COMMIT);
+    assert_ne!(first, second);
+
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, second);
+    fixture.commit_parent();
+
+    child.set_head_detached(first).unwrap();
+
+    let inspection = fixture.inspect(ALPHA_PATH);
+    let checkout = available(&inspection.checkout);
+    assert_eq!(checkout.head, &SubmoduleHead::Detached { oid: first.to_string() });
+    assert_eq!(checkout.dirty, &SubmoduleDirty::Clean);
+    assert_eq!(checkout.matches_head, Some(false));
+    assert_eq!(checkout.matches_index, Some(false));
+}
+
+#[test]
+fn dirty_child_reports_modified_and_untracked_counts() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    std::fs::write(child_root.join(CHILD_FILE), CHILD_BODY_LONGER).unwrap();
+    std::fs::write(child_root.join(UNTRACKED_FILE), UNTRACKED_BODY).unwrap();
+
+    let inspection = fixture.inspect(ALPHA_PATH);
+    assert_eq!(
+        available(&inspection.checkout).dirty,
+        &SubmoduleDirty::Dirty {
+            modified: ONE_FINDING,
+            staged: NO_FINDINGS,
+            untracked: ONE_FINDING,
+            truncated: false,
+        }
+    );
+}
+
+#[test]
+fn staged_child_change_is_reported_without_worktree_noise() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let child = Repository::open(&child_root).unwrap();
+    std::fs::write(child_root.join(CHILD_FILE), CHILD_BODY_LONGER).unwrap();
+    let mut child_index = child.index().unwrap();
+    child_index.add_path(Path::new(CHILD_FILE)).unwrap();
+    child_index.write().unwrap();
+
+    let inspection = fixture.inspect(ALPHA_PATH);
+    assert_eq!(
+        available(&inspection.checkout).dirty,
+        &SubmoduleDirty::Dirty {
+            modified: NO_FINDINGS,
+            staged: ONE_FINDING,
+            untracked: NO_FINDINGS,
+            truncated: false,
+        }
+    );
+}
+
+#[test]
+fn nested_slash_paths_are_listed_and_inspectable() {
+    let fixture = Fixture::new();
+    let deep = init_child(&fixture.parent_path(), DEEP_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(DEEP_NAME, DEEP_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(DEEP_PATH, deep);
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let entry = entry_at(&listing, DEEP_PATH);
+    assert_eq!(entry.presence, SubmodulePresence::Present);
+    assert_eq!(pinned_oid(&entry.head_pin), deep.to_string());
+
+    let inspection = fixture.inspect(DEEP_PATH);
+    assert_eq!(inspection.entry.path, DEEP_PATH);
+    assert_eq!(head_oid(available(&inspection.checkout).head), deep.to_string());
+
+    let trailing = format!("{DEEP_PATH}/");
+    assert_eq!(fixture.inspect(&trailing).entry.path, DEEP_PATH);
+}
+
+#[test]
+fn standard_gitfile_layout_resolves_to_an_available_checkout() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(DELTA_PATH);
+    let delta = init_child(&fixture.parent_path(), DELTA_PATH, CHILD_BODY);
+
+    let modules = fixture.parent_path().join(MODULES_DIRECTORY);
+    std::fs::create_dir_all(&modules).unwrap();
+    let relocated = modules.join(DELTA_NAME);
+    std::fs::rename(child_root.join(GIT_MARKER), &relocated).unwrap();
+    let mut config = git2::Config::open(&relocated.join(CONFIG_FILE)).unwrap();
+    config.set_str(WORKTREE_KEY, &format!("{DELTA_WORKTREE_PREFIX}{DELTA_PATH}")).unwrap();
+    std::fs::write(
+        child_root.join(GIT_MARKER),
+        format!("{GITDIR_PREFIX}{DELTA_GITDIR_PREFIX}{MODULES_DIRECTORY}/{DELTA_NAME}\n"),
+    )
+    .unwrap();
+
+    fixture.declare(&[declaration(DELTA_NAME, DELTA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(DELTA_PATH, delta);
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(entry_at(&listing, DELTA_PATH).presence, SubmodulePresence::Present);
+
+    let inspection = fixture.inspect(DELTA_PATH);
+    let checkout = available(&inspection.checkout);
+    assert_eq!(head_oid(checkout.head), delta.to_string());
+    assert_eq!(checkout.matches_head, Some(true));
+    assert!(Path::new(checkout.workdir).ends_with(DELTA_PATH));
+}
+
+#[test]
+fn child_gitdir_outside_the_repository_is_refused() {
+    let fixture = Fixture::new();
+    let escape_root = fixture.outside_path();
+    let escape = init_child(&escape_root, GAMMA_NAME, CHILD_BODY);
+    assert!(!escape.is_zero());
+
+    let child_root = fixture.parent_path().join(GAMMA_PATH);
+    std::fs::create_dir_all(&child_root).unwrap();
+    std::fs::write(child_root.join(CHILD_FILE), CHILD_BODY).unwrap();
+    let target = escape_root.join(GAMMA_NAME).join(GIT_MARKER);
+    std::fs::write(
+        child_root.join(GIT_MARKER),
+        format!("{GITDIR_PREFIX}{}\n", target.to_string_lossy()),
+    )
+    .unwrap();
+
+    fixture.declare(&[declaration(GAMMA_NAME, GAMMA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(GAMMA_PATH, synthetic_oid(40));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(entry_at(&listing, GAMMA_PATH).presence, SubmodulePresence::Present);
+
+    assert_eq!(
+        fixture.inspect(GAMMA_PATH).checkout,
+        SubmoduleCheckout::Refused { reason: SubmoduleRefusal::GitdirEscapesRepository }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_child_directory_is_refused() {
+    let fixture = Fixture::new();
+    let real = init_child(&fixture.parent_path(), CONTAINED_PATH, CHILD_BODY);
+    assert!(!real.is_zero());
+    std::fs::create_dir_all(fixture.parent_path().join(ALPHA_PARENT)).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.parent_path().join(CONTAINED_PATH),
+        fixture.parent_path().join(ALPHA_PATH),
+    )
+    .unwrap();
+
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, real);
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(
+        entry_at(&listing, ALPHA_PATH).presence,
+        SubmodulePresence::Refused { reason: SubmoduleRefusal::PathIsSymlink }
+    );
+    assert_eq!(
+        fixture.inspect(ALPHA_PATH).checkout,
+        SubmoduleCheckout::Refused { reason: SubmoduleRefusal::PathIsSymlink }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_intermediate_component_is_refused() {
+    let fixture = Fixture::new();
+    let real_parent = fixture.parent_path().join(REAL_DIRECTORY);
+    std::fs::create_dir_all(&real_parent).unwrap();
+    let real = init_child(&real_parent, DEEP_NAME, CHILD_BODY);
+    std::os::unix::fs::symlink(&real_parent, fixture.parent_path().join(LINK_DIRECTORY)).unwrap();
+
+    let linked_path = format!("{LINK_DIRECTORY}/{DEEP_NAME}");
+    fixture.declare(&[declaration(DEEP_NAME, &linked_path, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(&linked_path, real);
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(
+        entry_at(&listing, &linked_path).presence,
+        SubmodulePresence::Refused { reason: SubmoduleRefusal::PathEscapesWorktree }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_child_gitdir_is_refused() {
+    let fixture = Fixture::new();
+    let real = init_child(&fixture.outside_path(), GAMMA_NAME, CHILD_BODY);
+    assert!(!real.is_zero());
+
+    let child_root = fixture.parent_path().join(GAMMA_PATH);
+    std::fs::create_dir_all(&child_root).unwrap();
+    std::fs::write(child_root.join(CHILD_FILE), CHILD_BODY).unwrap();
+    std::os::unix::fs::symlink(
+        fixture.outside_path().join(GAMMA_NAME).join(GIT_MARKER),
+        child_root.join(GIT_MARKER),
+    )
+    .unwrap();
+
+    fixture.declare(&[declaration(GAMMA_NAME, GAMMA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(GAMMA_PATH, synthetic_oid(50));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(
+        entry_at(&listing, GAMMA_PATH).presence,
+        SubmodulePresence::Refused { reason: SubmoduleRefusal::GitdirIsSymlink }
+    );
+    assert_eq!(
+        fixture.inspect(GAMMA_PATH).checkout,
+        SubmoduleCheckout::Refused { reason: SubmoduleRefusal::GitdirIsSymlink }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_gitmodules_is_reported_and_never_parsed() {
+    let fixture = Fixture::new();
+    write_gitmodules(&fixture.outside_path(), &[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    let hidden = fixture.outside_path().join(PLANTED_GITMODULES);
+    std::fs::rename(fixture.outside_path().join(GITMODULES_FILE), &hidden).unwrap();
+    std::os::unix::fs::symlink(&hidden, fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+
+    fixture.stage_gitlink(BETA_PATH, synthetic_oid(60));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.issues.len() >= MINIMUM_REPORTED_ISSUES);
+    assert!(issue_reasons(&listing, None).contains(&SubmoduleIssueReason::GitmodulesIsSymlink));
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(entry_at(&listing, BETA_PATH).metadata, SubmoduleMetadata::Undeclared);
+    assert!(listing.entries.iter().all(|entry| entry.path != ALPHA_PATH));
+}
+
+#[test]
+fn declared_urls_drop_userinfo_query_and_fragment() {
+    let fixture = Fixture::new();
+    fixture.declare(&[
+        declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL),
+        declaration(BETA_NAME, BETA_PATH, SCP_URL),
+        declaration(GAMMA_NAME, GAMMA_PATH, RELATIVE_URL),
+    ]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(70));
+    fixture.stage_gitlink(BETA_PATH, synthetic_oid(71));
+    fixture.stage_gitlink(GAMMA_PATH, synthetic_oid(72));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert_eq!(listing.entries.len(), DECLARED_TRIPLE_COUNT);
+    assert!(listing.issues.is_empty(), "unexpected issues: {:?}", listing.issues);
+
+    let https = configured_url(&entry_at(&listing, ALPHA_PATH).metadata).unwrap();
+    assert_eq!(https.display, HTTPS_DISPLAY);
+    assert_eq!(https.scheme, SubmoduleUrlScheme::Https);
+    assert!(https.redacted);
+    assert!(!https.display.contains(SECRET_FRAGMENT));
+    assert!(!https.display.contains(USERINFO_MARKER));
+    assert!(!https.display.contains(QUERY_MARKER));
+    assert!(!https.display.contains(FRAGMENT_MARKER));
+
+    let scp = configured_url(&entry_at(&listing, BETA_PATH).metadata).unwrap();
+    assert_eq!(scp.display, SCP_DISPLAY);
+    assert_eq!(scp.scheme, SubmoduleUrlScheme::ScpLike);
+    assert!(scp.redacted);
+    assert!(!scp.display.contains(USERINFO_MARKER));
+
+    let relative = configured_url(&entry_at(&listing, GAMMA_PATH).metadata).unwrap();
+    assert_eq!(relative.display, RELATIVE_URL);
+    assert_eq!(relative.scheme, SubmoduleUrlScheme::Relative);
+    assert!(!relative.redacted);
+}
+
+#[test]
+fn unsupported_url_form_is_reported_without_metadata() {
+    let fixture = Fixture::new();
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, UNSUPPORTED_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(80));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.issues.len() >= MINIMUM_REPORTED_ISSUES);
+    assert!(issue_reasons(&listing, Some(ALPHA_PATH))
+        .contains(&SubmoduleIssueReason::UrlUnsupportedForm));
+    assert_eq!(configured_url(&entry_at(&listing, ALPHA_PATH).metadata), None);
+}
+
+#[test]
+fn escaping_and_duplicate_declarations_are_reported_and_dropped() {
+    let fixture = Fixture::new();
+    fixture.declare(&[
+        declaration(ESCAPING_NAME, ESCAPING_PATH, HTTPS_URL),
+        declaration(DOTGIT_NAME, DOTGIT_PATH, HTTPS_URL),
+        declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL),
+        declaration(ALPHA_ALIAS_NAME, ALPHA_PATH, HTTPS_URL),
+    ]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(90));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.issues.len() >= MINIMUM_REPORTED_ISSUES);
+    assert_eq!(
+        issue_reasons(&listing, None)
+            .iter()
+            .filter(|reason| **reason == SubmoduleIssueReason::PathRejected)
+            .count(),
+        REJECTED_DECLARATION_COUNT
+    );
+    assert!(
+        issue_reasons(&listing, Some(ALPHA_PATH)).contains(&SubmoduleIssueReason::DuplicatePath)
+    );
+    assert_eq!(listing.entries.len(), SINGLE_ENTRY_COUNT);
+    assert_eq!(configured_name(&entry_at(&listing, ALPHA_PATH).metadata), ALPHA_NAME);
+}
+
+#[test]
+fn overlong_declared_path_is_reported_as_too_long() {
+    let fixture = Fixture::new();
+    let overlong = OVERLONG_PATH_CHARACTER.repeat(OVERLONG_PATH_BYTES);
+    fixture.declare(&[
+        declaration(OVERLONG_NAME, &overlong, HTTPS_URL),
+        declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL),
+    ]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(100));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.issues.len() >= MINIMUM_REPORTED_ISSUES);
+    assert!(issue_reasons(&listing, None).contains(&SubmoduleIssueReason::PathTooLong));
+    assert_eq!(listing.entries.len(), SINGLE_ENTRY_COUNT);
+    assert!(listing.entries.iter().all(|entry| entry.path != overlong));
+}
+
+#[test]
+fn malformed_gitmodules_is_reported_and_stops_declaration_parsing() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.parent_path().join(GITMODULES_FILE),
+        format!("[submodule \"{ALPHA_NAME}\"\n\tpath = {ALPHA_PATH}\n"),
+    )
+    .unwrap();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(110));
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.issues.len() >= MINIMUM_REPORTED_ISSUES);
+    assert!(issue_reasons(&listing, None).contains(&SubmoduleIssueReason::GitmodulesMalformed));
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert_eq!(entry_at(&listing, ALPHA_PATH).metadata, SubmoduleMetadata::Undeclared);
+}
+
+#[test]
+fn unborn_parent_head_reports_an_unborn_pin() {
+    let fixture = Fixture::new();
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    let pin = synthetic_oid(120);
+    fixture.stage_gitlink(ALPHA_PATH, pin);
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let entry = entry_at(&listing, ALPHA_PATH);
+    assert_eq!(entry.head_pin, SubmodulePin::Unborn);
+    assert_eq!(staged_oid(&entry.index_pin), pin.to_string());
+}
+
+#[test]
+fn entry_discovery_is_bounded_and_reports_truncation() {
+    let fixture = Fixture::new();
+    fixture.commit_parent();
+
+    let mut index = fixture.parent.index().unwrap();
+    for position in 0..OVERFLOW_GITLINK_COUNT {
+        let path = overflow_path(position);
+        index.add(&gitlink_entry(&path, synthetic_oid(1_000 + position), STAGE_MERGED)).unwrap();
+    }
+    index.write().unwrap();
+
+    let listing = fixture.list();
+    assert_eq!(listing.entries.len(), MAX_SUBMODULE_ENTRIES);
+    assert!(listing.truncation.is_some(), "expected a truncation reason");
+    assert!(listing.entries.iter().any(|entry| entry.path == overflow_path(0)));
+    assert!(listing
+        .entries
+        .iter()
+        .all(|entry| entry.path != overflow_path(OVERFLOW_GITLINK_COUNT - 1)));
+    assert!(listing
+        .entries
+        .iter()
+        .all(|entry| matches!(entry.index_pin, SubmoduleIndexPin::Staged { .. })));
+}
+
+#[test]
+fn checkpoint_cancellation_propagates_from_both_entry_points() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let listed = git_engine::list_submodules(&fixture.parent_argument(), || Err(cancelled_job()));
+    assert!(matches!(listed, Err(Error::JobCancelled { .. })), "got {listed:?}");
+
+    let inspected = git_engine::inspect_submodule(&fixture.parent_argument(), ALPHA_PATH, || {
+        Err(cancelled_job())
+    });
+    assert!(matches!(inspected, Err(Error::JobCancelled { .. })), "got {inspected:?}");
+}
+
+#[test]
+fn checkpoint_is_polled_repeatedly_and_can_cancel_mid_scan() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let calls = Cell::new(0usize);
+    let listing = git_engine::list_submodules(&fixture.parent_argument(), || {
+        calls.set(calls.get() + 1);
+        Ok(())
+    })
+    .unwrap();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    assert!(
+        calls.get() >= MINIMUM_CHECKPOINT_CALLS,
+        "checkpoint polled only {} times",
+        calls.get()
+    );
+
+    let budget = Cell::new(0usize);
+    let cancelled = git_engine::inspect_submodule(&fixture.parent_argument(), ALPHA_PATH, || {
+        budget.set(budget.get() + 1);
+        if budget.get() > CANCEL_AFTER_CALLS {
+            return Err(cancelled_job());
+        }
+        Ok(())
+    });
+    assert!(matches!(cancelled, Err(Error::JobCancelled { .. })), "got {cancelled:?}");
+}
+
+#[test]
+fn discovery_leaves_the_parent_index_and_the_child_untouched() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let parent_index = fixture.parent_path().join(GIT_MARKER).join(INDEX_FILE);
+    let child_index = child_root.join(GIT_MARKER).join(INDEX_FILE);
+    let parent_before = std::fs::read(&parent_index).unwrap();
+    let child_before = std::fs::read(&child_index).unwrap();
+    let gitmodules_before = std::fs::read(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    let child_head_before = Repository::open(&child_root).unwrap().head().unwrap().target();
+    assert!(!parent_before.is_empty());
+    assert!(!child_before.is_empty());
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let inspection = fixture.inspect(ALPHA_PATH);
+    assert_eq!(available(&inspection.checkout).dirty, &SubmoduleDirty::Clean);
+
+    assert_eq!(std::fs::read(&parent_index).unwrap(), parent_before);
+    assert_eq!(std::fs::read(&child_index).unwrap(), child_before);
+    assert_eq!(
+        std::fs::read(fixture.parent_path().join(GITMODULES_FILE)).unwrap(),
+        gitmodules_before
+    );
+    assert_eq!(Repository::open(&child_root).unwrap().head().unwrap().target(), child_head_before);
+}
+
+#[test]
+fn linked_parent_worktree_lists_the_same_declarations() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let linked_path = fixture.root().join(LINKED_DIRECTORY);
+    let options = WorktreeAddOptions::new();
+    fixture.parent.worktree(LINKED_WORKTREE_NAME, &linked_path, Some(&options)).unwrap();
+    assert!(linked_path.join(GITMODULES_FILE).is_file());
+
+    let listing = git_engine::list_submodules(&linked_path.to_string_lossy(), || Ok(())).unwrap();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let entry = entry_at(&listing, ALPHA_PATH);
+    assert_eq!(configured_name(&entry.metadata), ALPHA_NAME);
+    assert_eq!(pinned_oid(&entry.head_pin), alpha.to_string());
+    assert_eq!(staged_oid(&entry.index_pin), alpha.to_string());
+    assert!(
+        matches!(entry.presence, SubmodulePresence::Missing | SubmodulePresence::Empty),
+        "linked worktree should not materialise the child, got {:?}",
+        entry.presence
+    );
+}
+
+fn cancelled_job() -> Error {
+    Error::JobCancelled {
+        query_key: "submodule-test".to_string(),
+        sequence: 1,
+        reason: "requestedByUser".to_string(),
+    }
+}

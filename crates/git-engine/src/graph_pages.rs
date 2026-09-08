@@ -1,0 +1,368 @@
+use std::collections::{hash_map::RandomState, HashMap};
+use std::hash::BuildHasher;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use git2::Repository;
+use shared_errors::Error;
+use shared_types::{CommitNode, GraphCursor, GraphPage, GraphPageRequest, GraphTruncation};
+
+use crate::commit_graph::{commit_node, order_commit_window, CommitFrontier};
+use crate::repository::{git_err, open_repository};
+use crate::{capture_commit_graph_refs, CommitGraphRefSnapshot};
+
+const MAX_NODES: usize = 200_000;
+const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
+const MAX_STORE_BYTES: usize = 256 * 1024 * 1024;
+const MAX_SESSIONS: usize = 4;
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_PAGE_NODES: u32 = 5_000;
+const MAX_SEED_TIPS: usize = 10_000;
+const RESPONSE_ENVELOPE_BYTES: usize = 1024;
+const MAX_AGE: Duration = Duration::from_secs(600);
+const CHECKPOINT_INTERVAL: usize = 256;
+const TOKEN_PART_LENGTH: usize = 16;
+const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
+const CURSOR_SEPARATOR: char = '-';
+const PAGE_OPERATION: &str = "commit_graph_page";
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone)]
+pub struct GraphPageLimits {
+    pub max_nodes: usize,
+    pub max_session_bytes: usize,
+    pub max_store_bytes: usize,
+    pub max_sessions: usize,
+    pub max_response_bytes: usize,
+    pub max_page_nodes: u32,
+    pub max_age: Duration,
+}
+
+impl Default for GraphPageLimits {
+    fn default() -> Self {
+        Self {
+            max_nodes: MAX_NODES,
+            max_session_bytes: MAX_SESSION_BYTES,
+            max_store_bytes: MAX_STORE_BYTES,
+            max_sessions: MAX_SESSIONS,
+            max_response_bytes: MAX_RESPONSE_BYTES,
+            max_page_nodes: MAX_PAGE_NODES,
+            max_age: MAX_AGE,
+        }
+    }
+}
+
+impl GraphPageLimits {
+    fn validate(&self) -> Result<(), Error> {
+        if self.max_nodes == 0
+            || self.max_nodes > MAX_NODES
+            || self.max_session_bytes == 0
+            || self.max_session_bytes > MAX_SESSION_BYTES
+            || self.max_store_bytes < self.max_session_bytes
+            || self.max_store_bytes > MAX_STORE_BYTES
+            || self.max_sessions == 0
+            || self.max_sessions > MAX_SESSIONS
+            || self.max_response_bytes <= RESPONSE_ENVELOPE_BYTES
+            || self.max_response_bytes > MAX_RESPONSE_BYTES
+            || self.max_page_nodes == 0
+            || self.max_page_nodes > MAX_PAGE_NODES
+            || self.max_age > MAX_AGE
+        {
+            return Err(invalid("invalid graph page limits"));
+        }
+        Ok(())
+    }
+}
+
+pub struct GraphPageSession {
+    snapshot: CommitGraphRefSnapshot,
+    nodes: Vec<CommitNode>,
+    node_bytes: Vec<usize>,
+    resident_bytes: usize,
+    truncation: Option<GraphTruncation>,
+    limits: GraphPageLimits,
+}
+
+impl GraphPageSession {
+    pub fn capture_for_page<F>(
+        repo_path: &str,
+        limits: GraphPageLimits,
+        page_limit: u32,
+        checkpoint: F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        if page_limit == 0 || page_limit > limits.max_page_nodes {
+            return Err(invalid("graph page limit is outside the allowed range"));
+        }
+        Self::capture(repo_path, limits, checkpoint)
+    }
+
+    pub fn capture<F>(
+        repo_path: &str,
+        limits: GraphPageLimits,
+        mut checkpoint: F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        limits.validate()?;
+        checkpoint()?;
+        let snapshot = capture_commit_graph_refs(repo_path)?;
+        if snapshot.tips().len() > MAX_SEED_TIPS {
+            return Err(invalid("repository exceeds the graph reference budget"));
+        }
+        let repo = Repository::open(snapshot.repository_id())
+            .map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let odb = repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let mut frontier =
+            CommitFrontier::seeded(&repo, &snapshot, &std::collections::HashMap::new())?;
+        let mut nodes = Vec::new();
+        let mut resident_bytes = snapshot.repository_id().len();
+        for tip in snapshot.tips() {
+            resident_bytes += tip.name().len()
+                + tip.target_oid().len()
+                + std::mem::size_of::<crate::CommitGraphSeedTip>();
+        }
+        if resident_bytes > limits.max_session_bytes {
+            return Err(invalid("graph references exceed the session byte budget"));
+        }
+        let mut truncation = None;
+        while let Some(oid) = frontier.pop() {
+            if nodes.len() % CHECKPOINT_INTERVAL == 0 {
+                checkpoint()?;
+            }
+            if nodes.len() == limits.max_nodes {
+                truncation = Some(GraphTruncation::NodeBudgetExhausted);
+                break;
+            }
+            let (object_bytes, _) =
+                odb.read_header(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
+            if object_bytes > limits.max_response_bytes - RESPONSE_ENVELOPE_BYTES {
+                truncation = Some(GraphTruncation::ResponseSizeBudgetExhausted);
+                break;
+            }
+            let node = commit_node(&repo, oid)?;
+            let wire_bytes = encoded_size(&node)?;
+            if wire_bytes > limits.max_response_bytes - RESPONSE_ENVELOPE_BYTES {
+                truncation = Some(GraphTruncation::ResponseSizeBudgetExhausted);
+                break;
+            }
+            let retained_bytes = wire_bytes
+                + std::mem::size_of::<CommitNode>()
+                + node.parents.len() * std::mem::size_of::<String>()
+                + std::mem::size_of::<usize>();
+            if retained_bytes > limits.max_session_bytes - resident_bytes {
+                truncation = Some(GraphTruncation::ResponseSizeBudgetExhausted);
+                break;
+            }
+            resident_bytes += retained_bytes;
+            frontier.offer_parents(&repo, &node, &std::collections::HashMap::new())?;
+            nodes.push(node);
+        }
+        checkpoint()?;
+        let nodes = order_commit_window(nodes)?;
+        checkpoint()?;
+        let node_bytes = nodes.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { snapshot, nodes, node_bytes, resident_bytes, truncation, limits })
+    }
+
+    pub fn snapshot(&self) -> &CommitGraphRefSnapshot {
+        &self.snapshot
+    }
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+struct RetainedSession {
+    session: GraphPageSession,
+    inserted: Instant,
+    secret: RandomState,
+}
+
+pub struct GraphPageStore {
+    sessions: HashMap<String, RetainedSession>,
+    limits: GraphPageLimits,
+}
+
+impl GraphPageStore {
+    pub fn new(limits: GraphPageLimits) -> Result<Self, Error> {
+        limits.validate()?;
+        Ok(Self { sessions: HashMap::new(), limits })
+    }
+
+    pub fn insert(&mut self, session: GraphPageSession, limit: u32) -> Result<GraphPage, Error> {
+        self.validate_limit(limit)?;
+        if session.limits.max_nodes > self.limits.max_nodes
+            || session.resident_bytes > self.limits.max_session_bytes
+            || session.limits.max_response_bytes > self.limits.max_response_bytes
+        {
+            return Err(invalid("graph session exceeds store limits"));
+        }
+        let now = Instant::now();
+        self.sessions.retain(|_, value| now.duration_since(value.inserted) < self.limits.max_age);
+        while self.sessions.len() >= self.limits.max_sessions
+            || self.sessions.values().map(|value| value.session.resident_bytes).sum::<usize>()
+                + session.resident_bytes
+                > self.limits.max_store_bytes
+        {
+            let oldest = self
+                .sessions
+                .iter()
+                .min_by_key(|(_, value)| value.inserted)
+                .map(|(key, _)| key.clone())
+                .ok_or_else(|| invalid("graph store cannot fit session"))?;
+            self.sessions.remove(&oldest);
+        }
+        let secret = RandomState::new();
+        let sequence = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+        let id = format!(
+            "{:016x}{:016x}",
+            token_hash(&secret, sequence),
+            token_hash(&secret, !sequence)
+        );
+        let retained = RetainedSession { session, inserted: now, secret };
+        let page = self.build_page(&id, &retained, 0, limit)?;
+        self.sessions.insert(id, retained);
+        Ok(page)
+    }
+
+    pub fn page(
+        &mut self,
+        repo_path: &str,
+        request: &GraphPageRequest,
+    ) -> Result<GraphPage, Error> {
+        self.validate_limit(request.limit)?;
+        let cursor = request
+            .cursor
+            .as_ref()
+            .ok_or_else(|| invalid("a retained graph cursor is required"))?;
+        if cursor.snapshot_id.len() != SNAPSHOT_TOKEN_LENGTH
+            || !cursor
+                .snapshot_id
+                .bytes()
+                .all(|value| value.is_ascii_hexdigit() && !value.is_ascii_uppercase())
+        {
+            return Err(rejected(cursor, "malformed graph snapshot"));
+        }
+        let now = Instant::now();
+        self.sessions.retain(|_, value| now.duration_since(value.inserted) < self.limits.max_age);
+        let retained = self
+            .sessions
+            .get(&cursor.snapshot_id)
+            .ok_or_else(|| rejected(cursor, "graph snapshot expired or unknown; reload history"))?;
+        let repo = open_repository(repo_path)?;
+        let canonical = repo
+            .path()
+            .canonicalize()
+            .map_err(|error| invalid(&format!("cannot identify repository: {error}")))?;
+        let captured = std::path::Path::new(retained.session.snapshot.repository_id())
+            .canonicalize()
+            .map_err(|error| invalid(&format!("cannot identify captured repository: {error}")))?;
+        if canonical != captured {
+            return Err(rejected(cursor, "graph snapshot belongs to another repository"));
+        }
+        let (position, checksum) = cursor
+            .position
+            .split_once(CURSOR_SEPARATOR)
+            .ok_or_else(|| rejected(cursor, "malformed graph position"))?;
+        if position.len() != TOKEN_PART_LENGTH || checksum.len() != TOKEN_PART_LENGTH {
+            return Err(rejected(cursor, "malformed graph position"));
+        }
+        let index = usize::from_str_radix(position, 16)
+            .map_err(|_| rejected(cursor, "malformed graph position"))?;
+        if cursor.position != position_token(&retained.secret, index)
+            || index == 0
+            || index >= retained.session.nodes.len()
+        {
+            return Err(rejected(cursor, "graph position is invalid for this snapshot"));
+        }
+        self.build_page(&cursor.snapshot_id, retained, index, request.limit)
+    }
+
+    fn validate_limit(&self, limit: u32) -> Result<(), Error> {
+        if limit == 0 || limit > self.limits.max_page_nodes {
+            return Err(invalid("graph page limit is outside the allowed range"));
+        }
+        Ok(())
+    }
+
+    fn build_page(
+        &self,
+        id: &str,
+        retained: &RetainedSession,
+        start: usize,
+        limit: u32,
+    ) -> Result<GraphPage, Error> {
+        let session = &retained.session;
+        let desired_end = session.nodes.len().min(start + limit as usize);
+        let mut end = start;
+        let mut bytes = RESPONSE_ENVELOPE_BYTES;
+        while end < desired_end {
+            let size = session
+                .node_bytes
+                .get(end)
+                .ok_or_else(|| invalid("graph size index is inconsistent"))?
+                + 1;
+            if bytes + size > self.limits.max_response_bytes {
+                break;
+            }
+            bytes += size;
+            end += 1;
+        }
+        if end == start && end < session.nodes.len() {
+            return Err(invalid("a graph node exceeds the response budget"));
+        }
+        let has_more = end < session.nodes.len();
+        let next_cursor = has_more.then(|| GraphCursor {
+            snapshot_id: id.to_string(),
+            position: position_token(&retained.secret, end),
+        });
+        let truncation = if end < desired_end {
+            Some(GraphTruncation::ResponseSizeBudgetExhausted)
+        } else {
+            session.truncation
+        };
+        let page = GraphPage {
+            snapshot_id: id.to_string(),
+            nodes: session.nodes[start..end].to_vec(),
+            next_cursor,
+            has_more,
+            truncation,
+        };
+        if encoded_size(&page)? > self.limits.max_response_bytes {
+            return Err(invalid("graph response exceeds its byte budget"));
+        }
+        Ok(page)
+    }
+}
+
+fn token_hash(secret: &RandomState, value: u64) -> u64 {
+    secret.hash_one(value)
+}
+
+fn position_token(secret: &RandomState, index: usize) -> String {
+    format!("{index:016x}-{:016x}", token_hash(secret, index as u64))
+}
+
+fn encoded_size(value: &impl serde::Serialize) -> Result<usize, Error> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .map_err(|error| invalid(&format!("graph serialization failed: {error}")))
+}
+
+fn invalid(detail: &str) -> Error {
+    Error::Validation { reason: detail.to_string() }
+}
+fn rejected(cursor: &GraphCursor, detail: &str) -> Error {
+    Error::GraphCursorRejected {
+        snapshot_id: if cursor.snapshot_id.len() <= SNAPSHOT_TOKEN_LENGTH {
+            cursor.snapshot_id.clone()
+        } else {
+            "invalid".to_string()
+        },
+        detail: detail.to_string(),
+    }
+}

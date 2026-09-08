@@ -12,3 +12,13 @@ path = "src/lib.rs"
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
 keyring = { workspace = true }
+shared-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+getrandom = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }

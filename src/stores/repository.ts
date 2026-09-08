@@ -1,7 +1,14 @@
+import { commitDiffTarget } from '@/composables/useDiffTarget'
+import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTargets'
+import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
+import { isWorkingFileSave } from '@/composables/useWorkingFileEditor'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
+import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 
 import { commands } from '@/types/generated/bindings'
 import { WORKTREE_COPY } from '@/constants/worktrees'
@@ -9,47 +16,249 @@ import { isWorktreeList, isWorktreeState, worktreeError } from '@/composables/us
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
-import { isDiffFileArray } from '@/composables/useDiffValidation'
+import { isDiffFileSummaryArray } from '@/composables/useDiffFileStats'
+import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { DIFF_COPY } from '@/constants/diff'
+import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
+import type { TabId } from '@/stores/workspace'
 
-import { fetchBranches, fetchCommitGraph, fetchDiff, fetchRepositoryStatus } from '@/composables/useRepository'
+import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
-import { FIRST_PARENT_INDEX, NO_STASHES, PATH_SEPARATOR_PATTERN } from '@/constants/repositoryView'
-import type { BranchRef, CommitNode, DiffFile, DiffTarget, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
+import { repositoryPathSegment } from '@/composables/useRepositoryPath'
+import { FIRST_PARENT_INDEX, NO_STASHES } from '@/constants/repositoryView'
+import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
-interface RepositoryStoreState {
+interface RepositoryRefreshEntry {
+  repoPath: string
+  loadGeneration: number
+  refreshGeneration: number
+  result: Promise<boolean>
+}
+
+const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
+
+function refreshEntries(store: object): Map<string, RepositoryRefreshEntry> {
+  const existing = repositoryRefreshes.get(store)
+  if (existing !== undefined) return existing
+  const created = new Map<string, RepositoryRefreshEntry>()
+  repositoryRefreshes.set(store, created)
+  return created
+}
+
+export interface WorktreeDraft {
+  name: string
+  path: string
+  branch: string
+}
+
+export interface RepositoryTabState {
+  branchCheckoutPending: boolean
+  branchCheckoutError: IpcError | null
+  refreshState: RepositoryLoadState
+  refreshError: IpcError | null
+  refreshRevision: number
   stagingPending: Record<string, boolean>
   stagingError: IpcError | null
   discardConfirmation: DiscardConfirmation | null
-  statusGeneration: number
-  worktreeGeneration: number
   worktreeRows: WorktreeRow[]
   worktreeLoadState: RepositoryLoadState
   worktreeError: IpcError | null
   worktreeMutationPending: boolean
   worktreeConfirmation: WorktreeConfirmation | null
-  diffGeneration: number
+  worktreeDraft: WorktreeDraft
+  diffFileSummaries: DiffFileSummary[]
+  workingDiffPath: string | null
+  commitDiffFileSummaries: DiffFileSummary[]
   diffTarget: DiffTarget
   diffFiles: DiffFile[]
   diffLoadState: RepositoryLoadState
   diffError: IpcError | null
   selectedSha: string | null
   selectedPath: string | null
-  commitDiffGeneration: number
   commitDiffFiles: DiffFile[]
   commitDiffLoadState: RepositoryLoadState
   commitDiffError: IpcError | null
-  loadGeneration: number
   repoPath: string | null
   loadState: RepositoryLoadState
+  loadChangeToken: string | null
   error: IpcError | null
   commitGraph: CommitNode[]
   branches: BranchRef[]
   status: RepositoryStatus | null
+}
+
+export interface RepositoryTabHandles {
+  refreshGeneration: number
+  statusGeneration: number
+  worktreeGeneration: number
+  diffFileGeneration: number
+  commitDiffFileGeneration: number
+  diffGeneration: number
+  commitDiffGeneration: number
+  loadGeneration: number
+}
+
+export interface RepositoryTabSlice {
+  state: RepositoryTabState
+  handles: RepositoryTabHandles
+}
+
+interface RepositoryStoreState extends RepositoryTabState, RepositoryTabHandles {
+  activeTabId: TabId | null
+  // NGG-150: monotonic, never reused across a tab round trip.
+  activeTabEpoch: number
+  tabStates: Record<TabId, RepositoryTabState>
+  tabHandles: Record<TabId, RepositoryTabHandles>
+}
+
+function emptyWorktreeDraft(): WorktreeDraft {
+  return { name: '', path: '', branch: '' }
+}
+
+function initialTabState(): RepositoryTabState {
+  return {
+    branchCheckoutPending: false,
+    branchCheckoutError: null,
+    refreshState: 'idle',
+    refreshError: null,
+    refreshRevision: 0,
+    stagingPending: {},
+    stagingError: null,
+    discardConfirmation: null,
+    worktreeRows: [],
+    worktreeLoadState: 'idle',
+    worktreeError: null,
+    worktreeMutationPending: false,
+    worktreeConfirmation: null,
+    worktreeDraft: emptyWorktreeDraft(),
+    diffFileSummaries: [],
+    workingDiffPath: null,
+    commitDiffFileSummaries: [],
+    diffTarget: { kind: 'workdirToIndex' },
+    diffFiles: [],
+    diffLoadState: 'idle',
+    diffError: null,
+    selectedSha: null,
+    selectedPath: null,
+    commitDiffFiles: [],
+    commitDiffLoadState: 'idle',
+    commitDiffError: null,
+    repoPath: null,
+    loadState: 'idle',
+    loadChangeToken: null,
+    error: null,
+    commitGraph: [],
+    branches: [],
+    status: null,
+  }
+}
+
+function initialTabHandles(): RepositoryTabHandles {
+  return {
+    refreshGeneration: 0,
+    statusGeneration: 0,
+    worktreeGeneration: 0,
+    diffFileGeneration: 0,
+    commitDiffFileGeneration: 0,
+    diffGeneration: 0,
+    commitDiffGeneration: 0,
+    loadGeneration: 0,
+  }
+}
+
+function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
+  return {
+    branchCheckoutPending: source.branchCheckoutPending,
+    branchCheckoutError: source.branchCheckoutError,
+    refreshState: source.refreshState,
+    refreshError: source.refreshError,
+    refreshRevision: source.refreshRevision,
+    stagingPending: { ...source.stagingPending },
+    stagingError: source.stagingError,
+    discardConfirmation: source.discardConfirmation,
+    worktreeRows: source.worktreeRows,
+    worktreeLoadState: source.worktreeLoadState,
+    worktreeError: source.worktreeError,
+    worktreeMutationPending: source.worktreeMutationPending,
+    worktreeConfirmation: source.worktreeConfirmation,
+    worktreeDraft: { ...source.worktreeDraft },
+    diffFileSummaries: source.diffFileSummaries,
+    workingDiffPath: source.workingDiffPath,
+    commitDiffFileSummaries: source.commitDiffFileSummaries,
+    diffTarget: source.diffTarget,
+    diffFiles: source.diffFiles,
+    diffLoadState: source.diffLoadState,
+    diffError: source.diffError,
+    selectedSha: source.selectedSha,
+    selectedPath: source.selectedPath,
+    commitDiffFiles: source.commitDiffFiles,
+    commitDiffLoadState: source.commitDiffLoadState,
+    commitDiffError: source.commitDiffError,
+    repoPath: source.repoPath,
+    loadState: source.loadState,
+    loadChangeToken: source.loadChangeToken,
+    error: source.error,
+    commitGraph: source.commitGraph,
+    branches: source.branches,
+    status: source.status,
+  }
+}
+
+function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles {
+  return {
+    refreshGeneration: source.refreshGeneration,
+    statusGeneration: source.statusGeneration,
+    worktreeGeneration: source.worktreeGeneration,
+    diffFileGeneration: source.diffFileGeneration,
+    commitDiffFileGeneration: source.commitDiffFileGeneration,
+    diffGeneration: source.diffGeneration,
+    commitDiffGeneration: source.commitDiffGeneration,
+    loadGeneration: source.loadGeneration,
+  }
+}
+
+function applyTabState(target: RepositoryTabState, source: RepositoryTabState): void {
+  Object.assign(target, snapshotTabState(source))
+}
+
+function applyTabHandles(target: RepositoryTabHandles, source: RepositoryTabHandles): void {
+  Object.assign(target, snapshotTabHandles(source))
+}
+
+function currentBranchOf(state: RepositoryTabState): BranchRef | undefined {
+  return state.branches.find((branch) => branch.isHead === true)
+}
+
+function localBranchesOf(state: RepositoryTabState): BranchRef[] {
+  return state.branches.filter((branch) => branch.kind === 'localBranch')
+}
+
+function remoteBranchOf(state: RepositoryTabState, fullName: string): BranchRef | undefined {
+  return state.branches.find((branch) => branch.kind === 'remoteBranch' && branch.fullName === fullName)
+}
+
+function resolveCheckoutBranch(state: RepositoryTabState, target: string): BranchRef | null {
+  const local = localBranchesOf(state).find((branch) => branch.fullName === target)
+  if (local !== undefined) return local
+  const remote = remoteBranchOf(state, target)
+  if (remote === undefined) return null
+  const name = localBranchNameOf(remote)
+  if (name === null) return null
+  return localBranchesOf(state).find((branch) => branch.name === name) ?? remote
+}
+
+function checkoutRefusal(state: RepositoryTabState, target: string): string {
+  return remoteBranchOf(state, target) === undefined ? SWITCHER_COPY.invalid : SWITCHER_COPY.remoteHead
+}
+
+function selectedCommitOf(state: RepositoryTabState): CommitNode | undefined {
+  return state.commitGraph.find((commit) => commit.sha === state.selectedSha)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -84,7 +293,34 @@ function isRepositoryStatus(value: unknown): value is RepositoryStatus {
   )
 }
 
-function isCommitNodeArray(value: unknown): value is CommitNode[] {
+function isRefreshStatus(value: unknown): value is RepositoryStatus {
+  return isRepositoryStatus(value) && (value.headSha === null || typeof value.headSha === 'string')
+    && value.entries.every((entry: unknown) => isRecord(entry) && typeof entry.path === 'string'
+      && (entry.origPath === null || typeof entry.origPath === 'string')
+      && typeof entry.indexStatus === 'string' && Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.indexStatus)
+      && typeof entry.worktreeStatus === 'string' && Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.worktreeStatus))
+}
+
+function isRefreshGraph(value: unknown): value is CommitNode[] {
+  const signature = (item: unknown) => isRecord(item) && typeof item.name === 'string' && typeof item.email === 'string'
+    && typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
+    && typeof item.offsetMinutes === 'number' && Number.isFinite(item.offsetMinutes)
+  return isCommitNodeArray(value) && value.every(commit => commit.parents.every(parent => typeof parent === 'string')
+    && signature(commit.author) && signature(commit.committer) && typeof commit.summary === 'string'
+    && (commit.body === null || typeof commit.body === 'string'))
+}
+
+function isRefreshBranches(value: unknown): value is BranchRef[] {
+  return isBranchRefArray(value) && value.every(branch => typeof branch.fullName === 'string'
+    && (branch.upstream === null || typeof branch.upstream === 'string')
+    && (branch.kind === 'localBranch' || branch.kind === 'remoteBranch' || branch.kind === 'tag'))
+}
+
+function sameMetadata(previous: unknown, next: unknown): boolean {
+  return JSON.stringify(previous) === JSON.stringify(next)
+}
+
+export function isCommitNodeArray(value: unknown): value is CommitNode[] {
   return Array.isArray(value) && value.every(isCommitNode)
 }
 
@@ -101,38 +337,16 @@ function rejectedIpcError(reason: unknown): IpcError {
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
-    stagingPending: {},
-    stagingError: null,
-    discardConfirmation: null,
-    statusGeneration: 0,
-    worktreeGeneration: 0,
-    worktreeRows: [],
-    worktreeLoadState: 'idle',
-    worktreeError: null,
-    worktreeMutationPending: false,
-    worktreeConfirmation: null,
-    diffGeneration: 0,
-    diffTarget: { kind: 'workdirToIndex' },
-    diffFiles: [],
-    diffLoadState: 'idle',
-    diffError: null,
-    selectedSha: null,
-    selectedPath: null,
-    commitDiffGeneration: 0,
-    commitDiffFiles: [],
-    commitDiffLoadState: 'idle',
-    commitDiffError: null,
-    loadGeneration: 0,
-    repoPath: null,
-    loadState: 'idle',
-    error: null,
-    commitGraph: [],
-    branches: [],
-    status: null,
+    ...initialTabState(),
+    ...initialTabHandles(),
+    activeTabId: null,
+    activeTabEpoch: 0,
+    tabStates: {},
+    tabHandles: {},
   }),
   getters: {
     currentBranch(state): BranchRef | undefined {
-      return state.branches.find((branch) => branch.isHead === true)
+      return currentBranchOf(state)
     },
     refsBySha(state): Map<string, BranchRef[]> {
       const grouped = new Map<string, BranchRef[]>()
@@ -144,7 +358,7 @@ export const useRepositoryStore = defineStore('repository', {
       return grouped
     },
     localBranches(state): BranchRef[] {
-      return state.branches.filter((branch) => branch.kind === 'localBranch')
+      return localBranchesOf(state)
     },
     remoteBranches(state): BranchRef[] {
       return state.branches.filter((branch) => branch.kind === 'remoteBranch')
@@ -162,12 +376,10 @@ export const useRepositoryStore = defineStore('repository', {
       return NO_STASHES
     },
     repositoryName(state): string | null {
-      if (state.repoPath === null) return null
-      const segments = state.repoPath.split(PATH_SEPARATOR_PATTERN).filter((segment) => segment.length > 0)
-      return segments.at(-1) ?? null
+      return state.repoPath === null ? null : repositoryPathSegment(state.repoPath)
     },
     selectedCommit(state): CommitNode | undefined {
-      return state.commitGraph.find((commit) => commit.sha === state.selectedSha)
+      return selectedCommitOf(state)
     },
     selectedParentSha(): string | null {
       return this.selectedCommit?.parents[FIRST_PARENT_INDEX] ?? null
@@ -177,136 +389,487 @@ export const useRepositoryStore = defineStore('repository', {
     },
   },
   actions: {
-    async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>): Promise<void> {
-      if (this.stagingPending[key]) return
-      const repoPath = this.repoPath
-      const generation = this.loadGeneration
-      if (repoPath === null) {
-        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
-        return
+    resolveTab(tabId: TabId | null): RepositoryTabSlice | null {
+      if (tabId === null || tabId === this.activeTabId) return { state: this, handles: this }
+      const state = this.tabStates[tabId]
+      const handles = this.tabHandles[tabId]
+      if (state === undefined || handles === undefined) return null
+      return { state, handles }
+    },
+    registerTab(tabId: TabId): boolean {
+      if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false
+      if (this.activeTabId === null) {
+        this.activeTabId = tabId
+        this.activeTabEpoch += 1
+        return true
       }
-      this.stagingPending[key] = true
-      this.stagingError = null
+      this.tabStates[tabId] = initialTabState()
+      this.tabHandles[tabId] = initialTabHandles()
+      return true
+    },
+    activateTab(tabId: TabId): boolean {
+      if (this.activeTabId === tabId) return true
+      const incomingState = this.tabStates[tabId]
+      const incomingHandles = this.tabHandles[tabId]
+      if (incomingState === undefined || incomingHandles === undefined) return false
+      const previous = this.activeTabId
+      if (previous !== null) {
+        this.tabStates[previous] = snapshotTabState(this)
+        this.tabHandles[previous] = snapshotTabHandles(this)
+      }
+      this.activeTabId = tabId
+      this.activeTabEpoch += 1
+      applyTabState(this, incomingState)
+      applyTabHandles(this, incomingHandles)
+      delete this.tabStates[tabId]
+      delete this.tabHandles[tabId]
+      return true
+    },
+    discardTab(tabId: TabId): void {
+      delete this.tabStates[tabId]
+      delete this.tabHandles[tabId]
+      refreshEntries(this).delete(tabId)
+      if (this.activeTabId !== tabId) return
+      this.activeTabId = null
+      this.activeTabEpoch += 1
+      applyTabState(this, initialTabState())
+      applyTabHandles(this, initialTabHandles())
+    },
+    async checkoutBranch(target: string, tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      if (tab.state.branchCheckoutPending || tab.state.loadState !== 'ready' || tab.state.worktreeMutationPending
+        || Object.values(tab.state.stagingPending).some(Boolean)) {
+        tab.state.branchCheckoutError = { code: 'validation', message: SWITCHER_COPY.busy }
+        return false
+      }
+      const repoPath = tab.state.repoPath
+      const generation = tab.handles.loadGeneration
+      if (repoPath === null) {
+        tab.state.branchCheckoutError = { code: 'validation', message: SWITCHER_COPY.noRepositoryOpen }
+        return false
+      }
+      const branch = resolveCheckoutBranch(tab.state, target)
+      const expectedName = branch === null ? null : localBranchNameOf(branch)
+      const expectedFullName = branch === null ? null : localFullNameOf(branch)
+      if (branch === null || expectedName === null || expectedFullName === null) {
+        tab.state.branchCheckoutError = { code: 'validation', message: checkoutRefusal(tab.state, target) }
+        return false
+      }
+      if (branch.isHead) return true
+      const request = branch.fullName
+      this.cancelRepositoryRefresh(scope)
+      tab.state.branchCheckoutPending = true
+      tab.state.branchCheckoutError = null
       try {
-        const result = await operation()
-        if (generation !== this.loadGeneration || repoPath !== this.repoPath) return
-        if (result.status === 'error') {
-          this.stagingError = result.error
-          return
+        const result = await commands.checkoutBranch(repoPath, { target: request })
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
+        if (result.status === 'error') { live.state.branchCheckoutError = result.error; return false }
+        if (result.data.refusalReason === 'dirtyWorktree') {
+          live.state.branchCheckoutError = { code: 'git', message: SWITCHER_COPY.dirty }
+          return false
         }
-        await Promise.all([this.refreshStagingStatus(), this.loadDiff()])
+        if (result.data.refusalReason !== null || result.data.branchName !== expectedName
+          || typeof result.data.headOid !== 'string' || !/^[a-f0-9]{40}$/i.test(result.data.headOid)) {
+          live.state.branchCheckoutError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          return false
+        }
+        const reloadGeneration = live.handles.loadGeneration + 1
+        await this.loadRepository(repoPath, scope)
+        const reloaded = this.resolveTab(scope)
+        if (reloaded === null || repoPath !== reloaded.state.repoPath
+          || reloaded.handles.loadGeneration !== reloadGeneration) return false
+        if (reloaded.state.loadState !== 'ready') {
+          reloaded.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.refreshFailed }
+          return false
+        }
+        await this.loadWorktrees(scope)
+        const settled = this.resolveTab(scope)
+        if (settled === null || repoPath !== settled.state.repoPath
+          || settled.handles.loadGeneration !== reloadGeneration) return false
+        if (settled.state.worktreeLoadState !== 'ready') {
+          settled.state.branchCheckoutError = { code: 'ipc', message: SWITCHER_COPY.worktreeRefreshFailed }
+          return false
+        }
+        if (currentBranchOf(settled.state)?.fullName !== expectedFullName) {
+          settled.state.branchCheckoutError = { code: 'git', message: SWITCHER_COPY.changedDuringReload }
+          return false
+        }
+        return true
       } catch (reason: unknown) {
-        if (generation !== this.loadGeneration || repoPath !== this.repoPath) return
-        if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
-          && typeof reason.message === 'string') {
-          this.stagingError = { code: reason.code, message: reason.message }
-        } else {
-          this.stagingError = { code: 'ipc', message: reason instanceof Error ? reason.message : STAGING_COPY.failed }
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.loadGeneration && repoPath === live.state.repoPath) {
+          live.state.branchCheckoutError = rejectedIpcError(reason)
         }
+        return false
       } finally {
-        if (generation === this.loadGeneration && repoPath === this.repoPath) delete this.stagingPending[key]
+        const live = this.resolveTab(scope)
+        if (live !== null) live.state.branchCheckoutPending = false
       }
     },
-    async refreshStagingStatus(): Promise<void> {
-      const repoPath = this.repoPath
-      const generation = ++this.statusGeneration
-      const repositoryGeneration = this.loadGeneration
+    cancelRepositoryRefresh(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      ++tab.handles.refreshGeneration
+      if (tab.state.refreshState === 'loading') tab.state.refreshState = 'idle'
+    },
+    async refreshRepository(tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      const repoPath = tab.state.repoPath
+      const loadGeneration = tab.handles.loadGeneration
+      if (repoPath === null || tab.state.loadState !== 'ready' || tab.state.branchCheckoutPending
+        || tab.state.worktreeMutationPending
+        || Object.values(tab.state.stagingPending).some(Boolean)) return false
+      const entries = refreshEntries(this)
+      const entryKey = scope ?? UNATTACHED_TAB_KEY
+      const pending = entries.get(entryKey)
+      if (pending?.repoPath === repoPath && pending.loadGeneration === loadGeneration
+        && pending.refreshGeneration === tab.handles.refreshGeneration) return pending.result
+      const generation = ++tab.handles.refreshGeneration
+      const statusGeneration = tab.handles.statusGeneration
+      const worktreeGeneration = tab.handles.worktreeGeneration
+      const current = (): RepositoryTabSlice | null => {
+        const slice = this.resolveTab(scope)
+        if (slice === null) return null
+        const live = generation === slice.handles.refreshGeneration && repoPath === slice.state.repoPath
+          && loadGeneration === slice.handles.loadGeneration && slice.state.loadState === 'ready'
+          && statusGeneration === slice.handles.statusGeneration
+          && worktreeGeneration === slice.handles.worktreeGeneration
+          && !slice.state.branchCheckoutPending && !slice.state.worktreeMutationPending
+          && !Object.values(slice.state.stagingPending).some(Boolean)
+        return live ? slice : null
+      }
+      tab.state.refreshState = 'loading'
+      tab.state.refreshError = null
+      const promise = (async (): Promise<boolean> => {
+        try {
+          const [graph, branches, status, worktrees] = await Promise.all([
+            fetchCommitGraph(repoPath), fetchBranches(repoPath), fetchRepositoryStatus(repoPath), commands.listWorktrees(repoPath),
+          ])
+          const received = current()
+          if (received === null) return false
+          if (graph.status === 'error') { received.state.refreshError = graph.error; received.state.refreshState = 'error'; return false }
+          if (branches.status === 'error') { received.state.refreshError = branches.error; received.state.refreshState = 'error'; return false }
+          if (status.status === 'error') { received.state.refreshError = status.error; received.state.refreshState = 'error'; return false }
+          if (worktrees.status === 'error') { received.state.refreshError = worktrees.error; received.state.refreshState = 'error'; return false }
+          if (!isRefreshGraph(graph.data) || !isRefreshBranches(branches.data) || !isRefreshStatus(status.data)
+            || !isWorktreeList(worktrees.data)) {
+            received.state.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
+            received.state.refreshState = 'error'
+            return false
+          }
+          const rows = await Promise.all(worktrees.data.map(async (worktree): Promise<WorktreeRow> => {
+            if (worktree.path === repoPath) {
+              return { worktree, state: { worktree, isCurrent: true, status: status.data }, error: null }
+            }
+            if (!received.state.worktreeRows.some(row => row.worktree.path === worktree.path && row.state !== null)) {
+              return { worktree, state: null, error: null }
+            }
+            try {
+              const result = await commands.getWorktreeState(repoPath, worktree.path)
+              if (result.status === 'error') return { worktree, state: null, error: result.error }
+              if (!isWorktreeState(result.data) || result.data.worktree.path !== worktree.path) {
+                return { worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } }
+              }
+              return { worktree, state: result.data, error: null }
+            } catch (reason: unknown) {
+              return { worktree, state: null, error: worktreeError(reason) }
+            }
+          }))
+          const settled = current()
+          if (settled === null) return false
+          const sameGraph = settled.state.commitGraph.length === graph.data.length
+            && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data[index]!.sha)
+          const sameBranches = sameMetadata(settled.state.branches, branches.data)
+          const sameStatus = sameMetadata(settled.state.status, status.data)
+          const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
+          if (!sameGraph) settled.state.commitGraph = graph.data
+          if (!sameBranches) settled.state.branches = branches.data
+          if (!sameStatus) settled.state.status = status.data
+          if (!sameWorktrees) settled.state.worktreeRows = rows
+          settled.state.worktreeLoadState = 'ready'
+          settled.state.worktreeError = null
+          ++settled.handles.worktreeGeneration
+          ++settled.handles.statusGeneration
+          settled.state.worktreeConfirmation = null
+          settled.state.discardConfirmation = null
+          const selectedSha = settled.state.selectedSha
+          if (selectedSha !== null && !graph.data.some(commit => commit.sha === selectedSha)) {
+            settled.state.selectedSha = null
+            this.resetCommitDiff(scope)
+            settled.state.commitDiffLoadState = 'error'
+            settled.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownCommit }
+          }
+          settled.state.refreshState = 'ready'
+          ++settled.state.refreshRevision
+          return true
+        } catch (reason: unknown) {
+          const failed = current()
+          if (failed === null) return false
+          failed.state.refreshError = rejectedIpcError(reason)
+          failed.state.refreshState = 'error'
+          return false
+        } finally {
+          const slice = this.resolveTab(scope)
+          if (slice !== null && generation === slice.handles.refreshGeneration
+            && slice.state.refreshState === 'loading') slice.state.refreshState = 'idle'
+        }
+      })()
+      entries.set(entryKey, { repoPath, loadGeneration, refreshGeneration: generation, result: promise })
+      void promise.finally(() => {
+        if (entries.get(entryKey)?.result === promise) entries.delete(entryKey)
+      })
+      return promise
+    },
+    async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>, tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      if (tab.state.branchCheckoutPending || tab.state.stagingPending[key] || tab.state.stagingPending['repository-command']) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.busy }
+        return false
+      }
+      this.cancelRepositoryRefresh(scope)
+      const repoPath = tab.state.repoPath
+      const generation = tab.handles.loadGeneration
+      if (repoPath === null) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return false
+      }
+      tab.state.stagingPending[key] = true
+      tab.state.stagingError = null
+      try {
+        const result = await operation()
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
+        if (result.status === 'error') {
+          live.state.stagingError = result.error
+          return false
+        }
+        await Promise.all([this.refreshStagingStatus(scope), this.loadDiff(false, scope)])
+        return true
+      } catch (reason: unknown) {
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
+        if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
+          && typeof reason.message === 'string') {
+          live.state.stagingError = { code: reason.code, message: reason.message }
+        } else {
+          live.state.stagingError = { code: 'ipc', message: reason instanceof Error ? reason.message : STAGING_COPY.failed }
+        }
+        return false
+      } finally {
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.loadGeneration && repoPath === live.state.repoPath) {
+          delete live.state.stagingPending[key]
+        }
+      }
+    },
+    async refreshStagingStatus(tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const repoPath = tab.state.repoPath
+      const generation = ++tab.handles.statusGeneration
+      const repositoryGeneration = tab.handles.loadGeneration
       if (repoPath === null) return
       try {
         const result = await fetchRepositoryStatus(repoPath)
-        if (generation !== this.statusGeneration || repositoryGeneration !== this.loadGeneration) return
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.statusGeneration
+          || repositoryGeneration !== live.handles.loadGeneration) return
         if (result.status === 'error') {
-          this.stagingError = result.error
+          live.state.stagingError = result.error
         } else if (!isRepositoryStatus(result.data)) {
-          this.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
+          live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
         } else {
-          this.status = result.data
+          live.state.status = result.data
         }
       } catch (reason: unknown) {
-        if (generation !== this.statusGeneration || repositoryGeneration !== this.loadGeneration) return
-        this.stagingError = rejectedIpcError(reason)
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.statusGeneration
+          || repositoryGeneration !== live.handles.loadGeneration) return
+        live.state.stagingError = rejectedIpcError(reason)
       }
     },
-    async mutateFile(path: string, verb: StagingVerb): Promise<void> {
-      const repoPath = this.repoPath
-      if (repoPath === null || !this.status?.entries.some((entry) => entry.path === path)) {
-        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
-        return
+    async mutateFile(path: string, verb: StagingVerb, tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || !tab.state.status?.entries.some((entry) => entry.path === path)) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return false
       }
-      await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
-        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path))
+      const generation = tab.handles.loadGeneration
+      const previousStatus = tab.state.status
+      if (previousStatus !== null) {
+        tab.state.status = {
+          ...previousStatus,
+          entries: previousStatus.entries.map(entry => entry.path !== path ? entry : {
+            ...entry,
+            indexStatus: verb === 'stage'
+              ? entry.worktreeStatus === 'untracked' ? 'added' : entry.worktreeStatus
+              : entry.worktreeStatus === 'conflicted' ? 'conflicted' : 'unmodified',
+          }),
+        }
+      }
+      const completed = await this.mutateStaging(stagingKey('file', path), () => verb === 'stage'
+        ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope)
+      if (!completed) {
+        const live = this.resolveTab(scope)
+        if (live !== null && previousStatus !== null
+          && generation === live.handles.loadGeneration && repoPath === live.state.repoPath) {
+          live.state.status = previousStatus
+        }
+      }
+      return completed
     },
-    async mutateHunk(id: string, verb: StagingVerb): Promise<void> {
-      const repoPath = this.repoPath
+    async ignoreFile(path: string, tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || !tab.state.status?.entries.some((entry) => entry.path === path)) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+        return false
+      }
+      return this.mutateStaging(stagingKey('ignore', path), () => commands.ignoreFile(repoPath, path), scope)
+    },
+    async saveWorkingFile(path: string, content: string, version: WorkingFileVersion, tabId: TabId | null = null): Promise<IpcError | null> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      const invalid: IpcError = { code: 'validation', message: STAGING_COPY.invalid }
+      if (tab === null) return invalid
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== 'workdirToIndex'
+        || !tab.state.diffFiles.some((file) => !file.binary && (file.newPath ?? file.oldPath) === path)) {
+        tab.state.stagingError = invalid
+        return invalid
+      }
+      const saved = await this.mutateStaging(stagingKey('source', path), async (): Promise<Result<unknown, IpcError>> => {
+        const result = await commands.saveWorkingFile(repoPath, { path, content, version })
+        if (result.status === 'ok' && !isWorkingFileSave(result.data, path)) return { status: 'error', error: invalid }
+        return result
+      }, scope)
+      if (saved) return null
+      return this.resolveTab(scope)?.state.stagingError ?? { code: 'ipc', message: STAGING_COPY.failed }
+    },
+    async mutateHunk(id: string, verb: StagingVerb, tabId: TabId | null = null, lines: HunkLineSelection = { kind: 'wholeHunk' }): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const repoPath = tab.state.repoPath
       const target = verb === 'stage' ? 'workdirToIndex' : 'indexToHead'
-      if (repoPath === null || this.diffLoadState !== 'ready' || this.diffTarget.kind !== target
-        || !this.diffFiles.some((file) => !file.binary && file.hunks.some((hunk) => hunk.selection?.id === id))) {
-        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+      if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== target
+        || !tab.state.diffFiles.some((file) => !file.binary && file.hunks.some((hunk) => hunk.selection?.id === id && validHunkLines(hunk, lines)))) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
         return
       }
+      const selection = { id, lines: copyHunkLines(lines) }
       await this.mutateStaging(stagingKey('hunk', id), () => verb === 'stage'
-        ? commands.stageHunk(repoPath, { id }) : commands.unstageHunk(repoPath, { id }))
+        ? commands.stageHunk(repoPath, selection) : commands.unstageHunk(repoPath, selection), scope)
     },
-    requestDiscard(id: string): void {
-      this.discardConfirmation = null
-      const file = this.diffFiles.find((item) => !item.binary && item.hunks.some((hunk) => hunk.selection?.id === id))
+    requestDiscard(id: string, tabId: TabId | null = null, lines: HunkLineSelection = { kind: 'wholeHunk' }): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.discardConfirmation = null
+      const file = tab.state.diffFiles.find((item) => !item.binary && item.hunks.some((hunk) => hunk.selection?.id === id))
       const hunk = file?.hunks.find((item) => item.selection?.id === id)
       const path = file?.newPath ?? file?.oldPath
-      if (this.repoPath === null || this.diffLoadState !== 'ready' || this.diffTarget.kind !== 'workdirToIndex'
-        || hunk === undefined || path === null || path === undefined) {
-        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== 'workdirToIndex'
+        || hunk === undefined || path === null || path === undefined || !validHunkLines(hunk, lines)) {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
         return
       }
-      if (this.stagingPending[stagingKey('hunk', id)]) return
-      this.discardConfirmation = { id, path, header: hunk.header, repoPath: this.repoPath, generation: this.diffGeneration }
+      if (tab.state.stagingPending[stagingKey('hunk', id)]) return
+      tab.state.discardConfirmation = { id, path, header: hunk.header, repoPath, generation: tab.handles.diffGeneration, lines: copyHunkLines(lines) }
     },
-    cancelDiscard(): void {
-      this.discardConfirmation = null
+    cancelDiscard(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.discardConfirmation = null
     },
-    async confirmDiscard(): Promise<void> {
-      const confirmation = this.discardConfirmation
-      this.discardConfirmation = null
-      if (confirmation === null || confirmation.repoPath !== this.repoPath
-        || confirmation.generation !== this.diffGeneration || this.diffTarget.kind !== 'workdirToIndex') {
-        this.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
+    async confirmDiscard(tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const confirmation = tab.state.discardConfirmation
+      tab.state.discardConfirmation = null
+      if (confirmation === null || confirmation.repoPath !== tab.state.repoPath
+        || confirmation.generation !== tab.handles.diffGeneration || tab.state.diffTarget.kind !== 'workdirToIndex') {
+        tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
         return
       }
-      await this.mutateStaging(stagingKey('hunk', confirmation.id), () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id }))
+      await this.mutateStaging(stagingKey('hunk', confirmation.id),
+        () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id, lines: copyHunkLines(confirmation.lines) }), scope)
     },
 
-    resetWorktrees(): void {
-      ++this.worktreeGeneration
-      this.worktreeRows = []
-      this.worktreeLoadState = 'idle'
-      this.worktreeError = null
-      this.worktreeMutationPending = false
-      this.worktreeConfirmation = null
+    resetWorktrees(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      ++tab.handles.worktreeGeneration
+      tab.state.worktreeRows = []
+      tab.state.worktreeLoadState = 'idle'
+      tab.state.worktreeError = null
+      tab.state.worktreeMutationPending = false
+      tab.state.worktreeConfirmation = null
     },
-    async loadWorktrees(): Promise<void> {
-      if (this.worktreeMutationPending) return
-      const repoPath = this.repoPath
-      const generation = ++this.worktreeGeneration
-      this.worktreeConfirmation = null
-      this.worktreeError = null
+    resetWorktreeDraft(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.worktreeDraft = emptyWorktreeDraft()
+    },
+    setWorktreeDraftBranch(branch: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.worktreeDraft = { ...tab.state.worktreeDraft, branch }
+    },
+    async loadWorktrees(tabId: TabId | null = null, lazy = false): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      if (tab.state.worktreeMutationPending) return
+      const repoPath = tab.state.repoPath
+      const generation = ++tab.handles.worktreeGeneration
+      tab.state.worktreeConfirmation = null
+      tab.state.worktreeError = null
       if (repoPath === null) {
-        this.resetWorktrees()
+        this.resetWorktrees(scope)
         return
       }
-      this.worktreeLoadState = 'loading'
+      tab.state.worktreeLoadState = 'loading'
       try {
         const result = await commands.listWorktrees(repoPath)
-        if (generation !== this.worktreeGeneration || repoPath !== this.repoPath) return
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
         if (result.status === 'error') {
-          this.worktreeError = result.error
-          this.worktreeLoadState = 'error'
+          live.state.worktreeError = result.error
+          live.state.worktreeRows = []
+          live.state.worktreeLoadState = 'error'
           return
         }
         if (!isWorktreeList(result.data)) {
-          this.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
-          this.worktreeLoadState = 'error'
+          live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
+          live.state.worktreeRows = []
+          live.state.worktreeLoadState = 'error'
           return
         }
         const rows = await Promise.all(result.data.map(async (worktree): Promise<WorktreeRow> => {
+          if (lazy) {
+            const status = live.state.loadState === 'ready' ? live.state.status : null
+            return {
+              worktree,
+              state: worktree.path === repoPath && status !== null
+                ? { worktree, isCurrent: true, status } : null,
+              error: null,
+            }
+          }
           try {
             const state = await commands.getWorktreeState(repoPath, worktree.path)
             if (state.status === 'error') return { worktree, state: null, error: state.error }
@@ -318,243 +881,387 @@ export const useRepositoryStore = defineStore('repository', {
             return { worktree, state: null, error: worktreeError(reason) }
           }
         }))
-        if (generation !== this.worktreeGeneration || repoPath !== this.repoPath) return
-        this.worktreeRows = rows
-        this.worktreeLoadState = 'ready'
+        const settled = this.resolveTab(scope)
+        if (settled === null || generation !== settled.handles.worktreeGeneration
+          || repoPath !== settled.state.repoPath) return
+        settled.state.worktreeRows = rows
+        settled.state.worktreeLoadState = 'ready'
       } catch (reason: unknown) {
-        if (generation !== this.worktreeGeneration || repoPath !== this.repoPath) return
-        this.worktreeError = worktreeError(reason)
-        this.worktreeLoadState = 'error'
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
+        live.state.worktreeError = worktreeError(reason)
+        live.state.worktreeLoadState = 'error'
       }
     },
-    requestWorktreeRemoval(path: string): void {
-      if (this.worktreeMutationPending || this.worktreeLoadState !== 'ready') return
-      const row = this.worktreeRows.find((item) => item.worktree.path === path)
-      this.worktreeConfirmation = null
-      if (this.repoPath === null || row === undefined || row.state === null) {
-        this.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+    requestWorktreeRemoval(path: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      if (tab.state.worktreeMutationPending || tab.state.worktreeLoadState !== 'ready') return
+      const row = tab.state.worktreeRows.find((item) => item.worktree.path === path)
+      tab.state.worktreeConfirmation = null
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || row === undefined || row.state === null) {
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
         return
       }
       if (row.state.isCurrent || row.worktree.locked || row.state.worktree.locked) {
-        this.worktreeError = { code: 'validation', message: WORKTREE_COPY.protected }
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.protected }
         return
       }
-      this.worktreeError = null
-      this.worktreeConfirmation = {
-        kind: 'remove', repoPath: this.repoPath, paths: [path], generation: this.worktreeGeneration,
+      tab.state.worktreeError = null
+      tab.state.worktreeConfirmation = {
+        kind: 'remove', repoPath, paths: [path], generation: tab.handles.worktreeGeneration,
       }
     },
-    requestWorktreePrune(): void {
-      if (this.worktreeMutationPending || this.worktreeLoadState !== 'ready') return
-      const paths = this.worktreeRows.filter((row) => row.worktree.prunable).map((row) => row.worktree.path)
-      if (this.repoPath === null || paths.length === 0) {
-        this.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+    requestWorktreePrune(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      if (tab.state.worktreeMutationPending || tab.state.worktreeLoadState !== 'ready') return
+      const paths = tab.state.worktreeRows.filter((row) => row.worktree.prunable).map((row) => row.worktree.path)
+      const repoPath = tab.state.repoPath
+      if (repoPath === null || paths.length === 0) {
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
         return
       }
-      this.worktreeError = null
-      this.worktreeConfirmation = {
-        kind: 'prune', repoPath: this.repoPath, paths, generation: this.worktreeGeneration,
+      tab.state.worktreeError = null
+      tab.state.worktreeConfirmation = {
+        kind: 'prune', repoPath, paths, generation: tab.handles.worktreeGeneration,
       }
     },
-    cancelWorktreeConfirmation(): void {
-      this.worktreeConfirmation = null
+    cancelWorktreeConfirmation(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.worktreeConfirmation = null
     },
-    async confirmWorktreeMutation(): Promise<boolean> {
-      const confirmation = this.worktreeConfirmation
-      if (confirmation === null || confirmation.repoPath !== this.repoPath
-        || confirmation.generation !== this.worktreeGeneration) {
-        this.worktreeError = { code: 'validation', message: WORKTREE_COPY.stale }
+    async confirmWorktreeMutation(tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      const confirmation = tab.state.worktreeConfirmation
+      if (confirmation === null || confirmation.repoPath !== tab.state.repoPath
+        || confirmation.generation !== tab.handles.worktreeGeneration) {
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.stale }
         return false
       }
       if (confirmation.kind === 'remove') {
         const [path] = confirmation.paths
         if (path === undefined) {
-          this.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+          tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
           return false
         }
-        this.requestWorktreeRemoval(path)
-        if (this.worktreeConfirmation === null) return false
-        return this.mutateWorktree(() => commands.removeWorktree(confirmation.repoPath, path), isWorktreeState)
+        this.requestWorktreeRemoval(path, scope)
+        if (tab.state.worktreeConfirmation === null) return false
+        return this.mutateWorktree(() => commands.removeWorktree(confirmation.repoPath, path), isWorktreeState, scope)
       }
-      return this.mutateWorktree(() => commands.pruneWorktrees(confirmation.repoPath), isWorktreeList)
+      return this.mutateWorktree(() => commands.pruneWorktrees(confirmation.repoPath), isWorktreeList, scope)
     },
-    async addWorktree(name: string, path: string, branch: string): Promise<boolean> {
+    async addWorktree(name: string, path: string, branch: string, tabId: TabId | null = null): Promise<boolean> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
       if (name.trim().length === 0 || path.trim().length === 0 || branch.trim().length === 0) {
-        this.worktreeError = { code: 'validation', message: WORKTREE_COPY.required }
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.required }
         return false
       }
-      const repoPath = this.repoPath
+      const repoPath = tab.state.repoPath
       if (repoPath === null) {
-        this.worktreeError = { code: 'validation', message: WORKTREE_COPY.noRepository }
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.noRepository }
         return false
       }
-      return this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState)
+      return this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState, scope)
     },
     async mutateWorktree(
       operation: () => Promise<Result<unknown, IpcError>>,
       valid: (data: unknown) => boolean,
+      tabId: TabId | null = null,
     ): Promise<boolean> {
-      if (this.worktreeMutationPending) return false
-      const repoPath = this.repoPath
-      const generation = ++this.worktreeGeneration
-      this.worktreeMutationPending = true
-      this.worktreeConfirmation = null
-      this.worktreeError = null
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return false
+      if (tab.state.branchCheckoutPending || tab.state.worktreeMutationPending || tab.state.stagingPending['repository-command']) return false
+      this.cancelRepositoryRefresh(scope)
+      const repoPath = tab.state.repoPath
+      const generation = ++tab.handles.worktreeGeneration
+      tab.state.worktreeMutationPending = true
+      tab.state.worktreeConfirmation = null
+      tab.state.worktreeError = null
       try {
         const result = await operation()
-        if (generation !== this.worktreeGeneration || repoPath !== this.repoPath) return false
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {
-          this.worktreeError = result.error
+          live.state.worktreeError = result.error
           return false
         }
         if (!valid(result.data)) {
-          this.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
+          live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
           return false
         }
-        this.worktreeMutationPending = false
-        await this.loadWorktrees()
-        return generation + 1 === this.worktreeGeneration && repoPath === this.repoPath
-          && this.worktreeLoadState === 'ready'
+        live.state.worktreeMutationPending = false
+        await this.loadWorktrees(scope)
+        const settled = this.resolveTab(scope)
+        if (settled === null) return false
+        return generation + 1 === settled.handles.worktreeGeneration && repoPath === settled.state.repoPath
+          && settled.state.worktreeLoadState === 'ready'
       } catch (reason: unknown) {
-        if (generation !== this.worktreeGeneration || repoPath !== this.repoPath) return false
-        this.worktreeError = worktreeError(reason)
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return false
+        live.state.worktreeError = worktreeError(reason)
         return false
       } finally {
-        if (generation === this.worktreeGeneration && repoPath === this.repoPath) {
-          this.worktreeMutationPending = false
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.worktreeGeneration && repoPath === live.state.repoPath) {
+          live.state.worktreeMutationPending = false
         }
       }
     },
-    resetCommitDiff(): void {
-      ++this.commitDiffGeneration
-      this.commitDiffFiles = []
-      this.commitDiffLoadState = 'idle'
-      this.commitDiffError = null
-      this.selectedPath = null
+    resetCommitDiff(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      ++tab.handles.commitDiffGeneration
+      ++tab.handles.commitDiffFileGeneration
+      tab.state.commitDiffFileSummaries = []
+      tab.state.commitDiffFiles = []
+      tab.state.commitDiffLoadState = 'idle'
+      tab.state.commitDiffError = null
+      tab.state.selectedPath = null
     },
-    selectUncommitted(): void {
-      this.selectedSha = null
-      this.resetCommitDiff()
+    selectUncommitted(tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      tab.state.selectedSha = null
+      this.resetCommitDiff(scope)
     },
-    async selectCommit(sha: string): Promise<void> {
-      if (!this.commitGraph.some((commit) => commit.sha === sha)) {
-        this.resetCommitDiff()
-        this.commitDiffLoadState = 'error'
-        this.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownCommit }
+    async selectCommit(sha: string, tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      if (!tab.state.commitGraph.some((commit) => commit.sha === sha)) {
+        this.resetCommitDiff(scope)
+        tab.state.commitDiffLoadState = 'error'
+        tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownCommit }
         return
       }
-      this.selectedSha = sha
-      await this.loadCommitDiff()
+      tab.state.selectedSha = sha
+      await this.loadCommitDiff(scope)
     },
-    selectPath(path: string): void {
-      if (!this.commitDiffFiles.some((file) => diffFilePath(file) === path)) {
-        this.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
+    async selectPath(path: string, tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      if (!tab.state.commitDiffFileSummaries.some(file => diffFilePath(file) === path)) {
+        tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
         return
       }
-      this.commitDiffError = null
-      this.selectedPath = path
+      tab.state.selectedPath = path
+      await this.hydrateDiffFile('commit', scope)
     },
-    async loadCommitDiff(): Promise<void> {
-      const generation = ++this.commitDiffGeneration
-      const repoPath = this.repoPath
-      const commit = this.selectedCommit
-      this.commitDiffFiles = []
-      this.commitDiffError = null
-      this.selectedPath = null
-      if (repoPath === null || commit === undefined) {
-        this.commitDiffLoadState = 'idle'
+    async selectDiffPath(path: string, tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      if (!tab.state.diffFileSummaries.some(file => diffFilePath(file) === path)) {
+        tab.state.diffError = { code: 'validation', message: REPOSITORY_COPY.unknownFile }
         return
       }
-      const parent = commit.parents[FIRST_PARENT_INDEX]
-      if (parent === undefined) {
-        this.commitDiffLoadState = 'error'
-        this.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.rootCommitDiff }
-        return
+      tab.state.workingDiffPath = path
+      await this.hydrateDiffFile('working', scope)
+    },
+    async hydrateDiffFile(kind: 'working' | 'commit', tabId: TabId | null, preserve = false): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const history = kind === 'commit'
+      const fileGenerationKey = history ? 'commitDiffFileGeneration' : 'diffFileGeneration'
+      const collectionGenerationKey = history ? 'commitDiffGeneration' : 'diffGeneration'
+      const filesKey = history ? 'commitDiffFiles' : 'diffFiles'
+      const loadStateKey = history ? 'commitDiffLoadState' : 'diffLoadState'
+      const errorKey = history ? 'commitDiffError' : 'diffError'
+      const pathKey = history ? 'selectedPath' : 'workingDiffPath'
+      const generation = ++tab.handles[fileGenerationKey]
+      const collectionGeneration = tab.handles[collectionGenerationKey]
+      const loadGeneration = tab.handles.loadGeneration
+      const repoPath = tab.state.repoPath
+      const path = tab.state[pathKey]
+      const commit = history ? selectedCommitOf(tab.state) : undefined
+      const target: DiffTarget | null = history
+        ? commit === undefined ? null : commitDiffTarget(commit)
+        : { ...tab.state.diffTarget }
+      if (!preserve || !tab.state[filesKey].some(file => diffFilePath(file) === path)) tab.state[filesKey] = []
+      tab.state[errorKey] = null
+      if (repoPath === null || path === null || target === null) return
+      const current = (): RepositoryTabSlice | null => {
+        const live = this.resolveTab(scope)
+        return live !== null && live.handles[fileGenerationKey] === generation
+          && live.handles[collectionGenerationKey] === collectionGeneration
+          && live.handles.loadGeneration === loadGeneration && live.state.repoPath === repoPath
+          && live.state[pathKey] === path ? live : null
       }
-      this.commitDiffLoadState = 'loading'
+      tab.state[loadStateKey] = 'loading'
       try {
-        const result = await fetchDiff(repoPath, { kind: 'treeToTree', old_sha: parent, new_sha: commit.sha })
-        if (generation !== this.commitDiffGeneration) return
+        const result = await fetchDiffFile(repoPath, target, path)
+        const live = current()
+        if (live === null) return
         if (result.status === 'error') {
-          this.commitDiffLoadState = 'error'
-          this.commitDiffError = result.error
+          live.state[loadStateKey] = 'error'
+          live.state[errorKey] = { ...result.error, message: WORKBENCH_COPY.fileDiffError(path, result.error.message) }
           return
         }
-        if (!isDiffFileArray(result.data)) {
-          this.commitDiffLoadState = 'error'
-          this.commitDiffError = { code: 'validation', message: SHELL_COPY.invalidDto }
+        const valid = await validateDiffFiles([result.data], () => current() !== null)
+        const settled = current()
+        if (settled === null) return
+        if (!valid || diffFilePath(result.data) !== path) {
+          settled.state[loadStateKey] = 'error'
+          settled.state[errorKey] = { code: 'validation', message: WORKBENCH_COPY.fileDiffError(path, SHELL_COPY.invalidDto) }
           return
         }
-        this.commitDiffFiles = result.data
-        const [first] = result.data
-        this.selectedPath = first === undefined ? null : diffFilePath(first)
-        this.commitDiffLoadState = 'ready'
+        settled.state[filesKey] = markRaw([result.data])
+        settled.state[loadStateKey] = 'ready'
       } catch (reason: unknown) {
-        if (generation !== this.commitDiffGeneration) return
-        this.commitDiffLoadState = 'error'
-        this.commitDiffError = rejectedIpcError(reason)
+        const live = current()
+        if (live === null) return
+        const error = rejectedIpcError(reason)
+        live.state[loadStateKey] = 'error'
+        live.state[errorKey] = { ...error, message: WORKBENCH_COPY.fileDiffError(path, error.message) }
       }
     },
-    resetDiff(): void {
-      this.discardConfirmation = null
-      ++this.diffGeneration
-      this.diffFiles = []
-      this.diffError = null
-      this.diffLoadState = 'idle'
+    async loadCommitDiff(tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      this.resetCommitDiff(scope)
+      const generation = tab.handles.commitDiffGeneration
+      const loadGeneration = tab.handles.loadGeneration
+      const repoPath = tab.state.repoPath
+      const commit = selectedCommitOf(tab.state)
+      if (repoPath === null || commit === undefined) return
+      const current = (): RepositoryTabSlice | null => {
+        const live = this.resolveTab(scope)
+        return live !== null && generation === live.handles.commitDiffGeneration
+          && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
+          && live.state.selectedSha === commit.sha ? live : null
+      }
+      tab.state.commitDiffLoadState = 'loading'
+      try {
+        const result = await fetchDiffFiles(repoPath, commitDiffTarget(commit))
+        const live = current()
+        if (live === null) return
+        if (result.status === 'error') {
+          live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
+        }
+        if (!isDiffFileSummaryArray(result.data)) {
+          live.state.commitDiffLoadState = 'error'
+          live.state.commitDiffError = { code: 'validation', message: SHELL_COPY.invalidDto }; return
+        }
+        live.state.commitDiffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status })))
+        const first = result.data[0]
+        live.state.selectedPath = first === undefined ? null : diffFilePath(first)
+        live.state.commitDiffLoadState = 'ready'
+        if (live.state.selectedPath !== null) await this.hydrateDiffFile('commit', scope)
+      } catch (reason: unknown) {
+        const live = current()
+        if (live === null) return
+        live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = rejectedIpcError(reason)
+      }
     },
-    setDiffTarget(target: DiffTarget): void {
-      this.resetDiff()
-      this.diffTarget = { ...target }
+    resetDiff(tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      tab.state.discardConfirmation = null
+      ++tab.handles.diffGeneration
+      ++tab.handles.diffFileGeneration
+      tab.state.diffFiles = []
+      tab.state.diffFileSummaries = []
+      tab.state.workingDiffPath = null
+      tab.state.diffError = null
+      tab.state.diffLoadState = 'idle'
     },
-    async loadDiff(): Promise<void> {
-      this.discardConfirmation = null
-      const generation = ++this.diffGeneration
-      const repoPath = this.repoPath
-      const target = { ...this.diffTarget }
-      this.diffFiles = []
-      this.diffError = null
-      this.diffLoadState = 'loading'
-      if (repoPath === null || (target.kind === 'treeToTree' && (!target.old_sha.trim() || !target.new_sha.trim()))) {
-        this.diffLoadState = 'error'
-        this.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
+    setDiffTarget(target: DiffTarget, tabId: TabId | null = null): void {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      this.resetDiff(scope)
+      tab.state.diffTarget = { ...target }
+    },
+    async loadDiff(preserve = false, tabId: TabId | null = null, preferredPath: string | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      tab.state.discardConfirmation = null
+      const generation = ++tab.handles.diffGeneration
+      const initialFileGeneration = ++tab.handles.diffFileGeneration
+      const loadGeneration = tab.handles.loadGeneration
+      const repoPath = tab.state.repoPath
+      const target = { ...tab.state.diffTarget }
+      const previousPath = preferredPath ?? tab.state.workingDiffPath
+      if (!preserve) { tab.state.diffFiles = []; tab.state.diffFileSummaries = [] }
+      tab.state.diffError = null
+      tab.state.diffLoadState = 'loading'
+      if (repoPath === null || (target.kind === 'treeToTree' && (!target.oldSha.trim() || !target.newSha.trim()))
+        || (target.kind === 'emptyTreeToTree' && !target.newSha.trim())) {
+        tab.state.diffLoadState = 'error'
+        tab.state.diffError = { code: 'validation', message: repoPath === null ? DIFF_COPY.noRepository : DIFF_COPY.invalidTarget }
         return
       }
+      const current = (): RepositoryTabSlice | null => {
+        const live = this.resolveTab(scope)
+        return live !== null && generation === live.handles.diffGeneration
+          && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
+      }
       try {
-        const result = await fetchDiff(repoPath, target)
-        if (generation !== this.diffGeneration) return
+        const result = await fetchDiffFiles(repoPath, target)
+        const live = current()
+        if (live === null) return
         if (result.status === 'error') {
-          this.diffLoadState = 'error'
-          this.diffError = result.error
-          return
+          live.state.diffLoadState = 'error'; live.state.diffError = result.error; return
         }
-        if (!isDiffFileArray(result.data)) {
-          this.diffLoadState = 'error'
-          this.diffError = { code: 'validation', message: SHELL_COPY.invalidDto }
-          return
+        if (!isDiffFileSummaryArray(result.data)) {
+          live.state.diffLoadState = 'error'
+          live.state.diffError = { code: 'validation', message: SHELL_COPY.invalidDto }; return
         }
-        this.diffFiles = result.data
-        this.diffLoadState = 'ready'
+        live.state.diffFileSummaries = markRaw(result.data.map(({ oldPath, newPath, status }) => ({ oldPath, newPath, status })))
+        const first = result.data[0]
+        const wantedPath = live.handles.diffFileGeneration === initialFileGeneration ? previousPath : live.state.workingDiffPath
+        live.state.workingDiffPath = result.data.some(file => diffFilePath(file) === wantedPath)
+          ? wantedPath : first === undefined ? null : diffFilePath(first)
+        live.state.diffLoadState = 'ready'
+        if (live.state.workingDiffPath === null) live.state.diffFiles = []
+        else await this.hydrateDiffFile('working', scope, preserve)
       } catch (reason: unknown) {
-        if (generation !== this.diffGeneration) return
-        this.diffLoadState = 'error'
-        this.diffError = rejectedIpcError(reason)
+        const live = current()
+        if (live === null) return
+        live.state.diffLoadState = 'error'; live.state.diffError = rejectedIpcError(reason)
       }
     },
-    async loadRepository(repoPath: string): Promise<void> {
-      this.stagingPending = {}
-      this.stagingError = null
-      ++this.statusGeneration
-      this.resetWorktrees()
-      this.resetDiff()
-      this.selectedSha = null
-      this.resetCommitDiff()
-      const generation = ++this.loadGeneration
-      this.repoPath = repoPath
-      this.loadState = 'loading'
-      this.error = null
-      this.commitGraph = []
-      this.branches = []
-      this.status = null
+    async loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      tab.state.branchCheckoutError = null
+      this.cancelRepositoryRefresh(scope)
+      tab.state.refreshState = 'idle'
+      tab.state.refreshError = null
+      tab.state.stagingPending = {}
+      tab.state.stagingError = null
+      ++tab.handles.statusGeneration
+      this.resetWorktrees(scope)
+      this.resetDiff(scope)
+      tab.state.selectedSha = null
+      this.resetCommitDiff(scope)
+      const generation = ++tab.handles.loadGeneration
+      tab.state.repoPath = repoPath
+      tab.state.loadState = 'loading'
+      tab.state.loadChangeToken = null
+      tab.state.error = null
+      tab.state.commitGraph = []
+      tab.state.branches = []
+      tab.state.status = null
+
+      const changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
+
+      const seeded = this.resolveTab(scope)
+      if (seeded === null || generation !== seeded.handles.loadGeneration) return
 
       let graphResult: Result<CommitNode[], IpcError>
       let branchesResult: Result<BranchRef[], IpcError>
@@ -567,27 +1274,29 @@ export const useRepositoryStore = defineStore('repository', {
           fetchRepositoryStatus(repoPath),
         ])
       } catch (reason: unknown) {
-        if (generation !== this.loadGeneration) return
-        this.loadState = 'error'
-        this.error = rejectedIpcError(reason)
+        const failed = this.resolveTab(scope)
+        if (failed === null || generation !== failed.handles.loadGeneration) return
+        failed.state.loadState = 'error'
+        failed.state.error = rejectedIpcError(reason)
         return
       }
 
-      if (generation !== this.loadGeneration) return
+      const live = this.resolveTab(scope)
+      if (live === null || generation !== live.handles.loadGeneration) return
 
       if (graphResult.status === 'error') {
-        this.loadState = 'error'
-        this.error = graphResult.error
+        live.state.loadState = 'error'
+        live.state.error = graphResult.error
         return
       }
       if (branchesResult.status === 'error') {
-        this.loadState = 'error'
-        this.error = branchesResult.error
+        live.state.loadState = 'error'
+        live.state.error = branchesResult.error
         return
       }
       if (statusResult.status === 'error') {
-        this.loadState = 'error'
-        this.error = statusResult.error
+        live.state.loadState = 'error'
+        live.state.error = statusResult.error
         return
       }
       if (
@@ -595,15 +1304,19 @@ export const useRepositoryStore = defineStore('repository', {
         !isBranchRefArray(branchesResult.data) ||
         !isRepositoryStatus(statusResult.data)
       ) {
-        this.loadState = 'error'
-        this.error = { code: 'validation', message: SHELL_COPY.invalidDto }
+        live.state.loadState = 'error'
+        live.state.error = { code: 'validation', message: SHELL_COPY.invalidDto }
         return
       }
 
-      this.commitGraph = graphResult.data
-      this.branches = branchesResult.data
-      this.status = statusResult.data
-      this.loadState = 'ready'
+      live.state.commitGraph = graphResult.data
+      live.state.branches = branchesResult.data
+      live.state.status = statusResult.data
+      live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
+        ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: statusResult.data }, error: null }
+        : row)
+      live.state.loadChangeToken = changeToken
+      live.state.loadState = 'ready'
       useRecentRepositories().recordRepository(repoPath)
     },
   },

@@ -4,11 +4,20 @@ use std::path::Path;
 use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
-use crate::schema::{COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY};
+use crate::schema::{
+    APP_SETTINGS_TABLE, COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE,
+    PROVIDER_PROFILES_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME,
+    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
+};
 
 pub type StoreHandle = Database;
 
-const STORE_FILE_NAME: &str = "state.redb";
+const SCHEMA_VERSION_INITIAL: u32 = 1;
+const SCHEMA_VERSION_CACHE_KEY_REBUILD: u32 = 2;
+const SCHEMA_VERSION_WORKTREE_VIEW_STATE: u32 = 3;
+const SCHEMA_VERSION_DURABLE_WORKSPACE: u32 = 4;
+const SCHEMA_VERSION_IMMUTABLE_NODES: u32 = 5;
+const SCHEMA_VERSION_PROVIDER_PROFILES: u32 = 6;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -64,34 +73,91 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(COMMIT_GRAPH_CACHE_TABLE)
         .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(WORKTREE_VIEW_STATE_TABLE)
+        .map_err(store_err("open_table", WORKTREE_VIEW_STATE_TABLE.name()))?;
+    write_txn
+        .open_table(APP_SETTINGS_TABLE)
+        .map_err(store_err("open_table", APP_SETTINGS_TABLE.name()))?;
+    write_txn
+        .open_table(WORKSPACE_SESSION_TABLE)
+        .map_err(store_err("open_table", WORKSPACE_SESSION_TABLE.name()))?;
 
+    write_txn
+        .open_table(COMMIT_NODE_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(PROVIDER_PROFILES_TABLE)
+        .map_err(store_err("open_table", PROVIDER_PROFILES_TABLE.name()))?;
+    crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())
 }
 
 fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error> {
-    match (from, to) {
-        (found, expected) if found == expected => Ok(()),
-        (1, 2) => {
-            let removed = write_txn
-                .delete_table(COMMIT_GRAPH_CACHE_TABLE)
-                .map_err(store_err("delete_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
-            if !removed {
-                return Err(Error::Store {
-                    operation: "delete_table",
-                    table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
-                    detail: "commit graph cache table is missing for schema migration".to_string(),
-                });
-            }
-            write_txn
-                .open_table(COMMIT_GRAPH_CACHE_TABLE)
-                .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
-            set_schema_version(write_txn, to)
-        }
-        (found, expected) => {
-            Err(Error::Migration { version_found: found, version_expected: expected })
-        }
+    let mut reached = from;
+    while reached < to {
+        reached = match reached {
+            SCHEMA_VERSION_INITIAL => migrate_to_cache_key_rebuild(write_txn)?,
+            SCHEMA_VERSION_CACHE_KEY_REBUILD => migrate_to_worktree_view_state(write_txn)?,
+            SCHEMA_VERSION_WORKTREE_VIEW_STATE => migrate_to_durable_workspace(write_txn)?,
+            SCHEMA_VERSION_DURABLE_WORKSPACE => migrate_to_immutable_nodes(write_txn)?,
+            SCHEMA_VERSION_IMMUTABLE_NODES => migrate_to_provider_profiles(write_txn)?,
+            _ => return Err(Error::Migration { version_found: from, version_expected: to }),
+        };
     }
+    if reached != to {
+        return Err(Error::Migration { version_found: from, version_expected: to });
+    }
+    set_schema_version(write_txn, to)
+}
+
+fn migrate_to_cache_key_rebuild(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    let removed = write_txn
+        .delete_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("delete_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    if !removed {
+        return Err(Error::Store {
+            operation: "delete_table",
+            table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
+            detail: "commit graph cache table is missing for schema migration".to_string(),
+        });
+    }
+    write_txn
+        .open_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_CACHE_KEY_REBUILD)
+}
+
+fn migrate_to_worktree_view_state(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(WORKTREE_VIEW_STATE_TABLE)
+        .map_err(store_err("open_table", WORKTREE_VIEW_STATE_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_WORKTREE_VIEW_STATE)
+}
+
+fn migrate_to_durable_workspace(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(APP_SETTINGS_TABLE)
+        .map_err(store_err("open_table", APP_SETTINGS_TABLE.name()))?;
+    write_txn
+        .open_table(WORKSPACE_SESSION_TABLE)
+        .map_err(store_err("open_table", WORKSPACE_SESSION_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_DURABLE_WORKSPACE)
+}
+
+fn migrate_to_immutable_nodes(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .delete_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("delete_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_IMMUTABLE_NODES)
+}
+
+fn migrate_to_provider_profiles(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(PROVIDER_PROFILES_TABLE)
+        .map_err(store_err("open_table", PROVIDER_PROFILES_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_PROVIDER_PROFILES)
 }
 
 fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), Error> {

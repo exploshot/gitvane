@@ -1,0 +1,252 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import { open } from '@tauri-apps/plugin-dialog'
+
+import App from '@/App.vue'
+import GcDashboardView from '@/components/views/GcDashboardView.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
+import GcAgentsView from '@/components/views/GcAgentsView.vue'
+import GcRailItem from '@/components/molecules/GcRailItem.vue'
+import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
+import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
+import GcTopBar from '@/components/organisms/GcTopBar.vue'
+import GcAppShell from '@/components/templates/GcAppShell.vue'
+import { SHELL_COPY } from '@/constants/copy'
+import {
+  MACOS_PLATFORM_TOKENS,
+  NAVIGATION_RAIL_BASE_TOP_INSET_CLASS,
+  NAVIGATION_RAIL_TOP_INSET_CLASS,
+  RAIL_DESTINATIONS,
+} from '@/constants/shell'
+import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
+
+const TAURI_PLATFORM_ENV = 'TAURI_ENV_PLATFORM'
+const USER_AGENT_DATA_PROPERTY = 'userAgentData'
+const KNOWN_PLATFORM_TOKENS = ['darwin', 'macos', 'windows', 'linux', 'android', 'ios']
+const NON_MACOS_PLATFORMS = KNOWN_PLATFORM_TOKENS.filter((token) => !MACOS_PLATFORM_TOKENS.includes(token))
+const RUNTIME_MACOS_PLATFORM = 'macOS'
+const RUNTIME_WINDOWS_PLATFORM = 'Windows'
+const TOKENS_PATH = 'src/styles/tokens.css'
+const TAURI_CONFIG_PATH = 'src-tauri/tauri.conf.json'
+const MAIN_WINDOW_LABEL = 'main'
+const TOP_INSET_CLASS_PREFIX = 'pt-gc-'
+const RAIL_WIDTH_CLASS_PREFIX = 'w-gc-'
+const TRAFFIC_LIGHT_BUTTON_SIZE_PX = 14
+const TRAFFIC_LIGHT_BUTTON_PITCH_PX = 20
+const TRAFFIC_LIGHT_BUTTON_COUNT = 3
+
+type WindowConfig = { label: string; trafficLightPosition?: { x: number; y: number } }
+type TauriConfig = { app: { windows: WindowConfig[] } }
+
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  Reflect.deleteProperty(navigator, USER_AGENT_DATA_PROPERTY)
+})
+
+function stubRuntimePlatform(platform: string): void {
+  Object.defineProperty(navigator, USER_AGENT_DATA_PROPERTY, { value: { platform }, configurable: true })
+}
+
+function readRepositoryFile(path: string): string {
+  return readFileSync(resolve(process.cwd(), path), 'utf8')
+}
+
+function tokenPixels(token: string): number {
+  const match = new RegExp(`--gc-size-${token}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(readRepositoryFile(TOKENS_PATH))
+  if (match === null || match[1] === undefined) throw new Error(`Missing --gc-size-${token} in ${TOKENS_PATH}`)
+  return Number(match[1])
+}
+
+function classToken(classes: string[], prefix: string): string {
+  const matches = classes.filter((candidate) => candidate.startsWith(prefix))
+  const token = matches[0]
+  if (matches.length !== 1 || token === undefined) throw new Error(`Expected exactly one ${prefix}* class in ${classes.join(' ')}`)
+  return token.slice(prefix.length)
+}
+
+function railClasses(): string[] {
+  return mount(GcNavigationRail, { global: { plugins: [createPinia()] } }).get('nav').classes()
+}
+
+function railTopInsetClasses(platform: string): string[] {
+  vi.stubEnv(TAURI_PLATFORM_ENV, platform)
+  return railClasses()
+}
+
+function trafficLightPosition(): { x: number; y: number } {
+  const config = JSON.parse(readRepositoryFile(TAURI_CONFIG_PATH)) as TauriConfig
+  const position = config.app.windows.find(({ label }) => label === MAIN_WINDOW_LABEL)?.trafficLightPosition
+  if (position === undefined) throw new Error(`Missing traffic light position in ${TAURI_CONFIG_PATH}`)
+  return position
+}
+
+describe('GcNavigationRail', () => {
+  it('renders configured destinations and marks the active page', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    const shell = useShellStore(pinia)
+    const wrapper = mount(GcNavigationRail, { global: { plugins: [pinia] } })
+    const destinations = wrapper.findAllComponents(GcRailItem)
+
+    expect(destinations.length).toBeGreaterThan(0)
+    expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
+    expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
+    for (const destination of destinations) {
+      expect(destination.get('button').element.disabled).toBe(destination.props('label') !== SHELL_COPY.home)
+      expect(destination.attributes('aria-current')).toBe(
+        destination.props('label') === SHELL_COPY[shell.activeView] ? 'page' : undefined,
+      )
+    }
+
+    repository.repoPath = '/repository'
+    await nextTick()
+    for (const destination of destinations) {
+      expect(destination.get('button').element.disabled).toBe(false)
+      await destination.get('button').trigger('click')
+      expect(destination.attributes('aria-current')).toBe('page')
+      expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
+      expect(SHELL_COPY[shell.activeView]).toBe(destination.props('label'))
+    }
+  })
+
+  it('navigates the mounted shell regions and returns to the Dashboard', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    repository.repoPath = '/repository'
+    const wrapper = mount(App, {
+      global: {
+        plugins: [pinia],
+        stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
+      },
+    })
+    const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
+    const header = wrapper.getComponent(GcTopBar).element
+    const footer = wrapper.getComponent(GcStatusBar).element
+    const destinations = wrapper.findAllComponents(GcRailItem)
+    expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
+    expect(destinations.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('main')).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcTopBar)).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcStatusBar)).toHaveLength(1)
+    for (const destination of RAIL_DESTINATIONS) {
+      const item = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY[destination.view])
+      expect(item).toBeDefined()
+      await item!.get('button').trigger('click')
+      expect(wrapper.get('main').findComponent(views[destination.view]).exists()).toBe(true)
+      expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
+      expect(wrapper.getComponent(GcTopBar).element).toBe(header)
+      expect(wrapper.getComponent(GcStatusBar).element).toBe(footer)
+    }
+    const home = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY.home)
+    expect(home).toBeDefined()
+    await home!.get('button').trigger('click')
+    expect(wrapper.get('main').findComponent(GcDashboardView).exists()).toBe(true)
+    expect(wrapper.get('main').findComponent(GcRepositoryView).exists()).toBe(false)
+  })
+
+  it('opens a repository from the top bar and updates the main and status regions', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    vi.mocked(open).mockResolvedValue('/selected-repository')
+    const load = vi.spyOn(repository, 'loadRepository').mockImplementation(async (path: string) => {
+      repository.$patch({
+        repoPath: path,
+        loadState: 'ready',
+        status: { head: 'main', headSha: null, detached: false, entries: [] },
+      })
+    })
+    const wrapper = mount(App, {
+      global: {
+        plugins: [pinia],
+        stubs: { GcRebasePanel: true, GcDiffViewer: true, GcRepositoryStatusPanel: true, GcWorktreeManager: true },
+      },
+    })
+    const buttons = wrapper.getComponent(GcTopBar).findAll('button')
+    expect(buttons.length).toBeGreaterThan(0)
+    const openButton = buttons.find((button) => button.text().includes(SHELL_COPY.open))
+    expect(openButton).toBeDefined()
+    await openButton!.trigger('click')
+    await flushPromises()
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    const tab = useWorkspaceStore(pinia).repositoryTabFor('/selected-repository')
+    expect(tab).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/selected-repository', tab?.id)
+    expect(wrapper.get('main').findComponent(GcRepositoryView).exists()).toBe(true)
+    expect(wrapper.getComponent(GcStatusBar).text()).toContain('main')
+    expect(wrapper.getComponent(GcStatusBar).text()).toContain(SHELL_COPY.clean)
+    expect(wrapper.getComponent(GcStatusBar).text()).toContain(SHELL_COPY.encoding)
+    const cloneButton = buttons.find((button) => button.text().includes(SHELL_COPY.clone))
+    expect(cloneButton).toBeDefined()
+    expect(cloneButton!.element.disabled).toBe(true)
+  })
+})
+
+describe('navigation rail top inset', () => {
+  it('reserves the traffic light inset on macOS hosts and drops it everywhere else', () => {
+    expect(MACOS_PLATFORM_TOKENS.length).toBeGreaterThan(0)
+    expect(NON_MACOS_PLATFORMS.length).toBeGreaterThan(0)
+    for (const platform of MACOS_PLATFORM_TOKENS) {
+      const classes = railTopInsetClasses(platform)
+      expect(classes).toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
+      expect(classes).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+    }
+    for (const platform of NON_MACOS_PLATFORMS) {
+      const classes = railTopInsetClasses(platform)
+      expect(classes).toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+      expect(classes).not.toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
+    }
+  })
+
+  it('reserves the inset when neither the runtime nor the build names a platform', () => {
+    expect(import.meta.env.TAURI_ENV_PLATFORM).toBeUndefined()
+    expect(navigator.userAgentData).toBeUndefined()
+    const classes = railClasses()
+    expect(classes).toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
+    expect(classes).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+  })
+
+  it('lets the runtime platform outrank a build-time platform in both directions', () => {
+    const buildMacOs = MACOS_PLATFORM_TOKENS[0]
+    const buildOther = NON_MACOS_PLATFORMS[0]
+    if (buildMacOs === undefined || buildOther === undefined) throw new Error('Missing platform fixture')
+
+    stubRuntimePlatform(RUNTIME_WINDOWS_PLATFORM)
+    const overriddenMacOs = railTopInsetClasses(buildMacOs)
+    expect(overriddenMacOs).toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+    expect(overriddenMacOs).not.toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
+
+    stubRuntimePlatform(RUNTIME_MACOS_PLATFORM)
+    const overriddenOther = railTopInsetClasses(buildOther)
+    expect(overriddenOther).toContain(NAVIGATION_RAIL_TOP_INSET_CLASS)
+    expect(overriddenOther).not.toContain(NAVIGATION_RAIL_BASE_TOP_INSET_CLASS)
+  })
+
+  it('clears the traffic light group inside the rail column that the shell renders', () => {
+    const macos = MACOS_PLATFORM_TOKENS[0]
+    if (macos === undefined) throw new Error('Missing macOS platform token')
+    const topInsetPx = tokenPixels(classToken(railTopInsetClasses(macos), TOP_INSET_CLASS_PREFIX))
+    const railColumn = mount(GcAppShell).element.firstElementChild
+    if (railColumn === null) throw new Error('Missing rail column in GcAppShell')
+    const railWidthPx = tokenPixels(classToken(Array.from(railColumn.classList), RAIL_WIDTH_CLASS_PREFIX))
+    const position = trafficLightPosition()
+    const groupWidthPx = (TRAFFIC_LIGHT_BUTTON_COUNT - 1) * TRAFFIC_LIGHT_BUTTON_PITCH_PX + TRAFFIC_LIGHT_BUTTON_SIZE_PX
+
+    expect(topInsetPx).toBeGreaterThan(0)
+    expect(railWidthPx).toBeGreaterThan(0)
+    expect(position.x + groupWidthPx).toBeLessThanOrEqual(railWidthPx)
+    expect(position.y + TRAFFIC_LIGHT_BUTTON_SIZE_PX).toBeLessThanOrEqual(topInsetPx)
+  })
+})

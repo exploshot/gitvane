@@ -1,3 +1,4 @@
+import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,7 +10,7 @@ import { NO_STASHES } from '@/constants/repositoryView'
 import type { DiffFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -36,6 +37,7 @@ function openStore() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
 })
 
@@ -62,18 +64,19 @@ describe('repository store commit selection', () => {
   })
 
   it('loads the diff between a commit and its first parent and selects the first file', async () => {
-    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
     const store = openStore()
 
     await store.selectCommit(childCommit.sha)
 
-    expect(commands.getDiff).toHaveBeenCalledTimes(1)
-    expect(commands.getDiff).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'treeToTree', old_sha: rootCommit.sha, new_sha: childCommit.sha,
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
     })
     expect(store.selectedCommit).toEqual(childCommit)
     expect(store.selectedParentSha).toBe(rootCommit.sha)
-    expect(store.commitDiffFiles).toHaveLength(2)
+    expect(store.commitDiffFileSummaries).toHaveLength(2)
+    expect(store.commitDiffFiles).toHaveLength(1)
     expect(store.commitDiffLoadState).toBe('ready')
     expect(store.selectedPath).toBe(firstPath)
     expect(store.selectedDiffFile).toEqual(diffFile)
@@ -83,32 +86,55 @@ describe('repository store commit selection', () => {
     const store = openStore()
     await store.selectCommit('f'.repeat(40))
 
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
     expect(store.selectedSha).toBeNull()
     expect(store.commitDiffLoadState).toBe('error')
     expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownCommit)
   })
 
-  it('explains that a root commit has no parent to diff against', async () => {
+  it('loads root metadata and only the selected body against the explicit empty tree', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
     const store = openStore()
     await store.selectCommit(rootCommit.sha)
+    const target = { kind: 'emptyTreeToTree', newSha: rootCommit.sha }
 
-    expect(commands.getDiff).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, target)
+    expect(commands.getDiffFile).toHaveBeenCalledTimes(1)
+    expect(commands.getDiffFile).toHaveBeenCalledWith(REPO_PATH, target, firstPath)
     expect(store.selectedSha).toBe(rootCommit.sha)
     expect(store.selectedParentSha).toBeNull()
-    expect(store.commitDiffLoadState).toBe('error')
-    expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.rootCommitDiff)
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(store.commitDiffError).toBeNull()
+    expect(store.commitDiffFileSummaries).toHaveLength(2)
+    expect(store.commitDiffFiles).toHaveLength(1)
+    await store.selectPath(SECOND_PATH)
+    expect(commands.getDiffFile).toHaveBeenLastCalledWith(REPO_PATH, target, SECOND_PATH)
+    expect(store.commitDiffFiles).toEqual([secondFile])
+  })
+
+  it('keeps merge comparisons relative to the first parent', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const store = openStore()
+    store.commitGraph = [{ ...childCommit, parents: [rootCommit.sha, 'c'.repeat(40)] }, rootCommit]
+    await store.selectCommit(childCommit.sha)
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
+    })
+    expect(store.commitDiffFileSummaries).toHaveLength(0)
+    expect(store.commitDiffError).toBeNull()
   })
 
   it('surfaces a rejected diff and a malformed payload as typed errors', async () => {
-    commands.getDiff.mockResolvedValue({ status: 'error', error: { code: 'diff', message: 'no such object' } })
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'diff', message: 'no such object' } })
     const store = openStore()
     await store.selectCommit(childCommit.sha)
     expect(store.commitDiffLoadState).toBe('error')
     expect(store.commitDiffError?.code).toBe('diff')
     expect(store.commitDiffFiles).toHaveLength(0)
 
-    commands.getDiff.mockResolvedValue({ status: 'ok', data: [{ unexpected: true }] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [{ unexpected: true }] })
     await store.selectCommit(childCommit.sha)
     expect(store.commitDiffLoadState).toBe('error')
     expect(store.commitDiffError?.message).toBe(SHELL_COPY.invalidDto)
@@ -119,7 +145,7 @@ describe('repository store commit selection', () => {
     const store = openStore()
     const gate = { release: (): void => undefined }
     const opened = new Promise<void>((resolve) => { gate.release = resolve })
-    commands.getDiff.mockImplementation(async () => {
+    commands.listDiffFiles.mockImplementation(async () => {
       await opened
       return { status: 'ok', data: [diffFile] }
     })
@@ -136,22 +162,22 @@ describe('repository store commit selection', () => {
   })
 
   it('selects only a file the loaded diff carries', async () => {
-    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, secondFile] })
     const store = openStore()
     await store.selectCommit(childCommit.sha)
 
-    store.selectPath(SECOND_PATH)
+    await store.selectPath(SECOND_PATH)
     expect(store.selectedPath).toBe(SECOND_PATH)
     expect(store.selectedDiffFile).toEqual(secondFile)
     expect(store.commitDiffError).toBeNull()
 
-    store.selectPath('never/committed.ts')
+    await store.selectPath('never/committed.ts')
     expect(store.selectedPath).toBe(SECOND_PATH)
     expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownFile)
   })
 
   it('clears the commit surface when the working tree is selected', async () => {
-    commands.getDiff.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
     const store = openStore()
     await store.selectCommit(childCommit.sha)
     expect(store.commitDiffFiles.length).toBeGreaterThan(0)

@@ -1,99 +1,399 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
-import GcButton from '@/components/atoms/GcButton.vue'
+import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
+import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
-import AheadBehind from '@/components/molecules/AheadBehind.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
-import GcWorkspaceRow from '@/components/molecules/GcWorkspaceRow.vue'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
+import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
+import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
-import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
+import { useExplorer } from '@/composables/useExplorer'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useWorktreeActions } from '@/composables/useWorktreeActions'
+import type { WorktreeRow } from '@/composables/useWorktrees'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { EXPLORER_COPY } from '@/constants/explorer'
+import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
+import type { SubmoduleLoadState } from '@/composables/useSubmodules'
+import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type { IpcError, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation } from '@/types/generated/bindings'
 
-withDefaults(defineProps<{ managingWorktrees?: boolean }>(), { managingWorktrees: false })
-const emit = defineEmits<{ manageWorktrees: [] }>()
+const props = withDefaults(defineProps<{
+  collapsed?: boolean
+  managingWorktrees?: boolean
+  query?: string
+  submodules?: SubmoduleEntry[]
+  submoduleState?: SubmoduleLoadState
+  submoduleError?: IpcError | null
+  submoduleIssues?: SubmoduleIssue[]
+  submoduleTruncation?: SubmoduleTruncation | null
+  selectedSubmodule?: string | null
+}>(), {
+  collapsed: false, managingWorktrees: false, query: '',
+  submodules: () => [], submoduleState: 'idle', submoduleError: null,
+  submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
+})
+const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
+
+const emit = defineEmits<{
+  toggleCollapsed: []
+  inspectWorktree: [path: string]
+  inspectSubmodule: [path: string]
+  reloadSubmodules: []
+  changes: []
+  settings: []
+  selectRef: [sha: string]
+  createBranch: [sha: string]
+  checkoutBranch: [target: string]
+  createWorktree: [branch: string]
+  manageWorktrees: []
+  'update:query': [value: string]
+}>()
 
 const store = useRepositoryStore()
+const workspace = useWorkspaceStore()
+const navigation = useRepositoryNavigation()
+const scrollElement = ref<HTMLElement | null>(null)
+let pendingScroll: { owner: string; offset: number } | null = null
+const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending } = storeToRefs(store)
+const actions = useWorktreeActions()
+const { pending: actionPending, actionError, notice: actionNotice, partialRemoval } = actions
 const {
-  repoPath, repositoryName, localBranches, remoteBranches, remoteNames, tags, stashes, worktreeRows,
-} = storeToRefs(store)
+  state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
+} = actions.confirmation
+const worktreeBusy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value
+  || actionPending.value || confirmationState.value !== null)
+const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
+watch(() => props.query, value => { if (value !== explorerQuery.value) explorerQuery.value = value }, { immediate: true })
+watch(explorerQuery, value => emit('update:query', value))
+const treesOpen = ref(true)
+const issuesOpen = ref(false)
 
-watch(repoPath, () => { void store.loadWorktrees() }, { immediate: true })
+function rememberScroll(): void {
+  if (pendingScroll !== null || workspace.activeTabId === null || scrollElement.value === null) return
+  workspace.rememberExplorerScroll(workspace.activeTabId, scrollElement.value.scrollTop)
+}
+function cancelScrollRestore(): void {
+  pendingScroll = null
+  rememberScroll()
+}
+async function restoreExplorerScroll(): Promise<void> {
+  const pending = pendingScroll
+  if (pending === null) return
+  await nextTick()
+  if (pendingScroll !== pending || workspace.activeTabId !== pending.owner || props.collapsed) return
+  if (!['ready', 'error'].includes(props.submoduleState) || !['ready', 'error'].includes(worktreeLoadState.value)) return
+  if (scrollElement.value === null) return
+  scrollElement.value.scrollTop = pending.offset
+  pendingScroll = null
+}
+watch(() => workspace.activeTabId, owner => {
+  pendingScroll = owner === null ? null : { owner, offset: workspace.explorerScrollFor(owner) }
+  void restoreExplorerScroll()
+}, { immediate: true, flush: 'sync' })
+watch(() => [props.submoduleState, worktreeLoadState.value, props.collapsed], () => {
+  void restoreExplorerScroll()
+}, { flush: 'post' })
+
+function toggleTrees(): void {
+  treesOpen.value = props.collapsed || !treesOpen.value
+  if (props.collapsed) emit('toggleCollapsed')
+}
+
+function toggleIssues(): void {
+  issuesOpen.value = props.collapsed || !issuesOpen.value
+  if (props.collapsed) emit('toggleCollapsed')
+}
+
+function worktreeContextActions(tree: typeof trees.value[number]): ContextMenuAction[] {
+  const busy = worktreeBusy.value
+  const locked = tree.row.worktree.locked
+  const removable = tree.row.state?.isCurrent !== true && !locked
+  const branchName = tree.row.worktree.branchName
+  return [
+    menuItem('inspect', menuLabels.openThisWorktree),
+    menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),
+    menuSeparator('separator-remove'),
+    conditionalItem(removable, 'remove', WORKTREE_COPY.remove, menuUnavailable.worktreeRemoval, true),
+    conditionalItem(!busy && removable && branchName !== null, 'remove-branch', menuLabels.removeWorktreeAndBranch,
+      busy ? menuUnavailable.worktreeBusy : branchName === null ? WORKTREE_COPY.noBranch : menuUnavailable.worktreeRemoval, true),
+    menuSeparator('separator-lock'),
+    conditionalItem(!busy, locked ? 'unlock' : 'lock',
+      locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree, menuUnavailable.worktreeBusy),
+  ]
+}
+
+async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
+  const path = row.worktree.path
+  const branchName = row.worktree.branchName
+  if (action === 'inspect') emit('inspectWorktree', path)
+  else if (action === 'open-new-tab') await navigation.openPath(path)
+  else if (action === 'remove') store.requestWorktreeRemoval(path)
+  else if (action === 'lock') await actions.setLock(path, true)
+  else if (action === 'unlock') await actions.setLock(path, false)
+  else if (action === 'remove-branch' && branchName !== null) actions.requestRemovalWithBranch(path, branchName)
+}
+
+watch(repoPath, () => {
+  issuesOpen.value = false
+  void store.loadWorktrees(null, true)
+}, { immediate: true })
+watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.value = true })
 </script>
 
 <template>
-  <aside class="flex w-gc-258 shrink-0 flex-col overflow-y-auto border-r border-bd bg-panel">
-    <header class="flex flex-col gap-gc-2 border-b border-bd px-gc-12 py-gc-12">
-      <GcSectionLabel :label="REPOSITORY_COPY.workspace" />
-      <p class="truncate text-gc-13 font-semibold text-tx">
+  <aside
+    data-ui="repository-explorer"
+    :data-collapsed="collapsed"
+    :aria-label="EXPLORER_COPY.heading"
+    class="flex h-full w-full min-w-0 flex-col overflow-hidden border-r border-bd bg-panel"
+  >
+    <header class="flex h-gc-36 shrink-0 items-center gap-gc-4 border-b border-bd px-gc-5">
+      <GcExplorerAction
+        :label="collapsed ? EXPLORER_COPY.expand : EXPLORER_COPY.collapse"
+        icon="chevron"
+        icon-only
+        :aria-expanded="!collapsed"
+        data-ui="explorer-toggle-collapse"
+        :class="collapsed ? '-rotate-90' : 'rotate-90'"
+        @click="emit('toggleCollapsed')"
+      />
+      <span v-if="!collapsed" class="min-w-0 truncate text-gc-12 font-semibold" :title="repoPath ?? undefined">
         {{ repositoryName ?? REPOSITORY_COPY.noRepositoryOpen }}
-      </p>
+      </span>
     </header>
 
-    <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="REPOSITORY_COPY.countMeta(localBranches.length)">
-      <EmptyState v-if="localBranches.length === 0" icon="branch" :line="REPOSITORY_COPY.noBranches" />
-      <GcWorkspaceRow
-        v-for="branch in localBranches"
-        :key="branch.fullName"
-        :label="branch.name"
-        icon="branch"
-        :tone="branch.isHead ? 'current' : 'muted'"
-        :state="branch.isHead ? 'current' : 'default'"
+    <nav :aria-label="EXPLORER_COPY.heading" class="flex shrink-0 flex-col gap-gc-2 border-b border-bd p-gc-5">
+      <GcExplorerAction
+        :label="REPOSITORY_STATUS_COPY.heading"
+        icon="file"
+        :icon-only="collapsed"
+        :disabled="repoPath === null"
+        data-ui="explorer-changes"
+        @click="emit('changes')"
       >
-        <AheadBehind :ahead="branch.ahead" :behind="branch.behind" />
-      </GcWorkspaceRow>
-    </GcWorkspaceSection>
-
-    <GcWorkspaceSection
-      :label="REPOSITORY_COPY.remotes"
-      :meta="remoteNames.length === 0 ? undefined : REPOSITORY_COPY.remoteMeta(remoteNames)"
-    >
-      <EmptyState v-if="remoteBranches.length === 0" icon="remote" :line="REPOSITORY_COPY.noRemotes" />
-      <GcWorkspaceRow
-        v-for="branch in remoteBranches"
-        :key="branch.fullName"
-        :label="branch.name"
-        icon="remote"
-        tone="accent"
+        <span :title="workingChanges === null ? EXPLORER_COPY.statusUnknown : EXPLORER_COPY.changed(workingChanges)">{{ workingChanges === null ? '—' : workingChanges }}</span>
+      </GcExplorerAction>
+      <GcExplorerAction
+        :label="EXPLORER_COPY.issues"
+        icon="warning"
+        :icon-only="collapsed"
+        :disabled="repoPath === null"
+        :aria-expanded="issuesOpen && !collapsed"
+        data-ui="explorer-issues"
+        @click="toggleIssues"
       />
-    </GcWorkspaceSection>
+      <GcExplorerAction
+        :label="REPOSITORY_COPY.worktrees"
+        icon="worktree"
+        :icon-only="collapsed"
+        :disabled="repoPath === null"
+        :aria-expanded="treesOpen && !collapsed"
+        data-ui="explorer-worktrees-toggle"
+        @click="toggleTrees"
+      >
+        <span>{{ worktreeLoadState === 'ready' ? trees.length : '—' }}</span>
+      </GcExplorerAction>
+    </nav>
 
-    <GcWorkspaceSection
-      :label="REPOSITORY_COPY.worktrees"
-      :meta="REPOSITORY_COPY.countMeta(worktreeRows.length)"
-      emphasis
-    >
-      <GcButton :aria-expanded="managingWorktrees === true" data-manage-worktrees @click="emit('manageWorktrees')">
-        {{ managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees }}
-      </GcButton>
-      <slot name="worktrees">
-        <EmptyState v-if="worktreeRows.length === 0" icon="worktree" :line="REPOSITORY_COPY.noWorktrees" />
-        <GcWorkspaceRow
-          v-for="row in worktreeRows"
-          :key="row.worktree.path"
-          :label="row.worktree.branchName ?? row.worktree.path"
-          icon="worktree"
-          :tone="row.state?.isCurrent === true ? 'current' : 'muted'"
-          :state="row.state?.isCurrent === true ? 'current' : 'default'"
+    <div ref="scrollElement" v-show="!collapsed" data-ui="explorer-content" class="min-h-0 flex-1 overflow-y-auto pb-gc-12"
+      @scroll.passive="rememberScroll" @wheel.passive="cancelScrollRestore" @pointerdown="cancelScrollRestore" @keydown="cancelScrollRestore">
+      <section v-if="issuesOpen" data-ui="explorer-issues-panel" class="border-b border-bd p-gc-8 text-gc-11 text-tx3">
+        <p class="font-semibold text-tx2">{{ EXPLORER_COPY.issuesUnavailable }}</p>
+        <p class="py-gc-4">{{ EXPLORER_COPY.issuesDetail }}</p>
+        <GcExplorerAction :label="EXPLORER_COPY.configure" icon="settings" data-ui="explorer-issues-configure" @click="emit('settings')" />
+      </section>
+
+      <div class="px-gc-8 pt-gc-8">
+        <input
+          v-model="explorerQuery"
+          :aria-label="EXPLORER_COPY.filter"
+          :placeholder="EXPLORER_COPY.filter"
+          :disabled="repoPath === null"
+          data-ui="explorer-filter"
+          type="search"
+          class="h-gc-28 w-full min-w-0 rounded-gc-4 border border-bd bg-bg px-gc-6 text-gc-11 text-tx placeholder:text-tx3 focus-visible:outline focus-visible:outline-ac"
+        >
+      </div>
+
+      <GcWorkspaceSection :label="EXPLORER_COPY.pinned">
+        <div v-if="pinned" data-ui="explorer-pinned-ref">
+          <GcExplorerRefRow
+            :branch="pinned"
+            :worktrees="treesForBranch(pinned.name)"
+            @select="emit('selectRef', $event)"
+            @inspect-worktree="emit('inspectWorktree', $event)"
+            @create-branch="emit('createBranch', $event)"
+            @checkout-branch="emit('checkoutBranch', $event)"
+            @create-worktree="emit('createWorktree', $event)"
+          />
+        </div>
+        <p v-else class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
+          {{ status?.detached ? REPOSITORY_COPY.detachedHead : REPOSITORY_COPY.noBranches }}
+        </p>
+      </GcWorkspaceSection>
+      <GcWorkspaceSection :label="REPOSITORY_COPY.local" :meta="REPOSITORY_COPY.countMeta(branches.length)">
+        <GcVirtualRefList
+          :branches="branches"
+          :trees-for-branch="treesForBranch"
+          @select="emit('selectRef', $event)"
+          @inspect-worktree="emit('inspectWorktree', $event)"
+          @create-branch="emit('createBranch', $event)"
+          @checkout-branch="emit('checkoutBranch', $event)"
+          @create-worktree="emit('createWorktree', $event)"
         />
-      </slot>
-    </GcWorkspaceSection>
+        <p v-if="branches.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
+          {{ query.trim() ? EXPLORER_COPY.noMatches : localBranches.length === 0 ? REPOSITORY_COPY.noBranches : '' }}
+        </p>
+      </GcWorkspaceSection>
 
-    <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(tags.length)">
-      <EmptyState v-if="tags.length === 0" icon="tag" :line="REPOSITORY_COPY.noTags" />
-      <GcWorkspaceRow v-for="tag in tags" :key="tag.fullName" :label="tag.name" icon="tag" tone="tag" />
-    </GcWorkspaceSection>
+      <GcWorkspaceSection :label="REPOSITORY_COPY.remotes">
+        <GcVirtualRemoteList :remotes="remotes" @select="emit('selectRef', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
+        <p v-if="remotes.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">
+          {{ query.trim() ? EXPLORER_COPY.noMatches : REPOSITORY_COPY.noRemotes }}
+        </p>
+      </GcWorkspaceSection>
 
-    <GcWorkspaceSection :label="REPOSITORY_COPY.stashes" :meta="REPOSITORY_COPY.countMeta(stashes.length)">
-      <EmptyState
-        v-if="stashes.length === 0"
-        icon="stash"
-        :line="REPOSITORY_COPY.noStashes"
-        :detail="REPOSITORY_COPY.noStashCommand"
+      <section class="mt-gc-10" data-ui="explorer-worktrees-section">
+        <button
+          type="button"
+          :aria-expanded="treesOpen"
+          data-ui="explorer-worktrees-heading"
+          class="flex w-full items-center gap-gc-6 px-gc-12 py-gc-6 text-left"
+          @click="toggleTrees"
+        >
+          <GcSectionLabel :label="REPOSITORY_COPY.worktrees" />
+          <span class="text-gc-10 text-tx3">{{ worktreeLoadState === 'ready' ? trees.length : '—' }}</span>
+          <GcIcon name="chevron" size="branch" :class="treesOpen ? '' : '-rotate-90'" class="ml-auto text-tx3" />
+        </button>
+        <div v-show="treesOpen" data-ui="explorer-worktrees-list">
+          <GcExplorerAction
+            :label="managingWorktrees ? REPOSITORY_SURFACE_COPY.hideWorktrees : REPOSITORY_SURFACE_COPY.manageWorktrees"
+            icon="settings"
+            :disabled="repoPath === null"
+            :aria-expanded="managingWorktrees"
+            data-manage-worktrees
+            data-ui="explorer-manage-worktrees"
+            @click="emit('manageWorktrees')"
+          />
+          <slot name="worktrees">
+            <p v-if="worktreeLoadState === 'loading'" role="status" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ WORKTREE_COPY.loading }}</p>
+            <p v-else-if="worktreeError" role="alert" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ worktreeError.message }}</p>
+            <p v-else-if="trees.length === 0" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noWorktrees }}</p>
+            <GcContextMenu v-for="tree in trees" :key="tree.row.worktree.path" :actions="worktreeContextActions(tree)" @select="chooseWorktreeAction($event, tree.row)">
+              <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5">
+                <GcExplorerAction
+                  :label="tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
+                  :title="tree.row.worktree.path"
+                  :active="tree.row.state?.isCurrent === true"
+                  :aria-current="tree.row.state?.isCurrent ? 'true' : undefined"
+                  icon="worktree"
+                  data-ui="explorer-inspect-worktree"
+                  @click="emit('inspectWorktree', tree.row.worktree.path)"
+                >
+                  <GcIcon v-if="tree.row.state?.isCurrent" name="check" size="branch" />
+                </GcExplorerAction>
+                <p :title="tree.row.worktree.path" class="truncate pl-gc-22 pr-gc-4 text-gc-10 text-tx3">{{ tree.row.worktree.path }}</p>
+                <GcExplorerWorktreeBadge :path="tree.row.worktree.path" :dirty-count="tree.dirtyCount" class="ml-gc-22" @inspect="emit('inspectWorktree', $event)" />
+                <p v-if="tree.row.error" role="status" class="break-words px-gc-8 text-gc-10 text-red">{{ tree.row.error.message }}</p>
+              </div>
+            </GcContextMenu>
+          </slot>
+          <div v-if="actionError" role="alert" data-ui="explorer-worktree-action.error" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">
+            <p>{{ actionError.message }}</p>
+            <p class="font-mono">{{ actionError.code }}</p>
+          </div>
+          <div v-if="partialRemoval" role="alert" data-ui="explorer-worktree-action.partial" class="break-words px-gc-12 py-gc-6 text-gc-11 text-amber">
+            <p>{{ WORKTREE_COPY.branchSurvives(partialRemoval.worktreePath, partialRemoval.branchName) }}</p>
+            <p>{{ partialRemoval.message }}</p>
+            <GcExplorerAction :label="WORKTREE_COPY.dismiss" icon="close" data-ui="explorer-worktree-action.dismiss" @click="actions.dismissOutcome()" />
+          </div>
+          <p v-if="actionNotice" role="status" data-ui="explorer-worktree-action.notice" class="break-words px-gc-12 py-gc-6 text-gc-11 text-tx2">{{ actionNotice }}</p>
+          <GcDestructiveConfirmation
+            v-if="confirmationState !== null"
+            :operation="confirmationState.operation"
+            :consequence="confirmationState.consequence"
+            :mainline-candidates="confirmationState.mainlineCandidates"
+            :selected-mainline-index="confirmationState.selectedMainlineIndex"
+            :error="confirmationState.error"
+            :pending="confirmationState.pending"
+            @cancel="cancelConfirmation()"
+            @update:selected-mainline-index="selectMainline($event)"
+            @confirm="confirmRemoval()"
+          />
+        </div>
+      </section>
+
+      <GcWorkspaceSection
+        :label="SUBMODULE_COPY.heading"
+        :meta="submoduleState === 'ready' ? SUBMODULE_COPY.countMeta(submodules.length) : '—'"
+      >
+        <div data-ui="explorer-submodules-list">
+          <GcExplorerAction
+            :label="SUBMODULE_COPY.refresh"
+            icon="clone"
+            :disabled="repoPath === null || submoduleState === 'loading'"
+            data-ui="explorer-submodules-refresh"
+            @click="emit('reloadSubmodules')"
+          />
+          <p v-if="repoPath === null || submoduleState === 'idle'" data-ui="explorer-submodules-idle" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ SUBMODULE_COPY.idle }}</p>
+          <p v-else-if="submoduleState === 'loading'" role="status" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ SUBMODULE_COPY.loading }}</p>
+          <p v-else-if="submoduleError" role="alert" data-ui="explorer-submodules-error" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ submoduleError.message }}</p>
+          <template v-else>
+            <p v-if="submodules.length === 0 && submoduleIssues.length === 0" data-ui="explorer-submodules-empty" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ SUBMODULE_COPY.empty }}</p>
+            <section v-if="submoduleIssues.length > 0" data-ui="explorer-submodules-issues" :aria-label="SUBMODULE_COPY.repositoryIssues" class="px-gc-12 py-gc-6">
+              <p class="text-gc-10 text-tx3">{{ SUBMODULE_COPY.repositoryIssues }}</p>
+              <p v-for="issue in submoduleIssues" :key="`${issue.path}:${issue.reason}`" data-ui="explorer-submodules-issue" class="break-words py-gc-2 text-gc-11 text-tx2"><span v-if="issue.path !== null">{{ issue.path }} · </span>{{ SUBMODULE_ISSUE_LABELS[issue.reason] }}</p>
+            </section>
+          </template>
+          <div v-for="submodule in submodules" :key="submodule.path" data-ui="explorer-submodule" class="px-gc-4">
+            <GcExplorerAction
+              :label="submodule.path"
+              :title="SUBMODULE_COPY.select(submodule.path)"
+              :active="submodule.path === selectedSubmodule"
+              :aria-current="submodule.path === selectedSubmodule ? 'true' : undefined"
+              icon="repository"
+              data-ui="explorer-inspect-submodule"
+              @click="emit('inspectSubmodule', submodule.path)"
+            >
+              <span class="truncate">{{ SUBMODULE_PRESENCE_LABELS[submodule.presence.kind] }}</span>
+            </GcExplorerAction>
+          </div>
+          <p v-if="submoduleTruncation" role="status" data-ui="explorer-submodules-truncated" class="px-gc-12 py-gc-6 text-gc-10 text-tx3">
+            {{ SUBMODULE_TRUNCATION_LABELS[submoduleTruncation] }}
+          </p>
+        </div>
+      </GcWorkspaceSection>
+
+      <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(filteredTags.length)">
+        <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />
+        <p v-if="filteredTags.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ tags.length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches }}</p>
+      </GcWorkspaceSection>
+      <GcWorkspaceSection :label="REPOSITORY_COPY.stashes">
+        <p class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noStashCommand }}</p>
+      </GcWorkspaceSection>
+    </div>
+
+    <footer class="mt-auto shrink-0 border-t border-bd p-gc-5">
+      <GcExplorerAction
+        :label="EXPLORER_COPY.settings"
+        icon="settings"
+        :icon-only="collapsed"
+        :disabled="repoPath === null"
+        data-ui="explorer-settings"
+        @click="emit('settings')"
       />
-      <GcWorkspaceRow v-for="stash in stashes" :key="stash" :label="stash" icon="stash" />
-    </GcWorkspaceSection>
+    </footer>
   </aside>
 </template>

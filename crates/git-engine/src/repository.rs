@@ -26,3 +26,33 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Git { operation, detail: err.message().to_string() }
 }
+
+pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error> {
+    const OPERATION: &str = "repository_identity";
+    let repository = open_repository(repo_path)?;
+    let directory = repository.path().canonicalize().map_err(|error| Error::Repo {
+        operation: OPERATION,
+        path: Some(repository.path().to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    if !repository.is_worktree() {
+        return Ok(directory);
+    }
+    let common =
+        std::fs::read_to_string(directory.join("commondir")).map_err(|error| Error::Repo {
+            operation: OPERATION,
+            path: Some(directory.clone()),
+            detail: error.to_string(),
+        })?;
+    let common = common.trim_end_matches(['\r', '\n']);
+    if common.is_empty() {
+        return Err(Error::Validation { reason: "worktree common directory is empty".to_string() });
+    }
+    let common = directory.join(common).canonicalize().map_err(|error| Error::Repo {
+        operation: OPERATION,
+        path: Some(directory),
+        detail: error.to_string(),
+    })?;
+    Repository::open(&common).map_err(|error| git_err(OPERATION, error))?;
+    Ok(common)
+}

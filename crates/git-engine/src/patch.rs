@@ -1,0 +1,211 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use git2::{
+    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, ErrorCode, FileMode, Repository,
+};
+use shared_errors::Error;
+use shared_types::{PatchApplyOutcome, PatchApplyRequest};
+
+use crate::repository::open_repository;
+use crate::validation::{nearest_existing_ancestor, validated_repo_path};
+
+const BYTES_PER_MEBIBYTE: usize = 1024 * 1024;
+const MAX_PATCH_MEBIBYTES: usize = 4;
+pub const MAX_PATCH_BYTES: usize = MAX_PATCH_MEBIBYTES * BYTES_PER_MEBIBYTE;
+const MAX_PATCH_DELTAS: usize = 4096;
+
+const DELTA_INDEX_OFFSET: usize = 1;
+const GIT_DIRECTORY_COMPONENT: &str = ".git";
+const EMPTY_PATCH: &str = "patch text is empty";
+const OVERSIZED_PATCH: &str = "patch text exceeds the accepted size";
+const NO_DELTAS: &str = "patch describes no file change";
+const TOO_MANY_DELTAS: &str = "patch describes more files than the accepted limit";
+const MISSING_DELTA_PATH: &str = "patch delta names no file path";
+const NON_UTF8_PATH: &str = "patch path is not valid UTF-8";
+const GIT_DIRECTORY_NAMED: &str = "patch path names a git directory component";
+const GIT_DIRECTORY_TARGET: &str = "patch path resolves into a repository git directory";
+const SYMBOLIC_LINK_DELTA: &str = "patch changes a symbolic link";
+const EXECUTABLE_DELTA: &str = "patch sets the executable bit";
+const GITLINK_DELTA: &str = "patch changes a submodule gitlink";
+const DIRECTORY_DELTA: &str = "patch changes a directory entry";
+const UNRESOLVABLE_ANCESTOR: &str = "patch path has no resolvable repository ancestor";
+const UNRESOLVABLE_GIT_DIRECTORY: &str = "repository git directory cannot be canonicalized";
+
+pub fn apply_patch(
+    repo_path: &str,
+    request: PatchApplyRequest,
+) -> Result<PatchApplyOutcome, Error> {
+    let patch_text = bounded_patch_text(&request.patch_text)?;
+    let repo = open_repository(repo_path)?;
+    let diff = Diff::from_buffer(patch_text)
+        .map_err(|err| Error::PatchRejected { detail: err.message().to_string() })?;
+    let delta_paths = validated_delta_paths(&repo, &diff)?;
+    check_applies(&repo, &diff, &delta_paths)?;
+    repo.apply(&diff, ApplyLocation::WorkDir, None)
+        .map_err(|err| Error::PatchRejected { detail: err.message().to_string() })?;
+    let applied_paths: BTreeSet<String> = delta_paths.into_iter().collect();
+    Ok(PatchApplyOutcome {
+        applied_paths: applied_paths.into_iter().collect(),
+        conflicted_paths: Vec::new(),
+        skipped_paths: Vec::new(),
+    })
+}
+
+fn bounded_patch_text(patch_text: &str) -> Result<&[u8], Error> {
+    if patch_text.is_empty() {
+        return Err(Error::PatchRejected { detail: EMPTY_PATCH.to_string() });
+    }
+    if patch_text.len() > MAX_PATCH_BYTES {
+        return Err(Error::PatchRejected {
+            detail: format!("{OVERSIZED_PATCH} of {MAX_PATCH_BYTES} bytes"),
+        });
+    }
+    Ok(patch_text.as_bytes())
+}
+
+fn validated_delta_paths(repo: &Repository, diff: &Diff<'_>) -> Result<Vec<String>, Error> {
+    let delta_count = diff.deltas().len();
+    if delta_count == 0 {
+        return Err(Error::PatchRejected { detail: NO_DELTAS.to_string() });
+    }
+    if delta_count > MAX_PATCH_DELTAS {
+        return Err(Error::PatchRejected {
+            detail: format!("{TOO_MANY_DELTAS} of {MAX_PATCH_DELTAS}"),
+        });
+    }
+    let git_directories = canonical_git_directories(repo)?;
+    let mut delta_paths = Vec::with_capacity(delta_count);
+    for delta in diff.deltas() {
+        let old_file = delta.old_file();
+        let new_file = delta.new_file();
+        let old_path = validated_delta_path(repo, &old_file, &git_directories)?;
+        let new_path = validated_delta_path(repo, &new_file, &git_directories)?;
+        let target = delta_target_path(old_path, new_path)?;
+        reject_unsupported_mode(&target, old_file.mode())?;
+        reject_unsupported_mode(&target, new_file.mode())?;
+        delta_paths.push(target);
+    }
+    Ok(delta_paths)
+}
+
+fn delta_target_path(old_path: Option<String>, new_path: Option<String>) -> Result<String, Error> {
+    new_path
+        .or(old_path)
+        .ok_or_else(|| Error::PatchRejected { detail: MISSING_DELTA_PATH.to_string() })
+}
+
+fn validated_delta_path(
+    repo: &Repository,
+    file: &DiffFile<'_>,
+    git_directories: &[PathBuf],
+) -> Result<Option<String>, Error> {
+    let Some(bytes) = file.path_bytes() else {
+        return Ok(None);
+    };
+    let path = std::str::from_utf8(bytes).map_err(|err| Error::PatchPathRefused {
+        path: String::from_utf8_lossy(bytes).into_owned(),
+        detail: format!("{NON_UTF8_PATH}: {err}"),
+    })?;
+    let target = validated_repo_path(repo, path).map_err(|err| Error::PatchPathRefused {
+        path: path.to_string(),
+        detail: err.to_string(),
+    })?;
+    reject_git_directory_component(path)?;
+    reject_git_directory_target(path, &target, git_directories)?;
+    Ok(Some(path.to_string()))
+}
+
+fn reject_git_directory_component(path: &str) -> Result<(), Error> {
+    for component in Path::new(path).components() {
+        if component.as_os_str().eq_ignore_ascii_case(GIT_DIRECTORY_COMPONENT) {
+            return Err(Error::PatchPathRefused {
+                path: path.to_string(),
+                detail: GIT_DIRECTORY_NAMED.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn reject_git_directory_target(
+    path: &str,
+    target: &Path,
+    git_directories: &[PathBuf],
+) -> Result<(), Error> {
+    let ancestor = nearest_existing_ancestor(target).map_err(|err| Error::PatchPathRefused {
+        path: path.to_string(),
+        detail: format!("{UNRESOLVABLE_ANCESTOR}: {err}"),
+    })?;
+    let canonical_ancestor = ancestor.canonicalize().map_err(|err| Error::PatchPathRefused {
+        path: path.to_string(),
+        detail: format!("{UNRESOLVABLE_ANCESTOR}: {err}"),
+    })?;
+    for git_directory in git_directories {
+        if canonical_ancestor.starts_with(git_directory) {
+            return Err(Error::PatchPathRefused {
+                path: path.to_string(),
+                detail: GIT_DIRECTORY_TARGET.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
+    let mut directories = vec![canonical_git_directory(repo.path())?];
+    let common_directory = canonical_git_directory(repo.commondir())?;
+    if !directories.contains(&common_directory) {
+        directories.push(common_directory);
+    }
+    Ok(directories)
+}
+
+fn canonical_git_directory(path: &Path) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|err| Error::PatchRejected {
+        detail: format!("{UNRESOLVABLE_GIT_DIRECTORY}: {err}"),
+    })
+}
+
+fn reject_unsupported_mode(path: &str, mode: FileMode) -> Result<(), Error> {
+    let detail = match mode {
+        FileMode::Unreadable | FileMode::Blob | FileMode::BlobGroupWritable => return Ok(()),
+        FileMode::Link => SYMBOLIC_LINK_DELTA,
+        FileMode::BlobExecutable => EXECUTABLE_DELTA,
+        FileMode::Commit => GITLINK_DELTA,
+        FileMode::Tree => DIRECTORY_DELTA,
+    };
+    Err(Error::PatchPathRefused { path: path.to_string(), detail: detail.to_string() })
+}
+
+fn check_applies(repo: &Repository, diff: &Diff<'_>, delta_paths: &[String]) -> Result<(), Error> {
+    let mut visited_deltas: usize = 0;
+    let outcome = {
+        let mut options = ApplyOptions::new();
+        options.check(true);
+        options.delta_callback(|_delta: Option<DiffDelta<'_>>| {
+            visited_deltas += 1;
+            true
+        });
+        repo.apply(diff, ApplyLocation::WorkDir, Some(&mut options))
+    };
+    let Err(failure) = outcome else {
+        return Ok(());
+    };
+    if failure.code() == ErrorCode::ApplyFail {
+        return Err(Error::PatchConflict {
+            paths: conflicted_delta_paths(visited_deltas, delta_paths),
+        });
+    }
+    Err(Error::PatchRejected { detail: failure.message().to_string() })
+}
+
+fn conflicted_delta_paths(visited_deltas: usize, delta_paths: &[String]) -> Vec<String> {
+    let Some(failing_index) = visited_deltas.checked_sub(DELTA_INDEX_OFFSET) else {
+        return delta_paths.to_vec();
+    };
+    let Some(failing_path) = delta_paths.get(failing_index) else {
+        return delta_paths.to_vec();
+    };
+    vec![failing_path.clone()]
+}

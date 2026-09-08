@@ -1,0 +1,110 @@
+import ast
+import os
+from pathlib import Path
+import re
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+CI_SOURCE = ROOT / 'ci/src/index.ts'
+CLAUDE_WORKTREES = '.claude/worktrees'
+REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh'}
+
+
+class SourceFilters(unittest.TestCase):
+    def read_array(self, text, pattern):
+        matches = re.findall(pattern, text)
+        self.assertEqual(len(matches), 1)
+        values = ast.literal_eval(matches[0])
+        self.assertIsInstance(values, list)
+        self.assertGreater(len(values), 0)
+        return values
+
+    def ci_array(self, name):
+        return self.read_array(CI_SOURCE.read_text(), rf'const {name} = (\[[^\]]*\])')
+
+    def test_claude_worktree_directory_and_descendants_are_excluded(self):
+        ignores = self.ci_array('SOURCE_IGNORE')
+        self.assertIn(CLAUDE_WORKTREES, ignores)
+        self.assertIn(CLAUDE_WORKTREES + '/**', ignores)
+        self.assertNotIn('.claude/**', ignores)
+
+    def test_every_public_source_argument_uses_the_global_exclusions(self):
+        text = CI_SOURCE.read_text()
+        arguments = re.findall(r'(?:@argument\([^\n]*?\)\s*)?source:\s*Directory', text)
+        decorated = [value for value in arguments if value.startswith('@argument')]
+        public = re.findall(r'@func\(\)\s+(?:async\s+)?\w+\(([^\n]*)', text)
+        public_source = [value for value in public if 'source: Directory' in value]
+        self.assertGreater(len(public_source), 0)
+        self.assertEqual(len(public_source), len(decorated))
+        for argument in public_source:
+            self.assertIn('@argument({ ignore: SOURCE_IGNORE }) source: Directory', argument)
+
+    def test_eslint_mount_preserves_all_config_exclusions(self):
+        ignores = self.read_array((ROOT / 'eslint.config.js').read_text(), r'ignores:\s*(\[[^\]]*\])')
+        mounted = self.ci_array('ESLINT_SOURCE_IGNORE')
+        self.assertIn('.claude/**', ignores)
+        self.assertIn('.claude/**', mounted)
+        self.assertEqual(set(ignores) - set(mounted), set())
+        self.assertEqual(set(mounted) - set(ignores), {'tools/tauri-mcp/**'})
+
+    def test_only_required_youtrack_hooks_are_included(self):
+        includes = self.ci_array('YOUTRACK_SOURCE')
+        self.assertIn('tools/youtrack/**', includes)
+        self.assertEqual({path for path in includes if path.startswith('.claude/')}, REQUIRED_HOOKS)
+
+    def test_ci_regressions_are_in_the_full_gate_and_scoped_command(self):
+        source = CI_SOURCE.read_text()
+        lanes = re.findall(r"name: '([^']+)', run: \(\) => this\.(\w+)\(source\)", source)
+        self.assertGreater(len(lanes), 0)
+        self.assertIn(('ciTests', 'ciTests'), lanes)
+        includes = self.ci_array('CI_TEST_SOURCE')
+        self.assertIn('ci/tests/**', includes)
+        self.assertIn('ci/src/index.ts', includes)
+        self.assertIn('eslint.config.js', includes)
+        self.assertIn('Makefile', includes)
+        self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
+
+    def test_missing_or_empty_ignore_lists_fail_the_regression(self):
+        samples = ['', 'const SOURCE_IGNORE = []']
+        self.assertGreater(len(samples), 0)
+        for text in samples:
+            with self.subTest(text=text), self.assertRaises(AssertionError):
+                self.read_array(text, r'const SOURCE_IGNORE = (\[[^\]]*\])')
+
+
+class MountedSourceFilters(unittest.TestCase):
+    def setUp(self):
+        self.assertIn('NGG_SOURCE_FILTER_PROBE', os.environ, 'run through make test-ci')
+        self.root = Path(os.environ['NGG_SOURCE_FILTER_PROBE'])
+        self.original = self.files('original')
+        self.assertGreater(len(self.original), 0)
+        self.nested = {path for path in self.original if path.startswith(CLAUDE_WORKTREES + '/')}
+        self.assertGreater(len(self.nested), 0)
+        self.assertIn(CLAUDE_WORKTREES + '/agent-probe/.git', self.nested)
+
+    def files(self, name):
+        directory = self.root / name
+        self.assertTrue(directory.is_dir(), name)
+        return {path.relative_to(directory).as_posix() for path in directory.rglob('*') if path.is_file()}
+
+    def test_actual_dagger_source_excludes_only_nested_checkout(self):
+        mounted = self.files('source')
+        expected = self.original - self.nested
+        self.assertGreater(len(expected), 0)
+        self.assertEqual(mounted, expected)
+        self.assertEqual(mounted & self.nested, set())
+
+    def test_actual_dagger_eslint_mount_excludes_nested_sources(self):
+        mounted = self.files('eslint')
+        self.assertIn('src/control.ts', self.original)
+        self.assertEqual(mounted, {'src/control.ts'})
+
+    def test_actual_dagger_youtrack_mount_retains_both_legitimate_hooks(self):
+        mounted = self.files('youtrack')
+        self.assertEqual(self.original & REQUIRED_HOOKS, REQUIRED_HOOKS)
+        self.assertEqual(mounted, REQUIRED_HOOKS | {'tools/youtrack/yt'})
+
+
+if __name__ == '__main__':
+    unittest.main()

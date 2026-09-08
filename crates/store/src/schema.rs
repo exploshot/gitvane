@@ -1,14 +1,79 @@
+use std::path::Path;
+
 use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 6;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
+
+pub const STORE_FILE_NAME: &str = "state.redb";
 
 pub const META_TABLE: TableDefinition<&str, u32> = TableDefinition::new("meta");
 
 pub const COMMIT_GRAPH_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("commit_graph_cache");
+
+pub const COMMIT_NODE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_node_cache_v1");
+
+pub const CACHE_ENTRY_BYTES_TABLE: TableDefinition<&[u8], u64> =
+    TableDefinition::new("cache_entry_bytes_v1");
+
+pub const CACHE_TOTAL_BYTES_TABLE: TableDefinition<&[u8], u64> =
+    TableDefinition::new("cache_total_bytes_v1");
+
+pub const WORKTREE_VIEW_STATE_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("worktree_view_state");
+
+pub const APP_SETTINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("app_settings");
+
+pub const WORKSPACE_SESSION_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("workspace_session");
+
+pub const APP_SETTINGS_CURRENT_KEY: &str = "current";
+
+pub const WORKSPACE_SESSION_CURRENT_SLOT: &str = "current";
+
+const WORKTREE_VIEW_STATE_KEY_OPERATION: &str = "worktree_view_state_key";
+
+pub fn worktree_view_state_key(worktree_path: &Path) -> Result<String, shared_errors::Error> {
+    let canonical =
+        std::fs::canonicalize(worktree_path).map_err(|error| shared_errors::Error::Store {
+            operation: WORKTREE_VIEW_STATE_KEY_OPERATION,
+            table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
+            detail: format!("{}: {error}", worktree_path.display()),
+        })?;
+    if !canonical.is_dir() {
+        return Err(shared_errors::Error::Validation {
+            reason: "worktree view identity must refer to an existing directory".to_string(),
+        });
+    }
+    canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+        reason: format!("worktree path {} is not valid UTF-8", canonical.display()),
+    })?;
+    directory_identity(&canonical)
+}
+
+#[cfg(unix)]
+fn directory_identity(path: &Path) -> Result<String, shared_errors::Error> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(path).map_err(|error| shared_errors::Error::Store {
+        operation: WORKTREE_VIEW_STATE_KEY_OPERATION,
+        table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
+        detail: error.to_string(),
+    })?;
+    Ok(format!("directory:{}:{}", metadata.dev(), metadata.ino()))
+}
+
+#[cfg(not(unix))]
+fn directory_identity(path: &Path) -> Result<String, shared_errors::Error> {
+    path.to_str().map(|path| format!("path:{path}")).ok_or_else(|| {
+        shared_errors::Error::Validation {
+            reason: format!("worktree path {} is not valid UTF-8", path.display()),
+        }
+    })
+}
 
 const COMMIT_GRAPH_CACHE_KEY_VERSION: u8 = 2;
 const COMMIT_GRAPH_CACHE_KEY_FIELD_SEPARATOR: u8 = 0;
@@ -56,3 +121,6 @@ pub(crate) fn cache_repository_prefix(key: &[u8]) -> Result<&[u8], shared_errors
     }
     Ok(&key[..separator])
 }
+
+pub const PROVIDER_PROFILES_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("provider_profiles_v1");

@@ -1,0 +1,114 @@
+// @generated automatically by Diesel CLI.
+
+diesel::table! {
+    draft_comment (id) {
+        id -> Text,
+        review_draft_id -> Text,
+        path -> Text,
+        side -> Text,
+        line_start -> Integer,
+        line_end -> Integer,
+        context_hash -> Text,
+        body -> Text,
+        anchor_head_oid -> Text,
+        anchor_state -> Text,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    provider_account (id) {
+        id -> Text,
+        provider_kind -> Text,
+        deployment -> Text,
+        host -> Text,
+        remote_account_id -> Text,
+        credential_reference -> Text,
+    }
+}
+
+diesel::table! {
+    provider_repository (id) {
+        id -> Text,
+        provider_account_id -> Text,
+        remote_repository_id -> Text,
+        display_name -> Text,
+    }
+}
+
+diesel::table! {
+    pull_request (id) {
+        id -> Text,
+        provider_repository_id -> Text,
+        remote_pull_request_id -> Text,
+        number -> Integer,
+        title -> Text,
+        state -> Text,
+        head_oid -> Text,
+        fetched_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    repository (id) {
+        id -> Text,
+        canonical_git_dir -> Text,
+        display_name -> Text,
+        last_opened_at -> BigInt,
+        pinned_rank -> Nullable<Integer>,
+    }
+}
+
+diesel::table! {
+    review_draft (id) {
+        id -> Text,
+        pull_request_id -> Text,
+        local_repository_id -> Text,
+        worktree_id -> Nullable<Text>,
+        base_oid -> Text,
+        head_oid -> Text,
+        state -> Text,
+        verdict -> Text,
+        body -> Text,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    saved_pr_view (id) {
+        id -> Text,
+        name -> Text,
+        validated_filter_json -> Text,
+        sort_order -> Integer,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    worktree (id) {
+        id -> Text,
+        repository_id -> Text,
+        last_known_path -> Text,
+        last_seen_at -> BigInt,
+        presence -> Text,
+    }
+}
+
+diesel::joinable!(draft_comment -> review_draft (review_draft_id));
+diesel::joinable!(provider_repository -> provider_account (provider_account_id));
+diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
+diesel::joinable!(review_draft -> pull_request (pull_request_id));
+diesel::joinable!(review_draft -> repository (local_repository_id));
+diesel::joinable!(review_draft -> worktree (worktree_id));
+diesel::joinable!(worktree -> repository (repository_id));
+
+diesel::allow_tables_to_appear_in_same_query!(
+    draft_comment,
+    provider_account,
+    provider_repository,
+    pull_request,
+    repository,
+    review_draft,
+    saved_pr_view,
+    worktree,
+);

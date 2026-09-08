@@ -1,0 +1,49 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
+import GcDashboardConnections from '@/components/organisms/GcDashboardConnections.vue'
+import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
+import GcDashboardTemplate from '@/components/templates/GcDashboardTemplate.vue'
+import { useOpenRepository } from '@/composables/useOpenRepository'
+import { useRepositoryStore } from '@/stores/repository'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_COPY } from '@/constants/copy'
+import { AFTERNOON_END_HOUR, CLOCK_REFRESH_MS, DATE_FORMAT, HOUR_FORMAT, HOUR_LOCALE, MORNING_END_HOUR } from '@/constants/shell'
+
+const { openRepository, opening, error } = useOpenRepository()
+const repository = useRepositoryStore()
+const now = ref(new Date())
+const dateFormatter = new Intl.DateTimeFormat(undefined, DATE_FORMAT)
+const hourFormatter = new Intl.DateTimeFormat(HOUR_LOCALE, HOUR_FORMAT)
+const date = computed(() => dateFormatter.format(now.value))
+const greeting = computed(() => {
+  const hour = Number(hourFormatter.format(now.value))
+  if (hour < MORNING_END_HOUR) return DASHBOARD_COPY.morning
+  if (hour < AFTERNOON_END_HOUR) return DASHBOARD_COPY.afternoon
+  return DASHBOARD_COPY.evening
+})
+let clock: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  clock = setInterval(() => { now.value = new Date() }, CLOCK_REFRESH_MS)
+})
+onUnmounted(() => { clearInterval(clock) })
+</script>
+
+<template>
+  <GcDashboardTemplate>
+    <template #header>
+      <div>
+        <h1 class="text-gc-22 font-bold tracking-gc-heading">{{ WORKSPACE_COPY.title }}</h1>
+        <p class="mt-gc-4 text-gc-12 text-tx2">{{ greeting }} · {{ date }}</p>
+      </div>
+      <GcButton :disabled="opening || repository.loadState === 'loading'" @click="openRepository"><GcIcon name="folder" size="control" />{{ WORKSPACE_COPY.open }}</GcButton>
+      <p v-if="error" role="alert" class="w-full text-gc-12 text-red">{{ error }}</p>
+    </template>
+    <template #repositories><GcRecentRepositories /></template>
+    <template #attention><GcAttentionQueue /></template>
+    <template #connections><GcDashboardConnections /></template>
+  </GcDashboardTemplate>
+</template>

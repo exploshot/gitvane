@@ -1,12 +1,11 @@
-export type ShellView = 'home' | 'repository' | 'pullRequests' | 'agents'
-export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron'
+export type ShellView = 'home' | 'repository' | 'pullRequests' | 'agents' | 'settings'
+export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
 export type AgentTone = 'feature' | 'reviewer' | 'conflict'
 
 export const RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.v1'
 export const RECENT_REPOSITORIES_LIMIT = 9
 export const RECENT_REPOSITORIES_PREVIEW = 3
-export const FIRST_REPOSITORY_INDEX = 0
 export const MORNING_END_HOUR = 12
 export const AFTERNOON_END_HOUR = 18
 export const CLOCK_REFRESH_MS = 60_000
@@ -22,7 +21,29 @@ export const RAIL_DESTINATIONS = [
   { view: 'agents', icon: 'agents' },
 ] as const satisfies readonly { view: ShellView; icon: IconName }[]
 
+export const NAVIGATION_HISTORY_LIMIT = 50
+
+export const NAVIGATION_RAIL_TOP_INSET_CLASS = 'pt-gc-34'
+export const NAVIGATION_RAIL_BASE_TOP_INSET_CLASS = 'pt-gc-10'
+
+export const MACOS_PLATFORM_TOKENS: readonly string[] = ['darwin', 'macos']
+export const UNKNOWN_HOST_RESERVES_CHROME_INSET = true
+
+export const TOPBAR_DRAG_REGION_CLASSES = 'grow shrink-0 self-stretch min-w-gc-56'
+
+export const NAVIGATION_COPY = {
+  back: 'Go back',
+  forward: 'Go forward',
+} as const
+
+export const NAVIGATION_HISTORY_BUTTON_CLASSES = 'flex h-gc-30 w-gc-30 items-center justify-center rounded-gc-8 text-tx3 hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-not-allowed disabled:opacity-dimmed'
+
 export const SECTION_LABEL_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
+
+export const BUTTON_SIZES = {
+  default: 'h-gc-34 gap-gc-7 rounded-gc-8 px-gc-15 text-gc-13',
+  row: 'h-gc-19 gap-gc-4 rounded-gc-4 px-gc-7 text-gc-10_5',
+} as const
 
 export const BUTTON_VARIANTS = {
   primary: 'border-transparent bg-ac text-on-accent',

@@ -1,5 +1,7 @@
 import { commands } from '@/types/generated/bindings'
-import type { BranchRef, CommitNode, DiffFile, DiffTarget, IpcError, RepositoryStatus, Result } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, JobId, JobProgress, RepositoryStatus, Result, SubmoduleInspection, SubmoduleListing } from '@/types/generated/bindings'
+import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { SUBMODULE_CANCELLATION_REASON } from '@/constants/submodules'
 
 export function fetchCommitGraph(repoPath: string): Promise<Result<CommitNode[], IpcError>> {
   return commands.getCommitGraph(repoPath)
@@ -13,6 +15,31 @@ export function fetchRepositoryStatus(repoPath: string): Promise<Result<Reposito
   return commands.getRepositoryStatus(repoPath)
 }
 
-export function fetchDiff(repoPath: string, target: DiffTarget): Promise<Result<DiffFile[], IpcError>> {
-  return commands.getDiff(repoPath, target)
+export function fetchDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
+  return commands.listDiffFiles(repoPath, target)
+}
+
+export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string): Promise<Result<DiffFile, IpcError>> {
+  return commands.getDiffFile(repoPath, target, path)
+}
+
+export function fetchSubmodules(repoPath: string, job: JobId): Promise<Result<SubmoduleListing, IpcError>> {
+  return commands.listSubmodules(repoPath, job)
+}
+
+export function fetchSubmoduleInspection(repoPath: string, submodulePath: string, job: JobId): Promise<Result<SubmoduleInspection, IpcError>> {
+  return commands.inspectSubmodule(repoPath, submodulePath, job)
+}
+
+export function cancelSubmoduleJob(job: JobId): Promise<Result<JobProgress, IpcError>> {
+  return commands.cancelJob({ job, reason: SUBMODULE_CANCELLATION_REASON })
+}
+
+export async function fetchRepositoryChangeTokenSeed(repoPath: string): Promise<string | null> {
+  try {
+    const result = await commands.getRepositoryChangeToken(repoPath)
+    return result.status === 'ok' && isRepositoryChangeToken(result.data) ? result.data : null
+  } catch {
+    return null
+  }
 }

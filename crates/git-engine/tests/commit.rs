@@ -74,12 +74,12 @@ fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
     assert_eq!(head.tree_id(), expected_tree);
     assert_eq!(head.parent_count(), 1);
     assert_eq!(head.parent_id(FIRST_PARENT).unwrap(), parent);
-    assert_eq!(head.message(), Some(MESSAGE));
-    assert_eq!(head.author().name(), Some(AUTHOR));
-    assert_eq!(head.author().email(), Some(EMAIL));
+    assert_eq!(head.message().unwrap(), MESSAGE);
+    assert_eq!(head.author().name().unwrap(), AUTHOR);
+    assert_eq!(head.author().email().unwrap(), EMAIL);
     assert_eq!(head.author().when().seconds(), TIMESTAMP);
     assert_eq!(head.author().when().offset_minutes(), OFFSET);
-    assert_eq!(head.committer().name(), Some(AUTHOR));
+    assert_eq!(head.committer().name().unwrap(), AUTHOR);
     let entry = head.tree().unwrap().get_path(Path::new(TRACKED_FILE)).unwrap();
     assert_eq!(repo.find_blob(entry.id()).unwrap().content(), LOCAL_CONTENT.as_bytes());
     assert_eq!(

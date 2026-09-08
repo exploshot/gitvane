@@ -1,0 +1,214 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
+import {
+  SUBMODULE_CHECKOUT_LABELS,
+  SUBMODULE_COPY,
+  SUBMODULE_DIRTY_UNKNOWN_LABELS,
+  SUBMODULE_HEAD_LABELS,
+  SUBMODULE_ISSUE_LABELS,
+  SUBMODULE_PRESENCE_LABELS,
+  SUBMODULE_REFUSAL_LABELS,
+} from '@/constants/submodules'
+import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
+import { available, entry, inspection, CHILD_OID, HEAD_OID, INDEX_OID, OURS_OID, THEIRS_OID } from '@/composables/__tests__/submoduleFixtures'
+import type { SubmoduleEntry, SubmoduleInspection, SubmoduleIssue } from '@/types/generated/bindings'
+import type { SubmoduleLoadState } from '@/composables/useSubmodules'
+
+const PATH = 'vendor/child'
+
+enableAutoUnmount(afterEach)
+
+function render(options: { entry?: SubmoduleEntry | null; inspection?: SubmoduleInspection | null; state?: SubmoduleLoadState; issues?: SubmoduleIssue[]; openable?: boolean } = {}) {
+  return mount(GcSubmoduleInspector, {
+    attachTo: document.body,
+    props: {
+      path: PATH,
+      entry: options.entry ?? entry(),
+      inspection: options.inspection ?? null,
+      state: options.state ?? 'ready',
+      error: null,
+      issues: options.issues ?? [],
+      openable: options.openable ?? options.inspection != null,
+    },
+  })
+}
+
+function hook(wrapper: ReturnType<typeof render>, name: string) {
+  return wrapper.find(`[data-ui="submodule-inspector.${name}"]`)
+}
+
+function shownTooltip(): HTMLElement {
+  const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]')
+  if (tooltip === null) throw new Error('Expected a visible tooltip')
+  return tooltip
+}
+
+describe('submodule inspector', () => {
+  it('shows the declared metadata and both pins before a checkout is known', () => {
+    const wrapper = render()
+    expect(hook(wrapper, 'path').text()).toBe(PATH)
+    expect(hook(wrapper, 'name').text()).toContain('child')
+    expect(hook(wrapper, 'url').text()).toContain('https://example.test/child.git')
+    expect(hook(wrapper, 'url-redacted').exists()).toBe(false)
+    expect(hook(wrapper, 'head-pin').text()).toContain(HEAD_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(hook(wrapper, 'index-pin').text()).toContain(INDEX_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(hook(wrapper, 'checkout').exists()).toBe(false)
+    expect(hook(wrapper, 'open').exists()).toBe(false)
+  })
+
+  it('marks a sanitized url without exposing the raw declaration', () => {
+    const declared = entry({ metadata: { kind: 'configured', name: 'child', url: { display: 'https://example.test/child.git', scheme: 'https', redacted: true } } })
+    const wrapper = render({ entry: declared })
+    expect(hook(wrapper, 'url-redacted').text()).toBe(`· ${SUBMODULE_COPY.urlRedacted}`)
+    expect(wrapper.text()).not.toContain('@')
+  })
+
+  it('names an undeclared entry rather than inventing metadata', () => {
+    const wrapper = render({ entry: entry({ metadata: { kind: 'undeclared' } }) })
+    expect(hook(wrapper, 'undeclared').text()).toBe(SUBMODULE_COPY.undeclared)
+    expect(hook(wrapper, 'url-absent').text()).toBe(SUBMODULE_COPY.urlAbsent)
+    expect(hook(wrapper, 'name').exists()).toBe(false)
+  })
+
+  it('reports every recorded conflict stage and says which stage is absent', () => {
+    const conflicted = entry({ indexPin: { kind: 'conflicted', base: null, ours: OURS_OID, theirs: THEIRS_OID } })
+    const wrapper = render({ entry: conflicted })
+    expect(hook(wrapper, 'conflict-base').text()).toBe(SUBMODULE_COPY.conflictStageAbsent)
+    expect(hook(wrapper, 'conflict-ours').text()).toContain(OURS_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(hook(wrapper, 'conflict-theirs').text()).toContain(THEIRS_OID.slice(0, DETAIL_SHA_LENGTH))
+  })
+
+  it('reports an available checkout with its head, pin comparison and dirty counts', () => {
+    const checkout = available({ dirty: { kind: 'dirty', modified: 2, staged: 1, untracked: 3, truncated: true } })
+    const wrapper = render({ inspection: inspection({ checkout }) })
+    expect(hook(wrapper, 'workdir').text()).toBe('/repo/vendor/child')
+    expect(hook(wrapper, 'child-branch').text()).toBe('main')
+    expect(hook(wrapper, 'child-head').text()).toContain(CHILD_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(hook(wrapper, 'matches-head').text()).toBe(SUBMODULE_COPY.differs)
+    expect(hook(wrapper, 'matches-index').text()).toBe(SUBMODULE_COPY.matches)
+    expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.modified(2))
+    expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.staged(1))
+    expect(hook(wrapper, 'dirty-counts').text()).toContain(SUBMODULE_COPY.untracked(3))
+    expect(hook(wrapper, 'dirty-truncated').text()).toBe(SUBMODULE_COPY.dirtyTruncated)
+  })
+
+  it('states an unknown pin comparison instead of guessing a match', () => {
+    const checkout = available({ matchesHeadPin: null, matchesIndexPin: null })
+    const wrapper = render({ inspection: inspection({ checkout }) })
+    expect(hook(wrapper, 'matches-head').text()).toBe(SUBMODULE_COPY.unknownMatch)
+    expect(hook(wrapper, 'matches-index').text()).toBe(SUBMODULE_COPY.unknownMatch)
+  })
+
+  it('names the reason a dirty scan could not conclude', () => {
+    const checkout = available({ dirty: { kind: 'unknown', reason: 'contentFiltersUnsupported' } })
+    const wrapper = render({ inspection: inspection({ checkout }) })
+    expect(hook(wrapper, 'dirty-unknown').text()).toBe(SUBMODULE_DIRTY_UNKNOWN_LABELS.contentFiltersUnsupported)
+    expect(hook(wrapper, 'dirty-counts').exists()).toBe(false)
+  })
+
+  it.each([
+    ['missing', { kind: 'missing' }, { kind: 'missing' }],
+    ['empty', { kind: 'empty' }, { kind: 'notARepository' }],
+    ['refused', { kind: 'refused', reason: 'pathIsSymlink' }, { kind: 'refused', reason: 'pathIsSymlink' }],
+    ['unreadable', { kind: 'present' }, { kind: 'unreadable', reason: 'bare' }],
+  ] as const)('offers no open action for a %s submodule', (_case, presence, checkout) => {
+    const wrapper = render({ entry: entry({ presence }), inspection: inspection({ entry: entry({ presence }), checkout }) })
+    expect(hook(wrapper, 'presence').text()).toContain(SUBMODULE_PRESENCE_LABELS[presence.kind])
+    expect(hook(wrapper, 'checkout').text()).toContain(SUBMODULE_CHECKOUT_LABELS[checkout.kind])
+    expect(hook(wrapper, 'open').exists()).toBe(false)
+    expect(hook(wrapper, 'open-unavailable').text()).toBe(SUBMODULE_COPY.openUnavailable)
+    expect(hook(wrapper, 'workdir').exists()).toBe(false)
+  })
+
+  it('explains a refusal rather than showing a bare status', () => {
+    const presence = { kind: 'refused', reason: 'gitdirEscapesRepository' } as const
+    const wrapper = render({ entry: entry({ presence }), inspection: inspection({ entry: entry({ presence }), checkout: { kind: 'refused', reason: 'gitdirEscapesRepository' } }) })
+    expect(hook(wrapper, 'presence-refusal').text()).toBe(SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository)
+    expect(hook(wrapper, 'checkout-refusal').text()).toBe(SUBMODULE_REFUSAL_LABELS.gitdirEscapesRepository)
+  })
+
+  it('emits the checkout path only for an available submodule', async () => {
+    const wrapper = render({ inspection: inspection() })
+    await hook(wrapper, 'open').trigger('click')
+    expect(wrapper.emitted('open')).toEqual([['/repo/vendor/child']])
+  })
+
+  it('refuses to open a stale checkout while the inspection is being refreshed', async () => {
+    const wrapper = render({ inspection: inspection(), state: 'loading', openable: false })
+    expect(hook(wrapper, 'workdir').text()).toBe('/repo/vendor/child')
+    expect(hook(wrapper, 'open').attributes('disabled')).toBeDefined()
+    await hook(wrapper, 'open').trigger('click')
+    expect(wrapper.emitted('open')).toBeUndefined()
+  })
+
+  it.each([
+    ['head-pin-help', SUBMODULE_COPY.headPin, SUBMODULE_COPY.headPinHelp],
+    ['index-pin-help', SUBMODULE_COPY.indexPin, SUBMODULE_COPY.indexPinHelp],
+  ] as const)('explains the %s label on hover and on focus', async (name, label, help) => {
+    const wrapper = render()
+    const trigger = hook(wrapper, name)
+    const hoverRegion = trigger.element.parentElement
+    if (hoverRegion === null) throw new Error('Help label must have a tooltip hover region')
+    expect(trigger.text()).toBe(label)
+    expect(trigger.attributes('tabindex')).toBe('0')
+    hoverRegion.dispatchEvent(new MouseEvent('mouseenter'))
+    await flushPromises()
+    expect(shownTooltip().textContent).toBe(help)
+    hoverRegion.dispatchEvent(new MouseEvent('mouseleave'))
+    await flushPromises()
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    await trigger.trigger('focusin')
+    await flushPromises()
+    expect(trigger.attributes('aria-describedby')).toBe(shownTooltip().id)
+  })
+
+  it('explains a detached submodule head rather than only labelling it', async () => {
+    const checkout = available({ head: { kind: 'detached', oid: CHILD_OID } })
+    const wrapper = render({ inspection: inspection({ checkout }) })
+    expect(hook(wrapper, 'child-branch').exists()).toBe(false)
+    const trigger = hook(wrapper, 'detached-help')
+    expect(trigger.text()).toBe(SUBMODULE_HEAD_LABELS.detached)
+    await trigger.trigger('focusin')
+    await flushPromises()
+    expect(shownTooltip().textContent).toBe(SUBMODULE_COPY.detachedHelp)
+    expect(trigger.attributes('aria-describedby')).toBe(shownTooltip().id)
+  })
+
+  it('leaves a branch head without a detached explanation', () => {
+    const wrapper = render({ inspection: inspection() })
+    expect(hook(wrapper, 'child-branch').text()).toBe('main')
+    expect(hook(wrapper, 'detached-help').exists()).toBe(false)
+  })
+
+  it('lists the reported problems for this submodule', () => {
+    const issues: SubmoduleIssue[] = [{ path: PATH, reason: 'urlUnsupportedForm' }]
+    const wrapper = render({ issues })
+    expect(wrapper.findAll('[data-ui="submodule-inspector.issue"]').map(node => node.text())).toEqual([SUBMODULE_ISSUE_LABELS.urlUnsupportedForm])
+  })
+
+  it('announces loading and keeps the inspection advisory visible', () => {
+    const wrapper = render({ state: 'loading' })
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(hook(wrapper, 'loading').text()).toBe(SUBMODULE_COPY.loadingInspection)
+    expect(hook(wrapper, 'notice').text()).toBe(SUBMODULE_COPY.inspecting)
+    expect(hook(wrapper, 'open-unavailable').exists()).toBe(false)
+  })
+
+  it('offers a retry beside a reported failure', async () => {
+    const wrapper = mount(GcSubmoduleInspector, {
+      props: { path: PATH, entry: entry(), inspection: null, state: 'error', error: { code: 'git', message: 'Submodule is unavailable' }, issues: [], openable: false },
+    })
+    expect(hook(wrapper, 'error').text()).toContain('Submodule is unavailable')
+    await hook(wrapper, 'retry').trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+  })
+
+  it('closes on request without acting on the repository', async () => {
+    const wrapper = render()
+    await hook(wrapper, 'close').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(wrapper.emitted('open')).toBeUndefined()
+  })
+})

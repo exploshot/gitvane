@@ -1,0 +1,437 @@
+use std::cell::Cell;
+
+use git2::{
+    AutotagOption, Branch, Cred, CredentialType, Direction, ErrorCode, FetchOptions, FetchPrune,
+    Oid, PushOptions, Remote, RemoteCallbacks, RemoteRedirect, Repository,
+};
+use shared_errors::{Error, PushRejection};
+
+use crate::{
+    credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
+    remote_guard::{
+        bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
+        into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_rejected_ref_name,
+        scrubbed_detail, url_without_userinfo, validated_fetch_refspec, validated_push_refspec,
+        CredentialAttempts, FirstSeen,
+    },
+    repository::{git_err, open_repository},
+    validation::canonical_input_path,
+};
+
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const SCHEME_SEPARATOR: &str = "://";
+const FILE_SCHEME_PREFIX: &str = "file://";
+const FORCE_REFSPEC_PREFIX: &str = "+";
+const PLAIN_REFSPEC_PREFIX: &str = "";
+const NON_FAST_FORWARD_STATUS: &str = "non-fast-forward";
+const FETCH_FIRST_STATUS: &str = "fetch first";
+const MAX_REMOTE_NAME_LENGTH: usize = 255;
+const MAX_BRANCH_NAME_LENGTH: usize = 255;
+
+const OP_REMOTES: &str = "remotes";
+const OP_FIND_REMOTE: &str = "find_remote";
+const OP_CONNECT_REMOTE: &str = "connect_remote";
+const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
+const OP_FETCH: &str = "fetch";
+const OP_PUSH: &str = "push";
+const OP_FIND_LOCAL_BRANCH: &str = "find_local_branch";
+const OP_FIND_REMOTE_COMMIT: &str = "find_remote_commit";
+const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
+const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
+
+const INVALID_REMOTE_NAME: &str = "remote name is not a well-formed git remote name";
+const INVALID_BRANCH_NAME: &str = "branch name is not a well-formed git branch name";
+const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
+const NON_UTF8_REMOTE_NAME: &str = "remote name is not UTF-8";
+const NON_UTF8_REMOTE_URL: &str = "remote URL is not UTF-8";
+const BRANCH_WITHOUT_TARGET: &str = "local branch does not resolve to a commit";
+const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
+    "a filesystem remote must not be handed network credentials";
+const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
+const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
+
+pub use shared_types::{
+    FetchOutcome, FetchRequest, PushOutcome, PushRequest, RefUpdate, RemoteEntry,
+};
+
+enum RemoteEndpoint {
+    Network(RemoteIdentity),
+    Local,
+}
+
+struct RemoteSession<'a> {
+    endpoint: RemoteEndpoint,
+    url: String,
+    source: &'a dyn CredentialSource,
+    failure: FirstSeen<Error>,
+    observed_username: FirstSeen<String>,
+    attempts: CredentialAttempts,
+}
+
+impl<'a> RemoteSession<'a> {
+    fn open(url: &str, source: &'a dyn CredentialSource) -> Result<Self, Error> {
+        Ok(Self {
+            endpoint: classify_remote_url(url)?,
+            url: url.to_string(),
+            source,
+            failure: FirstSeen::default(),
+            observed_username: FirstSeen::default(),
+            attempts: CredentialAttempts::default(),
+        })
+    }
+
+    fn identity(&self) -> Option<&RemoteIdentity> {
+        match &self.endpoint {
+            RemoteEndpoint::Network(identity) => Some(identity),
+            RemoteEndpoint::Local => None,
+        }
+    }
+
+    fn callbacks(&self, intent: RemoteIntent) -> RemoteCallbacks<'_> {
+        let endpoint = &self.endpoint;
+        let identity = self.identity();
+        let source = self.source;
+        let failure = &self.failure;
+        let observed = &self.observed_username;
+        let attempts = &self.attempts;
+        let mut callbacks = RemoteCallbacks::new();
+        callbacks
+            .certificate_check(move |_cert, hostname| certificate_pin(identity, failure, hostname));
+        callbacks.credentials(move |url, username_from_url, allowed_types| {
+            if let Some(username) = username_from_url {
+                observed.record(username.to_string());
+            }
+            let requested = requested_credential(
+                endpoint,
+                source,
+                attempts,
+                url,
+                username_from_url,
+                allowed_types,
+                intent,
+            );
+            match requested {
+                Ok(cred) => Ok(cred),
+                Err(err) => {
+                    failure.record(err);
+                    Err(git2::Error::from_str(CREDENTIAL_CALLBACK_FAILED))
+                }
+            }
+        });
+        callbacks
+    }
+
+    fn error(&self, operation: &'static str, err: git2::Error) -> Error {
+        if let Some(failure) = self.failure.take() {
+            return failure;
+        }
+        classify_remote_error(
+            self.identity(),
+            self.observed_username.peek(),
+            operation,
+            &err,
+            &self.url,
+        )
+    }
+}
+
+fn requested_credential(
+    endpoint: &RemoteEndpoint,
+    source: &dyn CredentialSource,
+    attempts: &CredentialAttempts,
+    url: &str,
+    username_from_url: Option<&str>,
+    allowed_types: CredentialType,
+    intent: RemoteIntent,
+) -> Result<Cred, Error> {
+    let RemoteEndpoint::Network(identity) = endpoint else {
+        return Err(Error::Validation { reason: LOCAL_REMOTE_WITHOUT_CREDENTIALS.to_string() });
+    };
+    attempts.record(identity.host(), username_from_url.map(str::to_string))?;
+    matched_endpoint(identity, url)?;
+    let request = credential_request(identity, username_from_url, allowed_types, intent);
+    let credential = source.credential(&request)?;
+    into_cred(request.allowed(), credential)
+}
+
+pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
+    let repo = open_repository(repo_path)?;
+    let names = repo.remotes().map_err(|err| git_err(OP_REMOTES, err))?;
+    let mut entries = Vec::with_capacity(names.len());
+    for name in names.iter() {
+        let name = name
+            .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?
+            .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE_NAME.to_string() })?;
+        let remote = repo.find_remote(name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+        entries.push(RemoteEntry {
+            name: name.to_string(),
+            sanitized_url: url_without_userinfo(fetch_url(&remote)?),
+        });
+    }
+    Ok(entries)
+}
+
+pub fn fetch_remote(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+) -> Result<FetchOutcome, Error> {
+    fetch_remote_inner(repo_path, request, source, &|| false).map(|(outcome, _)| outcome)
+}
+
+pub(crate) fn fetch_remote_cancellable(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<bool, Error> {
+    fetch_remote_inner(repo_path, request, source, cancelled).map(|(_, completed)| completed)
+}
+
+fn fetch_remote_inner(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(FetchOutcome, bool), Error> {
+    let repo = open_repository(repo_path)?;
+    let remote_name = validated_remote_name(&request.remote_name)?;
+    let refspecs = validated_fetch_refspecs(&request.refspecs)?;
+    if cancelled() {
+        return Ok((FetchOutcome { remote_name, updates: Vec::new() }, false));
+    }
+    let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+    let session = RemoteSession::open(fetch_url(&remote)?, source)?;
+    let updates: Cell<Vec<RefUpdate>> = Cell::new(Vec::new());
+    let interrupted = Cell::new(false);
+    let continue_transfer = || {
+        let requested = cancelled();
+        if requested {
+            interrupted.set(true);
+        }
+        !requested
+    };
+    {
+        let mut callbacks = session.callbacks(RemoteIntent::Fetch);
+        callbacks.transfer_progress(|_| continue_transfer());
+        callbacks.sideband_progress(|_| continue_transfer());
+        callbacks.update_tips(|ref_name, old_oid, new_oid| {
+            let mut recorded = updates.take();
+            recorded.push(RefUpdate {
+                ref_name: ref_name.to_string(),
+                old_oid: old_oid.to_string(),
+                new_oid: new_oid.to_string(),
+            });
+            updates.set(recorded);
+            true
+        });
+        let mut options = FetchOptions::new();
+        options.remote_callbacks(callbacks);
+        options.follow_redirects(RemoteRedirect::None);
+        options.prune(if request.prune { FetchPrune::On } else { FetchPrune::Off });
+        options.download_tags(if request.download_tags {
+            AutotagOption::All
+        } else {
+            AutotagOption::None
+        });
+        if let Err(err) = remote.fetch(&refspecs, Some(&mut options), None) {
+            if interrupted.get() {
+                return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
+            }
+            return Err(session.error(OP_FETCH, err));
+        }
+    }
+    Ok((FetchOutcome { remote_name, updates: updates.take() }, !cancelled()))
+}
+
+pub fn push_branch(
+    repo_path: &str,
+    request: &PushRequest,
+    source: &dyn CredentialSource,
+) -> Result<PushOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let remote_name = validated_remote_name(&request.remote_name)?;
+    let branch_name = validated_branch_name(&request.branch_name)?;
+    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
+    let local_oid = repo
+        .find_reference(&branch_ref)
+        .map_err(|err| git_err(OP_FIND_LOCAL_BRANCH, err))?
+        .target()
+        .ok_or_else(|| Error::Validation { reason: BRANCH_WITHOUT_TARGET.to_string() })?;
+    let refspec_prefix = if request.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
+    let refspec = validated_push_refspec(&format!("{refspec_prefix}{branch_ref}:{branch_ref}"))?;
+    let mut remote = repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+    let session = RemoteSession::open(push_url(&remote)?, source)?;
+    let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
+    if let Some(remote_oid) = advertised_oid {
+        if !request.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
+            return Err(Error::PushNonFastForward {
+                remote_name,
+                branch_name,
+                remote_oid: Some(remote_oid.to_string()),
+                local_oid: local_oid.to_string(),
+            });
+        }
+    }
+    let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
+    let non_fast_forward = Cell::new(false);
+    {
+        let mut callbacks = session.callbacks(RemoteIntent::Push);
+        callbacks.push_update_reference(|ref_name, status| {
+            if let Some(status) = status {
+                if ref_name == branch_ref
+                    && matches!(status.trim(), NON_FAST_FORWARD_STATUS | FETCH_FIRST_STATUS)
+                {
+                    non_fast_forward.set(true);
+                }
+                let mut recorded = rejections.take();
+                recorded.push(PushRejection {
+                    ref_name: sanitized_rejected_ref_name(&scrubbed_detail(ref_name, &session.url)),
+                    reason: scrubbed_detail(status, &session.url),
+                });
+                rejections.set(bounded_push_rejections(recorded));
+            }
+            Ok(())
+        });
+        let mut options = PushOptions::new();
+        options.remote_callbacks(callbacks);
+        options.follow_redirects(RemoteRedirect::None);
+        if let Err(err) = remote.push(&[refspec], Some(&mut options)) {
+            if !request.force && err.code() == ErrorCode::NotFastForward {
+                let remote_oid = remote
+                    .list()
+                    .map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?
+                    .iter()
+                    .find(|head| head.name() == branch_ref)
+                    .map(|head| head.oid());
+                if let Some(remote_oid) = remote_oid {
+                    return Err(Error::PushNonFastForward {
+                        remote_name,
+                        branch_name,
+                        remote_oid: Some(remote_oid.to_string()),
+                        local_oid: local_oid.to_string(),
+                    });
+                }
+            }
+            return Err(session.error(OP_PUSH, err));
+        }
+    }
+    if non_fast_forward.get() {
+        return Err(Error::PushNonFastForward {
+            remote_name,
+            branch_name,
+            remote_oid: advertised_oid.map(|oid| oid.to_string()),
+            local_oid: local_oid.to_string(),
+        });
+    }
+    let rejected = bounded_push_rejections(rejections.take());
+    if !rejected.is_empty() {
+        return Err(Error::PushRejected { remote_name, rejections: rejected });
+    }
+    Ok(PushOutcome {
+        remote_name,
+        branch_name,
+        local_oid: local_oid.to_string(),
+        advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+    })
+}
+
+fn advertised_branch_oid(
+    remote: &mut Remote<'_>,
+    branch_ref: &str,
+    session: &RemoteSession<'_>,
+) -> Result<Option<Oid>, Error> {
+    let callbacks = session.callbacks(RemoteIntent::Push);
+    let connection = remote
+        .connect_auth_with_redirects(Direction::Push, callbacks, RemoteRedirect::None)
+        .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
+    let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
+    let mut advertised = None;
+    for head in heads {
+        if head.name() == branch_ref {
+            advertised = Some(head.oid());
+        }
+    }
+    Ok(advertised)
+}
+
+fn is_fast_forward(repo: &Repository, local_oid: Oid, remote_oid: Oid) -> Result<bool, Error> {
+    if local_oid == remote_oid {
+        return Ok(true);
+    }
+    match repo.find_commit(remote_oid) {
+        Ok(_) => repo
+            .graph_descendant_of(local_oid, remote_oid)
+            .map_err(|err| git_err(OP_GRAPH_DESCENDANT, err)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+        Err(err) => Err(git_err(OP_FIND_REMOTE_COMMIT, err)),
+    }
+}
+
+fn classify_remote_url(url: &str) -> Result<RemoteEndpoint, Error> {
+    if let Some(path) = url.strip_prefix(FILE_SCHEME_PREFIX) {
+        return local_endpoint(path, url);
+    }
+    if url.contains(SCHEME_SEPARATOR) || is_scp_like_remote_url(url) {
+        return Ok(RemoteEndpoint::Network(RemoteIdentity::parse(url)?));
+    }
+    local_endpoint(url, url)
+}
+
+fn local_endpoint(path: &str, url: &str) -> Result<RemoteEndpoint, Error> {
+    canonical_input_path(path).map_err(|_| Error::Validation {
+        reason: format!("{LOCAL_REMOTE_UNRESOLVABLE}: '{}'", url_without_userinfo(url)),
+    })?;
+    Ok(RemoteEndpoint::Local)
+}
+
+fn fetch_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
+    remote.url().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })
+}
+
+fn push_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
+    match remote
+        .pushurl()
+        .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?
+    {
+        Some(url) => Ok(url),
+        None => fetch_url(remote),
+    }
+}
+
+fn validated_remote_name(name: &str) -> Result<String, Error> {
+    if name.is_empty()
+        || name.len() > MAX_REMOTE_NAME_LENGTH
+        || name.as_bytes().contains(&0)
+        || name.chars().any(char::is_control)
+        || !Remote::is_valid_name(name)
+    {
+        return Err(Error::Validation { reason: INVALID_REMOTE_NAME.to_string() });
+    }
+    Ok(name.to_string())
+}
+
+fn validated_branch_name(name: &str) -> Result<String, Error> {
+    if name.is_empty()
+        || name.len() > MAX_BRANCH_NAME_LENGTH
+        || name.as_bytes().contains(&0)
+        || name.chars().any(char::is_control)
+    {
+        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_string() });
+    }
+    if !Branch::name_is_valid(name).map_err(|err| git_err(OP_BRANCH_NAME_IS_VALID, err))? {
+        return Err(Error::Validation { reason: INVALID_BRANCH_NAME.to_string() });
+    }
+    Ok(name.to_string())
+}
+
+fn validated_fetch_refspecs(refspecs: &[String]) -> Result<Vec<String>, Error> {
+    if refspecs.is_empty() {
+        return Err(Error::Validation { reason: REFSPEC_REQUIRED.to_string() });
+    }
+    let mut validated = Vec::with_capacity(refspecs.len());
+    for refspec in refspecs {
+        validated.push(validated_fetch_refspec(refspec)?);
+    }
+    Ok(validated)
+}

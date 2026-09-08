@@ -1,0 +1,453 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import { open } from '@tauri-apps/plugin-dialog'
+
+import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
+import { REPOSITORY_COPY } from '@/constants/copy'
+import {
+  CLASS_SEPARATOR,
+  CLOSED_TAB_COUNT_DELTA,
+  NEXT_TAB_OFFSET,
+  PREVIOUS_TAB_OFFSET,
+  UNAVAILABLE_TAB_DIM_CLASS,
+  WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_SURFACE_CLASSES,
+} from '@/constants/workspace'
+import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
+
+const FIRST_REPO = '/Volumes/repos/next-git-gui'
+const SECOND_REPO = '/Volumes/repos/agent-queue'
+const THIRD_REPO = '/Volumes/repos/store'
+
+const PICKED_REPO = '/Volumes/repos/gitvane'
+
+const DECORATIVE_ICONS_PER_MEMBER = 1
+const DASHBOARD_MEMBER_COUNT = 1
+const NEW_TAB_CONTROL_COUNT = 1
+const TAB_SURFACE_CLASS = 'border-b-2'
+const CURRENT_TAB_SURFACE_CLASSES = WORKSPACE_TAB_SURFACE_CLASSES.current.split(CLASS_SEPARATOR)
+const SURFACE_SELECTOR = '[data-ui="workspace-tab"]'
+const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
+const CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
+const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
+const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
+const PICKER_ERROR_SELECTOR = '[data-ui="workspace-tab-error"]'
+const ALERT_SELECTOR = '[role="alert"]'
+const SINGLE_PICKER_ATTEMPT = 1
+const RETRIED_PICKER_ATTEMPTS = 2
+const PICKER_ERROR_COUNT = 1
+const NO_PICKER_ERROR_COUNT = 0
+const OPENED_TAB_COUNT_DELTA = 1
+const EMPTY_SELECTION = ''
+const MARKUP_ERROR_MESSAGE = '<img src=x onerror="alert(1)"> chooser crashed'
+const INJECTED_ELEMENT_SELECTOR = 'img'
+
+const TOKENS_PATH = 'src/styles/tokens.css'
+const HEIGHT_CLASS_PREFIX = 'h-gc-'
+const WIDTH_CLASS_PREFIX = 'w-gc-'
+const MINIMUM_HIT_TARGET_PX = 24
+
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+function setup() {
+  const pinia = createPinia()
+  const shell = useShellStore(pinia)
+  const workspace = useWorkspaceStore(pinia)
+  workspace.openRepositoryTab(FIRST_REPO)
+  workspace.openRepositoryTab(SECOND_REPO)
+  workspace.openRepositoryTab(THIRD_REPO)
+  const wrapper = mount(GcWorkspaceTabs, { attachTo: document.body, global: { plugins: [pinia] } })
+  return { wrapper, pinia, shell, workspace }
+}
+
+function context(shell: ReturnType<typeof useShellStore>, workspace: ReturnType<typeof useWorkspaceStore>) {
+  return { view: shell.activeView, activeTabId: workspace.activeTabId, tabIds: workspace.tabs.map((tab) => tab.id) }
+}
+
+function members(wrapper: VueWrapper): DOMWrapper<Element>[] {
+  return wrapper.findAll('[data-member-id]')
+}
+
+function closeButton(wrapper: VueWrapper, tabId: string) {
+  return wrapper.get(`[data-tab-id="${tabId}"] [data-ui="workspace-tab-close"]`)
+}
+
+function tokenPixels(token: string): number {
+  const tokens = readFileSync(resolve(process.cwd(), TOKENS_PATH), 'utf8')
+  const match = new RegExp(`--gc-size-${token}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(tokens)
+  if (match === null || match[1] === undefined) throw new Error(`Missing --gc-size-${token} in ${TOKENS_PATH}`)
+  return Number(match[1])
+}
+
+function classToken(classes: string[], prefix: string): string {
+  const matches = classes.filter((candidate) => candidate.startsWith(prefix))
+  const token = matches[0]
+  if (matches.length !== 1 || token === undefined) throw new Error(`Expected exactly one ${prefix}* class in ${classes.join(CLASS_SEPARATOR)}`)
+  return token.slice(prefix.length)
+}
+
+function hitTargetPixels(control: DOMWrapper<Element>): { width: number; height: number } {
+  const classes = control.classes()
+  return {
+    width: tokenPixels(classToken(classes, WIDTH_CLASS_PREFIX)),
+    height: tokenPixels(classToken(classes, HEIGHT_CLASS_PREFIX)),
+  }
+}
+
+describe('GcWorkspaceTabs', () => {
+  it('renders one member per open tab plus the Dashboard member, in tabs order', () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const rows = members(wrapper)
+    expect(rows).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(rows[0]?.attributes('data-member-id')).toBe('dashboard')
+    expect(rows.slice(1).map((row) => row.attributes('data-member-id'))).toEqual(workspace.tabs.map((tab) => tab.id))
+  })
+
+  it('marks exactly the active repository tab current when activeView is repository', async () => {
+    const { wrapper, shell, workspace } = setup()
+    const target = workspace.tabs.at(1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    workspace.activateTab(target.id)
+    shell.activeView = 'repository'
+    await nextTick()
+    const current = wrapper.findAll('[aria-current="true"]')
+    expect(current).toHaveLength(1)
+    expect(current[0]?.attributes('data-member-id')).toBe(target.id)
+  })
+
+  it('marks only the Dashboard member current when activeView is home', async () => {
+    const { wrapper, shell, workspace } = setup()
+    const target = workspace.tabs[0]
+    if (target === undefined) throw new Error('Missing fixture tab')
+    workspace.activateTab(target.id)
+    shell.activeView = 'home'
+    await nextTick()
+    const current = wrapper.findAll('[aria-current="true"]')
+    expect(current).toHaveLength(1)
+    expect(current[0]?.attributes('data-member-id')).toBe('dashboard')
+  })
+
+  it('marks no member current when activeView is agents, while still rendering every member', async () => {
+    const { wrapper, shell, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    shell.activeView = 'agents'
+    await nextTick()
+    expect(wrapper.findAll('[aria-current="true"]')).toHaveLength(0)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+  })
+
+  it('activates an inactive repository member through the composable on click', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'home'
+    const target = workspace.tabs.at(1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    expect(workspace.activeTabId).not.toBe(target.id)
+    await wrapper.get(`[data-member-id="${target.id}"]`).trigger('click')
+    expect(workspace.activeTabId).toBe(target.id)
+    expect(shell.activeView).toBe('repository')
+  })
+
+  it('selecting the Dashboard member switches to home without disturbing the active tab', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    const activeBefore = workspace.activeTabId
+    expect(activeBefore).not.toBeNull()
+    await wrapper.get('[data-member-id="dashboard"]').trigger('click')
+    expect(shell.activeView).toBe('home')
+    expect(workspace.activeTabId).toBe(activeBefore)
+  })
+
+  it('closing an inactive member drops exactly one member without touching the active tab', async () => {
+    const { wrapper, workspace } = setup()
+    const activeBefore = workspace.activeTabId
+    const inactive = workspace.tabs.find((tab) => tab.id !== activeBefore)
+    if (inactive === undefined) throw new Error('Missing fixture tab')
+    const countBefore = workspace.tabCount
+    const memberCountBefore = members(wrapper).length
+    await closeButton(wrapper, inactive.id).trigger('click')
+    await flushPromises()
+    expect(workspace.activeTabId).toBe(activeBefore)
+    expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
+    expect(members(wrapper)).toHaveLength(memberCountBefore - CLOSED_TAB_COUNT_DELTA)
+  })
+
+  it('closing the active member activates its predicted successor and moves focus there', async () => {
+    const { wrapper, workspace } = setup()
+    const activeId = workspace.activeTabId
+    if (activeId === null) throw new Error('Missing active tab')
+    const closedIndex = workspace.tabs.findIndex((tab) => tab.id === activeId)
+    const predictedSuccessor = workspace.tabs[closedIndex + NEXT_TAB_OFFSET]
+      ?? workspace.tabs[closedIndex - PREVIOUS_TAB_OFFSET]
+      ?? null
+    if (predictedSuccessor === null) throw new Error('Fixture requires a successor')
+    await closeButton(wrapper, activeId).trigger('click')
+    await flushPromises()
+    expect(workspace.activeTabId).toBe(predictedSuccessor.id)
+    expect(wrapper.get(`[data-member-id="${predictedSuccessor.id}"]`).element).toBe(document.activeElement)
+  })
+
+  it('closing a middle tab activates the tab after it and moves focus there', async () => {
+    const { wrapper, workspace } = setup()
+    const middleIndex = Math.trunc(workspace.tabCount / 2)
+    expect(middleIndex).toBeGreaterThan(0)
+    expect(middleIndex).toBeLessThan(workspace.tabCount - 1)
+    const middle = workspace.tabs[middleIndex]
+    if (middle === undefined) throw new Error('Missing fixture tab')
+    workspace.activateTab(middle.id)
+    await nextTick()
+    const expectedSuccessor = workspace.tabs[middleIndex + NEXT_TAB_OFFSET]
+    if (expectedSuccessor === undefined) throw new Error('Fixture requires a tab after the middle tab')
+    await closeButton(wrapper, middle.id).trigger('click')
+    await flushPromises()
+    expect(workspace.activeTabId).toBe(expectedSuccessor.id)
+    expect(wrapper.get(`[data-member-id="${expectedSuccessor.id}"]`).element).toBe(document.activeElement)
+  })
+
+  it('closing the last repository member returns the shell to home with zero repository members', async () => {
+    const pinia = createPinia()
+    const shell = useShellStore(pinia)
+    const workspace = useWorkspaceStore(pinia)
+    const onlyId = workspace.openRepositoryTab(FIRST_REPO)
+    expect(workspace.tabCount).toBe(1)
+    shell.activeView = 'repository'
+    const wrapper = mount(GcWorkspaceTabs, { attachTo: document.body, global: { plugins: [pinia] } })
+    await closeButton(wrapper, onlyId).trigger('click')
+    await flushPromises()
+    expect(workspace.tabCount).toBe(0)
+    expect(wrapper.findAll('[data-ui="workspace-tab-member"]')).toHaveLength(0)
+    expect(shell.activeView).toBe('home')
+  })
+
+  it('renders an unavailable tab as disabled and inoperable, but keeps the close button enabled', async () => {
+    const { wrapper, shell, workspace } = setup()
+    const target = workspace.tabs.at(1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    workspace.setTabAvailability(target.id, false)
+    await nextTick()
+    const member = wrapper.get(`[data-member-id="${target.id}"]`)
+    expect(member.attributes('disabled')).toBeDefined()
+    expect(member.classes()).toContain(UNAVAILABLE_TAB_DIM_CLASS)
+    const surface = wrapper.get(`[data-tab-id="${target.id}"]`)
+    expect(surface.classes()).not.toContain(UNAVAILABLE_TAB_DIM_CLASS)
+    const close = closeButton(wrapper, target.id)
+    expect(close.classes()).not.toContain(UNAVAILABLE_TAB_DIM_CLASS)
+    expect(close.attributes('disabled')).toBeUndefined()
+    const activeBefore = workspace.activeTabId
+    const viewBefore = shell.activeView
+    await member.trigger('click')
+    expect(workspace.activeTabId).toBe(activeBefore)
+    expect(shell.activeView).toBe(viewBefore)
+    const countBefore = workspace.tabCount
+    await closeButton(wrapper, target.id).trigger('click')
+    await flushPromises()
+    expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
+  })
+
+  it('gives every member a decorative leading icon and shares one tab surface with the close control', async () => {
+    const { wrapper, shell, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const target = workspace.tabs.at(1)
+    if (target === undefined) throw new Error('Missing fixture tab')
+    workspace.activateTab(target.id)
+    shell.activeView = 'repository'
+    await nextTick()
+
+    expect(wrapper.get(DASHBOARD_SELECTOR).findAll('svg')).toHaveLength(DECORATIVE_ICONS_PER_MEMBER)
+    expect(CURRENT_TAB_SURFACE_CLASSES.length).toBeGreaterThan(0)
+    for (const tab of workspace.tabs) {
+      const surface = wrapper.get(`[data-tab-id="${tab.id}"]`)
+      const member = surface.get(MEMBER_SELECTOR)
+      expect(member.findAll('svg')).toHaveLength(DECORATIVE_ICONS_PER_MEMBER)
+      expect(surface.find(CLOSE_SELECTOR).exists()).toBe(true)
+      expect(surface.classes()).toContain(TAB_SURFACE_CLASS)
+      expect(member.classes()).not.toContain(TAB_SURFACE_CLASS)
+      for (const surfaceClass of CURRENT_TAB_SURFACE_CLASSES) {
+        expect(member.classes()).not.toContain(surfaceClass)
+        expect(surface.classes().includes(surfaceClass)).toBe(tab.id === target.id)
+      }
+      for (const icon of surface.findAll('svg')) expect(icon.attributes('aria-hidden')).toBe('true')
+    }
+  })
+
+  it('names the tab in its close button accessible name', () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    for (const tab of workspace.tabs) {
+      const label = closeButton(wrapper, tab.id).attributes('aria-label')
+      expect(label).toBe(WORKSPACE_TAB_COPY.closeTabLabel(tab.label))
+      expect(label).toContain(tab.label)
+    }
+  })
+
+  it('keeps every icon-only control at or above the minimum accessible hit target', () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const controls = [...wrapper.findAll(CLOSE_SELECTOR), ...wrapper.findAll(NEW_TAB_SELECTOR)]
+    expect(controls.length).toBeGreaterThan(workspace.tabCount)
+    for (const control of controls) {
+      const target = hitTargetPixels(control)
+      expect(target.width).toBeGreaterThanOrEqual(MINIMUM_HIT_TARGET_PX)
+      expect(target.height).toBeGreaterThanOrEqual(MINIMUM_HIT_TARGET_PX)
+    }
+  })
+
+  it('renders the new-tab control after the last tab without counting it as a tab', () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const control = wrapper.get(NEW_TAB_SELECTOR)
+    expect(control.attributes('aria-current')).toBeUndefined()
+    expect(control.attributes('data-member-id')).toBeUndefined()
+    expect(control.attributes('data-tab-id')).toBeUndefined()
+    expect(control.attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.newTabLabel)
+    expect(control.attributes('title')).toBe(WORKSPACE_TAB_COPY.newTabLabel)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(wrapper.findAll(MEMBER_SELECTOR)).toHaveLength(workspace.tabCount)
+
+    const strip = Array.from(wrapper.element.querySelectorAll(`${SURFACE_SELECTOR}, ${NEW_TAB_SELECTOR}`))
+    expect(strip).toHaveLength(workspace.tabCount + NEW_TAB_CONTROL_COUNT)
+    expect(strip.at(-1)).toBe(control.element)
+  })
+
+  it('disables the new-tab control while a repository picker is already open', async () => {
+    const { wrapper, shell } = setup()
+    expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeUndefined()
+    shell.repositoryPickerOpen = true
+    await nextTick()
+    expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeDefined()
+  })
+
+  it('routes the new-tab control through the picker exactly once and opens the selection as a tab', async () => {
+    const pinia = createPinia()
+    const workspace = useWorkspaceStore(pinia)
+    const repository = useRepositoryStore(pinia)
+    const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+    vi.mocked(open).mockResolvedValue(PICKED_REPO)
+    workspace.openRepositoryTab(FIRST_REPO)
+    const countBefore = workspace.tabCount
+    expect(workspace.repositoryTabFor(PICKED_REPO)).toBeNull()
+    const wrapper = mount(GcWorkspaceTabs, { attachTo: document.body, global: { plugins: [pinia] } })
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    const opened = workspace.repositoryTabFor(PICKED_REPO)
+    expect(opened).not.toBeNull()
+    expect(workspace.tabCount).toBeGreaterThan(countBefore)
+    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id)
+  })
+
+  it('surfaces a rejected picker dialog in the tab strip and keeps every open tab and its context', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    const before = context(shell, workspace)
+    const failure = new Error('Dialog unavailable')
+    vi.mocked(open).mockRejectedValue(failure)
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+    expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(failure.message)
+    expect(wrapper.get(PICKER_ERROR_SELECTOR).attributes('title')).toBe(failure.message)
+    expect(context(shell, workspace)).toEqual(before)
+    expect(members(wrapper)).toHaveLength(workspace.tabCount + DASHBOARD_MEMBER_COUNT)
+    expect(wrapper.get(NEW_TAB_SELECTOR).attributes('disabled')).toBeUndefined()
+  })
+
+  it('surfaces an invalid picker selection in the tab strip and keeps every open tab and its context', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const before = context(shell, workspace)
+    vi.mocked(open).mockResolvedValue(EMPTY_SELECTION)
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(REPOSITORY_COPY.invalidSelection)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+    expect(context(shell, workspace)).toEqual(before)
+  })
+
+  it('stays silent when the picker is cancelled', async () => {
+    const { wrapper, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const before = context(shell, workspace)
+    vi.mocked(open).mockResolvedValue(null)
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(context(shell, workspace)).toEqual(before)
+  })
+
+  it('clears the picker error when a retry succeeds', async () => {
+    const { wrapper, pinia, shell, workspace } = setup()
+    shell.activeView = 'repository'
+    await nextTick()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    const countBefore = workspace.tabCount
+    const load = vi.spyOn(useRepositoryStore(pinia), 'loadRepository').mockResolvedValue()
+    vi.mocked(open).mockRejectedValue(new Error('Dialog unavailable'))
+    const callsBefore = vi.mocked(open).mock.calls.length
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
+
+    vi.mocked(open).mockResolvedValue(PICKED_REPO)
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(RETRIED_PICKER_ATTEMPTS)
+    expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    const opened = workspace.repositoryTabFor(PICKED_REPO)
+    expect(opened).not.toBeNull()
+    expect(workspace.tabCount).toBe(countBefore + OPENED_TAB_COUNT_DELTA)
+    expect(load).toHaveBeenCalledWith(PICKED_REPO, opened?.id)
+  })
+
+  it('renders picker failure text as text, never as markup', async () => {
+    const { wrapper, workspace } = setup()
+    expect(workspace.tabCount).toBeGreaterThan(1)
+    vi.mocked(open).mockRejectedValue(new Error(MARKUP_ERROR_MESSAGE))
+
+    await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
+    await flushPromises()
+
+    const alert = wrapper.get(PICKER_ERROR_SELECTOR)
+    expect(alert.text()).toBe(MARKUP_ERROR_MESSAGE)
+    expect(alert.element.querySelectorAll(INJECTED_ELEMENT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
+    expect(alert.element.children).toHaveLength(NO_PICKER_ERROR_COUNT)
+  })
+})

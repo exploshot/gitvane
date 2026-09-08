@@ -1,0 +1,143 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS } from '@/constants/providers'
+import { useProvidersStore } from '@/stores/providers'
+import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderTokenKind } from '@/types/generated/bindings'
+
+const props = defineProps<{ busy: boolean }>()
+const emit = defineEmits<{ connect: [request: ProviderConnectRequest] }>()
+const providers = useProvidersStore()
+const kind = ref<ProviderKind>('gitHub')
+const deployment = ref<ProviderDeployment>('cloud')
+const apiOrigin = ref<string>(PROVIDER_ENDPOINTS.gitHub.api)
+const webOrigin = ref<string>(PROVIDER_ENDPOINTS.gitHub.web)
+const token = ref('')
+const tokenKind = ref<ProviderTokenKind>('personalAccess')
+const proxy = ref('')
+const trustedRootPem = ref('')
+const scopeProfile = ref<ProviderScopeProfile>('full')
+
+const status = computed(() => providers.signIn)
+const signingIn = computed(() => providers.signingIn)
+const githubReady = computed(() => providers.signInConfigured('gitHub'))
+const gitlabReady = computed(() => providers.signInConfigured('gitLab'))
+const unavailableProviders = computed(() => providers.availability?.providers.filter((entry) => !entry.configured) ?? [])
+const blocked = computed(() => props.busy || signingIn.value)
+const configured = computed(() => githubReady.value || gitlabReady.value)
+const stateCopy = computed(() => {
+  switch (status.value?.state) {
+    case 'opening': return copy.signInOpening
+    case 'waiting': return copy.signInWaiting
+    case 'exchanging': return copy.signInExchanging
+    case 'connected': return copy.signInConnected
+    case 'cancelled': return copy.signInCancelled
+    default: return null
+  }
+})
+const browserFailed = computed(() => status.value?.failure?.code === 'browserLaunchFailed')
+
+onMounted(() => { void providers.loadOAuthAvailability() })
+onUnmounted(() => { void providers.cancelSignIn() })
+
+watch([kind, deployment], () => {
+  apiOrigin.value = deployment.value === 'cloud' ? PROVIDER_ENDPOINTS[kind.value].api : ''
+  webOrigin.value = deployment.value === 'cloud' ? PROVIDER_ENDPOINTS[kind.value].web : ''
+})
+
+async function signIn(provider: ProviderKind): Promise<void> {
+  if (signingIn.value) await providers.cancelSignIn()
+  await providers.startSignIn(provider, provider === 'gitLab' ? scopeProfile.value : 'full')
+}
+
+function connect(): void {
+  if (blocked.value || !token.value.trim() || !apiOrigin.value.trim() || !webOrigin.value.trim()) return
+  const request: ProviderConnectRequest = { kind: kind.value, deployment: deployment.value,
+    apiOrigin: apiOrigin.value.trim(), webOrigin: webOrigin.value.trim(), token: token.value.trim(), tokenKind: tokenKind.value,
+    proxy: proxy.value.trim() || null, trustedRootPem: trustedRootPem.value.trim() || null }
+  token.value = ''
+  emit('connect', request)
+}
+</script>
+
+<template>
+  <section class="provider-connect">
+    <h2>{{ copy.signInTitle }}</h2>
+    <p class="provider-help">{{ copy.signInHelp }}</p>
+    <template v-if="configured">
+      <label class="provider-scope">{{ copy.signInScopeLabel }}
+        <select v-model="scopeProfile" :disabled="busy || signingIn">
+          <option value="full">{{ copy.signInFull }}</option>
+          <option value="readOnly">{{ copy.signInReadOnly }}</option>
+        </select>
+      </label>
+      <div class="provider-sign-in">
+        <GcButton variant="primary" :disabled="busy || signingIn || !githubReady" @click="signIn('gitHub')">{{ copy.signInGithub }}</GcButton>
+        <GcButton variant="primary" :disabled="busy || signingIn || !gitlabReady" @click="signIn('gitLab')">{{ copy.signInGitlab }}</GcButton>
+      </div>
+    </template>
+    <p v-else class="provider-unavailable" role="status">{{ copy.signInUnavailable }} {{ copy.signInUnavailableHelp }}</p>
+    <p v-for="entry in unavailableProviders" :key="entry.kind" class="provider-help">{{ entry.kind === 'gitHub' ? copy.github : copy.gitlab }}: {{ entry.configurationError ?? copy.signInUnavailable }}</p>
+    <div v-if="status" class="provider-attempt" role="status">
+      <p v-if="stateCopy">{{ stateCopy }}</p>
+      <template v-if="status.userCode">
+        <p class="provider-code-help">{{ copy.signInCode }}</p>
+        <p class="provider-code">{{ status.userCode }}</p>
+        <p class="provider-help">{{ copy.signInCodeHelp }}</p>
+      </template>
+      <p v-if="status.verificationUrl" class="provider-verification">{{ copy.signInLink }}: <code>{{ status.verificationUrl }}</code></p>
+      <p v-if="browserFailed" class="provider-help">{{ copy.signInBrowserFailed }}</p>
+      <p v-if="status.expiresInSeconds !== null" class="provider-help">{{ copy.signInExpires }} {{ status.expiresInSeconds }}{{ copy.signInSeconds }}</p>
+      <GcButton v-if="signingIn" :disabled="busy || providers.signInCancelling" @click="providers.cancelSignIn()">{{ copy.signInCancel }}</GcButton>
+    </div>
+    <details class="provider-advanced">
+      <summary>{{ copy.advanced }}</summary>
+      <form class="provider-token" @submit.prevent="connect">
+        <div class="provider-form-grid">
+          <label>{{ copy.provider }}
+            <select v-model="kind" :disabled="blocked"><option value="gitHub">{{ copy.github }}</option><option value="gitLab">{{ copy.gitlab }}</option></select>
+          </label>
+          <label>{{ copy.hosting }}
+            <select v-model="deployment" :disabled="blocked"><option value="cloud">{{ copy.cloud }}</option><option value="selfHosted">{{ copy.selfHosted }}</option></select>
+          </label>
+          <label>{{ copy.apiOrigin }}<input v-model="apiOrigin" :disabled="blocked" type="url" required spellcheck="false"></label>
+          <label>{{ copy.webOrigin }}<input v-model="webOrigin" :disabled="blocked" type="url" required spellcheck="false"></label>
+          <label>{{ copy.tokenKind }}
+            <select v-model="tokenKind" :disabled="blocked"><option value="personalAccess">{{ copy.personal }}</option><option value="oAuth">{{ copy.oauth }}</option></select>
+          </label>
+          <label>{{ copy.token }}<input v-model="token" :disabled="blocked" type="password" autocomplete="off" maxlength="4096" required spellcheck="false"></label>
+        </div>
+        <p class="provider-help">{{ copy.tokenHelp }}</p>
+        <details>
+          <summary>{{ copy.transport }}</summary>
+          <label>{{ copy.proxy }}<input v-model="proxy" :disabled="blocked" type="url" spellcheck="false"></label>
+          <label>{{ copy.ca }}<textarea v-model="trustedRootPem" :disabled="blocked" rows="4" spellcheck="false" /></label>
+        </details>
+        <GcButton :disabled="blocked || !token.trim() || !apiOrigin.trim() || !webOrigin.trim()" @click="connect">{{ busy ? copy.loading : copy.connect }}</GcButton>
+      </form>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.provider-connect { display: grid; gap: 16px; max-width: 740px; padding: 24px; }
+h2 { font-size: 16px; font-weight: 650; }
+.provider-sign-in { display: flex; gap: 12px; flex-wrap: wrap; }
+.provider-scope { max-width: 320px; }
+.provider-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+label { display: grid; gap: 6px; font-size: 12px; }
+input, select, textarea { width: 100%; border: 1px solid var(--gc-bd); border-radius: 7px; background: var(--gc-panel); color: var(--gc-tx); padding: 9px 10px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
+.provider-help { color: var(--gc-tx3); font-size: 12px; line-height: 1.6; }
+.provider-unavailable { border: 1px solid var(--gc-bd); border-left: 3px solid var(--gc-ac); border-radius: 8px; padding: 12px 14px; font-size: 12px; }
+.provider-attempt { display: grid; gap: 10px; justify-items: start; border: 1px solid var(--gc-bd); border-radius: 8px; padding: 14px 16px; font-size: 13px; }
+.provider-code { font-family: var(--gc-mono, monospace); font-size: 22px; letter-spacing: 3px; }
+.provider-code-help { color: var(--gc-tx3); font-size: 12px; }
+.provider-verification code { overflow-wrap: anywhere; font-size: 12px; }
+.provider-advanced, details { display: grid; gap: 12px; font-size: 12px; }
+.provider-token { display: grid; gap: 16px; }
+details label { margin-top: 12px; }
+summary { cursor: pointer; }
+@media (max-width: 680px) { .provider-form-grid { grid-template-columns: 1fr; } }
+</style>

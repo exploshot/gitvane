@@ -3,16 +3,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BranchRef, CommitNode, RepositoryStatus } from '@/types/generated/bindings'
 
-const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus } = vi.hoisted(() => ({
+const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
   fetchBranches: vi.fn(),
   fetchRepositoryStatus: vi.fn(),
+  fetchRepositoryChangeTokenSeed: vi.fn(),
 }))
 
 vi.mock('@/composables/useRepository', () => ({
   fetchCommitGraph,
   fetchBranches,
   fetchRepositoryStatus,
+  fetchRepositoryChangeTokenSeed,
 }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -34,11 +36,14 @@ function makeBranch(name: string, targetSha: string): BranchRef {
 
 const emptyStatus: RepositoryStatus = { head: 'main', headSha: null, detached: false, entries: [] }
 
+const TOKEN = 'a'.repeat(40)
+
 beforeEach(() => {
   setActivePinia(createPinia())
   fetchCommitGraph.mockReset()
   fetchBranches.mockReset()
   fetchRepositoryStatus.mockReset()
+  fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(TOKEN)
 })
 
 describe('useRepositoryStore', () => {
@@ -55,9 +60,53 @@ describe('useRepositoryStore', () => {
     expect(store.error).toBeNull()
     expect(store.commitGraph.length).toBeGreaterThan(0)
     expect(store.commitGraph).toEqual(commits)
+    expect(store.loadChangeToken).toBe(TOKEN)
+    expect(fetchRepositoryChangeTokenSeed).toHaveBeenCalledWith('/repo')
     const refs = store.refsBySha.get('c2')
     expect(refs).toHaveLength(1)
     expect(refs?.map((branch) => branch.name)).toEqual(['main'])
+  })
+
+  it('completes the load unseeded when the change token cannot be observed', async () => {
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [makeCommit('c1')] })
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+    fetchRepositoryChangeTokenSeed.mockResolvedValue(null)
+
+    const store = useRepositoryStore()
+    await store.loadRepository('/repo')
+
+    expect(store.loadState).toBe('ready')
+    expect(store.loadChangeToken).toBeNull()
+  })
+
+  it('observes the change token seed before starting repository reads, and never reads for a load superseded while the seed was pending', async () => {
+    let resolveSeedA!: (value: string | null) => void
+    const seedA = new Promise<string | null>((resolve) => { resolveSeedA = resolve })
+    fetchRepositoryChangeTokenSeed.mockReturnValueOnce(seedA)
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [makeCommit('b-commit')] })
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+
+    const store = useRepositoryStore()
+    const loadA = store.loadRepository('/repo-a')
+    await Promise.resolve()
+
+    expect(fetchRepositoryChangeTokenSeed).toHaveBeenCalledWith('/repo-a')
+    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a')
+
+    const loadB = store.loadRepository('/repo-b')
+    await loadB
+
+    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b')
+    expect(store.repoPath).toBe('/repo-b')
+
+    resolveSeedA(TOKEN)
+    await loadA
+
+    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a')
+    expect(store.repoPath).toBe('/repo-b')
+    expect(store.loadState).toBe('ready')
   })
 
   it.each(['success', 'graph error', 'branches error', 'status error', 'invalid data', 'rejection'] as const)(
@@ -86,6 +135,7 @@ describe('useRepositoryStore', () => {
 
       const store = useRepositoryStore()
       const loadA = store.loadRepository('/repo-a')
+      await Promise.resolve()
       await store.loadRepository('/repo-b')
 
       expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a')

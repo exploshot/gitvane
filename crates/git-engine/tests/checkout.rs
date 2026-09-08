@@ -64,7 +64,7 @@ fn clean_checkout_moves_head_and_rewrites_worktree() {
     assert_eq!(outcome.head_oid, Some(oid.to_string()));
     assert_eq!(outcome.branch_name.as_deref(), Some(TOPIC));
     assert!(outcome.refusal_reason.is_none());
-    assert_eq!(fixture.local.head().unwrap().name(), Some(TOPIC_REF));
+    assert_eq!(fixture.local.head().unwrap().name().unwrap(), TOPIC_REF);
     assert_eq!(
         std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
         REMOTE_CONTENT.as_bytes()
@@ -113,8 +113,30 @@ fn remote_checkout_creates_local_branch_with_upstream() {
     checkout(&fixture, TOPIC_TRACKING).unwrap();
     let branch = fixture.local.find_branch(TOPIC, BranchType::Local).unwrap();
     assert_eq!(branch.get().target(), Some(oid));
-    assert_eq!(branch.upstream().unwrap().get().name(), Some(TOPIC_TRACKING));
+    assert_eq!(branch.upstream().unwrap().get().name().unwrap(), TOPIC_TRACKING);
     assert!(branch.is_head());
+}
+
+#[test]
+fn refused_remote_checkout_leaves_no_local_branch_and_preserves_index() {
+    let fixture = BareRemoteFixture::new("checkout-remote-refused");
+    let oid = remote_topic(&fixture);
+    delete(&fixture, TOPIC, true).unwrap();
+    fixture.local.reference(TOPIC_TRACKING, oid, false, "test remote branch").unwrap();
+    fixture.dirty_worktree();
+    let head = fixture.local.head().unwrap().target();
+    let index = std::fs::read(fixture.local.path().join("index")).unwrap();
+    assert_refused(checkout(&fixture, TOPIC_TRACKING).unwrap_err());
+    assert_eq!(
+        fixture.local.find_branch(TOPIC, BranchType::Local).err().unwrap().code(),
+        git2::ErrorCode::NotFound
+    );
+    assert_eq!(fixture.local.head().unwrap().target(), head);
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        DIRTY_CONTENT.as_bytes()
+    );
 }
 
 #[test]
@@ -160,14 +182,14 @@ fn malformed_branch_name_is_refused() {
         create(&fixture, "invalid..branch", MAIN_BRANCH),
         Err(Error::Validation { .. })
     ));
-    assert_eq!(fixture.local.head().unwrap().shorthand(), Some(MAIN_BRANCH));
+    assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
 }
 
 #[test]
 fn delete_refuses_current_head_even_with_opt_in() {
     let fixture = BareRemoteFixture::new("branch-delete-head");
     assert!(delete(&fixture, MAIN_BRANCH, true).is_err());
-    assert_eq!(fixture.local.head().unwrap().shorthand(), Some(MAIN_BRANCH));
+    assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
 }
 
 #[test]
@@ -206,4 +228,69 @@ fn checkout_preserves_unrelated_untracked_file() {
     std::fs::write(&path, INITIAL_CONTENT).unwrap();
     checkout(&fixture, TOPIC).unwrap();
     assert_eq!(std::fs::read(path).unwrap(), INITIAL_CONTENT.as_bytes());
+}
+
+#[test]
+fn checkout_refuses_a_branch_occupied_by_a_linked_worktree_before_modifying_files() {
+    let fixture = BareRemoteFixture::new("checkout-occupied-linked");
+    remote_topic(&fixture);
+    let linked = git_engine::add_worktree(repo_path(&fixture), "occupied", "occupied", TOPIC)
+        .expect("create occupied linked worktree");
+    let records = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+    assert!(records.len() > 1);
+    let previous_head = fixture.local.head().unwrap().target();
+    let previous_index = std::fs::read(fixture.local.path().join("index")).unwrap();
+    let previous_file = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+    let error = checkout(&fixture, TOPIC_REF).expect_err("occupied branch is refused");
+    match error {
+        Error::Git { operation, detail } => {
+            assert_eq!(operation, "checkout_refused");
+            assert!(detail.contains(TOPIC));
+            assert!(detail.contains(&linked.worktree.path));
+        }
+        other => panic!("unexpected checkout refusal: {other:?}"),
+    }
+    assert_eq!(fixture.local.head().unwrap().target(), previous_head);
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), previous_index);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        previous_file
+    );
+    assert_eq!(
+        std::fs::read(Path::new(&linked.worktree.path).join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT.as_bytes()
+    );
+}
+
+#[test]
+fn linked_checkout_refuses_the_main_worktrees_branch_but_allows_its_own_branch() {
+    let fixture = BareRemoteFixture::new("checkout-occupied-main");
+    remote_topic(&fixture);
+    let linked = git_engine::add_worktree(repo_path(&fixture), "occupied", "occupied", TOPIC)
+        .expect("create occupied linked worktree");
+    let records = git_engine::list_worktrees(&linked.worktree.path).unwrap();
+    assert!(records.len() > 1);
+    let linked_repo = git2::Repository::open(&linked.worktree.path).unwrap();
+    let previous_head = linked_repo.head().unwrap().target();
+    let previous_index = std::fs::read(linked_repo.path().join("index")).unwrap();
+    let error =
+        checkout_branch(&linked.worktree.path, &CheckoutRequest { target: MAIN_BRANCH.into() })
+            .expect_err("main worktree owns the requested branch");
+    match error {
+        Error::Git { operation, detail } => {
+            assert_eq!(operation, "checkout_refused");
+            assert!(detail.contains(MAIN_BRANCH));
+        }
+        other => panic!("unexpected checkout refusal: {other:?}"),
+    }
+    assert_eq!(linked_repo.head().unwrap().target(), previous_head);
+    assert_eq!(std::fs::read(linked_repo.path().join("index")).unwrap(), previous_index);
+    assert_eq!(
+        std::fs::read(Path::new(&linked.worktree.path).join(TRACKED_FILE)).unwrap(),
+        REMOTE_CONTENT.as_bytes()
+    );
+    let same = checkout_branch(&linked.worktree.path, &CheckoutRequest { target: TOPIC.into() })
+        .expect("a worktree may retain its own branch");
+    assert_eq!(same.branch_name.as_deref(), Some(TOPIC));
+    assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
 }

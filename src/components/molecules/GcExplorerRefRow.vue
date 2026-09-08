@@ -1,0 +1,212 @@
+<script setup lang="ts">
+import { computed, toRef } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
+import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
+import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import type { ExplorerWorktree } from '@/composables/useExplorer'
+import { localBranchNameOf } from '@/composables/useBranchTargets'
+import { useBranchActions } from '@/composables/useBranchActions'
+import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
+import {
+  CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator,
+} from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
+import { HISTORY_ACTION_COPY, RESET_ACTION_IDS, RESET_MODE_BY_ACTION } from '@/constants/historyActions'
+import type { BranchRef } from '@/types/generated/bindings'
+
+const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
+const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: ExplorerWorktree[]; compact?: boolean }>(), { worktrees: () => [], compact: false })
+
+const { labels, unavailable } = CONTEXT_MENU_COPY
+const branchCopy = BRANCH_ACTION_COPY
+const actions = useBranchActions(toRef(props, 'branch'))
+const {
+  error, notice, prompt, resetReason, revertReason, mutationReason,
+} = actions
+const {
+  state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
+} = actions.confirmation
+const promptCopy = computed(() => prompt.value === null ? null : branchCopy.prompts[prompt.value.kind])
+const outcomeOpen = computed(() => error.value !== null || notice.value !== null)
+
+function actionItem(reason: string | null, id: string, label: string, destructive = false): ContextMenuAction {
+  return conditionalItem(reason === null, id, label, reason ?? unavailable.branchMutation, destructive)
+}
+
+function resetActions(): ContextMenuAction[] {
+  return [
+    actionItem(resetReason.value, RESET_ACTION_IDS.soft, labels.resetCurrentBranchSoft),
+    actionItem(resetReason.value, RESET_ACTION_IDS.mixed, labels.resetCurrentBranchMixed),
+    actionItem(resetReason.value, RESET_ACTION_IDS.hard, labels.resetCurrentBranchHard, true),
+  ]
+}
+
+function contextActions(): ContextMenuAction[] {
+  const worktree = props.worktrees[0]
+  const remote = props.branch.kind === 'remoteBranch'
+  const checkoutable = localBranchNameOf(props.branch) !== null
+  const initialActions: ContextMenuAction[] = remote ? [
+    conditionalItem(checkoutable, 'checkout', labels.checkout(props.branch.fullName), unavailable.branchMutation),
+    conditionalItem(checkoutable, 'create-worktree', labels.createWorktreeFrom(props.branch.fullName), unavailable.branchMutation),
+    menuItem('create-branch', labels.createBranchHere),
+    ...resetActions(),
+  ] : [
+    menuItem('select', labels.selectCommit),
+    menuItem('copy', labels.copyBranchName),
+    ...(worktree === undefined ? [] : [menuItem('open-worktree', labels.openWorktree)]),
+    disabledItem('pull', labels.pull, unavailable.pullFromMenu),
+    disabledItem('push', labels.push, unavailable.pushFromMenu),
+    disabledItem('upstream', labels.setUpstream, unavailable.upstream),
+    menuItem('create-branch', labels.createBranchHere),
+    ...resetActions(),
+  ]
+  return [
+    ...initialActions,
+    menuSeparator('separator-remote'),
+    ...(remote ? [menuItem('copy', labels.copyBranchName)] : []),
+    menuSeparator('separator-commit'),
+    actionItem(mutationReason.value, 'edit-message', labels.editCommitMessage),
+    actionItem(revertReason.value, 'revert', labels.revertCommit, true),
+    disabledItem('recompose', labels.recomposeCommit, unavailable.aiCommit),
+    actionItem(mutationReason.value, 'drop', labels.dropCommit, true),
+    actionItem(mutationReason.value, 'move-down', labels.moveCommitDown),
+    menuSeparator('separator-review'),
+    disabledItem('pull-request', remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest, unavailable.providerIntegration),
+    disabledItem('explain', labels.explainBranchChanges, unavailable.aiReview),
+    ...(remote ? [
+      disabledItem('view-changes', labels.viewPullRequestChanges, unavailable.providerIntegration),
+      disabledItem('review', labels.reviewOnGitKraken, unavailable.providerIntegration),
+      disabledItem('view-pr', labels.viewPullRequestOnGitHub, unavailable.providerIntegration),
+    ] : []),
+    actionItem(mutationReason.value, 'patch', labels.applyPatch),
+    ...(remote ? [disabledItem('delete-remote', labels.deleteRef(props.branch.fullName), unavailable.branchMutation, true)] : []),
+    ...(remote ? [] : [actionItem(mutationReason.value, 'rename', labels.renameRef(props.branch.name))]),
+    menuSeparator('separator-copy'),
+    menuItem('copy-sha', labels.copyCommitSha),
+    // Parked; enable or delete in Phase 2. See NGG-245.
+    disabledItem('copy-remote-link', labels.copyBranchLink, unavailable.providerLinks),
+    menuSeparator('separator-view'),
+    disabledItem('hide', labels.hide, unavailable.graphAction),
+    disabledItem('pin', labels.pinToLeft, unavailable.graphAction),
+    disabledItem('solo', labels.solo, unavailable.graphAction),
+    disabledItem('compare', labels.compareWithWorkingDirectory, unavailable.graphAction),
+    menuSeparator('separator-tag'),
+    actionItem(mutationReason.value, 'tag', labels.createTag),
+    actionItem(mutationReason.value, 'annotated-tag', labels.createAnnotatedTag),
+  ]
+}
+
+async function chooseContextAction(action: string): Promise<void> {
+  const worktreeBranch = localBranchNameOf(props.branch)
+  if (action === 'select') emit('select', props.branch.targetSha)
+  else if (action === 'create-branch') emit('createBranch', props.branch.targetSha)
+  else if (action === 'checkout') emit('checkoutBranch', props.branch.fullName)
+  else if (action === 'create-worktree' && worktreeBranch !== null) emit('createWorktree', worktreeBranch)
+  else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
+  else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
+  else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
+  else if (action === RESET_ACTION_IDS.soft) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.soft])
+  else if (action === RESET_ACTION_IDS.mixed) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.mixed])
+  else if (action === RESET_ACTION_IDS.hard) actions.requestResetHard()
+  else if (action === 'revert') actions.requestRevertCommit()
+  else if (action === 'drop') actions.requestDropCommit()
+  else if (action === 'move-down') actions.moveCommitDown()
+  else if (action === 'edit-message') actions.openPrompt('reword')
+  else if (action === 'rename') actions.openPrompt('rename')
+  else if (action === 'tag') actions.openPrompt('tag')
+  else if (action === 'annotated-tag') actions.openPrompt('annotatedTag')
+  else if (action === 'patch') actions.openPrompt('patch')
+}
+</script>
+
+<template>
+  <GcContextMenu :actions="contextActions()" @select="chooseContextAction">
+    <div data-ui="explorer-ref" :data-ref="branch.fullName" class="min-w-0 px-gc-4" :class="compact ? 'flex h-full items-center' : ''">
+      <GcExplorerAction
+        :label="branch.name"
+        :class="compact ? 'min-w-0 flex-1' : ''"
+        :style="compact ? { height: '100%' } : undefined"
+        :icon="branch.kind === 'tag' ? 'tag' : branch.kind === 'remoteBranch' ? 'remote' : 'branch'"
+        :active="branch.isHead"
+        :aria-current="branch.isHead ? 'true' : undefined"
+        data-ui="explorer-select-ref"
+        @click="emit('select', branch.targetSha)"
+      >
+        <GcAheadBehind v-if="branch.kind === 'localBranch'" :ahead="branch.ahead" :behind="branch.behind" />
+      </GcExplorerAction>
+      <div v-if="worktrees.length > 0" class="flex gap-gc-2" :class="compact ? 'shrink-0' : 'flex-wrap pl-gc-22'">
+        <GcExplorerWorktreeBadge
+          v-for="tree in worktrees"
+          :key="tree.row.worktree.path"
+          :path="tree.row.worktree.path"
+          :dirty-count="tree.dirtyCount"
+          :compact="compact"
+          :unloaded="tree.row.state === null && tree.row.error === null"
+          @inspect="emit('inspectWorktree', $event)"
+        />
+      </div>
+    </div>
+    <GcDestructiveConfirmation
+      v-if="confirmationState !== null"
+      :operation="confirmationState.operation"
+      :consequence="confirmationState.consequence"
+      :mainline-candidates="confirmationState.mainlineCandidates"
+      :selected-mainline-index="confirmationState.selectedMainlineIndex"
+      :error="confirmationState.error"
+      :pending="confirmationState.pending"
+      @cancel="cancelConfirmation()"
+      @update:selected-mainline-index="selectMainline($event)"
+      @confirm="confirmDestructive()"
+    />
+    <GcModal
+      v-if="prompt !== null && promptCopy !== null"
+      open
+      :title="promptCopy.title"
+      @close="actions.cancelPrompt()"
+    >
+      <form data-ui="branch-action.form" class="flex flex-col gap-gc-8" @submit.prevent="actions.submitPrompt()">
+        <label class="flex flex-col gap-gc-4 text-gc-12 text-tx">
+          {{ promptCopy.field }}
+          <textarea
+            v-if="promptCopy.multiline"
+            v-model="prompt.text"
+            data-ui="branch-action.value"
+            rows="6"
+            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 font-mono text-tx focus-visible:outline-ac"
+          />
+          <input
+            v-else
+            v-model="prompt.text"
+            data-ui="branch-action.value"
+            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
+          >
+        </label>
+        <label v-if="promptCopy.annotationField !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx">
+          {{ promptCopy.annotationField }}
+          <textarea
+            v-model="prompt.annotation"
+            data-ui="branch-action.annotation"
+            rows="4"
+            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
+          />
+        </label>
+        <div class="flex gap-gc-8">
+          <GcButton data-ui="branch-action.cancel" @click="actions.cancelPrompt()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
+          <GcButton type="submit" variant="primary" data-ui="branch-action.submit">{{ promptCopy.submit }}</GcButton>
+        </div>
+      </form>
+    </GcModal>
+    <GcModal v-if="outcomeOpen" open :title="branchCopy.outcomeTitle" @close="actions.dismissOutcome()">
+      <div class="flex flex-col gap-gc-8">
+        <p v-if="error !== null" role="alert" data-ui="branch-action.error" class="text-gc-13 text-red">{{ error }}</p>
+        <p v-if="notice !== null" role="status" data-ui="branch-action.notice" class="text-gc-13 text-tx">{{ notice }}</p>
+        <GcButton data-ui="branch-action.close" @click="actions.dismissOutcome()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
+      </div>
+    </GcModal>
+  </GcContextMenu>
+</template>

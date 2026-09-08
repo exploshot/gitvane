@@ -1,0 +1,392 @@
+use std::any::Any;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use diesel::prelude::*;
+use shared_errors::{Error, Result};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::secure_fs::create_private_directory;
+use crate::sql::backup::{backup_to, RestoreCandidate};
+use crate::sql::connection::{checkpoint, establish};
+use crate::sql::error::{bounded_value, sql_err, sql_failure};
+use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::migrate::apply_migrations;
+use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
+use crate::sql::records::{
+    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+};
+use crate::sql::repositories::pull_request::HeadReconciliation;
+use crate::sql::store;
+use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::types::{
+    AnchorState, CommitOid, LocalDirectoryPath, RecordId, ReviewDraftState, StoredProviderKind,
+};
+
+pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
+
+const SQL_WORKER_THREAD_NAME: &str = "ngg-sql-store";
+const DISPATCH_OPERATION: &str = "sql_store_dispatch";
+const SPAWN_OPERATION: &str = "sql_store_spawn";
+const WORKER_STOPPED: &str = "sql store worker is no longer running";
+const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
+const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
+const RESTORE_OPERATION: &str = "sql_store_restore";
+const JOB_PANICKED: &str = "sql store job panicked and was contained";
+const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
+const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
+const QUEUE_STEP: u32 = 1;
+
+const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
+
+type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
+
+struct WorkerState {
+    connection: Option<SqliteConnection>,
+    path: PathBuf,
+}
+
+impl WorkerState {
+    fn connection(&mut self) -> Result<&mut SqliteConnection> {
+        match self.connection.as_mut() {
+            Some(connection) => Ok(connection),
+            None => Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                CONNECTION_POISONED.to_string(),
+            )),
+        }
+    }
+
+    fn reopen(&mut self) -> Result<()> {
+        let mut connection = establish(&self.path)?;
+        apply_migrations(&mut connection)?;
+        restrict_sidecars(&self.path)?;
+        self.connection = Some(connection);
+        Ok(())
+    }
+}
+
+pub struct SqlStore {
+    sender: mpsc::Sender<Job>,
+    queued: Arc<AtomicU32>,
+}
+
+struct QueueSlot {
+    queued: Arc<AtomicU32>,
+}
+
+impl QueueSlot {
+    fn acquire(queued: &Arc<AtomicU32>) -> Self {
+        let queued = Arc::clone(queued);
+        queued.fetch_add(QUEUE_STEP, Ordering::SeqCst);
+        Self { queued }
+    }
+}
+
+impl Drop for QueueSlot {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(QUEUE_STEP, Ordering::SeqCst);
+    }
+}
+
+pub fn contain_job_panic<T, F>(work: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T>,
+{
+    match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(outcome) => outcome,
+        Err(payload) => Err(sql_failure(
+            DISPATCH_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            format!("{JOB_PANICKED}: {}", panic_detail(payload)),
+        )),
+    }
+}
+
+fn panic_detail(payload: Box<dyn Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        return bounded_value(message);
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return bounded_value(message);
+    }
+    UNRENDERABLE_PANIC.to_string()
+}
+
+fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
+    let candidate = RestoreCandidate::stage(&state.path, source)?;
+    state.connection = None;
+    let applied = candidate.apply(&state.path);
+    let discarded = candidate.discard();
+    match state.reopen() {
+        Ok(()) => applied.and(discarded),
+        Err(error) => Err(sql_failure(
+            RESTORE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            format!("{STORE_NEEDS_REOPEN}: {error}"),
+        )),
+    }
+}
+
+pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    create_private_directory(app_data_dir)?;
+    let path = sql_database_path(app_data_dir);
+    let connection = open_migrated(&path)?;
+    let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
+    spawn_worker(receiver, WorkerState { connection: Some(connection), path })?;
+    Ok(SqlStore { sender, queued: Arc::new(AtomicU32::new(0)) })
+}
+
+fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Result<()> {
+    std::thread::Builder::new()
+        .name(SQL_WORKER_THREAD_NAME.to_string())
+        .spawn(move || {
+            while let Some(job) = receiver.blocking_recv() {
+                job(&mut state);
+            }
+        })
+        .map(drop)
+        .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+}
+
+impl SqlStore {
+    pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_repository(connection, &record)).await
+    }
+
+    pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
+        self.call(store::list_repositories).await
+    }
+
+    pub async fn find_repository(&self, id: RecordId) -> Result<Option<RepositoryRecord>> {
+        self.call(move |connection| store::find_repository(connection, &id)).await
+    }
+
+    pub async fn find_repository_by_canonical_git_dir(
+        &self,
+        canonical_git_dir: LocalDirectoryPath,
+    ) -> Result<Option<RepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_repository_by_canonical_git_dir(connection, &canonical_git_dir)
+        })
+        .await
+    }
+
+    pub async fn upsert_worktree(&self, record: WorktreeRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_worktree(connection, &record)).await
+    }
+
+    pub async fn list_worktrees(&self, repository_id: RecordId) -> Result<Vec<WorktreeRecord>> {
+        self.call(move |connection| store::list_worktrees(connection, &repository_id)).await
+    }
+
+    pub async fn find_worktree(&self, id: RecordId) -> Result<Option<WorktreeRecord>> {
+        self.call(move |connection| store::find_worktree(connection, &id)).await
+    }
+
+    pub async fn upsert_provider_account(&self, record: ProviderAccountRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_provider_account(connection, &record)).await
+    }
+
+    pub async fn list_provider_accounts(&self) -> Result<Vec<ProviderAccountRecord>> {
+        self.call(store::list_provider_accounts).await
+    }
+
+    pub async fn find_provider_account(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<ProviderAccountRecord>> {
+        self.call(move |connection| store::find_provider_account(connection, &id)).await
+    }
+
+    pub async fn find_provider_account_by_natural_key(
+        &self,
+        provider_kind: StoredProviderKind,
+        host: String,
+        remote_account_id: String,
+    ) -> Result<Option<ProviderAccountRecord>> {
+        self.call(move |connection| {
+            store::find_provider_account_by_natural_key(
+                connection,
+                provider_kind,
+                &host,
+                &remote_account_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_provider_repository(connection, &record)).await
+    }
+
+    pub async fn list_provider_repositories(
+        &self,
+        provider_account_id: RecordId,
+    ) -> Result<Vec<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::list_provider_repositories(connection, &provider_account_id)
+        })
+        .await
+    }
+
+    pub async fn find_provider_repository(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<ProviderRepositoryRecord>> {
+        self.call(move |connection| store::find_provider_repository(connection, &id)).await
+    }
+
+    pub async fn upsert_pull_request(
+        &self,
+        record: PullRequestRecord,
+    ) -> Result<HeadReconciliation> {
+        self.call(move |connection| store::upsert_pull_request(connection, &record)).await
+    }
+
+    pub async fn advance_pull_request_head(
+        &self,
+        pull_request_id: RecordId,
+        head_oid: CommitOid,
+        observed_at: i64,
+    ) -> Result<HeadReconciliation> {
+        self.call(move |connection| {
+            store::advance_pull_request_head(connection, &pull_request_id, &head_oid, observed_at)
+        })
+        .await
+    }
+
+    pub async fn list_pull_requests(
+        &self,
+        provider_repository_id: RecordId,
+    ) -> Result<Vec<PullRequestRecord>> {
+        self.call(move |connection| store::list_pull_requests(connection, &provider_repository_id))
+            .await
+    }
+
+    pub async fn find_pull_request(&self, id: RecordId) -> Result<Option<PullRequestRecord>> {
+        self.call(move |connection| store::find_pull_request(connection, &id)).await
+    }
+
+    pub async fn save_review_draft(
+        &self,
+        draft: ReviewDraftRecord,
+        comments: Vec<DraftCommentRecord>,
+    ) -> Result<usize> {
+        self.call(move |connection| store::save_review_draft(connection, &draft, &comments)).await
+    }
+
+    pub async fn find_review_draft(&self, id: RecordId) -> Result<Option<ReviewDraftRecord>> {
+        self.call(move |connection| store::find_review_draft(connection, &id)).await
+    }
+
+    pub async fn list_review_drafts_for_pull_request(
+        &self,
+        pull_request_id: RecordId,
+    ) -> Result<Vec<ReviewDraftRecord>> {
+        self.call(move |connection| {
+            store::list_review_drafts_for_pull_request(connection, &pull_request_id)
+        })
+        .await
+    }
+
+    pub async fn list_review_drafts_by_state(
+        &self,
+        state: ReviewDraftState,
+    ) -> Result<Vec<ReviewDraftRecord>> {
+        self.call(move |connection| store::list_review_drafts_by_state(connection, state)).await
+    }
+
+    pub async fn append_draft_comment(&self, comment: DraftCommentRecord) -> Result<AnchorState> {
+        self.call(move |connection| store::append_draft_comment(connection, &comment)).await
+    }
+
+    pub async fn list_draft_comments(
+        &self,
+        review_draft_id: RecordId,
+    ) -> Result<Vec<StoredDraftComment>> {
+        self.call(move |connection| store::list_draft_comments(connection, &review_draft_id)).await
+    }
+
+    pub async fn count_draft_comments(&self, review_draft_id: RecordId) -> Result<i64> {
+        self.call(move |connection| store::count_draft_comments(connection, &review_draft_id)).await
+    }
+
+    pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
+        self.call(move |connection| store::upsert_saved_pr_view(connection, &record)).await
+    }
+
+    pub async fn load_saved_pr_views(&self) -> Result<SavedPrViewLoad> {
+        self.call(store::load_saved_pr_views).await
+    }
+
+    pub async fn find_saved_pr_view(&self, id: RecordId) -> Result<Option<SavedPrViewRecord>> {
+        self.call(move |connection| store::find_saved_pr_view(connection, &id)).await
+    }
+
+    pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
+        self.with_state(move |state| {
+            checkpoint(state.connection()?)?;
+            backup_to(&state.path, &destination)
+        })
+        .await
+    }
+
+    pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
+        self.with_state(move |state| restore_database(state, &source)).await
+    }
+
+    async fn call<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        self.with_state(move |state| {
+            let connection = state.connection()?;
+            work(connection)
+        })
+        .await
+    }
+
+    async fn with_state<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
+    {
+        let (responder, response) = oneshot::channel::<Result<T>>();
+        let slot = QueueSlot::acquire(&self.queued);
+        let job: Job = Box::new(move |state| {
+            let outcome = contain_job_panic(|| work(state));
+            drop(slot);
+            drop(responder.send(outcome));
+        });
+        self.dispatch(job)?;
+        match response.await {
+            Ok(outcome) => outcome,
+            Err(_) => Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                RESPONSE_LOST.to_string(),
+            )),
+        }
+    }
+
+    fn dispatch(&self, job: Job) -> Result<()> {
+        match self.sender.try_send(job) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(Error::SchedulerSaturated {
+                queued: self.queued.load(Ordering::SeqCst),
+                capacity: SQL_WORKER_QUEUE_CAPACITY,
+            }),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                WORKER_STOPPED.to_string(),
+            )),
+        }
+    }
+}

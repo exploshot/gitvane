@@ -1,0 +1,137 @@
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use ngg::repository_watch::RepositoryWatchService;
+
+fn git(path: &Path, args: &[&str]) {
+    let result = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
+fn native_watcher_emits_scoped_events_and_stops_after_unsubscribe() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::new(move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("main").unwrap();
+    let request = service.begin_subscription("main").unwrap();
+    let subscription = service.subscribe(request, directory.path().to_str().unwrap(), 7).unwrap();
+    assert!(subscription.watched_directories >= 2);
+    for index in 0..20 {
+        std::fs::write(directory.path().join("changed.txt"), format!("change {index}")).unwrap();
+    }
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(event.subscription, subscription.subscription);
+    assert_eq!(event.generation, 7);
+    assert_eq!(event.repo_path, directory.path().to_str().unwrap());
+    assert!(event.sequence > 0);
+    assert!(event.error.is_none());
+    service.unsubscribe("main", subscription.subscription).unwrap();
+    while receiver.try_recv().is_ok() {}
+    std::fs::write(directory.path().join("changed.txt"), "after unsubscribe").unwrap();
+    assert!(receiver.recv_timeout(Duration::from_millis(400)).is_err());
+    service.shutdown().unwrap();
+    assert!(service.begin_subscription("main").is_err());
+}
+
+#[test]
+fn watch_plan_skips_ignored_output_but_retains_tracked_ignored_directories() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    std::fs::write(directory.path().join(".gitignore"), "target/\nnode_modules/\n").unwrap();
+    for child in ["src/components", "target/build/deep", "node_modules/package", "target/tracked"] {
+        std::fs::create_dir_all(directory.path().join(child)).unwrap();
+    }
+    std::fs::write(directory.path().join("target/tracked/source.rs"), "tracked\n").unwrap();
+    git(directory.path(), &["add", "-f", "target/tracked/source.rs"]);
+    let paths = git_engine::repository_watch_paths(directory.path().to_str().unwrap()).unwrap();
+    assert!(paths.len() >= 4);
+    assert!(paths.contains(&directory.path().join("src/components")));
+    assert!(paths.contains(&directory.path().join("target/tracked")));
+    assert!(!paths.contains(&directory.path().join("target/build")));
+    assert!(!paths.contains(&directory.path().join("node_modules")));
+}
+
+#[test]
+fn repeated_document_reload_reclaims_native_watchers_without_frontend_unmount() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    for generation in 0..32 {
+        service.reset_owner("main").unwrap();
+        let request = service.begin_subscription("main").unwrap();
+        service.subscribe(request, directory.path().to_str().unwrap(), generation).unwrap();
+    }
+    service.unsubscribe_owner("main").unwrap();
+    assert!(service.begin_subscription("main").is_err());
+}
+
+#[test]
+fn superseded_async_subscription_cannot_replace_the_new_active_watcher() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::new(move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("main").unwrap();
+    let first = service.begin_subscription("main").unwrap();
+    let previous = service.subscribe(first, directory.path().to_str().unwrap(), 1).unwrap();
+    let stale = service.begin_subscription("main").unwrap();
+    let latest = service.begin_subscription("main").unwrap();
+    let active = service.subscribe(latest, directory.path().to_str().unwrap(), 3).unwrap();
+    assert!(service.subscribe(stale, directory.path().to_str().unwrap(), 2).is_err());
+    service.unsubscribe("main", previous.subscription).unwrap();
+    while receiver.try_recv().is_ok() {}
+    std::fs::write(directory.path().join("active.txt"), "latest watcher").unwrap();
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(event.subscription, active.subscription);
+    assert_eq!(event.generation, 3);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn close_and_reload_invalidate_pending_requests_without_resurrecting_owners() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("main").unwrap();
+    let before_close = service.begin_subscription("main").unwrap();
+    service.unsubscribe_owner("main").unwrap();
+    assert!(service.subscribe(before_close, directory.path().to_str().unwrap(), 1).is_err());
+    assert!(service.begin_subscription("main").is_err());
+    service.reset_owner("main").unwrap();
+    let before_reload = service.begin_subscription("main").unwrap();
+    service.reset_owner("main").unwrap();
+    assert!(service.subscribe(before_reload, directory.path().to_str().unwrap(), 2).is_err());
+    let current = service.begin_subscription("main").unwrap();
+    service.subscribe(current, directory.path().to_str().unwrap(), 3).unwrap();
+    service.shutdown().unwrap();
+    assert!(service.reset_owner("main").is_err());
+}
+
+#[test]
+fn one_window_cannot_unsubscribe_another_windows_watcher() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::new(move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("main").unwrap();
+    service.reset_owner("other").unwrap();
+    let request = service.begin_subscription("other").unwrap();
+    let active = service.subscribe(request, directory.path().to_str().unwrap(), 4).unwrap();
+    service.unsubscribe("main", active.subscription).unwrap();
+    service.unsubscribe_owner("main").unwrap();
+    while receiver.try_recv().is_ok() {}
+    std::fs::write(directory.path().join("other.txt"), "other watcher").unwrap();
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(event.subscription, active.subscription);
+    service.shutdown().unwrap();
+}

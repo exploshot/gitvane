@@ -1,17 +1,25 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
+import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
-import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
+import { GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
-import { childCommit, FIXTURE_NOW_MS, makeBranch } from './repositoryFixtures'
+import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
+import type { ContextMenuAction } from '@/constants/contextMenu'
+import { COMMIT_ACTION_IDS, EMITTED_COMMIT_ACTIONS } from '@/constants/commitActions'
+import type { CommitActionRequest } from '@/constants/commitActions'
+import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from './repositoryFixtures'
 
 const CHANGE_COUNT = 3
 const ELAPSED_HOURS = 1
+const REPOSITORY_KEY = '/tmp/next-git-gui'
+const CONTEXT_KEY = 'context-key'
+const EXPECTED_DISABLED_IDS = ['pull', 'push', 'pull-request', 'explain']
 
 function mountRow(refs = [] as ReturnType<typeof makeBranch>[], selected = false) {
   return mount(GcCommitGraphRow, {
@@ -19,14 +27,55 @@ function mountRow(refs = [] as ReturnType<typeof makeBranch>[], selected = false
   })
 }
 
+function mountCommitRow(overrides: Record<string, unknown> = {}) {
+  return mount(GcCommitGraphRow, {
+    props: {
+      commit: childCommit,
+      refs: [],
+      selected: false,
+      now: FIXTURE_NOW_MS,
+      repositoryKey: REPOSITORY_KEY,
+      contextKey: CONTEXT_KEY,
+      ...overrides,
+    },
+  })
+}
+
+function commitMenuActions(wrapper: ReturnType<typeof mountCommitRow>): ContextMenuAction[] {
+  const menus = wrapper.findAllComponents(GcContextMenu)
+  expect(menus.length).toBeGreaterThan(0)
+  const root = menus[0]
+  if (root === undefined) throw new Error(CONTEXT_MENU_COPY.label)
+  return [...root.props('actions')]
+}
+
+function commandIds(actions: readonly ContextMenuAction[]): string[] {
+  return actions.filter((action) => action.kind === 'command').map((action) => action.id)
+}
+
+function disabledIds(actions: readonly ContextMenuAction[]): string[] {
+  return actions.filter((action) => action.kind === 'disabled').map((action) => action.id)
+}
+
+function disabledReason(actions: readonly ContextMenuAction[], id: string): string | null {
+  const action = actions.find((entry) => entry.kind === 'disabled' && entry.id === id)
+  return action !== undefined && action.kind === 'disabled' ? action.reason : null
+}
+
+function commandLabel(actions: readonly ContextMenuAction[], id: string): string | null {
+  const action = actions.find((entry) => entry.kind === 'command' && entry.id === id)
+  return action !== undefined && action.kind === 'command' ? action.label : null
+}
+
 describe('GcCommitGraphHeader', () => {
-  it('names the five mockup columns in order', () => {
+  it('names the six aligned repository columns in order', () => {
     const wrapper = mount(GcCommitGraphHeader)
     const columns = wrapper.findAll('span')
     expect(columns.length).toBeGreaterThan(0)
     expect(columns.map((column) => column.text())).toEqual([
-      REPOSITORY_COPY.columnGraph,
-      REPOSITORY_COPY.columnCommit,
+      GRAPH_WORKSPACE_COPY.refs,
+      GRAPH_WORKSPACE_COPY.graph,
+      GRAPH_WORKSPACE_COPY.message,
       REPOSITORY_COPY.columnAuthor,
       REPOSITORY_COPY.columnWhen,
       REPOSITORY_COPY.columnSha,
@@ -39,26 +88,24 @@ describe('GcCommitGraphRow', () => {
     const wrapper = mountRow()
     expect(wrapper.attributes('data-selected')).toBe('false')
     expect(wrapper.text()).toContain(childCommit.summary)
-    expect(wrapper.getComponent(GcUserAvatar).props()).toMatchObject({
-      initials: 'AL',
-      label: childCommit.author.name,
-      size: 'row',
-    })
+    expect(wrapper.text()).toContain(childCommit.author.name)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.elapsed(ELAPSED_HOURS, 'h'))
     const shortSha = childCommit.sha.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)
     expect(shortSha).toHaveLength(COMMIT_GRAPH_SHORT_SHA_LENGTH)
     expect(wrapper.get('span.font-mono').text()).toBe(shortSha)
   })
 
-  it('renders one chip per supplied ref and none when the commit carries no refs', () => {
+  it('keeps refs in a dedicated single-line column with accessible overflow names', () => {
     const names = ['main', 'origin/main']
     const refs = [makeBranch(names[0]!, childCommit.sha), makeBranch(names[1]!, childCommit.sha, 'remoteBranch')]
     const wrapper = mountRow(refs)
     const chips = wrapper.findAllComponents(GcRefChip)
     expect(chips.length).toBeGreaterThan(0)
-    expect(chips).toHaveLength(refs.length)
+    expect(chips).toHaveLength(1)
     expect(chips.map((chip: VueWrapper<InstanceType<typeof GcRefChip>>) => [chip.props('label'), chip.props('tone')]))
-      .toEqual([[names[0], 'untracked'], [names[1], 'remote']])
+      .toEqual([[names[0], 'untracked']])
+    expect(wrapper.get('[data-ref-column]').attributes('title')).toContain(names[1])
+    expect(wrapper.get('[data-ref-column]').text()).toContain('+1')
     expect(mountRow().findAllComponents(GcRefChip)).toHaveLength(0)
   })
 
@@ -70,18 +117,76 @@ describe('GcCommitGraphRow', () => {
   })
 })
 
+describe('GcCommitGraphRow context menu', () => {
+  it('enables every backend-backed entry and leaves only the unimplemented ones disabled', () => {
+    const wrapper = mountCommitRow({ refs: [makeBranch('main', childCommit.sha)] })
+    const actions = commitMenuActions(wrapper)
+    const enabled = commandIds(actions)
+    const disabled = disabledIds(actions)
+    expect(enabled.length + disabled.length).toBeGreaterThanOrEqual(EMITTED_COMMIT_ACTIONS.length)
+    expect(enabled).toContain(COMMIT_ACTION_IDS.select)
+    expect(enabled).toContain(COMMIT_ACTION_IDS.copySha)
+    for (const id of EMITTED_COMMIT_ACTIONS) expect(enabled).toContain(id)
+    expect(disabled).toEqual(EXPECTED_DISABLED_IDS)
+    expect(actions.map((action) => action.id)).not.toContain('hide')
+    expect(actions.map((action) => action.id)).not.toContain('solo')
+  })
+
+  it('marks reset-hard, revert and drop destructive so the confirmation path is required', () => {
+    const actions = commitMenuActions(mountCommitRow({ refs: [makeBranch('main', childCommit.sha)] }))
+    const destructive = actions
+      .filter((action) => action.kind !== 'separator' && action.destructive)
+      .map((action) => action.id)
+    expect(destructive).toEqual([COMMIT_ACTION_IDS.resetHard, COMMIT_ACTION_IDS.revert, COMMIT_ACTION_IDS.drop])
+  })
+
+  it('disables revert on a root commit and renders no clickable control for it', () => {
+    const wrapper = mountCommitRow({ commit: rootCommit })
+    const actions = commitMenuActions(wrapper)
+    expect(actions.length).toBeGreaterThan(0)
+    expect(commandIds(actions)).not.toContain(COMMIT_ACTION_IDS.revert)
+    expect(disabledIds(actions)).toContain(COMMIT_ACTION_IDS.revert)
+    expect(disabledReason(actions, COMMIT_ACTION_IDS.revert)).toBe(CONTEXT_MENU_COPY.unavailable.revertRootCommit)
+  })
+
+  it('emits every enabled action with the repository scope, sha and pinned ref name', async () => {
+    const branch = makeBranch('main', childCommit.sha)
+    const wrapper = mountCommitRow({ refs: [branch] })
+    const menus = wrapper.findAllComponents(GcContextMenu)
+    const menu = menus[0]
+    if (menu === undefined) throw new Error(CONTEXT_MENU_COPY.label)
+    for (const id of EMITTED_COMMIT_ACTIONS) menu.vm.$emit('select', id)
+    await wrapper.vm.$nextTick()
+    const emitted = (wrapper.emitted('commitAction') ?? []) as [CommitActionRequest][]
+    expect(emitted).toHaveLength(EMITTED_COMMIT_ACTIONS.length)
+    expect(emitted.map(([request]) => request.action)).toEqual([...EMITTED_COMMIT_ACTIONS])
+    for (const [request] of emitted) {
+      expect(request.repositoryKey).toBe(REPOSITORY_KEY)
+      expect(request.contextKey).toBe(CONTEXT_KEY)
+      expect(request.sha).toBe(childCommit.sha)
+      expect(request.fullName).toBe(branch.fullName)
+    }
+  })
+
+  it('offers pin only with a ref and flips the label once that ref is pinned', () => {
+    const branch = makeBranch('main', childCommit.sha)
+    const withoutRef = commitMenuActions(mountCommitRow())
+    expect(disabledIds(withoutRef)).toContain(COMMIT_ACTION_IDS.pin)
+    expect(disabledReason(withoutRef, COMMIT_ACTION_IDS.pin)).toBe(CONTEXT_MENU_COPY.unavailable.pinRequiresRef)
+    expect(commandLabel(commitMenuActions(mountCommitRow({ refs: [branch] })), COMMIT_ACTION_IDS.pin))
+      .toBe(CONTEXT_MENU_COPY.labels.pinToLeft)
+    expect(commandLabel(commitMenuActions(mountCommitRow({ refs: [branch], pinnedRef: branch.fullName })), COMMIT_ACTION_IDS.pin))
+      .toBe(CONTEXT_MENU_COPY.labels.unpinFromLeft)
+  })
+})
+
 describe('GcUncommittedRow', () => {
   it('pins the working tree above the graph with its change count', async () => {
     const wrapper = mount(GcUncommittedRow, { props: { changeCount: CHANGE_COUNT, selected: false } })
     expect(wrapper.attributes('data-uncommitted-row')).toBeDefined()
     expect(wrapper.attributes('data-selected')).toBe('false')
-    expect(wrapper.getComponent(GcRefChip).props()).toMatchObject({
-      label: REPOSITORY_COPY.uncommitted,
-      tone: 'pending',
-    })
+    expect(wrapper.text()).toContain(GRAPH_WORKSPACE_COPY.wip)
     expect(wrapper.text()).toContain(SHELL_COPY.changes(CHANGE_COUNT))
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.now)
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.noAuthor)
 
     await wrapper.trigger('click')
     expect(wrapper.emitted('select')).toHaveLength(1)

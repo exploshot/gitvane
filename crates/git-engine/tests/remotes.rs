@@ -1,0 +1,315 @@
+pub mod common;
+
+use std::{
+    path::Path,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use common::{
+    bare_remote::{
+        BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_BRANCH, MAIN_REF,
+        ORIGIN, TRACKED_FILE, TRACKING_REF,
+    },
+    commit_all, write_file,
+};
+use git2::Oid;
+use git_engine::{
+    fetch_remote, list_remotes, push_branch, CredentialRequest, CredentialSource, FetchRequest,
+    GitCredential, PushRequest,
+};
+use shared_errors::{Error, Result};
+
+const LIST_FIXTURE: &str = "remotes-list";
+const FETCH_FIXTURE: &str = "remotes-fetch";
+const PUSH_FIXTURE: &str = "remotes-push";
+const REFUSAL_FIXTURE: &str = "remotes-refusal";
+const FORCE_FIXTURE: &str = "remotes-force";
+const VALIDATION_FIXTURE: &str = "remotes-validation";
+const EXPECTED_REMOTE_COUNT: usize = 1;
+const EXPECTED_FETCH_UPDATE_COUNT: usize = 1;
+const NO_CREDENTIAL_REQUESTS: usize = 0;
+const INVALID_REMOTE_NAME: &str = "origin/../evil";
+const INVALID_BRANCH_NAME: &str = "bad..name";
+const INVALID_REFSPEC: &str = "refs/heads/main:refs/remotes/origin/ma in";
+const UNKNOWN_BRANCH: &str = "missing-branch";
+const DISTINCT_VALIDATION_RULES: usize = 4;
+const SANITIZE_FIXTURE: &str = "remotes-sanitize";
+const USERINFO_FIXTURE: &str = "remotes-userinfo";
+const FETCH_DESTINATION_FIXTURE: &str = "remotes-fetch-destination";
+const UPSTREAM: &str = "upstream";
+const REMOTE_USERNAME: &str = "s3cretuser";
+const REMOTE_TOKEN: &str = "t0kenvalue";
+const USERINFO_REMOTE_URL: &str = "https://s3cretuser:t0kenvalue@example.test/org/repo.git";
+const SANITIZED_REMOTE_URL: &str = "https://example.test/org/repo.git";
+const UNRESOLVABLE_FILE_URL: &str = "file://s3cretuser:t0kenvalue@example.test/org/repo.git";
+const SANITIZED_FILE_URL: &str = "file://example.test/org/repo.git";
+const LOCAL_DESTINATION_REFSPEC: &str = "+refs/heads/*:refs/heads/*";
+const URL_CONFIG_KEY: &str = "remote.upstream.url";
+const FETCH_CONFIG_KEY: &str = "remote.upstream.fetch";
+const FIND_LOCAL_BRANCH_OPERATION: &str = "find_local_branch";
+
+#[derive(Default)]
+struct CountingCredentialSource {
+    requests: AtomicUsize,
+}
+
+impl CredentialSource for CountingCredentialSource {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_string(),
+            username: request.username_from_url().map(str::to_string),
+        })
+    }
+}
+
+impl CountingCredentialSource {
+    fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+}
+
+fn repo_path(fixture: &BareRemoteFixture) -> &str {
+    fixture.local.workdir().unwrap().to_str().unwrap()
+}
+
+fn advance_local(fixture: &BareRemoteFixture) -> Oid {
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, LOCAL_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, LOCAL_MESSAGE, Some(parent))
+}
+
+fn configure_upstream(fixture: &BareRemoteFixture, url: &str) {
+    let mut config = fixture.local.config().unwrap();
+    config.set_str(URL_CONFIG_KEY, url).unwrap();
+    config.set_str(FETCH_CONFIG_KEY, FETCH_REFSPEC).unwrap();
+}
+
+fn fetch_request() -> FetchRequest {
+    FetchRequest {
+        remote_name: ORIGIN.to_string(),
+        refspecs: vec![FETCH_REFSPEC.to_string()],
+        prune: false,
+        download_tags: false,
+    }
+}
+
+fn push_request(force: bool) -> PushRequest {
+    PushRequest { remote_name: ORIGIN.to_string(), branch_name: MAIN_BRANCH.to_string(), force }
+}
+
+#[test]
+fn list_remotes_reports_the_configured_origin() {
+    let fixture = BareRemoteFixture::new(LIST_FIXTURE);
+    let entries = list_remotes(repo_path(&fixture)).unwrap();
+    assert_eq!(entries.len(), EXPECTED_REMOTE_COUNT);
+    let origin = entries.first().expect("origin entry");
+    assert_eq!(origin.name, ORIGIN);
+    assert_eq!(
+        std::fs::canonicalize(&origin.sanitized_url).unwrap(),
+        fixture.remote.path().canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn fetch_updates_the_tracking_ref_and_reports_the_move() {
+    let fixture = BareRemoteFixture::new(FETCH_FIXTURE);
+    let before = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let advanced = fixture.advance_remote();
+    assert_ne!(advanced, before);
+    let source = CountingCredentialSource::default();
+    let outcome = fetch_remote(repo_path(&fixture), &fetch_request(), &source).unwrap();
+    assert_eq!(outcome.remote_name, ORIGIN);
+    assert_eq!(outcome.updates.len(), EXPECTED_FETCH_UPDATE_COUNT);
+    let update = outcome.updates.first().expect("tracking update");
+    assert_eq!(update.ref_name, TRACKING_REF);
+    assert_eq!(update.old_oid, before.to_string());
+    assert_eq!(update.new_oid, advanced.to_string());
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), advanced);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn fast_forward_push_updates_the_remote_branch() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let initial = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let local = advance_local(&fixture);
+    assert_ne!(local, initial);
+    let source = CountingCredentialSource::default();
+    let outcome = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap();
+    assert_eq!(outcome.remote_name, ORIGIN);
+    assert_eq!(outcome.branch_name, MAIN_BRANCH);
+    assert_eq!(outcome.local_oid, local.to_string());
+    assert_eq!(outcome.advertised_remote_oid, Some(initial.to_string()));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn diverged_push_is_refused_as_non_fast_forward() {
+    let fixture = BareRemoteFixture::new(REFUSAL_FIXTURE);
+    let (local, remote) = fixture.diverge();
+    assert_ne!(local, remote);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
+    let source = CountingCredentialSource::default();
+    let error = push_branch(repo_path(&fixture), &push_request(false), &source)
+        .expect_err("non-fast-forward push must be refused");
+    match error {
+        Error::PushNonFastForward { remote_name, branch_name, remote_oid, local_oid } => {
+            assert_eq!(remote_name, ORIGIN);
+            assert_eq!(branch_name, MAIN_BRANCH);
+            assert_eq!(remote_oid, Some(remote.to_string()));
+            assert_eq!(local_oid, local.to_string());
+        }
+        other => panic!("expected a non-fast-forward refusal, got {other}"),
+    }
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn explicit_force_overwrites_a_diverged_remote_branch() {
+    let fixture = BareRemoteFixture::new(FORCE_FIXTURE);
+    let (local, remote) = fixture.diverge();
+    assert_ne!(local, remote);
+    let source = CountingCredentialSource::default();
+    let outcome = push_branch(repo_path(&fixture), &push_request(true), &source).unwrap();
+    assert_eq!(outcome.local_oid, local.to_string());
+    assert_eq!(outcome.advertised_remote_oid, Some(remote.to_string()));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn malformed_remote_and_ref_names_are_rejected_before_any_transport() {
+    let fixture = BareRemoteFixture::new(VALIDATION_FIXTURE);
+    let source = CountingCredentialSource::default();
+    let path = repo_path(&fixture);
+    let mut rejected = Vec::new();
+
+    let mut request = fetch_request();
+    request.remote_name = INVALID_REMOTE_NAME.to_string();
+    rejected.push(fetch_remote(path, &request, &source).expect_err("invalid remote name"));
+
+    let mut request = fetch_request();
+    request.refspecs = Vec::new();
+    rejected.push(fetch_remote(path, &request, &source).expect_err("missing refspec"));
+
+    let mut request = fetch_request();
+    request.refspecs = vec![INVALID_REFSPEC.to_string()];
+    rejected.push(fetch_remote(path, &request, &source).expect_err("invalid refspec"));
+
+    let mut request = push_request(false);
+    request.branch_name = INVALID_BRANCH_NAME.to_string();
+    rejected.push(push_branch(path, &request, &source).expect_err("invalid branch name"));
+
+    let mut request = push_request(false);
+    request.remote_name = INVALID_REMOTE_NAME.to_string();
+    rejected.push(push_branch(path, &request, &source).expect_err("invalid push remote name"));
+
+    assert!(!rejected.is_empty());
+    for error in &rejected {
+        assert!(matches!(error, Error::Validation { .. }), "expected validation, got {error}");
+    }
+    let mut reasons: Vec<String> = rejected.iter().map(ToString::to_string).collect();
+    reasons.sort();
+    reasons.dedup();
+    assert!(
+        reasons.len() >= DISTINCT_VALIDATION_RULES,
+        "expected one refusal per validation rule, got {reasons:?}"
+    );
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn pushing_an_unknown_branch_fails_before_contacting_the_remote() {
+    let fixture = BareRemoteFixture::new(VALIDATION_FIXTURE);
+    let source = CountingCredentialSource::default();
+    let mut request = push_request(false);
+    request.branch_name = UNKNOWN_BRANCH.to_string();
+    let error =
+        push_branch(repo_path(&fixture), &request, &source).expect_err("unknown branch must fail");
+    assert!(matches!(error, Error::Git { .. }), "expected a git lookup failure, got {error}");
+    match error {
+        Error::Git { operation, detail } => {
+            assert_eq!(operation, FIND_LOCAL_BRANCH_OPERATION);
+            assert!(!detail.is_empty());
+        }
+        other => panic!("expected a git lookup failure, got {other}"),
+    }
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn list_remotes_strips_userinfo_from_a_configured_remote_url() {
+    let fixture = BareRemoteFixture::new(SANITIZE_FIXTURE);
+    configure_upstream(&fixture, USERINFO_REMOTE_URL);
+    let configured = fixture.local.remotes().unwrap().len();
+    let entries = list_remotes(repo_path(&fixture)).unwrap();
+    assert!(!entries.is_empty());
+    assert_eq!(entries.len(), configured);
+    let upstream = entries.iter().find(|entry| entry.name == UPSTREAM).expect("upstream entry");
+    assert_eq!(upstream.sanitized_url, SANITIZED_REMOTE_URL);
+    assert!(!upstream.sanitized_url.contains(REMOTE_USERNAME));
+    assert!(!upstream.sanitized_url.contains(REMOTE_TOKEN));
+}
+
+#[test]
+fn a_remote_url_with_userinfo_never_reaches_an_error_message() {
+    let fixture = BareRemoteFixture::new(USERINFO_FIXTURE);
+    configure_upstream(&fixture, UNRESOLVABLE_FILE_URL);
+    let source = CountingCredentialSource::default();
+    let mut request = fetch_request();
+    request.remote_name = UPSTREAM.to_string();
+    let error = fetch_remote(repo_path(&fixture), &request, &source)
+        .expect_err("an unresolvable filesystem remote must fail");
+    let rendered = error.to_string();
+    assert!(!rendered.contains(REMOTE_USERNAME), "error leaked the username: {rendered}");
+    assert!(!rendered.contains(REMOTE_TOKEN), "error leaked the token: {rendered}");
+    assert!(rendered.contains(SANITIZED_FILE_URL), "error must name the sanitized URL: {rendered}");
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn a_fetch_refspec_writing_local_branches_is_refused_before_transport() {
+    let fixture = BareRemoteFixture::new(FETCH_DESTINATION_FIXTURE);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let source = CountingCredentialSource::default();
+    let mut request = fetch_request();
+    request.refspecs = vec![LOCAL_DESTINATION_REFSPEC.to_string()];
+    let error = fetch_remote(repo_path(&fixture), &request, &source)
+        .expect_err("a fetch refspec writing local branches must be refused");
+    match error {
+        Error::Validation { reason } => {
+            assert!(reason.contains(LOCAL_DESTINATION_REFSPEC), "unexpected reason: {reason}");
+        }
+        other => panic!("expected a validation refusal, got {other}"),
+    }
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
+    for use_file_url in [false, true] {
+        let fixture = BareRemoteFixture::new("remotes-empty-first-push");
+        let remote_path = fixture.root().join("empty.git");
+        let remote = git2::Repository::init_bare(&remote_path).unwrap();
+        assert!(remote.is_empty().unwrap());
+        remote.set_head(MAIN_REF).unwrap();
+        let path = remote_path.to_str().unwrap();
+        let url = if use_file_url { format!("file://{path}") } else { path.to_string() };
+        fixture.local.remote_set_url(ORIGIN, &url).unwrap();
+        let local = fixture.local.refname_to_id(MAIN_REF).unwrap();
+        let source = CountingCredentialSource::default();
+        let outcome = push_branch(repo_path(&fixture), &push_request(false), &source).unwrap();
+        assert_eq!(outcome.advertised_remote_oid, None);
+        assert_eq!(outcome.local_oid, local.to_string());
+        assert_eq!(remote.refname_to_id(MAIN_REF).unwrap(), local);
+        assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+    }
+}

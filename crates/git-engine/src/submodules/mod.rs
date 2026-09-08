@@ -1,0 +1,818 @@
+mod dirty;
+mod gitmodules;
+mod limits;
+mod metadata;
+mod safe_read;
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use git2::{
+    Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree, TreeWalkMode, TreeWalkResult,
+};
+use shared_errors::Error;
+use shared_types::{
+    SubmoduleCheckout, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
+    SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
+    SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleTruncation,
+    SubmoduleUrl,
+};
+
+use crate::repository::open_repository;
+use crate::submodules::dirty::scan_child_dirty;
+use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
+use crate::submodules::limits::{
+    CANCEL_CHECK_INTERVAL, GITLINK_MODE, MAX_GITFILE_BYTES, MAX_HEAD_TREE_DEPTH,
+    MAX_HEAD_TREE_ENTRIES, MAX_INDEX_ENTRIES_SCANNED, MAX_SUBMODULE_ENTRIES,
+    MAX_SUBMODULE_PATH_BYTES, MAX_SUBMODULE_PATH_DEPTH,
+};
+use crate::submodules::metadata::{
+    read_head, read_index, tree_size, Head, IndexRead, MAX_TOTAL_TREE_BYTES,
+};
+use crate::submodules::safe_read::{
+    read_bounded, safe_components, BoundedRead, Located, Resolver, PATH_SEPARATOR,
+};
+
+const GIT_DIRECTORY: &str = ".git";
+const INDEX_STAGE_MASK: u16 = 0x3000;
+const INDEX_STAGE_SHIFT: u16 = 12;
+const NO_WORKDIR_REASON: &str = "repository has no working directory";
+const UNKNOWN_PATH_REASON: &str = "submodule path is not present in this repository";
+const OPERATION_TIME_BUDGET: Duration = Duration::from_secs(10);
+const SCAN_TIMEOUT_REASON: &str = "submodule scan exceeded its time budget";
+const GITDIR_PREFIX: &str = "gitdir:";
+const COMMONDIR_FILE: &str = "commondir";
+const CANONICAL_ROOT_REASON: &str = "repository root cannot be canonicalized";
+
+struct Discovery {
+    configured: BTreeMap<String, Configured>,
+    head_gitlinks: BTreeMap<String, Oid>,
+    index_gitlinks: BTreeMap<String, IndexStages>,
+    issues: Vec<SubmoduleIssue>,
+    truncation: Option<SubmoduleTruncation>,
+    index: Option<Index>,
+    head_unborn: bool,
+    head_tree_oid: Option<Oid>,
+}
+
+struct Configured {
+    name: String,
+    url: Option<SubmoduleUrl>,
+}
+
+#[derive(Default)]
+struct IndexStages {
+    staged: Option<Oid>,
+    base: Option<Oid>,
+    ours: Option<Oid>,
+    theirs: Option<Oid>,
+}
+
+pub fn list_submodules<F>(repo_path: &str, checkpoint: F) -> Result<SubmoduleListing, Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    let supplied = checkpoint;
+    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
+    let bounded = || {
+        supplied()?;
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
+        }
+        Ok(())
+    };
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
+    checkpoint()?;
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let mut discovery = discover(&repository, &workdir, checkpoint)?;
+
+    let mut paths: Vec<String> = discovery.configured.keys().cloned().collect();
+    for path in discovery.head_gitlinks.keys().chain(discovery.index_gitlinks.keys()) {
+        paths.push(path.clone());
+    }
+    paths.sort();
+    paths.dedup();
+    if paths.len() > MAX_SUBMODULE_ENTRIES {
+        paths.truncate(MAX_SUBMODULE_ENTRIES);
+        discovery.truncation.get_or_insert(SubmoduleTruncation::EntryBudgetExhausted);
+    }
+
+    let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
+    let tree = head_tree.as_ref();
+    let mut resolver = Resolver::new(&workdir);
+    let mut entries = Vec::with_capacity(paths.len());
+    for path in paths {
+        checkpoint()?;
+        entries.push(entry_for(
+            &repository,
+            &discovery,
+            tree,
+            discovery.index.as_ref(),
+            &mut resolver,
+            &workdir,
+            path,
+        ));
+    }
+
+    Ok(SubmoduleListing { entries, truncation: discovery.truncation, issues: discovery.issues })
+}
+
+pub fn inspect_submodule<F>(
+    repo_path: &str,
+    path: &str,
+    checkpoint: F,
+) -> Result<SubmoduleInspection, Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    let supplied = checkpoint;
+    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
+    let bounded = || {
+        supplied()?;
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
+        }
+        Ok(())
+    };
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
+    checkpoint()?;
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+
+    let discovery = discover(&repository, &workdir, checkpoint)?;
+    if !discovery.configured.contains_key(&exact)
+        && !discovery.head_gitlinks.contains_key(&exact)
+        && !discovery.index_gitlinks.contains_key(&exact)
+    {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    }
+
+    let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
+    let tree = head_tree.as_ref();
+    let mut resolver = Resolver::new(&workdir);
+    let entry = entry_for(
+        &repository,
+        &discovery,
+        tree,
+        discovery.index.as_ref(),
+        &mut resolver,
+        &workdir,
+        exact.clone(),
+    );
+
+    checkpoint()?;
+    let checkout = match &entry.presence {
+        SubmodulePresence::Missing => SubmoduleCheckout::Missing,
+        SubmodulePresence::Empty | SubmodulePresence::NotARepository => {
+            SubmoduleCheckout::NotARepository
+        }
+        SubmodulePresence::Refused { reason } => SubmoduleCheckout::Refused { reason: *reason },
+        SubmodulePresence::Present => {
+            open_child(&repository, &workdir, &exact, &entry, &mut resolver, checkpoint)?
+        }
+    };
+
+    Ok(SubmoduleInspection { entry, checkout })
+}
+
+fn canonical_workdir(repository: &Repository) -> Result<PathBuf, Error> {
+    let workdir = repository
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: NO_WORKDIR_REASON.to_string() })?;
+    workdir
+        .canonicalize()
+        .map_err(|error| Error::Validation { reason: format!("{CANONICAL_ROOT_REASON}: {error}") })
+}
+
+fn discover(
+    repository: &Repository,
+    workdir: &Path,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Discovery, Error> {
+    let mut discovery = Discovery {
+        configured: BTreeMap::new(),
+        head_gitlinks: BTreeMap::new(),
+        index_gitlinks: BTreeMap::new(),
+        issues: Vec::new(),
+        truncation: None,
+        index: None,
+        head_unborn: false,
+        head_tree_oid: None,
+    };
+
+    if let Some(read) = read_gitmodules(workdir, checkpoint, &mut discovery.issues)? {
+        if read.truncated {
+            discovery.truncation.get_or_insert(SubmoduleTruncation::MetadataBudgetExhausted);
+        }
+        for stanza in read.stanzas {
+            checkpoint()?;
+            collect_configured(&mut discovery, stanza);
+        }
+    }
+
+    checkpoint()?;
+    match read_head(repository) {
+        Head::Tree(tree) => {
+            discovery.head_tree_oid = Some(tree.id());
+            if !collect_head_gitlinks(repository, &tree, &mut discovery.head_gitlinks, checkpoint)?
+            {
+                discovery.truncation.get_or_insert(SubmoduleTruncation::HeadTreeBudgetExhausted);
+            }
+        }
+        Head::Unborn => discovery.head_unborn = true,
+        Head::Unavailable => {
+            discovery.issues.push(issue(None, SubmoduleIssueReason::HeadUnreadable))
+        }
+    }
+    checkpoint()?;
+    match read_index(repository, checkpoint)? {
+        IndexRead::Available { index, .. } => {
+            if !collect_index_gitlinks(&index, &mut discovery.index_gitlinks, checkpoint)? {
+                discovery.truncation.get_or_insert(SubmoduleTruncation::IndexBudgetExhausted);
+            }
+            discovery.index = Some(index);
+        }
+        IndexRead::TooLarge => {
+            discovery.truncation.get_or_insert(SubmoduleTruncation::IndexBudgetExhausted);
+            discovery.issues.push(issue(None, SubmoduleIssueReason::IndexUnreadable));
+        }
+        IndexRead::Unavailable => {
+            discovery.issues.push(issue(None, SubmoduleIssueReason::IndexUnreadable))
+        }
+    }
+
+    Ok(discovery)
+}
+
+fn collect_configured(discovery: &mut Discovery, stanza: gitmodules::RawStanza) {
+    let Some(raw_path) = stanza.path else {
+        discovery.issues.push(issue(None, SubmoduleIssueReason::PathRejected));
+        return;
+    };
+    if raw_path.len() > MAX_SUBMODULE_PATH_BYTES {
+        discovery.issues.push(issue(None, SubmoduleIssueReason::PathTooLong));
+        return;
+    }
+    let Some(path) = normalized_path(&raw_path) else {
+        discovery.issues.push(issue(None, SubmoduleIssueReason::PathRejected));
+        return;
+    };
+    if path.split(PATH_SEPARATOR).count() > MAX_SUBMODULE_PATH_DEPTH {
+        discovery.issues.push(issue(Some(path), SubmoduleIssueReason::PathTooDeep));
+        return;
+    }
+    if discovery.configured.contains_key(&path) {
+        discovery.issues.push(issue(Some(path), SubmoduleIssueReason::DuplicatePath));
+        return;
+    }
+    if stanza.name.chars().any(char::is_control) {
+        discovery.issues.push(issue(Some(path), SubmoduleIssueReason::NameRejected));
+        return;
+    }
+    let url = match stanza.url {
+        Some(raw) => match sanitized_url(&raw) {
+            Ok(url) => Some(url),
+            Err(reason) => {
+                discovery.issues.push(issue(Some(path.clone()), reason));
+                None
+            }
+        },
+        None => None,
+    };
+    discovery.configured.insert(path, Configured { name: stanza.name, url });
+}
+
+fn collect_head_gitlinks(
+    repository: &Repository,
+    tree: &Tree<'_>,
+    gitlinks: &mut BTreeMap<String, Oid>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<bool, Error> {
+    let mut visited = 0usize;
+    let mut bytes = 0usize;
+    let mut overflowed = false;
+    let mut cancelled = None;
+    let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+        visited += 1;
+        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL) {
+            if let Err(error) = checkpoint() {
+                cancelled = Some(error);
+                return TreeWalkResult::Abort;
+            }
+        }
+        if visited > MAX_HEAD_TREE_ENTRIES || gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
+            overflowed = true;
+            return TreeWalkResult::Abort;
+        }
+        if root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH {
+            overflowed = true;
+            return TreeWalkResult::Skip;
+        }
+        if entry.kind() == Some(ObjectType::Tree) {
+            match tree_size(repository, entry.id()) {
+                Some(size) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => bytes += size,
+                Some(_) | None => {
+                    overflowed = true;
+                    return TreeWalkResult::Skip;
+                }
+            }
+        }
+        if entry.filemode() != GITLINK_MODE {
+            return TreeWalkResult::Ok;
+        }
+        let Ok(name) = std::str::from_utf8(entry.name_bytes()) else {
+            overflowed = true;
+            return TreeWalkResult::Ok;
+        };
+        if let Some(path) = normalized_path(&format!("{root}{name}")) {
+            gitlinks.insert(path, entry.id());
+        } else {
+            overflowed = true;
+        }
+        TreeWalkResult::Ok
+    });
+    if let Some(error) = cancelled {
+        return Err(error);
+    }
+    Ok(walked.is_ok() && !overflowed)
+}
+
+fn collect_index_gitlinks(
+    index: &Index,
+    gitlinks: &mut BTreeMap<String, IndexStages>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<bool, Error> {
+    let scanned = index.len().min(MAX_INDEX_ENTRIES_SCANNED);
+    for position in 0..scanned {
+        if position % CANCEL_CHECK_INTERVAL == 0 {
+            checkpoint()?;
+        }
+        let Some(entry) = index.get(position) else {
+            return Ok(false);
+        };
+        if entry.mode as i32 != GITLINK_MODE {
+            continue;
+        }
+        let Ok(raw_path) = std::str::from_utf8(&entry.path) else {
+            continue;
+        };
+        let Some(path) = normalized_path(raw_path) else {
+            continue;
+        };
+        if !gitlinks.contains_key(&path) && gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
+            return Ok(false);
+        }
+        let stages = gitlinks.entry(path).or_default();
+        match (entry.flags & INDEX_STAGE_MASK) >> INDEX_STAGE_SHIFT {
+            0 => stages.staged = Some(entry.id),
+            1 => stages.base = Some(entry.id),
+            2 => stages.ours = Some(entry.id),
+            3 => stages.theirs = Some(entry.id),
+            _ => {}
+        }
+    }
+    Ok(index.len() <= MAX_INDEX_ENTRIES_SCANNED)
+}
+
+fn entry_for(
+    repository: &Repository,
+    discovery: &Discovery,
+    head_tree: Option<&Tree<'_>>,
+    index: Option<&Index>,
+    resolver: &mut Resolver,
+    workdir: &Path,
+    path: String,
+) -> SubmoduleEntry {
+    let metadata = match discovery.configured.get(&path) {
+        Some(configured) => SubmoduleMetadata::Configured {
+            name: configured.name.clone(),
+            url: configured.url.clone(),
+        },
+        None => SubmoduleMetadata::Undeclared,
+    };
+    let head_pin = head_pin(repository, discovery, head_tree, &path);
+    let index_pin = index_pin(index, &path);
+    let presence = probe_presence(resolver, workdir, &path);
+    SubmoduleEntry { path, metadata, head_pin, index_pin, presence }
+}
+
+fn head_pin(
+    repository: &Repository,
+    discovery: &Discovery,
+    head_tree: Option<&Tree<'_>>,
+    path: &str,
+) -> SubmodulePin {
+    if let Some(oid) = discovery.head_gitlinks.get(path) {
+        return SubmodulePin::Pinned { oid: oid.to_string() };
+    }
+    let Some(tree) = head_tree else {
+        return if discovery.head_unborn {
+            SubmodulePin::Unborn
+        } else {
+            SubmodulePin::Unavailable
+        };
+    };
+    let mut current = tree.clone();
+    let components: Vec<_> = path.split(PATH_SEPARATOR).collect();
+    for (position, component) in components.iter().enumerate() {
+        let (oid, mode, kind) = match current.get_name(component) {
+            Some(entry) => (entry.id(), entry.filemode(), entry.kind()),
+            None => return SubmodulePin::Absent,
+        };
+        if position + 1 == components.len() {
+            return if mode == GITLINK_MODE {
+                SubmodulePin::Pinned { oid: oid.to_string() }
+            } else {
+                SubmodulePin::NotGitlink
+            };
+        }
+        if kind != Some(ObjectType::Tree) {
+            return SubmodulePin::Absent;
+        }
+        if tree_size(repository, oid).is_none() {
+            return SubmodulePin::Unavailable;
+        }
+        current = match repository.find_tree(oid) {
+            Ok(tree) => tree,
+            Err(_) => return SubmodulePin::Unavailable,
+        };
+    }
+    SubmodulePin::Unavailable
+}
+
+fn index_pin(index: Option<&Index>, path: &str) -> SubmoduleIndexPin {
+    let Some(index) = index else {
+        return SubmoduleIndexPin::Unavailable;
+    };
+    let path = Path::new(path);
+    if let Some(entry) = index.get_path(path, 0) {
+        return if entry.mode as i32 == GITLINK_MODE {
+            SubmoduleIndexPin::Staged { oid: entry.id.to_string() }
+        } else {
+            SubmoduleIndexPin::NotGitlink
+        };
+    }
+    let stages = [index.get_path(path, 1), index.get_path(path, 2), index.get_path(path, 3)];
+    if stages.iter().any(Option::is_some) {
+        let pin = |position: usize| {
+            stages
+                .get(position)
+                .and_then(Option::as_ref)
+                .filter(|entry| entry.mode as i32 == GITLINK_MODE)
+                .map(|entry| entry.id.to_string())
+        };
+        return SubmoduleIndexPin::Conflicted { base: pin(0), ours: pin(1), theirs: pin(2) };
+    }
+    SubmoduleIndexPin::Absent
+}
+
+fn probe_presence(resolver: &mut Resolver, _workdir: &Path, path: &str) -> SubmodulePresence {
+    let directory = match resolver.locate(path) {
+        Located::Opened(file) => file,
+        Located::Absent => return SubmodulePresence::Missing,
+        Located::Symlink => {
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathIsSymlink }
+        }
+        Located::Refused => {
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathEscapesWorktree }
+        }
+        Located::Unreadable => {
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable }
+        }
+    };
+    match directory.metadata() {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => {
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathIsNotDirectory }
+        }
+        Err(_) => return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable },
+    }
+
+    let marker = format!("{path}{PATH_SEPARATOR}{GIT_DIRECTORY}");
+    match resolver.locate(&marker) {
+        Located::Opened(_) => SubmodulePresence::Present,
+        Located::Symlink => {
+            SubmodulePresence::Refused { reason: SubmoduleRefusal::GitdirIsSymlink }
+        }
+        Located::Refused => {
+            SubmodulePresence::Refused { reason: SubmoduleRefusal::GitdirUnreadable }
+        }
+        Located::Unreadable => {
+            SubmodulePresence::Refused { reason: SubmoduleRefusal::GitdirUnreadable }
+        }
+        Located::Absent => directory_presence(&directory),
+    }
+}
+
+#[cfg(unix)]
+fn directory_presence(directory: &std::fs::File) -> SubmodulePresence {
+    let Ok(mut entries) = rustix::fs::Dir::read_from(directory) else {
+        return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable };
+    };
+    while let Some(entry) = entries.read() {
+        let Ok(entry) = entry else {
+            return SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable };
+        };
+        if entry.file_name().to_bytes() != b"." && entry.file_name().to_bytes() != b".." {
+            return SubmodulePresence::NotARepository;
+        }
+    }
+    SubmodulePresence::Empty
+}
+
+#[cfg(not(unix))]
+fn directory_presence(_directory: &std::fs::File) -> SubmodulePresence {
+    SubmodulePresence::Refused { reason: SubmoduleRefusal::PathUnreadable }
+}
+
+fn open_child(
+    parent: &Repository,
+    workdir: &Path,
+    path: &str,
+    entry: &SubmoduleEntry,
+    resolver: &mut Resolver,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<SubmoduleCheckout, Error> {
+    let Ok(child_workdir) = workdir.join(path).canonicalize() else {
+        return Ok(SubmoduleCheckout::Refused { reason: SubmoduleRefusal::PathUnreadable });
+    };
+    if !child_workdir.starts_with(workdir) || child_workdir == workdir {
+        return Ok(SubmoduleCheckout::Refused { reason: SubmoduleRefusal::PathEscapesWorktree });
+    }
+    let gitdir = match validated_gitdir(parent, &child_workdir, path, resolver, checkpoint)? {
+        Ok(gitdir) => gitdir,
+        Err(reason) => return Ok(SubmoduleCheckout::Refused { reason }),
+    };
+    checkpoint()?;
+    let Ok(child) = Repository::open_ext(
+        &gitdir,
+        RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
+        std::iter::empty::<&Path>(),
+    ) else {
+        return Ok(SubmoduleCheckout::Unreadable {
+            reason: SubmoduleOpenFailure::NotAGitRepository,
+        });
+    };
+    if child.is_bare() {
+        return Ok(SubmoduleCheckout::Unreadable { reason: SubmoduleOpenFailure::Bare });
+    }
+    match child.workdir() {
+        Some(actual) => {
+            let Ok(actual) = actual.canonicalize() else {
+                return Ok(SubmoduleCheckout::Refused {
+                    reason: SubmoduleRefusal::WorkdirNotOwnedByChild,
+                });
+            };
+            if actual != child_workdir {
+                return Ok(SubmoduleCheckout::Refused {
+                    reason: SubmoduleRefusal::WorkdirNotOwnedByChild,
+                });
+            }
+        }
+        None => return Ok(SubmoduleCheckout::Unreadable { reason: SubmoduleOpenFailure::Bare }),
+    }
+    if !child_gitdir_contained(parent, &child, &child_workdir) {
+        return Ok(SubmoduleCheckout::Refused {
+            reason: SubmoduleRefusal::GitdirEscapesRepository,
+        });
+    }
+
+    checkpoint()?;
+    let head = match child_head(&child) {
+        Ok(head) => head,
+        Err(reason) => return Ok(SubmoduleCheckout::Unreadable { reason }),
+    };
+    let dirty = scan_child_dirty(&child, &child_workdir, checkpoint)?;
+    let checked_out = head_oid(&head);
+
+    Ok(SubmoduleCheckout::Available {
+        workdir_path: child_workdir.to_string_lossy().to_string(),
+        head,
+        dirty,
+        matches_head_pin: pin_matches(&entry.head_pin, checked_out.as_deref()),
+        matches_index_pin: index_pin_matches(&entry.index_pin, checked_out.as_deref()),
+    })
+}
+
+fn validated_gitdir(
+    parent: &Repository,
+    child_workdir: &Path,
+    path: &str,
+    resolver: &mut Resolver,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Result<PathBuf, SubmoduleRefusal>, Error> {
+    let marker = format!("{path}{PATH_SEPARATOR}{GIT_DIRECTORY}");
+    let file = match resolver.locate(&marker) {
+        Located::Opened(file) => file,
+        Located::Symlink => return Ok(Err(SubmoduleRefusal::GitdirIsSymlink)),
+        Located::Absent | Located::Refused | Located::Unreadable => {
+            return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
+        }
+    };
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
+    };
+    let common = match parent.commondir().canonicalize() {
+        Ok(common) => common,
+        Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
+    };
+    let target = if metadata.is_dir() {
+        child_workdir.join(GIT_DIRECTORY)
+    } else if metadata.is_file() {
+        let bytes = match read_bounded(&file, MAX_GITFILE_BYTES, checkpoint)? {
+            BoundedRead::Complete(bytes) => bytes,
+            BoundedRead::TooLarge | BoundedRead::Unreadable => {
+                return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
+            }
+        };
+        let text = match std::str::from_utf8(&bytes) {
+            Ok(text) => text.trim_end_matches(['\r', '\n']),
+            Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
+        };
+        let Some(value) = text.strip_prefix(GITDIR_PREFIX).map(str::trim) else {
+            return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+        };
+        if value.is_empty() || value.chars().any(char::is_control) {
+            return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+        }
+        child_workdir.join(value)
+    } else {
+        return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+    };
+    let target = match owned_git_directory(&target, child_workdir, &common) {
+        Some(target) => target,
+        None => return Ok(Err(SubmoduleRefusal::GitdirEscapesRepository)),
+    };
+    let mut config_root = target.clone();
+    let mut child_resolver = Resolver::new(&target);
+    match child_resolver.locate(COMMONDIR_FILE) {
+        Located::Opened(file) => {
+            let bytes = match read_bounded(&file, MAX_GITFILE_BYTES, checkpoint)? {
+                BoundedRead::Complete(bytes) => bytes,
+                BoundedRead::TooLarge | BoundedRead::Unreadable => {
+                    return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
+                }
+            };
+            let value = match std::str::from_utf8(&bytes) {
+                Ok(value) => value.trim_end_matches(['\r', '\n']),
+                Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
+            };
+            if value.is_empty() || value.chars().any(char::is_control) {
+                return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+            }
+            config_root = match owned_git_directory(&target.join(value), child_workdir, &common) {
+                Some(root) => root,
+                None => return Ok(Err(SubmoduleRefusal::GitdirEscapesRepository)),
+            };
+        }
+        Located::Absent => {}
+        Located::Symlink | Located::Refused | Located::Unreadable => {
+            return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
+        }
+    }
+    let mut config_resolver = Resolver::new(&config_root);
+    for name in ["config", "config.worktree"] {
+        match config_resolver.locate(name) {
+            Located::Opened(file) => {
+                let bytes = match read_bounded(&file, limits::MAX_GITMODULES_BYTES, checkpoint)? {
+                    BoundedRead::Complete(bytes) => bytes,
+                    BoundedRead::TooLarge | BoundedRead::Unreadable => {
+                        return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
+                    }
+                };
+                let Ok(text) = std::str::from_utf8(&bytes) else {
+                    return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+                };
+                if text
+                    .lines()
+                    .any(|line| line.trim_start().to_ascii_lowercase().starts_with("[include"))
+                {
+                    return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
+                }
+            }
+            Located::Absent => {}
+            Located::Symlink | Located::Refused | Located::Unreadable => {
+                return Ok(Err(SubmoduleRefusal::GitdirUnreadable))
+            }
+        }
+    }
+    Ok(Ok(target))
+}
+
+fn owned_git_directory(path: &Path, child: &Path, common: &Path) -> Option<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::Normal(value) => normalized.push(value),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            Component::Prefix(_) => return None,
+        }
+    }
+    let root = if normalized.starts_with(child) && normalized != child {
+        child
+    } else if normalized.starts_with(common) && normalized != common {
+        common
+    } else {
+        return None;
+    };
+    let relative = normalized.strip_prefix(root).ok()?.to_str()?;
+    let mut resolver = Resolver::new(root);
+    let Located::Opened(file) = resolver.locate(relative) else {
+        return None;
+    };
+    if !file.metadata().ok()?.is_dir() {
+        return None;
+    }
+    Some(normalized)
+}
+
+fn child_gitdir_contained(parent: &Repository, child: &Repository, child_workdir: &Path) -> bool {
+    let Ok(gitdir) = child.path().canonicalize() else {
+        return false;
+    };
+    if gitdir.starts_with(child_workdir) {
+        return true;
+    }
+    match parent.commondir().canonicalize() {
+        Ok(common) => gitdir.starts_with(&common),
+        Err(_) => false,
+    }
+}
+
+fn child_head(child: &Repository) -> Result<SubmoduleHead, SubmoduleOpenFailure> {
+    let head = match child.head() {
+        Ok(head) => head,
+        Err(error) if error.code() == git2::ErrorCode::UnbornBranch => {
+            return Ok(SubmoduleHead::Unborn)
+        }
+        Err(_) => return Err(SubmoduleOpenFailure::HeadUnreadable),
+    };
+    let Some(oid) = head.target() else {
+        return Err(SubmoduleOpenFailure::HeadUnreadable);
+    };
+    let Ok(detached) = child.head_detached() else {
+        return Err(SubmoduleOpenFailure::HeadUnreadable);
+    };
+    if detached {
+        return Ok(SubmoduleHead::Detached { oid: oid.to_string() });
+    }
+    match head.shorthand() {
+        Ok(name) => Ok(SubmoduleHead::Branch { name: name.to_string(), oid: oid.to_string() }),
+        Err(_) => Err(SubmoduleOpenFailure::HeadUnreadable),
+    }
+}
+
+fn head_oid(head: &SubmoduleHead) -> Option<String> {
+    match head {
+        SubmoduleHead::Unborn => None,
+        SubmoduleHead::Detached { oid } => Some(oid.clone()),
+        SubmoduleHead::Branch { oid, .. } => Some(oid.clone()),
+    }
+}
+
+fn pin_matches(pin: &SubmodulePin, checked_out: Option<&str>) -> Option<bool> {
+    match (pin, checked_out) {
+        (SubmodulePin::Pinned { oid }, Some(actual)) => Some(oid == actual),
+        _ => None,
+    }
+}
+
+fn index_pin_matches(pin: &SubmoduleIndexPin, checked_out: Option<&str>) -> Option<bool> {
+    match (pin, checked_out) {
+        (SubmoduleIndexPin::Staged { oid }, Some(actual)) => Some(oid == actual),
+        _ => None,
+    }
+}
+
+fn normalized_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim_end_matches(PATH_SEPARATOR);
+    if trimmed.len() > MAX_SUBMODULE_PATH_BYTES || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let components = safe_components(trimmed)?;
+    if components.len() > MAX_SUBMODULE_PATH_DEPTH {
+        return None;
+    }
+    for component in &components {
+        if component.eq_ignore_ascii_case(GIT_DIRECTORY) {
+            return None;
+        }
+    }
+    Some(components.join(&PATH_SEPARATOR.to_string()))
+}
+
+fn issue(path: Option<String>, reason: SubmoduleIssueReason) -> SubmoduleIssue {
+    SubmoduleIssue { path, reason }
+}

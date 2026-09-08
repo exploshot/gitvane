@@ -2,20 +2,55 @@
   description = "NGG dev shell: Rust, node/pnpm, Tauri deps, Dagger, watchexec";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-24.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     rust-overlay.url = "github:oxalica/rust-overlay";
     rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, rust-overlay, flake-utils }:
+  outputs = { self, nixpkgs, nixpkgs-unstable, rust-overlay, flake-utils }:
     flake-utils.lib.eachSystem
       [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]
       (system:
         let
           overlays = [ rust-overlay.overlays.default ];
           pkgs = import nixpkgs { inherit system overlays; };
+          claudeCodeAllowUnfreePredicate = pkg:
+            builtins.elem (pkgs.lib.getName pkg) [ "claude-code" ];
+          pkgsUnstable = import nixpkgs-unstable {
+            inherit system;
+            config.allowUnfreePredicate = claudeCodeAllowUnfreePredicate;
+          };
+          unstableSupportsSystem = !(pkgs.stdenv.isDarwin && pkgs.stdenv.isx86_64);
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          nodeRuntime =
+            if pkgs.lib.versionAtLeast pkgs.nodejs_22.version "22.13"
+            then pkgs.nodejs_22
+            else throw "pnpm 11 requires Node.js >=22.13; pinned nixpkgs provides ${pkgs.nodejs_22.version}";
+          pnpmVersion = "11.25.0";
+          pnpmCli = pkgs.stdenvNoCC.mkDerivation {
+            pname = "pnpm";
+            version = pnpmVersion;
+            src = pkgs.fetchurl {
+              url = "https://registry.npmjs.org/pnpm/-/pnpm-${pnpmVersion}.tgz";
+              hash = "sha512-XN6SW08HX3Jetx+64YpC/+eEUkeJ8ZthxzHLhyHsKKruFg4BqNWvT+2ypCzb8wDv4j2zVrDUoXtNY+EfirfJVg==";
+            };
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            dontConfigure = true;
+            dontBuild = true;
+            dontPatchShebangs = true;
+            installPhase = ''
+              mkdir -p $out/lib/node_modules/pnpm $out/bin
+              cp -R . $out/lib/node_modules/pnpm/
+              makeWrapper ${nodeRuntime}/bin/node $out/bin/pnpm \
+                --add-flags "$out/lib/node_modules/pnpm/bin/pnpm.mjs"
+              makeWrapper ${nodeRuntime}/bin/node $out/bin/pnpx \
+                --add-flags "$out/lib/node_modules/pnpm/bin/pnpx.mjs"
+              ln -s pnpm $out/bin/pn
+              ln -s pnpx $out/bin/pnx
+            '';
+          };
 
           daggerVersion = "0.21.9";
           daggerSources = {
@@ -62,36 +97,33 @@
               librsvg
               libsoup_3
               patchelf
+              desktop-file-utils
+              shared-mime-info
+              gsettings-desktop-schemas
             ];
 
           darwinTauriDeps = with pkgs;
-            lib.optionals stdenv.isDarwin (
-              with pkgs.darwin.apple_sdk.frameworks; [
-                WebKit
-                AppKit
-                Security
-                CoreServices
-                Carbon
-                IOKit
-              ]
-            );
+            lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
         {
           devShells.default = pkgs.mkShell {
             buildInputs = [
               rustToolchain
-              pkgs.nodejs_22
-              pkgs.nodePackages.pnpm
+              nodeRuntime
+              pnpmCli
               daggerCli
               pkgs.watchexec
               pkgs.pkg-config
               pkgs.openssl
               pkgs.direnv
               pkgs.python3
-            ] ++ linuxTauriDeps ++ darwinTauriDeps;
+            ] ++ linuxTauriDeps ++ darwinTauriDeps
+            ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
-              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$HOME/.local/bin:$PATH"
+              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
+            '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+              export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
             '';
           };
         });

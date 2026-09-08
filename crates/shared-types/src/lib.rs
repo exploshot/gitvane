@@ -1,3 +1,36 @@
+pub mod provider;
+mod pull;
+pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
+pub mod recovery;
+
+pub use recovery::{
+    RebaseRecoveryEntry, RebaseRecoveryListing, RebaseRecoveryUnavailable,
+    RebaseRecoveryUnavailableReason,
+};
+
+pub mod submodule;
+
+pub use submodule::{
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleDirtyUnknown, SubmoduleEntry, SubmoduleHead,
+    SubmoduleIndexPin, SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing,
+    SubmoduleMetadata, SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal,
+    SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
+};
+
+pub mod durable;
+
+pub use durable::{
+    AppSettings, AppearanceSettings, ApplicationIdentity, GeneralSettings, StoreIdentity,
+    SurfaceDensity, WorkspaceSession, WorkspaceTab,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitIdentity {
+    pub name: String,
+    pub email: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Signature {
@@ -99,11 +132,22 @@ pub struct DiffLine {
     pub raw_content: Vec<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum HunkLineSelection {
+    WholeHunk,
+    Lines {
+        #[serde(rename = "lineIndices")]
+        line_indices: Vec<u32>,
+    },
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct HunkSelection {
     pub id: String,
+    pub lines: HunkLineSelection,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -120,7 +164,24 @@ pub struct DiffHunk {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct DiffFileSummary {
+    pub old_path: Option<String>,
+    pub new_path: Option<String>,
+    pub status: DiffFileStatus,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffFileStats {
+    Ready { path: String, additions: u32, deletions: u32, binary: bool },
+    Unavailable { path: String, reason: String },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct DiffFile {
+    pub context: Option<DiffContext>,
+    pub context_unavailable_reason: Option<String>,
     pub old_path: Option<String>,
     pub new_path: Option<String>,
     pub status: DiffFileStatus,
@@ -129,11 +190,85 @@ pub struct DiffFile {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffContext {
+    pub id: String,
+    pub target: DiffTarget,
+    pub old_path_bytes: Option<Vec<u8>>,
+    pub new_path_bytes: Option<Vec<u8>>,
+    pub old_line_count: u32,
+    pub new_line_count: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffContextRequest {
+    pub context: DiffContext,
+    pub old_start: u32,
+    pub new_start: u32,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum DiffTarget {
     WorkdirToIndex,
     IndexToHead,
-    TreeToTree { old_sha: String, new_sha: String },
+    #[serde(rename_all = "camelCase")]
+    TreeToTree {
+        old_sha: String,
+        new_sha: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    EmptyTreeToTree {
+        new_sha: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    TreeToWorkdir {
+        sha: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkingFileUnavailable {
+    Missing,
+    NotRegularFile,
+    Binary,
+    NotUtf8,
+    TooLarge,
+    UnsupportedPlatform,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkingFileVersion {
+    pub scope: String,
+    pub identity: String,
+    pub blob_oid: String,
+    pub mode: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum WorkingFileRead {
+    Editable { path: String, content: String, version: WorkingFileVersion },
+    Unavailable { path: String, reason: WorkingFileUnavailable },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkingFileSaveRequest {
+    pub path: String,
+    pub content: String,
+    pub version: WorkingFileVersion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkingFileSave {
+    pub path: String,
+    pub version: WorkingFileVersion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -275,44 +410,6 @@ pub struct CheckoutOutcome {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct RemoteDescriptor {
-    pub name: String,
-    pub fetch_url: Option<String>,
-    pub push_url: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct FetchOutcome {
-    pub remote_name: String,
-    pub updated_refs: Vec<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
-pub struct PushRequest {
-    pub remote_name: String,
-    pub branch_name: String,
-    pub set_upstream: bool,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum PushRefusalReason {
-    NonFastForward,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PushOutcome {
-    pub remote_name: String,
-    pub branch_name: String,
-    pub refusal_reason: Option<PushRefusalReason>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct BranchCreateRequest {
     pub branch_name: String,
@@ -325,3 +422,365 @@ pub struct BranchCreateRequest {
 pub struct BranchDeleteRequest {
     pub branch_name: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct JobId {
+    pub query_key: String,
+    pub sequence: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobCancellationPoint {
+    BeforeExecution,
+    ReadCheckpoint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobCancellationReason {
+    RequestedByUser,
+    SupersededByNewerRequest,
+    SchedulerShutdown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum JobPhase {
+    Queued,
+    Running,
+    Succeeded,
+    Cancelled { reason: JobCancellationReason, point: JobCancellationPoint },
+    Failed { detail: String },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProgress {
+    pub job: JobId,
+    pub phase: JobPhase,
+    pub completed_units: u32,
+    pub total_units: Option<u32>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct JobCancelRequest {
+    pub job: JobId,
+    pub reason: JobCancellationReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct GraphCursor {
+    pub snapshot_id: String,
+    pub position: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct GraphPageRequest {
+    pub cursor: Option<GraphCursor>,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphTruncation {
+    NodeBudgetExhausted,
+    ResponseSizeBudgetExhausted,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphPage {
+    pub snapshot_id: String,
+    pub nodes: Vec<CommitNode>,
+    pub next_cursor: Option<GraphCursor>,
+    pub has_more: bool,
+    pub truncation: Option<GraphTruncation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WorktreeInspectionComparison {
+    WorkdirToIndex,
+    IndexToHead,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeInspectionState {
+    pub path: String,
+    pub comparison: WorktreeInspectionComparison,
+    pub selected_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum GraphRevealTarget {
+    Commit { sha: String },
+    Worktree { path: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RepositorySurfaceTab {
+    History,
+    Changes,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryPaneLayout {
+    pub explorer_width: u32,
+    pub inspector_width: u32,
+    pub diff_height: u32,
+    pub explorer_collapsed: bool,
+    pub inspector_collapsed: bool,
+    pub diff_closed: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeViewState {
+    pub working_comparison: WorktreeInspectionComparison,
+    #[serde(default)]
+    pub graph_scroll_top: u32,
+    #[serde(default)]
+    pub diff_scroll_top: u32,
+    #[serde(default)]
+    pub diff_scroll_left: u32,
+    pub worktree_path: String,
+    pub surface: RepositorySurfaceTab,
+    pub search: String,
+    pub explorer_query: String,
+    pub graph_reveal: Option<GraphRevealTarget>,
+    pub selected_sha: Option<String>,
+    pub working_path: Option<String>,
+    pub working_row_key: Option<String>,
+    pub inspection: Option<WorktreeInspectionState>,
+    #[serde(default)]
+    pub pinned_ref: Option<String>,
+    pub layout: RepositoryPaneLayout,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteEntry {
+    pub name: String,
+    pub sanitized_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RefUpdate {
+    pub ref_name: String,
+    pub old_oid: String,
+    pub new_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct FetchRequest {
+    pub remote_name: String,
+    pub refspecs: Vec<String>,
+    pub prune: bool,
+    pub download_tags: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchOutcome {
+    pub remote_name: String,
+    pub updates: Vec<RefUpdate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct PushRequest {
+    pub remote_name: String,
+    pub branch_name: String,
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PushOutcome {
+    pub remote_name: String,
+    pub branch_name: String,
+    pub local_oid: String,
+    pub advertised_remote_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RebaseRecoveryPhase {
+    Replay,
+    Applying,
+    Committing,
+    Conflict,
+    Edit,
+    Publishing,
+    Aborted,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseRecovery {
+    pub plan: RebasePlan,
+    pub execution: RebaseExecution,
+    pub phase: RebaseRecoveryPhase,
+    pub can_continue: bool,
+    pub can_abort: bool,
+    pub detail: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct ResetRequest {
+    pub branch_name: String,
+    pub target_oid: String,
+    pub mode: ResetMode,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct BranchRenameRequest {
+    pub current_name: String,
+    pub new_name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CommitMoveDirection {
+    Older,
+    Newer,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum HistoryEdit {
+    Reword { commit_oid: String, message: String },
+    Drop { commit_oid: String },
+    Move { commit_oid: String, direction: CommitMoveDirection },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct RevertRequest {
+    pub commit_oid: String,
+    pub mainline_parent_index: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct PatchApplyRequest {
+    pub patch_text: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchApplyOutcome {
+    pub applied_paths: Vec<String>,
+    pub conflicted_paths: Vec<String>,
+    pub skipped_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct TagAnnotation {
+    pub message: String,
+    pub tagger: Signature,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct TagCreateRequest {
+    pub tag_name: String,
+    pub target_oid: String,
+    pub annotation: Option<TagAnnotation>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TagCreateOutcome {
+    pub tag_name: String,
+    pub tag_oid: String,
+    pub target_oid: String,
+    pub annotated: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeLockRequest {
+    pub worktree_path: String,
+    pub locked: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeRemoveWithBranchRequest {
+    pub worktree_path: String,
+    pub branch_name: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum DestructiveOperation {
+    ResetHard { branch_name: String, target_oid: String },
+    DropCommit { commit_oid: String },
+    RevertCommit { commit_oid: String, mainline_parent_index: u32 },
+    RemoveWorktreeWithBranch { worktree_path: String, branch_name: String },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum ConsequenceBlocker {
+    BranchCheckedOutElsewhere { worktree_path: String },
+    WorktreeIsCurrent,
+    WorktreeLocked,
+    BranchUnmerged { branch_name: String },
+    DirtyWorktree,
+    CommitOutsideRewritableRange { commit_oid: String },
+    MergeCommitUnsupported { commit_oid: String },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationConsequence {
+    pub operation: DestructiveOperation,
+    pub discarded_commits: Vec<CommitNode>,
+    pub deleted_refs: Vec<String>,
+    pub discarded_paths: Vec<String>,
+    pub changed_paths: Vec<String>,
+    pub removed_worktree_paths: Vec<String>,
+    pub truncated: bool,
+    pub blockers: Vec<ConsequenceBlocker>,
+}
+
+mod feedback;
+pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt};

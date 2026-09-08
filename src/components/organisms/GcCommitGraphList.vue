@@ -1,101 +1,190 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
-import { computeCommitGraphLayout, countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
-import {
-  COMMIT_GRAPH_LANE_WIDTH_PX,
-  COMMIT_GRAPH_OVERSCAN_ROWS,
-  COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS,
-  COMMIT_GRAPH_RAIL_WIDTH_PX,
-  COMMIT_ROW_HEIGHT_PX,
-} from '@/constants/graph'
+import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
+import { graphEdgeIndex } from '@/composables/graphEdgeIndex'
+import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
+import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
+import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
+import type { GraphWorktree } from '@/composables/useGraphWorktrees'
+import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
+import type { CommitActionRequest } from '@/constants/commitActions'
+import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
+import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
+import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
+import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
 
-const props = defineProps<{
-  commits: readonly CommitNode[]
-  refsBySha: ReadonlyMap<string, BranchRef[]>
-  selectedSha: string | null
-  now: number
-}>()
-
-const emit = defineEmits<{ select: [sha: string] }>()
-
-const containerRef = ref<HTMLDivElement | null>(null)
+const props = withDefaults(defineProps<{
+  commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
+  repositoryKey?: string | null; contextKey?: string | null; worktreeBranches?: readonly GraphRefWorktree[]; refActionPending?: boolean; refActionError?: string | null
+  revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
+  pinnedRef?: string | null; pinnedSha?: string | null
+}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null })
+const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number] }>()
+const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
-let resizeObserver: ResizeObserver | null = null
-
-const layout = computed(() => computeCommitGraphLayout(props.commits))
-const laneCount = computed(() => countCommitGraphLanes(layout.value))
-const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, laneCount.value * COMMIT_GRAPH_LANE_WIDTH_PX))
-const totalHeightPx = computed(() => props.commits.length * COMMIT_ROW_HEIGHT_PX)
-
-const visibleRange = computed(() => {
-  const first = Math.max(0, Math.floor(scrollTop.value / COMMIT_ROW_HEIGHT_PX) - COMMIT_GRAPH_OVERSCAN_ROWS)
-  const visibleCount = Math.ceil(viewportHeight.value / COMMIT_ROW_HEIGHT_PX) + COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS + COMMIT_GRAPH_OVERSCAN_ROWS * 2
-  const last = Math.min(props.commits.length, first + visibleCount)
-  return { first, last }
+let pendingReveal = false
+const revealUnavailable = ref(false)
+const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.query, props.pinnedSha))
+const worktreePathsByHead = computed(() => {
+  const byHead = new Map<string, string[]>()
+  for (const worktree of props.worktrees) {
+    const paths = byHead.get(worktree.headOid)
+    if (paths === undefined) byHead.set(worktree.headOid, [worktree.path])
+    else paths.push(worktree.path)
+  }
+  return byHead
 })
-
-const visibleRows = computed(() => layout.value.slice(visibleRange.value.first, visibleRange.value.last))
-
-const edgeRows = computed(() => layout.value.filter((row) => row.edges.some((edge) =>
-  Math.min(row.row, edge.parentRow) < visibleRange.value.last
-  && Math.max(row.row, edge.parentRow) >= visibleRange.value.first,
-)))
-
-watch([() => props.commits, viewportHeight], () => {
-  const maximumScrollTop = Math.max(0, totalHeightPx.value - viewportHeight.value)
-  scrollTop.value = Math.min(scrollTop.value, maximumScrollTop)
+const selectedWorktreeHead = computed(() => props.worktrees.find(tree => tree.path === props.selectedWorktree)?.headOid)
+const selectedWorktreeHasRow = computed(() => displayRows.value.some(row => row.kind === 'worktree' && row.worktree.path === props.selectedWorktree))
+function revealSelection(): void {
+  if (!pendingReveal || props.revealTarget === null) return
+  const target = props.revealTarget
+  let index = displayRows.value.findIndex(row => target.kind === 'commit'
+    ? row.kind === 'commit' && row.commit.sha === target.sha
+    : row.kind === 'worktree' && row.worktree.path === target.path)
+  if (index < 0 && target.kind === 'worktree') {
+    const head = props.worktrees.find(tree => tree.path === target.path)?.headOid
+    index = displayRows.value.findIndex(row => row.kind === 'commit' && row.commit.sha === head)
+  }
+  revealUnavailable.value = index < 0
+  if (index < 0 || viewportHeight.value <= 0 || containerRef.value === null) return
+  pendingReveal = false
+  const contextAbove = Math.min(COMMIT_ROW_HEIGHT_PX, Math.max(0, (viewportHeight.value - COMMIT_ROW_HEIGHT_PX) / 2))
+  const targetTop = index * COMMIT_ROW_HEIGHT_PX - contextAbove
+  scrollTop.value = Math.max(0, Math.min(targetTop, totalHeightPx.value - viewportHeight.value))
+  containerRef.value.scrollTop = scrollTop.value
+}
+const layout = computed(() => displayRows.value.map((row) => row.graph))
+const laneCount = computed(() => countCommitGraphLanes(layout.value))
+const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount.value) * COMMIT_GRAPH_LANE_WIDTH_PX))
+const totalHeightPx = computed(() => displayRows.value.length * COMMIT_ROW_HEIGHT_PX)
+const widths = computed(() => ({ ...props.widths, graph: Math.max(props.widths.graph, railWidthPx.value) }))
+const firstVisibleRow = computed(() => Math.max(0, Math.floor(scrollTop.value / COMMIT_ROW_HEIGHT_PX) - COMMIT_GRAPH_OVERSCAN_ROWS))
+const visibleRowCount = computed(() => Math.ceil(viewportHeight.value / COMMIT_ROW_HEIGHT_PX) + COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS + COMMIT_GRAPH_OVERSCAN_ROWS * 2)
+const visibleRange = computed(() => ({
+  first: firstVisibleRow.value, last: Math.min(displayRows.value.length, firstVisibleRow.value + visibleRowCount.value),
+}))
+const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
+const visibleGraphRows = computed(() => visibleRows.value.map((row) => row.graph))
+const indexedEdges = computed(() => graphEdgeIndex(layout.value))
+const edgeRows = computed(() => indexedEdges.value(visibleRange.value.first, visibleRange.value.last))
+watch(laneCount, count => emit('overflowLanes', Math.max(0, count - COMMIT_GRAPH_VISIBLE_LANE_LIMIT)), { immediate: true })
+watch(railWidthPx, (width) => emit('railWidth', width), { immediate: true })
+watch([displayRows, viewportHeight], () => {
+  scrollTop.value = Math.min(scrollTop.value, Math.max(0, totalHeightPx.value - viewportHeight.value))
   if (containerRef.value !== null) containerRef.value.scrollTop = scrollTop.value
 })
-
-function onScroll(event: Event): void {
-  scrollTop.value = (event.target as HTMLDivElement).scrollTop
+watch(() => props.query, () => {
+  scrollTop.value = 0
+  if (containerRef.value !== null) containerRef.value.scrollTop = 0
+})
+watch(() => props.revealTarget, target => {
+  pendingReveal = target !== null
+  revealUnavailable.value = false
+  revealSelection()
+}, { flush: 'post', immediate: true })
+watch([displayRows, viewportHeight], revealSelection, { flush: 'post' })
+function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLDivElement).scrollTop }
+const activeRefSha = ref<string | null>(null)
+const focusedKey = ref<string | null>(null)
+const focusedIndex = computed(() => {
+  const rows = displayRows.value
+  if (rows.length === 0) return -1
+  const key = focusedKey.value
+  const byKey = key === null ? -1 : rows.findIndex(row => row.key === key)
+  if (byKey >= 0) return byKey
+  const bySelection = rows.findIndex(row => row.kind === 'commit' && row.commit.sha === props.selectedSha)
+  return bySelection >= 0 ? bySelection : 0
+})
+const focusedRowMounted = computed(() => focusedIndex.value >= visibleRange.value.first && focusedIndex.value < visibleRange.value.last)
+function scrollRowIntoView(index: number): void {
+  const container = containerRef.value
+  if (container === null || viewportHeight.value <= 0) return
+  const top = index * COMMIT_ROW_HEIGHT_PX
+  const bottom = top + COMMIT_ROW_HEIGHT_PX
+  const target = top < scrollTop.value ? top : bottom > scrollTop.value + viewportHeight.value ? bottom - viewportHeight.value : scrollTop.value
+  scrollTop.value = Math.max(0, Math.min(target, Math.max(0, totalHeightPx.value - viewportHeight.value)))
+  container.scrollTop = scrollTop.value
 }
-
-watch(containerRef, (el) => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
-  if (el === null) return
-  viewportHeight.value = el.clientHeight
-  resizeObserver = new ResizeObserver((entries) => {
-    const entry = entries[0]
-    if (entry !== undefined) viewportHeight.value = entry.contentRect.height
-  })
-  resizeObserver.observe(el)
+async function focusRow(index: number): Promise<void> {
+  await nextTick()
+  containerRef.value?.querySelector<HTMLElement>(`[${COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE}="${index}"]`)?.focus()
+}
+function navigationTarget(key: string, index: number, count: number): number | null {
+  if (key === COMMIT_GRAPH_NAVIGATION_KEYS.down) return index + 1
+  if (key === COMMIT_GRAPH_NAVIGATION_KEYS.up) return index - 1
+  if (key === COMMIT_GRAPH_NAVIGATION_KEYS.first) return 0
+  if (key === COMMIT_GRAPH_NAVIGATION_KEYS.last) return count - 1
+  return null
+}
+function onKeydown(event: KeyboardEvent): void {
+  const rows = displayRows.value
+  const target = navigationTarget(event.key, focusedIndex.value, rows.length)
+  if (target === null || rows.length === 0) return
+  event.preventDefault()
+  const index = Math.max(0, Math.min(rows.length - 1, target))
+  const row = rows[index]
+  if (row === undefined) return
+  focusedKey.value = row.key
+  scrollRowIntoView(index)
+  void focusRow(index)
+}
+function onFocusIn(event: FocusEvent): void {
+  const attribute = (event.target as HTMLElement | null)?.closest(`[${COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE}]`)?.getAttribute(COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE)
+  if (attribute === null || attribute === undefined) {
+    const sha = (event.target as HTMLElement | null)?.closest('[data-commit-sha]')?.getAttribute('data-commit-sha')
+    const commit = displayRows.value.find(row => row.kind === 'commit' && row.commit.sha === sha)
+    if (commit !== undefined) focusedKey.value = commit.key
+    return
+  }
+  const row = displayRows.value[Number(attribute)]
+  if (row !== undefined) focusedKey.value = row.key
+}
+const scrollbarWidth = useScrollbarWidth(containerRef, (element, entries) => {
+  if (entries === null) {
+    viewportHeight.value = element.clientHeight
+    return
+  }
+  const entry = entries[0]
+  if (entry !== undefined) viewportHeight.value = entry.contentRect.height
 })
-
-onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-})
+watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: true })
 </script>
 
 <template>
-  <div ref="containerRef" class="h-full overflow-y-auto" @scroll="onScroll">
-    <div class="relative" :style="{ height: `${totalHeightPx}px` }">
-      <GcCommitGraphCanvas
-        :rows="visibleRows"
-        :edge-rows="edgeRows"
-        :row-height="COMMIT_ROW_HEIGHT_PX"
-        :row-offset="visibleRange.first"
-        :lane-count="laneCount"
-        class="absolute left-0"
-        :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, width: `${railWidthPx}px` }"
-      />
-      <GcCommitGraphRow
-        v-for="graphRow in visibleRows"
-        :key="graphRow.sha"
-        :commit="commits[graphRow.row]!"
-        :refs="refsBySha.get(graphRow.sha) ?? []"
-        :selected="graphRow.sha === selectedSha"
-        :now="now"
-        class="absolute right-0"
-        :style="{ top: `${graphRow.row * COMMIT_ROW_HEIGHT_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px`, left: `${railWidthPx}px` }"
-        @select="emit('select', $event)"
-      />
+  <div ref="containerRef" data-ui="history-scroll" class="relative h-full overflow-y-auto focus-visible:outline focus-visible:outline-ac"
+    role="group" :tabindex="displayRows.length > 0 && !focusedRowMounted ? 0 : -1" :aria-label="GRAPH_WORKSPACE_COPY.history"
+    @scroll="onScroll" @keydown="onKeydown" @focusin="onFocusIn">
+    <p v-if="revealUnavailable" role="status" class="sticky top-0 z-10 h-0 text-gc-12 text-tx2"><span class="absolute bg-panel p-gc-8">{{ GRAPH_WORKSPACE_COPY.revealUnavailable }}</span></p>
+    <p v-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
+    <div data-ui="history-content" class="relative" :style="{ height: `${totalHeightPx}px` }">
+      <GcCommitGraphCanvas :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"
+        class="absolute z-[1]" :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs}px` }" />
+      <template v-for="row in visibleRows" :key="row.key">
+        <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :refs="refsBySha.get(row.commit.sha) ?? []"
+          :repository-key="repositoryKey" :context-key="contextKey" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef"
+          @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
+          :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :now="now" :widths="widths" class="absolute inset-x-0"
+          :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
+          :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />
+        <GcUncommittedRow v-else :path="row.worktree.path" :branch-name="row.worktree.branchName" :change-count="row.worktree.changeCount"
+          :current="row.worktree.isCurrent" :selected="row.worktree.path === selectedWorktree" :widths="widths" class="absolute inset-x-0"
+          :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
+          :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('inspectWorktree', row.worktree.path)" />
+        <div v-if="row.graph.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT" class="absolute z-[2]" :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs + COMMIT_GRAPH_VISIBLE_LANE_LIMIT * COMMIT_GRAPH_LANE_WIDTH_PX}px` }">
+          <GcTooltip v-slot="{ describedBy }" :text="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)">
+            <button type="button" tabindex="-1" data-graph-overflow-node :data-original-lane="row.graph.lane" :aria-label="COMMIT_GRAPH_OVERFLOW_COPY.lane(row.graph.lane)" :aria-describedby="describedBy"
+              :style="{ width: `${COMMIT_GRAPH_LANE_WIDTH_PX}px`, height: `${COMMIT_ROW_HEIGHT_PX}px` }"
+              @click="row.kind === 'commit' ? emit('select', row.commit.sha) : emit('inspectWorktree', row.worktree.path)"><span class="sr-only">◇</span></button>
+          </GcTooltip>
+        </div>
+      </template>
     </div>
   </div>
 </template>

@@ -6,7 +6,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcConflictProgress from '@/components/atoms/GcConflictProgress.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
-import EmptyState from '@/components/molecules/EmptyState.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcConflictCaseNotice from '@/components/molecules/GcConflictCaseNotice.vue'
 import GcConflictFileRow from '@/components/molecules/GcConflictFileRow.vue'
 import GcConflictMergedEditor from '@/components/molecules/GcConflictMergedEditor.vue'
@@ -96,7 +96,7 @@ watch(() => props.repoPath, (repoPath) => {
           <p>{{ CONFLICT_COPY.errorHeading }}</p>
           <p v-if="error">{{ error.code }}: {{ error.message }}</p>
         </div>
-        <EmptyState v-else-if="conflicts.length === EMPTY_COUNT" icon="check" :line="CONFLICT_COPY.empty" data-conflict-empty />
+        <GcEmptyState v-else-if="conflicts.length === EMPTY_COUNT" icon="check" :line="CONFLICT_COPY.empty" data-conflict-empty />
         <p v-else-if="selectedRow === null" data-conflict-unselected class="p-gc-12 text-gc-13 text-tx3">{{ CONFLICT_COPY.noSelection }}</p>
         <template v-else>
           <GcConflictCaseNotice :kind="selectedRow.kind" :ancestor-present="selectedRow.conflict.ancestor !== null" :binary="selectedRow.binary" />

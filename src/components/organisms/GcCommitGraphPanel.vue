@@ -1,43 +1,300 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
-import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
+import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import { useCommitActions } from '@/composables/commitActions'
+import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
+import { graphPinFor, reconcileGraphPin, toggleGraphPin } from '@/composables/graphPin'
+import {
+  COMMIT_ACTION_COPY,
+  COMMIT_ACTION_IDS,
+  COMMIT_MESSAGE_SEPARATOR,
+  COMMIT_PROMPT_BY_ACTION,
+} from '@/constants/commitActions'
+import type { CommitActionPrompt, CommitActionRequest, CommitPromptKind } from '@/constants/commitActions'
+import {
+  CONFIRMED_RESET_MODE,
+  FIRST_MAINLINE_PARENT_INDEX,
+  HISTORY_ACTION_COPY,
+  RESET_MODE_BY_ACTION,
+} from '@/constants/historyActions'
+import type { ResetActionId } from '@/constants/historyActions'
+import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
+import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
+import { graphMinimumWidth, useGraphColumns } from '@/composables/useGraphColumns'
+import { collectGraphWorktrees } from '@/composables/useGraphWorktrees'
+import { useGraphPages } from '@/composables/useGraphPages'
+import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
+import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
+import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useRepositoryStore } from '@/stores/repository'
 
-defineProps<{ now: number }>()
-
+const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
+const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
 const store = useRepositoryStore()
-const { commitGraph, refsBySha, selectedSha, loadState, status } = storeToRefs(store)
-
-const changeCount = computed(() => status.value?.entries.length ?? 0)
-
+const navigation = useRepositoryNavigation()
+const refOperationPending = ref(false)
+const refOperationError = ref<string | null>(null)
+let refScopeEpoch = 0
+const refContextKey = computed(() => JSON.stringify([store.activeTabId, store.repoPath, store.loadGeneration]))
+const refWorktrees = computed(() => store.worktreeRows.map(row => ({ path: row.worktree.path, branchName: row.worktree.branchName })))
+const refActionPending = computed(() => refOperationPending.value || store.branchCheckoutPending || store.loadState !== 'ready'
+  || store.worktreeMutationPending || Object.values(store.stagingPending).some(Boolean))
+const refActionError = computed(() => refOperationError.value ?? store.branchCheckoutError?.message ?? null)
+const commits = useCommitActions(computed(() => store.repoPath), async () => { await store.refreshRepository() })
+const confirmation = useDestructiveConfirmation(computed(() => store.repoPath ?? ''))
+const prompt = ref<CommitActionPrompt | null>(null)
+const promptCopy = computed(() => prompt.value === null ? null : COMMIT_ACTION_COPY.prompts[prompt.value.kind])
+watch([() => store.activeTabId, () => store.repoPath], () => {
+  refScopeEpoch += 1
+  refOperationPending.value = false
+  refOperationError.value = null
+  commits.reset()
+  confirmation.cancel()
+  prompt.value = null
+})
+async function actOnRef(request: GraphRefRequest, action: 'switch' | 'openWorktree'): Promise<void> {
+  if (refActionPending.value) return
+  if (request.repositoryKey !== store.repoPath || request.contextKey !== refContextKey.value) return
+  if (store.worktreeLoadState !== 'ready') { refOperationError.value = GRAPH_REF_MENU_COPY.worktreesLoading; return }
+  const entry = resolveGraphRefEntry(request, store.refsBySha.get(request.sha) ?? [], refWorktrees.value)
+  if (entry === null || entry.action !== action) { refOperationError.value = GRAPH_REF_MENU_COPY.unavailable; return }
+  const epoch = refScopeEpoch
+  refOperationPending.value = true
+  refOperationError.value = null
+  try {
+    if (action === 'openWorktree' && entry.worktreePath !== null) {
+      await navigation.openPath(entry.worktreePath)
+    } else if (action === 'switch' && await store.checkoutBranch(entry.fullName)) {
+      if (epoch !== refScopeEpoch || store.currentBranch?.fullName !== entry.fullName) return
+      onSelect(store.currentBranch.targetSha)
+    }
+  } catch (reason: unknown) {
+    if (epoch === refScopeEpoch) refOperationError.value = reason instanceof Error ? reason.message : GRAPH_REF_MENU_COPY.failed
+  } finally {
+    if (epoch === refScopeEpoch) refOperationPending.value = false
+  }
+}
+const graphBySha = computed(() => new Map(store.commitGraph.map(node => [node.sha, node])))
+const pinnedRef = computed(() => graphPinFor(store.repoPath))
+const pinnedSha = computed(() => {
+  const fullName = pinnedRef.value
+  if (fullName === null) return null
+  for (const [sha, refs] of store.refsBySha) if (refs.some(entry => entry.fullName === fullName)) return sha
+  return null
+})
+watch([() => store.repoPath, () => store.refsBySha, () => store.loadState], ([path, refs, state]) => {
+  if (path === null || state !== 'ready') return
+  reconcileGraphPin(path, [...refs.values()].flat().map(entry => entry.fullName))
+})
+function mainlineCandidates(sha: string): MainlineCandidate[] {
+  const node = graphBySha.value.get(sha)
+  if (node === undefined) return []
+  return node.parents.map((oid, offset) => ({
+    index: offset + FIRST_MAINLINE_PARENT_INDEX,
+    oid,
+    summary: graphBySha.value.get(oid)?.summary ?? null,
+  }))
+}
+function commitMessageOf(sha: string): string {
+  const node = graphBySha.value.get(sha)
+  if (node === undefined) return ''
+  return node.body === null ? node.summary : `${node.summary}${COMMIT_MESSAGE_SEPARATOR}${node.body}`
+}
+function openPrompt(kind: CommitPromptKind, sha: string, text = ''): void {
+  commits.dismiss()
+  prompt.value = { kind, sha, text, annotation: '' }
+}
+function compareWithWorkingDirectory(sha: string): void {
+  store.selectUncommitted()
+  store.setDiffTarget({ kind: 'treeToWorkdir', sha })
+  void store.loadDiff()
+}
+async function resetCurrentBranch(sha: string, action: ResetActionId): Promise<void> {
+  const branch = store.currentBranch
+  if (branch === undefined) { commits.error.value = HISTORY_ACTION_COPY.refusals.detachedHead; return }
+  if (action === COMMIT_ACTION_IDS.resetHard) { confirmation.request({ kind: 'resetHard', branch_name: branch.name, target_oid: sha }); return }
+  await commits.resetBranchTo(branch.name, sha, RESET_MODE_BY_ACTION[action])
+}
+async function actOnCommit(request: CommitActionRequest): Promise<void> {
+  if (request.repositoryKey !== store.repoPath || request.contextKey !== refContextKey.value) return
+  const repo = store.repoPath
+  if (repo === null) { commits.error.value = HISTORY_ACTION_COPY.refusals.noRepository; return }
+  switch (request.action) {
+    case COMMIT_ACTION_IDS.createBranch:
+    case COMMIT_ACTION_IDS.tag:
+    case COMMIT_ACTION_IDS.annotatedTag: return openPrompt(COMMIT_PROMPT_BY_ACTION[request.action], request.sha)
+    case COMMIT_ACTION_IDS.editMessage:
+      return openPrompt(COMMIT_PROMPT_BY_ACTION[request.action], request.sha, commitMessageOf(request.sha))
+    case COMMIT_ACTION_IDS.resetSoft:
+    case COMMIT_ACTION_IDS.resetMixed:
+    case COMMIT_ACTION_IDS.resetHard: return resetCurrentBranch(request.sha, request.action)
+    case COMMIT_ACTION_IDS.drop: return confirmation.request({ kind: 'dropCommit', commit_oid: request.sha })
+    case COMMIT_ACTION_IDS.revert: {
+      const candidates = mainlineCandidates(request.sha)
+      if (candidates.length === 0) { commits.error.value = HISTORY_ACTION_COPY.refusals.commitNotLoaded; return }
+      return confirmation.request({ kind: 'revertCommit', commit_oid: request.sha, mainline_parent_index: FIRST_MAINLINE_PARENT_INDEX }, candidates)
+    }
+    case COMMIT_ACTION_IDS.moveDown: { await commits.moveCommitDown(request.sha); return }
+    case COMMIT_ACTION_IDS.compare: return compareWithWorkingDirectory(request.sha)
+    case COMMIT_ACTION_IDS.pin: {
+      if (request.fullName === null) { commits.error.value = COMMIT_ACTION_COPY.refusals.pinWithoutRef; return }
+      return toggleGraphPin(repo, request.fullName)
+    }
+  }
+}
+confirmation.onConfirmed(async (operation) => {
+  const succeeded = await (async () => {
+    switch (operation.kind) {
+      case 'resetHard': return commits.resetBranchTo(operation.branch_name, operation.target_oid, CONFIRMED_RESET_MODE)
+      case 'dropCommit': return commits.dropCommit(operation.commit_oid)
+      case 'revertCommit': return commits.revertCommit(operation.commit_oid, operation.mainline_parent_index)
+      case 'removeWorktreeWithBranch': throw new Error(COMMIT_ACTION_COPY.refusals.unsupportedOperation)
+    }
+  })()
+  if (!succeeded) throw new Error(commits.error.value ?? COMMIT_ACTION_COPY.failed)
+})
+function fieldValue(event: Event): string {
+  const field = event.target
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return field.value
+  return ''
+}
+function setPromptText(event: Event): void {
+  const opened = prompt.value
+  if (opened === null) return
+  prompt.value = { ...opened, text: fieldValue(event) }
+}
+function setPromptAnnotation(event: Event): void {
+  const opened = prompt.value
+  if (opened === null) return
+  prompt.value = { ...opened, annotation: fieldValue(event) }
+}
+async function submitPrompt(): Promise<void> {
+  const opened = prompt.value
+  if (opened === null) return
+  const copy = COMMIT_ACTION_COPY.prompts[opened.kind]
+  const text = opened.text.trim()
+  const annotation = opened.annotation.trim()
+  if (text.length === 0 || (copy.annotationField !== null && annotation.length === 0)) {
+    commits.error.value = HISTORY_ACTION_COPY.refusals.incompleteInput
+    return
+  }
+  const succeeded = await (async () => {
+    switch (opened.kind) {
+      case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.createBranch]: return commits.createBranchAt(text, opened.sha)
+      case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.editMessage]: return commits.rewordCommit(opened.sha, text)
+      case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.tag]: return commits.createTagAt(text, opened.sha, null)
+      case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.annotatedTag]:
+        return commits.createAnnotatedTagAt(text, opened.sha, annotation, props.now)
+    }
+  })()
+  if (succeeded) prompt.value = null
+}
+const pages = useGraphPages()
+const missingReveal = computed(() => {
+  const target = props.revealTarget
+  return target?.kind === 'commit' && !store.commitGraph.some(node => node.sha === target.sha) ? target.sha : null
+})
+async function locate(): Promise<void> {
+  const target = missingReveal.value
+  if (target !== null && await pages.loadMore(target)) {
+    if (props.revealTarget?.kind === 'commit' && props.revealTarget.sha === target) void store.selectCommit(target)
+  }
+}
+const { commitGraph, refsBySha, selectedSha, loadState, status, repoPath, worktreeRows, worktreeLoadState, stagingError } = storeToRefs(store)
+const { widths, requiredRail, availableWidth, resize } = useGraphColumns()
+const panelRef = ref<HTMLElement | null>(null)
+let resizeObserver: ResizeObserver | null = null
+const scrollbarWidth = ref(0)
+const overflowLanes = ref(0)
+watch([panelRef, scrollbarWidth], ([panel]) => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  if (panel === null) return
+  const measure = () => { availableWidth.value = Math.max(0, panel.clientWidth - scrollbarWidth.value) }
+  measure()
+  if (typeof ResizeObserver !== 'function') return
+  resizeObserver = new ResizeObserver(measure)
+  resizeObserver.observe(panel)
+})
+onBeforeUnmount(() => { resizeObserver?.disconnect() })
+const worktrees = computed(() => loadState.value === 'ready' ? collectGraphWorktrees(
+  worktreeLoadState.value === 'ready' ? worktreeRows.value : [], repoPath.value, stagingError.value === null ? status.value : null,
+) : [])
 function onSelect(sha: string): void {
+  emit('select', sha)
   void store.selectCommit(sha)
 }
 </script>
 
 <template>
-  <section class="flex min-w-0 flex-1 flex-col bg-bg">
-    <GcCommitGraphHeader />
-    <GcUncommittedRow
-      v-if="loadState === 'ready'"
-      :change-count="changeCount"
-      :selected="selectedSha === null"
-      @select="store.selectUncommitted()"
+  <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg">
+    <div class="flex shrink-0 items-center gap-gc-8 border-b border-bd px-gc-8 text-gc-12">
+      <button v-if="pages.more.value" :disabled="pages.busy.value || loadState !== 'ready'" @click="pages.loadMore()">{{ GRAPH_PAGES.more }}</button>
+      <button v-if="pages.busy.value" @click="pages.cancel()">{{ GRAPH_PAGES.cancel }}</button>
+      <button v-if="missingReveal !== null" :disabled="pages.busy.value || loadState !== 'ready'" @click="locate">{{ GRAPH_PAGES.locate }}</button>
+      <GcTooltip v-if="overflowLanes > 0" v-slot="{ describedBy }" :text="COMMIT_GRAPH_OVERFLOW_COPY.explanation">
+        <span tabindex="0" data-graph-overflow-summary :aria-describedby="describedBy" class="whitespace-nowrap text-amber">◇ {{ COMMIT_GRAPH_OVERFLOW_COPY.count(overflowLanes) }}</span>
+      </GcTooltip>
+      <span v-if="pages.message.value" role="status">{{ pages.message.value }}</span>
+      <button v-if="pages.error.value" :disabled="pages.busy.value || loadState !== 'ready'" @click="pages.restart">{{ GRAPH_PAGES.restart }}</button>
+      <span v-if="pages.error.value" role="alert" class="text-red">{{ pages.error.value }}</span>
+    </div>
+    <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
+      <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
+      <GcCommitGraphView class="min-h-0 flex-1">
+        <GcCommitGraphList :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
+          :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError"
+          @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')"
+          :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @commit-action="actOnCommit"
+          :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
+          @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" @overflow-lanes="overflowLanes = $event" />
+      </GcCommitGraphView>
+    </div>
+    <div v-if="commits.error.value !== null || commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">
+      <span v-if="commits.error.value !== null" role="alert" data-ui="commit-action.error" class="text-red">{{ commits.error.value }}</span>
+      <span v-else role="status" data-ui="commit-action.notice" class="text-tx2">{{ commits.notice.value }}</span>
+      <GcButton data-ui="commit-action.dismiss" @click="commits.dismiss()">{{ HISTORY_ACTION_COPY.close }}</GcButton>
+    </div>
+    <GcModal v-if="promptCopy !== null" open :title="promptCopy.title" @close="prompt = null">
+      <div class="flex flex-col gap-gc-8">
+        <label class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
+          {{ promptCopy?.field }}
+          <textarea v-if="promptCopy?.multiline === true" :value="prompt?.text" data-ui="commit-prompt.text" rows="4" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptText" />
+          <input v-else :value="prompt?.text" data-ui="commit-prompt.text" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptText">
+        </label>
+        <label v-if="(promptCopy?.annotationField ?? null) !== null" class="flex flex-col gap-gc-4 text-gc-12 text-tx2">
+          {{ promptCopy?.annotationField }}
+          <textarea :value="prompt?.annotation" data-ui="commit-prompt.annotation" rows="3" class="w-full rounded border border-bd bg-bg px-gc-6 py-gc-4 text-gc-13 text-tx" @input="setPromptAnnotation" />
+        </label>
+        <p v-if="commits.error.value !== null" data-ui="commit-prompt.error" class="text-gc-12 text-red">{{ commits.error.value }}</p>
+        <div class="flex gap-gc-8">
+          <GcButton data-ui="commit-prompt.cancel" @click="prompt = null">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
+          <GcButton variant="primary" data-ui="commit-prompt.submit" :disabled="commits.pending.value" @click="submitPrompt">{{ promptCopy?.submit }}</GcButton>
+        </div>
+      </div>
+    </GcModal>
+    <GcDestructiveConfirmation
+      v-if="confirmation.state.value !== null"
+      :operation="confirmation.state.value.operation"
+      :consequence="confirmation.state.value.consequence"
+      :mainline-candidates="confirmation.state.value.mainlineCandidates"
+      :selected-mainline-index="confirmation.state.value.selectedMainlineIndex"
+      :error="confirmation.state.value.error"
+      :pending="confirmation.state.value.pending"
+      @cancel="confirmation.cancel()"
+      @update:selected-mainline-index="confirmation.selectMainline($event)"
+      @confirm="confirmation.confirm()"
     />
-    <GcCommitGraphView class="min-h-0 flex-1">
-      <GcCommitGraphList
-        :commits="commitGraph"
-        :refs-by-sha="refsBySha"
-        :selected-sha="selectedSha"
-        :now="now"
-        class="min-h-0 flex-1"
-        @select="onSelect"
-      />
-    </GcCommitGraphView>
   </section>
 </template>

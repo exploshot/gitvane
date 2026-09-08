@@ -1,0 +1,87 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
+import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
+import { useRecentRepositories } from '@/composables/useRecentRepositories'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW } from '@/constants/shell'
+import { useRepositoryStore } from '@/stores/repository'
+
+enableAutoUnmount(afterEach)
+beforeEach(() => { localStorage.removeItem(RECENT_REPOSITORIES_KEY) })
+
+function mountRecent() {
+  const pinia = createPinia()
+  const recent = useRecentRepositories(pinia)
+  const repository = useRepositoryStore(pinia)
+  const wrapper = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
+  return { wrapper, recent, repository }
+}
+
+describe('GcRecentRepositories', () => {
+  it('filters saved repositories beyond the initial preview slice', async () => {
+    const { wrapper, recent } = mountRecent()
+    const paths = Array.from({ length: RECENT_REPOSITORIES_LIMIT }, (_, index) => `/work/repo-${index}`)
+    paths.forEach((path, index) => recent.recordRepository(path, index))
+    const population = recent.repositories.length
+    expect(population).toBeGreaterThan(RECENT_REPOSITORIES_PREVIEW)
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(RECENT_REPOSITORIES_PREVIEW)
+    const buried = paths[0]
+    if (buried === undefined) throw new Error('Fixture must seed at least one buried path')
+    expect(wrapper.text()).not.toContain('repo-0')
+
+    await wrapper.get('input[type="search"]').setValue('repo-0')
+
+    const matches = wrapper.findAllComponents(GcRepoCard)
+    expect(matches).toHaveLength(1)
+    expect(matches[0]!.text()).toContain('repo-0')
+    expect(matches[0]!.text()).toContain(buried)
+  })
+
+  it('shows a no-match empty state for a query outside the saved set', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+
+    await wrapper.get('input[type="search"]').setValue('does-not-exist')
+
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(0)
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.noMatches)
+  })
+
+  it('exposes a labeled, keyboard-operable search field and repository cards', async () => {
+    const { wrapper, recent } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    recent.recordRepository('/work/beta', 2)
+    await wrapper.vm.$nextTick()
+
+    const search = wrapper.get('input[type="search"]')
+    expect(search.attributes('aria-label')).toBe(WORKSPACE_COPY.filter)
+
+    const cards = wrapper.findAllComponents(GcRepoCard)
+    expect(cards.length).toBeGreaterThan(0)
+    for (const card of cards) {
+      const button = card.get('button')
+      expect(button.element.tagName).toBe('BUTTON')
+      expect(button.attributes('type')).toBe('button')
+      expect(button.attributes('aria-label')).toMatch(/^(Open repository|Resume): /)
+      expect(button.attributes('disabled')).toBeUndefined()
+    }
+  })
+
+  it('disables repository cards while a load is in flight to prevent a racing second open', async () => {
+    const { wrapper, recent, repository } = mountRecent()
+    recent.recordRepository('/work/alpha', 1)
+    await wrapper.vm.$nextTick()
+    repository.$patch({ loadState: 'loading' })
+    await wrapper.vm.$nextTick()
+
+    const button = wrapper.getComponent(GcRepoCard).get('button')
+    expect(button.attributes('disabled')).toBeDefined()
+  })
+})

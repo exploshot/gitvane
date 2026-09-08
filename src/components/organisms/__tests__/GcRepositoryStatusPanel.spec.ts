@@ -4,22 +4,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
-import GcRepositoryStatusGroup from '@/components/molecules/GcRepositoryStatusGroup.vue'
-import RepositoryView from '@/components/views/RepositoryView.vue'
+import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
+import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
+import { workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
-import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS, STATUS_CODE_LETTERS } from '@/constants/repositoryStatus'
+import { WORKING_TREE_COLUMN_IDS, WORKING_TREE_COPY } from '@/constants/workingTree'
 import type { RepositoryStatus } from '@/types/generated/bindings'
 
-const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus } = vi.hoisted(() => ({
+const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed,
+  fetchSubmodules, fetchSubmoduleInspection, cancelSubmoduleJob } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
   fetchBranches: vi.fn(),
   fetchRepositoryStatus: vi.fn(),
+  fetchRepositoryChangeTokenSeed: vi.fn(),
+  fetchSubmodules: vi.fn(),
+  fetchSubmoduleInspection: vi.fn(),
+  cancelSubmoduleJob: vi.fn(),
 }))
 
 vi.mock('@/composables/useRepository', () => ({
   fetchCommitGraph,
   fetchBranches,
   fetchRepositoryStatus,
+  fetchRepositoryChangeTokenSeed,
+  fetchSubmodules,
+  fetchSubmoduleInspection,
+  cancelSubmoduleJob,
 }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -38,12 +50,27 @@ const changedStatus: RepositoryStatus = {
     { path: 'ignored.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'ignored' },
   ],
 }
+const EXPECTED_ROWS_PER_GROUP = { staged: 2, unstaged: 2, untracked: 1 } as const
+const EXPECTED_ROW_COUNT = 5
+const EXPECTED_LIST_ITEM_COUNT = EXPECTED_ROW_COUNT + REPOSITORY_STATUS_GROUPS.length
+const SHARED_PATH = 'both.ts'
+const EXPECTED_SHARED_ROW_GROUPS = ['staged', 'unstaged'] as const
+const SCROLL_HOST_WIDTH_PX = 400
+const SCROLLBAR_WIDTH_PX = 15
 
 beforeEach(() => {
   fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchBranches.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: emptyStatus })
+  fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(null)
+  fetchSubmodules.mockReset().mockResolvedValue({ status: 'ok', data: { entries: [], truncation: null, issues: [] } })
+  fetchSubmoduleInspection.mockReset()
+  cancelSubmoduleJob.mockReset().mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
   localStorage.clear()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 function mountPanel() {
@@ -64,7 +91,7 @@ describe('GcRepositoryStatusPanel', () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ status: changedStatus, loadState: 'ready' })
     await nextTick()
-    expect(wrapper.findAll('li').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
     store.loadState = 'loading'
     await nextTick()
     expect(wrapper.get('section').attributes('aria-busy')).toBe('true')
@@ -72,51 +99,135 @@ describe('GcRepositoryStatusPanel', () => {
     expect(wrapper.findAll('li')).toHaveLength(0)
   })
 
-  it('renders a clean empty repository and all empty status sections', async () => {
+  it('keeps every working-tree row a direct list item of the scroll list', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ status: changedStatus, loadState: 'ready' })
+    await nextTick()
+    const list = wrapper.get('[data-ui="working-tree-scroll"]')
+    expect(list.element.tagName).toBe('UL')
+    const children = [...list.element.children]
+    expect(children.length).toBeGreaterThan(REPOSITORY_STATUS_GROUPS.length)
+    expect(children).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
+    expect(children.filter(child => child.tagName === 'LI')).toHaveLength(children.length)
+    const rowHosts = children.filter(child => child.querySelector('[data-working-tree-row]') !== null)
+    expect(rowHosts).toHaveLength(EXPECTED_ROW_COUNT)
+  })
+
+  it('collapses every empty group to nothing behind the shared column header', async () => {
     const { store, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
     expect(wrapper.text()).toContain(REPOSITORY_STATUS_COPY.clean)
-    const groups = wrapper.findAllComponents(GcRepositoryStatusGroup)
-    expect(groups.length).toBeGreaterThan(0)
-    expect(groups.map((group: VueWrapper<InstanceType<typeof GcRepositoryStatusGroup>>) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
-    for (const group of groups) {
-      expect(group.get('h2').text()).toBe(REPOSITORY_STATUS_COPY.groups[group.props('group')])
-      expect(group.text()).toContain(REPOSITORY_STATUS_COPY.emptyGroup)
-      expect(group.findAll('li')).toHaveLength(0)
+    const header = wrapper.get('[data-working-tree-header]')
+    const columns = header.findAll('[role="columnheader"]')
+    expect(columns).toHaveLength(WORKING_TREE_COLUMN_IDS.length)
+    expect(columns.map((column) => column.text())).toEqual(WORKING_TREE_COLUMN_IDS.map((column) => WORKING_TREE_COPY.columns[column]))
+    expect(REPOSITORY_STATUS_GROUPS.length).toBeGreaterThan(0)
+    for (const group of REPOSITORY_STATUS_GROUPS) {
+      expect(wrapper.findAll(`[data-status-group="${group}"]`)).toHaveLength(0)
+      expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.groups[group])
     }
+    expect(wrapper.findAllComponents(GcWorkingTreeRow)).toHaveLength(0)
   })
 
-  it('separates staged, unstaged and untracked changes and shows renames and conflicts', async () => {
+  it('expresses group membership per row at the History row height', async () => {
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
     const { store, wrapper } = mountPanel()
     await store.loadRepository(REPO_PATH)
     expect(fetchRepositoryStatus).toHaveBeenCalledTimes(1)
     expect(fetchRepositoryStatus).toHaveBeenCalledWith(REPO_PATH)
-    const groups = wrapper.findAllComponents(GcRepositoryStatusGroup)
-    expect(groups.length).toBeGreaterThan(0)
-    expect(groups.map((group: VueWrapper<InstanceType<typeof GcRepositoryStatusGroup>>) => group.props('group'))).toEqual(REPOSITORY_STATUS_GROUPS)
-    const staged = wrapper.get('[data-status-group="staged"]')
-    const unstaged = wrapper.get('[data-status-group="unstaged"]')
-    const untracked = wrapper.get('[data-status-group="untracked"]')
-    expect(staged.findAll('li')).toHaveLength(2)
-    expect(unstaged.findAll('li')).toHaveLength(2)
-    expect(untracked.findAll('li')).toHaveLength(1)
-    expect(staged.text()).toContain('both.ts')
-    expect(unstaged.text()).toContain('both.ts')
-    expect(staged.text()).toContain(REPOSITORY_STATUS_COPY.renamedPath('old.ts', 'renamed.ts'))
-    expect(unstaged.text()).toContain(REPOSITORY_STATUS_COPY.statuses.conflicted)
-    expect(untracked.text()).toContain('new.ts')
+    const rows = wrapper.findAllComponents(GcWorkingTreeRow)
+    expect(rows).toHaveLength(EXPECTED_ROW_COUNT)
+    expect(rows.map((row: VueWrapper<InstanceType<typeof GcWorkingTreeRow>>) => row.props('group')))
+      .toEqual(['staged', 'staged', 'unstaged', 'unstaged', 'untracked'])
+    for (const row of rows) {
+      expect(row.attributes('style')).toContain(`height: ${COMMIT_ROW_HEIGHT_PX}px`)
+    }
+    expect(REPOSITORY_STATUS_GROUPS.length).toBeGreaterThan(0)
+    for (const group of REPOSITORY_STATUS_GROUPS) {
+      expect(wrapper.findAll(`[data-status-group="${group}"]`)).toHaveLength(EXPECTED_ROWS_PER_GROUP[group])
+    }
+    const staged = wrapper.findAll('[data-status-group="staged"]')
+    expect(staged.map((row) => row.attributes('data-working-tree-row'))).toEqual(['both.ts', 'renamed.ts'])
+    expect(staged[1].text()).toContain(REPOSITORY_STATUS_COPY.renamedPath('old.ts', 'renamed.ts'))
+    expect(staged[0].get('[data-status-code]').text()).toBe(STATUS_CODE_LETTERS.added)
+    const unstaged = wrapper.findAll('[data-status-group="unstaged"]')
+    expect(unstaged.map((row) => row.attributes('data-working-tree-row'))).toEqual(['both.ts', 'conflict.ts'])
+    expect(unstaged[0].get('[data-status-code]').text()).toBe(STATUS_CODE_LETTERS.modified)
+    expect(unstaged[1].get('[data-status-code]').attributes('aria-label')).toBe(REPOSITORY_STATUS_COPY.statuses.conflicted)
+    const untracked = wrapper.findAll('[data-status-group="untracked"]')
+    expect(untracked.map((row) => row.attributes('data-working-tree-row'))).toEqual(['new.ts'])
+    expect(untracked[0].get('[data-status-code]').text()).toBe(STATUS_CODE_LETTERS.untracked)
     expect(wrapper.text()).not.toContain('ignored.ts')
     expect(wrapper.text()).not.toContain(REPOSITORY_STATUS_COPY.clean)
+  })
+
+  it('emits the selected path with its group and marks only that row', async () => {
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    const rows = wrapper.findAll('[data-working-tree-row]')
+    expect(rows).toHaveLength(EXPECTED_ROW_COUNT)
+    await rows[4].get('button').trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['new.ts', 'untracked']])
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('untracked', 'new.ts') })
+    const selected = wrapper.findAll('[data-selected="true"]')
+    expect(selected).toHaveLength(1)
+    expect(selected[0].attributes('data-working-tree-row')).toBe('new.ts')
+  })
+
+  it('marks only the clicked group when one path is both staged and unstaged', async () => {
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    const shared = wrapper.findAll(`[data-working-tree-row="${SHARED_PATH}"]`)
+    expect(shared).toHaveLength(EXPECTED_SHARED_ROW_GROUPS.length)
+    expect(shared.map((row) => row.attributes('data-status-group'))).toEqual([...EXPECTED_SHARED_ROW_GROUPS])
+    await shared[1].get('button').trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[SHARED_PATH, 'unstaged']])
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('unstaged', SHARED_PATH) })
+    const selected = wrapper.findAll('[data-selected="true"]')
+    expect(selected).toHaveLength(1)
+    expect(selected[0].attributes('data-working-tree-row')).toBe(SHARED_PATH)
+    expect(selected[0].attributes('data-status-group')).toBe('unstaged')
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('staged', SHARED_PATH) })
+    const restaged = wrapper.findAll('[data-selected="true"]')
+    expect(restaged).toHaveLength(1)
+    expect(restaged[0].attributes('data-status-group')).toBe('staged')
+  })
+
+  it('offsets the column header by the row list scrollbar width', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(SCROLL_HOST_WIDTH_PX)
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(SCROLL_HOST_WIDTH_PX - SCROLLBAR_WIDTH_PX)
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    await nextTick()
+    await nextTick()
+    await nextTick()
+    expect(wrapper.findAll('[data-working-tree-row]')).toHaveLength(EXPECTED_ROW_COUNT)
+    expect(wrapper.findAll('[data-ui="working-tree-scroll"]')).toHaveLength(1)
+    expect(wrapper.get('[data-working-tree-header]').attributes('style')).toContain(`margin-right: ${SCROLLBAR_WIDTH_PX}px`)
+  })
+
+  it('keeps a long error message reachable outside the row list', async () => {
+    const error = { code: 'status', message: 'Status unavailable' }
+    fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    expect(wrapper.findAll('[data-ui="working-tree-scroll"]')).toHaveLength(0)
+    const notices = wrapper.findAll('[data-ui="working-tree-notice"]')
+    expect(notices).toHaveLength(1)
+    expect(notices[0].classes()).toContain('overflow-y-auto')
+    expect(notices[0].text()).toContain(error.message)
   })
 
   it('surfaces a typed status IPC error after clearing previously rendered changes', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })
     await nextTick()
-    expect(wrapper.findAll('li').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
     const error = { code: 'status', message: 'Status unavailable' }
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
     await store.loadRepository(REPO_PATH)
@@ -141,7 +252,7 @@ describe('GcRepositoryStatusPanel', () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ loadState: 'ready', status: changedStatus })
     await nextTick()
-    expect(wrapper.findAll('li').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
     fetchRepositoryStatus.mockResolvedValue({
       status: 'ok',
       data: { ...emptyStatus, entries: [{ path: '<script>bad</script>', indexStatus: 'unknown' }] },
@@ -157,7 +268,7 @@ describe('GcRepositoryStatusPanel', () => {
   it('mounts the ready graph and working tree together through the view slot', async () => {
     const pinia = createPinia()
     const store = useRepositoryStore(pinia)
-    const wrapper = mount(RepositoryView, {
+    const wrapper = mount(GcRepositoryView, {
       global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
     })
     expect(wrapper.findComponent(GcRepositoryStatusPanel).exists()).toBe(true)
@@ -172,6 +283,38 @@ describe('GcRepositoryStatusPanel', () => {
     })
     await nextTick()
     expect(wrapper.getComponent({ name: 'GcCommitGraphList' }).props('commits')).toEqual(store.commitGraph)
-    expect(wrapper.getComponent(GcRepositoryStatusPanel).findAll('li').length).toBeGreaterThan(0)
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).findAll('li')).toHaveLength(EXPECTED_LIST_ITEM_COUNT)
+  })
+
+  it('stages and unstages the selected row from the plus and minus keys', async () => {
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    expect(wrapper.findAll('[data-working-tree-row]')).toHaveLength(EXPECTED_ROW_COUNT)
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('untracked', 'new.ts') })
+    await wrapper.get('section').trigger('keydown', { key: '+' })
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('staged', SHARED_PATH) })
+    await wrapper.get('section').trigger('keydown', { key: '-' })
+    expect(mutate).toHaveBeenCalledTimes(2)
+    expect(mutate).toHaveBeenLastCalledWith(SHARED_PATH, 'unstage')
+    await wrapper.setProps({ selectedKey: null })
+    await wrapper.get('section').trigger('keydown', { key: '+' })
+    expect(mutate).toHaveBeenCalledTimes(2)
+  })
+
+  it('mutates once when the row shortcut and the panel selection cover the same row', async () => {
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: changedStatus })
+    const { store, wrapper } = mountPanel()
+    await store.loadRepository(REPO_PATH)
+    const rows = wrapper.findAll('[data-working-tree-row]')
+    expect(rows).toHaveLength(EXPECTED_ROW_COUNT)
+    await wrapper.setProps({ selectedKey: workingTreeRowKey('untracked', 'new.ts') })
+    const mutate = vi.spyOn(store, 'mutateFile').mockResolvedValue(true)
+    await rows[4].trigger('keydown', { key: '+' })
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(mutate).toHaveBeenCalledWith('new.ts', 'stage')
   })
 })

@@ -5,7 +5,21 @@ import type { IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState 
 export const IPC_ERROR_CODES = [
   'repo', 'git', 'diff', 'staging', 'rebase', 'conflict', 'worktree',
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'unknown',
+  'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
+  'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
+  'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'view_state_recovery',
+  'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
+  'reset_refused', 'branch_rename_refused', 'tag_exists', 'tag_target_invalid',
+  'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
+  'revert_refused', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
+  'worktree_removal_partially_succeeded',
 ] as const satisfies readonly IpcErrorCode[]
+
+// NGG-221: fails typecheck the moment a Rust IpcErrorCode variant
+// (src-tauri/src/error.rs) has no matching entry above.
+type MissingIpcErrorCode = Exclude<IpcErrorCode, typeof IPC_ERROR_CODES[number]>
+const ipcErrorCodesAreExhaustive: MissingIpcErrorCode extends never ? true : never = true
+void ipcErrorCodesAreExhaustive
 
 export function isIpcErrorCode(value: string): value is IpcErrorCode {
   return (IPC_ERROR_CODES as readonly string[]).includes(value)

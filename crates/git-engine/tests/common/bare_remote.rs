@@ -72,7 +72,7 @@ impl BareRemoteFixture {
         {
             let tracking =
                 local.find_branch(MAIN_BRANCH, BranchType::Local).unwrap().upstream().unwrap();
-            assert_eq!(tracking.get().name(), Some(TRACKING_REF));
+            assert_eq!(tracking.get().name().unwrap(), TRACKING_REF);
         }
         Self { remote, local, root }
     }

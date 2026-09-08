@@ -1,5 +1,30 @@
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushRejection {
+    pub ref_name: String,
+    pub reason: String,
+}
+
+impl std::fmt::Display for PushRejection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} ({})", self.ref_name, self.reason)
+    }
+}
+
+fn render_push_rejections(rejections: &[PushRejection]) -> String {
+    rejections.iter().map(PushRejection::to_string).collect::<Vec<_>>().join(REJECTION_SEPARATOR)
+}
+
+fn remote_oid_display(oid: &Option<String>) -> &str {
+    match oid {
+        Some(oid) => oid,
+        None => "not advertised",
+    }
+}
+
+const REJECTION_SEPARATOR: &str = "; ";
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -70,20 +95,108 @@ pub enum Error {
     Commit { detail: String },
 
     #[error(
-        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {remote_oid}, local {local_oid})"
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",
+        remote_oid_display(remote_oid)
     )]
     PushNonFastForward {
         remote_name: String,
         branch_name: String,
-        remote_oid: String,
+        remote_oid: Option<String>,
         local_oid: String,
     },
+
+    #[error(
+        "push to '{remote_name}' was rejected by the remote: {}",
+        render_push_rejections(rejections)
+    )]
+    PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
 
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
+
+    #[error("access to '{path}' refused: inside the git directory")]
+    GitDirectoryAccessRefused { path: String },
+
+    #[error("access to '{path}' refused: not a regular file")]
+    NonRegularFileAccessRefused { path: String },
+
+    #[error("opening '{path}' refused: the file is executable")]
+    ExecutableFileAccessRefused { path: String },
+
+    #[error("graph page cursor for snapshot '{snapshot_id}' is invalid or expired: {detail}")]
+    GraphCursorRejected { snapshot_id: String, detail: String },
+
+    #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
+    JobCancelled { query_key: String, sequence: u32, reason: String },
+
+    #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
+    JobNotFound { query_key: String, sequence: u32 },
+
+    #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
+    SchedulerSaturated { queued: u32, capacity: u32 },
+
+    #[error("view state for worktree {worktree_path:?} could not be recovered: {detail}")]
+    ViewStateRecovery { worktree_path: PathBuf, detail: String },
+
+    #[error("working file '{path}' changed on disk since it was opened for editing")]
+    WorkingFileStale { path: String },
+
+    #[error("working file '{path}' cannot be edited: {reason}")]
+    WorkingFileUnsupported { path: String, reason: &'static str },
+
+    #[error("working file '{path}' was written but not confirmed: {detail}")]
+    WorkingFilePublished { path: String, detail: String },
+
+    #[error("working file '{path}' {operation} failed: {detail}")]
+    WorkingFile { operation: &'static str, path: String, detail: String },
+
+    #[error("reset of '{branch_name}' to {target_oid} refused: {detail}")]
+    ResetRefused { branch_name: String, target_oid: String, detail: String },
+
+    #[error("rename of branch '{branch_name}' refused: {detail}")]
+    BranchRenameRefused { branch_name: String, detail: String },
+
+    #[error("tag '{tag_name}' already exists")]
+    TagExists { tag_name: String },
+
+    #[error("tag '{tag_name}' target {target_oid} is invalid: {detail}")]
+    TagTargetInvalid { tag_name: String, target_oid: String, detail: String },
+
+    #[error("patch rejected: {detail}")]
+    PatchRejected { detail: String },
+
+    #[error("patch path '{path}' refused: {detail}")]
+    PatchPathRefused { path: String, detail: String },
+
+    #[error("patch application conflicted in {paths:?}")]
+    PatchConflict { paths: Vec<String> },
+
+    #[error("lock change for worktree '{worktree_path}' refused: {detail}")]
+    WorktreeLockRefused { worktree_path: String, detail: String },
+
+    #[error("revert of {commit_oid} refused: {detail}")]
+    RevertRefused { commit_oid: String, detail: String },
+
+    #[error("revert of {commit_oid} conflicted in {paths:?}")]
+    RevertConflict { commit_oid: String, paths: Vec<String> },
+
+    #[error(
+        "mainline parent {mainline_parent_index} names no parent of {commit_oid} \
+         (it has {parent_count})"
+    )]
+    RevertMainlineInvalid { commit_oid: String, mainline_parent_index: u32, parent_count: u32 },
+
+    #[error("history edit of {commit_oid} refused: {detail}")]
+    HistoryEditRefused { commit_oid: String, detail: String },
+
+    #[error(
+        "worktree '{worktree_path}' was removed, but branch '{branch_name}' could not be \
+         deleted: {detail}"
+    )]
+    WorktreeRemovalPartiallySucceeded { worktree_path: String, branch_name: String, detail: String },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

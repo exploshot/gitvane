@@ -9,13 +9,28 @@ name = "store"
 path = "src/lib.rs"
 
 [dependencies]
+serde = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 redb = { workspace = true }
 bincode = { workspace = true }
 sha2 = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+diesel = { workspace = true }
+diesel_migrations = { workspace = true }
+rusqlite = { workspace = true }
+getrandom = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
 
 [dev-dependencies]
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+diesel = { workspace = true }
+diesel_migrations = { workspace = true }

@@ -1,24 +1,32 @@
-use std::collections::HashSet;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::io::Read;
 
-use git2::{ObjectType, Oid, Repository, Sort};
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
 
 use crate::repository::{git_err, open_repository};
 
 const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
+const MAX_GRAPH_SEED_TIPS: usize = 10_000;
+const GRAPH_SHA1_HEX_BYTES: usize = 40;
+const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
+const FIND_COMMIT_OPERATION: &str = "find_commit";
 const FIND_WORKTREE_OPERATION: &str = "find_worktree";
 const LIST_WORKTREES_OPERATION: &str = "list_worktrees";
 const RESOLVE_REFERENCE_TIP_OPERATION: &str = "resolve_ref_tip";
 const COMMIT_METADATA_OPERATION: &str = "commit_metadata";
-const COMMIT_SIGNATURE_EMAIL_FIELD: &str = "signature email";
-const COMMIT_SIGNATURE_NAME_FIELD: &str = "signature name";
 const COMMIT_SUMMARY_FIELD: &str = "summary";
 const WORKTREE_HEAD_OPERATION: &str = "worktree_head";
 const WORKTREE_NAME_OPERATION: &str = "worktree_name";
 const WORKTREE_OPEN_OPERATION: &str = "open_worktree";
 const REFERENCE_NAME_OPERATION: &str = "reference_name";
 const REPOSITORY_ID_OPERATION: &str = "repository_id";
+const COMMIT_WINDOW_ORDER_OPERATION: &str = "commit_window_order";
+const CHILD_COUNT_UNDERFLOW_DETAIL: &str = "commit window child count underflowed";
+const ORDER_COVERAGE_DETAIL: &str = "commit window order did not cover every collected node";
+const ORDER_SLOT_DETAIL: &str = "commit window order visited a collected node twice";
 const HEAD_REF_NAME: &str = "HEAD";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +49,7 @@ impl CommitGraphSeedTip {
 pub struct CommitGraphRefSnapshot {
     repository_id: String,
     tips: Vec<CommitGraphSeedTip>,
+    shallow: HashSet<String>,
 }
 
 impl CommitGraphRefSnapshot {
@@ -51,6 +60,10 @@ impl CommitGraphRefSnapshot {
     pub fn tips(&self) -> &[CommitGraphSeedTip] {
         &self.tips
     }
+
+    pub fn shallow_boundaries(&self) -> impl Iterator<Item = &str> {
+        self.shallow.iter().map(String::as_str)
+    }
 }
 
 pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
@@ -58,32 +71,261 @@ pub fn get_commit_graph(repo_path: &str) -> Result<Vec<CommitNode>, Error> {
     get_commit_graph_from_snapshot(&snapshot)
 }
 
+#[derive(Debug)]
+pub struct CommitGraphBuild {
+    pub nodes: Vec<CommitNode>,
+    pub new_nodes: Vec<CommitNode>,
+}
+
 pub fn get_commit_graph_from_snapshot(
     snapshot: &CommitGraphRefSnapshot,
 ) -> Result<Vec<CommitNode>, Error> {
+    Ok(get_commit_graph_from_snapshot_with_cache(snapshot, Vec::new())?.nodes)
+}
+
+pub fn get_commit_graph_from_snapshot_with_cache(
+    snapshot: &CommitGraphRefSnapshot,
+    cached_nodes: Vec<CommitNode>,
+) -> Result<CommitGraphBuild, Error> {
     let repo = Repository::open(snapshot.repository_id())
         .map_err(|err| git_err(REPOSITORY_ID_OPERATION, err))?;
+    let mut cached = HashMap::new();
+    for node in cached_nodes {
+        Oid::from_str(&node.sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        if cached.insert(node.sha.clone(), node).is_some() {
+            return Err(Error::Validation {
+                reason: "commit cache returned a duplicate object".to_string(),
+            });
+        }
+    }
+    let mut frontier = CommitFrontier::seeded(&repo, snapshot, &cached)?;
+    let mut window = Vec::new();
+    let mut new_nodes = Vec::new();
+    while window.len() < MAX_COMMIT_GRAPH_NODES {
+        let Some(oid) = frontier.pop() else { break };
+        let node = match cached.get(&oid.to_string()) {
+            Some(node) => node.clone(),
+            None => {
+                let node = commit_node(&repo, oid)?;
+                new_nodes.push(node.clone());
+                node
+            }
+        };
+        frontier.offer_parents(&repo, &node, &cached)?;
+        window.push(node);
+    }
+    Ok(CommitGraphBuild { nodes: order_commit_window(window)?, new_nodes })
+}
 
-    let mut revwalk = repo.revwalk().map_err(|err| git_err("revwalk", err))?;
-    revwalk
-        .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
-        .map_err(|err| git_err("revwalk_sort", err))?;
+pub(crate) struct CommitFrontier {
+    visited: HashSet<Oid>,
+    heap: BinaryHeap<FrontierEntry>,
+    shallow: HashSet<String>,
+}
 
-    let mut pushed = HashSet::new();
-    for seed_tip in snapshot.tips() {
-        let oid = Oid::from_str(seed_tip.target_oid())
-            .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
-        if pushed.insert(oid) {
-            revwalk.push(oid).map_err(|err| git_err("revwalk_push", err))?;
+impl CommitFrontier {
+    pub(crate) fn seeded(
+        repo: &Repository,
+        snapshot: &CommitGraphRefSnapshot,
+        cached: &HashMap<String, CommitNode>,
+    ) -> Result<Self, Error> {
+        let mut frontier = Self {
+            visited: HashSet::new(),
+            heap: BinaryHeap::new(),
+            shallow: snapshot.shallow.clone(),
+        };
+        for tip in snapshot.tips() {
+            let oid = Oid::from_str(tip.target_oid())
+                .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;
+            frontier.offer(repo, oid, cached)?;
+        }
+        Ok(frontier)
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<Oid> {
+        self.heap.pop().map(|entry| entry.oid)
+    }
+
+    pub(crate) fn offer_parents(
+        &mut self,
+        repo: &Repository,
+        node: &CommitNode,
+        cached: &HashMap<String, CommitNode>,
+    ) -> Result<(), Error> {
+        if self.shallow.contains(&node.sha) {
+            return Ok(());
+        }
+        for parent_sha in &node.parents {
+            let parent_oid =
+                Oid::from_str(parent_sha).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+            self.offer(repo, parent_oid, cached)?;
+        }
+        Ok(())
+    }
+
+    fn offer(
+        &mut self,
+        repo: &Repository,
+        oid: Oid,
+        cached: &HashMap<String, CommitNode>,
+    ) -> Result<(), Error> {
+        if !self.visited.insert(oid) {
+            return Ok(());
+        }
+        let timestamp = match cached.get(&oid.to_string()) {
+            Some(node) => node.committer.timestamp,
+            None => repo
+                .find_commit(oid)
+                .map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?
+                .committer()
+                .when()
+                .seconds(),
+        };
+        self.heap.push(FrontierEntry { timestamp, sha: oid.to_string(), oid });
+        Ok(())
+    }
+}
+
+fn shallow_boundaries(repo: &Repository) -> Result<HashSet<String>, Error> {
+    if !repo.is_shallow() {
+        return Ok(HashSet::new());
+    }
+    let common = if repo.is_worktree() {
+        let path = repo.path().join("commondir");
+        let value = std::fs::read_to_string(&path).map_err(|error| Error::Repo {
+            operation: "graph_shallow_boundary",
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+        repo.path().join(value.trim_end_matches(['\r', '\n']))
+    } else {
+        repo.path().to_path_buf()
+    };
+    let path = common.join("shallow");
+    let limit = MAX_GRAPH_SEED_TIPS * (GRAPH_SHA1_HEX_BYTES + 1);
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take((limit + 1) as u64).read_to_string(&mut text))
+        .map_err(|error| Error::Repo {
+            operation: "graph_shallow_boundary",
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+    if text.len() > limit {
+        return Err(Error::Validation {
+            reason: "shallow boundaries exceed the graph budget".to_string(),
+        });
+    }
+    text.lines()
+        .map(|line| {
+            Oid::from_str(line)
+                .map(|oid| oid.to_string())
+                .map_err(|error| git_err("graph_shallow_boundary", error))
+        })
+        .collect()
+}
+
+struct FrontierEntry {
+    timestamp: i64,
+    sha: String,
+    oid: Oid,
+}
+
+impl PartialEq for FrontierEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.timestamp == other.timestamp && self.sha == other.sha
+    }
+}
+
+impl Eq for FrontierEntry {}
+
+impl PartialOrd for FrontierEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for FrontierEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.timestamp.cmp(&other.timestamp).then_with(|| self.sha.cmp(&other.sha))
+    }
+}
+
+fn order_error(detail: &str) -> Error {
+    Error::Git { operation: COMMIT_WINDOW_ORDER_OPERATION, detail: detail.to_string() }
+}
+
+pub(crate) fn order_commit_window(window: Vec<CommitNode>) -> Result<Vec<CommitNode>, Error> {
+    let order = topological_window_order(&window)?;
+    apply_window_order(window, &order)
+}
+
+fn topological_window_order(window: &[CommitNode]) -> Result<Vec<usize>, Error> {
+    let index_by_sha: HashMap<&str, usize> =
+        window.iter().enumerate().map(|(index, node)| (node.sha.as_str(), index)).collect();
+
+    let mut child_counts = vec![0usize; window.len()];
+    for node in window {
+        for parent_sha in &node.parents {
+            let Some(parent_index) = index_by_sha.get(parent_sha.as_str()).copied() else {
+                continue;
+            };
+            let count =
+                child_counts.get_mut(parent_index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+            *count = count.checked_add(1).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
         }
     }
 
-    let mut nodes = Vec::new();
-    for oid_result in revwalk.take(MAX_COMMIT_GRAPH_NODES) {
-        let oid = oid_result.map_err(|err| git_err("revwalk_next", err))?;
-        nodes.push(commit_node(&repo, oid)?);
+    let mut ready: BinaryHeap<(i64, &str, usize)> = window
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| child_counts.get(*index).copied() == Some(0))
+        .map(|(index, node)| (node.committer.timestamp, node.sha.as_str(), index))
+        .collect();
+
+    let mut order = Vec::with_capacity(window.len());
+    while let Some((_, _, index)) = ready.pop() {
+        let node = window.get(index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+        for parent_sha in &node.parents {
+            let Some(parent_index) = index_by_sha.get(parent_sha.as_str()).copied() else {
+                continue;
+            };
+            let count =
+                child_counts.get_mut(parent_index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+            let remaining = count.checked_sub(1).ok_or_else(|| Error::Git {
+                operation: COMMIT_WINDOW_ORDER_OPERATION,
+                detail: CHILD_COUNT_UNDERFLOW_DETAIL.to_string(),
+            })?;
+            *count = remaining;
+            if remaining == 0 {
+                let parent =
+                    window.get(parent_index).ok_or_else(|| order_error(ORDER_SLOT_DETAIL))?;
+                ready.push((parent.committer.timestamp, parent.sha.as_str(), parent_index));
+            }
+        }
+        order.push(index);
     }
-    Ok(nodes)
+
+    if order.len() != window.len() {
+        return Err(Error::Git {
+            operation: COMMIT_WINDOW_ORDER_OPERATION,
+            detail: ORDER_COVERAGE_DETAIL.to_string(),
+        });
+    }
+    Ok(order)
+}
+
+fn apply_window_order(window: Vec<CommitNode>, order: &[usize]) -> Result<Vec<CommitNode>, Error> {
+    let mut slots: Vec<Option<CommitNode>> = window.into_iter().map(Some).collect();
+    let mut ordered = Vec::with_capacity(slots.len());
+    for index in order {
+        let node = slots.get_mut(*index).and_then(Option::take).ok_or_else(|| Error::Git {
+            operation: COMMIT_WINDOW_ORDER_OPERATION,
+            detail: ORDER_SLOT_DETAIL.to_string(),
+        })?;
+        ordered.push(node);
+    }
+    Ok(ordered)
 }
 
 pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapshot, Error> {
@@ -100,7 +342,7 @@ pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapsh
         })
         .collect();
 
-    Ok(CommitGraphRefSnapshot { repository_id, tips })
+    Ok(CommitGraphRefSnapshot { repository_id, tips, shallow: shallow_boundaries(&repo)? })
 }
 
 struct SeedTip {
@@ -116,20 +358,19 @@ fn collect_seed_tips(repo: &Repository) -> Result<Vec<SeedTip>, Error> {
     for reference_result in references {
         let reference = reference_result.map_err(|err| git_err("reference", err))?;
         if reference.is_branch() || reference.is_remote() || reference.is_tag() {
-            let name = reference.name().ok_or_else(|| Error::Git {
-                operation: REFERENCE_NAME_OPERATION,
-                detail: "reference name is not UTF-8".to_string(),
-            })?;
+            let name = reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;
             collect_reference_seed(&reference, name, &mut seed_tips)?;
         }
     }
 
     let worktree_names = repo.worktrees().map_err(|err| git_err(LIST_WORKTREES_OPERATION, err))?;
     for worktree_name in worktree_names.iter() {
-        let worktree_name = worktree_name.ok_or_else(|| Error::Git {
-            operation: WORKTREE_NAME_OPERATION,
-            detail: "worktree name is not UTF-8".to_string(),
-        })?;
+        let worktree_name = worktree_name
+            .map_err(|err| git_err(WORKTREE_NAME_OPERATION, err))?
+            .ok_or_else(|| Error::Git {
+                operation: WORKTREE_NAME_OPERATION,
+                detail: "worktree name is missing".to_string(),
+            })?;
         let worktree = repo
             .find_worktree(worktree_name)
             .map_err(|err| git_err(FIND_WORKTREE_OPERATION, err))?;
@@ -177,26 +418,37 @@ fn collect_reference_seed(
             return Ok(())
         }
     };
+    if seed_tips.len() >= MAX_GRAPH_SEED_TIPS || name.len() > MAX_GRAPH_REFERENCE_BYTES {
+        return Err(Error::Validation {
+            reason: "repository exceeds the graph reference budget".to_string(),
+        });
+    }
     seed_tips.push(SeedTip { name: name.to_string(), target_oid: oid });
     Ok(())
 }
 
-fn commit_node(repo: &Repository, oid: Oid) -> Result<CommitNode, Error> {
-    let commit = repo.find_commit(oid).map_err(|err| git_err("find_commit", err))?;
+pub(crate) fn commit_node(repo: &Repository, oid: Oid) -> Result<CommitNode, Error> {
+    let commit = repo.find_commit(oid).map_err(|err| git_err(FIND_COMMIT_OPERATION, err))?;
 
-    let parents = commit.parent_ids().map(|id| id.to_string()).collect();
+    let parent_oids: Vec<Oid> = commit.parent_ids().collect();
+    let parents = parent_oids.iter().map(Oid::to_string).collect();
     let author = signature(&commit.author())?;
     let committer = signature(&commit.committer())?;
 
-    let summary = required_commit_metadata(commit.summary(), COMMIT_SUMMARY_FIELD)?;
-    let body = commit.body().map(|b| b.to_string());
+    let summary = required_commit_metadata(
+        commit.summary().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?,
+        COMMIT_SUMMARY_FIELD,
+    )?;
+    let body =
+        commit.body().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?.map(str::to_string);
 
-    Ok(CommitNode { sha: oid.to_string(), parents, author, committer, summary, body })
+    let node = CommitNode { sha: oid.to_string(), parents, author, committer, summary, body };
+    Ok(node)
 }
 
 fn signature(sig: &git2::Signature) -> Result<Signature, Error> {
-    let name = required_commit_metadata(sig.name(), COMMIT_SIGNATURE_NAME_FIELD)?;
-    let email = required_commit_metadata(sig.email(), COMMIT_SIGNATURE_EMAIL_FIELD)?;
+    let name = sig.name().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?.to_string();
+    let email = sig.email().map_err(|err| git_err(COMMIT_METADATA_OPERATION, err))?.to_string();
     let when = sig.when();
 
     Ok(Signature { name, email, timestamp: when.seconds(), offset_minutes: when.offset_minutes() })

@@ -4,15 +4,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
-import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
-import type { RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import { clearGraphPins } from '@/composables/graphPin'
+import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
+import type { EmittedCommitAction } from '@/constants/commitActions'
+import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
+import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
+import type { ConsequenceBlocker, OperationConsequence, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getDiff: vi.fn(),
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
+  listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
+  applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
 
@@ -30,7 +39,8 @@ const branch = makeBranch('main', childCommit.sha)
 
 beforeEach(() => {
   vi.resetAllMocks()
-  commands.getDiff.mockResolvedValue({ status: 'ok', data: [] })
+  navigation.openPath.mockResolvedValue(undefined)
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   localStorage.clear()
 })
 
@@ -45,22 +55,19 @@ function mountPanel() {
 }
 
 describe('GcCommitGraphPanel', () => {
-  it('always heads the table and withholds the working-tree row until the graph is ready', async () => {
+  it('passes real WIP snapshots into the virtualized list only when ready', async () => {
     const { store, wrapper } = mountPanel()
     expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)
-    expect(wrapper.findComponent(GcUncommittedRow).exists()).toBe(false)
-
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
     store.$patch({ loadState: 'loading' })
     await nextTick()
-    expect(wrapper.findComponent(GcUncommittedRow).exists()).toBe(false)
-
-    store.$patch({ loadState: 'ready', status })
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit, rootCommit], loadState: 'ready', status })
     await nextTick()
     expect(status.entries.length).toBeGreaterThan(0)
-    const uncommitted = wrapper.findComponent(GcUncommittedRow)
-    expect(uncommitted.exists()).toBe(true)
-    expect(uncommitted.props('changeCount')).toBe(status.entries.length)
-    expect(uncommitted.props('selected')).toBe(true)
+    const rows = wrapper.getComponent({ name: LIST_NAME }).props('worktrees')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ path: REPO_PATH, headOid: childCommit.sha, changeCount: status.entries.length, isCurrent: true })
   })
 
   it('feeds the virtualized list the graph, its refs and the selection', async () => {
@@ -87,28 +94,365 @@ describe('GcCommitGraphPanel', () => {
     await flushPromises()
 
     expect(store.selectedSha).toBe(childCommit.sha)
-    expect(commands.getDiff).toHaveBeenCalledTimes(1)
-    expect(commands.getDiff).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'treeToTree', old_sha: rootCommit.sha, new_sha: childCommit.sha,
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
     })
     expect(wrapper.getComponent({ name: LIST_NAME }).props('selectedSha')).toBe(childCommit.sha)
   })
 
-  it('returns to the working tree when the pinned row is chosen', async () => {
+  it('inspects worktree WIP without loading a different repository or clearing commit context', async () => {
     const { store, wrapper } = mountPanel()
-    store.$patch({
-      repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready', status,
-      selectedSha: childCommit.sha, selectedPath: 'src/main.ts',
-    })
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready', status, selectedSha: childCommit.sha, selectedPath: 'src/main.ts' })
+    const load = vi.spyOn(store, 'loadRepository')
     await nextTick()
+    wrapper.getComponent({ name: LIST_NAME }).vm.$emit('inspectWorktree', '/work/another')
+    expect(wrapper.emitted('inspectWorktree')).toEqual([['/work/another']])
+    expect(store.repoPath).toBe(REPO_PATH)
+    expect(store.selectedSha).toBe(childCommit.sha)
+    expect(store.selectedPath).toBe('src/main.ts')
+    expect(load).not.toHaveBeenCalled()
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
+  })
 
-    const uncommitted = wrapper.findComponent(GcUncommittedRow)
-    expect(uncommitted.props('selected')).toBe(false)
-    await uncommitted.trigger('click')
+  it('forwards search and worktree selection into the same graph list', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    await wrapper.setProps({ query: 'feature', selectedWorktree: '/work/feature' })
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    expect(list.props('query')).toBe('feature')
+    expect(list.props('selectedWorktree')).toBe('/work/feature')
+  })
 
-    expect(store.selectedSha).toBeNull()
-    expect(store.selectedPath).toBeNull()
-    expect(store.commitDiffFiles).toHaveLength(0)
-    expect(commands.getDiff).not.toHaveBeenCalled()
+  it('explains the overflow rail and clears its summary when all lanes fit', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    await nextTick()
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    list.vm.$emit('overflowLanes', 92)
+    await nextTick()
+    const summary = wrapper.get('[data-graph-overflow-summary]')
+    expect(wrapper.findAll('[data-graph-overflow-summary]')).toHaveLength(1)
+    expect(summary.attributes('tabindex')).toBe('0')
+    expect(summary.text()).toContain(COMMIT_GRAPH_OVERFLOW_COPY.count(92))
+    await summary.trigger('focusin')
+    await nextTick()
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(COMMIT_GRAPH_OVERFLOW_COPY.explanation)
+    list.vm.$emit('overflowLanes', 0)
+    await nextTick()
+    expect(wrapper.find('[data-graph-overflow-summary]').exists()).toBe(false)
+  })
+
+  it('keeps header and virtualized rows aligned after resizing a column', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    await nextTick()
+    const header = wrapper.getComponent(GcCommitGraphHeader)
+    header.vm.$emit('resize', 'refs', 240)
+    await nextTick()
+    const widths = header.props('widths')
+    expect(widths).toBeDefined()
+    if (widths === undefined) throw new Error('The graph header must receive shared widths')
+    expect(widths.refs).toBe(240)
+    expect(wrapper.getComponent({ name: LIST_NAME }).props('widths')).toEqual(widths)
   })
 })
+
+describe('graph ref actions', () => {
+  async function ready() {
+    const { store, wrapper } = mountPanel()
+    const candidate = makeBranch('candidate', childCommit.sha)
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], branches: [candidate], loadState: 'ready', worktreeLoadState: 'ready', status })
+    await nextTick()
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    const request = { repositoryKey: REPO_PATH, contextKey: list.props('contextKey'), sha: childCommit.sha, fullName: candidate.fullName, worktreePath: null }
+    return { store, wrapper, list, request, candidate }
+  }
+
+  it('switches an explicitly requested live ref using the existing guarded action', async () => {
+    const { store, wrapper, list, request, candidate } = await ready()
+    const checkout = vi.spyOn(store, 'checkoutBranch').mockImplementation(async () => {
+      store.branches = [{ ...candidate, isHead: true }]
+      return true
+    })
+    expect(checkout).not.toHaveBeenCalled()
+    list.vm.$emit('switchRef', request)
+    await flushPromises()
+    expect(checkout).toHaveBeenCalledTimes(1)
+    expect(checkout).toHaveBeenCalledWith(candidate.fullName)
+    expect(wrapper.emitted('select')).toEqual([[childCommit.sha]])
+  })
+
+  it('routes an occupied ref to its exact worktree and refuses checkout', async () => {
+    const { store, list, request, candidate } = await ready()
+    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]
+    await nextTick()
+    const checkout = vi.spyOn(store, 'checkoutBranch')
+    const occupied = { ...request, worktreePath: '/linked' }
+    list.vm.$emit('switchRef', occupied)
+    await flushPromises()
+    expect(checkout).not.toHaveBeenCalled()
+    list.vm.$emit('openRefWorktree', occupied)
+    await flushPromises()
+    expect(navigation.openPath).toHaveBeenCalledTimes(1)
+    expect(navigation.openPath).toHaveBeenCalledWith('/linked')
+    expect(checkout).not.toHaveBeenCalled()
+  })
+
+  it('rejects old generation, moved ref, mismatched worktree and busy requests', async () => {
+    const { store, list, request, candidate } = await ready()
+    const checkout = vi.spyOn(store, 'checkoutBranch')
+    store.loadGeneration += 1
+    await nextTick()
+    list.vm.$emit('switchRef', request)
+    const current = { ...request, contextKey: list.props('contextKey') }
+    store.branches = [{ ...candidate, targetSha: rootCommit.sha }]
+    list.vm.$emit('switchRef', current)
+    store.branches = [candidate]
+    list.vm.$emit('openRefWorktree', { ...current, worktreePath: '/invented' })
+    store.stagingPending = { fixture: true }
+    list.vm.$emit('switchRef', current)
+    await flushPromises()
+    expect(checkout).not.toHaveBeenCalled()
+    expect(navigation.openPath).not.toHaveBeenCalled()
+  })
+
+  it('keeps dirty refusal visible and prevents a second pending action', async () => {
+    const { store, list, request } = await ready()
+    let finish!: (result: boolean) => void
+    const checkout = vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    list.vm.$emit('switchRef', request)
+    await nextTick()
+    expect(list.props('refActionPending')).toBe(true)
+    list.vm.$emit('switchRef', request)
+    expect(checkout).toHaveBeenCalledTimes(1)
+    store.branchCheckoutError = { code: 'checkout', message: 'Local changes would be overwritten' }
+    finish(false)
+    await flushPromises()
+    expect(list.props('refActionPending')).toBe(false)
+    expect(list.props('refActionError')).toBe('Local changes would be overwritten')
+  })
+
+  it('does not select an old ref after a repository switch', async () => {
+    const { store, wrapper, list, request } = await ready()
+    let finish!: (result: boolean) => void
+    vi.spyOn(store, 'checkoutBranch').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    list.vm.$emit('switchRef', request)
+    store.repoPath = '/other'
+    await nextTick()
+    finish(true)
+    await flushPromises()
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+})
+
+describe('graph commit actions', () => {
+  beforeEach(() => { clearGraphPins() })
+  const headBranch = { ...branch, isHead: true }
+  const mergeCommit = { ...childCommit, sha: 'c'.repeat(40), parents: [childCommit.sha, rootCommit.sha] }
+
+  function consequence(blockers: ConsequenceBlocker[] = []): OperationConsequence {
+    return {
+      operation: { kind: 'dropCommit', commit_oid: childCommit.sha },
+      discardedCommits: [], deletedRefs: [], discardedPaths: [], changedPaths: [], removedWorktreePaths: [],
+      truncated: false, blockers,
+    }
+  }
+
+  async function ready(commitGraph = [childCommit, rootCommit]) {
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: commitGraph })
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [headBranch] })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, commitGraph, branches: [headBranch], loadState: 'ready', worktreeLoadState: 'ready', status })
+    await nextTick()
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    function act(action: EmittedCommitAction, sha = childCommit.sha, fullName: string | null = headBranch.fullName): void {
+      list.vm.$emit('commitAction', { repositoryKey: REPO_PATH, contextKey: list.props('contextKey'), sha, fullName, action })
+    }
+    return { store, wrapper, list, act }
+  }
+
+  function confirmationOf(wrapper: ReturnType<typeof mountPanel>['wrapper']) {
+    const modal = wrapper.findComponent(GcDestructiveConfirmation)
+    expect(modal.exists()).toBe(true)
+    return modal
+  }
+
+  it('previews a hard reset before it resets, and resets only after the preview is confirmed', async () => {
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    commands.resetBranch.mockResolvedValue({ status: 'ok', data: { commitOid: childCommit.sha } })
+    const { wrapper, act } = await ready()
+
+    act(COMMIT_ACTION_IDS.resetHard)
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledTimes(1)
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'resetHard', branch_name: headBranch.name, target_oid: childCommit.sha })
+    expect(commands.resetBranch).not.toHaveBeenCalled()
+
+    confirmationOf(wrapper).vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.resetBranch).toHaveBeenCalledTimes(1)
+    expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'hard' })
+  })
+
+  it('refuses to drop a commit the engine reports blockers for, even when confirm is pressed', async () => {
+    const blockers: ConsequenceBlocker[] = [{ kind: 'dirtyWorktree' }]
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence(blockers) })
+    const { wrapper, act } = await ready()
+
+    act(COMMIT_ACTION_IDS.drop)
+    await flushPromises()
+    expect(blockers.length).toBeGreaterThan(0)
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'dropCommit', commit_oid: childCommit.sha })
+    const modal = confirmationOf(wrapper)
+    expect(modal.props('consequence')?.blockers).toEqual(blockers)
+    modal.vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+  })
+
+  it('drops through HistoryEdit once a blocker-free preview is confirmed', async () => {
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: { steps: [], conflicts: [] } })
+    const { wrapper, act } = await ready()
+    act(COMMIT_ACTION_IDS.drop)
+    await flushPromises()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+    confirmationOf(wrapper).vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'drop', commit_oid: childCommit.sha })
+  })
+
+  it('builds revert mainline candidates from the loaded graph parents without extra IPC', async () => {
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    commands.revertCommit.mockResolvedValue({ status: 'ok', data: { commitOid: mergeCommit.sha } })
+    const { wrapper, act } = await ready([mergeCommit, childCommit, rootCommit])
+
+    act(COMMIT_ACTION_IDS.revert, mergeCommit.sha)
+    await flushPromises()
+    const candidates = confirmationOf(wrapper).props('mainlineCandidates')
+    expect(mergeCommit.parents.length).toBeGreaterThan(1)
+    expect(candidates).toHaveLength(mergeCommit.parents.length)
+    expect(candidates.map((candidate) => [candidate.index, candidate.oid, candidate.summary])).toEqual([
+      [FIRST_MAINLINE_PARENT_INDEX, childCommit.sha, childCommit.summary],
+      [FIRST_MAINLINE_PARENT_INDEX + 1, rootCommit.sha, rootCommit.summary],
+    ])
+    expect(commands.revertCommit).not.toHaveBeenCalled()
+
+    confirmationOf(wrapper).vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.revertCommit).toHaveBeenCalledWith(REPO_PATH, { commitOid: mergeCommit.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX })
+  })
+
+  it('resets soft and mixed directly and moves a commit toward the older end of the rebase plan', async () => {
+    commands.resetBranch.mockResolvedValue({ status: 'ok', data: { commitOid: childCommit.sha } })
+    commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: { steps: [], conflicts: [] } })
+    const { act } = await ready()
+
+    act(COMMIT_ACTION_IDS.resetSoft)
+    await flushPromises()
+    act(COMMIT_ACTION_IDS.resetMixed)
+    await flushPromises()
+    act(COMMIT_ACTION_IDS.moveDown)
+    await flushPromises()
+
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.resetBranch).toHaveBeenCalledTimes(2)
+    expect(commands.resetBranch).toHaveBeenNthCalledWith(1, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'soft' })
+    expect(commands.resetBranch).toHaveBeenNthCalledWith(2, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'mixed' })
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'move', commit_oid: childCommit.sha, direction: MOVE_COMMIT_DOWN_DIRECTION })
+    expect(MOVE_COMMIT_DOWN_DIRECTION).toBe('older')
+  })
+
+  it('compares the commit tree against the working directory through the diff target', async () => {
+    const { store, act } = await ready()
+    act(COMMIT_ACTION_IDS.compare)
+    await flushPromises()
+    expect(store.selectedSha).toBeNull()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, { kind: 'treeToWorkdir', sha: childCommit.sha })
+  })
+
+  it('pins and unpins the ref on the row without mutating it, and feeds the pin to the list', async () => {
+    const { list, act } = await ready()
+    expect(list.props('pinnedRef')).toBeNull()
+    act(COMMIT_ACTION_IDS.pin)
+    await nextTick()
+    expect(list.props('pinnedRef')).toBe(headBranch.fullName)
+    expect(list.props('pinnedSha')).toBe(childCommit.sha)
+    act(COMMIT_ACTION_IDS.pin)
+    await nextTick()
+    expect(list.props('pinnedRef')).toBeNull()
+    expect(list.props('pinnedSha')).toBeNull()
+    expect(commands.resetBranch).not.toHaveBeenCalled()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+    expect(commands.createBranch).not.toHaveBeenCalled()
+  })
+
+  it('refuses to pin a row that carries no ref', async () => {
+    const { wrapper, act } = await ready()
+    act(COMMIT_ACTION_IDS.pin, childCommit.sha, null)
+    await nextTick()
+    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(COMMIT_ACTION_COPY.refusals.pinWithoutRef)
+  })
+
+  it('creates a branch from the prompt the create-branch entry opens', async () => {
+    commands.createBranch.mockResolvedValue({ status: 'ok', data: null })
+    const { act } = await ready()
+    act(COMMIT_ACTION_IDS.createBranch)
+    await nextTick()
+    await typePrompt('feature/pin')
+    await clickPrompt()
+    expect(commands.createBranch).toHaveBeenCalledTimes(1)
+    expect(commands.createBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: 'feature/pin', startPoint: childCommit.sha })
+    expect(document.body.querySelector('[data-ui="commit-prompt.text"]')).toBeNull()
+  })
+
+  it('surfaces the missing identity instead of fabricating a tagger for an annotated tag', async () => {
+    commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
+    const { wrapper, act } = await ready()
+    act(COMMIT_ACTION_IDS.annotatedTag)
+    await nextTick()
+    await typePrompt('v1.0.0', 'Release one')
+    await clickPrompt()
+    expect(commands.getCommitIdentity).toHaveBeenCalledWith(REPO_PATH)
+    expect(commands.createTag).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(HISTORY_ACTION_COPY.refusals.identityUnavailable)
+  })
+
+  it('ignores a commit action addressed to a stale repository scope', async () => {
+    const { list, store } = await ready()
+    const staleKey = list.props('contextKey')
+    store.loadGeneration += 1
+    await nextTick()
+    expect(list.props('contextKey')).not.toBe(staleKey)
+    list.vm.$emit('commitAction', { repositoryKey: REPO_PATH, contextKey: staleKey, sha: childCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.drop })
+    list.vm.$emit('commitAction', { repositoryKey: '/other', contextKey: list.props('contextKey'), sha: childCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.drop })
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+  })
+})
+
+async function typePrompt(text: string, annotation: string | null = null): Promise<void> {
+  const field = document.body.querySelector('[data-ui="commit-prompt.text"]')
+  if (!(field instanceof HTMLInputElement) && !(field instanceof HTMLTextAreaElement)) throw new Error(HISTORY_ACTION_COPY.refusals.incompleteInput)
+  field.value = text
+  field.dispatchEvent(new Event('input'))
+  if (annotation !== null) {
+    const note = document.body.querySelector('[data-ui="commit-prompt.annotation"]')
+    if (!(note instanceof HTMLTextAreaElement)) throw new Error(HISTORY_ACTION_COPY.refusals.incompleteInput)
+    note.value = annotation
+    note.dispatchEvent(new Event('input'))
+  }
+  await nextTick()
+}
+
+async function clickPrompt(): Promise<void> {
+  const submit = document.body.querySelector('[data-ui="commit-prompt.submit"]')
+  if (!(submit instanceof HTMLElement)) throw new Error(HISTORY_ACTION_COPY.refusals.incompleteInput)
+  submit.click()
+  await flushPromises()
+}

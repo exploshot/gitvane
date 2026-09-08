@@ -1,6 +1,58 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+#[cfg(all(feature = "mcp-bridge", not(debug_assertions)))]
+compile_error!("The mcp-bridge feature is restricted to debug builds.");
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use tauri::{Emitter, Manager};
+
+#[cfg(all(feature = "mcp-bridge", debug_assertions))]
+mod mcp {
+    const ENABLED_ENV: &str = "GITVANE_MCP_ENABLED";
+    const TOKEN_ENV: &str = "GITVANE_MCP_TOKEN";
+    const TOKEN_HEX_LENGTH: usize = 64;
+    const BIND_ADDRESS: &str = "127.0.0.1";
+    const BASE_PORT: u16 = 19323;
+
+    pub(super) fn configure(
+        builder: tauri::Builder<tauri::Wry>,
+        global_tauri: bool,
+    ) -> shared_errors::Result<tauri::Builder<tauri::Wry>> {
+        match std::env::var(ENABLED_ENV) {
+            Err(std::env::VarError::NotPresent) => return Ok(builder),
+            Ok(value) if value == "1" => {}
+            _ => {
+                return Err(shared_errors::Error::Validation {
+                    reason: format!("{ENABLED_ENV} must be 1 when set"),
+                });
+            }
+        }
+        if !global_tauri {
+            return Err(shared_errors::Error::Validation {
+                reason: "MCP requires the explicit tauri.mcp.conf.json development overlay".into(),
+            });
+        }
+        let token = std::env::var(TOKEN_ENV).map_err(|_| shared_errors::Error::Validation {
+            reason: format!("{TOKEN_ENV} must contain a 64-character hexadecimal token"),
+        })?;
+        if token.len() != TOKEN_HEX_LENGTH || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(shared_errors::Error::Validation {
+                reason: format!("{TOKEN_ENV} must contain a 64-character hexadecimal token"),
+            });
+        }
+        Ok(builder.plugin(
+            tauri_plugin_mcp_bridge::Builder::new()
+                .bind_address(BIND_ADDRESS)
+                .base_port(BASE_PORT)
+                .build(),
+        ))
+    }
+}
+
+const NORMAL_EXIT_CODE: i32 = 0;
+const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 
 fn main() {
     let runtime = match tokio::runtime::Runtime::new() {
@@ -13,28 +65,177 @@ fn main() {
 
     let specta_builder = ngg::specta_builder();
 
-    let result = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            for window in app.webview_windows().values() {
+                if let Err(error) = window.set_focus() {
+                    eprintln!("cannot focus the existing window: {error}");
+                }
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(specta_builder.invoke_handler())
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                if let Some(service) = webview
+                    .app_handle()
+                    .try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+                {
+                    if let Err(error) = service.reset_owner(webview.window().label()) {
+                        eprintln!("repository watcher reload cleanup failed: {error}");
+                    }
+                }
+            }
+        })
         .manage(runtime)
+        .manage(std::sync::Arc::new(providers::OsCredentialSource)
+            as std::sync::Arc<dyn git_engine::CredentialSource>)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
                 .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
-            let store_handle = store::open_app_store(&app_data_dir)?;
+            let event_app = app.handle().clone();
+            app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
+                move |event| {
+                    event_app
+                        .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, event)
+                        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+                },
+            )));
+            for label in app.webview_windows().keys() {
+                app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+                    .reset_owner(label)?;
+            }
+            let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
+            app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
+            let store_handle = Arc::new(store::open_app_store(&app_data_dir)?);
+            let providers =
+                Arc::new(ngg::provider_commands::ProviderService::new(Arc::clone(&store_handle))?);
+            let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;
+            app.manage(providers);
+            app.manage(Arc::clone(&registry));
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                #[cfg(any(windows, target_os = "linux"))]
+                app.deep_link().register_all()?;
+                app.deep_link().on_open_url(move |event| {
+                    for url in event.urls() {
+                        let registry = Arc::clone(&registry);
+                        let raw = url.to_string();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) =
+                                ngg::oauth_commands::deliver_oauth_callback(&registry, &raw).await
+                            {
+                                eprintln!("provider sign-in callback rejected: {error}");
+                            }
+                        });
+                    }
+                });
+            }
+            let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
+            app.manage(Arc::new(graph_cache));
             let store_managed = app.manage(store_handle);
             if !store_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {
                     detail: "commit graph store state is already managed".to_string(),
                 }));
             }
+            let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+            let sql_managed = app.manage(sql_store);
+            if !sql_managed {
+                return Err(Box::new(shared_errors::Error::Ipc {
+                    detail: SQL_STORE_ALREADY_MANAGED.to_string(),
+                }));
+            }
             Ok(())
-        })
-        .run(tauri::generate_context!());
+        });
 
-    if let Err(err) = result {
-        eprintln!("fatal: tauri application exited with an error: {err}");
-        std::process::exit(1);
-    }
+    #[cfg(all(feature = "mcp-bridge", debug_assertions))]
+    let builder = match mcp::configure(builder, context.config().app.with_global_tauri) {
+        Ok(builder) => builder,
+        Err(err) => {
+            eprintln!("fatal: MCP development configuration rejected: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let app = match builder.build(context) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("fatal: tauri application failed to start: {err}");
+            std::process::exit(1);
+        }
+    };
+    let exiting = Arc::new(AtomicBool::new(false));
+    let drained = Arc::new(AtomicBool::new(false));
+    app.run(move |app, event| match event {
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            if drained.load(Ordering::Acquire) {
+                return;
+            }
+            api.prevent_exit();
+            if exiting.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            for window in app.webview_windows().values() {
+                if let Err(error) = window.set_title("GitVane — Finishing Git operations…") {
+                    eprintln!("cannot display Git shutdown status: {error}");
+                }
+            }
+            let app = app.clone();
+            let drained = Arc::clone(&drained);
+            let exiting = Arc::clone(&exiting);
+            tauri::async_runtime::spawn(async move {
+                match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
+                    Ok(()) => {
+                        let cache = Arc::clone(
+                            app.state::<Arc<ngg::graph_cache::GraphCacheService>>().inner(),
+                        );
+                        match tauri::async_runtime::spawn_blocking(move || cache.shutdown()).await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => eprintln!("graph cache shutdown failed: {error}"),
+                            Err(error) => eprintln!("graph cache shutdown worker failed: {error}"),
+                        }
+                        drained.store(true, Ordering::Release);
+                        match code {
+                            Some(code) => app.exit(code),
+                            None => app.exit(NORMAL_EXIT_CODE),
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Git job shutdown failed: {}", error.message);
+                        exiting.store(false, Ordering::Release);
+                        for window in app.webview_windows().values() {
+                            if let Err(title_error) =
+                                window.set_title("GitVane — Git shutdown failed; retry closing")
+                            {
+                                eprintln!("cannot display Git shutdown failure: {title_error}");
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
+            if let Some(service) =
+                app.try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+            {
+                if let Err(error) = service.unsubscribe_owner(&label) {
+                    eprintln!("repository watcher window cleanup failed: {error}");
+                }
+            }
+        }
+        tauri::RunEvent::Exit => {
+            if let Err(error) =
+                app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>().shutdown()
+            {
+                eprintln!("repository watcher shutdown failed: {error}");
+            }
+        }
+        _ => {}
+    });
 }

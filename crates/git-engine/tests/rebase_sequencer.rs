@@ -8,8 +8,7 @@ use std::{
 
 use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
-use shared_types::{RebaseAction, RebasePlan};
-use tempfile::TempDir;
+use shared_types::{RebaseAction, RebasePause, RebasePlan};
 
 const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
 const EXPECTED_EXECUTED_STEP_COUNT: u32 = 4;
@@ -22,9 +21,18 @@ const THIRD_STEP_POSITION: usize = 2;
 const FOURTH_STEP_POSITION: usize = 3;
 const MINIMUM_PLAN_POPULATION: usize = 1;
 const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
-const SEQUENCER_MARKER_FILE: &str = ".ngg-rebase-sequencer";
+const SEQUENCER_ROOT_DIRECTORY: &str = "ngg-rebase-sequencers";
+const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
+const SHORT_MARKER_CONTENT: &str = "ngg";
+const EQUAL_LENGTH_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v2";
 const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
+const INVALID_RECOVERY_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
+const EARLIER_LOCATION_DETAIL: &str =
+    "earlier temporary session or different repository location requires explicit migration";
+const REBASE_EXECUTE_STEP: &str = "execute_plan";
+const WORKTREE_CONFIG_KEY: &str = "core.worktree";
+const FIRST_CONTINUATION_STEP: u32 = 0;
 
 struct Fixture {
     path: PathBuf,
@@ -112,22 +120,27 @@ fn blob_contents(repository: &Repository, commit_oid: Oid, path: &str) -> Vec<u8
     repository.find_blob(entry.id()).expect("tree entry must be a blob").content().to_vec()
 }
 
-fn retained_sequencer_directory() -> TempDir {
-    tempfile::Builder::new()
-        .prefix(SEQUENCER_DIRECTORY_PREFIX)
-        .tempdir()
-        .expect("retained sequencer directory must be creatable")
+fn sequencer_root_path(fixture: &Fixture) -> PathBuf {
+    fixture
+        .repository
+        .path()
+        .canonicalize()
+        .expect("fixture git directory must canonicalize")
+        .join(SEQUENCER_ROOT_DIRECTORY)
 }
 
-fn retained_sequencer_directory_with_prefix(prefix: &str) -> TempDir {
-    tempfile::Builder::new()
-        .prefix(prefix)
-        .tempdir()
-        .expect("retained sequencer directory must be creatable")
+fn created_sequencer_root(fixture: &Fixture) -> PathBuf {
+    let root = sequencer_root_path(fixture);
+    fs::create_dir_all(&root).expect("sequencer root must be creatable");
+    root
+}
+
+fn sequencer_path_in(root: &Path, name: &str) -> PathBuf {
+    root.join(format!("{SEQUENCER_DIRECTORY_PREFIX}{name}"))
 }
 
 fn write_sequencer_marker(path: &Path, contents: &str) {
-    fs::write(path.join(SEQUENCER_MARKER_FILE), contents)
+    fs::write(path.join(PRIVATE_SEQUENCER_MARKER_FILE), contents)
         .expect("sequencer marker must be writable");
 }
 
@@ -136,35 +149,51 @@ fn initialize_sequencer_repository(path: &Path) {
     write_sequencer_marker(path, SEQUENCER_MARKER_CONTENT);
 }
 
-fn assert_cleanup_rejected_and_target_retained(input: &Path, target: &Path) {
-    let error = git_engine::cleanup_rebase_sequencer(input)
+fn created_sequencer_repository(root: &Path, name: &str) -> PathBuf {
+    let path = sequencer_path_in(root, name);
+    fs::create_dir(&path).expect("sequencer directory must be creatable");
+    initialize_sequencer_repository(&path);
+    path
+}
+
+fn pause_for(sequencer_path: &Path) -> RebasePause {
+    RebasePause {
+        sequencer_path: sequencer_path.to_string_lossy().into_owned(),
+        edit_commit_oid: String::new(),
+        next_step_index: FIRST_CONTINUATION_STEP,
+    }
+}
+
+fn assert_session_cleanup_rejected(
+    fixture: &Fixture,
+    input: &Path,
+    target: &Path,
+    expected_detail: &str,
+) {
+    let error = git_engine::cleanup_rebase_session(fixture_path(fixture), pause_for(input))
         .expect_err("invalid retained sequencer path must be rejected");
     match error {
-        Error::Validation { reason } => {
-            assert_eq!(reason, INVALID_SEQUENCER_DIRECTORY_DETAIL);
+        Error::Rebase { step, detail } => {
+            assert_eq!(step, REBASE_EXECUTE_STEP, "unexpected rejecting rebase step");
+            assert!(detail.contains(expected_detail), "unexpected rejection detail: {detail}");
         }
         other => panic!("expected sequencer validation rejection, got {other:?}"),
     }
     assert!(target.exists(), "rejected cleanup must preserve the target directory");
 }
 
-fn test_output_directory() -> TempDir {
-    let current_executable = std::env::current_exe().expect("test executable path must resolve");
-    let output_directory =
-        current_executable.parent().expect("test executable must have an output directory");
-    let directory = tempfile::Builder::new()
-        .prefix(SEQUENCER_DIRECTORY_PREFIX)
-        .tempdir_in(output_directory)
-        .expect("external target directory must be creatable");
-    let temporary_root =
-        std::env::temp_dir().canonicalize().expect("OS temporary root must canonicalize");
-    let external_path =
-        directory.path().canonicalize().expect("external target directory must canonicalize");
-    assert!(
-        !external_path.starts_with(&temporary_root),
-        "test output directory must be outside the OS temporary root"
-    );
-    directory
+fn sequencer_recoveries(
+    repo_path: &str,
+) -> Result<Vec<shared_types::RebaseRecovery>, shared_errors::Error> {
+    let listing = git_engine::list_rebase_recoveries(repo_path)?;
+    Ok(listing
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            shared_types::RebaseRecoveryEntry::Available(recovery) => Some(recovery),
+            shared_types::RebaseRecoveryEntry::Unavailable(_) => None,
+        })
+        .collect())
 }
 
 #[test]
@@ -329,7 +358,7 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
 }
 
 #[test]
-fn execute_rebase_plan_retains_a_conflict_sequencer_until_cleanup() {
+fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
     let fixture = linear_fixture("conflict-state");
     let mut plan = git_engine::build_rebase_plan(
         fixture_path(&fixture),
@@ -368,159 +397,243 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_cleanup() {
                 sequencer_index.has_conflicts(),
                 "retained sequencer index must report conflicts"
             );
-            git_engine::cleanup_rebase_sequencer(&sequencer_path)
-                .expect("retained sequencer repository must be cleanable");
-            assert!(!sequencer_path.exists(), "cleaned sequencer directory must no longer exist");
+            let recoveries = sequencer_recoveries(fixture_path(&fixture))
+                .expect("conflict recovery must be discoverable");
+            let pause = recoveries[0].execution.pause.clone().expect("conflict pause must exist");
+            drop(sequencer_index);
+            drop(sequencer_repository);
+            git_engine::cleanup_rebase_session(fixture_path(&fixture), pause)
+                .expect("explicit source-bound cleanup must remove retained conflict");
+            assert!(!sequencer_path.exists(), "explicitly cleaned sequencer must be gone");
+            assert!(sequencer_recoveries(fixture_path(&fixture))
+                .expect("journal remains readable")
+                .is_empty());
         }
         other => panic!("expected durable rebase conflict, got {other:?}"),
     }
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_directory_outside_the_os_temp_root() {
-    let external_directory = test_output_directory();
-    initialize_sequencer_repository(external_directory.path());
+fn cleanup_rebase_session_rejects_a_directory_outside_the_sequencer_root() {
+    let fixture = linear_fixture("cleanup-outside-root");
+    created_sequencer_root(&fixture);
+    let external = tempfile::tempdir().expect("external directory must be creatable");
+    let sequencer = created_sequencer_repository(external.path(), "outside-root");
 
-    assert_cleanup_rejected_and_target_retained(
-        external_directory.path(),
-        external_directory.path(),
+    assert_session_cleanup_rejected(&fixture, &sequencer, &sequencer, EARLIER_LOCATION_DETAIL);
+}
+
+#[test]
+fn cleanup_rebase_session_rejects_a_nested_directory_under_the_sequencer_root() {
+    let fixture = linear_fixture("cleanup-nested");
+    let root = created_sequencer_root(&fixture);
+    let nested_parent = root.join("nested");
+    fs::create_dir(&nested_parent).expect("nested parent must be creatable");
+    let sequencer = created_sequencer_repository(&nested_parent, "nested");
+
+    assert_session_cleanup_rejected(&fixture, &sequencer, &sequencer, EARLIER_LOCATION_DETAIL);
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_rebase_session_rejects_a_sequencer_symlink_to_an_external_target() {
+    let fixture = linear_fixture("cleanup-symlink");
+    let root = created_sequencer_root(&fixture);
+    let external = tempfile::tempdir().expect("external directory must be creatable");
+    initialize_sequencer_repository(external.path());
+    let input = sequencer_path_in(&root, "symlink");
+    symlink(external.path(), &input).expect("sequencer symlink must be creatable");
+
+    assert_session_cleanup_rejected(
+        &fixture,
+        &input,
+        external.path(),
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_rebase_session_rejects_a_symlinked_sequencer_root() {
+    let fixture = linear_fixture("cleanup-root-symlink");
+    let root = sequencer_root_path(&fixture);
+    let external = tempfile::tempdir().expect("external root must be creatable");
+    let sequencer = created_sequencer_repository(external.path(), "root-symlink");
+    symlink(external.path(), &root).expect("sequencer root symlink must be creatable");
+    let input = sequencer_path_in(&root, "root-symlink");
+
+    assert_session_cleanup_rejected(&fixture, &input, &sequencer, INVALID_RECOVERY_DETAIL);
+}
+
+#[test]
+fn cleanup_rebase_session_rejects_a_prefixed_directory_without_a_marker() {
+    let fixture = linear_fixture("cleanup-no-marker");
+    let root = created_sequencer_root(&fixture);
+    let sequencer = sequencer_path_in(&root, "no-marker");
+    fs::create_dir(&sequencer).expect("sequencer directory must be creatable");
+    Repository::init(&sequencer).expect("sequencer repository must initialize");
+
+    assert_session_cleanup_rejected(
+        &fixture,
+        &sequencer,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
     );
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_nested_temp_directory() {
-    let outer_directory = tempfile::tempdir().expect("outer directory must be creatable");
-    let nested_directory = outer_directory.path().join(SEQUENCER_DIRECTORY_PREFIX);
-    fs::create_dir(&nested_directory).expect("nested sequencer directory must be creatable");
-    initialize_sequencer_repository(&nested_directory);
+fn cleanup_rebase_session_rejects_a_marker_of_wrong_length_or_wrong_content() {
+    assert_eq!(
+        EQUAL_LENGTH_MARKER_CONTENT.len(),
+        SEQUENCER_MARKER_CONTENT.len(),
+        "the content rejection case must not be decided by length"
+    );
+    assert_ne!(
+        SHORT_MARKER_CONTENT.len(),
+        SEQUENCER_MARKER_CONTENT.len(),
+        "the length rejection case must differ in length"
+    );
+    let fixture = linear_fixture("cleanup-marker-content");
+    let root = created_sequencer_root(&fixture);
+    let sequencer = sequencer_path_in(&root, "marker-content");
+    fs::create_dir(&sequencer).expect("sequencer directory must be creatable");
+    Repository::init(&sequencer).expect("sequencer repository must initialize");
 
-    assert_cleanup_rejected_and_target_retained(&nested_directory, &nested_directory);
+    write_sequencer_marker(&sequencer, SHORT_MARKER_CONTENT);
+    assert_session_cleanup_rejected(
+        &fixture,
+        &sequencer,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
+
+    write_sequencer_marker(&sequencer, EQUAL_LENGTH_MARKER_CONTENT);
+    assert_session_cleanup_rejected(
+        &fixture,
+        &sequencer,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_temp_root_symlink_to_an_external_target() {
-    let external_directory = test_output_directory();
-    initialize_sequencer_repository(external_directory.path());
-    let replacement = retained_sequencer_directory();
-    let replacement_path = replacement.path().to_path_buf();
-    fs::remove_dir_all(&replacement_path).expect("replacement directory must be removable");
-    symlink(external_directory.path(), &replacement_path)
-        .expect("replacement symlink must be creatable");
-
-    assert_cleanup_rejected_and_target_retained(&replacement_path, external_directory.path());
-}
-
-#[cfg(unix)]
-#[test]
-fn cleanup_rebase_sequencer_rejects_an_escaping_target_through_a_temp_root_parent_symlink() {
-    let temporary_root =
-        std::env::temp_dir().canonicalize().expect("OS temporary root must canonicalize");
-    let external_directory = test_output_directory();
-    initialize_sequencer_repository(external_directory.path());
-    let target_link = retained_sequencer_directory();
-    let target_link_path = target_link.path().to_path_buf();
-    let target_name =
-        target_link_path.file_name().expect("target symlink must have a name").to_os_string();
-    fs::remove_dir_all(&target_link_path).expect("target link directory must be removable");
-    symlink(external_directory.path(), &target_link_path)
-        .expect("target symlink must be creatable");
-    let parent_link = retained_sequencer_directory();
-    let parent_link_path = parent_link.path().to_path_buf();
-    fs::remove_dir_all(&parent_link_path).expect("parent link directory must be removable");
-    symlink(&temporary_root, &parent_link_path).expect("parent symlink must be creatable");
-    let input = parent_link_path.join(target_name);
-
-    assert_cleanup_rejected_and_target_retained(&input, external_directory.path());
-}
-
-#[test]
-fn cleanup_rebase_sequencer_rejects_a_prefixed_directory_without_a_marker() {
-    let directory = retained_sequencer_directory();
-
-    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
-}
-
-#[test]
-fn cleanup_rebase_sequencer_rejects_a_marker_with_wrong_content() {
-    let directory = retained_sequencer_directory();
-    Repository::init(directory.path()).expect("sequencer repository must initialize");
-    write_sequencer_marker(directory.path(), "wrong-marker-content");
-
-    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
-}
-
-#[cfg(unix)]
-#[test]
-fn cleanup_rebase_sequencer_rejects_a_marker_symlink() {
-    let external_directory = test_output_directory();
-    let marker_target = external_directory.path().join(SEQUENCER_MARKER_FILE);
+fn cleanup_rebase_session_rejects_a_marker_symlink() {
+    let fixture = linear_fixture("cleanup-marker-symlink");
+    let root = created_sequencer_root(&fixture);
+    let external = tempfile::tempdir().expect("external directory must be creatable");
+    let marker_target = external.path().join("marker");
     fs::write(&marker_target, SEQUENCER_MARKER_CONTENT)
         .expect("external marker target must be writable");
-    let directory = retained_sequencer_directory();
-    initialize_sequencer_repository(directory.path());
-    let marker_path = directory.path().join(SEQUENCER_MARKER_FILE);
+    let sequencer = created_sequencer_repository(&root, "marker-symlink");
+    let marker_path = sequencer.join(PRIVATE_SEQUENCER_MARKER_FILE);
     fs::remove_file(&marker_path).expect("sequencer marker must be removable");
     symlink(&marker_target, &marker_path).expect("marker symlink must be creatable");
 
-    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+    assert_session_cleanup_rejected(
+        &fixture,
+        &sequencer,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
     assert!(marker_target.exists(), "rejected cleanup must preserve the marker target");
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_directory_with_a_substring_prefix() {
-    let directory = retained_sequencer_directory_with_prefix("retained-ngg-rebase-sequencer-");
-    initialize_sequencer_repository(directory.path());
+fn cleanup_rebase_session_rejects_a_directory_with_a_substring_prefix() {
+    let fixture = linear_fixture("cleanup-substring-prefix");
+    let root = created_sequencer_root(&fixture);
+    let sequencer = root.join(format!("retained-{SEQUENCER_DIRECTORY_PREFIX}case"));
+    fs::create_dir(&sequencer).expect("sequencer directory must be creatable");
+    initialize_sequencer_repository(&sequencer);
 
-    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+    assert_session_cleanup_rejected(
+        &fixture,
+        &sequencer,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_an_absolute_parent_traversal_path() {
-    let directory = retained_sequencer_directory();
-    initialize_sequencer_repository(directory.path());
-    let sibling_directory = tempfile::tempdir().expect("sibling directory must be creatable");
-    let directory_name =
-        directory.path().file_name().expect("sequencer directory must have a name");
-    let input = sibling_directory.path().join("..").join(directory_name);
+fn cleanup_rebase_session_rejects_an_absolute_parent_traversal_path() {
+    let fixture = linear_fixture("cleanup-absolute-traversal");
+    let root = created_sequencer_root(&fixture);
+    let sequencer = created_sequencer_repository(&root, "absolute-traversal");
+    let sibling = root.join("sibling");
+    fs::create_dir(&sibling).expect("sibling directory must be creatable");
+    let sequencer_name = sequencer.file_name().expect("sequencer directory must have a name");
+    let input = sibling.join("..").join(sequencer_name);
 
-    assert_cleanup_rejected_and_target_retained(&input, directory.path());
+    assert_session_cleanup_rejected(&fixture, &input, &sequencer, EARLIER_LOCATION_DETAIL);
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_relative_path_with_parent_traversal() {
-    let directory = retained_sequencer_directory();
-    initialize_sequencer_repository(directory.path());
+fn cleanup_rebase_session_rejects_a_relative_path_with_parent_traversal() {
+    let fixture = linear_fixture("cleanup-relative-traversal");
+    let root = created_sequencer_root(&fixture);
+    let sequencer = created_sequencer_repository(&root, "relative-traversal");
     let input = Path::new(SEQUENCER_DIRECTORY_PREFIX).join("..");
 
-    assert_cleanup_rejected_and_target_retained(&input, directory.path());
+    assert_session_cleanup_rejected(&fixture, &input, &sequencer, EARLIER_LOCATION_DETAIL);
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_path_containing_a_nul_byte() {
-    let directory = retained_sequencer_directory();
-    initialize_sequencer_repository(directory.path());
-    let directory_path = directory.path().to_str().expect("sequencer directory path must be UTF-8");
-    let input = PathBuf::from(format!("{directory_path}\0"));
+fn cleanup_rebase_session_rejects_a_path_containing_a_nul_byte() {
+    let fixture = linear_fixture("cleanup-nul-byte");
+    let root = created_sequencer_root(&fixture);
+    let sequencer = created_sequencer_repository(&root, "nul-byte");
+    let sequencer_path = sequencer.to_str().expect("sequencer directory path must be UTF-8");
+    let input = PathBuf::from(format!("{sequencer_path}\0"));
 
-    assert_cleanup_rejected_and_target_retained(&input, directory.path());
+    assert_session_cleanup_rejected(
+        &fixture,
+        &input,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_marked_non_repository() {
-    let directory = retained_sequencer_directory();
-    write_sequencer_marker(directory.path(), SEQUENCER_MARKER_CONTENT);
+fn cleanup_rebase_session_rejects_a_marked_non_repository() {
+    let fixture = linear_fixture("cleanup-non-repository");
+    let root = created_sequencer_root(&fixture);
+    let sequencer = sequencer_path_in(&root, "non-repository");
+    fs::create_dir_all(sequencer.join(".git")).expect("sequencer git directory must be creatable");
+    write_sequencer_marker(&sequencer, SEQUENCER_MARKER_CONTENT);
 
-    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+    assert_session_cleanup_rejected(
+        &fixture,
+        &sequencer,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
 }
 
 #[test]
-fn cleanup_rebase_sequencer_rejects_a_bare_repository_without_a_workdir() {
-    let directory = retained_sequencer_directory();
-    Repository::init_bare(directory.path()).expect("bare sequencer repository must initialize");
-    write_sequencer_marker(directory.path(), SEQUENCER_MARKER_CONTENT);
+fn cleanup_rebase_session_rejects_a_sequencer_whose_workdir_points_elsewhere() {
+    let fixture = linear_fixture("cleanup-redirected-workdir");
+    let root = created_sequencer_root(&fixture);
+    let external = tempfile::tempdir().expect("external workdir must be creatable");
+    let sequencer = created_sequencer_repository(&root, "redirected-workdir");
+    let repository = Repository::open(&sequencer).expect("sequencer repository must reopen");
+    repository
+        .config()
+        .expect("sequencer config must be readable")
+        .set_str(
+            WORKTREE_CONFIG_KEY,
+            external.path().to_str().expect("external workdir path must be UTF-8"),
+        )
+        .expect("sequencer worktree redirection must be writable");
+    drop(repository);
 
-    assert_cleanup_rejected_and_target_retained(directory.path(), directory.path());
+    assert_session_cleanup_rejected(
+        &fixture,
+        &sequencer,
+        &sequencer,
+        INVALID_SEQUENCER_DIRECTORY_DETAIL,
+    );
+    assert!(external.path().is_dir(), "rejected cleanup must preserve the redirected workdir");
 }
 
 #[test]

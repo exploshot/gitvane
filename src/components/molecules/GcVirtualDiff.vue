@@ -1,0 +1,178 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
+
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
+import GcDiffLineSelector from '@/components/atoms/GcDiffLineSelector.vue'
+import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import { DiffRowHeights } from '@/composables/diffRowHeights'
+import { useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
+import { useDiffLineSelection } from '@/composables/useDiffLineSelection'
+import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
+import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
+import type { DiffContextGap } from '@/constants/diffContext'
+import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
+import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
+import type { DiffMode } from '@/constants/repositoryWorkbench'
+import type { DiffHunk, HunkSelection } from '@/types/generated/bindings'
+
+const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean }>(), { mode: 'unified', bounded: false, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false })
+const emit = defineEmits<{ expandContext: [id: number, direction: 'up' | 'down']; lessContext: [id: number] }>()
+defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown }>()
+const lineSelection = useDiffLineSelection(toRef(props, 'hunks'), toRef(props, 'contextKey'))
+watch(() => props.selectionDisabled, disabled => { if (disabled) lineSelection.clearAll() }, { flush: 'sync' })
+const { spans, preparing, rowCount } = useDiffViewport(toRef(props, 'hunks'), toRef(props, 'mode'), toRef(props, 'contextKey'), toRef(props, 'gaps'))
+const viewport = ref<HTMLElement | null>(null)
+const scrollTop = ref(0)
+const height = ref<number>(DIFF_VIEWPORT.initialHeight)
+const sizes = shallowRef(new DiffRowHeights(rowCount.value, DIFF_VIEWPORT.rowHeight))
+const measurementRevision = ref(0)
+let observer: ResizeObserver | null = null
+let rowObserver: ResizeObserver | null = null
+let viewportWidth = 0
+const observed = new Set<Element>()
+const rows = computed(() => {
+  void measurementRevision.value
+  return visibleDiffRows(spans.value,
+    Math.max(0, sizes.value.indexAt(scrollTop.value) - DIFF_VIEWPORT.overscanRows),
+    sizes.value.indexAt(scrollTop.value + height.value) + DIFF_VIEWPORT.overscanRows,
+  )
+})
+const contentHeight = computed(() => { void measurementRevision.value; return sizes.value.offset(rowCount.value) })
+function rowTop(index: number): string { return `${sizes.value.offset(index)}px` }
+function setScroll(top: number): void {
+  scrollTop.value = Math.max(0, Math.min(top, Math.max(0, contentHeight.value - height.value)))
+  const nextTop = scrollTop.value
+  if (viewport.value !== null) viewport.value.scrollTop = nextTop
+  void nextTick(() => {
+    if (scrollTop.value === nextTop && viewport.value !== null) viewport.value.scrollTop = nextTop
+  })
+}
+function withAnchor(update: () => void): void {
+  const index = sizes.value.indexAt(scrollTop.value)
+  const remainder = scrollTop.value - sizes.value.offset(index)
+  update()
+  setScroll(sizes.value.offset(index) + remainder)
+}
+function resetMeasurements(): void {
+  withAnchor(() => { sizes.value = new DiffRowHeights(rowCount.value, DIFF_VIEWPORT.rowHeight) })
+  void nextTick(measureRows)
+}
+function measureElements(elements: readonly Element[]): void {
+  withAnchor(() => {
+    let changed = false
+    for (const element of elements) {
+      if (!observed.has(element) || !viewport.value?.contains(element)) continue
+      const index = Number(element.getAttribute('data-row-index'))
+      const units = (element.hasAttribute('data-diff-hunk') || element.hasAttribute('data-context-gap')) ? DIFF_VIEWPORT.headerRows : 1
+      changed = sizes.value.measure(index, element.getBoundingClientRect().height, units) || changed
+    }
+    if (changed) measurementRevision.value += 1
+  })
+}
+function measureRows(): void {
+  if (viewport.value === null) return
+  const elements = [...viewport.value.querySelectorAll('[data-row-index]')]
+  const current = new Set(elements)
+  for (const element of observed) {
+    if (!current.has(element)) { rowObserver?.unobserve(element); observed.delete(element) }
+  }
+  for (const element of elements) {
+    if (!observed.has(element)) { observed.add(element); rowObserver?.observe(element) }
+  }
+  measureElements(elements)
+}
+watch(spans, resetMeasurements)
+watch([() => props.contextKey, () => props.mode], () => {
+  setScroll(0)
+  if (viewport.value !== null) viewport.value.scrollLeft = 0
+})
+watch([contentHeight, preparing, height], () => {
+  if (!preparing.value) setScroll(scrollTop.value)
+}, { flush: 'post' })
+watch(viewport, (element) => {
+  observer?.disconnect()
+  rowObserver?.disconnect()
+  observed.clear()
+  observer = null
+  rowObserver = null
+  if (element === null) return
+  if (element.clientHeight > 0) height.value = element.clientHeight
+  viewportWidth = element.clientWidth
+  if (typeof ResizeObserver === 'function') {
+    rowObserver = new ResizeObserver(entries => measureElements(entries.map(entry => entry.target)))
+    observer = new ResizeObserver(() => {
+      if (element.clientHeight > 0) height.value = element.clientHeight
+      if (viewportWidth !== element.clientWidth) {
+        viewportWidth = element.clientWidth
+        resetMeasurements()
+      }
+    })
+    observer.observe(element)
+  }
+  measureRows()
+}, { flush: 'post' })
+watch(rows, measureRows, { flush: 'post' })
+onBeforeUnmount(() => { observer?.disconnect(); rowObserver?.disconnect(); observed.clear() })
+function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLElement).scrollTop }
+</script>
+
+<template>
+  <div ref="viewport" class="diff-viewport" :class="{ bounded }" role="region" :aria-label="DIFF_VIEWPORT_COPY.region" :aria-busy="preparing" tabindex="0"
+    :style="{ '--diff-row-height': `${DIFF_VIEWPORT.rowHeight}px`, '--diff-header-height': `${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight}px`, '--diff-initial-height': `${DIFF_VIEWPORT.initialHeight}px`, ...(bounded ? { height: `${Math.min(DIFF_VIEWPORT.initialHeight, preparing ? DIFF_VIEWPORT.initialHeight : contentHeight)}px` } : {}) }"
+    @scroll="onScroll">
+    <p v-if="preparing" role="status" class="diff-preparing p-gc-12 text-tx3" :style="{ top: `${scrollTop}px` }">{{ DIFF_VIEWPORT_COPY.preparing }}</p>
+    <div class="diff-content" :style="{ height: `${contentHeight}px` }">
+      <template v-for="row in rows" :key="row.index">
+        <div v-if="row.kind === 'header'" class="hunk-header" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-diff-hunk>
+          <h3>{{ row.hunk.header }}</h3>
+          <span v-if="selectable && lineSelection.count(row.hunk) > 0" class="selected-summary">{{ lineSelection.count(row.hunk) }} {{ LINE_SELECTION_COPY.selected }} <button type="button" :disabled="selectionDisabled || preparing" @click="lineSelection.clear(row.hunk)">{{ LINE_SELECTION_COPY.clear }}</button></span>
+          <slot v-if="!preparing" name="actions" :hunk="row.hunk" :selection="lineSelection.selection(row.hunk)" :selected-count="lineSelection.count(row.hunk)" />
+        </div>
+        <div v-else-if="row.kind === 'gap' && row.gap" class="context-gap" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-context-gap="row.gap.id">
+          <GcTooltip v-if="row.gap.allowUp && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.above">
+            <button type="button" data-context-up :aria-label="DIFF_CONTEXT_COPY.above" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')">↑</button>
+          </GcTooltip>
+          <GcTooltip v-if="row.gap.allowDown && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.below">
+            <button type="button" data-context-down :aria-label="DIFF_CONTEXT_COPY.below" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')">↓</button>
+          </GcTooltip>
+          <span>{{ row.gap.loading ? DIFF_CONTEXT_COPY.loading : row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
+          <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
+          <span v-if="row.gap.error" role="alert" class="context-error">{{ row.gap.error }}</span>
+        </div>
+        <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index">
+          <GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.line" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" />
+          <GcDiffLine :line="row.line" class="line-content" />
+        </div>
+        <div v-else class="split-row" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-split-row>
+          <div :data-origin="row.old?.origin" :class="[row.old ? DIFF_ORIGINS[row.old.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.oldIndex) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.old" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.oldLine">{{ row.old?.oldLineno }}</span><span class="origin-marker" :aria-label="row.old ? DIFF_COPY.origins[row.old.origin] : undefined">{{ row.old ? DIFF_ORIGINS[row.old.origin].marker : '' }}</span><code>{{ row.old?.content }}</code></div>
+          <div :data-origin="row.next?.origin" :class="[row.next ? DIFF_ORIGINS[row.next.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.nextIndex) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.next" :index="row.nextIndex" :selected="lineSelection.selected(row.hunk, row.nextIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.newLine">{{ row.next?.newLineno }}</span><span class="origin-marker" :aria-label="row.next ? DIFF_COPY.origins[row.next.origin] : undefined">{{ row.next ? DIFF_ORIGINS[row.next.origin].marker : '' }}</span><code>{{ row.next?.content }}</code></div>
+        </div>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.diff-viewport { min-width: 0; min-height: 0; height: 100%; overflow: auto; position: relative; overflow-anchor: none; }
+.diff-preparing { position: absolute; left: 0; z-index: 2; background: var(--gc-bg); }
+.bounded { max-height: var(--diff-initial-height); }
+.diff-content { position: relative; width: 100%; min-width: 0; }
+.hunk-header, .context-gap, .diff-line, .split-row { position: absolute; left: 0; width: 100%; min-width: 0; }
+.hunk-header, .context-gap { min-height: var(--diff-header-height); display: flex; align-items: center; gap: var(--gc-size-12); background: var(--gc-diff-hunk-bg); color: var(--gc-diff-hunk); padding: 0 var(--gc-size-12); }
+.context-gap { flex-wrap: wrap; }
+.context-gap span { min-width: 0; overflow-wrap: anywhere; }
+.context-gap .context-error { color: var(--gc-red); flex-basis: 100%; }
+h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font: var(--gc-size-12) var(--gc-font-mono); }
+.context-gap button { flex: none; min-width: var(--gc-size-24); height: var(--gc-size-24); border-radius: var(--gc-size-4); }
+.context-gap button:hover, .context-gap button:focus-visible { background: var(--gc-elev2); outline: var(--gc-size-1) solid var(--gc-ac); }
+.diff-line { display: flex; min-height: var(--diff-row-height); line-height: var(--diff-row-height); }
+.line-content { flex: 1; min-width: 0; }
+.selected-line { box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
+.selected-summary { font-size: var(--gc-size-11); flex: none; }
+.selected-summary button { text-decoration: underline; }
+.split-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: var(--diff-row-height); font: var(--gc-size-12)/var(--diff-row-height) var(--gc-font-mono); }
+.split-row>div { display: flex; min-width: 0; border-right: var(--gc-size-1) solid var(--gc-bd); }
+.line-number { width: var(--gc-size-44); flex: none; padding-right: var(--gc-size-6); text-align: right; color: var(--gc-tx3); user-select: none; }
+.origin-marker { width: var(--gc-size-20); flex: none; text-align: center; white-space: pre; user-select: none; }
+.split-row code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; padding-right: var(--gc-size-12); }
+</style>

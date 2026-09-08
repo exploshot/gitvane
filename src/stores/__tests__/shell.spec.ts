@@ -3,16 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RECENT_REPOSITORIES_KEY } from '@/constants/shell'
 
-const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus } = vi.hoisted(() => ({
+const { fetchCommitGraph, fetchBranches, fetchRepositoryStatus, fetchRepositoryChangeTokenSeed } = vi.hoisted(() => ({
   fetchCommitGraph: vi.fn(),
   fetchBranches: vi.fn(),
   fetchRepositoryStatus: vi.fn(),
+  fetchRepositoryChangeTokenSeed: vi.fn(),
 }))
 
 vi.mock('@/composables/useRepository', () => ({
   fetchCommitGraph,
   fetchBranches,
   fetchRepositoryStatus,
+  fetchRepositoryChangeTokenSeed,
 }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -23,6 +25,7 @@ beforeEach(() => {
   fetchCommitGraph.mockReset()
   fetchBranches.mockReset()
   fetchRepositoryStatus.mockReset()
+  fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(null)
   vi.stubGlobal('localStorage', { getItem: vi.fn(() => null), setItem: vi.fn() })
 })
 
@@ -34,14 +37,6 @@ afterEach(() => {
 describe('useShellStore', () => {
   it('starts at home', () => {
     const shell = useShellStore()
-    expect(shell.activeView).toBe('home')
-  })
-
-  it('changes the active view', () => {
-    const shell = useShellStore()
-    shell.setActiveView('agents')
-    expect(shell.activeView).toBe('agents')
-    shell.setActiveView('home')
     expect(shell.activeView).toBe('home')
   })
 

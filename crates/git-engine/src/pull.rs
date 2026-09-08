@@ -1,0 +1,171 @@
+use git2::{ErrorCode, Repository, RepositoryState, StatusOptions};
+use shared_errors::Error;
+use shared_types::{
+    FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
+};
+
+use crate::{
+    credentials::CredentialSource,
+    rebase::{build_rebase_plan, execute_pull_fast_forward, execute_pull_rebase},
+    remotes::fetch_remote_cancellable,
+    repository::{git_err, open_repository},
+};
+
+const PULL: &str = "pull";
+const LOCAL_PREFIX: &str = "refs/heads/";
+const TRACKING_PREFIX: &str = "refs/remotes/";
+const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
+const INVALID_UTF8: &str = "pull reference is not UTF-8";
+
+pub fn pull_branch(
+    repo_path: &str,
+    request: &PullRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PullOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut outcome = PullOutcome {
+        branch_name: None,
+        remote_name: None,
+        upstream_ref: None,
+        previous_oid: None,
+        target_oid: None,
+        head_oid: None,
+        status: PullStatus::UpToDate,
+        refusal_reason: None,
+        rebase: None,
+    };
+    if cancelled() {
+        outcome.status = PullStatus::Cancelled;
+        return Ok(outcome);
+    }
+    let head = repo.head().map_err(|err| git_err(PULL, err))?;
+    let previous = head.peel_to_commit().map_err(|err| git_err(PULL, err))?.id();
+    outcome.previous_oid = Some(previous.to_string());
+    outcome.head_oid = outcome.previous_oid.clone();
+    if !head.is_branch() {
+        return Ok(refused(outcome, PullRefusalReason::DetachedHead));
+    }
+    let branch_ref = head.name().map_err(|_| validation(INVALID_UTF8))?.to_string();
+    let branch_name =
+        branch_ref.strip_prefix(LOCAL_PREFIX).ok_or_else(|| validation(INVALID_UPSTREAM))?;
+    outcome.branch_name = Some(branch_name.to_string());
+    if repo.state() != RepositoryState::Clean {
+        return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
+    }
+    let remote_name = match repo.branch_upstream_remote(&branch_ref) {
+        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
+        }
+        Err(err) => return Err(git_err(PULL, err)),
+    };
+    let merge_ref = match repo.branch_upstream_merge(&branch_ref) {
+        Ok(name) => name.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string(),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return Ok(refused(outcome, PullRefusalReason::MissingUpstream))
+        }
+        Err(err) => return Err(git_err(PULL, err)),
+    };
+    if remote_name == "."
+        || !merge_ref.starts_with(LOCAL_PREFIX)
+        || !git2::Reference::is_valid_name(&merge_ref)
+    {
+        return Err(validation(INVALID_UPSTREAM));
+    }
+    let remote = repo.find_remote(&remote_name).map_err(|err| git_err(PULL, err))?;
+    let tracking = remote
+        .refspecs()
+        .filter(|spec| spec.direction() == git2::Direction::Fetch)
+        .find(|spec| spec.src_matches(&merge_ref))
+        .ok_or_else(|| validation(INVALID_UPSTREAM))?
+        .transform(&merge_ref)
+        .map_err(|err| git_err(PULL, err))?;
+    let tracking = tracking.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string();
+    if !tracking.starts_with(TRACKING_PREFIX) {
+        return Err(validation(INVALID_UPSTREAM));
+    }
+    outcome.remote_name = Some(remote_name.clone());
+    outcome.upstream_ref = Some(tracking.clone());
+    if dirty(&repo)? {
+        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+    }
+    let fetch = FetchRequest {
+        remote_name,
+        refspecs: vec![format!("+{merge_ref}:{tracking}")],
+        prune: false,
+        download_tags: false,
+    };
+    if !fetch_remote_cancellable(repo_path, &fetch, source, cancelled)? {
+        outcome.status = PullStatus::Cancelled;
+        return Ok(outcome);
+    }
+    let target = repo
+        .find_reference(&tracking)
+        .map_err(|err| git_err(PULL, err))?
+        .peel_to_commit()
+        .map_err(|err| git_err(PULL, err))?;
+    outcome.target_oid = Some(target.id().to_string());
+    if cancelled() {
+        outcome.status = PullStatus::Cancelled;
+        return Ok(outcome);
+    }
+    let current = repo.head().map_err(|err| git_err(PULL, err))?;
+    if current.name().map_err(|_| validation(INVALID_UTF8))? != branch_ref
+        || current.target() != Some(previous)
+    {
+        return Ok(refused(outcome, PullRefusalReason::HeadChanged));
+    }
+    if repo.state() != RepositoryState::Clean {
+        return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
+    }
+    if dirty(&repo)? {
+        return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
+    }
+    if target.id() == previous
+        || repo.graph_descendant_of(previous, target.id()).map_err(|err| git_err(PULL, err))?
+    {
+        return Ok(outcome);
+    }
+    if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? {
+        execute_pull_fast_forward(repo_path, &branch_ref, previous, target.id())?;
+        outcome.head_oid = outcome.target_oid.clone();
+        outcome.status = PullStatus::FastForwarded;
+        return Ok(outcome);
+    }
+    if request.policy == PullPolicy::FastForwardOnly {
+        return Ok(refused(outcome, PullRefusalReason::Diverged));
+    }
+    match repo.merge_base(previous, target.id()) {
+        Ok(_) => {}
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return Ok(refused(outcome, PullRefusalReason::UnrelatedHistories))
+        }
+        Err(err) => return Err(git_err(PULL, err)),
+    }
+    let plan = build_rebase_plan(repo_path, &target.id().to_string(), &previous.to_string())?;
+    let execution = execute_pull_rebase(repo_path, &branch_ref, plan)?;
+    outcome.status =
+        if execution.pause.is_some() { PullStatus::Paused } else { PullStatus::Rebased };
+    if execution.pause.is_none() {
+        outcome.head_oid = Some(execution.sequencer_head_oid.clone());
+    }
+    outcome.rebase = Some(execution);
+    Ok(outcome)
+}
+
+fn refused(mut outcome: PullOutcome, reason: PullRefusalReason) -> PullOutcome {
+    outcome.status = PullStatus::Refused;
+    outcome.refusal_reason = Some(reason);
+    outcome
+}
+
+fn dirty(repo: &Repository) -> Result<bool, Error> {
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true);
+    Ok(!repo.statuses(Some(&mut options)).map_err(|err| git_err(PULL, err))?.is_empty())
+}
+
+fn validation(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_string() }
+}

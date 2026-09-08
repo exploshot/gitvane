@@ -1,3 +1,4 @@
+import ast
 import os
 from pathlib import Path
 import re
@@ -80,6 +81,41 @@ class LockfileExports(unittest.TestCase):
                 self.assertEqual(destination.read_text(), original + "\n")
                 self.assertGreater(len(list(destination.parent.iterdir())), 0)
                 self.assertEqual(list(destination.parent.glob(f".{destination.name}.*")), [])
+
+
+class SourceFilters(unittest.TestCase):
+    def read_array(self, path, pattern):
+        matches = re.findall(pattern, path.read_text())
+        self.assertEqual(len(matches), 1)
+        values = ast.literal_eval(matches[0])
+        self.assertGreater(len(values), 0)
+        return values
+
+    def test_youtrack_mount_covers_hooks_without_unrelated_claude_files(self):
+        includes = self.read_array(
+            ROOT / "ci/src/index.ts", r"const YOUTRACK_SOURCE = (\[[^\]]*\])"
+        )
+        claude_files = {
+            path.relative_to(ROOT) for path in (ROOT / ".claude").rglob("*")
+            if path.is_file()
+        }
+        required_hooks = {
+            Path(".claude/hooks/guard-yt.py"),
+            Path(".claude/hooks/session-start.sh"),
+        }
+        self.assertTrue(required_hooks <= claude_files)
+        self.assertGreater(len(claude_files), len(required_hooks))
+        mounted = {
+            path for path in claude_files
+            if any(path.match(pattern) for pattern in includes)
+        }
+        self.assertEqual(mounted, required_hooks)
+        youtrack_files = {
+            path.relative_to(ROOT)
+            for path in (ROOT / "tools/youtrack").rglob("*") if path.is_file()
+        }
+        self.assertGreater(len(youtrack_files), 0)
+        self.assertIn("tools/youtrack/**", includes)
 
 
 if __name__ == "__main__":

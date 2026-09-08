@@ -462,7 +462,7 @@ fn dispatch_read(
             Ok(ReadResult::ChangeToken(git_engine::get_repository_change_token(path)?))
         }
         ReadOperation::Diff { target } => {
-            Ok(ReadResult::Diff(git_engine::get_diff(path, &target)?))
+            Ok(ReadResult::Diff(git_engine::get_diff_with_checkpoint(path, &target, checkpoint)?))
         }
         ReadOperation::DiffFiles { target } => {
             Ok(ReadResult::DiffFiles(git_engine::list_diff_files(path, &target)?))
@@ -471,7 +471,7 @@ fn dispatch_read(
             Ok(ReadResult::DiffStats(git_engine::get_diff_file_stats(path, &target, &paths)?))
         }
         ReadOperation::DiffFile { target, path: file } => {
-            Ok(ReadResult::DiffFile(git_engine::get_diff_file(path, &target, &file)?))
+            Ok(ReadResult::DiffFile(git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?))
         }
         ReadOperation::DiffContext { request } => {
             Ok(ReadResult::DiffContext(git_engine::get_diff_context(path, &request)?))

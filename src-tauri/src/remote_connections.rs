@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use providers_remote::{Cancellation, RemoteClient};
 use shared_errors::{Error, Result};
 use shared_types::remote_events::RepositoryInvalidation;
-use shared_types::remote_protocol::{RemoteGrantId, RpcFailureCode, RpcResponse};
+use shared_types::remote_protocol::{RemoteGrantId, RpcResponse};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
 use tokio::task::JoinHandle;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -76,7 +76,7 @@ impl RemoteConnections {
         }
         let mut invalidations = client.take_invalidations()
             .ok_or_else(|| refused("remote invalidations already claimed"))?;
-        let key = format!("{}-{}", catalog.session_id.as_str(), catalog.incarnation.as_str());
+        let key = format!("{}-{}-{}", catalog.session_id.as_str().len(), catalog.session_id.as_str(), catalog.incarnation.as_str());
         let mut state = lock(&self.state)?;
         if state.closed || state.sessions.len() >= MAX_CONNECTIONS
             || state.endpoints.len() + catalog.repositories.len() > MAX_ENDPOINTS
@@ -120,7 +120,7 @@ impl RemoteConnections {
         Ok(repositories)
     }
 
-    pub async fn request(&self, endpoint: &str, operation: RepositoryOperation) -> Result<RepositoryResult> {
+    pub async fn request(&self, endpoint: &str, operation: RepositoryOperation) -> Result<RpcResponse<RepositoryResult>> {
         match parse_repository_endpoint(endpoint)? {
             RepositoryEndpoint::Remote { .. } => {},
             RepositoryEndpoint::Local { .. } => return Err(refused("local endpoint cannot use remote routing")),
@@ -134,12 +134,12 @@ impl RemoteConnections {
             return Err(refused("remote session ended; reconnect explicitly"));
         }
         let response = binding.session.client.request(binding.grant, operation.clone()).await?;
-        match response {
-            RpcResponse::Success(success) if success.result.matches(&operation) => Ok(success.result),
-            RpcResponse::Success(_) => Err(refused("remote result operation mismatch")),
-            RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::OutcomeUnknown => Err(Error::RemoteMutationOutcomeUnknown),
-            RpcResponse::Failure(_) => Err(refused("remote operation was refused or did not complete")),
+        if let RpcResponse::Success(success) = &response {
+            if !success.result.matches(&operation) {
+                return Err(refused("remote result operation mismatch"));
+            }
         }
+        Ok(response)
     }
 
     pub async fn shutdown(&self) -> Result<()> {

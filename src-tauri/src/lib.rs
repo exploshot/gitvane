@@ -7,6 +7,8 @@ pub mod linux_display;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod repository_watch;
+#[cfg(unix)]
+pub mod remote_connections;
 
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![

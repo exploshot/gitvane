@@ -112,7 +112,7 @@ async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
         .await
         .unwrap();
     assert!(
-        matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Read(ReadResult::GraphPage(page)) if page.nodes.len() == 1))
+        matches!(response, RpcResponse::Success(success) if matches!(&success.result, RepositoryResult::Read(ReadResult::GraphPage(page)) if page.nodes.len() == 1))
     );
     let response = client
         .request(
@@ -122,7 +122,7 @@ async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
         .await
         .unwrap();
     assert!(
-        matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Read(ReadResult::CommitGraph(nodes)) if nodes.len() == 1))
+        matches!(response, RpcResponse::Success(success) if matches!(&success.result, RepositoryResult::Read(ReadResult::CommitGraph(nodes)) if nodes.len() == 1))
     );
     std::fs::write(root.path().join("repository/remote-change.txt"), "remote mutation fixture\n")
         .unwrap();

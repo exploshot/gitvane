@@ -78,7 +78,7 @@ async fn explicit_grants_are_session_and_incarnation_bound_and_reads_use_real_ru
     ));
     assert!(binding.resolve_grant(&request(&second, grant.clone(), 1)).is_err());
     let mut wrong = request(&first, grant, 2);
-    wrong.incarnation = RemoteIncarnationId::try_from("other-daemon-123456789").unwrap();
+    wrong.incarnation = RemoteIncarnationId::try_from("other-daemon-123456789".to_owned()).unwrap();
     assert!(binding.resolve_grant(&wrong).is_err());
 }
 

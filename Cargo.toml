@@ -35,6 +35,7 @@ store = { path = "crates/store" }
 workspace-runtime = { path = "crates/workspace-runtime" }
 agents = { path = "crates/agents" }
 providers = { path = "crates/providers" }
+providers-remote = { path = "crates/providers/remote" }
 
 git2 = { version = "=0.21.0", features = ["ssh", "https"] }
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }

@@ -1,3 +1,10 @@
+mod commit_index;
+pub use commit_index::{
+    append_indexed_commits, begin_commit_index, commit_index_identity, finish_commit_index,
+    get_commit_index_status, get_commit_range, COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK,
+    COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE,
+};
+
 mod authorized_repository;
 mod cache_retention;
 mod commit_graph;

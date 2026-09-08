@@ -146,6 +146,10 @@ fn main() {
             );
             let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
             app.manage(Arc::new(graph_cache));
+            app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(
+                Arc::clone(&store_handle),
+                app.handle().clone(),
+            )));
             let store_managed = app.manage(store_handle);
             if !store_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {
@@ -198,6 +202,16 @@ fn main() {
             let drained = Arc::clone(&drained);
             let exiting = Arc::clone(&exiting);
             tauri::async_runtime::spawn(async move {
+                if let Err(error) = ngg::ipc::dispatch::shutdown_jobs() {
+                    eprintln!("Git job cancellation failed: {}", error.message);
+                }
+                let history =
+                    Arc::clone(app.state::<Arc<ngg::history_index::HistoryIndexService>>().inner());
+                if let Err(error) =
+                    tauri::async_runtime::spawn_blocking(move || history.shutdown()).await
+                {
+                    eprintln!("history index shutdown failed: {error}");
+                }
                 match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
                     Ok(()) => {
                         let cache = Arc::clone(

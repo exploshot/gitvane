@@ -24,14 +24,15 @@ const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
 const CHOKEPOINTS: [&str; 2] = ["run_repository_operation", "run_repository_job"];
 const VIEW_STATE_COMMAND: &str = "save_worktree_view_state";
 
-const REGISTERED_COMMAND_FLOOR: usize = 66;
-const SCOPED_COMMAND_FLOOR: usize = 57;
+const REGISTERED_COMMAND_FLOOR: usize = 68;
+const SCOPED_COMMAND_FLOOR: usize = 59;
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 4] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 5] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     ("src/ipc/dispatch.rs", "check_identity"),
     ("src/ipc/dispatch.rs", "identity"),
     ("src/repository_watch.rs", "RepositoryWatchService::subscribe"),
+    ("src/history_index.rs", "HistoryIndexService::start"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {
@@ -398,6 +399,7 @@ fn takes_repository_path(signature: &Signature) -> bool {
 fn engine_helper_names() -> BTreeSet<String> {
     ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT
         .iter()
+        .filter(|(_, function)| *function != "HistoryIndexService::start")
         .filter_map(|(_, function)| function.rsplit(QUALIFIER_SEPARATOR).next())
         .map(str::to_owned)
         .collect()
@@ -536,4 +538,97 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
              can no longer tell a chokepoint bypass from an unrelated call"
         );
     }
+}
+
+fn history_call_names(block: &syn::Block) -> BTreeSet<String> {
+    struct Methods(BTreeSet<String>);
+    impl<'ast> syn::visit::Visit<'ast> for Methods {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let Some(name) = called_name(&call.func) {
+                self.0.insert(name);
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            self.0.insert(call.method.to_string());
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let mut methods = Methods(BTreeSet::new());
+    syn::visit::Visit::visit_block(&mut methods, block);
+    methods.0
+}
+
+#[test]
+fn history_call_scan_includes_free_calls_inside_dispatch_closures() {
+    let block: syn::Block = syn::parse_quote!({
+        let admission = dispatch::admit_history(repo).await?;
+        run_repository_operation(repo, kind, move || {
+            admission.checkpoint()?;
+            let snapshot =
+                git_engine::capture_commit_history_snapshot(repo, None, || admission.checkpoint())?;
+            service.start(snapshot, admission)
+        })
+        .await
+    });
+    assert_eq!(
+        history_call_names(&block),
+        BTreeSet::from([
+            "admit_history".to_owned(),
+            "run_repository_operation".to_owned(),
+            "checkpoint".to_owned(),
+            "capture_commit_history_snapshot".to_owned(),
+            "start".to_owned(),
+        ])
+    );
+    let unused: syn::Block = syn::parse_quote!({
+        let named_only = git_engine::capture_commit_history_snapshot;
+        let text = "admission.checkpoint()";
+    });
+    assert!(history_call_names(&unused).is_empty());
+}
+
+#[test]
+fn history_index_keeps_original_admission_through_background_dispatch() {
+    let universe = universe();
+    for name in ["get_commit_index_status", "get_commit_range"] {
+        let (signature, block) = universe.commands.get(name).expect("registered history command");
+        assert!(takes_repository_path(signature));
+        assert!(
+            EngineScan::of_block(block).dispatches,
+            "{name} must retain the ordinary grant chokepoint"
+        );
+    }
+    let (_, status) = &universe.commands["get_commit_index_status"];
+    let calls = history_call_names(status);
+    for required in ["admit_history", "checkpoint", "capture_commit_history_snapshot", "start"] {
+        assert!(calls.contains(required), "history status must call {required}");
+    }
+    let dispatch = parse("src/ipc/dispatch.rs");
+    let mut found = BTreeSet::new();
+    for item in dispatch.items {
+        if let syn::Item::Fn(function) = item {
+            let name = function.sig.ident.to_string();
+            if name == "admit_history" || name == "run_history_operation" {
+                let calls = history_call_names(&function.block);
+                let required = if name == "admit_history" { "identity" } else { "checkpoint" };
+                assert!(calls.contains(required));
+                if name == "run_history_operation" {
+                    assert!(
+                        !calls.contains("identity"),
+                        "background worker must not refresh the captured grant"
+                    );
+                    assert!(calls.contains("run"));
+                }
+                found.insert(name);
+            }
+        }
+    }
+    assert_eq!(found.len(), 2, "both original-admission helpers must be audited");
+    let source =
+        std::fs::read_to_string(crate_file("src/history_index.rs")).expect("history source");
+    assert!(source.contains("run_history_operation("));
+    assert!(source.contains("admission.checkpoint()?"));
+    assert!(!source.contains("admit_history("), "index service cannot refresh a captured grant");
 }

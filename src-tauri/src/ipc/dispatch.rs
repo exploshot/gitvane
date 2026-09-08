@@ -411,3 +411,33 @@ pub async fn shutdown_jobs_and_drain() -> Result<(), IpcError> {
 #[cfg(all(test, unix))]
 #[path = "../../tests/unit/directory_pins.rs"]
 mod directory_pin_tests;
+
+pub(crate) struct HistoryAdmission(AdmissionIdentity);
+impl HistoryAdmission {
+    pub(crate) fn repository_key(&self) -> &Path {
+        &self.0.canonical
+    }
+    pub(crate) fn checkpoint(&self) -> shared_errors::Result<()> {
+        let value = &self.0;
+        check_identity(&value.local, &value.canonical, &value.common, &value.grant)
+    }
+}
+pub(crate) async fn admit_history(repo_path: String) -> Result<HistoryAdmission, IpcError> {
+    identity(repo_path).await.map(HistoryAdmission)
+}
+
+pub(crate) async fn run_history_operation<F>(
+    admission: HistoryAdmission,
+    operation: F,
+) -> Result<(), IpcError>
+where
+    F: FnOnce(&HistoryAdmission, &JobContext) -> shared_errors::Result<()> + Send + 'static,
+{
+    scheduler()
+        .run(GitOperationKind::Read, Some(admission.0.common.clone()), None, move |context| {
+            context.checkpoint()?;
+            admission.checkpoint()?;
+            operation(&admission, &context)
+        })
+        .await
+}

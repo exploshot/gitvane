@@ -1,0 +1,231 @@
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
+use git2::{ObjectType, Oid, Repository};
+use shared_errors::Error;
+use shared_types::{CommitNode, GraphSeedFilter};
+
+use crate::commit_graph::commit_node;
+use crate::repository::git_err;
+use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
+
+const OPERATION: &str = "stream_commit_history";
+const ID_VERSION: &str = "gitvane-history-kahn-v1";
+const MAX_BATCH_NODES: usize = 10_000;
+const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
+const MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
+const INVALID_BATCH: &str = "history batch size is outside the allowed range";
+const CHANGED_REFS: &str = "repository references changed while capturing history";
+const INVALID_ORDER: &str = "history topology could not be ordered completely";
+const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload";
+
+#[derive(Debug, Clone)]
+pub struct CommitHistorySnapshot {
+    selected: CommitGraphRefSnapshot,
+    identity: String,
+}
+impl CommitHistorySnapshot {
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+    pub fn repository_id(&self) -> &str {
+        self.selected.repository_id()
+    }
+    pub fn refs(&self) -> &CommitGraphRefSnapshot {
+        &self.selected
+    }
+}
+
+pub fn capture_commit_history_snapshot<F>(
+    repo_path: &str,
+    filter: Option<&GraphSeedFilter>,
+    mut checkpoint: F,
+) -> Result<CommitHistorySnapshot, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    checkpoint()?;
+    let before = capture_commit_graph_refs_filtered(repo_path, None)?;
+    checkpoint()?;
+    let selected = capture_commit_graph_refs_filtered(repo_path, filter)?;
+    checkpoint()?;
+    let after = capture_commit_graph_refs_filtered(repo_path, None)?;
+    let before_tips =
+        before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<HashSet<_>>();
+    if before != after
+        || selected.tips().iter().any(|tip| !before_tips.contains(&(tip.name(), tip.target_oid())))
+    {
+        return Err(invalid(CHANGED_REFS));
+    }
+    let mut shallow = selected.shallow_boundaries().collect::<Vec<_>>();
+    shallow.sort_unstable();
+    let mut hidden =
+        filter.map(|filter| filter.hidden_refs.clone()).into_iter().flatten().collect::<Vec<_>>();
+    hidden.sort_unstable();
+    hidden.dedup();
+    let all_tips =
+        before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<Vec<_>>();
+    let selected_tips =
+        selected.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<Vec<_>>();
+    let encoded = serde_json::to_vec(&(
+        ID_VERSION,
+        selected.repository_id(),
+        all_tips,
+        selected_tips,
+        shallow,
+        hidden,
+        filter.and_then(|filter| filter.solo_ref.as_deref()),
+    ))
+    .map_err(|error| invalid(&error.to_string()))?;
+    let identity = Oid::hash_object(ObjectType::Blob, &encoded)
+        .map_err(|error| git_err(OPERATION, error))?
+        .to_string();
+    checkpoint()?;
+    Ok(CommitHistorySnapshot { selected, identity })
+}
+
+struct Metadata {
+    timestamp: Option<i64>,
+    children: usize,
+}
+
+pub fn stream_commit_history<C, E>(
+    snapshot: &CommitHistorySnapshot,
+    batch_size: usize,
+    mut checkpoint: C,
+    mut emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode]) -> Result<(), Error>,
+{
+    if batch_size == 0 || batch_size > MAX_BATCH_NODES {
+        return Err(invalid(INVALID_BATCH));
+    }
+    checkpoint()?;
+    let repository =
+        Repository::open(snapshot.repository_id()).map_err(|error| git_err(OPERATION, error))?;
+    let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
+    let shallow = snapshot
+        .selected
+        .shallow_boundaries()
+        .map(Oid::from_str)
+        .collect::<Result<HashSet<_>, _>>()
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut pending = snapshot
+        .selected
+        .tips()
+        .iter()
+        .map(|tip| Oid::from_str(tip.target_oid()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut metadata = HashMap::<Oid, Metadata>::new();
+    let mut boundary_parents = Vec::new();
+    while let Some(oid) = pending.pop() {
+        checkpoint()?;
+        if metadata.get(&oid).is_some_and(|entry| entry.timestamp.is_some()) {
+            continue;
+        }
+        let (bytes, kind) = odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
+        if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
+            return Err(invalid(OVERSIZED_COMMIT));
+        }
+        let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        let entry = metadata.entry(oid).or_insert(Metadata { timestamp: None, children: 0 });
+        entry.timestamp = Some(commit.committer().when().seconds());
+        for parent in immutable_parents(&odb, oid)? {
+            if shallow.contains(&oid) {
+                boundary_parents.push(parent);
+                continue;
+            }
+            let entry = metadata.entry(parent).or_insert(Metadata { timestamp: None, children: 0 });
+            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+            if entry.timestamp.is_none() {
+                pending.push(parent);
+            }
+        }
+    }
+    for parent in boundary_parents {
+        checkpoint()?;
+        if let Some(entry) = metadata.get_mut(&parent) {
+            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+        }
+    }
+    let population = metadata.len();
+    let mut ready = BinaryHeap::new();
+    for (oid, entry) in &metadata {
+        checkpoint()?;
+        let timestamp = entry.timestamp.ok_or_else(|| invalid(INVALID_ORDER))?;
+        if entry.children == 0 {
+            ready.push((timestamp, *oid));
+        }
+    }
+    let mut batch = Vec::with_capacity(batch_size);
+    let mut batch_bytes = 0usize;
+    let mut emitted = 0u64;
+    while let Some((_, oid)) = ready.pop() {
+        checkpoint()?;
+        let mut node = commit_node(&repository, oid)?;
+        node.parents = immutable_parents(&odb, oid)?.iter().map(Oid::to_string).collect();
+        let encoded_size =
+            serde_json::to_vec(&node).map_err(|error| invalid(&error.to_string()))?.len();
+        if encoded_size > MAX_NODE_JSON_BYTES {
+            return Err(invalid(OVERSIZED_COMMIT));
+        }
+        if !batch.is_empty()
+            && (batch.len() == batch_size || batch_bytes + encoded_size > MAX_BATCH_BYTES)
+        {
+            checkpoint()?;
+            emit(emitted, &batch)?;
+            emitted =
+                emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
+            batch.clear();
+            batch_bytes = 0;
+            checkpoint()?;
+        }
+        for parent in &node.parents {
+            let parent = Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?;
+            if let Some(entry) = metadata.get_mut(&parent) {
+                entry.children =
+                    entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+                if entry.children == 0 {
+                    ready.push((entry.timestamp.ok_or_else(|| invalid(INVALID_ORDER))?, parent));
+                }
+            }
+        }
+        batch_bytes += encoded_size;
+        batch.push(node);
+    }
+    checkpoint()?;
+    if !batch.is_empty() {
+        emit(emitted, &batch)?;
+        emitted = emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
+    }
+    if emitted != population as u64 {
+        return Err(invalid(INVALID_ORDER));
+    }
+    checkpoint()?;
+    Ok(emitted)
+}
+
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_string() }
+}
+
+fn immutable_parents(odb: &git2::Odb<'_>, oid: Oid) -> Result<Vec<Oid>, Error> {
+    let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+    if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
+        return Err(invalid(OVERSIZED_COMMIT));
+    }
+    let mut parents = Vec::new();
+    for line in object.data().split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            break;
+        }
+        if let Some(parent) = line.strip_prefix(b"parent ") {
+            let parent =
+                std::str::from_utf8(parent).map_err(|error| invalid(&error.to_string()))?;
+            parents.push(Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?);
+        }
+    }
+    Ok(parents)
+}

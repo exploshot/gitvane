@@ -25,6 +25,7 @@ import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import type { TabId } from '@/stores/workspace'
 
+import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
@@ -102,6 +103,7 @@ export interface RepositoryTabState {
   loadChangeToken: string | null
   error: IpcError | null
   commitGraph: CommitNode[]
+  indexedCommits: CommitNode[]
   branches: BranchRef[]
   status: RepositoryStatus | null
   watchStatus: RepositoryWatchStatus
@@ -168,6 +170,7 @@ function initialTabState(): RepositoryTabState {
     loadChangeToken: null,
     error: null,
     commitGraph: [],
+    indexedCommits: [],
     branches: [],
     status: null,
     watchStatus: idleWatchStatus(),
@@ -220,6 +223,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     loadChangeToken: source.loadChangeToken,
     error: source.error,
     commitGraph: source.commitGraph,
+    indexedCommits: source.indexedCommits,
     branches: source.branches,
     status: source.status,
     watchStatus: source.watchStatus,
@@ -275,6 +279,7 @@ function checkoutRefusal(state: RepositoryTabState, target: string): string {
 
 function selectedCommitOf(state: RepositoryTabState): CommitNode | undefined {
   return state.commitGraph.find((commit) => commit.sha === state.selectedSha)
+    ?? state.indexedCommits.find((commit) => commit.sha === state.selectedSha)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -620,7 +625,8 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.worktreeConfirmation = null
           settled.state.discardConfirmation = null
           const selectedSha = settled.state.selectedSha
-          if (selectedSha !== null && !graph.data.some(commit => commit.sha === selectedSha)) {
+          if (selectedSha !== null && !graph.data.some(commit => commit.sha === selectedSha)
+            && !settled.state.indexedCommits.some(commit => commit.sha === selectedSha)) {
             settled.state.selectedSha = null
             this.resetCommitDiff(scope)
             settled.state.commitDiffLoadState = 'error'
@@ -1055,11 +1061,19 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.selectedSha = null
       this.resetCommitDiff(scope)
     },
+    rememberIndexedCommit(node: CommitNode, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null || !isCommitNode(node)) return
+      const selected = tab.state.indexedCommits.filter(commit => commit.sha === tab.state.selectedSha && commit.sha !== node.sha)
+      const others = tab.state.indexedCommits.filter(commit => commit.sha !== node.sha && commit.sha !== tab.state.selectedSha)
+      tab.state.indexedCommits = markRaw([...selected, ...others.slice(-(INDEX_SELECTED_CACHE_LIMIT - selected.length - 1)), node])
+    },
     async selectCommit(sha: string, tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
-      if (!tab.state.commitGraph.some((commit) => commit.sha === sha)) {
+      if (!tab.state.commitGraph.some((commit) => commit.sha === sha)
+        && !tab.state.indexedCommits.some(commit => commit.sha === sha)) {
         this.resetCommitDiff(scope)
         tab.state.commitDiffLoadState = 'error'
         tab.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownCommit }
@@ -1266,7 +1280,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.refreshError = null
       tab.state.stagingPending = {}
       tab.state.stagingError = null
-      ++tab.handles.statusGeneration
+      const startupStatusGeneration = ++tab.handles.statusGeneration
       this.resetWorktrees(scope)
       this.resetDiff(scope)
       tab.state.selectedSha = null
@@ -1277,6 +1291,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.loadChangeToken = null
       tab.state.error = null
       tab.state.commitGraph = []
+      tab.state.indexedCommits = []
       tab.state.branches = []
       tab.state.status = null
 
@@ -1287,13 +1302,12 @@ export const useRepositoryStore = defineStore('repository', {
 
       let graphResult: Result<CommitNode[], IpcError>
       let branchesResult: Result<BranchRef[], IpcError>
-      let statusResult: Result<RepositoryStatus, IpcError>
+      const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath)).catch((reason: unknown): Result<RepositoryStatus, IpcError> => ({ status: 'error', error: rejectedIpcError(reason) }))
 
       try {
-        [graphResult, branchesResult, statusResult] = await Promise.all([
+        [graphResult, branchesResult] = await Promise.all([
           fetchCommitGraph(repoPath),
           fetchBranches(repoPath),
-          fetchRepositoryStatus(repoPath),
         ])
       } catch (reason: unknown) {
         const failed = this.resolveTab(scope)
@@ -1316,15 +1330,9 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.error = branchesResult.error
         return
       }
-      if (statusResult.status === 'error') {
-        live.state.loadState = 'error'
-        live.state.error = statusResult.error
-        return
-      }
       if (
         !isCommitNodeArray(graphResult.data) ||
-        !isBranchRefArray(branchesResult.data) ||
-        !isRepositoryStatus(statusResult.data)
+        !isBranchRefArray(branchesResult.data)
       ) {
         live.state.loadState = 'error'
         live.state.error = { code: 'validation', message: SHELL_COPY.invalidDto }
@@ -1333,12 +1341,22 @@ export const useRepositoryStore = defineStore('repository', {
 
       live.state.commitGraph = graphResult.data
       live.state.branches = branchesResult.data
-      live.state.status = statusResult.data
-      live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
-        ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: statusResult.data }, error: null }
-        : row)
       live.state.loadChangeToken = changeToken
       live.state.loadState = 'ready'
+      const statusResult = await statusPromise
+      const statusOwner = this.resolveTab(scope)
+      if (statusOwner === null || generation !== statusOwner.handles.loadGeneration
+        || startupStatusGeneration !== statusOwner.handles.statusGeneration) return
+      if (statusResult.status === 'error') {
+        statusOwner.state.stagingError = statusResult.error
+      } else if (!isRepositoryStatus(statusResult.data)) {
+        statusOwner.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
+      } else {
+        statusOwner.state.status = statusResult.data
+        statusOwner.state.worktreeRows = statusOwner.state.worktreeRows.map(row => row.worktree.path === repoPath
+          ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: statusResult.data }, error: null }
+          : row)
+      }
       useRecentRepositories().recordRepository(repoPath)
     },
   },

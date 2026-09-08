@@ -8,17 +8,18 @@ use dispatch::{
 };
 use shared_types::{
     AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
-    BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
-    CommitOutcome, CommitRequest, ConflictResolution, DestructiveOperation, DiffContextRequest,
-    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
-    GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HunkSelection, JobCancelRequest,
-    JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest,
-    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, RebaseExecution, RebasePause,
-    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
-    RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection,
-    SubmoduleListing, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
+    BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitIndexStatus,
+    CommitNode, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
+    DestructiveOperation, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
+    DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter,
+    HistoryEdit, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
+    PullStatus, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
+    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
+    RevertRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, TagCreateOutcome,
+    TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
+    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
+    WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -989,3 +990,40 @@ pub fn revoke_repository_scope(
 #[cfg(test)]
 #[path = "../../tests/unit/worktree_view_state.rs"]
 mod worktree_view_state_tests;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_commit_index_status(
+    repo_path: String,
+    seed_filter: Option<GraphSeedFilter>,
+    retry_failed: bool,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+) -> Result<CommitIndexStatus, IpcError> {
+    let admission = dispatch::admit_history(repo_path.clone()).await?;
+    let service = Arc::clone(history.inner());
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        admission.checkpoint()?;
+        let snapshot =
+            git_engine::capture_commit_history_snapshot(&repo_path, seed_filter.as_ref(), || {
+                admission.checkpoint()
+            })?;
+        service.start(repo_path, seed_filter, snapshot, admission, retry_failed)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_commit_range(
+    repo_path: String,
+    snapshot: String,
+    start: u64,
+    count: u32,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+) -> Result<CommitRange, IpcError> {
+    let service = Arc::clone(history.inner());
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        service.range(&repo_path, &snapshot, start, count)
+    })
+    .await
+}

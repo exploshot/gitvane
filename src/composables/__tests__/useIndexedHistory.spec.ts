@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, ref } from 'vue'
+
+import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { INDEX_CACHE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory, useIndexedScrollAnchor } from '@/composables/useIndexedHistory'
+import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitRange: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks() })
+afterEach(() => { vi.useRealTimers() })
+
+it('maps the complete million-row scroll track through CSS-safe physical coordinates', () => {
+  const count = 1_000_000
+  const viewport = 560
+  const target = 500_000 * INDEX_ROW_HEIGHT
+  expect(count * INDEX_ROW_HEIGHT).toBeGreaterThan(INDEX_TRACK_LIMIT)
+  const physical = physicalScroll(target, count, viewport)
+  expect(physical).toBeLessThan(INDEX_TRACK_LIMIT)
+  expect(logicalScroll(physical, count, viewport)).toBeCloseTo(target)
+  expect(logicalScroll(INDEX_TRACK_LIMIT - viewport, count, viewport)).toBe(count * INDEX_ROW_HEIGHT - viewport)
+})
+
+it('evicts distant cached rows and preserves the visible prefetch neighborhood', () => {
+  const cache = new Map<number, CommitNode>()
+  for (let index = 0; index < 7000; index += 1) cache.set(index, childCommit)
+  expect(cache.size).toBeGreaterThan(INDEX_CACHE_LIMIT)
+  pruneIndexCache(cache, 6000)
+  expect(cache.size).toBe(1060)
+  for (let index = 5500; index < 6500; index += 1) expect(cache.has(index)).toBe(true)
+  expect(cache.has(0)).toBe(false)
+})
+
+describe('indexed requests', () => {
+  it('coalesces a full-track scrub into one bounded range near row500000', async () => {
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'one', indexedCount: 1_000_000, isComplete: true } })
+    commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 1_000_000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
+    const scope = effectScope()
+    const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab-one'), ref<GraphSeedFilter | null>(null)))!
+    await nextTick()
+    history.request(1000, 60); history.request(300000, 60); history.request(500000, 60)
+    await vi.advanceTimersByTimeAsync(32)
+    expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+    expect(commands.getCommitRange).toHaveBeenCalledWith('/repo', 'one', 499500, 1024)
+    expect(history.nodes.value.has(500000)).toBe(true)
+    expect(history.nodes.value.size).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
+    scope.stop()
+  })
+
+  it('drops a prior tab range response after context changes', async () => {
+    let resolveOld: (value: unknown) => void = () => { throw new Error('range did not start') }
+    const old = new Promise(resolve => { resolveOld = resolve })
+    commands.getCommitIndexStatus.mockImplementation(async (path) => ({ status: 'ok', data: { snapshot: path, indexedCount: 100, isComplete: true } }))
+    commands.getCommitRange.mockImplementation((path, snapshot, start) => path === '/old' ? old : Promise.resolve({ status: 'ok', data: { snapshot, start, indexedCount: 100, isComplete: true, nodes: Array.from({ length: 100 }, () => ({ ...childCommit, summary: 'new context' })) } }))
+    const scope = effectScope()
+    const path = ref('/old')
+    const history = scope.run(() => useIndexedHistory(path, ref('tab'), ref<GraphSeedFilter | null>(null)))!
+    await vi.advanceTimersByTimeAsync(32)
+    expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+    path.value = '/new'
+    await vi.advanceTimersByTimeAsync(32)
+    resolveOld({ status: 'ok', data: { snapshot: '/old', start: 0, nodes: [childCommit] } })
+    await nextTick(); await nextTick()
+    expect(history.snapshot.value).toBe('/new')
+    expect(history.nodes.value.get(0)?.summary).toBe('new context')
+    scope.stop()
+  })
+})
+
+
+it('evicts an old viewport even before the hard cache limit is reached', () => {
+  const cache = new Map<number, CommitNode>()
+  for (let index = 0; index < 1024; index += 1) cache.set(index, childCommit)
+  for (let index = 499500; index < 500524; index += 1) cache.set(index, childCommit)
+  expect(cache.size).toBe(2048)
+  pruneIndexCache(cache, 500000, 60)
+  expect(cache.size).toBe(1024)
+  expect(cache.has(500000)).toBe(true)
+  expect(cache.has(0)).toBe(false)
+})
+
+
+it('automatically recovers a transient index refusal with nonempty range data', async () => {
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'previous history index is stopping; retry shortly' } })
+    .mockResolvedValue({ status: 'ok', data: { snapshot: 'recovered', indexedCount: 1, isComplete: true } })
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'recovered', start: 0, indexedCount: 1, isComplete: true, nodes: [childCommit] } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(350)
+  expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(1, '/repo', null, false)
+  expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(2, '/repo', null, false)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+  expect(history.error.value).toBeNull()
+  expect(history.nodes.value.size).toBe(1)
+  expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  scope.stop()
+})
+
+it('bounds automatic status retries and leaves a visible error for manual retry', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'Index still unavailable' } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(4)
+  expect(history.error.value).toBe('Index still unavailable')
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(4)
+  scope.stop()
+})
+
+
+it('only explicitly retries a failed backend index after automatic polling and context restart', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'Index failed' } })
+  const scope = effectScope()
+  const context = ref('tab-one')
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), context, ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(4)
+  context.value = 'tab-two'
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(8)
+  for (const call of commands.getCommitIndexStatus.mock.calls) expect(call).toEqual(['/repo', null, false])
+  expect(history.error.value).toBe('Index failed')
+  commands.getCommitIndexStatus
+    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, isComplete: false } })
+    .mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, isComplete: true } })
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', start: 0, indexedCount: 1, isComplete: true, nodes: [childCommit] } })
+  history.retry()
+  await vi.advanceTimersByTimeAsync(350)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(10)
+  expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(9, '/repo', null, true)
+  expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(10, '/repo', null, false)
+  expect(history.error.value).toBeNull()
+  expect(history.nodes.value.size).toBe(1)
+  expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  scope.stop()
+})
+
+
+it('preserves the visible logical position through live indexing batches without changing thumb scrubs', async () => {
+  commands.getCommitIndexStatus
+    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 200000, isComplete: false } })
+    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 210000, isComplete: false } })
+    .mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount: 220000, isComplete: true } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 220000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
+  const scope = effectScope()
+  const scroll = ref(0)
+  const viewport = ref(560)
+  const element = document.createElement('div')
+  const history = scope.run(() => {
+    const value = useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null))
+    useIndexedScrollAnchor(value.indexedCount, viewport, scroll, ref<HTMLElement | null>(element))
+    return value
+  })!
+  await vi.advanceTimersByTimeAsync(32)
+  expect(history.nodes.value.size).toBeGreaterThan(0)
+  const anchor = 150000 * INDEX_ROW_HEIGHT + 7
+  scroll.value = physicalScroll(anchor, history.indexedCount.value, viewport.value)
+  element.scrollTop = scroll.value
+  history.request(150000, 60)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(history.indexedCount.value).toBe(210000)
+  expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(anchor)
+  expect(element.scrollTop).toBe(scroll.value)
+  expect(history.nodes.value.has(150000)).toBe(true)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(history.indexedCount.value).toBe(220000)
+  expect(history.isComplete.value).toBe(true)
+  expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(anchor)
+  const scrub = 180000 * INDEX_ROW_HEIGHT
+  scroll.value = physicalScroll(scrub, history.indexedCount.value, viewport.value)
+  await nextTick()
+  expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(scrub)
+  scope.stop()
+})

@@ -1,3 +1,6 @@
+mod commit_index;
+pub use commit_index::{CommitIndexStatus, CommitRange};
+
 pub mod endpoint;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};

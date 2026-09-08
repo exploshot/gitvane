@@ -1,0 +1,145 @@
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
+import { isCommitNodeArray } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
+import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
+
+export const INDEX_CACHE_LIMIT = 5000
+export const INDEX_PREFETCH = 500
+export const INDEX_RANGE_LIMIT = 1024
+export const INDEX_POLL_MS = 300
+export const INDEX_TRACK_LIMIT = 4_000_000
+export const INDEX_ROW_HEIGHT = COMMIT_ROW_HEIGHT_PX
+
+export function logicalScroll(physical: number, count: number, viewport: number): number {
+  const logical = Math.max(0, count * INDEX_ROW_HEIGHT - viewport)
+  const track = Math.max(0, Math.min(count * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT) - viewport)
+  return track === 0 ? 0 : Math.min(logical, Math.max(0, physical) / track * logical)
+}
+export function physicalScroll(logical: number, count: number, viewport: number): number {
+  const extent = Math.max(0, count * INDEX_ROW_HEIGHT - viewport)
+  const track = Math.max(0, Math.min(count * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT) - viewport)
+  return extent === 0 ? 0 : Math.min(track, Math.max(0, logical) / extent * track)
+}
+export function useIndexedScrollAnchor(count: Ref<number>, viewport: Ref<number>, scroll: Ref<number>, container: Ref<HTMLElement | null>): void {
+  watch(count, (next, previous) => {
+    if (next <= previous || previous === 0) return
+    const anchor = logicalScroll(scroll.value, previous, viewport.value)
+    scroll.value = physicalScroll(anchor, next, viewport.value)
+    if (container.value !== null) container.value.scrollTop = scroll.value
+  }, { flush: 'sync' })
+}
+export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, visibleCount = 60): void {
+  for (const key of cache.keys()) {
+    if (key < Math.max(0, center - INDEX_PREFETCH) || key >= center + visibleCount + INDEX_PREFETCH) cache.delete(key)
+  }
+  if (cache.size <= INDEX_CACHE_LIMIT) return
+  const farthest = [...cache.keys()].sort((a, b) => Math.abs(b - center) - Math.abs(a - center))
+  for (const key of farthest.slice(0, cache.size - INDEX_CACHE_LIMIT)) cache.delete(key)
+}
+
+export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>) {
+  const nodes = shallowRef(new Map<number, CommitNode>())
+  const indexedCount = ref(0)
+  const isComplete = ref(false)
+  const snapshot = ref<string | null>(null)
+  const statusError = ref<string | null>(null)
+  const rangeError = ref<string | null>(null)
+  const error = computed(() => rangeError.value ?? statusError.value)
+  let statusFailures = 0
+  let generation = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let frame: number | null = null
+  let desired = { first: 0, count: 60 }
+  let busy = false
+  let disposed = false
+
+  async function fetchRange(): Promise<void> {
+    if (busy || path.value === null || snapshot.value === null || indexedCount.value === 0) return
+    const first = Math.max(0, desired.first - INDEX_PREFETCH)
+    const count = Math.min(INDEX_RANGE_LIMIT, indexedCount.value - first, desired.first + desired.count + INDEX_PREFETCH - first)
+    if (count <= 0 || Array.from({ length: count }, (_, index) => first + index).every(index => nodes.value.has(index))) return
+    const owned = generation
+    const token = snapshot.value
+    const repo = path.value
+    busy = true
+    try {
+      const result = await commands.getCommitRange(repo, token, first, count)
+      if (disposed || owned !== generation || token !== snapshot.value) return
+      if (result.status === 'error') { rangeError.value = result.error.message; return }
+      const range = result.data
+      if (range.snapshot !== token || range.start !== first || range.nodes.length !== count || !isCommitNodeArray(range.nodes)) {
+        rangeError.value = INDEX_COPY.invalidRange; return
+      }
+      const next = new Map(nodes.value)
+      range.nodes.forEach((node, offset) => next.set(first + offset, node))
+      pruneIndexCache(next, desired.first, desired.count)
+      nodes.value = next
+      rangeError.value = null
+    } catch (reason: unknown) {
+      if (owned === generation) rangeError.value = reason instanceof Error ? reason.message : INDEX_COPY.rangeUnavailable
+    } finally {
+      if (owned === generation) {
+        busy = false
+        if (token !== snapshot.value || desired.first < first || desired.first + desired.count > first + count) schedule()
+      }
+    }
+  }
+  function schedule(): void {
+    if (frame !== null || disposed) return
+    frame = requestAnimationFrame(() => { frame = null; void fetchRange() })
+  }
+  function request(first: number, count: number): void {
+    desired = { first: Math.max(0, first), count }
+    schedule()
+  }
+  function retryStatus(owned: number): void {
+    statusFailures += 1
+    if (statusFailures > INDEX_STATUS_RETRIES || disposed || owned !== generation) return
+    const delay = INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (statusFailures - 1)
+    timer = setTimeout(() => { timer = null; void status(owned) }, delay)
+  }
+  async function status(owned: number, retryFailed = false): Promise<void> {
+    const repo = path.value
+    if (repo === null || disposed) return
+    try {
+      const result = await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
+      if (owned !== generation || disposed) return
+      if (result.status === 'error') { statusError.value = result.error.message; retryStatus(owned); return }
+      const value = result.data
+      if (!Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean') {
+        statusError.value = INDEX_COPY.invalidStatus; return
+      }
+      statusFailures = 0
+      statusError.value = null
+      if (snapshot.value !== value.snapshot) nodes.value = new Map()
+      snapshot.value = value.snapshot
+      indexedCount.value = value.indexedCount
+      isComplete.value = value.isComplete
+      schedule()
+      if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
+    } catch (reason: unknown) {
+      if (owned === generation) { statusError.value = reason instanceof Error ? reason.message : INDEX_COPY.indexUnavailable; retryStatus(owned) }
+    }
+  }
+  function reset(retryFailed: boolean): void {
+    generation += 1
+    if (timer !== null) clearTimeout(timer)
+    if (frame !== null) cancelAnimationFrame(frame)
+    timer = null; frame = null; busy = false
+    nodes.value = new Map(); snapshot.value = null; indexedCount.value = 0; isComplete.value = false; statusError.value = null; rangeError.value = null; statusFailures = 0
+    desired = { first: 0, count: 60 }
+    void status(generation, retryFailed)
+  }
+  function restart(): void { reset(false) }
+  function retry(): void { reset(true) }
+  watch([path, context, () => JSON.stringify(filter.value)], restart, { immediate: true })
+  onScopeDispose(() => {
+    disposed = true; generation += 1
+    if (timer !== null) clearTimeout(timer)
+    if (frame !== null) cancelAnimationFrame(frame)
+  })
+  return { nodes, indexedCount, isComplete, snapshot, error, request, restart, retry }
+}

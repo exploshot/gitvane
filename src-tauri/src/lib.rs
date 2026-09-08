@@ -1,5 +1,6 @@
 pub mod error;
 pub mod graph_cache;
+pub mod history_index;
 pub mod ipc;
 #[cfg(target_os = "linux")]
 pub mod linux_display;
@@ -25,6 +26,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::feedback::get_feedback_kinds,
         ipc::feedback::submit_feedback,
         ipc::get_commit_graph,
+        ipc::get_commit_index_status,
+        ipc::get_commit_range,
         ipc::get_commit_graph_page,
         ipc::get_job_progress,
         ipc::cancel_job,

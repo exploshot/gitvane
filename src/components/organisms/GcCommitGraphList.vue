@@ -22,9 +22,9 @@ const props = withDefaults(defineProps<{
   commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
   repositoryKey?: string | null; contextKey?: string | null; worktreeBranches?: readonly GraphRefWorktree[]; refActionPending?: boolean; refActionError?: string | null
   revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
-  pinnedRef?: string | null; pinnedSha?: string | null
-}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null })
-const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number] }>()
+  pinnedRef?: string | null; pinnedSha?: string | null; canLoadMore?: boolean; loadingMore?: boolean
+}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false })
+const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: [] }>()
 const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
@@ -90,7 +90,19 @@ watch(() => props.revealTarget, target => {
   revealSelection()
 }, { flush: 'post', immediate: true })
 watch([displayRows, viewportHeight], revealSelection, { flush: 'post' })
-function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLDivElement).scrollTop }
+let requestedLength = -1
+function checkScrollThreshold(): void {
+  if (!props.canLoadMore || props.loadingMore || viewportHeight.value <= 0 || props.query.trim()) return
+  if (totalHeightPx.value - scrollTop.value - viewportHeight.value > viewportHeight.value * 3) return
+  if (requestedLength === props.commits.length) return
+  requestedLength = props.commits.length
+  emit('loadMore')
+}
+function onScroll(event: Event): void {
+  scrollTop.value = (event.target as HTMLDivElement).scrollTop
+  checkScrollThreshold()
+}
+watch(() => props.contextKey, () => { requestedLength = -1 })
 const activeRefSha = ref<string | null>(null)
 const focusedKey = ref<string | null>(null)
 const focusedIndex = computed(() => {
@@ -111,6 +123,7 @@ function scrollRowIntoView(index: number): void {
   const target = top < scrollTop.value ? top : bottom > scrollTop.value + viewportHeight.value ? bottom - viewportHeight.value : scrollTop.value
   scrollTop.value = Math.max(0, Math.min(target, Math.max(0, totalHeightPx.value - viewportHeight.value)))
   container.scrollTop = scrollTop.value
+  checkScrollThreshold()
 }
 async function focusRow(index: number): Promise<void> {
   await nextTick()

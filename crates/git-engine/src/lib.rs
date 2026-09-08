@@ -78,3 +78,8 @@ pub use worktrees::{
     add_worktree, get_worktree_state, list_worktrees, preview_worktree_removal_with_branch,
     prune_worktrees, remove_worktree, remove_worktree_with_branch, set_worktree_lock,
 };
+
+mod history_stream;
+pub use history_stream::{
+    capture_commit_history_snapshot, stream_commit_history, CommitHistorySnapshot,
+};

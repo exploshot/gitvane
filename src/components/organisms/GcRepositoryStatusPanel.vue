@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { INDEX_COPY } from '@/constants/indexedHistory'
 import { storeToRefs } from 'pinia'
 import { ref, watch } from 'vue'
 
@@ -26,7 +27,7 @@ const props = withDefaults(defineProps<{ selectedKey?: string | null }>(), { sel
 const emit = defineEmits<{ select: [path: string, group: RepositoryStatusGroup] }>()
 
 const store = useRepositoryStore()
-const { loadState, error, repoPath, stagingPending, stagingError } = storeToRefs(store)
+const { loadState, error, repoPath, status, stagingPending, stagingError } = storeToRefs(store)
 const { valid, rows, clean } = useWorkingTreeRows()
 const { query, filtered } = useFuzzyFileSearch(rows, row => [row.entry.path, row.entry.origPath].filter((path): path is string => typeof path === 'string'))
 watch(() => [store.activeTabId, store.repoPath], (current, previous) => {
@@ -117,7 +118,7 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
 <template>
   <section
     :aria-label="REPOSITORY_STATUS_COPY.heading"
-    :aria-busy="loadState === 'loading'"
+    :aria-busy="loadState === 'loading' || status === null && stagingError === null"
     class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg font-sans"
     @keydown="onSelectedFileShortcut"
   >
@@ -185,7 +186,8 @@ function onSelectedFileShortcut(event: KeyboardEvent): void {
         <GcEmptyState icon="failed" :line="REPOSITORY_COPY.errorHeading" :detail="error?.message ?? SHELL_COPY.ipcFailed" />
         <p v-if="error" class="px-gc-8 pb-gc-12 font-mono text-gc-11 text-red">{{ error.code }}</p>
       </div>
-      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="SHELL_COPY.invalidDto" />
+      <GcEmptyState v-else-if="status === null && stagingError === null" icon="clock" :line="INDEX_COPY.loadingStatus" />
+      <GcEmptyState v-else role="alert" icon="failed" :line="REPOSITORY_STATUS_COPY.unavailable" :detail="stagingError?.message ?? SHELL_COPY.invalidDto" />
     </div>
   </section>
 </template>

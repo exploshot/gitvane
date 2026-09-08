@@ -1,0 +1,220 @@
+use git2::{Oid, Repository, Signature, Time};
+use git_engine::{
+    capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
+};
+use shared_errors::Error;
+use shared_types::GraphSeedFilter;
+use std::cell::Cell;
+use std::collections::HashMap;
+
+fn commit(repo: &Repository, reference: &str, message: &str, time: i64, parents: &[Oid]) -> Oid {
+    let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let signature = Signature::new("Author", "author@example.test", &Time::new(time, 60)).unwrap();
+    let parents = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect::<Vec<_>>();
+    let parents = parents.iter().collect::<Vec<_>>();
+    repo.commit(Some(reference), &signature, &signature, message, &tree, &parents).unwrap()
+}
+fn fixture() -> (tempfile::TempDir, Repository, Oid) {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let root = commit(&repo, "refs/heads/root", "root", 500, &[]);
+    let left = commit(&repo, "refs/heads/main", "left", 100, &[root]);
+    let right = commit(&repo, "refs/heads/right", "right", 300, &[root]);
+    let merge = commit(&repo, "refs/heads/main", "merge\n\nbody", 50, &[left, right]);
+    commit(&repo, "refs/heads/other", "independent", 600, &[]);
+    repo.set_head("refs/heads/main").unwrap();
+    (directory, repo, merge)
+}
+
+#[test]
+fn merge_chunks_are_contiguous_and_match_existing_global_topological_order() {
+    let (directory, _, _) = fixture();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let expected = get_commit_graph_from_snapshot(snapshot.refs()).unwrap();
+    assert_eq!(expected.len(), 5);
+    let mut actual = Vec::new();
+    let mut starts = Vec::new();
+    let count = stream_commit_history(
+        &snapshot,
+        2,
+        || Ok(()),
+        |start, nodes| {
+            assert!(!nodes.is_empty());
+            assert!(nodes.len() <= 2);
+            assert_eq!(start, actual.len() as u64);
+            starts.push(start);
+            actual.extend_from_slice(nodes);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 5);
+    assert_eq!(starts, [0, 2, 4]);
+    assert_eq!(serde_json::to_value(&actual).unwrap(), serde_json::to_value(&expected).unwrap());
+    let positions = actual
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.sha.as_str(), index))
+        .collect::<HashMap<_, _>>();
+    assert_eq!(positions.len(), 5);
+    for (index, node) in actual.iter().enumerate() {
+        for parent in &node.parents {
+            assert!(index < positions[parent.as_str()]);
+        }
+    }
+    assert!(actual
+        .iter()
+        .any(|node| node.parents.len() == 2 && node.body.as_deref() == Some("body")));
+}
+
+#[test]
+fn streaming_keeps_captured_tips_while_all_ref_changes_invalidate_new_identity() {
+    let (directory, repo, merge) = fixture();
+    let path = directory.path().to_str().unwrap();
+    let filter = GraphSeedFilter { hidden_refs: vec!["refs/heads/other".into()], solo_ref: None };
+    let snapshot = capture_commit_history_snapshot(path, Some(&filter), || Ok(())).unwrap();
+    let other = repo.find_reference("refs/heads/other").unwrap().target().unwrap();
+    commit(&repo, "refs/heads/other", "hidden advance", 700, &[other]);
+    let next = capture_commit_history_snapshot(path, Some(&filter), || Ok(())).unwrap();
+    assert_ne!(snapshot.identity(), next.identity());
+    let new = commit(&repo, "refs/heads/main", "later", 800, &[merge]);
+    let mut nodes = Vec::new();
+    assert_eq!(
+        stream_commit_history(
+            &snapshot,
+            2,
+            || Ok(()),
+            |_, batch| {
+                nodes.extend_from_slice(batch);
+                Ok(())
+            }
+        )
+        .unwrap(),
+        4
+    );
+    assert_eq!(nodes.len(), 4);
+    assert!(!nodes.iter().any(|node| node.sha == new.to_string()));
+    let filtered = capture_commit_history_snapshot(
+        path,
+        Some(&GraphSeedFilter { hidden_refs: vec![], solo_ref: Some("refs/heads/other".into()) }),
+        || Ok(()),
+    )
+    .unwrap();
+    assert_ne!(next.identity(), filtered.identity());
+}
+
+#[test]
+fn cancellation_stops_before_publishing_the_next_batch_and_during_prepass() {
+    let (directory, _, _) = fixture();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let cancelled = Cell::new(false);
+    let mut published = 0;
+    let result = stream_commit_history(
+        &snapshot,
+        2,
+        || {
+            if cancelled.get() {
+                Err(Error::Validation { reason: "cancelled".into() })
+            } else {
+                Ok(())
+            }
+        },
+        |_, batch| {
+            published += batch.len();
+            cancelled.set(true);
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason == "cancelled"));
+    assert_eq!(published, 2);
+    let checkpoints = Cell::new(0);
+    let result = stream_commit_history(
+        &snapshot,
+        2,
+        || {
+            checkpoints.set(checkpoints.get() + 1);
+            if checkpoints.get() == 3 {
+                Err(Error::Validation { reason: "prepass cancelled".into() })
+            } else {
+                Ok(())
+            }
+        },
+        |_, _| panic!("cancelled prepass must not publish"),
+    );
+    assert!(matches!(result, Err(Error::Validation { reason }) if reason == "prepass cancelled"));
+    assert_eq!(checkpoints.get(), 3);
+}
+
+#[test]
+fn capture_refuses_a_changed_ref_set_and_batch_limits_are_enforced() {
+    let (directory, repo, merge) = fixture();
+    let checkpoints = Cell::new(0);
+    let result = capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || {
+        checkpoints.set(checkpoints.get() + 1);
+        if checkpoints.get() == 2 {
+            commit(&repo, "refs/heads/main", "changed", 900, &[merge]);
+        }
+        Ok(())
+    });
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason.contains("references changed"))
+    );
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    for count in [0, 10_001] {
+        assert!(matches!(
+            stream_commit_history(
+                &snapshot,
+                count,
+                || Ok(()),
+                |_, _| panic!("invalid batch must not emit")
+            ),
+            Err(Error::Validation { .. })
+        ));
+    }
+}
+
+#[test]
+fn shallow_boundary_preserves_real_parent_ids_without_traversing_missing_history() {
+    let (directory, repo, merge) = fixture();
+    std::fs::write(repo.path().join("shallow"), format!("{merge}\n")).unwrap();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let expected = get_commit_graph_from_snapshot(snapshot.refs()).unwrap();
+    assert_eq!(expected.len(), 4);
+    let mut actual = Vec::new();
+    stream_commit_history(
+        &snapshot,
+        1,
+        || Ok(()),
+        |start, batch| {
+            assert_eq!(start, actual.len() as u64);
+            actual.extend_from_slice(batch);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(actual.len(), expected.len());
+    let positions = actual
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.sha.as_str(), index))
+        .collect::<HashMap<_, _>>();
+    assert_eq!(positions.len(), 4);
+    for (index, node) in actual.iter().enumerate() {
+        for parent in &node.parents {
+            if let Some(parent_index) = positions.get(parent.as_str()) {
+                assert!(index < *parent_index);
+            }
+        }
+    }
+    let merge = actual.iter().find(|node| node.sha == merge.to_string()).unwrap();
+    assert_eq!(merge.parents.len(), 2);
+    assert!(merge.parents.iter().any(|parent| !actual.iter().any(|node| &node.sha == parent)));
+}

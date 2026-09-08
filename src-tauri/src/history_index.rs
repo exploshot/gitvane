@@ -1,0 +1,307 @@
+use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::thread::JoinHandle;
+
+use crate::ipc::dispatch::HistoryAdmission;
+use shared_errors::{Error, Result};
+use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter};
+use tauri::Emitter;
+
+const MAX_INDEXERS: usize = 1;
+const MAX_ENTRIES: usize = 16;
+const BATCH_SIZE: usize = 10_000;
+const GRANT_CHECK_INTERVAL: usize = 1_024;
+const PROGRESS_EVENT: &str = "history-index-progress";
+const INDEX_STOPPED: &str = "history indexing was cancelled";
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IndexProgress {
+    repo_path: String,
+    snapshot: String,
+    indexed_count: u64,
+    is_complete: bool,
+}
+
+struct Entry {
+    canonical_repo: std::path::PathBuf,
+    repo: String,
+    snapshot: String,
+    cancel: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    failure: Arc<Mutex<Option<String>>>,
+}
+
+pub struct HistoryIndexService {
+    db: Arc<store::StoreHandle>,
+    progress: Arc<dyn Fn(IndexProgress) + Send + Sync>,
+    entries: Mutex<HashMap<String, Entry>>,
+    stopped: AtomicBool,
+}
+
+fn invalid(reason: impl Into<String>) -> Error {
+    Error::Validation { reason: reason.into() }
+}
+
+impl HistoryIndexService {
+    pub fn new(db: Arc<store::StoreHandle>, app: tauri::AppHandle) -> Self {
+        Self::with_progress(
+            db,
+            Arc::new(move |progress| {
+                let _ = app.emit(PROGRESS_EVENT, progress);
+            }),
+        )
+    }
+
+    fn with_progress(
+        db: Arc<store::StoreHandle>,
+        progress: Arc<dyn Fn(IndexProgress) + Send + Sync>,
+    ) -> Self {
+        Self { db, progress, entries: Mutex::new(HashMap::new()), stopped: AtomicBool::new(false) }
+    }
+
+    pub(crate) fn start(
+        &self,
+        repo: String,
+        filter: Option<GraphSeedFilter>,
+        snapshot: git_engine::CommitHistorySnapshot,
+        admission: HistoryAdmission,
+        retry_failed: bool,
+    ) -> Result<CommitIndexStatus> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
+        let canonical_repo = admission.repository_key().to_path_buf();
+        let mut normalized_filter = match filter {
+            Some(filter) => filter,
+            None => GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: None },
+        };
+        normalized_filter.hidden_refs.sort();
+        normalized_filter.hidden_refs.dedup();
+        let identity =
+            serde_json::to_vec(&(&canonical_repo, snapshot.repository_id(), normalized_filter))
+                .map_err(|error| invalid(error.to_string()))?;
+        let key = store::commit_index_identity(&identity);
+        let token = snapshot.identity().to_owned();
+        let mut entries =
+            self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
+        if let Some(entry) = entries.get(&key) {
+            let finished = entry.worker.as_ref().is_none_or(JoinHandle::is_finished);
+            let failure =
+                entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?;
+            let failed = failure.is_some();
+            if entry.snapshot == token && (!retry_failed || !finished) {
+                if let Some(message) = failure.as_ref() {
+                    return Err(invalid(message.clone()));
+                }
+            }
+            if entry.snapshot == token && !failed && !entry.cancel.load(Ordering::Acquire) {
+                if let Some(status) = store::get_commit_index_status(&self.db, &key)? {
+                    if status.snapshot == token {
+                        return Ok(status);
+                    }
+                }
+            }
+            entry.cancel.store(true, Ordering::Release);
+            if !finished {
+                return Err(invalid("previous history index is stopping; retry shortly"));
+            }
+        }
+        if let Some(mut old) = entries.remove(&key) {
+            if let Some(worker) = old.worker.take() {
+                worker.join().map_err(|_| invalid("previous history worker panicked"))?;
+            }
+        }
+        let active = entries
+            .values()
+            .filter(|entry| entry.worker.as_ref().is_some_and(|worker| !worker.is_finished()))
+            .count();
+        if active >= MAX_INDEXERS {
+            return Err(invalid("history index workers are busy; retry shortly"));
+        }
+        if entries.len() >= MAX_ENTRIES {
+            let victim = entries
+                .iter()
+                .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
+                .map(|(key, _)| key.clone());
+            if let Some(victim) = victim {
+                if let Some(mut old) = entries.remove(&victim) {
+                    if let Some(worker) = old.worker.take() {
+                        worker.join().map_err(|_| invalid("history worker panicked"))?;
+                    }
+                }
+            } else {
+                return Err(invalid("history index capacity is full; retry shortly"));
+            }
+        }
+        let status = store::begin_commit_index(&self.db, &key, &token)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let failure = Arc::new(Mutex::new(None));
+        let mut entry = Entry {
+            canonical_repo,
+            repo,
+            snapshot: token.clone(),
+            cancel: Arc::clone(&cancel),
+            worker: None,
+            failure: Arc::clone(&failure),
+        };
+        if !status.is_complete {
+            let db = Arc::clone(&self.db);
+            let progress = Arc::clone(&self.progress);
+            let event_repo = entry.repo.clone();
+            let worker_key = key.clone();
+            let resumed = status.indexed_count;
+            let worker = std::thread::Builder::new()
+                .name("history-index".into())
+                .spawn(move || {
+                    let checkpoints = std::sync::atomic::AtomicUsize::new(0);
+                    let work = move |admission: &HistoryAdmission,
+                                     context: &crate::ipc::dispatch::JobContext|
+                          -> Result<()> {
+                        let streamed_count = git_engine::stream_commit_history(
+                            &snapshot,
+                            BATCH_SIZE,
+                            || {
+                                context.checkpoint()?;
+                                if cancel.load(Ordering::Acquire) {
+                                    return Err(invalid(INDEX_STOPPED));
+                                }
+                                if checkpoints
+                                    .fetch_add(1, Ordering::Relaxed)
+                                    .is_multiple_of(GRANT_CHECK_INTERVAL)
+                                {
+                                    admission.checkpoint()?;
+                                }
+                                Ok(())
+                            },
+                            |start, nodes| {
+                                admission.checkpoint()?;
+                                context.checkpoint()?;
+                                if cancel.load(Ordering::Acquire) {
+                                    return Err(invalid(INDEX_STOPPED));
+                                }
+                                let end = start
+                                    .checked_add(nodes.len() as u64)
+                                    .ok_or_else(|| invalid("history index ordinal overflow"))?;
+                                if end <= resumed {
+                                    return Ok(());
+                                }
+                                let offset = resumed.saturating_sub(start) as usize;
+                                let status = store::append_indexed_commits(
+                                    &db,
+                                    &worker_key,
+                                    &token,
+                                    start.max(resumed),
+                                    &nodes[offset..],
+                                )?;
+                                progress(IndexProgress {
+                                    repo_path: event_repo.clone(),
+                                    snapshot: status.snapshot,
+                                    indexed_count: status.indexed_count,
+                                    is_complete: status.is_complete,
+                                });
+                                Ok(())
+                            },
+                        )?;
+                        context.checkpoint()?;
+                        admission.checkpoint()?;
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(invalid(INDEX_STOPPED));
+                        }
+                        let stored =
+                            store::get_commit_index_status(&db, &worker_key)?.ok_or_else(|| {
+                                invalid("history metadata disappeared before completion")
+                            })?;
+                        if stored.snapshot != token || stored.indexed_count != streamed_count {
+                            return Err(invalid(
+                                "history stream population does not match stored rows",
+                            ));
+                        }
+                        let status = store::finish_commit_index(&db, &worker_key, &token)?;
+                        progress(IndexProgress {
+                            repo_path: event_repo,
+                            snapshot: status.snapshot,
+                            indexed_count: status.indexed_count,
+                            is_complete: status.is_complete,
+                        });
+                        Ok(())
+                    };
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        tauri::async_runtime::block_on(crate::ipc::dispatch::run_history_operation(
+                            admission, work,
+                        ))
+                    }));
+                    let error = match outcome {
+                        Ok(Ok(())) => None,
+                        Ok(Err(error)) => Some(error.message),
+                        Err(_) => Some("history worker panicked".to_owned()),
+                    };
+                    if let Some(error) = error {
+                        if let Ok(mut slot) = failure.lock() {
+                            *slot = Some(error);
+                        }
+                    }
+                })
+                .map_err(|error| invalid(error.to_string()))?;
+            entry.worker = Some(worker);
+        }
+        entries.insert(key, entry);
+        Ok(status)
+    }
+
+    pub(crate) fn range(
+        &self,
+        repo: &str,
+        snapshot: &str,
+        start: u64,
+        count: u32,
+    ) -> Result<CommitRange> {
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let local = match shared_types::parse_repository_endpoint(repo)? {
+            shared_types::RepositoryEndpoint::Local { path } => path,
+            shared_types::RepositoryEndpoint::Remote { .. } => {
+                return Err(invalid("remote history indexing is not available"))
+            }
+        };
+        let canonical_repo = local.canonicalize().map_err(|error| invalid(error.to_string()))?;
+        let (key, entry) = entries
+            .iter()
+            .find(|(_, entry)| entry.canonical_repo == canonical_repo && entry.snapshot == snapshot)
+            .ok_or_else(|| invalid("history snapshot expired; reload history"))?;
+        if let Some(message) =
+            entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
+        {
+            return Err(invalid(message.clone()));
+        }
+        if entry.cancel.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
+        store::get_commit_range(&self.db, key, snapshot, start, count)
+    }
+
+    pub fn shutdown(&self) {
+        self.stopped.store(true, Ordering::Release);
+        let entries = match self.entries.lock() {
+            Ok(mut entries) => std::mem::take(&mut *entries),
+            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+        };
+        for entry in entries.values() {
+            entry.cancel.store(true, Ordering::Release);
+        }
+        for (_, mut entry) in entries {
+            if let Some(worker) = entry.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/history_index.rs"]
+mod tests;

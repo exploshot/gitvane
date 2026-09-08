@@ -123,3 +123,16 @@ pub const PROVIDER_PROFILES_TABLE: TableDefinition<&str, &[u8]> =
 
 pub const AUTHORIZED_REPOSITORY_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("authorized_repositories_v1");
+
+// Optional derived caches have independent layout versions.
+// Durable schema stays compatible.
+pub const COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
+    TableDefinition::new("commit_index_v2");
+pub const COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_repo_index_meta_v2");
+pub const COMMIT_INDEX_BYTES: TableDefinition<&[u8], u64> =
+    TableDefinition::new("commit_index_bytes_v2");
+pub const OLD_COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
+    TableDefinition::new("commit_index_v1");
+pub const OLD_COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
+    TableDefinition::new("commit_repo_index_meta_v1");

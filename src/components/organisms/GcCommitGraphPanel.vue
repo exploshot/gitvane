@@ -8,6 +8,9 @@ import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
+import { INDEX_COPY } from '@/constants/indexedHistory'
+import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
+import type { CommitNode } from '@/types/generated/bindings'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
 import { useCommitActions } from '@/composables/commitActions'
@@ -87,7 +90,7 @@ async function actOnRef(request: GraphRefRequest, action: 'switch' | 'openWorktr
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }
 }
-const graphBySha = computed(() => new Map(store.commitGraph.map(node => [node.sha, node])))
+const graphBySha = computed(() => new Map([...store.commitGraph, ...store.indexedCommits].map(node => [node.sha, node])))
 const pinnedRef = computed(() => graphPinFor(store.repoPath))
 const pinnedSha = computed(() => {
   const fullName = pinnedRef.value
@@ -235,6 +238,9 @@ onBeforeUnmount(() => { resizeObserver?.disconnect() })
 const worktrees = computed(() => loadState.value === 'ready' ? collectGraphWorktrees(
   worktreeLoadState.value === 'ready' ? worktreeRows.value : [], repoPath.value, stagingError.value === null ? status.value : null,
 ) : [])
+function rememberIndexedNode(node: CommitNode): void {
+  store.rememberIndexedCommit(node)
+}
 function onSelect(sha: string): void {
   emit('select', sha)
   void store.selectCommit(sha)
@@ -244,6 +250,7 @@ function onSelect(sha: string): void {
 <template>
   <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg">
     <div class="flex shrink-0 items-center gap-gc-8 border-b border-bd px-gc-8 text-gc-12">
+      <span v-if="query.trim()">{{ INDEX_COPY.loadedSearch }}</span>
       <span v-if="seedFilter !== null" :title="GRAPH_SEED_FILTER.hint" data-ui="graph-seed-filter">
         {{ seedFilter.soloRef === null ? `${GRAPH_SEED_FILTER.hidden}: ${seedFilter.hiddenRefs.length}` : `${GRAPH_SEED_FILTER.solo}: ${seedFilter.soloRef}` }}
         <button @click="clearSeedFilter">{{ GRAPH_SEED_FILTER.clear }}</button>
@@ -260,8 +267,12 @@ function onSelect(sha: string): void {
     </div>
     <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
-      <GcCommitGraphView class="min-h-0 flex-1">
-        <GcCommitGraphList :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
+      <GcIndexedCommitGraph v-if="repoPath !== null && !query.trim() && revealTarget === null" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter"
+        :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
+        :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha"
+        @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @scrollbar-width="scrollbarWidth = $event" />
+      <GcCommitGraphView v-else class="min-h-0 flex-1">
+        <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" @load-more="pages.loadMore()" :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
           :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError"
           @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @commit-action="actOnCommit"

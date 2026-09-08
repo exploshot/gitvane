@@ -1,0 +1,192 @@
+use shared_types::{CommitNode, Signature};
+use store::{
+    append_indexed_commits, begin_commit_index, finish_commit_index, get_commit_index_status,
+    get_commit_range,
+};
+
+fn node(index: usize) -> CommitNode {
+    let author = Signature {
+        name: "Author".into(),
+        email: "author@example.test".into(),
+        timestamp: index as i64,
+        offset_minutes: 0,
+    };
+    CommitNode {
+        sha: format!("{index:040x}"),
+        parents: Vec::new(),
+        author: author.clone(),
+        committer: author,
+        summary: format!("commit {index}"),
+        body: None,
+    }
+}
+
+#[test]
+fn ranges_are_nonempty_ordered_and_repository_isolated() {
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    assert!(get_commit_index_status(&db, "a").expect("status").is_none());
+    begin_commit_index(&db, "a", "one").expect("begin a");
+    begin_commit_index(&db, "b", "one").expect("begin b");
+    let nodes: Vec<_> = (0..8).map(node).collect();
+    append_indexed_commits(&db, "a", "one", 0, &nodes).expect("append a");
+    append_indexed_commits(&db, "b", "one", 0, &[node(99)]).expect("append b");
+    let range = get_commit_range(&db, "a", "one", 3, 3).expect("range");
+    assert_eq!(range.nodes.len(), 3);
+    assert_eq!(range.nodes[0].sha, nodes[3].sha);
+    assert_eq!(range.nodes[2].sha, nodes[5].sha);
+    assert_eq!(range.indexed_count, 8);
+    assert!(!range.is_complete);
+    assert_eq!(get_commit_range(&db, "b", "one", 0, 3).expect("b").nodes[0].sha, node(99).sha);
+    assert!(get_commit_range(&db, "a", "one", 100, 1).expect("unindexed").nodes.is_empty());
+}
+
+#[test]
+fn new_snapshot_hides_old_rows_and_rejects_old_writers_and_readers() {
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    begin_commit_index(&db, "a", "old").expect("begin");
+    append_indexed_commits(&db, "a", "old", 0, &[node(1), node(2)]).expect("append");
+    finish_commit_index(&db, "a", "old").expect("finish");
+    begin_commit_index(&db, "a", "new").expect("reset");
+    assert!(get_commit_range(&db, "a", "old", 0, 2).is_err());
+    assert!(append_indexed_commits(&db, "a", "old", 0, &[node(3)]).is_err());
+    assert!(finish_commit_index(&db, "a", "old").is_err());
+    append_indexed_commits(&db, "a", "new", 0, &[node(3)]).expect("new row");
+    let range = get_commit_range(&db, "a", "new", 0, 2).expect("range");
+    assert_eq!(range.nodes.len(), 1);
+    assert_eq!(range.nodes[0].sha, node(3).sha);
+    assert_eq!(range.indexed_count, 1);
+}
+
+#[test]
+fn partial_index_reopens_and_rejects_nonsequential_or_oversized_requests() {
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("index.redb");
+    {
+        let db = redb::Database::create(&path).expect("db");
+        begin_commit_index(&db, "a", "one").expect("begin");
+        append_indexed_commits(&db, "a", "one", 0, &[node(1)]).expect("append");
+        assert_eq!(begin_commit_index(&db, "a", "one").expect("resume begin").indexed_count, 1);
+        assert!(append_indexed_commits(&db, "a", "one", 0, &[node(2)]).is_err());
+        assert!(append_indexed_commits(&db, "a", "one", 1, &[]).is_err());
+        assert!(append_indexed_commits(&db, "a", "one", 1, &vec![node(2); 10_001]).is_err());
+        assert!(get_commit_range(&db, "a", "one", 0, 5_001).is_err());
+        assert!(get_commit_range(&db, "a", "one", 0, 0).is_err());
+    }
+    let db = redb::Database::open(&path).expect("reopen");
+    let status = get_commit_index_status(&db, "a").expect("status").expect("present");
+    assert_eq!(status.indexed_count, 1);
+    assert!(!status.is_complete);
+    assert_eq!(get_commit_range(&db, "a", "one", 0, 2).expect("range").nodes.len(), 1);
+    append_indexed_commits(&db, "a", "one", 1, &[node(2)]).expect("resume");
+    assert!(finish_commit_index(&db, "a", "one").expect("finish").is_complete);
+    assert!(append_indexed_commits(&db, "a", "one", 2, &[node(3)]).is_err());
+}
+
+#[test]
+fn digest_and_cache_capacity_are_bounded_without_changing_durable_schema() {
+    assert_eq!(
+        store::commit_index_identity(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(store::commit_index_identity(&vec![b'x'; 100_000]).len(), 64);
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    for index in 0..store::COMMIT_INDEX_MAX_NAMESPACES {
+        begin_commit_index(&db, &format!("repo-{index}"), "s").expect("bounded namespace");
+        append_indexed_commits(&db, &format!("repo-{index}"), "s", 0, &[node(index as usize)])
+            .expect("incomplete population");
+    }
+    begin_commit_index(&db, "overflow", "s").expect("incomplete namespace evicted");
+    let mut evicted = Vec::new();
+    for index in 0..store::COMMIT_INDEX_MAX_NAMESPACES {
+        let repo = format!("repo-{index}");
+        if get_commit_index_status(&db, &repo).expect("status").is_none() {
+            evicted.push(repo);
+        }
+    }
+    assert_eq!(evicted.len(), 1);
+    assert!(append_indexed_commits(&db, &evicted[0], "s", 1, &[node(1)]).is_err());
+    assert!(finish_commit_index(&db, &evicted[0], "s").is_err());
+    append_indexed_commits(&db, "overflow", "s", 0, &[node(2)]).expect("new namespace usable");
+}
+
+#[test]
+fn byte_budget_refusal_is_atomic_and_oversized_nodes_are_rejected() {
+    use redb::TableDefinition;
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    begin_commit_index(&db, "repo", "s").expect("begin");
+    let mut oversized = node(1);
+    oversized.body = Some("x".repeat(1024 * 1024));
+    assert!(append_indexed_commits(&db, "repo", "s", 0, &[oversized]).is_err());
+    let write = db.begin_write().expect("write");
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(b"repo");
+        let mut bytes = write
+            .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+            .expect("budget");
+        bytes.insert(&digest[..], store::COMMIT_INDEX_MAX_BYTES).expect("near capacity fixture");
+    }
+    write.commit().expect("commit fixture");
+    assert!(append_indexed_commits(&db, "repo", "s", 0, &[node(1)]).is_err());
+    assert_eq!(
+        get_commit_index_status(&db, "repo").expect("status").expect("exists").indexed_count,
+        0
+    );
+    begin_commit_index(&db, "repo", "replacement").expect("reset budget");
+    append_indexed_commits(&db, "repo", "replacement", 0, &[node(2)]).expect("new budget usable");
+}
+
+#[test]
+fn replaced_snapshot_physically_removes_stale_tail() {
+    use redb::{ReadableTableMetadata, TableDefinition};
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    begin_commit_index(&db, "neighbor", "stable").expect("neighbor");
+    append_indexed_commits(&db, "neighbor", "stable", 0, &[node(8), node(9)])
+        .expect("neighbor rows");
+    begin_commit_index(&db, "repo", "old").expect("begin");
+    append_indexed_commits(&db, "repo", "old", 0, &[node(1), node(2), node(3)])
+        .expect("three rows");
+    begin_commit_index(&db, "repo", "new").expect("replace");
+    append_indexed_commits(&db, "repo", "new", 0, &[node(4)]).expect("one row");
+    finish_commit_index(&db, "repo", "new").expect("finish");
+    let read = db.begin_read().expect("read");
+    let rows = read
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+        .expect("rows");
+    assert_eq!(rows.len().expect("physical row count"), 3);
+    assert_eq!(
+        get_commit_range(&db, "neighbor", "stable", 0, 2)
+            .expect("unrelated namespace retained")
+            .nodes
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn sequential_range_refuses_missing_middle_and_tail_rows() {
+    use redb::TableDefinition;
+    use sha2::{Digest, Sha256};
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    begin_commit_index(&db, "repo", "s").expect("begin");
+    append_indexed_commits(&db, "repo", "s", 0, &[node(1), node(2), node(3)]).expect("population");
+    let write = db.begin_write().expect("write");
+    {
+        let digest = Sha256::digest(b"repo");
+        let mut rows = write
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+            .expect("rows");
+        rows.remove((&digest[..], 1)).expect("remove middle");
+    }
+    write.commit().expect("corrupt fixture");
+    assert!(get_commit_range(&db, "repo", "s", 0, 3).is_err());
+    assert!(get_commit_range(&db, "repo", "s", 0, 2).is_err());
+    assert_eq!(get_commit_range(&db, "repo", "s", 2, 1).expect("surviving row").nodes.len(), 1);
+    assert!(get_commit_range(&db, "repo", "s", 100, 1).expect("beyond end").nodes.is_empty());
+}

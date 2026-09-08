@@ -514,4 +514,20 @@ describe('GcCommitGraphList', () => {
     expect(wrapper.get('[data-worktree-marker]').attributes('title')).toBe('/work/clean')
   })
 
+  it('loads near the end once per population and preserves busy/query guards', async () => {
+    const wrapper = mountList()
+    await nextTick()
+    await wrapper.setProps({ canLoadMore: true })
+    wrapper.element.scrollTop = 2400
+    await wrapper.trigger('scroll')
+    await wrapper.trigger('scroll')
+    expect(wrapper.emitted('loadMore')).toHaveLength(1)
+    await wrapper.setProps({ loadingMore: true })
+    await wrapper.trigger('scroll')
+    expect(wrapper.emitted('loadMore')).toHaveLength(1)
+    await wrapper.setProps({ contextKey: 'next', loadingMore: false, query: 'absent' })
+    await wrapper.trigger('scroll')
+    expect(wrapper.emitted('loadMore')).toHaveLength(1)
+  })
+
 })

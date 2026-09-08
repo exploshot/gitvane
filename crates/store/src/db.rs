@@ -30,6 +30,14 @@ pub fn open_app_store(app_data_dir: &Path) -> Result<StoreHandle, Error> {
     open_or_create(&app_data_dir.join(STORE_FILE_NAME))
 }
 
+pub fn open_in_memory() -> Result<StoreHandle, Error> {
+    let database = Database::builder()
+        .create_with_backend(redb::backends::InMemoryBackend::new())
+        .map_err(store_err("create_in_memory", META_TABLE.name()))?;
+    ensure_schema_version(&database)?;
+    Ok(database)
+}
+
 pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
     let database = Database::create(path).map_err(store_err("create", META_TABLE.name()))?;
     ensure_schema_version(&database)?;

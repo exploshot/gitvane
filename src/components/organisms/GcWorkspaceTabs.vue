@@ -45,7 +45,7 @@ function isDashboardCurrent(): boolean {
 }
 
 function isTabCurrent(tabId: TabId): boolean {
-  return activeView.value === 'repository' && activeTabId.value === tabId
+  return activeTabId.value === tabId && activeView.value === (workspace.tabFor(tabId)?.kind === 'review' ? 'review' : 'repository')
 }
 
 function selectDashboard(): void {

@@ -1,0 +1,22 @@
+[package]
+name = "providers-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tempfile = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+getrandom = { workspace = true }
+futures-util = { workspace = true, features = ["sink"] }
+subtle = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt", "process"] }
+tokio-tungstenite = { workspace = true }
+rustix = { workspace = true, features = ["process"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

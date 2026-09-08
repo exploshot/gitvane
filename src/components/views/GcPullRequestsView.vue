@@ -7,8 +7,10 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderConnectRequest } from '@/types/generated/bindings'
+import type { ProviderConnectRequest, ProviderChangeRequest } from '@/types/generated/bindings'
 
 const providers = useProvidersStore()
 const showConnect = ref(false)
@@ -25,6 +27,13 @@ async function connect(request: ProviderConnectRequest): Promise<void> {
 function toggleConnect(): void {
   showConnect.value = !showConnect.value
   if (!showConnect.value) void providers.cancelSignIn()
+}
+function openReview(request: ProviderChangeRequest): void {
+  const repository = providers.repository
+  if (!repository) return
+  useWorkspaceStore().openReviewTab({ connectionId: repository.connectionId, remoteId: repository.remoteId,
+    fullPath: repository.fullPath, number: request.number }, `#${request.number} ${request.title}`)
+  useShellStore().navigate({ view: 'review', surface: useShellStore().repositorySurface })
 }
 function selectAccount(event: Event): void {
   if (event.target instanceof HTMLSelectElement) void providers.selectAccount(event.target.value)
@@ -73,7 +82,7 @@ function selectRepository(event: Event): void {
       </GcCard>
       <GcCard v-else-if="providers.repository" class="provider-requests">
         <header><h2>{{ providers.repository.fullPath }}</h2><GcButton :disabled="providers.busy" @click="providers.loadRequests()">{{ copy.refresh }}</GcButton></header>
-        <button v-for="request in providers.requests" :key="request.id" type="button" class="provider-request" :disabled="providers.busy" @click="providers.loadReview(request.number)">
+        <button v-for="request in providers.requests" :key="request.id" type="button" class="provider-request" :disabled="providers.busy" @click="openReview(request)">
           <span class="provider-request-number">#{{ request.number }}</span><div><strong>{{ request.title }}</strong><p>{{ request.author }} · {{ request.sourceBranch }} → {{ request.targetBranch }}</p></div><span v-if="request.draft" class="provider-request-draft">{{ copy.draft }}</span>
         </button>
         <p v-if="!providers.requests.length && !providers.busy && !providers.error" class="provider-empty">{{ copy.noRequests }}</p>

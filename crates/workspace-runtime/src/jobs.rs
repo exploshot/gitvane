@@ -92,6 +92,12 @@ struct RegisteredJob {
     repository_slot: Option<Arc<Semaphore>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationCancellation {
+    RequestedBeforeExecution,
+    AlreadyRunningOrFinished,
+}
+
 #[derive(Clone)]
 pub struct JobContext {
     record: Arc<Record>,
@@ -204,6 +210,22 @@ impl GitScheduler {
         let record = self.record(&request.job)?;
         request_cancellation(&record, request.reason, true)?;
         self.poll(&request.job)
+    }
+
+    pub fn cancel_queued_mutation(&self, job: &JobId) -> Result<MutationCancellation, Error> {
+        let record = self.record(job)?;
+        if record.kind != GitOperationKind::Mutation {
+            return Err(invalid("mutation cancellation requires a mutation job"));
+        }
+        let mut state = lock(&record.state)?;
+        if terminal(&state.progress.phase) || state.progress.phase == JobPhase::Running {
+            return Ok(MutationCancellation::AlreadyRunningOrFinished);
+        }
+        if state.cancellation.is_none() {
+            state.cancellation = Some(JobCancellationReason::RequestedByUser);
+        }
+        record.notify.notify_one();
+        Ok(MutationCancellation::RequestedBeforeExecution)
     }
 
     pub fn shutdown(&self) -> Result<(), Error> {

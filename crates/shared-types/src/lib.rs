@@ -1,3 +1,8 @@
+pub mod remote_catalog;
+pub mod remote_codec;
+pub mod remote_events;
+pub mod remote_protocol;
+
 pub mod endpoint;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
@@ -29,7 +34,7 @@ pub mod durable;
 
 pub use durable::{
     AppSettings, AppearanceSettings, ApplicationIdentity, GeneralSettings, StoreIdentity,
-    SurfaceDensity, WorkspaceSession, WorkspaceTab,
+    SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

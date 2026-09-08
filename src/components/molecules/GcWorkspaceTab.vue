@@ -36,7 +36,6 @@ defineExpose({ focus })
       data-ui="workspace-tab-member"
       :data-member-id="props.tab.id"
       :aria-current="props.current ? 'true' : undefined"
-      :disabled="!props.tab.available"
       :class="{ [UNAVAILABLE_TAB_DIM_CLASS]: !props.tab.available }"
       class="flex h-full min-w-0 items-center gap-[var(--gc-shell-tab-gap)] bg-transparent pl-[var(--gc-shell-tab-padding-x)] pr-[var(--gc-shell-tab-member-padding-x)] text-gc-12 focus-visible:outline focus-visible:outline-ac"
       @click="emit('select')"

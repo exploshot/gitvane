@@ -1,10 +1,13 @@
 use std::sync::Arc;
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::transport::TransportOperation;
 
 pub mod dispatch;
 pub mod feedback;
 
 use dispatch::{
-    run_git_operation, run_repository_job, run_repository_operation, GitOperationKind, GrantSource,
+    run_git_operation, run_repository_mutation, run_repository_operation, run_repository_read,
+    run_repository_transport, GitOperationKind, GrantSource,
 };
 use shared_types::{
     AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
@@ -13,15 +16,16 @@ use shared_types::{
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
     GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HunkSelection, JobCancelRequest,
     JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest,
-    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, RebaseExecution, RebasePause,
-    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
-    RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection,
-    SubmoduleListing, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
+    PullOutcome, PullRequest, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
+    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus,
+    ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing,
+    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
+use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::IpcError;
 use crate::repository_watch::{
@@ -49,22 +53,24 @@ pub async fn get_commit_graph(
     seed_filter: Option<GraphSeedFilter>,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
 ) -> Result<Vec<CommitNode>, IpcError> {
-    let graph_cache = Arc::clone(graph_cache.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        let snapshot =
-            git_engine::capture_commit_graph_refs_filtered(&repo_path, seed_filter.as_ref())?;
-        graph_cache.load(&snapshot)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::CommitGraph { seed_filter },
+        ReadServices { graph_cache: Some(Arc::clone(graph_cache.inner())), graph_pages: None },
+        None,
+    )
+    .await?
+    .into_commit_graph()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::list_branches(&repo_path)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::Branches {}, ReadServices::default(), None)
+        .await?
+        .into_branches()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -73,37 +79,37 @@ pub async fn checkout_branch(
     repo_path: String,
     request: CheckoutRequest,
 ) -> Result<CheckoutOutcome, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::checkout_branch(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::Checkout { request }, None)
+        .await?
+        .into_checkout_branch()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_repository_status(repo_path: String) -> Result<RepositoryStatus, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::get_repository_status(&repo_path)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::Status {}, ReadServices::default(), None)
+        .await?
+        .into_status()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Refresh, move || {
-        git_engine::get_repository_change_token(&repo_path)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::ChangeToken {}, ReadServices::default(), None)
+        .await?
+        .into_change_token()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_diff(repo_path: String, target: DiffTarget) -> Result<Vec<DiffFile>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        git_engine::get_diff(&repo_path, &target)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::Diff { target }, ReadServices::default(), None)
+        .await?
+        .into_diff()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -112,10 +118,15 @@ pub async fn list_diff_files(
     repo_path: String,
     target: DiffTarget,
 ) -> Result<Vec<DiffFileSummary>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        git_engine::list_diff_files(&repo_path, &target)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::DiffFiles { target },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_diff_files()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -125,10 +136,15 @@ pub async fn get_diff_file_stats(
     target: DiffTarget,
     paths: Vec<String>,
 ) -> Result<Vec<DiffFileStats>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::get_diff_file_stats(&repo_path, &target, &paths)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::DiffStats { target, paths },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_diff_stats()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -138,10 +154,15 @@ pub async fn get_diff_file(
     target: DiffTarget,
     path: String,
 ) -> Result<DiffFile, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        git_engine::get_diff_file(&repo_path, &target, &path)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::DiffFile { target, path },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_diff_file()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -150,10 +171,15 @@ pub async fn get_diff_context(
     repo_path: String,
     request: DiffContextRequest,
 ) -> Result<Vec<DiffLine>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        git_engine::get_diff_context(&repo_path, &request)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::DiffContext { request },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_diff_context()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -162,10 +188,15 @@ pub async fn read_working_file(
     repo_path: String,
     path: String,
 ) -> Result<WorkingFileRead, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::read_working_file(&repo_path, &path)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::WorkingFile { path },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_working_file()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -174,37 +205,37 @@ pub async fn save_working_file(
     repo_path: String,
     request: WorkingFileSaveRequest,
 ) -> Result<WorkingFileSave, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::save_working_file(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::SaveWorkingFile { request }, None)
+        .await?
+        .into_save_working_file()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn stage_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::stage_file(&repo_path, &path)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::StageFile { path }, None)
+        .await?
+        .into_stage_file()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn unstage_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::unstage_file(&repo_path, &path)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::UnstageFile { path }, None)
+        .await?
+        .into_unstage_file()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn ignore_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::ignore_file(&repo_path, &path)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::IgnoreFile { file: path }, None)
+        .await?
+        .into_ignore_file()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -234,28 +265,28 @@ pub async fn reveal_workdir_file(repo_path: String, path: String) -> Result<(), 
 #[tauri::command]
 #[specta::specta]
 pub async fn stage_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::stage_hunk(&repo_path, &selection)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::StageHunk { selection }, None)
+        .await?
+        .into_stage_hunk()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn unstage_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::unstage_hunk(&repo_path, &selection)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::UnstageHunk { selection }, None)
+        .await?
+        .into_unstage_hunk()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn discard_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::discard_hunk(&repo_path, &selection)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::DiscardHunk { selection }, None)
+        .await?
+        .into_discard_hunk()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -264,10 +295,10 @@ pub async fn apply_patch(
     repo_path: String,
     request: PatchApplyRequest,
 ) -> Result<PatchApplyOutcome, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::apply_patch(&repo_path, request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::ApplyPatch { request }, None)
+        .await?
+        .into_apply_patch()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -277,10 +308,15 @@ pub async fn build_rebase_plan(
     upstream_oid: String,
     head_oid: String,
 ) -> Result<RebasePlan, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::build_rebase_plan(&repo_path, &upstream_oid, &head_oid)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::BuildRebase { upstream_oid, head_oid },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_build_rebase_plan()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -289,10 +325,15 @@ pub async fn parse_rebase_plan(
     repo_path: String,
     plan: RebasePlan,
 ) -> Result<RebasePlan, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::parse_rebase_plan(&repo_path, plan)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::ParseRebase { plan },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_parse_rebase_plan()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -301,10 +342,10 @@ pub async fn execute_rebase_plan(
     repo_path: String,
     plan: RebasePlan,
 ) -> Result<RebaseExecution, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::execute_rebase_plan(&repo_path, plan)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::ExecuteRebase { plan }, None)
+        .await?
+        .into_execute_rebase_plan()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -313,19 +354,19 @@ pub async fn continue_rebase_plan(
     repo_path: String,
     pause: RebasePause,
 ) -> Result<RebaseExecution, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::continue_rebase_plan(&repo_path, pause)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::ContinueRebase { pause }, None)
+        .await?
+        .into_continue_rebase_plan()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_merge_conflicts(repo_path: String) -> Result<Vec<MergeConflict>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::get_merge_conflicts(&repo_path)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::MergeConflicts {}, ReadServices::default(), None)
+        .await?
+        .into_get_merge_conflicts()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -334,19 +375,19 @@ pub async fn resolve_merge_conflicts(
     repo_path: String,
     resolutions: Vec<ConflictResolution>,
 ) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::resolve_merge_conflicts(&repo_path, &resolutions)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::ResolveConflicts { resolutions }, None)
+        .await?
+        .into_resolve_merge_conflicts()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::list_worktrees(&repo_path)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::Worktrees {}, ReadServices::default(), None)
+        .await?
+        .into_list_worktrees()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -357,10 +398,14 @@ pub async fn add_worktree(
     worktree_path: String,
     branch_name: String,
 ) -> Result<WorktreeState, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::add_worktree(&repo_path, &name, &worktree_path, &branch_name)
-    })
-    .await
+    run_repository_mutation(
+        repo_path,
+        MutationOperation::AddWorktree { name, worktree_path, branch_name },
+        None,
+    )
+    .await?
+    .into_add_worktree()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -369,10 +414,10 @@ pub async fn remove_worktree(
     repo_path: String,
     worktree_path: String,
 ) -> Result<WorktreeState, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::remove_worktree(&repo_path, &worktree_path)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::RemoveWorktree { worktree_path }, None)
+        .await?
+        .into_remove_worktree()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -381,10 +426,10 @@ pub async fn set_worktree_lock(
     repo_path: String,
     request: WorktreeLockRequest,
 ) -> Result<WorktreeState, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::set_worktree_lock(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::WorktreeLock { request }, None)
+        .await?
+        .into_set_worktree_lock()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -393,19 +438,23 @@ pub async fn remove_worktree_with_branch(
     repo_path: String,
     request: WorktreeRemoveWithBranchRequest,
 ) -> Result<WorktreeState, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::remove_worktree_with_branch(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(
+        repo_path,
+        MutationOperation::RemoveWorktreeWithBranch { request },
+        None,
+    )
+    .await?
+    .into_remove_worktree_with_branch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn prune_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::prune_worktrees(&repo_path)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::PruneWorktrees {}, None)
+        .await?
+        .into_prune_worktrees()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -414,19 +463,24 @@ pub async fn get_worktree_state(
     repo_path: String,
     worktree_path: String,
 ) -> Result<WorktreeState, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::get_worktree_state(&repo_path, &worktree_path)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::WorktreeState { worktree_path },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_get_worktree_state()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_commit_identity(repo_path: String) -> Result<Option<CommitIdentity>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::get_commit_identity(&repo_path)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::CommitIdentity {}, ReadServices::default(), None)
+        .await?
+        .into_get_commit_identity()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -435,10 +489,10 @@ pub async fn create_commit(
     repo_path: String,
     request: CommitRequest,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::create_commit(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::CreateCommit { request }, None)
+        .await?
+        .into_create_commit()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -447,10 +501,10 @@ pub async fn amend_commit(
     repo_path: String,
     request: CommitRequest,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::amend_commit(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::AmendCommit { request }, None)
+        .await?
+        .into_amend_commit()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -459,10 +513,10 @@ pub async fn reset_branch(
     repo_path: String,
     request: ResetRequest,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::reset_branch(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::ResetBranch { request }, None)
+        .await?
+        .into_reset_branch()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -471,10 +525,10 @@ pub async fn revert_commit(
     repo_path: String,
     request: RevertRequest,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::revert_commit(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::RevertCommit { request }, None)
+        .await?
+        .into_revert_commit()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -483,10 +537,10 @@ pub async fn apply_history_edit(
     repo_path: String,
     edit: HistoryEdit,
 ) -> Result<RebaseExecution, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::apply_history_edit(&repo_path, &edit)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::HistoryEdit { edit }, None)
+        .await?
+        .into_apply_history_edit()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -495,10 +549,15 @@ pub async fn preview_destructive_operation(
     repo_path: String,
     operation: DestructiveOperation,
 ) -> Result<OperationConsequence, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::preview_destructive_operation(&repo_path, &operation)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::DestructivePreview { operation },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_preview_destructive_operation()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -507,10 +566,10 @@ pub async fn create_branch(
     repo_path: String,
     request: BranchCreateRequest,
 ) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::create_branch(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::CreateBranch { request }, None)
+        .await?
+        .into_create_branch()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -519,10 +578,10 @@ pub async fn delete_branch(
     repo_path: String,
     request: BranchDeleteRequest,
 ) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::delete_branch(&repo_path, &request, false)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::DeleteBranch { request }, None)
+        .await?
+        .into_delete_branch()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -531,10 +590,10 @@ pub async fn rename_branch(
     repo_path: String,
     request: BranchRenameRequest,
 ) -> Result<(), IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::rename_branch(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::RenameBranch { request }, None)
+        .await?
+        .into_rename_branch()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -543,19 +602,19 @@ pub async fn create_tag(
     repo_path: String,
     request: TagCreateRequest,
 ) -> Result<TagCreateOutcome, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::create_tag(&repo_path, &request)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::CreateTag { request }, None)
+        .await?
+        .into_create_tag()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_remotes(repo_path: String) -> Result<Vec<RemoteEntry>, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::list_remotes(&repo_path)
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::Remotes {}, ReadServices::default(), None)
+        .await?
+        .into_list_remotes()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -565,11 +624,15 @@ pub async fn fetch_remote(
     request: FetchRequest,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
 ) -> Result<FetchOutcome, IpcError> {
-    let credentials = Arc::clone(credentials.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::fetch_remote(&repo_path, &request, credentials.as_ref())
-    })
-    .await
+    run_repository_transport(
+        repo_path,
+        TransportOperation::Fetch { request },
+        Arc::clone(credentials.inner()),
+        None,
+    )
+    .await?
+    .into_fetch_remote()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -580,33 +643,15 @@ pub async fn pull_branch(
     job: JobId,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
 ) -> Result<PullOutcome, IpcError> {
-    let credentials = Arc::clone(credentials.inner());
-    run_repository_job(
-        repo_path.clone(),
-        GitOperationKind::TransportMutation,
-        job,
-        move |context| {
-            let failure = std::cell::RefCell::new(None);
-            let outcome =
-                git_engine::pull_branch(&repo_path, &request, credentials.as_ref(), &|| {
-                    match context.cancellation_requested() {
-                        Ok(requested) => requested,
-                        Err(error) => {
-                            *failure.borrow_mut() = Some(error);
-                            true
-                        }
-                    }
-                })?;
-            if let Some(error) = failure.into_inner() {
-                return Err(error);
-            }
-            if outcome.status == PullStatus::Cancelled {
-                context.complete_transport_cancellation()?;
-            }
-            Ok(outcome)
-        },
+    run_repository_transport(
+        repo_path,
+        TransportOperation::Pull { request },
+        Arc::clone(credentials.inner()),
+        Some(job),
     )
-    .await
+    .await?
+    .into_pull_branch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -616,11 +661,15 @@ pub async fn push_branch(
     request: PushRequest,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
 ) -> Result<PushOutcome, IpcError> {
-    let credentials = Arc::clone(credentials.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::push_branch(&repo_path, &request, credentials.as_ref())
-    })
-    .await
+    run_repository_transport(
+        repo_path,
+        TransportOperation::Push { request },
+        Arc::clone(credentials.inner()),
+        None,
+    )
+    .await?
+    .into_push_branch()
+    .map_err(IpcError::from)
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -733,29 +782,15 @@ pub async fn get_commit_graph_page(
     job: JobId,
     pages: State<'_, Arc<std::sync::Mutex<git_engine::GraphPageStore>>>,
 ) -> Result<GraphPage, IpcError> {
-    let pages = Arc::clone(pages.inner());
-    run_repository_job(repo_path.clone(), GitOperationKind::HeavyRead, job, move |context| {
-        context.checkpoint()?;
-        if request.cursor.is_none() {
-            let session = git_engine::GraphPageSession::capture_for_page(
-                &repo_path,
-                git_engine::GraphPageLimits::default(),
-                request.limit,
-                request.seed_filter.as_ref(),
-                || context.checkpoint(),
-            )?;
-            let mut store = pages.lock().map_err(|_| shared_errors::Error::Ipc {
-                detail: "graph page store lock poisoned".into(),
-            })?;
-            store.insert(session, request.limit)
-        } else {
-            let mut store = pages.lock().map_err(|_| shared_errors::Error::Ipc {
-                detail: "graph page store lock poisoned".into(),
-            })?;
-            store.page(&repo_path, &request)
-        }
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::GraphPage { request },
+        ReadServices { graph_cache: None, graph_pages: Some(Arc::clone(pages.inner())) },
+        Some(job),
+    )
+    .await?
+    .into_graph_page()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -773,10 +808,15 @@ pub async fn cancel_job(request: JobCancelRequest) -> Result<JobProgress, IpcErr
 #[tauri::command]
 #[specta::specta]
 pub async fn list_rebase_recoveries(repo_path: String) -> Result<RebaseRecoveryListing, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        git_engine::list_rebase_recoveries(&repo_path)
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::RebaseRecoveries {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_list_rebase_recoveries()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -785,10 +825,10 @@ pub async fn abort_rebase(
     repo_path: String,
     pause: RebasePause,
 ) -> Result<RebaseRecovery, IpcError> {
-    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        git_engine::abort_rebase(&repo_path, pause)
-    })
-    .await
+    run_repository_mutation(repo_path, MutationOperation::AbortRebase { pause }, None)
+        .await?
+        .into_abort_rebase()
+        .map_err(IpcError::from)
 }
 
 fn begin_tab_subscription(
@@ -837,10 +877,10 @@ pub async fn unwatch_repository(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_submodules(repo_path: String, job: JobId) -> Result<SubmoduleListing, IpcError> {
-    run_repository_job(repo_path.clone(), GitOperationKind::Read, job, move |context| {
-        git_engine::list_submodules(&repo_path, || context.checkpoint())
-    })
-    .await
+    run_repository_read(repo_path, ReadOperation::Submodules {}, ReadServices::default(), Some(job))
+        .await?
+        .into_list_submodules()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -850,10 +890,15 @@ pub async fn inspect_submodule(
     submodule_path: String,
     job: JobId,
 ) -> Result<SubmoduleInspection, IpcError> {
-    run_repository_job(repo_path.clone(), GitOperationKind::HeavyRead, job, move |context| {
-        git_engine::inspect_submodule(&repo_path, &submodule_path, || context.checkpoint())
-    })
-    .await
+    run_repository_read(
+        repo_path,
+        ReadOperation::SubmoduleInspection { submodule_path },
+        ReadServices::default(),
+        Some(job),
+    )
+    .await?
+    .into_inspect_submodule()
+    .map_err(IpcError::from)
 }
 
 #[derive(serde::Serialize, specta::Type)]

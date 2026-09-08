@@ -31,10 +31,16 @@ pub fn put_app_settings(database: &Database, settings: &AppSettings) -> Result<(
 }
 
 pub fn get_workspace_session(database: &Database) -> Result<Option<WorkspaceSession>, Error> {
-    read_record(database, WORKSPACE_SESSION_TABLE, WORKSPACE_SESSION_CURRENT_SLOT)
+    let session: Option<WorkspaceSession> =
+        read_record(database, WORKSPACE_SESSION_TABLE, WORKSPACE_SESSION_CURRENT_SLOT)?;
+    if let Some(value) = &session {
+        validate_workspace_session(value)?;
+    }
+    Ok(session)
 }
 
 pub fn put_workspace_session(database: &Database, session: &WorkspaceSession) -> Result<(), Error> {
+    validate_workspace_session(session)?;
     write_record(database, WORKSPACE_SESSION_TABLE, WORKSPACE_SESSION_CURRENT_SLOT, session)
 }
 
@@ -149,4 +155,27 @@ fn decode_record<T: DeserializeOwned>(
 fn durable_err<E: Display>(operation: &'static str, table: &str) -> impl FnOnce(E) -> Error {
     let table = table.to_string();
     move |error| Error::Store { operation, table, detail: error.to_string() }
+}
+
+fn validate_workspace_session(session: &WorkspaceSession) -> Result<(), Error> {
+    let mut ids = std::collections::HashSet::new();
+    for tab in &session.tabs {
+        let context_valid = match (&tab.repository_path, &tab.review) {
+            (Some(path), None) => !path.trim().is_empty(),
+            (None, Some(review)) => {
+                !review.connection_id.trim().is_empty()
+                    && !review.remote_id.trim().is_empty()
+                    && !review.full_path.trim().is_empty()
+                    && review.number > 0
+                    && review.number <= 9_007_199_254_740_991
+            }
+            _ => false,
+        };
+        if !context_valid || tab.id.is_empty() || !ids.insert(&tab.id) {
+            return Err(Error::Store { operation: "workspace_session_validate",
+                table: WORKSPACE_SESSION_TABLE.name().to_owned(),
+                detail: "workspace tab must have a unique identity and exactly one valid repository or review context".to_owned() });
+        }
+    }
+    Ok(())
 }

@@ -294,3 +294,115 @@ fn linked_checkout_refuses_the_main_worktrees_branch_but_allows_its_own_branch()
     assert_eq!(same.branch_name.as_deref(), Some(TOPIC));
     assert_eq!(fixture.local.head().unwrap().shorthand().unwrap(), MAIN_BRANCH);
 }
+
+#[test]
+fn offline_or_missing_worktree_retains_its_administrative_branch_reservation() {
+    for offline in [false, true] {
+        let fixture =
+            BareRemoteFixture::new(if offline { "checkout-offline" } else { "checkout-missing" });
+        remote_topic(&fixture);
+        let linked =
+            git_engine::add_worktree(repo_path(&fixture), "reserved", "reserved", TOPIC).unwrap();
+        let admin = fixture.local.path().join("worktrees/reserved");
+        let head_before = std::fs::read(admin.join("HEAD")).unwrap();
+        let index_before = std::fs::read(fixture.local.path().join("index")).unwrap();
+        let file_before =
+            std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+        let head_oid = fixture.local.head().unwrap().target();
+        if offline {
+            std::fs::rename(
+                &linked.worktree.path,
+                fixture.local.workdir().unwrap().join("offline-storage"),
+            )
+            .unwrap();
+        } else {
+            std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+        }
+        let records = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+        assert!(records.len() > 1);
+        assert!(records.iter().any(|record| record.path == linked.worktree.path
+            && record.prunable
+            && record.branch_name.is_none()));
+        assert!(
+            matches!(checkout(&fixture, TOPIC_REF), Err(Error::Git { operation: "checkout_refused", detail }) if detail.contains(TOPIC) && detail.contains("reserved"))
+        );
+        assert_eq!(std::fs::read(admin.join("HEAD")).unwrap(), head_before);
+        assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index_before);
+        assert_eq!(
+            std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+            file_before
+        );
+        assert_eq!(fixture.local.head().unwrap().target(), head_oid);
+    }
+}
+
+#[test]
+fn checkout_observes_an_external_process_reservation_before_effects() {
+    let fixture = BareRemoteFixture::new("checkout-external-reservation");
+    remote_topic(&fixture);
+    let target = fixture.local.workdir().unwrap().join("external");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo_path(&fixture))
+        .args(["worktree", "add"])
+        .arg(&target)
+        .arg(TOPIC)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    std::fs::remove_dir_all(&target).unwrap();
+    let head_before = fixture.local.head().unwrap().target();
+    let index_before = std::fs::read(fixture.local.path().join("index")).unwrap();
+    let result = checkout(&fixture, TOPIC_REF);
+    assert!(
+        matches!(result, Err(Error::Git { operation: "checkout_refused", detail }) if detail.contains(TOPIC))
+    );
+    assert_eq!(fixture.local.head().unwrap().target(), head_before);
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index_before);
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_reservation_never_follows_a_symlinked_head_or_accepts_malformed_metadata() {
+    for symlink in [false, true] {
+        let fixture = BareRemoteFixture::new(if symlink {
+            "checkout-head-symlink"
+        } else {
+            "checkout-head-invalid"
+        });
+        remote_topic(&fixture);
+        let linked =
+            git_engine::add_worktree(repo_path(&fixture), "reserved", "reserved", TOPIC).unwrap();
+        std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+        let head = fixture.local.path().join("worktrees/reserved/HEAD");
+        if symlink {
+            std::fs::remove_file(&head).unwrap();
+            std::os::unix::fs::symlink(fixture.local.path().join("HEAD"), &head).unwrap();
+        } else {
+            std::fs::write(&head, "invalid HEAD\n").unwrap();
+        }
+        let index_before = std::fs::read(fixture.local.path().join("index")).unwrap();
+        assert!(matches!(
+            checkout(&fixture, TOPIC_REF),
+            Err(Error::Git { operation: "checkout_refused", .. })
+        ));
+        assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), index_before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn incomplete_administrative_record_is_not_silently_skipped() {
+    let fixture = BareRemoteFixture::new("checkout-head-missing");
+    remote_topic(&fixture);
+    let linked =
+        git_engine::add_worktree(repo_path(&fixture), "reserved", "reserved", TOPIC).unwrap();
+    std::fs::remove_dir_all(&linked.worktree.path).unwrap();
+    std::fs::remove_file(fixture.local.path().join("worktrees/reserved/HEAD")).unwrap();
+    let before = std::fs::read(fixture.local.path().join("index")).unwrap();
+    assert!(matches!(
+        checkout(&fixture, TOPIC_REF),
+        Err(Error::Git { operation: "checkout_refused", .. })
+    ));
+    assert_eq!(std::fs::read(fixture.local.path().join("index")).unwrap(), before);
+}

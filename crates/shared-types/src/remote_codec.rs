@@ -1,0 +1,222 @@
+use std::io::{self, Write};
+
+use crate::remote_protocol::{
+    CancelNotification, ClientHello, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, RpcRequest, RpcResponse, ServerWelcome, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
+    MIN_FRAME_BYTES, REMOTE_PROTOCOL_VERSION,
+};
+use serde::{de::DeserializeOwned, Serialize};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
+
+#[derive(Debug, Clone)]
+pub struct ProtocolBinding {
+    session: RemoteSessionId,
+    incarnation: RemoteIncarnationId,
+    request_bytes: usize,
+    response_bytes: usize,
+}
+
+impl ProtocolBinding {
+    pub fn from_welcome(hello: &ClientHello, welcome: &ServerWelcome) -> Result<Self> {
+        validate_version(hello.protocol_version)?;
+        validate_version(welcome.protocol_version)?;
+        if hello.client_nonce != welcome.client_nonce {
+            return Err(refusal(RemoteProtocolRefusal::NonceMismatch));
+        }
+        if !(MIN_FRAME_BYTES..=MAX_REQUEST_BYTES).contains(&welcome.request_bytes)
+            || !(MIN_FRAME_BYTES..=MAX_RESPONSE_BYTES).contains(&welcome.response_bytes)
+        {
+            return Err(refusal(RemoteProtocolRefusal::InvalidLimits));
+        }
+        Ok(Self {
+            session: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            request_bytes: welcome.request_bytes,
+            response_bytes: welcome.response_bytes,
+        })
+    }
+
+    pub fn validate_cancel(&self, cancel: &CancelNotification) -> Result<()> {
+        self.validate(cancel.protocol_version, &cancel.session_id, &cancel.incarnation)
+    }
+
+    pub fn decode_request<P: DeserializeOwned>(&self, bytes: &[u8]) -> Result<RpcRequest<P>> {
+        let request: RpcRequest<P> = decode(bytes, self.request_bytes)?;
+        self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
+        Ok(request)
+    }
+
+    pub fn encode_request<P: Serialize>(&self, request: &RpcRequest<P>) -> Result<Vec<u8>> {
+        self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
+        encode(request, self.request_bytes)
+    }
+
+    pub fn decode_response<R: DeserializeOwned, P>(
+        &self,
+        bytes: &[u8],
+        pending: &RpcRequest<P>,
+    ) -> Result<RpcResponse<R>> {
+        let response: RpcResponse<R> = decode(bytes, self.response_bytes)?;
+        self.validate_response(&response, pending)?;
+        Ok(response)
+    }
+
+    pub fn encode_response<R: Serialize, P>(
+        &self,
+        response: &RpcResponse<R>,
+        request: &RpcRequest<P>,
+    ) -> Result<Vec<u8>> {
+        self.validate_response(response, request)?;
+        encode(response, self.response_bytes)
+    }
+
+    fn validate_response<R, P>(
+        &self,
+        response: &RpcResponse<R>,
+        request: &RpcRequest<P>,
+    ) -> Result<()> {
+        self.validate(request.protocol_version, &request.session_id, &request.incarnation)?;
+        let (version, session, incarnation, id, grant) = match response {
+            RpcResponse::Success(value) => (
+                value.protocol_version,
+                &value.session_id,
+                &value.incarnation,
+                value.id,
+                &value.grant_id,
+            ),
+            RpcResponse::Failure(value) => (
+                value.protocol_version,
+                &value.session_id,
+                &value.incarnation,
+                value.id,
+                &value.grant_id,
+            ),
+        };
+        self.validate(version, session, incarnation)?;
+        if id != request.id || grant != &request.grant_id {
+            return Err(refusal(RemoteProtocolRefusal::ResponseMismatch));
+        }
+        Ok(())
+    }
+
+    fn validate(
+        &self,
+        version: u16,
+        session: &RemoteSessionId,
+        incarnation: &RemoteIncarnationId,
+    ) -> Result<()> {
+        validate_version(version)?;
+        if session != &self.session {
+            return Err(refusal(RemoteProtocolRefusal::SessionMismatch));
+        }
+        if incarnation != &self.incarnation {
+            return Err(refusal(RemoteProtocolRefusal::IncarnationMismatch));
+        }
+        Ok(())
+    }
+}
+
+pub struct RequestReplayGuard {
+    binding: ProtocolBinding,
+    last_accepted: Option<RequestId>,
+}
+
+impl RequestReplayGuard {
+    pub fn new(binding: ProtocolBinding) -> Self {
+        Self { binding, last_accepted: None }
+    }
+
+    pub fn accept<P>(
+        &mut self,
+        request: &RpcRequest<P>,
+        server_resolved_grant: &RemoteGrantId,
+    ) -> Result<()> {
+        self.binding.validate(
+            request.protocol_version,
+            &request.session_id,
+            &request.incarnation,
+        )?;
+        if &request.grant_id != server_resolved_grant {
+            return Err(refusal(RemoteProtocolRefusal::GrantMismatch));
+        }
+        if self.last_accepted.is_some_and(|previous| request.id <= previous) {
+            return Err(refusal(RemoteProtocolRefusal::ReplayedRequest));
+        }
+        self.last_accepted = Some(request.id);
+        Ok(())
+    }
+}
+
+pub fn decode_hello(bytes: &[u8]) -> Result<ClientHello> {
+    let hello: ClientHello = decode(bytes, MIN_FRAME_BYTES)?;
+    validate_version(hello.protocol_version)?;
+    Ok(hello)
+}
+
+pub fn decode_welcome(bytes: &[u8], hello: &ClientHello) -> Result<ServerWelcome> {
+    let welcome: ServerWelcome = decode(bytes, MIN_FRAME_BYTES)?;
+    ProtocolBinding::from_welcome(hello, &welcome)?;
+    Ok(welcome)
+}
+
+pub fn encode_hello(hello: &ClientHello) -> Result<Vec<u8>> {
+    validate_version(hello.protocol_version)?;
+    encode(hello, MIN_FRAME_BYTES)
+}
+
+pub fn encode_welcome(welcome: &ServerWelcome, hello: &ClientHello) -> Result<Vec<u8>> {
+    ProtocolBinding::from_welcome(hello, welcome)?;
+    encode(welcome, MIN_FRAME_BYTES)
+}
+
+fn validate_version(version: u16) -> Result<()> {
+    if version != REMOTE_PROTOCOL_VERSION {
+        return Err(refusal(RemoteProtocolRefusal::UnsupportedVersion));
+    }
+    Ok(())
+}
+
+fn decode<T: DeserializeOwned>(bytes: &[u8], limit: usize) -> Result<T> {
+    if bytes.len() > limit {
+        return Err(refusal(RemoteProtocolRefusal::FrameTooLarge));
+    }
+    serde_json::from_slice(bytes).map_err(|_| refusal(RemoteProtocolRefusal::InvalidEnvelope))
+}
+
+struct FrameWriter {
+    bytes: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl Write for FrameWriter {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if buffer.len() > self.limit - self.bytes.len() {
+            self.exceeded = true;
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+        }
+        self.bytes.extend_from_slice(buffer);
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn encode(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
+    let mut writer = FrameWriter { bytes: Vec::new(), limit, exceeded: false };
+    if serde_json::to_writer(&mut writer, value).is_err() {
+        let reason = if writer.exceeded {
+            RemoteProtocolRefusal::FrameTooLarge
+        } else {
+            RemoteProtocolRefusal::InvalidEnvelope
+        };
+        return Err(refusal(reason));
+    }
+    Ok(writer.bytes)
+}
+
+fn refusal(reason: RemoteProtocolRefusal) -> Error {
+    Error::RemoteProtocol { reason }
+}

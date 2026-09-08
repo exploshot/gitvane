@@ -68,7 +68,8 @@ async fn a_persisted_workspace_session_does_not_authorise_its_repository() {
         tabs: vec![WorkspaceTab {
             id: "tab-1".to_owned(),
             title: "session".to_owned(),
-            repository_path: text(&repo),
+            repository_path: Some(text(&repo)),
+            review: None,
             surface: TAB_SURFACE.to_owned(),
         }],
         active_tab_id: Some("tab-1".to_owned()),

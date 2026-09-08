@@ -229,25 +229,23 @@ describe('GcWorkspaceTabs', () => {
     expect(shell.activeView).toBe('home')
   })
 
-  it('renders an unavailable tab as disabled and inoperable, but keeps the close button enabled', async () => {
+  it('keeps unavailable tabs selectable for recovery and closable', async () => {
     const { wrapper, shell, workspace } = setup()
     const target = workspace.tabs.at(1)
     if (target === undefined) throw new Error('Missing fixture tab')
     workspace.setTabAvailability(target.id, false)
     await nextTick()
     const member = wrapper.get(`[data-member-id="${target.id}"]`)
-    expect(member.attributes('disabled')).toBeDefined()
+    expect(member.attributes('disabled')).toBeUndefined()
     expect(member.classes()).toContain(UNAVAILABLE_TAB_DIM_CLASS)
     const surface = wrapper.get(`[data-tab-id="${target.id}"]`)
     expect(surface.classes()).not.toContain(UNAVAILABLE_TAB_DIM_CLASS)
     const close = closeButton(wrapper, target.id)
     expect(close.classes()).not.toContain(UNAVAILABLE_TAB_DIM_CLASS)
     expect(close.attributes('disabled')).toBeUndefined()
-    const activeBefore = workspace.activeTabId
-    const viewBefore = shell.activeView
     await member.trigger('click')
-    expect(workspace.activeTabId).toBe(activeBefore)
-    expect(shell.activeView).toBe(viewBefore)
+    expect(workspace.activeTabId).toBe(target.id)
+    expect(shell.activeView).toBe('repository')
     const countBefore = workspace.tabCount
     await closeButton(wrapper, target.id).trigger('click')
     await flushPromises()

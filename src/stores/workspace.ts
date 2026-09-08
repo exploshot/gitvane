@@ -11,6 +11,7 @@ import {
   NO_TAB_INDEX,
   PREVIOUS_TAB_OFFSET,
   REPOSITORY_TAB_KIND,
+  REVIEW_TAB_KIND,
   SINGLE_TAB_REMOVAL,
   TAB_SEQUENCE_STEP,
   WORKSPACE_TAB_ID_PREFIX,
@@ -19,8 +20,9 @@ import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { useConflictStore } from '@/stores/conflict'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
-import type { DiffFile, DiffFileSummary, IpcError } from '@/types/generated/bindings'
+import type { DiffFile, DiffFileSummary, IpcError, WorkspaceReview } from '@/types/generated/bindings'
 
 export type TabId = string
 
@@ -82,7 +84,15 @@ export interface RepositoryWorkspaceTab {
   available: boolean
 }
 
-export type WorkspaceTab = RepositoryWorkspaceTab
+export interface ReviewWorkspaceTab {
+  id: TabId
+  kind: typeof REVIEW_TAB_KIND
+  repoPath: null
+  review: WorkspaceReview
+  label: string
+  available: boolean
+}
+export type WorkspaceTab = RepositoryWorkspaceTab | ReviewWorkspaceTab
 
 interface WorkspaceStoreState {
   tabs: WorkspaceTab[]
@@ -172,11 +182,27 @@ export const useWorkspaceStore = defineStore('workspace', {
       shell.activateTab(id)
       return id
     },
+    openReviewTab(review: WorkspaceReview, label: string): TabId {
+      const existing = this.tabs.find(tab => tab.kind === REVIEW_TAB_KIND
+        && tab.review.connectionId === review.connectionId && tab.review.remoteId === review.remoteId
+        && tab.review.number === review.number)
+      if (existing) { this.activateTab(existing.id); return existing.id }
+      const id = `${WORKSPACE_TAB_ID_PREFIX}${this.sequence}`
+      this.sequence += TAB_SEQUENCE_STEP
+      useReviewTabsStore().register(id, review)
+      useShellStore().registerTab(id)
+      this.tabs.push({ id, kind: REVIEW_TAB_KIND, repoPath: null, review: { ...review }, label, available: true })
+      this.activateTab(id)
+      return id
+    },
     activateTab(id: TabId): boolean {
-      if (this.tabFor(id) === null) return false
-      if (!useRepositoryStore().activateTab(id)) return false
-      useConflictStore().activateTab(id)
-      useRebaseStore().activateTab(id)
+      const tab = this.tabFor(id)
+      if (tab === null) return false
+      if (tab.kind === REPOSITORY_TAB_KIND) {
+        if (!useRepositoryStore().activateTab(id)) return false
+        useConflictStore().activateTab(id)
+        useRebaseStore().activateTab(id)
+      }
       useShellStore().activateTab(id)
       this.activeTabId = id
       return true
@@ -262,6 +288,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       delete this.parentTabs[id]
       delete this.explorerScrolls[id]
       delete this.commitDrafts[id]
+      useReviewTabsStore().close(id)
       for (const [child, parent] of Object.entries(this.parentTabs)) {
         if (parent === id) delete this.parentTabs[child]
       }
@@ -279,11 +306,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.activeTabId = null
         return null
       }
-      this.activeTabId = successor.id
-      repository.activateTab(successor.id)
-      conflict.activateTab(successor.id)
-      rebase.activateTab(successor.id)
-      shell.activateTab(successor.id)
+      this.activateTab(successor.id)
       return this.activeTabId
     },
   },

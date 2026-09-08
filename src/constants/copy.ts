@@ -57,6 +57,7 @@ export const SHELL_COPY = {
   home: 'Home',
   repository: 'Repo',
   pullRequests: 'PRs',
+  review: 'PRs',
   agents: 'Agents',
   search: 'Search repos, branches, PRs…',
   shortcut: '⌘K',

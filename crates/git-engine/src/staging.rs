@@ -1,3 +1,4 @@
+use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -41,38 +42,74 @@ const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
+    stage_file_with_retry(repo_path, path, &mut SystemIndexLockWait, || Ok(()))
+}
+
+pub fn stage_file_with_retry(
+    repo_path: &str,
+    path: &str,
+    policy: &mut impl IndexLockWait,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    let target = validated_repo_path(&repo, path)?;
-    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+    retry_index_lock(repo_path, policy, &checkpoint, || {
+        let target = validated_repo_path(&repo, path)?;
+        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        index.read(true).map_err(|err| staging_err("index_read", err))?;
 
-    match std::fs::symlink_metadata(target) {
-        Ok(_) => index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?;
+        match std::fs::symlink_metadata(target) {
+            Ok(_) => index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                index
+                    .remove_path(Path::new(path))
+                    .map_err(|err| staging_err("remove_path", err))?;
+            }
+            Err(err) => return Err(snapshot_io(err)),
         }
-        Err(err) => return Err(snapshot_io(err)),
-    }
 
-    index.write().map_err(|err| staging_err("index_write", err))
+        checkpoint()?;
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(())),
+            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(staging_err("index_write", error)),
+        }
+    })
 }
 
 pub fn unstage_file(repo_path: &str, path: &str) -> Result<(), Error> {
+    unstage_file_with_retry(repo_path, path, &mut SystemIndexLockWait, || Ok(()))
+}
+
+pub fn unstage_file_with_retry(
+    repo_path: &str,
+    path: &str,
+    policy: &mut impl IndexLockWait,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
-    validated_repo_path(&repo, path)?;
-    let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
-    let commit = head_commit(&repo)?;
-    let mut original = git2::Index::new().map_err(|err| staging_err("index_new", err))?;
-    if let Some(commit) = commit {
-        let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
-        original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
-    }
-    match original.get_path(Path::new(path), 0) {
-        Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
-        None => {
-            index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?
+    retry_index_lock(repo_path, policy, &checkpoint, || {
+        validated_repo_path(&repo, path)?;
+        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let commit = head_commit(&repo)?;
+        let mut original = git2::Index::new().map_err(|err| staging_err("index_new", err))?;
+        if let Some(commit) = commit {
+            let tree = commit.tree().map_err(|err| staging_err("head_tree", err))?;
+            original.read_tree(&tree).map_err(|err| staging_err("index_read_tree", err))?;
         }
-    }
-    index.write().map_err(|err| staging_err("index_write", err))
+        match original.get_path(Path::new(path), 0) {
+            Some(entry) => index.add(&entry).map_err(|err| staging_err("index_add", err))?,
+            None => {
+                index.remove_path(Path::new(path)).map_err(|err| staging_err("remove_path", err))?
+            }
+        }
+        checkpoint()?;
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(())),
+            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(staging_err("index_write", error)),
+        }
+    })
 }
 
 fn gitignore_pattern(path: &str) -> String {

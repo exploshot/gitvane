@@ -214,3 +214,31 @@ describe('session persistence', () => {
     expect(written.tabs.map((tab: { repositoryPath: string }) => tab.repositoryPath)).toContain('/Volumes/repos/late')
   })
 })
+
+describe('mixed repository and review restoration', () => {
+  it('restores old repository records and missing-account review tabs without persisting runtime drafts', async () => {
+    enableRestore()
+    const context = { connectionId: 'missing-account', remoteId: '42', fullPath: 'owner/repo', number: 13 }
+    commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: {
+      tabs: [{ id: 'old', title: 'repo', repositoryPath: PRESENT_REPO, surface: 'history' },
+        { id: 'review', title: '#13', repositoryPath: null, surface: 'review', review: context }], activeTabId: 'review',
+    } })
+    expect(await restoreSession()).toBe(true)
+    const workspace = useWorkspaceStore()
+    expect(workspace.tabs).toHaveLength(2)
+    expect(workspace.activeTab).toMatchObject({ kind: 'review', review: context, available: true })
+    expect(workspace.activateTab(workspace.activeTabId ?? '')).toBe(true)
+    const snapshot = sessionSnapshot()
+    expect(snapshot.tabs[1].review).toEqual(context)
+    expect(JSON.stringify(snapshot)).not.toContain('drafts')
+  })
+  it('does not overwrite a session with invalid both/neither contexts', async () => {
+    enableRestore()
+    commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: {
+      tabs: [{ id: 'invalid', title: 'invalid', repositoryPath: null, surface: 'history' }], activeTabId: 'invalid',
+    } })
+    expect(await restoreSession()).toBe(false)
+    expect(useWorkspaceStore().tabs).toHaveLength(0)
+    expect(commands.saveWorkspaceSession).not.toHaveBeenCalled()
+  })
+})

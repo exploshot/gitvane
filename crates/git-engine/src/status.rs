@@ -1,3 +1,4 @@
+use crate::index_lock_retry::{retry_index_lock, IndexAttempt, IndexLockWait, SystemIndexLockWait};
 use git2::{Repository, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
@@ -5,39 +6,53 @@ use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use crate::repository::{git_err, open_repository};
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
+    get_repository_status_with_retry(repo_path, &mut SystemIndexLockWait, || Ok(()))
+}
+pub fn get_repository_status_with_retry(
+    repo_path: &str,
+    policy: &mut impl IndexLockWait,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<RepositoryStatus, Error> {
     let repo = open_repository(repo_path)?;
+    retry_index_lock(repo_path, policy, &checkpoint, || {
+        let (head, head_sha, detached) = head_info(&repo)?;
 
-    let (head, head_sha, detached) = head_info(&repo)?;
+        let mut options = StatusOptions::new();
+        options
+            .include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .renames_head_to_index(true)
+            .renames_index_to_workdir(true);
 
-    let mut options = StatusOptions::new();
-    options
-        .include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .renames_head_to_index(true)
-        .renames_index_to_workdir(true);
+        let statuses = match repo.statuses(Some(&mut options)) {
+            Ok(statuses) => statuses,
+            Err(error) if error.code() == git2::ErrorCode::Locked => {
+                return Ok(IndexAttempt::Locked)
+            }
+            Err(error) => return Err(git_err("statuses", error)),
+        };
 
-    let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err("statuses", err))?;
+        let mut entries = Vec::with_capacity(statuses.len());
+        for entry in statuses.iter() {
+            let status = entry.status();
+            if status == Status::CURRENT {
+                continue;
+            }
 
-    let mut entries = Vec::with_capacity(statuses.len());
-    for entry in statuses.iter() {
-        let status = entry.status();
-        if status == Status::CURRENT {
-            continue;
+            let path = entry.path().map_err(|err| git_err("status_path", err))?.to_string();
+
+            let orig_path = rename_source(&entry, &path);
+
+            entries.push(StatusEntry {
+                path,
+                orig_path,
+                index_status: index_status(status),
+                worktree_status: worktree_status(status),
+            });
         }
 
-        let path = entry.path().map_err(|err| git_err("status_path", err))?.to_string();
-
-        let orig_path = rename_source(&entry, &path);
-
-        entries.push(StatusEntry {
-            path,
-            orig_path,
-            index_status: index_status(status),
-            worktree_status: worktree_status(status),
-        });
-    }
-
-    Ok(RepositoryStatus { head, head_sha, detached, entries })
+        Ok(IndexAttempt::Complete(RepositoryStatus { head, head_sha, detached, entries }))
+    })
 }
 
 fn rename_source(entry: &git2::StatusEntry, current_path: &str) -> Option<String> {

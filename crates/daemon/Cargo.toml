@@ -1,0 +1,25 @@
+[package]
+name = "gitvane-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+agents = { workspace = true }
+daemon-binding = { path = "../daemon-binding" }
+workspace-runtime = { workspace = true }
+providers-remote = { path = "../providers/remote" }
+shared-types = { workspace = true }
+shared-errors = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["net", "signal", "sync"] }
+rustix = { workspace = true, features = ["process"] }
+getrandom = { workspace = true }
+
+git-engine = { workspace = true }
+store = { workspace = true }
+
+[dev-dependencies]
+git2 = { workspace = true }
+tempfile = { workspace = true }

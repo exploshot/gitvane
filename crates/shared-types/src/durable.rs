@@ -56,8 +56,11 @@ pub struct ApplicationIdentity {
 pub struct WorkspaceTab {
     pub id: String,
     pub title: String,
-    pub repository_path: String,
+    #[serde(default)]
+    pub repository_path: Option<String>,
     pub surface: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<WorkspaceReview>,
 }
 
 #[derive(
@@ -67,4 +70,14 @@ pub struct WorkspaceTab {
 pub struct WorkspaceSession {
     pub tabs: Vec<WorkspaceTab>,
     pub active_tab_id: Option<String>,
+}
+
+/// Provider identity only. Credentials, review bodies and cached permissions are never persisted.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceReview {
+    pub connection_id: String,
+    pub remote_id: String,
+    pub full_path: String,
+    pub number: u64,
 }

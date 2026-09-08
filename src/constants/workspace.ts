@@ -2,6 +2,7 @@ import type { IconName } from '@/constants/shell'
 
 export const WORKSPACE_TAB_ID_PREFIX = 'tab-'
 export const REPOSITORY_TAB_KIND = 'repository'
+export const REVIEW_TAB_KIND = 'review'
 export const FIRST_TAB_SEQUENCE = 1
 export const TAB_SEQUENCE_STEP = 1
 export const NO_TAB_INDEX = -1
@@ -21,8 +22,9 @@ export const REDUNDANT_SEPARATOR_PATTERN = /([\\/])[\\/]+/g
 export const REDUNDANT_SEPARATOR_REPLACEMENT = '$1'
 export const TRAILING_SEPARATOR_PATTERN = /[\\/]+$/
 
-export const WORKSPACE_TAB_ICONS: Record<typeof REPOSITORY_TAB_KIND, IconName> = {
+export const WORKSPACE_TAB_ICONS: Record<typeof REPOSITORY_TAB_KIND | typeof REVIEW_TAB_KIND, IconName> = {
   [REPOSITORY_TAB_KIND]: 'repository',
+  [REVIEW_TAB_KIND]: 'pullRequests',
 }
 
 export const DASHBOARD_TAB_ICON: IconName = 'home'

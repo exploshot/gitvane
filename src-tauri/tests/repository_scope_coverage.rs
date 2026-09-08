@@ -21,17 +21,27 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 2] = ["run_repository_operation", "run_repository_job"];
+const CHOKEPOINTS: [&str; 5] = [
+    "run_repository_operation",
+    "run_repository_job",
+    "run_repository_read",
+    "run_repository_mutation",
+    "run_repository_transport",
+];
 const VIEW_STATE_COMMAND: &str = "save_worktree_view_state";
 
 const REGISTERED_COMMAND_FLOOR: usize = 66;
 const SCOPED_COMMAND_FLOOR: usize = 57;
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 4] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 8] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
-    ("src/ipc/dispatch.rs", "check_identity"),
-    ("src/ipc/dispatch.rs", "identity"),
-    ("src/repository_watch.rs", "RepositoryWatchService::subscribe"),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::validate"),
+    ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
+    ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
+    ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
+    ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
+    ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
+    ("../crates/workspace-runtime/src/transport.rs", "dispatch_transport"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {
@@ -466,7 +476,12 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         scoped.len()
     );
     assert!(
-        chokepoint_sites * 2 > universe.registered.len(),
+        (chokepoint_sites
+            + verified_read_registry_commands().len()
+            + verified_mutation_registry_commands().len()
+            + verified_transport_registry_commands().len())
+            * 2
+            > universe.registered.len(),
         "only {chokepoint_sites} {GIT_ENGINE} call sites were found inside chokepoint closures \
          across {} registered commands; the majority of the IPC surface is Git work, so a figure \
          this low means the closure analysis stopped seeing the command bodies",
@@ -511,7 +526,12 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
         .collect();
 
     assert!(
-        library.chokepoint_sites * 2 > universe.registered.len(),
+        (library.chokepoint_sites
+            + verified_read_registry_commands().len()
+            + verified_mutation_registry_commands().len()
+            + verified_transport_registry_commands().len())
+            * 2
+            > universe.registered.len(),
         "only {} {GIT_ENGINE} call sites were found inside chokepoint closures across the whole \
          library; with {} registered commands that means the scan lost the command bodies",
         library.chokepoint_sites,
@@ -536,4 +556,447 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
              can no longer tell a chokepoint bypass from an unrelated call"
         );
     }
+}
+
+#[derive(Default)]
+struct OrderedReadCalls {
+    calls: Vec<String>,
+    variants: BTreeSet<String>,
+}
+impl<'ast> Visit<'ast> for OrderedReadCalls {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(path) = call.func.as_ref() {
+            if let Some(last) = path.path.segments.last() {
+                self.calls.push(last.ident.to_string());
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.calls.push(call.method.to_string());
+        syn::visit::visit_expr_method_call(self, call);
+    }
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let parts: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        if parts.len() == 2
+            && (parts[0] == "ReadOperation"
+                || parts[0] == "MutationOperation"
+                || parts[0] == "TransportOperation")
+        {
+            self.variants.insert(parts[1].clone());
+        }
+        syn::visit::visit_path(self, path);
+    }
+}
+
+#[derive(Default)]
+struct ScheduledReadClosures {
+    bodies: Vec<syn::Expr>,
+}
+impl<'ast> Visit<'ast> for ScheduledReadClosures {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == "run" {
+            for argument in &call.args {
+                if let Expr::Closure(closure) = argument {
+                    self.bodies.push((*closure.body).clone());
+                }
+            }
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+fn registry_command_names(file: &File, operation: &str) -> BTreeMap<String, String> {
+    let methods: Vec<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item) if self_type_name(item).as_deref() == Some(operation) => {
+                Some(item)
+            }
+            _ => None,
+        })
+        .flat_map(|item| item.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) if method.sig.ident == "command_name" => Some(method),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(methods.len(), 1, "{operation} must define one command_name method");
+    #[derive(Default)]
+    struct Names {
+        names: BTreeMap<String, String>,
+        matches: usize,
+    }
+    impl<'ast> Visit<'ast> for Names {
+        fn visit_expr_match(&mut self, expression: &'ast syn::ExprMatch) {
+            self.matches += 1;
+            for arm in &expression.arms {
+                assert!(arm.guard.is_none(), "command mappings cannot be conditional");
+                let syn::Pat::Struct(pattern) = &arm.pat else {
+                    panic!("command mapping must name one variant")
+                };
+                let path: Vec<_> =
+                    pattern.path.segments.iter().map(|part| part.ident.to_string()).collect();
+                assert_eq!(path.len(), 2);
+                assert_eq!(path[0], "Self");
+                let Expr::Lit(literal) = arm.body.as_ref() else {
+                    panic!("command name must be literal")
+                };
+                let syn::Lit::Str(command) = &literal.lit else {
+                    panic!("command name must be a string")
+                };
+                assert!(self.names.insert(path[1].clone(), command.value()).is_none());
+            }
+        }
+    }
+    let mut names = Names::default();
+    names.visit_block(&methods[0].block);
+    assert_eq!(names.matches, 1);
+    assert!(!names.names.is_empty());
+    assert_eq!(names.names.values().collect::<BTreeSet<_>>().len(), names.names.len());
+    names.names
+}
+
+fn verified_read_registry_commands() -> BTreeSet<String> {
+    let file = parse("../crates/workspace-runtime/src/reads.rs");
+    let functions: BTreeMap<_, _> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect();
+    let variants: BTreeSet<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "ReadOperation" => {
+                Some(item.variants.iter().map(|v| v.ident.to_string()))
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(variants.len(), 22, "read registry must contain the reviewed read family");
+    for helper in ["dispatch_read", "graph_page"] {
+        assert!(matches!(functions[helper].vis, syn::Visibility::Inherited));
+    }
+    let mut execute = OrderedReadCalls::default();
+    execute.visit_block(&functions["execute_read"].block);
+    let mut scheduled = ScheduledReadClosures::default();
+    scheduled.visit_block(&functions["execute_read"].block);
+    assert_eq!(scheduled.bodies.len(), 2);
+    let mut admission = OrderedReadCalls::default();
+    admission.visit_expr(&scheduled.bodies[0]);
+    assert!(admission.calls.iter().any(|call| call == "admit"));
+    assert!(!admission.calls.iter().any(|call| call == "dispatch_read"));
+    let mut execution = OrderedReadCalls::default();
+    execution.visit_expr(&scheduled.bodies[1]);
+    assert!(
+        execution.calls.iter().position(|call| call == "validate").unwrap()
+            < execution.calls.iter().position(|call| call == "dispatch_read").unwrap()
+    );
+    let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
+    assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
+    assert!(position("admit") < position("validate"));
+    assert!(position("validate") < position("dispatch_read"));
+    assert!(position("checkpoint") < position("dispatch_read"));
+    for (name, function) in &functions {
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&function.block);
+        if calls.calls.iter().any(|call| call == "dispatch_read") {
+            assert!(["execute_read", "execute_admitted_read"].contains(&name.as_str()));
+        }
+        if calls.calls.iter().any(|call| call == "graph_page") {
+            assert_eq!(name, "dispatch_read");
+        }
+    }
+    let admitted = &functions["execute_admitted_read"];
+    let mut admitted_calls = OrderedReadCalls::default();
+    admitted_calls.visit_block(&admitted.block);
+    assert_eq!(admitted_calls.calls.iter().filter(|call| *call == "run").count(), 1);
+    assert!(!admitted_calls.calls.iter().any(|call| call == "admit"));
+    let mut scheduled_admitted = ScheduledReadClosures::default();
+    scheduled_admitted.visit_block(&admitted.block);
+    assert_eq!(scheduled_admitted.bodies.len(), 1);
+    let mut fenced = OrderedReadCalls::default();
+    fenced.visit_expr(&scheduled_admitted.bodies[0]);
+    for guard in ["validate", "checkpoint"] {
+        assert!(
+            fenced.calls.iter().position(|call| call == guard).unwrap()
+                < fenced.calls.iter().position(|call| call == "dispatch_read").unwrap()
+        );
+    }
+    let command_names = registry_command_names(&file, "ReadOperation");
+    assert_eq!(command_names.keys().cloned().collect::<BTreeSet<_>>(), variants);
+    let mut covered = BTreeSet::new();
+    let mut operations = BTreeSet::new();
+    for (name, (_, block)) in universe().commands {
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&block);
+        if calls.calls.iter().any(|call| call == "run_repository_read") {
+            assert_eq!(calls.variants.len(), 1, "{name} must select one typed operation");
+            let variant = calls.variants.iter().next().unwrap();
+            assert_eq!(
+                command_names.get(variant),
+                Some(&name),
+                "{name} dispatches the wrong typed operation {variant}"
+            );
+            covered.insert(name);
+            operations.extend(calls.variants);
+        }
+    }
+    assert_eq!(operations, variants);
+    assert_eq!(covered.len(), 22);
+    covered
+}
+
+#[test]
+fn typed_reads_preserve_admission_before_dispatch() {
+    assert_eq!(verified_read_registry_commands().len(), 22);
+    let dispatch = parse("src/ipc/dispatch.rs");
+    let function = dispatch
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == "run_repository_read" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let mut calls = OrderedReadCalls::default();
+    calls.visit_block(&function.block);
+    assert!(calls.calls.iter().any(|call| call == "repository_scope_handle"));
+    assert!(calls.calls.iter().any(|call| call == "run_read"));
+    let mut adapter = OrderedReadCalls::default();
+    adapter.visit_file(&parse("src/ipc/dispatch/jobs.rs"));
+    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_read").count(), 1);
+}
+
+fn verified_mutation_registry_commands() -> BTreeSet<String> {
+    let file = parse("../crates/workspace-runtime/src/mutations.rs");
+    let functions: BTreeMap<_, _> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect();
+    let variants: BTreeSet<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "MutationOperation" => {
+                Some(item.variants.iter().map(|v| v.ident.to_string()))
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(variants.len(), 27, "mutation registry must contain the reviewed mutation family");
+    assert!(matches!(functions["dispatch_mutation"].vis, syn::Visibility::Inherited));
+    let mut execute = OrderedReadCalls::default();
+    execute.visit_block(&functions["execute_mutation"].block);
+    let mut scheduled = ScheduledReadClosures::default();
+    scheduled.visit_block(&functions["execute_mutation"].block);
+    assert_eq!(scheduled.bodies.len(), 2);
+    let mut admission = OrderedReadCalls::default();
+    admission.visit_expr(&scheduled.bodies[0]);
+    assert!(admission.calls.iter().any(|call| call == "admit"));
+    assert!(!admission.calls.iter().any(|call| call == "dispatch_mutation"));
+    let mut execution = OrderedReadCalls::default();
+    execution.visit_expr(&scheduled.bodies[1]);
+    assert!(
+        execution.calls.iter().position(|call| call == "validate").unwrap()
+            < execution.calls.iter().position(|call| call == "dispatch_mutation").unwrap()
+    );
+    let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
+    assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
+    assert!(position("admit") < position("validate"));
+    assert!(position("validate") < position("dispatch_mutation"));
+    assert!(position("checkpoint") < position("dispatch_mutation"));
+    for (name, function) in &functions {
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&function.block);
+        if calls.calls.iter().any(|call| call == "dispatch_mutation") {
+            assert!(matches!(
+                name.as_str(),
+                "execute_mutation" | "execute_admitted_guarded_mutation"
+            ));
+        }
+    }
+    let mut guarded = ScheduledReadClosures::default();
+    guarded.visit_block(&functions["execute_admitted_guarded_mutation"].block);
+    assert_eq!(guarded.bodies.len(), 1);
+    let mut guarded_calls = OrderedReadCalls::default();
+    guarded_calls.visit_expr(&guarded.bodies[0]);
+    let guarded_position = |name| guarded_calls.calls.iter().position(|call| call == name).unwrap();
+    assert!(guarded_position("validate") < guarded_position("acquire"));
+    assert!(guarded_position("acquire") < guarded_position("dispatch_mutation"));
+    assert!(guarded_position("checkpoint") < guarded_position("dispatch_mutation"));
+    assert!(guarded_position("external_checkpoint") < guarded_position("acquire"));
+    let mut admitted_calls = OrderedReadCalls::default();
+    admitted_calls.visit_block(&functions["execute_admitted_guarded_mutation"].block);
+    assert!(!admitted_calls.calls.iter().any(|call| call == "admit"));
+    let mut local_guard = OrderedReadCalls::default();
+    local_guard.visit_block(&functions["execute_guarded_mutation"].block);
+    assert!(local_guard.calls.iter().any(|call| call == "admit"));
+    assert_eq!(
+        local_guard
+            .calls
+            .iter()
+            .filter(|call| *call == "execute_admitted_guarded_mutation")
+            .count(),
+        1
+    );
+    let command_names = registry_command_names(&file, "MutationOperation");
+    assert_eq!(command_names.keys().cloned().collect::<BTreeSet<_>>(), variants);
+    let mut covered = BTreeSet::new();
+    let mut operations = BTreeSet::new();
+    for (name, (_, block)) in universe().commands {
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&block);
+        if calls.calls.iter().any(|call| call == "run_repository_mutation") {
+            assert_eq!(calls.variants.len(), 1, "{name} must select one typed operation");
+            let variant = calls.variants.iter().next().unwrap();
+            assert_eq!(
+                command_names.get(variant),
+                Some(&name),
+                "{name} dispatches the wrong typed operation {variant}"
+            );
+            covered.insert(name);
+            operations.extend(calls.variants);
+        }
+    }
+    assert_eq!(operations, variants);
+    assert_eq!(covered.len(), 27);
+    covered
+}
+
+#[test]
+fn typed_mutations_preserve_admission_and_mutation_queue() {
+    assert_eq!(verified_mutation_registry_commands().len(), 27);
+    let file = parse("../crates/workspace-runtime/src/mutations.rs");
+    let execute = file
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == "execute_mutation" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    #[derive(Default)]
+    struct MutationQueue {
+        kinds: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for MutationQueue {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "run" {
+                if let Some(Expr::Path(path)) = call.args.first() {
+                    self.kinds.push(path.path.segments.last().unwrap().ident.to_string());
+                }
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let mut queue = MutationQueue::default();
+    queue.visit_block(&execute.block);
+    assert_eq!(queue.kinds, ["Read", "Mutation"]);
+    let dispatch = parse("src/ipc/dispatch.rs");
+    let function = dispatch
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == "run_repository_mutation" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let mut calls = OrderedReadCalls::default();
+    calls.visit_block(&function.block);
+    assert!(calls.calls.iter().any(|call| call == "repository_scope_handle"));
+    assert!(calls.calls.iter().any(|call| call == "run_mutation"));
+    let mut adapter = OrderedReadCalls::default();
+    adapter.visit_file(&parse("src/ipc/dispatch/jobs.rs"));
+    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_mutation").count(), 1);
+}
+
+fn verified_transport_registry_commands() -> BTreeSet<String> {
+    let file = parse("../crates/workspace-runtime/src/transport.rs");
+    let functions: BTreeMap<_, _> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect();
+    let variants: BTreeSet<_> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "TransportOperation" => {
+                Some(item.variants.iter().map(|v| v.ident.to_string()))
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(variants.len(), 3, "transport registry must contain the reviewed transport family");
+    assert!(matches!(functions["dispatch_transport"].vis, syn::Visibility::Inherited));
+    let mut execute = OrderedReadCalls::default();
+    execute.visit_block(&functions["execute_transport"].block);
+    let mut scheduled = ScheduledReadClosures::default();
+    scheduled.visit_block(&functions["execute_transport"].block);
+    assert_eq!(scheduled.bodies.len(), 2);
+    let mut admission = OrderedReadCalls::default();
+    admission.visit_expr(&scheduled.bodies[0]);
+    assert!(admission.calls.iter().any(|call| call == "admit"));
+    assert!(!admission.calls.iter().any(|call| call == "dispatch_transport"));
+    let mut execution = OrderedReadCalls::default();
+    execution.visit_expr(&scheduled.bodies[1]);
+    assert!(
+        execution.calls.iter().position(|call| call == "validate").unwrap()
+            < execution.calls.iter().position(|call| call == "dispatch_transport").unwrap()
+    );
+    let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
+    assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
+    assert!(position("admit") < position("validate"));
+    assert!(position("validate") < position("dispatch_transport"));
+    assert!(position("checkpoint") < position("dispatch_transport"));
+    for (name, function) in &functions {
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&function.block);
+        if calls.calls.iter().any(|call| call == "dispatch_transport") {
+            assert_eq!(name, "execute_transport");
+        }
+    }
+    let command_names = registry_command_names(&file, "TransportOperation");
+    assert_eq!(command_names.keys().cloned().collect::<BTreeSet<_>>(), variants);
+    let mut covered = BTreeSet::new();
+    let mut operations = BTreeSet::new();
+    for (name, (_, block)) in universe().commands {
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&block);
+        if calls.calls.iter().any(|call| call == "run_repository_transport") {
+            assert_eq!(calls.variants.len(), 1, "{name} must select one typed operation");
+            let variant = calls.variants.iter().next().unwrap();
+            assert_eq!(
+                command_names.get(variant),
+                Some(&name),
+                "{name} dispatches the wrong typed operation {variant}"
+            );
+            covered.insert(name);
+            operations.extend(calls.variants);
+        }
+    }
+    assert_eq!(operations, variants);
+    assert_eq!(covered.len(), 3);
+    covered
+}
+
+#[test]
+fn typed_transport_keeps_grant_boundary() {
+    assert_eq!(verified_transport_registry_commands().len(), 3);
 }

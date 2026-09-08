@@ -1,0 +1,361 @@
+use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::sync::Arc;
+
+const REQUEST_CAPACITY_BUSY: &str = "Remote request capacity is busy; request was not started";
+
+use crate::events::{InvalidationReceiver, PendingInvalidation};
+use futures_util::{future::BoxFuture, FutureExt, SinkExt, StreamExt};
+use serde::{de::DeserializeOwned, Serialize};
+use shared_errors::Result;
+use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
+use shared_types::remote_codec::{
+    decode_hello, encode_welcome, ProtocolBinding, RequestReplayGuard,
+};
+use shared_types::remote_events::{InvalidationOrder, RepositoryInvalidation};
+use shared_types::remote_protocol::{
+    ClientMessage, JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcRequest,
+    RpcResponse, RpcSuccess, ServerWelcome, REMOTE_PROTOCOL_VERSION,
+};
+use tokio::net::UnixStream;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use tokio::time::{timeout, Instant};
+use tokio_tungstenite::accept_hdr_async_with_config;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::connection::{
+    self, send, transport, AuthSecret, Cancellation, Heartbeat, Socket, TransportLimits, ENDPOINT,
+    HANDSHAKE_TIMEOUT, TICK,
+};
+
+struct AuthenticateUpgrade {
+    secret: AuthSecret,
+}
+impl tokio_tungstenite::tungstenite::handshake::server::Callback for AuthenticateUpgrade {
+    fn on_request(
+        self,
+        request: &Request,
+        response: Response,
+    ) -> std::result::Result<Response, ErrorResponse> {
+        let headers = request.headers().get_all("authorization");
+        let allowed = headers.iter().count() == 1
+            && headers.iter().next().is_some_and(|header| self.secret.matches(header.as_bytes()))
+            && !request.headers().contains_key("origin")
+            && request.uri().path() == ENDPOINT
+            && request.uri().query().is_none();
+        if allowed {
+            Ok(response)
+        } else {
+            let mut refusal = ErrorResponse::new(Some("Remote authentication refused".to_owned()));
+            *refusal.status_mut() = StatusCode::UNAUTHORIZED;
+            Err(refusal)
+        }
+    }
+}
+
+pub trait ReadHandler: Send + Sync + 'static {
+    type Operation: shared_types::remote_protocol::RpcOperation
+        + Clone
+        + DeserializeOwned
+        + Send
+        + 'static;
+    type Output: Serialize + Send + 'static;
+
+    fn session_opened(&self, welcome: &ServerWelcome) -> Result<()>;
+    fn repository_grants(&self, _welcome: &ServerWelcome) -> Result<Option<RepositoryGrants>> {
+        Ok(None)
+    }
+    fn take_invalidations(&self, _welcome: &ServerWelcome) -> Result<Option<InvalidationReceiver>> {
+        Ok(None)
+    }
+    fn session_closed(&self, session: &RemoteSessionId);
+    fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId>;
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool;
+    fn execute(
+        &self,
+        request: RpcRequest<Self::Operation>,
+        cancellation: Cancellation,
+    ) -> impl Future<Output = Result<Self::Output>> + Send;
+}
+
+pub struct RemoteServer<H> {
+    handler: Arc<H>,
+    secret: AuthSecret,
+    incarnation: RemoteIncarnationId,
+    version: ProtocolText,
+    limits: TransportLimits,
+    connections: Arc<Semaphore>,
+    slots: Arc<Semaphore>,
+    bytes: Arc<Semaphore>,
+}
+
+struct SessionLease<H: ReadHandler> {
+    handler: Arc<H>,
+    session: RemoteSessionId,
+}
+
+impl<H: ReadHandler> Drop for SessionLease<H> {
+    fn drop(&mut self) {
+        self.handler.session_closed(&self.session);
+    }
+}
+
+struct Completion {
+    id: RequestId,
+    response: Result<Vec<u8>>,
+    _slot: OwnedSemaphorePermit,
+    _bytes: OwnedSemaphorePermit,
+}
+
+#[derive(Default)]
+struct ActiveReads(BTreeMap<RequestId, ActiveRead>);
+
+impl Drop for ActiveReads {
+    fn drop(&mut self) {
+        for read in self.0.values() {
+            read.cancellation.request();
+        }
+    }
+}
+
+struct ActiveRead {
+    cancellation: Cancellation,
+    deadline: Instant,
+}
+
+impl<H: ReadHandler> RemoteServer<H> {
+    pub fn new(
+        handler: H,
+        secret: AuthSecret,
+        incarnation: RemoteIncarnationId,
+        version: ProtocolText,
+        limits: TransportLimits,
+    ) -> Result<Self> {
+        limits.validate()?;
+        Ok(Self {
+            handler: Arc::new(handler),
+            secret,
+            incarnation,
+            version,
+            connections: Arc::new(Semaphore::new(limits.pending)),
+            slots: Arc::new(Semaphore::new(limits.pending)),
+            bytes: Arc::new(Semaphore::new(limits.buffered_bytes)),
+            limits,
+        })
+    }
+
+    pub async fn serve_private_stream(&self, stream: UnixStream) -> Result<()> {
+        let _connection = Arc::clone(&self.connections)
+            .try_acquire_owned()
+            .map_err(|_| transport("connection capacity exhausted"))?;
+        connection::check_peer(&stream)?;
+        let callback = AuthenticateUpgrade { secret: self.secret.clone() };
+        let mut socket = timeout(
+            HANDSHAKE_TIMEOUT,
+            accept_hdr_async_with_config(
+                stream,
+                callback,
+                Some(connection::config(self.limits.request_bytes)),
+            ),
+        )
+        .await
+        .map_err(|_| transport("HTTP handshake timed out"))?
+        .map_err(|_| transport("HTTP authentication or upgrade failed"))?;
+        let hello = decode_hello(&connection::text(&mut socket).await?)?;
+        let session_text = AuthSecret::generate()?.identifier();
+        let welcome = ServerWelcome {
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            client_nonce: hello.client_nonce.clone(),
+            session_id: RemoteSessionId::try_from(session_text.to_owned())?,
+            incarnation: self.incarnation.clone(),
+            daemon_version: self.version.clone(),
+            request_bytes: self.limits.request_bytes,
+            response_bytes: self.limits.response_bytes,
+        };
+        let binding = ProtocolBinding::from_welcome(&hello, &welcome)?;
+        self.handler.session_opened(&welcome)?;
+        let _session = SessionLease {
+            handler: Arc::clone(&self.handler),
+            session: welcome.session_id.clone(),
+        };
+        async {
+            send(&mut socket, connection::message(encode_welcome(&welcome, &hello)?)?).await?;
+            let catalog = match self.handler.repository_grants(&welcome)? {
+                Some(catalog) => catalog,
+                None => RepositoryGrants {
+                    jsonrpc: JsonRpcVersion::V2,
+                    protocol_version: REMOTE_PROTOCOL_VERSION,
+                    method: CatalogMethod::RepositoryGrants,
+                    session_id: welcome.session_id.clone(),
+                    incarnation: welcome.incarnation.clone(),
+                    repositories: Vec::new(),
+                },
+            };
+            catalog.validate()?;
+            if catalog.session_id != welcome.session_id
+                || catalog.incarnation != welcome.incarnation
+            {
+                return Err(transport("catalog belongs to another session"));
+            }
+            send(
+                &mut socket,
+                connection::message(
+                    serde_json::to_vec(&catalog)
+                        .map_err(|_| transport("catalog encoding failed"))?,
+                )?,
+            )
+            .await?;
+            let events = self.handler.take_invalidations(&welcome)?;
+            self.drive(socket, binding, welcome.clone(), events).await
+        }
+        .await
+    }
+
+    async fn drive(
+        &self,
+        mut socket: Socket,
+        binding: ProtocolBinding,
+        welcome: ServerWelcome,
+        events: Option<InvalidationReceiver>,
+    ) -> Result<()> {
+        type Validated = (RepositoryInvalidation, Arc<dyn Fn() -> Result<()> + Send + Sync>);
+        let event_failure = match &events {
+            Some(events) => events.discontinuity.clone(),
+            None => Cancellation::default(),
+        };
+        let mut event_receiver = events;
+        let mut validating: Option<BoxFuture<'static, Result<Validated>>> = None;
+        let mut event_order = InvalidationOrder::default();
+        let mut replay = RequestReplayGuard::new(binding.clone());
+        let (completed, mut completions) = mpsc::channel::<Completion>(self.limits.pending);
+        let mut active = ActiveReads::default();
+        let mut heartbeat = Heartbeat::new();
+        let mut tick = tokio::time::interval(TICK);
+        let result = async {
+            loop {
+                tokio::select! {
+                    _ = event_failure.cancelled() => {
+                        let close = tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                            code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Policy,
+                            reason: "Repository invalidations require resynchronization".into(),
+                        };
+                        send(&mut socket, Message::Close(Some(close))).await?;
+                        return Err(transport("repository invalidations require resynchronization"));
+                    }
+                    event = async { match &mut event_receiver { Some(events) => events.receiver.recv().await, None => std::future::pending().await } }, if validating.is_none() => {
+                        let PendingInvalidation { event, validate, checkpoint } = event.ok_or_else(|| transport("invalidation stream closed"))?;
+                        validating = Some(Box::pin(async move {
+                            timeout(HANDSHAKE_TIMEOUT, validate).await.map_err(|_| transport("invalidation grant validation timed out"))??;
+                            Ok((event, checkpoint))
+                        }));
+                    }
+                    event = async { match &mut validating { Some(future) => future.await, None => std::future::pending().await } } => {
+                        let (event, checkpoint) = event?;
+                        validating = None;
+                        checkpoint()?;
+                        event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
+                        let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
+                        send(&mut socket, connection::message(bytes)?).await?;
+                    }
+                    frame = socket.next() => {
+                        match frame {
+                            Some(Ok(Message::Text(text))) => {
+                                if text.len() > self.limits.request_bytes { return Err(transport("request frame exceeds limit")); }
+                                let message: ClientMessage<H::Operation> = serde_json::from_str(&text).map_err(|_| transport("invalid client message"))?;
+                                match message {
+                                    ClientMessage::Cancel(cancel) => {
+                                        binding.validate_cancel(&cancel)?;
+                                        if let Some(read) = active.0.get(&cancel.request_id) { read.cancellation.request(); }
+
+                                    }
+                                    ClientMessage::Request(request) => {
+                                        if request.method != request.params.method() {
+                                            return Err(transport("method does not match registered operation"));
+                                        }
+                                        let grant = self.handler.resolve_grant(&request)?;
+                                        replay.accept(&request, &grant)?;
+                                        let reservation = text.len() * 2 + self.limits.response_bytes;
+                                        let capacity = (|| {
+                                            let slot = Arc::clone(&self.slots).try_acquire_owned().map_err(|_| transport("remote read capacity exhausted"))?;
+                                            let bytes = Arc::clone(&self.bytes).try_acquire_many_owned(reservation as u32).map_err(|_| transport("remote read byte capacity exhausted"))?;
+                                            Ok::<_, shared_errors::Error>((slot, bytes))
+                                        })();
+                                        let (slot, bytes) = match capacity {
+                                            Ok(permits) => permits,
+                                            Err(_) => {
+                                                let response: RpcResponse<H::Output> = RpcResponse::Failure(RpcErrorResponse {
+                                                    jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
+                                                    session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
+                                                    id: request.id, grant_id: request.grant_id.clone(),
+                                                    error: RpcFailure { code: RpcFailureCode::ExecutionFailed, message: ProtocolText::try_from(REQUEST_CAPACITY_BUSY.to_owned())? },
+                                                });
+                                                send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
+                                                continue;
+                                            }
+                                        };
+                                        let cancellation = Cancellation::default();
+                                        active.0.insert(request.id, ActiveRead { cancellation: cancellation.clone(), deadline: Instant::now() + self.limits.request_timeout });
+                                        let handler = Arc::clone(&self.handler);
+                                        let codec = binding.clone();
+                                        let completed = completed.clone();
+                                        tokio::spawn(async move {
+                                            let id = request.id;
+                                            let output = std::panic::AssertUnwindSafe(handler.execute(request.clone(), cancellation)).catch_unwind().await
+                                                .map_err(|_| transport("remote read handler failed"))
+                                                .and_then(|value| value);
+                                            let response = match output {
+                                                Ok(output) if handler.matches_result(&request.params, &output) => RpcResponse::Success(RpcSuccess {
+                                                    jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
+                                                    session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
+                                                    id, grant_id: request.grant_id.clone(), result: output,
+                                                }),
+                                                Ok(_) => {
+                                                    let completion = Completion { id, response: Err(transport("read result operation mismatch")), _slot: slot, _bytes: bytes };
+                                                    return completed.send(completion).await.map_err(|_| transport("session closed before read completion"));
+                                                }
+                                                Err(_) => RpcResponse::Failure(RpcErrorResponse {
+                                                    jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
+                                                    session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
+                                                    id, grant_id: request.grant_id.clone(),
+                                                    error: RpcFailure {
+                                                        code: if request.method == RpcMethod::RepositoryMutation { RpcFailureCode::OutcomeUnknown } else { RpcFailureCode::ExecutionFailed },
+                                                        message: ProtocolText::try_from("Remote operation did not complete; inspect its outcome before retrying".to_owned())?,
+                                                    },
+                                                }),
+                                            };
+                                            let response = codec.encode_response(&response, &request);
+                                            completed.send(Completion { id, response, _slot: slot, _bytes: bytes }).await.map_err(|_| transport("session closed before read completion"))
+                                        });
+                                    }
+                                }
+                            }
+                            Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
+                            Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
+                            Some(Ok(Message::Close(_))) | None => return Ok(()),
+                            _ => return Err(transport("unsupported or failed WebSocket frame")),
+                        }
+                    }
+                    completion = completions.recv() => {
+                        let completion = completion.ok_or_else(|| transport("completion channel closed"))?;
+                        active.0.remove(&completion.id);
+                        send(&mut socket, connection::message(completion.response?)?).await?;
+                    }
+                    _ = tick.tick() => {
+                        for read in active.0.values() {
+                            if Instant::now() >= read.deadline { read.cancellation.request(); }
+                        }
+                        heartbeat.tick(&mut socket).await?;
+                    }
+                }
+            }
+        }.await;
+        for read in active.0.values() {
+            read.cancellation.request();
+        }
+        result
+    }
+}

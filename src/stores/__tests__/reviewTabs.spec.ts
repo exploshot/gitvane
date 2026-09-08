@@ -1,0 +1,157 @@
+import { createPinia, setActivePinia, getActivePinia } from 'pinia'
+import { mount, flushPromises } from '@vue/test-utils'
+import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
+import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
+import { sessionSnapshot } from '@/composables/useSessionPersistence'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useProvidersStore } from '@/stores/providers'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useShellStore } from '@/stores/shell'
+import type { ProviderAccount, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+const HEAD = 'a'.repeat(40)
+const account: ProviderAccount = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null }
+const repository: ProviderRepository = { connectionId: account.connectionId, remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true }
+function request(number = 7, head = HEAD): ProviderChangeRequest {
+  return { id: String(number), number, title: `Review ${number}`, body: 'Description', state: 'open', draft: false, author: 'author',
+    sourceBranch: 'topic', targetBranch: 'main', headOid: head, baseOid: null, fromFork: false,
+    webUrl: `https://github.com/group/project/pull/${number}`, updatedAt: '2026-09-06T12:00:00Z' }
+}
+function review(number = 7, head = HEAD): ProviderReviewDetail {
+  return { request: request(number, head), files: { items: [{ path: 'first.ts', previousPath: null, kind: 'modified', additions: 2, deletions: 1, binary: false, patch: '+code' }], nextCursor: 'files-next' }, comments: { items: [{ id: 'c1', author: 'reviewer', body: 'Please clarify', createdAt: 'today', path: 'first.ts', line: 1, headOid: head, threadId: 'thread', resolved: false }], nextCursor: 'comments-next' },
+    checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
+}
+
+function open(number = 7, connectionId = account.connectionId): string {
+  return useWorkspaceStore().openReviewTab({ connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number }, `#${number}`)
+}
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
+beforeEach(() => {
+  setActivePinia(createPinia()); vi.resetAllMocks()
+  useProvidersStore().accounts = [account, { ...account, connectionId: 'second' }]
+  commands.getProviderReview.mockImplementation((_repository, number) => Promise.resolve({ status: 'ok', data: review(number) }))
+})
+describe('independent provider review tabs', () => {
+  it('deduplicates by account/repository/number and closes into the correct repository or review surface', () => {
+    const workspace = useWorkspaceStore(), navigation = useRepositoryNavigation(), shell = useShellStore()
+    const repo = workspace.openRepositoryTab('/repo')
+    const first = open(), secondAccount = open(7, 'second')
+    expect(open()).toBe(first)
+    expect(workspace.tabs).toHaveLength(3)
+    expect(secondAccount).not.toBe(first)
+    navigation.activateTab(first)
+    expect(shell.activeView).toBe('review')
+    shell.navigate({ view: 'settings', surface: 'graph' })
+    shell.goBack(); expect(shell.activeView).toBe('review')
+    shell.goForward(); expect(shell.activeView).toBe('settings')
+    navigation.activateTab(first)
+    navigation.closeTab(first)
+    expect(workspace.activeTabId).toBe(secondAccount)
+    expect(shell.activeView).toBe('review')
+    navigation.closeTab(secondAccount)
+    expect(workspace.activeTabId).toBe(repo)
+    expect(shell.activeView).toBe('repository')
+    navigation.closeTab(repo)
+    expect(shell.activeView).toBe('home')
+  })
+  it('preserves nonempty files/comments, pagination, selection, section and draft/action across tabs', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const first = open(), second = open(8)
+    await reviews.load(first); await reviews.load(second)
+    reviews.setDraft(first, { body: 'First draft', action: 'requestChanges' })
+    reviews.setDraft(second, { body: 'Second draft', action: 'approve' })
+    reviews.records[first].section = 'comments'; reviews.records[first].selectedPath = 'first.ts'
+    commands.loadProviderReviewPage.mockResolvedValue({ status: 'ok', data: { kind: 'comments', page: { items: [{ ...review().comments.items[0], id: 'c2' }], nextCursor: null } } })
+    await reviews.more(first, 'comments')
+    workspace.activateTab(second); workspace.activateTab(first)
+    expect(reviews.records[first].detail?.files.items).toHaveLength(1)
+    expect(reviews.records[first].detail?.comments.items).toHaveLength(2)
+    expect(reviews.records[first].detail?.comments.nextCursor).toBeNull()
+    expect(reviews.records[first]).toMatchObject({ section: 'comments', selectedPath: 'first.ts', pages: 2 })
+    expect(reviews.draft(first)).toMatchObject({ body: 'First draft', action: 'requestChanges' })
+    expect(reviews.draft(second)).toMatchObject({ body: 'Second draft', action: 'approve' })
+  })
+  it('rejects late loads after refresh and after close/reopen without altering another tab', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const first = open(), second = open(8)
+    const pending = deferred<unknown>()
+    commands.getProviderReview.mockReturnValueOnce(pending.promise)
+    const old = reviews.load(first)
+    await reviews.load(first); await reviews.load(second)
+    pending.resolve({ status: 'ok', data: review(99) }); await old
+    expect(reviews.records[first].detail?.request.number).toBe(7)
+    const closed = deferred<unknown>()
+    commands.getProviderReview.mockReturnValueOnce(closed.promise)
+    const closing = reviews.load(first)
+    workspace.closeTab(first)
+    const reopened = open()
+    await reviews.load(reopened)
+    closed.resolve({ status: 'ok', data: review(100) }); await closing
+    expect(reviews.records[first]).toBeUndefined()
+    expect(reviews.records[reopened].detail?.request.number).toBe(7)
+    expect(reviews.records[second].detail?.request.number).toBe(8)
+  })
+  it('retains edited draft on submission completion and never applies closed-tab receipt to reopened tab', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const first = open(); await reviews.load(first)
+    reviews.setDraft(first, { body: 'Submitted' })
+    const pending = deferred<unknown>()
+    commands.submitProviderReview.mockReturnValueOnce(pending.promise)
+    const submit = reviews.submit(first)
+    reviews.setDraft(first, { body: 'Edited while pending' })
+    pending.resolve({ status: 'ok', data: { confirmed: true, receiptId: 'r1', detail: 'Posted' } }); await submit
+    expect(reviews.draft(first).body).toBe('Edited while pending')
+    const late = deferred<unknown>()
+    commands.submitProviderReview.mockReturnValueOnce(late.promise)
+    const sending = reviews.submit(first)
+    workspace.closeTab(first)
+    const reopened = open(); await reviews.load(reopened); reviews.setDraft(reopened, { body: 'New tab' })
+    late.resolve({ status: 'ok', data: { confirmed: true, receiptId: 'r2', detail: 'Posted' } }); await sending
+    expect(reviews.records[reopened].receipt).toBeNull()
+    expect(reviews.draft(reopened).body).toBe('New tab')
+  })
+  it('retains missing-account tabs and retries only after account availability without auto-auth', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const first = open(7, 'missing')
+    await reviews.load(first)
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
+    expect(workspace.activateTab(first)).toBe(true)
+    expect(workspace.tabFor(first)?.available).toBe(true)
+    expect(reviews.records[first].error).toContain('unavailable')
+    useProvidersStore().accounts.push({ ...account, connectionId: 'missing' })
+    await reviews.load(first)
+    expect(reviews.records[first].detail?.files.items).toHaveLength(1)
+  })
+  it('renders each tab with its retained section and selected file after remount and excludes draft text from durable state', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()
+    const first = open(), second = open(8)
+    await reviews.load(first); await reviews.load(second)
+    reviews.setDraft(first, { body: 'Do not persist this draft' })
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    workspace.activateTab(first)
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    const panel = wrapper.getComponent(GcProviderReview)
+    panel.vm.showSection('comments')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Please clarify')
+    expect(reviews.records[first].section).toBe('comments')
+    workspace.activateTab(second)
+    await flushPromises()
+    expect(wrapper.getComponent(GcProviderReview).props('detail').request.number).toBe(8)
+    workspace.activateTab(first)
+    await flushPromises()
+    expect(wrapper.getComponent(GcProviderReview).props('section')).toBe('comments')
+    wrapper.unmount()
+    const remounted = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    expect(remounted.getComponent(GcProviderReview).props('draft')).toBe('Do not persist this draft')
+    expect(remounted.text()).toContain('not restored after restarting')
+    expect(JSON.stringify(sessionSnapshot())).not.toContain('Do not persist this draft')
+    remounted.unmount()
+  })
+
+})

@@ -33,6 +33,51 @@ impl GitScheduler {
         self.0.shutdown_and_drain().await
     }
 
+    pub async fn run_read(
+        &self,
+        scope: std::sync::Arc<workspace_runtime::repository_scope::RepositoryScope>,
+        path: PathBuf,
+        operation: workspace_runtime::reads::ReadOperation,
+        services: workspace_runtime::reads::ReadServices,
+        job: Option<JobId>,
+    ) -> Result<workspace_runtime::reads::ReadResult, IpcError> {
+        workspace_runtime::reads::execute_read(scope, &self.0, services, path, operation, job)
+            .await
+            .map_err(IpcError::from)
+    }
+
+    pub async fn run_mutation(
+        &self,
+        scope: std::sync::Arc<workspace_runtime::repository_scope::RepositoryScope>,
+        path: PathBuf,
+        operation: workspace_runtime::mutations::MutationOperation,
+        job: Option<JobId>,
+    ) -> Result<workspace_runtime::mutations::MutationResult, IpcError> {
+        workspace_runtime::mutations::execute_mutation(scope, &self.0, path, operation, job)
+            .await
+            .map_err(IpcError::from)
+    }
+
+    pub async fn run_transport(
+        &self,
+        scope: std::sync::Arc<workspace_runtime::repository_scope::RepositoryScope>,
+        path: PathBuf,
+        operation: workspace_runtime::transport::TransportOperation,
+        credentials: std::sync::Arc<dyn git_engine::CredentialSource>,
+        job: Option<JobId>,
+    ) -> Result<workspace_runtime::transport::TransportResult, IpcError> {
+        workspace_runtime::transport::execute_transport(
+            scope,
+            &self.0,
+            path,
+            operation,
+            credentials,
+            job,
+        )
+        .await
+        .map_err(IpcError::from)
+    }
+
     pub async fn run<T, F>(
         &self,
         kind: GitOperationKind,

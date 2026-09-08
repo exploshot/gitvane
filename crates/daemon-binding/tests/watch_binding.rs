@@ -1,0 +1,130 @@
+#![cfg(unix)]
+use std::sync::Arc;
+use std::time::Duration;
+
+use daemon_binding::{
+    watch_binding::DaemonWatchHub, DaemonReadBinding, RepositoryOperation, RepositoryResult,
+};
+use providers_remote::{AuthSecret, RemoteClient, RemoteServer, TransportLimits};
+use shared_types::remote_protocol::*;
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::ReadServices;
+use workspace_runtime::remote_watch::RemoteWatchOwner;
+use workspace_runtime::repository_scope::{
+    repository_identity_from_directory, GrantSource, RepositoryScope,
+};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+const WAIT: Duration = Duration::from_secs(10);
+
+#[tokio::test]
+async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let repo = git2::Repository::init(root.path())?;
+    let scope = Arc::new(RepositoryScope::default());
+    scope.grant_repository_identity(
+        repository_identity_from_directory(root.path())?,
+        root.path(),
+        GrantSource::UserDialog,
+    )?;
+    let scheduler = GitScheduler::default();
+    let binding = DaemonReadBinding::with_repositories(
+        Arc::clone(&scope),
+        scheduler.clone(),
+        ReadServices::default(),
+        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default()))?),
+        vec![(ProtocolText::try_from("Fixture".to_owned())?, Arc::new(scope.admit(root.path())?))],
+    )?;
+    let server = RemoteServer::new(
+        binding.clone(),
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("daemon-fixture-one".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        TransportLimits::default(),
+    )?;
+    let (left, right) = tokio::net::UnixStream::pair()?;
+    let serving = tokio::spawn(async move { server.serve_private_stream(left).await });
+    let hello = ClientHello {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("nonce-fixture-one".to_owned())?,
+        client_version: ProtocolText::try_from("fixture".to_owned())?,
+    };
+    let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
+        right,
+        &AuthSecret::from_bytes([7; 32]),
+        hello,
+        TransportLimits::default(),
+    )
+    .await?;
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    let grant = client.repository_grants().repositories[0].grant_id.clone();
+    let owner = RemoteWatchOwner {
+        session: client.welcome().session_id.clone(),
+        incarnation: client.welcome().incarnation.clone(),
+        grant: grant.clone(),
+    };
+    let authority = binding.capture_grant(&owner.session, &owner.incarnation, &owner.grant)?;
+    let hub = DaemonWatchHub::new(scope, scheduler);
+    let lease = hub.start(authority, owner.clone()).await?.ok_or("watch startup was cancelled")?;
+    let mut events = client.take_invalidations().ok_or("missing invalidation receiver")?;
+    let first = tokio::time::timeout(WAIT, events.next()).await??;
+    assert_eq!(first.grant_id, grant);
+    assert_eq!(first.sequence.value(), 1);
+    assert!(first.head_oid.is_none());
+    let objects = repo.path().join("objects");
+    let object_directories_before: Vec<_> = std::fs::read_dir(&objects)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<std::io::Result<_>>()?;
+    assert!(!repo.path().join("logs").exists());
+    std::fs::write(root.path().join("source.txt"), "change\n")?;
+    let mut index = repo.index()?;
+    index.add_path(std::path::Path::new("source.txt"))?;
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
+    let oid = repo.commit(Some("HEAD"), &signature, &signature, "agent commit", &tree, &[])?;
+    let changed = tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.next().await?;
+            if event.head_oid == Some(oid.to_string()) {
+                return Ok::<_, shared_errors::Error>(event);
+            }
+        }
+    })
+    .await??;
+    assert!(changed.sequence > first.sequence);
+    assert_eq!(changed.epoch, first.epoch);
+    assert_eq!(changed.dirty_worktrees, vec![grant.clone()]);
+    assert!(changed.updated_refs.iter().any(|name| name.starts_with("refs/heads/")));
+    assert!(repo.path().join("logs").is_dir());
+    assert!(std::fs::read_dir(&objects)?.any(|entry| {
+        entry.is_ok_and(|entry| !object_directories_before.contains(&entry.file_name()))
+    }));
+    std::fs::write(root.path().join("source.txt"), "second change\n")?;
+    index.add_path(std::path::Path::new("source.txt"))?;
+    let second_tree = repo.find_tree(index.write_tree()?)?;
+    let parent = repo.find_commit(oid)?;
+    let second_oid = repo.commit(
+        Some("HEAD"),
+        &signature,
+        &signature,
+        "second agent commit",
+        &second_tree,
+        &[&parent],
+    )?;
+    let subsequent = tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.next().await?;
+            if event.head_oid == Some(second_oid.to_string()) {
+                return Ok::<_, shared_errors::Error>(event);
+            }
+        }
+    })
+    .await??;
+    assert!(subsequent.sequence > changed.sequence);
+    assert_eq!(subsequent.epoch, first.epoch);
+    assert!(binding.revoke_grant(&owner.session, &grant)?);
+    tokio::time::timeout(WAIT, lease.stop()).await??;
+    client.close().await?;
+    tokio::time::timeout(WAIT, serving).await???;
+    Ok(())
+}

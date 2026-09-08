@@ -1,0 +1,222 @@
+#![cfg(unix)]
+
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use providers_remote::{SshTunnel, SshTunnelConfig};
+use shared_errors::SshTunnelError;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const DEADLINE: Duration = Duration::from_secs(5);
+const FIXTURE_ROOT: &str = "GITVANE_SSH_FIXTURE_ROOT";
+const FIXTURE_MODE: &str = "GITVANE_SSH_FIXTURE_MODE";
+
+struct Fixture {
+    root: tempfile::TempDir,
+    binary: PathBuf,
+    known_hosts: PathBuf,
+}
+
+impl Fixture {
+    fn new(mode: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("fake-ssh");
+        let known_hosts = root.path().join("known_hosts");
+        std::fs::write(&known_hosts, "fixture-host-key\n").unwrap();
+        let executable = std::env::current_exe().unwrap();
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\n{FIXTURE_ROOT}={} {FIXTURE_MODE}={} exec {} --exact ssh_process_helper --ignored --nocapture\n",
+            quote(&root.path().join("argv")), quote(root.path()), quote(Path::new(mode)), quote(&executable)
+        );
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Self { root, binary, known_hosts }
+    }
+
+    fn config(&self) -> SshTunnelConfig {
+        SshTunnelConfig {
+            ssh_binary: self.binary.clone(),
+            known_hosts: self.known_hosts.clone(),
+            host: "fixture.example.test".into(),
+            user: Some("fixture-user".into()),
+            port: 2222,
+            remote_socket: "/run/user/1000/gitvane/daemon.sock".into(),
+            startup_timeout: DEADLINE,
+        }
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        let bytes = std::fs::read(self.root.path().join("argv")).unwrap();
+        let args: Vec<_> = bytes.split(|byte| *byte == 0).filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8(part.to_vec()).unwrap()).collect();
+        assert!(args.len() > 20);
+        args
+    }
+
+    fn local_socket(&self) -> PathBuf {
+        let args = self.arguments();
+        let forwarding = args.windows(2).find(|pair| pair[0] == "-L").unwrap();
+        PathBuf::from(forwarding[1].split_once(':').unwrap().0)
+    }
+}
+
+fn quote(path: &Path) -> String {
+    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
+}
+
+#[test]
+#[ignore = "child process fixture, launched only by the executable wrapper"]
+fn ssh_process_helper() {
+    let root = PathBuf::from(std::env::var(FIXTURE_ROOT).unwrap());
+    let mode = std::env::var(FIXTURE_MODE).unwrap();
+    std::fs::write(root.join("pid"), std::process::id().to_string()).unwrap();
+    if mode == "exit" { std::process::exit(23); }
+    let bytes = std::fs::read(root.join("argv")).unwrap();
+    let args: Vec<_> = bytes.split(|byte| *byte == 0).filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8(part.to_vec()).unwrap()).collect();
+    assert!(args.len() > 20);
+    let forwarding = args.windows(2).find(|pair| pair[0] == "-L").unwrap();
+    let socket = PathBuf::from(forwarding[1].split_once(':').unwrap().0);
+    if mode == "stall" {
+        loop { std::thread::sleep(Duration::from_secs(1)); }
+    }
+    if mode == "flood" {
+        std::io::stderr().write_all(&vec![b'x'; 64 * 1024]).unwrap();
+        std::io::stderr().write_all(b"bounded-tail").unwrap();
+        std::io::stderr().flush().unwrap();
+    }
+    let pending_socket = socket.with_file_name("p");
+    let listener = std::os::unix::net::UnixListener::bind(&pending_socket).unwrap();
+    let permissions = if mode == "insecure" { 0o666 } else { 0o600 };
+    std::fs::set_permissions(&pending_socket, std::fs::Permissions::from_mode(permissions)).unwrap();
+    std::fs::rename(&pending_socket, &socket).unwrap();
+    for incoming in listener.incoming() {
+        let mut stream = incoming.unwrap();
+        let mut byte = [0; 1];
+        if stream.read_exact(&mut byte).is_err() { continue; }
+        if mode == "exit-after-ready" { std::process::exit(17); }
+        stream.write_all(&byte).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn explicit_arguments_private_socket_and_owned_shutdown() {
+    let fixture = Fixture::new("ready");
+    let (tunnel, mut stream) = SshTunnel::open(fixture.config()).await.unwrap();
+    let socket = tunnel.local_socket().to_path_buf();
+    let directory = socket.parent().unwrap().to_path_buf();
+    assert_eq!(std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
+    let args = fixture.arguments();
+    assert_eq!(&args[..4], ["-F", "/dev/null", "-N", "-T"]);
+    for option in ["StrictHostKeyChecking=yes", "BatchMode=yes", "ExitOnForwardFailure=yes", "UpdateHostKeys=no", "ForwardAgent=no", "ControlPath=none", "PermitLocalCommand=no", "StreamLocalBindUnlink=no"] {
+        assert!(args.windows(2).any(|pair| pair == ["-o", option]));
+    }
+    assert!(args.windows(2).any(|pair| pair == ["-p", "2222"]));
+    assert!(args.windows(2).any(|pair| pair == ["-l", "fixture-user"]));
+    assert_eq!(&args[args.len() - 2..], ["--", "fixture.example.test"]);
+    assert_eq!(std::fs::read_to_string(&fixture.known_hosts).unwrap(), "fixture-host-key\n");
+    stream.write_all(b"Q").await.unwrap();
+    let mut reply = [0; 1];
+    tokio::time::timeout(DEADLINE, stream.read_exact(&mut reply)).await.unwrap().unwrap();
+    assert_eq!(&reply, b"Q");
+    let _exit = tunnel.shutdown().await.unwrap();
+    assert!(!directory.exists());
+    assert_eq!(tokio::time::timeout(DEADLINE, stream.read(&mut reply)).await.unwrap().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn startup_refusal_and_timeout_reap_before_returning() {
+    for (mode, expected_exit) in [("exit", Some(23)), ("stall", None)] {
+        let fixture = Fixture::new(mode);
+        let mut config = fixture.config();
+        config.startup_timeout = Duration::from_millis(500);
+        let result = SshTunnel::open(config).await;
+        let error = match result { Err(error) => error, Ok(_) => panic!("fixture unexpectedly became ready") };
+        if let Some(code) = expected_exit {
+            assert!(matches!(error, SshTunnelError::Exited { code: Some(actual) } if actual == code));
+        } else {
+            assert!(matches!(error, SshTunnelError::StartTimeout));
+        }
+        assert!(fixture.root.path().join("pid").exists());
+        assert!(!fixture.local_socket().parent().unwrap().exists());
+    }
+}
+
+#[tokio::test]
+async fn refuses_insecure_forwarding_socket_and_cleans_up() {
+    let fixture = Fixture::new("insecure");
+    let result = SshTunnel::open(fixture.config()).await;
+    assert!(matches!(result, Err(SshTunnelError::InvalidConfig { field: "forwarding_socket" })));
+    assert!(!fixture.local_socket().parent().unwrap().exists());
+}
+
+#[tokio::test]
+async fn stderr_flood_is_drained_but_retained_diagnostic_is_bounded() {
+    let fixture = Fixture::new("flood");
+    let (tunnel, _stream) = SshTunnel::open(fixture.config()).await.unwrap();
+    let exit = tunnel.shutdown().await.unwrap();
+    assert!(exit.stderr_truncated);
+    assert_eq!(exit.stderr.len(), 16 * 1024);
+    assert!(exit.stderr.ends_with(b"bounded-tail"));
+}
+
+#[tokio::test]
+async fn drop_requests_cleanup_and_unexpected_exit_is_observable() {
+    let fixture = Fixture::new("ready");
+    let (tunnel, _stream) = SshTunnel::open(fixture.config()).await.unwrap();
+    let directory = tunnel.local_socket().parent().unwrap().to_path_buf();
+    drop(tunnel);
+    tokio::time::timeout(DEADLINE, async {
+        while directory.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+    }).await.unwrap();
+
+    let fixture = Fixture::new("exit-after-ready");
+    let (tunnel, mut stream) = SshTunnel::open(fixture.config()).await.unwrap();
+    stream.write_all(b"X").await.unwrap();
+    tokio::time::timeout(DEADLINE, async {
+        while tunnel.is_running() { tokio::time::sleep(Duration::from_millis(10)).await; }
+    }).await.unwrap();
+    let exit = tunnel.shutdown().await.unwrap();
+    assert_eq!(exit.code, Some(17));
+}
+
+#[tokio::test]
+async fn malformed_configuration_is_rejected_before_spawn() {
+    let fixture = Fixture::new("ready");
+    for field in ["host", "user", "port", "remote_socket", "known_hosts", "startup_timeout"] {
+        let mut config = fixture.config();
+        match field {
+            "host" => config.host = "-oProxyCommand=bad".into(),
+            "user" => config.user = Some("user name".into()),
+            "port" => config.port = 0,
+            "remote_socket" => config.remote_socket = "/tmp/../daemon.sock".into(),
+            "known_hosts" => config.known_hosts = fixture.root.path().join("absent"),
+            "startup_timeout" => config.startup_timeout = Duration::ZERO,
+            _ => unreachable!(),
+        }
+        assert!(matches!(SshTunnel::open(config).await, Err(SshTunnelError::InvalidConfig { field: actual }) if actual == field));
+        assert!(!fixture.root.path().join("argv").exists());
+    }
+}
+
+#[tokio::test]
+async fn cancelling_startup_keeps_cleanup_owned_until_child_completion() {
+    let fixture = Fixture::new("stall");
+    let config = fixture.config();
+    let opening = tokio::spawn(SshTunnel::open(config));
+    tokio::time::timeout(DEADLINE, async {
+        while !fixture.root.path().join("pid").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    let directory = fixture.local_socket().parent().unwrap().to_path_buf();
+    assert!(directory.exists());
+    opening.abort();
+    assert!(matches!(opening.await, Err(error) if error.is_cancelled()));
+    tokio::time::timeout(DEADLINE, async {
+        while directory.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+    }).await.unwrap();
+}

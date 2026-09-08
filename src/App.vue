@@ -9,6 +9,7 @@ import GcAppShell from '@/components/templates/GcAppShell.vue'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
+import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
@@ -26,6 +27,7 @@ const views = {
   home: GcDashboardView,
   repository: GcRepositoryView,
   pullRequests: GcPullRequestsView,
+  review: GcReviewWorkspaceView,
   agents: GcAgentsView,
   settings: GcSettingsView,
 }

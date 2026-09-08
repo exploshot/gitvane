@@ -41,7 +41,7 @@ pub struct WorktreeViewStateLoad {
 }
 
 enum DecodedViewState {
-    Available(WorktreeViewState),
+    Available(Box<WorktreeViewState>),
     Unavailable(Error),
 }
 
@@ -106,7 +106,7 @@ pub fn get_worktree_view_state(
         match decoded {
             None => WorktreeViewStateRead { state: None, recovery: None },
             Some(Ok(DecodedViewState::Available(state))) => {
-                WorktreeViewStateRead { state: Some(state), recovery: None }
+                WorktreeViewStateRead { state: Some(*state), recovery: None }
             }
             Some(Ok(DecodedViewState::Unavailable(recovery))) => {
                 WorktreeViewStateRead { state: None, recovery: Some(recovery) }
@@ -134,7 +134,7 @@ pub fn load_worktree_view_states(database: &Database) -> Result<WorktreeViewStat
             let (key, value) = entry.map_err(view_state_err(LOAD_ENTRY_OPERATION))?;
             let key = key.value().to_string();
             match decode_view_state(&key, value.value()) {
-                Ok(DecodedViewState::Available(state)) => states.push(state),
+                Ok(DecodedViewState::Available(state)) => states.push(*state),
                 Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
                 Err(recovery) => {
                     recoveries.push(recovery);
@@ -234,7 +234,7 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
     if current_key != stored_key {
         return Err(recovery("saved worktree identity is no longer present".to_string()));
     }
-    Ok(DecodedViewState::Available(state))
+    Ok(DecodedViewState::Available(Box::new(state)))
 }
 
 fn last_persisted_nanos(bytes: &[u8]) -> Option<u64> {

@@ -35,7 +35,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const { useRepositoryStore } = await import('@/stores/repository')
 const GcExplorerRefRow = (await import('@/components/molecules/GcExplorerRefRow.vue')).default
 
-const { labels, unavailable } = CONTEXT_MENU_COPY
+const { labels } = CONTEXT_MENU_COPY
 const writeText = vi.fn()
 const REPO_PATH = '/repo'
 

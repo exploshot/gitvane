@@ -1,3 +1,5 @@
+pub mod daemon_probe;
+
 mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 

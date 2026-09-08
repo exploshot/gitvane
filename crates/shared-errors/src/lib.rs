@@ -235,3 +235,6 @@ pub use lease::{LeaseError, LeaseResult};
 
 mod ssh_tunnel;
 pub use ssh_tunnel::SshTunnelError;
+
+mod ssh_probe;
+pub use ssh_probe::SshProbeError;

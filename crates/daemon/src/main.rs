@@ -4,8 +4,12 @@ mod config;
 use daemon_binding::DaemonReadBinding;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_errors::{Error, Result};
-use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
+use shared_types::daemon_probe::{
+    DaemonProbeIdentity, DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, MAX_DAEMON_PROBE_BYTES,
+};
+use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId, REMOTE_PROTOCOL_VERSION};
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -19,6 +23,7 @@ use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
 
+const PROBE_ARGUMENT: &str = "--probe";
 const MAX_AGENT_WORKERS: usize = 4;
 const MAX_CONNECTIONS: usize = 32;
 const SOCKET_MODE: u32 = 0o600;
@@ -28,19 +33,44 @@ const INVALID: &str = "daemon configuration or lifecycle is invalid";
 const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
-#[tokio::main]
-async fn main() {
-    if run().await.is_err() {
+fn main() {
+    if run().is_err() {
         eprintln!("{FAILED}");
         std::process::exit(1);
     }
 }
-async fn run() -> Result<()> {
+fn run() -> Result<()> {
     let mut arguments = std::env::args_os().skip(1);
-    let path = PathBuf::from(arguments.next().ok_or_else(invalid)?);
+    let argument = arguments.next().ok_or_else(invalid)?;
     if arguments.next().is_some() {
         return Err(invalid());
     }
+    if argument == PROBE_ARGUMENT {
+        return write_probe();
+    }
+    serve(PathBuf::from(argument))
+}
+fn write_probe() -> Result<()> {
+    let identity = DaemonProbeIdentity {
+        schema_version: DAEMON_PROBE_SCHEMA_VERSION,
+        product: DAEMON_PROBE_PRODUCT.to_owned(),
+        binary_version: env!("CARGO_PKG_VERSION").to_owned(),
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        os: std::env::consts::OS.to_owned(),
+        arch: std::env::consts::ARCH.to_owned(),
+    };
+    if !identity.is_valid() {
+        return Err(invalid());
+    }
+    let mut encoded = serde_json::to_vec(&identity).map_err(|_| invalid())?;
+    encoded.push(b'\n');
+    if encoded.len() > MAX_DAEMON_PROBE_BYTES {
+        return Err(invalid());
+    }
+    std::io::stdout().lock().write_all(&encoded).map_err(|_| invalid())
+}
+#[tokio::main]
+async fn serve(path: PathBuf) -> Result<()> {
     let config = config::load(&path)?;
     let scope = Arc::new(RepositoryScope::default());
     let mut repositories = Vec::new();

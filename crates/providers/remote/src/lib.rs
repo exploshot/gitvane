@@ -16,3 +16,6 @@ pub use events::{
 
 mod ssh_tunnel;
 pub use ssh_tunnel::{SshTunnel, SshTunnelConfig, SshTunnelExit};
+
+mod ssh_probe;
+pub use ssh_probe::{probe_daemon, DaemonProbeState, SshProbeConfig, SshProbeResult};

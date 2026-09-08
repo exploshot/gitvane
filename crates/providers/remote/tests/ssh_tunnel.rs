@@ -49,8 +49,11 @@ impl Fixture {
 
     fn arguments(&self) -> Vec<String> {
         let bytes = std::fs::read(self.root.path().join("argv")).unwrap();
-        let args: Vec<_> = bytes.split(|byte| *byte == 0).filter(|part| !part.is_empty())
-            .map(|part| String::from_utf8(part.to_vec()).unwrap()).collect();
+        let args: Vec<_> = bytes
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8(part.to_vec()).unwrap())
+            .collect();
         assert!(args.len() > 20);
         args
     }
@@ -72,15 +75,22 @@ fn ssh_process_helper() {
     let root = PathBuf::from(std::env::var(FIXTURE_ROOT).unwrap());
     let mode = std::env::var(FIXTURE_MODE).unwrap();
     std::fs::write(root.join("pid"), std::process::id().to_string()).unwrap();
-    if mode == "exit" { std::process::exit(23); }
+    if mode == "exit" {
+        std::process::exit(23);
+    }
     let bytes = std::fs::read(root.join("argv")).unwrap();
-    let args: Vec<_> = bytes.split(|byte| *byte == 0).filter(|part| !part.is_empty())
-        .map(|part| String::from_utf8(part.to_vec()).unwrap()).collect();
+    let args: Vec<_> = bytes
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8(part.to_vec()).unwrap())
+        .collect();
     assert!(args.len() > 20);
     let forwarding = args.windows(2).find(|pair| pair[0] == "-L").unwrap();
     let socket = PathBuf::from(forwarding[1].split_once(':').unwrap().0);
     if mode == "stall" {
-        loop { std::thread::sleep(Duration::from_secs(1)); }
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
     if mode == "flood" {
         std::io::stderr().write_all(&vec![b'x'; 64 * 1024]).unwrap();
@@ -90,13 +100,18 @@ fn ssh_process_helper() {
     let pending_socket = socket.with_file_name("p");
     let listener = std::os::unix::net::UnixListener::bind(&pending_socket).unwrap();
     let permissions = if mode == "insecure" { 0o666 } else { 0o600 };
-    std::fs::set_permissions(&pending_socket, std::fs::Permissions::from_mode(permissions)).unwrap();
+    std::fs::set_permissions(&pending_socket, std::fs::Permissions::from_mode(permissions))
+        .unwrap();
     std::fs::rename(&pending_socket, &socket).unwrap();
     for incoming in listener.incoming() {
         let mut stream = incoming.unwrap();
         let mut byte = [0; 1];
-        if stream.read_exact(&mut byte).is_err() { continue; }
-        if mode == "exit-after-ready" { std::process::exit(17); }
+        if stream.read_exact(&mut byte).is_err() {
+            continue;
+        }
+        if mode == "exit-after-ready" {
+            std::process::exit(17);
+        }
         stream.write_all(&byte).unwrap();
     }
 }
@@ -111,7 +126,16 @@ async fn explicit_arguments_private_socket_and_owned_shutdown() {
     assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
     let args = fixture.arguments();
     assert_eq!(&args[..4], ["-F", "/dev/null", "-N", "-T"]);
-    for option in ["StrictHostKeyChecking=yes", "BatchMode=yes", "ExitOnForwardFailure=yes", "UpdateHostKeys=no", "ForwardAgent=no", "ControlPath=none", "PermitLocalCommand=no", "StreamLocalBindUnlink=no"] {
+    for option in [
+        "StrictHostKeyChecking=yes",
+        "BatchMode=yes",
+        "ExitOnForwardFailure=yes",
+        "UpdateHostKeys=no",
+        "ForwardAgent=no",
+        "ControlPath=none",
+        "PermitLocalCommand=no",
+        "StreamLocalBindUnlink=no",
+    ] {
         assert!(args.windows(2).any(|pair| pair == ["-o", option]));
     }
     assert!(args.windows(2).any(|pair| pair == ["-p", "2222"]));
@@ -134,9 +158,14 @@ async fn startup_refusal_and_timeout_reap_before_returning() {
         let mut config = fixture.config();
         config.startup_timeout = Duration::from_millis(500);
         let result = SshTunnel::open(config).await;
-        let error = match result { Err(error) => error, Ok(_) => panic!("fixture unexpectedly became ready") };
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("fixture unexpectedly became ready"),
+        };
         if let Some(code) = expected_exit {
-            assert!(matches!(error, SshTunnelError::Exited { code: Some(actual) } if actual == code));
+            assert!(
+                matches!(error, SshTunnelError::Exited { code: Some(actual) } if actual == code)
+            );
         } else {
             assert!(matches!(error, SshTunnelError::StartTimeout));
         }
@@ -170,15 +199,23 @@ async fn drop_requests_cleanup_and_unexpected_exit_is_observable() {
     let directory = tunnel.local_socket().parent().unwrap().to_path_buf();
     drop(tunnel);
     tokio::time::timeout(DEADLINE, async {
-        while directory.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
-    }).await.unwrap();
+        while directory.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
 
     let fixture = Fixture::new("exit-after-ready");
     let (tunnel, mut stream) = SshTunnel::open(fixture.config()).await.unwrap();
     stream.write_all(b"X").await.unwrap();
     tokio::time::timeout(DEADLINE, async {
-        while tunnel.is_running() { tokio::time::sleep(Duration::from_millis(10)).await; }
-    }).await.unwrap();
+        while tunnel.is_running() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     let exit = tunnel.shutdown().await.unwrap();
     assert_eq!(exit.code, Some(17));
 }
@@ -197,7 +234,9 @@ async fn malformed_configuration_is_rejected_before_spawn() {
             "startup_timeout" => config.startup_timeout = Duration::ZERO,
             _ => unreachable!(),
         }
-        assert!(matches!(SshTunnel::open(config).await, Err(SshTunnelError::InvalidConfig { field: actual }) if actual == field));
+        assert!(
+            matches!(SshTunnel::open(config).await, Err(SshTunnelError::InvalidConfig { field: actual }) if actual == field)
+        );
         assert!(!fixture.root.path().join("argv").exists());
     }
 }
@@ -211,12 +250,18 @@ async fn cancelling_startup_keeps_cleanup_owned_until_child_completion() {
         while !fixture.root.path().join("pid").exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let directory = fixture.local_socket().parent().unwrap().to_path_buf();
     assert!(directory.exists());
     opening.abort();
     assert!(matches!(opening.await, Err(error) if error.is_cancelled()));
     tokio::time::timeout(DEADLINE, async {
-        while directory.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
-    }).await.unwrap();
+        while directory.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
 }

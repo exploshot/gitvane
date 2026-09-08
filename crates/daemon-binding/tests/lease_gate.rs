@@ -25,8 +25,7 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
     repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
     let path = root.path().canonicalize().unwrap();
     let target = path.join("agent-worktree");
-    git_engine::add_worktree(path.to_str().unwrap(), "agent", "agent-worktree", "agent")
-        .unwrap();
+    git_engine::add_worktree(path.to_str().unwrap(), "agent", "agent-worktree", "agent").unwrap();
     let scope = Arc::new(RepositoryScope::default());
     for enrolled in [&path, &target] {
         scope

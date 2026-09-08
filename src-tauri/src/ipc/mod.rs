@@ -23,7 +23,6 @@ use shared_types::{
     TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
     Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
     WorktreeViewState,
-
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;

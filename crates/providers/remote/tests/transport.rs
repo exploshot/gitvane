@@ -251,8 +251,12 @@ async fn dropped_request_signals_cancellation_without_freeing_server_capacity() 
     client.close().await?;
     timeout(WAIT, task).await???;
     let (next, next_task) = connect(Arc::clone(&server)).await?;
-    let refused = next.request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 3 }).await?;
-    assert!(matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed));
+    let refused = next
+        .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 3 })
+        .await?;
+    assert!(
+        matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
+    );
     assert!(!next_task.is_finished());
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
     state.release.notify_waiters();
@@ -415,7 +419,8 @@ async fn missing_pong_disconnects_at_the_heartbeat_deadline() -> TestResult {
 }
 
 #[tokio::test]
-async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessions() -> TestResult {
+async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessions() -> TestResult
+{
     let state = Arc::new(State::default());
     let mut bounded = limits();
     bounded.buffered_bytes = bounded.response_bytes + bounded.request_bytes * 2;
@@ -424,14 +429,30 @@ async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessi
     let client = Arc::new(client);
     let held_client = Arc::clone(&client);
     let held = tokio::spawn(async move {
-        held_client.request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 1 }).await
+        held_client
+            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 1 })
+            .await
     });
     count(&state.started, 1).await?;
     let (bystander, bystander_task) = connect(server).await?;
-    let refused = timeout(WAIT, bystander.request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 2 })).await??;
-    assert!(matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed));
-    let refused_mutation = timeout(WAIT, bystander.request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Mutation { value: 4 })).await??;
-    assert!(matches!(refused_mutation, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed));
+    let refused = timeout(
+        WAIT,
+        bystander
+            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 2 }),
+    )
+    .await??;
+    assert!(
+        matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
+    );
+    let refused_mutation = timeout(
+        WAIT,
+        bystander
+            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Mutation { value: 4 }),
+    )
+    .await??;
+    assert!(
+        matches!(refused_mutation, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
+    );
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
     assert_eq!(state.cancelled.load(Ordering::SeqCst), 0);
     assert_eq!(state.sessions.load(Ordering::SeqCst), 2);
@@ -439,7 +460,12 @@ async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessi
     assert!(!bystander_task.is_finished());
     state.release.notify_waiters();
     assert_eq!(value(timeout(WAIT, held).await???)?, 1);
-    let later = timeout(WAIT, bystander.request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 3 })).await??;
+    let later = timeout(
+        WAIT,
+        bystander
+            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 3 }),
+    )
+    .await??;
     assert_eq!(value(later)?, 3);
     assert_eq!(state.started.load(Ordering::SeqCst), 2);
     client.close().await?;

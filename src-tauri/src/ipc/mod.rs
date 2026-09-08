@@ -1059,6 +1059,20 @@ pub async fn get_commit_index_status(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_commit_index_progress(
+    repo_path: String,
+    snapshot: String,
+    history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+) -> Result<HistoryIndexStatus, IpcError> {
+    let service = Arc::clone(history.inner());
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        service.progress(&repo_path, &snapshot)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_commit_position(
     repo_path: String,
     snapshot: String,

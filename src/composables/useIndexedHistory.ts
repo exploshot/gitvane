@@ -136,11 +136,14 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const repo = path.value
     if (repo === null || disposed) return
     try {
-      const result = await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
+      const token = retryFailed ? null : snapshot.value
+      const result = token === null
+        ? await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
+        : await commands.getCommitIndexProgress(repo, token)
       if (owned !== generation || disposed) return
       if (result.status === 'error') { statusError.value = result.error.message; retryStatus(owned); return }
       const value = result.data
-      if (!Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean') {
+      if (token !== null && value.snapshot !== token || !Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean') {
         statusError.value = INDEX_COPY.invalidStatus
         if (progressPath !== null) progress.fail(progressPath, progressOwner)
         return

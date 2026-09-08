@@ -252,3 +252,88 @@ fn progress_reports_selected_population_before_any_nonempty_batch() {
     assert_eq!(count, 4);
     assert_eq!(calls.get(), 2);
 }
+
+#[test]
+fn raw_preparation_uses_committer_time_and_ignores_message_and_signature_headers() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let tree = repo.treebuilder(None).unwrap().write().unwrap();
+    let times = ["-120 -1100", "300 +1400", "300 -1200", "0 +0000", "\x0b200 +0000"];
+    for (index, time) in times.iter().enumerate() {
+        let raw = format!(
+            "tree {tree}\nauthor Other <other@example.test> 99999 +0000\ncommitter Name > Alias <committer@example.test> {time}\ngpgsig fake\n committer Fake <fake@example.test> 999999 +0000\n\ncommit {index}\n\ncommitter Message <message@example.test> 999999 +0000\nparent {}\n",
+            Oid::zero()
+        );
+        let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, raw.as_bytes()).unwrap();
+        repo.reference(&format!("refs/heads/time-{index}"), oid, false, "fixture").unwrap();
+    }
+    repo.set_head("refs/heads/time-0").unwrap();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let expected = get_commit_graph_from_snapshot(snapshot.refs()).unwrap();
+    assert_eq!(expected.len(), times.len());
+    let mut actual = Vec::new();
+    let count = stream_commit_history(
+        &snapshot,
+        2,
+        || Ok(()),
+        |_, nodes| {
+            actual.extend_from_slice(nodes);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(count, times.len() as u64);
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+}
+
+#[test]
+fn preparation_rejects_oversized_objects_before_reporting_population() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let oversized_message = "x".repeat(8 * 1024 * 1024 + 1);
+    commit(&repo, "refs/heads/main", &oversized_message, 123, &[]);
+    repo.set_head("refs/heads/main").unwrap();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let result = git_engine::stream_commit_history_with_progress(
+        &snapshot,
+        1,
+        || Ok(()),
+        |_| panic!("oversized object must fail during preparation"),
+        |_, _| panic!("oversized object must not emit"),
+    );
+    assert!(
+        matches!(result, Err(Error::Validation { reason }) if reason.contains("bounded batch payload"))
+    );
+}
+
+#[test]
+fn replacement_refs_do_not_rewrite_captured_parent_edges() {
+    let (directory, repo, merge) = fixture();
+    let replacement = commit(&repo, "refs/heads/replacement", "replacement", 2000, &[]);
+    repo.reference(&format!("refs/replace/{merge}"), replacement, false, "fixture").unwrap();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let expected = get_commit_graph_from_snapshot(snapshot.refs()).unwrap();
+    assert_eq!(expected.len(), 6);
+    let mut actual = Vec::new();
+    stream_commit_history(
+        &snapshot,
+        2,
+        || Ok(()),
+        |_, nodes| {
+            actual.extend_from_slice(nodes);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(actual.len(), 6);
+    let original = actual.iter().find(|node| node.sha == merge.to_string()).unwrap();
+    assert_eq!(original.parents.len(), 2);
+    assert_eq!(original.summary, "merge");
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+}

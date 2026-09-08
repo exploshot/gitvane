@@ -29,6 +29,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ipc::feedback::submit_feedback,
         ipc::get_commit_graph,
         ipc::get_commit_index_status,
+        ipc::get_commit_index_progress,
         ipc::get_commit_range,
         ipc::get_commit_position,
         ipc::get_commit_graph_page,

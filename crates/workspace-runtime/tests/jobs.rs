@@ -11,6 +11,40 @@ use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
+#[tokio::test]
+async fn background_read_keeps_foreground_lanes_available_and_observes_shutdown() {
+    let scheduler = GitScheduler::default();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::BackgroundRead, None, Some(job("background")), move |context| {
+                let _ = entered.send(());
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                context.checkpoint()
+            })
+            .await
+    });
+    let started = tokio::time::timeout(DEADLINE, started).await;
+    let foreground = tokio::time::timeout(DEADLINE, async {
+        let read = scheduler.run(GitOperationKind::Read, None, None, |_| Ok(()));
+        let heavy = scheduler.run(GitOperationKind::HeavyRead, None, None, |_| Ok(()));
+        tokio::join!(read, heavy)
+    })
+    .await;
+    let shutdown = scheduler.shutdown();
+    let _ = release.send(());
+    let held = held.await;
+
+    started.unwrap().unwrap();
+    let (read, heavy) = foreground.expect("background work must not occupy foreground lanes");
+    read.unwrap();
+    heavy.unwrap();
+    shutdown.unwrap();
+    assert!(matches!(held.unwrap(), Err(Error::JobCancelled { .. })));
+}
+
 fn job(name: &str) -> JobId {
     JobId { query_key: name.to_owned(), sequence: 1 }
 }
@@ -31,13 +65,18 @@ fn missing_runtime_returns_a_typed_error_before_executing() {
 
 #[tokio::test]
 async fn queued_headless_job_cancellation_keeps_the_closure_unexecuted() {
+    assert_queued_cancellation(GitOperationKind::HeavyRead).await;
+    assert_queued_cancellation(GitOperationKind::BackgroundRead).await;
+}
+
+async fn assert_queued_cancellation(kind: GitOperationKind) {
     let scheduler = GitScheduler::default();
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::HeavyRead, None, Some(job("held")), move |_| {
+            .run(kind, None, Some(job("held")), move |_| {
                 entered.send(()).unwrap();
                 wait.recv_timeout(DEADLINE).unwrap();
                 Ok(())
@@ -52,7 +91,7 @@ async fn queued_headless_job_cancellation_keeps_the_closure_unexecuted() {
     let queued_scheduler = scheduler.clone();
     let queued = tokio::spawn(async move {
         queued_scheduler
-            .run(GitOperationKind::HeavyRead, None, Some(queued_job), move |_| {
+            .run(kind, None, Some(queued_job), move |_| {
                 operation_called.store(true, Ordering::SeqCst);
                 Ok(())
             })

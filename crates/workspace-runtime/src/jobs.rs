@@ -16,12 +16,14 @@ pub enum GitOperationKind {
     Read,
     Refresh,
     HeavyRead,
+    BackgroundRead,
     Mutation,
     TransportMutation,
 }
 
 const READ_CAPACITY: usize = 2;
 const HEAVY_READ_CAPACITY: usize = 1;
+const BACKGROUND_READ_CAPACITY: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
 const ADMISSION_CAPACITY: usize = 32;
 const JOB_CAPACITY: usize = 128;
@@ -61,6 +63,7 @@ struct Inner {
     admission: Arc<Semaphore>,
     reads: Arc<Semaphore>,
     heavy: Arc<Semaphore>,
+    background: Arc<Semaphore>,
     mutations: Arc<Semaphore>,
     legacy_mutation: Arc<Semaphore>,
     limits: SchedulerLimits,
@@ -175,6 +178,7 @@ impl GitScheduler {
                 admission: Arc::new(Semaphore::new(limits.admitted)),
                 reads: Arc::new(Semaphore::new(READ_CAPACITY)),
                 heavy: Arc::new(Semaphore::new(HEAVY_READ_CAPACITY)),
+                background: Arc::new(Semaphore::new(BACKGROUND_READ_CAPACITY)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 legacy_mutation: Arc::new(Semaphore::new(1)),
                 state: Mutex::new(State {
@@ -283,6 +287,7 @@ impl GitScheduler {
         let slots = match kind {
             GitOperationKind::Read | GitOperationKind::Refresh => &self.inner.reads,
             GitOperationKind::HeavyRead => &self.inner.heavy,
+            GitOperationKind::BackgroundRead => &self.inner.background,
             GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
                 &self.inner.mutations
             }

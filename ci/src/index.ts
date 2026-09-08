@@ -260,8 +260,11 @@ export class Ci {
   @func()
   async historyIndexTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'history_index::tests'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--test', 'repository_scope_coverage'])
       .stdout()
   }
 

@@ -58,6 +58,18 @@ async fn history_index_worker_leaves_capacity_for_foreground_reads() {
         None
     };
 
+    let heavy_foreground = if matches!(&started, Ok((Ok(()), Ok(())))) {
+        Some(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                dispatch::run_git_operation(GitOperationKind::HeavyRead, || Ok(43_u32)),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
     let _ = release_history.send(());
     let _ = release_read.send(());
     let history_result = history.await;
@@ -70,6 +82,13 @@ async fn history_index_worker_leaves_capacity_for_foreground_reads() {
     assert_eq!(
         foreground.expect("foreground probe").expect("foreground read was starved").expect("read"),
         42,
+    );
+    assert_eq!(
+        heavy_foreground
+            .expect("heavy foreground probe")
+            .expect("foreground heavy read was starved")
+            .expect("heavy read"),
+        43,
     );
 }
 
@@ -148,6 +167,8 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     service.start(repo.clone(), None, snapshot, admission, false).expect("start");
     settled(&service).await;
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
+    let failure = service.progress(&repo, &token).expect_err("poll latched failure");
+    assert!(failure.to_string().contains("Git command worker did not complete"));
     for _ in 0..3 {
         let snapshot =
             git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
@@ -241,17 +262,12 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     assert_eq!(initial.total_count, None);
     assert!(!initial.is_complete);
     assert_eq!(initial.snapshot, token);
-    let snapshot =
-        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("poll snapshot");
-    let admission =
-        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("poll admission");
-    assert_eq!(
-        pending_service
-            .start(repo.clone(), None, snapshot, admission, false)
-            .expect("pending poll")
-            .indexed_count,
-        0
-    );
+    let pending = pending_service.progress(&repo, &token).expect("pending poll");
+    assert_eq!(pending.indexed_count, 0);
+    assert_eq!(pending.snapshot, token);
+    assert_eq!(pending.total_count, None);
+    assert!(!pending.is_complete);
+    assert!(pending_service.progress(&repo, "old-snapshot").is_err());
     assert!(pending_service.range(&repo, "old-snapshot", 0, 1).is_err());
     assert!(pending_service.range(&repo, &token, 0, 1).is_err());
     assert!(!pending_service
@@ -271,13 +287,70 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         serde_json::to_value(range.nodes).expect("actual"),
         serde_json::to_value(expected).expect("expected")
     );
-    let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
-        .expect("completed snapshot");
-    let admission =
-        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("completed admission");
-    let completed =
-        pending_service.start(repo, None, snapshot, admission, false).expect("completed status");
+    git(&path, &["commit", "--allow-empty", "-m", "after snapshot"]);
+    let changed_snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
+        .expect("changed snapshot");
+    assert_ne!(changed_snapshot.identity(), token);
+    let completed = pending_service.progress(&repo, &token).expect("completed status");
+    assert_eq!(completed.snapshot, token);
+    assert!(completed.is_complete);
     assert_eq!(completed.total_count, Some(population));
     assert_eq!(completed.indexed_count, population);
+    assert!(pending_service.progress(&repo, changed_snapshot.identity()).is_err());
+    let other_repo = tempfile::tempdir().expect("other repository");
+    assert!(pending_service
+        .progress(other_repo.path().to_str().expect("other repo text"), &token)
+        .is_err());
+    store::begin_commit_index(&pending_db, &key, "replacement").expect("replace metadata");
+    let mismatch = pending_service.progress(&repo, &token).expect_err("mismatched metadata");
+    assert!(mismatch.to_string().contains("metadata missing"));
     pending_service.shutdown();
+    assert!(pending_service
+        .progress(&repo, &token)
+        .expect_err("stopped polling")
+        .to_string()
+        .contains(INDEX_STOPPED));
+}
+
+#[test]
+fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadata() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let canonical_repo = root.path().canonicalize().expect("canonical repo");
+    let repo = canonical_repo.to_str().expect("repo text").to_owned();
+    let database = tempfile::tempdir().expect("store directory");
+    let db = Arc::new(store::open_or_create(&database.path().join("state.redb")).expect("store"));
+    let service = HistoryIndexService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
+    let token = "cached-snapshot";
+    let key = "cached-key";
+    let cancel = Arc::new(AtomicBool::new(false));
+    service.entries.lock().expect("entries").insert(
+        key.to_owned(),
+        Entry {
+            canonical_repo,
+            repo: repo.clone(),
+            snapshot: token.to_owned(),
+            cancel: Arc::clone(&cancel),
+            worker: None,
+            total: Arc::new(AtomicU64::new(7)),
+            failure: Arc::new(Mutex::new(None)),
+        },
+    );
+    assert!(service
+        .progress(&repo, token)
+        .expect_err("missing metadata")
+        .to_string()
+        .contains("metadata missing"));
+    store::begin_commit_index(&db, key, token).expect("begin metadata");
+    let progress = service.progress(&repo, token).expect("cached status");
+    assert_eq!(progress.snapshot, token);
+    assert_eq!(progress.total_count, Some(7));
+    assert_eq!(progress.indexed_count, 0);
+    assert!(!progress.is_complete);
+    cancel.store(true, Ordering::Release);
+    assert!(service
+        .progress(&repo, token)
+        .expect_err("cancelled snapshot")
+        .to_string()
+        .contains(INDEX_STOPPED));
+    service.shutdown();
 }

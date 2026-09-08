@@ -612,13 +612,24 @@ fn history_call_scan_includes_free_calls_inside_dispatch_closures() {
 #[test]
 fn history_index_keeps_original_admission_through_background_dispatch() {
     let universe = universe();
-    for name in ["get_commit_index_status", "get_commit_range", "get_commit_position"] {
+    for name in [
+        "get_commit_index_status",
+        "get_commit_index_progress",
+        "get_commit_range",
+        "get_commit_position",
+    ] {
         let (signature, block) = universe.commands.get(name).expect("registered history command");
         assert!(takes_repository_path(signature));
         assert!(
             EngineScan::of_block(block).dispatches,
             "{name} must retain the ordinary grant chokepoint"
         );
+    }
+    let (_, progress) = &universe.commands["get_commit_index_progress"];
+    let calls = history_call_names(progress);
+    assert!(calls.contains("progress"));
+    for forbidden in ["admit_history", "capture_commit_history_snapshot", "start"] {
+        assert!(!calls.contains(forbidden), "history polling must not call {forbidden}");
     }
     let (_, status) = &universe.commands["get_commit_index_status"];
     let calls = history_call_names(status);

@@ -16,6 +16,8 @@ const MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
 const INVALID_BATCH: &str = "history batch size is outside the allowed range";
 const CHANGED_REFS: &str = "repository references changed while capturing history";
 const INVALID_ORDER: &str = "history topology could not be ordered completely";
+const INVALID_COMMITTER: &str = "history commit has an invalid committer timestamp";
+const UNDATED_TIMESTAMP: i64 = 0;
 const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload";
 
 #[derive(Debug, Clone)]
@@ -46,7 +48,10 @@ where
     checkpoint()?;
     let before = capture_commit_graph_refs_filtered(repo_path, None)?;
     checkpoint()?;
-    let selected = capture_commit_graph_refs_filtered(repo_path, filter)?;
+    let selected = match filter {
+        Some(filter) => capture_commit_graph_refs_filtered(repo_path, Some(filter))?,
+        None => before.clone(),
+    };
     checkpoint()?;
     let after = capture_commit_graph_refs_filtered(repo_path, None)?;
     let before_tips =
@@ -144,10 +149,11 @@ where
         if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
             return Err(invalid(OVERSIZED_COMMIT));
         }
-        let commit = repository.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
+        let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+        let timestamp = immutable_timestamp(object.data())?;
         let entry = metadata.entry(oid).or_insert(Metadata { timestamp: None, children: 0 });
-        entry.timestamp = Some(commit.committer().when().seconds());
-        for parent in immutable_parents(&odb, oid)? {
+        entry.timestamp = Some(timestamp);
+        for parent in parents_from_bytes(object.data())? {
             if shallow.contains(&oid) {
                 boundary_parents.push(parent);
                 continue;
@@ -233,8 +239,12 @@ fn immutable_parents(odb: &git2::Odb<'_>, oid: Oid) -> Result<Vec<Oid>, Error> {
     if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
         return Err(invalid(OVERSIZED_COMMIT));
     }
+    parents_from_bytes(object.data())
+}
+
+fn parents_from_bytes(data: &[u8]) -> Result<Vec<Oid>, Error> {
     let mut parents = Vec::new();
-    for line in object.data().split(|byte| *byte == b'\n') {
+    for line in data.split(|byte| *byte == b'\n') {
         if line.is_empty() {
             break;
         }
@@ -245,4 +255,34 @@ fn immutable_parents(odb: &git2::Odb<'_>, oid: Oid) -> Result<Vec<Oid>, Error> {
         }
     }
     Ok(parents)
+}
+
+fn immutable_timestamp(data: &[u8]) -> Result<i64, Error> {
+    let committer = data
+        .split(|byte| *byte == b'\n')
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| line.strip_prefix(b"committer "))
+        .ok_or_else(|| invalid(INVALID_COMMITTER))?;
+    let email_end = committer
+        .iter()
+        .rposition(|byte| *byte == b'>')
+        .ok_or_else(|| invalid(INVALID_COMMITTER))?;
+    let Some(time) = committer.get(email_end + 2..) else {
+        return Ok(UNDATED_TIMESTAMP);
+    };
+    if time.is_empty() {
+        return Ok(UNDATED_TIMESTAMP);
+    }
+    let whitespace =
+        time.iter().take_while(|byte| byte.is_ascii_whitespace() || **byte == b'\x0b').count();
+    let time = &time[whitespace..];
+    let digits_start = usize::from(matches!(time.first(), Some(b'+' | b'-')));
+    let digits = time[digits_start..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+    if digits == 0 {
+        return Err(invalid(INVALID_COMMITTER));
+    }
+    std::str::from_utf8(&time[..digits_start + digits])
+        .map_err(|error| invalid(&error.to_string()))?
+        .parse()
+        .map_err(|_| invalid(INVALID_COMMITTER))
 }

@@ -7,7 +7,7 @@ import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures
 import { INDEX_CACHE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory, useIndexedScrollAnchor } from '@/composables/useIndexedHistory'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitRange: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 beforeEach(() => { setActivePinia(createPinia()); vi.useFakeTimers(); vi.resetAllMocks() })
 afterEach(() => { vi.useRealTimers() })
@@ -130,13 +130,14 @@ it('only explicitly retries a failed backend index after automatic polling and c
   expect(history.error.value).toBe('Index failed')
   commands.getCommitIndexStatus
     .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, isComplete: false } })
-    .mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, isComplete: true } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, isComplete: true } })
   commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', start: 0, indexedCount: 1, isComplete: true, nodes: [childCommit] } })
   history.retry()
   await vi.advanceTimersByTimeAsync(350)
-  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(10)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(9)
   expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(9, '/repo', null, true)
-  expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(10, '/repo', null, false)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledWith('/repo', 'retried')
   expect(history.error.value).toBeNull()
   expect(history.nodes.value.size).toBe(1)
   expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
@@ -147,7 +148,7 @@ it('only explicitly retries a failed backend index after automatic polling and c
 it('preserves the visible logical position through live indexing batches without changing thumb scrubs', async () => {
   commands.getCommitIndexStatus
     .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 200000, isComplete: false } })
-    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 210000, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 210000, isComplete: false } })
     .mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount: 220000, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 220000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
   const scope = effectScope()
@@ -171,6 +172,9 @@ it('preserves the visible logical position through live indexing batches without
   expect(element.scrollTop).toBe(scroll.value)
   expect(history.nodes.value.has(150000)).toBe(true)
   await vi.advanceTimersByTimeAsync(300)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(2)
+  expect(commands.getCommitIndexProgress).toHaveBeenLastCalledWith('/repo', 'growing')
   expect(history.indexedCount.value).toBe(220000)
   expect(history.isComplete.value).toBe(true)
   expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(anchor)
@@ -258,4 +262,18 @@ it('publishes existing poll progress and releases only its own repository contex
   expect(progress.repositories['/second']?.indexedCount).toBe(50)
   progress.release('/second', replacement)
   expect(Object.keys(progress.repositories)).toHaveLength(0)
+})
+
+it('does not replace its snapshot from a mismatched progress response', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'original', indexedCount: 0, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'other', indexedCount: 100, isComplete: true } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(350)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledWith('/repo', 'original')
+  expect(history.snapshot.value).toBe('original')
+  expect(history.indexedCount.value).toBe(0)
+  expect(history.error.value).toBe('Invalid history index status')
+  scope.stop()
 })

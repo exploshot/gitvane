@@ -365,6 +365,43 @@ impl HistoryIndexService {
         Ok(initial_status)
     }
 
+    pub(crate) fn progress(&self, repo: &str, snapshot: &str) -> Result<HistoryIndexStatus> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
+        let local = match shared_types::parse_repository_endpoint(repo)? {
+            shared_types::RepositoryEndpoint::Local { path } => path,
+            shared_types::RepositoryEndpoint::Remote { .. } => {
+                return Err(invalid("remote history indexing is not available"))
+            }
+        };
+        let canonical_repo = local.canonicalize().map_err(|error| invalid(error.to_string()))?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let (key, entry) = entries
+            .iter()
+            .find(|(_, entry)| entry.canonical_repo == canonical_repo && entry.snapshot == snapshot)
+            .ok_or_else(|| invalid("history snapshot expired; reload history"))?;
+        if let Some(message) =
+            entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
+        {
+            return Err(invalid(message.clone()));
+        }
+        if entry.cancel.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
+        let running = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
+        let status = match store::get_commit_index_status(&self.db, key)? {
+            Some(status) if status.snapshot == snapshot => status,
+            _ if running => CommitIndexStatus {
+                snapshot: snapshot.to_owned(),
+                indexed_count: 0,
+                is_complete: false,
+            },
+            _ => return Err(invalid("history snapshot metadata missing; reload history")),
+        };
+        Ok(live_status(status, &entry.total))
+    }
+
     pub(crate) fn range(
         &self,
         repo: &str,

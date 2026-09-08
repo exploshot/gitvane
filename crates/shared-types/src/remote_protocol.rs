@@ -1,0 +1,287 @@
+use serde::{Deserialize, Serialize};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
+
+pub const REMOTE_PROTOCOL_VERSION: u16 = 1;
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+pub const MIN_FRAME_BYTES: usize = 1024;
+pub const MAX_DETAIL_CHARACTERS: usize = 256;
+const MIN_IDENTIFIER_BYTES: usize = 16;
+const MAX_IDENTIFIER_BYTES: usize = 128;
+const MAX_REQUEST_ID_DIGITS: usize = 20;
+const INVALID_REQUEST_CODE: i32 = -32600;
+const METHOD_NOT_FOUND_CODE: i32 = -32601;
+const INVALID_PARAMETERS_CODE: i32 = -32602;
+const EXECUTION_FAILED_CODE: i32 = -32000;
+const UNAUTHORIZED_CODE: i32 = -32001;
+const OUTCOME_UNKNOWN_CODE: i32 = -32002;
+
+fn refusal(reason: RemoteProtocolRefusal) -> Error {
+    Error::RemoteProtocol { reason }
+}
+
+macro_rules! opaque_identifier {
+    ($name:ident) => {
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = Error;
+
+            fn try_from(value: String) -> Result<Self> {
+                if !(MIN_IDENTIFIER_BYTES..=MAX_IDENTIFIER_BYTES).contains(&value.len())
+                    || !value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+                {
+                    return Err(refusal(RemoteProtocolRefusal::InvalidIdentifier));
+                }
+                Ok(Self(value))
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+    };
+}
+
+opaque_identifier!(RemoteSessionId);
+opaque_identifier!(RemoteIncarnationId);
+opaque_identifier!(RemoteGrantId);
+opaque_identifier!(HandshakeNonce);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RequestId(u64);
+
+impl RequestId {
+    pub fn new(value: u64) -> Result<Self> {
+        if value == 0 {
+            return Err(refusal(RemoteProtocolRefusal::InvalidIdentifier));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn value(self) -> u64 {
+        self.0
+    }
+}
+
+impl TryFrom<String> for RequestId {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if value.is_empty()
+            || value.len() > MAX_REQUEST_ID_DIGITS
+            || value.starts_with('0')
+            || !value.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(refusal(RemoteProtocolRefusal::InvalidIdentifier));
+        }
+        let number =
+            value.parse().map_err(|_| refusal(RemoteProtocolRefusal::InvalidIdentifier))?;
+        Self::new(number)
+    }
+}
+
+impl From<RequestId> for String {
+    fn from(value: RequestId) -> Self {
+        value.0.to_string()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ProtocolText(String);
+
+impl ProtocolText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ProtocolText {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if value.is_empty()
+            || value.chars().count() > MAX_DETAIL_CHARACTERS
+            || value.chars().any(|character| {
+                character.is_control()
+                    || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+        {
+            return Err(refusal(RemoteProtocolRefusal::InvalidText));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<ProtocolText> for String {
+    fn from(value: ProtocolText) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JsonRpcVersion {
+    #[serde(rename = "2.0")]
+    V2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RpcMethod {
+    #[serde(rename = "repository.read")]
+    RepositoryRead,
+    #[serde(rename = "repository.mutation")]
+    RepositoryMutation,
+}
+
+pub trait RpcOperation {
+    fn method(&self) -> RpcMethod;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientHello {
+    pub protocol_version: u16,
+    pub client_nonce: HandshakeNonce,
+    pub client_version: ProtocolText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServerWelcome {
+    pub protocol_version: u16,
+    pub client_nonce: HandshakeNonce,
+    pub session_id: RemoteSessionId,
+    pub incarnation: RemoteIncarnationId,
+    pub daemon_version: ProtocolText,
+    pub request_bytes: usize,
+    pub response_bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcRequest<P> {
+    pub jsonrpc: JsonRpcVersion,
+    pub protocol_version: u16,
+    pub session_id: RemoteSessionId,
+    pub incarnation: RemoteIncarnationId,
+    pub id: RequestId,
+    pub grant_id: RemoteGrantId,
+    pub method: RpcMethod,
+    pub params: P,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcSuccess<R> {
+    pub jsonrpc: JsonRpcVersion,
+    pub protocol_version: u16,
+    pub session_id: RemoteSessionId,
+    pub incarnation: RemoteIncarnationId,
+    pub id: RequestId,
+    pub grant_id: RemoteGrantId,
+    pub result: R,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "i32", into = "i32")]
+pub enum RpcFailureCode {
+    InvalidRequest,
+    MethodNotFound,
+    InvalidParameters,
+    ExecutionFailed,
+    Unauthorized,
+    OutcomeUnknown,
+}
+
+impl From<RpcFailureCode> for i32 {
+    fn from(value: RpcFailureCode) -> Self {
+        match value {
+            RpcFailureCode::InvalidRequest => INVALID_REQUEST_CODE,
+            RpcFailureCode::MethodNotFound => METHOD_NOT_FOUND_CODE,
+            RpcFailureCode::InvalidParameters => INVALID_PARAMETERS_CODE,
+            RpcFailureCode::ExecutionFailed => EXECUTION_FAILED_CODE,
+            RpcFailureCode::Unauthorized => UNAUTHORIZED_CODE,
+            RpcFailureCode::OutcomeUnknown => OUTCOME_UNKNOWN_CODE,
+        }
+    }
+}
+
+impl TryFrom<i32> for RpcFailureCode {
+    type Error = Error;
+
+    fn try_from(value: i32) -> Result<Self> {
+        match value {
+            INVALID_REQUEST_CODE => Ok(Self::InvalidRequest),
+            METHOD_NOT_FOUND_CODE => Ok(Self::MethodNotFound),
+            INVALID_PARAMETERS_CODE => Ok(Self::InvalidParameters),
+            EXECUTION_FAILED_CODE => Ok(Self::ExecutionFailed),
+            UNAUTHORIZED_CODE => Ok(Self::Unauthorized),
+            OUTCOME_UNKNOWN_CODE => Ok(Self::OutcomeUnknown),
+            _ => Err(refusal(RemoteProtocolRefusal::InvalidEnvelope)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RpcFailure {
+    pub code: RpcFailureCode,
+    pub message: ProtocolText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RpcErrorResponse {
+    pub jsonrpc: JsonRpcVersion,
+    pub protocol_version: u16,
+    pub session_id: RemoteSessionId,
+    pub incarnation: RemoteIncarnationId,
+    pub id: RequestId,
+    pub grant_id: RemoteGrantId,
+    pub error: RpcFailure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RpcResponse<R> {
+    Success(RpcSuccess<R>),
+    Failure(RpcErrorResponse),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CancelMethod {
+    #[serde(rename = "request.cancel")]
+    RequestCancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelNotification {
+    pub jsonrpc: JsonRpcVersion,
+    pub protocol_version: u16,
+    pub session_id: RemoteSessionId,
+    pub incarnation: RemoteIncarnationId,
+    pub method: CancelMethod,
+    pub request_id: RequestId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ClientMessage<P> {
+    Request(RpcRequest<P>),
+    Cancel(CancelNotification),
+}

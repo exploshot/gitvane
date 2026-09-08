@@ -1,0 +1,211 @@
+#![cfg(unix)]
+use daemon_binding::{RepositoryOperation, RepositoryResult};
+use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use shared_types::remote_protocol::{
+    ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
+};
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use tokio::net::UnixStream;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const TOKEN: [u8; 32] = [71; 32];
+const DEADLINE: Duration = Duration::from_secs(15);
+struct Running(Child);
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn setup() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    std::fs::set_permissions(&root_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let repo = root_path.join("repository");
+    let git = git2::Repository::init(&repo).unwrap();
+    let tree = git.index().unwrap().write_tree().unwrap();
+    let tree = git.find_tree(tree).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    git.commit(Some("HEAD"), &signature, &signature, "Fixture commit", &tree, &[]).unwrap();
+    let config = serde_json::json!({"version":1,"repositories":[{"label":"Fixture repository","path":repo}]});
+    std::fs::write(root_path.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+    std::fs::write(root_path.join("token"), TOKEN).unwrap();
+    for name in ["config.json", "token"] {
+        std::fs::set_permissions(root_path.join(name), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+    root
+}
+fn spawn(root: &std::path::Path) -> Running {
+    Running(
+        Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
+            .arg(root.canonicalize().unwrap())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
+}
+fn hello() -> ClientHello {
+    ClientHello {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("test-process-nonce-1234567".to_owned()).unwrap(),
+        client_version: ProtocolText::try_from("test".to_owned()).unwrap(),
+    }
+}
+#[tokio::test]
+async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
+    let root = setup();
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let socket = root.path().join("gitvane.sock");
+    let denied = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
+        UnixStream::connect(&socket).await.unwrap(),
+        &AuthSecret::from_bytes([72; 32]),
+        hello(),
+        TransportLimits::default(),
+    )
+    .await;
+    assert!(denied.is_err());
+    let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
+        UnixStream::connect(&socket).await.unwrap(),
+        &AuthSecret::from_bytes(TOKEN),
+        hello(),
+        TransportLimits::default(),
+    )
+    .await
+    .unwrap();
+    let catalog = client.repository_grants().clone();
+    assert_eq!(catalog.repositories.len(), 1);
+    assert_eq!(catalog.repositories[0].label.as_str(), "Fixture repository");
+    let response = client
+        .request(catalog.repositories[0].grant_id.clone(), ReadOperation::Branches {}.into())
+        .await
+        .unwrap();
+    assert!(
+        matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Read(ReadResult::Branches(_))))
+    );
+    let response = client
+        .request(
+            catalog.repositories[0].grant_id.clone(),
+            ReadOperation::GraphPage {
+                request: shared_types::GraphPageRequest {
+                    seed_filter: None,
+                    cursor: None,
+                    limit: 10,
+                },
+            }
+            .into(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Read(ReadResult::GraphPage(page)) if page.nodes.len() == 1))
+    );
+    let response = client
+        .request(
+            catalog.repositories[0].grant_id.clone(),
+            ReadOperation::CommitGraph { seed_filter: None }.into(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Read(ReadResult::CommitGraph(nodes)) if nodes.len() == 1))
+    );
+    std::fs::write(root.path().join("repository/remote-change.txt"), "remote mutation fixture\n")
+        .unwrap();
+    let response = client
+        .request(
+            catalog.repositories[0].grant_id.clone(),
+            workspace_runtime::mutations::MutationOperation::StageFile {
+                path: "remote-change.txt".to_owned(),
+            }
+            .into(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(response, RpcResponse::Success(success) if matches!(success.result, RepositoryResult::Mutation(workspace_runtime::mutations::MutationResult::StageFile(()))))
+    );
+    assert!(git2::Repository::open(root.path().join("repository"))
+        .unwrap()
+        .index()
+        .unwrap()
+        .get_path(std::path::Path::new("remote-change.txt"), 0)
+        .is_some());
+    let mut events = client.take_invalidations().unwrap();
+    let initial = tokio::time::timeout(DEADLINE, events.next()).await.unwrap().unwrap();
+    assert_eq!(initial.grant_id, catalog.repositories[0].grant_id);
+    assert_eq!(initial.sequence.value(), 1);
+    let repository = git2::Repository::open(root.path().join("repository")).unwrap();
+    let parent = repository.head().unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let changed_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, "Second commit", &tree, &[&parent])
+        .unwrap();
+    let changed = tokio::time::timeout(DEADLINE, async {
+        loop {
+            let event = events.next().await.unwrap();
+            if event.head_oid.as_deref() == Some(changed_oid.to_string().as_str()) {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(changed.session_id, client.welcome().session_id);
+    assert_eq!(changed.incarnation, client.welcome().incarnation);
+    assert_eq!(changed.grant_id, catalog.repositories[0].grant_id);
+    assert_eq!(changed.epoch, initial.epoch);
+    assert!(changed.sequence.value() > initial.sequence.value());
+    assert!(!changed.updated_refs.is_empty());
+    assert_eq!(changed.dirty_worktrees, vec![catalog.repositories[0].grant_id.clone()]);
+    let pid = rustix::process::Pid::from_raw(daemon.0.id() as i32).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Some(status) = daemon.0.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!socket.exists());
+}
+#[test]
+fn unsafe_token_modes_and_symlinks_are_refused_without_listening() {
+    for symlinked in [false, true] {
+        let root = setup();
+        let token = root.path().join("token");
+        if symlinked {
+            std::fs::rename(&token, root.path().join("real-token")).unwrap();
+            symlink("real-token", &token).unwrap();
+        } else {
+            std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
+            .arg(root.path().canonicalize().unwrap())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!root.path().join("gitvane.sock").exists());
+        assert!(!String::from_utf8_lossy(&output.stderr)
+            .contains(&String::from_utf8_lossy(&TOKEN).to_string()));
+    }
+}

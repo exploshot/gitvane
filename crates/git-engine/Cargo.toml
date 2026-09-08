@@ -9,6 +9,7 @@ name = "git_engine"
 path = "src/lib.rs"
 
 [dependencies]
+getrandom = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

@@ -30,7 +30,7 @@ pub use commit_graph::{
 pub use commit_nodes::{
     get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
 };
-pub use db::{open_app_store, open_or_create, StoreHandle};
+pub use db::{open_app_store, open_in_memory, open_or_create, StoreHandle};
 pub use durable::{
     get_app_settings, get_workspace_session, put_app_settings, put_workspace_session,
     store_identity, DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION,

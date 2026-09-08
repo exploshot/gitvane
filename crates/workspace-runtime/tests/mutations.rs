@@ -1,0 +1,235 @@
+use shared_errors::Error;
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
+    DiffTarget, JobId, JobPhase, Signature,
+};
+use std::sync::Arc;
+use std::time::Duration;
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
+use workspace_runtime::mutations::{execute_mutation, MutationOperation, MutationResult};
+use workspace_runtime::repository_scope::{
+    repository_identity_from_directory, GrantSource, RepositoryScope,
+};
+
+const DEADLINE: Duration = Duration::from_secs(5);
+fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, GitScheduler) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join("file.txt"), "original\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("file.txt")).unwrap();
+    index.write().unwrap();
+    let oid = index.write_tree().unwrap();
+    let tree = repo.find_tree(oid).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repo.commit(Some("refs/heads/main"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    (root, path, scope, GitScheduler::default())
+}
+fn commit(message: &str) -> CommitRequest {
+    CommitRequest {
+        message: message.into(),
+        author: Signature {
+            name: "Fixture".into(),
+            email: "fixture@example.test".into(),
+            timestamp: 100,
+            offset_minutes: 0,
+        },
+    }
+}
+
+#[tokio::test]
+async fn all_ten_mutations_preserve_real_git_effects() {
+    let (_root, path, scope, scheduler) = fixture();
+    let mut seen = std::collections::BTreeSet::new();
+    macro_rules! run {
+        ($operation:expr) => {{
+            let operation = $operation;
+            seen.insert(operation.command_name());
+            let result =
+                execute_mutation(scope.clone(), &scheduler, path.clone(), operation.clone(), None)
+                    .await
+                    .unwrap();
+            assert!(result.matches(&operation));
+            result
+        }};
+    }
+    let text = path.to_str().unwrap();
+    std::fs::write(path.join("file.txt"), "changed\n").unwrap();
+    run!(MutationOperation::StageFile { path: "file.txt".into() });
+    assert_eq!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().len(), 1);
+    run!(MutationOperation::UnstageFile { path: "file.txt".into() });
+    assert!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().is_empty());
+    let selection = git_engine::get_diff(text, &DiffTarget::WorkdirToIndex).unwrap()[0].hunks[0]
+        .selection
+        .clone()
+        .unwrap();
+    run!(MutationOperation::StageHunk { selection });
+    assert_eq!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().len(), 1);
+    let selection = git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap()[0].hunks[0]
+        .selection
+        .clone()
+        .unwrap();
+    run!(MutationOperation::UnstageHunk { selection });
+    assert!(git_engine::get_diff(text, &DiffTarget::IndexToHead).unwrap().is_empty());
+    run!(MutationOperation::StageFile { path: "file.txt".into() });
+    let first = run!(MutationOperation::CreateCommit { request: commit("created") })
+        .into_create_commit()
+        .unwrap();
+    let refused = execute_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::AmendCommit { request: commit("unchanged") },
+        None,
+    )
+    .await;
+    assert!(matches!(refused, Err(Error::Commit { .. })));
+    assert_eq!(
+        git2::Repository::open(&path).unwrap().head().unwrap().target().unwrap().to_string(),
+        first.commit_oid
+    );
+    std::fs::write(path.join("file.txt"), "amended content\n").unwrap();
+    run!(MutationOperation::StageFile { path: "file.txt".into() });
+    let amended = run!(MutationOperation::AmendCommit { request: commit("amended") })
+        .into_amend_commit()
+        .unwrap();
+    assert_ne!(first.commit_oid, amended.commit_oid);
+    let amended_repo = git2::Repository::open(&path).unwrap();
+    let amended_tree = amended_repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    let amended_entry = amended_tree.get_path(std::path::Path::new("file.txt")).unwrap();
+    assert_eq!(amended_repo.find_blob(amended_entry.id()).unwrap().content(), b"amended content\n");
+    assert_eq!(
+        git2::Repository::open(&path)
+            .unwrap()
+            .head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .summary()
+            .unwrap(),
+        Some("amended")
+    );
+    run!(MutationOperation::CreateBranch {
+        request: BranchCreateRequest { branch_name: "topic".into(), start_point: "HEAD".into() }
+    });
+    run!(MutationOperation::RenameBranch {
+        request: BranchRenameRequest { current_name: "topic".into(), new_name: "renamed".into() }
+    });
+    let checkout =
+        run!(MutationOperation::Checkout { request: CheckoutRequest { target: "renamed".into() } })
+            .into_checkout_branch()
+            .unwrap();
+    assert_eq!(checkout.branch_name.as_deref(), Some("renamed"));
+    run!(MutationOperation::Checkout { request: CheckoutRequest { target: "main".into() } });
+    run!(MutationOperation::DeleteBranch {
+        request: BranchDeleteRequest { branch_name: "renamed".into() }
+    });
+    assert!(git2::Repository::open(&path)
+        .unwrap()
+        .find_branch("renamed", git2::BranchType::Local)
+        .is_err());
+    assert_eq!(seen.len(), 10);
+    let denied = execute_mutation(
+        Arc::new(RepositoryScope::default()),
+        &scheduler,
+        path.clone(),
+        MutationOperation::CreateBranch {
+            request: BranchCreateRequest {
+                branch_name: "denied".into(),
+                start_point: "HEAD".into(),
+            },
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(denied, Err(Error::RepositoryNotInSession { .. })));
+    assert!(git2::Repository::open(&path)
+        .unwrap()
+        .find_branch("denied", git2::BranchType::Local)
+        .is_err());
+}
+
+#[tokio::test]
+async fn queued_same_directory_regrant_cannot_authorize_stale_mutation() {
+    let (_root, path, scope, scheduler) = fixture();
+    let common = scope.admit(&path).unwrap().common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let job = JobId { query_key: "mutation-regrant".into(), sequence: 1 };
+    let queued_job = job.clone();
+    let queued_scope = scope.clone();
+    let queued_scheduler = scheduler.clone();
+    let queued_path = path.clone();
+    let queued = tokio::spawn(async move {
+        execute_mutation(
+            queued_scope,
+            &queued_scheduler,
+            queued_path,
+            MutationOperation::CreateBranch {
+                request: BranchCreateRequest {
+                    branch_name: "stale".into(),
+                    start_point: "HEAD".into(),
+                },
+            },
+            Some(queued_job),
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    release.send(()).unwrap();
+    tokio::time::timeout(DEADLINE, held).await.unwrap().unwrap().unwrap();
+    let error = tokio::time::timeout(DEADLINE, queued).await.unwrap().unwrap().unwrap_err();
+    assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    assert!(git2::Repository::open(&path)
+        .unwrap()
+        .find_branch("stale", git2::BranchType::Local)
+        .is_err());
+}
+
+#[test]
+fn mutation_wire_refuses_unknown_parameters_and_wrong_result() {
+    for value in [
+        serde_json::json!({"operation":"stageFile","parameters":{"path":"file","force":true}}),
+        serde_json::json!({"operation":"shell","parameters":{}}),
+    ] {
+        assert!(serde_json::from_value::<MutationOperation>(value).is_err());
+    }
+    assert!(matches!(
+        MutationResult::StageFile(()).into_create_commit(),
+        Err(Error::Validation { .. })
+    ));
+}

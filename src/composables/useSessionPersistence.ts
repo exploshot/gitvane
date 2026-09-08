@@ -38,7 +38,8 @@ export function sessionSnapshot(): WorkspaceSession {
     id: tab.id,
     title: tab.label,
     repositoryPath: tab.repoPath,
-    surface: surfaceFor(shell, tab.id),
+    surface: tab.kind === 'review' ? 'review' : surfaceFor(shell, tab.id),
+    review: tab.kind === 'review' ? tab.review : null,
   }))
   return { tabs, activeTabId: workspace.activeTabId }
 }
@@ -129,11 +130,18 @@ export async function restoreSession(): Promise<boolean> {
     restoreSettled = true
     return false
   }
+  if (session.tabs.some(tab => (tab.repositoryPath !== null && tab.repositoryPath !== undefined) === (tab.review != null))) {
+    settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} Invalid workspace tab context.`)
+    return false
+  }
   const workspace = useWorkspaceStore()
   const shell = useShellStore()
   const restored = new Map<string, TabId>()
   for (const tab of session.tabs) {
-    const id = workspace.openRepositoryTab(tab.repositoryPath)
+    let id: TabId
+    if (tab.review != null) id = workspace.openReviewTab(tab.review, tab.title)
+    else if (tab.repositoryPath != null) id = workspace.openRepositoryTab(tab.repositoryPath)
+    else return false
     restored.set(tab.id, id)
     shell.repositorySurface = knownSurface(tab.surface)
   }
@@ -142,7 +150,11 @@ export async function restoreSession(): Promise<boolean> {
   const target = stored ?? (firstTab === undefined ? undefined : restored.get(firstTab.id))
   if (target !== undefined) {
     const tab = workspace.tabFor(target)
-    if (tab !== null) await activateRestoredTab(target, tab.repoPath)
+    if (tab?.kind === 'repository') await activateRestoredTab(target, tab.repoPath)
+    else if (tab?.kind === 'review') {
+      workspace.activateTab(target)
+      shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    }
   }
   restoreSettled = true
   return true
@@ -166,7 +178,7 @@ export function useSessionPersistence(): void {
   const shell = useShellStore()
   watch(
     () => [
-      workspace.tabs.map((tab) => `${tab.id}:${tab.repoPath}`).join('|'),
+      JSON.stringify(workspace.tabs.map(tab => [tab.id, tab.repoPath, tab.kind === 'review' ? tab.review : null])),
       workspace.activeTabId,
       shell.repositorySurface,
     ],

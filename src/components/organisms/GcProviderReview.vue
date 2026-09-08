@@ -7,10 +7,13 @@ import { PROVIDER_COPY as copy } from '@/constants/providers'
 import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection } from '@/types/generated/bindings'
 
 const props = defineProps<{ detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind;
-  busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null }>()
-const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; refresh: []; back: [] }>()
-const section = ref<'files' | 'comments' | 'checks'>('files')
-const selectedPath = ref<string | null>(null)
+  busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
+  section?: 'files' | 'comments' | 'checks'; selectedPath?: string | null }>()
+const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; refresh: []; back: []; section: [value: 'files' | 'comments' | 'checks']; selectedPath: [value: string | null] }>()
+const localSection = ref<'files' | 'comments' | 'checks'>('files')
+const localPath = ref<string | null>(null)
+const section = computed({ get: () => props.section ?? localSection.value, set: (value: 'files' | 'comments' | 'checks') => { localSection.value = value; emit('section', value) } })
+const selectedPath = computed({ get: () => props.selectedPath === undefined ? localPath.value : props.selectedPath, set: (value: string | null) => { localPath.value = value; emit('selectedPath', value) } })
 const reviewForm = ref<HTMLFormElement | null>(null)
 function showSection(value: 'files' | 'comments' | 'checks'): void { section.value = value }
 function focusReview(): void {

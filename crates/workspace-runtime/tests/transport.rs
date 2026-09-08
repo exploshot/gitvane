@@ -1,0 +1,142 @@
+use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use shared_errors::Error;
+use shared_types::{FetchRequest, JobId, PullPolicy, PullRequest, PullStatus, PushRequest};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::{execute_read, ReadOperation, ReadServices};
+use workspace_runtime::repository_scope::{
+    repository_identity_from_directory, GrantSource, RepositoryScope,
+};
+use workspace_runtime::transport::{execute_transport, TransportOperation};
+
+#[derive(Default)]
+struct Credentials(AtomicUsize);
+impl CredentialSource for Credentials {
+    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential, Error> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_string(),
+            username: request.username_from_url().map(str::to_owned),
+        })
+    }
+}
+fn bare_commit(repo: &git2::Repository, parent: Option<git2::Oid>, body: &str) -> git2::Oid {
+    let blob = repo.blob(body.as_bytes()).unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert("file.txt", blob, 0o100644).unwrap();
+    let id = builder.write().unwrap();
+    let tree = repo.find_tree(id).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent = parent.map(|id| repo.find_commit(id).unwrap());
+    let parents: Vec<_> = parent.iter().collect();
+    repo.commit(Some("refs/heads/main"), &signature, &signature, body, &tree, &parents).unwrap()
+}
+#[tokio::test]
+async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
+    let root = tempfile::tempdir().unwrap();
+    let remote = git2::Repository::init_bare(root.path().join("remote.git")).unwrap();
+    let initial = bare_commit(&remote, None, "initial\n");
+    remote.set_head("refs/heads/main").unwrap();
+    let path = root.path().join("local");
+    let local = git2::Repository::clone(remote.path().to_str().unwrap(), &path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let scheduler = GitScheduler::default();
+    let credentials = Arc::new(Credentials::default());
+    let entries = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        path.clone(),
+        ReadOperation::Remotes {},
+        None,
+    )
+    .await
+    .unwrap()
+    .into_list_remotes()
+    .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "origin");
+    let advanced = bare_commit(&remote, Some(initial), "remote\n");
+    let fetch = TransportOperation::Fetch {
+        request: FetchRequest {
+            remote_name: "origin".into(),
+            refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".into()],
+            prune: false,
+            download_tags: false,
+        },
+    };
+    let fetched = execute_transport(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        fetch.clone(),
+        credentials.clone(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(fetched.matches(&fetch));
+    assert_eq!(fetched.into_fetch_remote().unwrap().updates.len(), 1);
+    assert_eq!(local.refname_to_id("refs/remotes/origin/main").unwrap(), advanced);
+    let pull = execute_transport(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        TransportOperation::Pull { request: PullRequest { policy: PullPolicy::FastForwardOnly } },
+        credentials.clone(),
+        Some(JobId { query_key: "pull".into(), sequence: 1 }),
+    )
+    .await
+    .unwrap()
+    .into_pull_branch()
+    .unwrap();
+    assert_eq!(pull.status, PullStatus::FastForwarded);
+    assert_eq!(local.head().unwrap().target().unwrap(), advanced);
+    let next = bare_commit(&local, Some(advanced), "local\n");
+    let push = TransportOperation::Push {
+        request: PushRequest {
+            remote_name: "origin".into(),
+            branch_name: "main".into(),
+            force: false,
+        },
+    };
+    execute_transport(scope.clone(), &scheduler, path.clone(), push, credentials.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(remote.refname_to_id("refs/heads/main").unwrap(), next);
+    let denied = execute_transport(
+        Arc::new(RepositoryScope::default()),
+        &scheduler,
+        path,
+        fetch,
+        credentials.clone(),
+        None,
+    )
+    .await;
+    assert!(matches!(denied, Err(Error::RepositoryNotInSession { .. })));
+    assert_eq!(
+        credentials.0.load(Ordering::SeqCst),
+        0,
+        "file transport must not request credentials"
+    );
+}
+
+#[test]
+fn transport_wire_has_no_credential_or_command_escape() {
+    for value in [
+        serde_json::json!({"operation":"fetch","parameters":{"request":{"remoteName":"origin","refspecs":[],"prune":false,"downloadTags":false},"credentials":"secret"}}),
+        serde_json::json!({"operation":"shell","parameters":{}}),
+    ] {
+        assert!(serde_json::from_value::<TransportOperation>(value).is_err());
+    }
+}

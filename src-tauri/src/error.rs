@@ -11,6 +11,8 @@ pub enum IpcErrorCode {
     Rebase,
     Conflict,
     Worktree,
+    WorktreeOccupiedByAgent,
+    WorktreeLockedByAgent,
     Store,
     Migration,
     Provider,
@@ -50,6 +52,7 @@ pub enum IpcErrorCode {
     RevertMainlineInvalid,
     HistoryEditRefused,
     WorktreeRemovalPartiallySucceeded,
+    RemoteProtocol,
     Unknown,
 }
 
@@ -70,6 +73,9 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::Rebase { .. } => IpcErrorCode::Rebase,
             shared_errors::Error::Conflict { .. } => IpcErrorCode::Conflict,
             shared_errors::Error::Worktree { .. } => IpcErrorCode::Worktree,
+            shared_errors::Error::WorktreeLockedByAgent { .. } => {
+                IpcErrorCode::WorktreeLockedByAgent
+            }
             shared_errors::Error::Store { .. } => IpcErrorCode::Store,
             shared_errors::Error::Migration { .. } => IpcErrorCode::Migration,
             shared_errors::Error::Provider { .. } => IpcErrorCode::Provider,
@@ -79,6 +85,9 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::RepositoryUriInvalid { .. } => IpcErrorCode::RepositoryUriInvalid,
             shared_errors::Error::RepositoryEndpointUnsupported { .. } => {
                 IpcErrorCode::RepositoryEndpointUnsupported
+            }
+            shared_errors::Error::WorktreeOccupiedByAgent { .. } => {
+                IpcErrorCode::WorktreeOccupiedByAgent
             }
             shared_errors::Error::RepositoryNotInSession { .. } => IpcErrorCode::Repo,
             shared_errors::Error::GitDirectoryAccessRefused { .. } => {
@@ -125,6 +134,8 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::WorktreeRemovalPartiallySucceeded { .. } => {
                 IpcErrorCode::WorktreeRemovalPartiallySucceeded
             }
+            shared_errors::Error::RemoteTransport { .. } => IpcErrorCode::Transport,
+            shared_errors::Error::RemoteProtocol { .. } => IpcErrorCode::RemoteProtocol,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message }

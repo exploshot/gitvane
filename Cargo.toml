@@ -10,6 +10,9 @@ members = [
     "crates/workspace-runtime",
     "crates/agents",
     "crates/providers",
+    "crates/providers/remote",
+    "crates/daemon-binding",
+    "crates/daemon",
 ]
 
 [workspace.package]
@@ -19,6 +22,8 @@ license = "UNLICENSED"
 repository = "https://github.com/exploshot/next-git-gui"
 
 [workspace.dependencies]
+futures-util = "=0.3.34"
+subtle = "=2.6.1"
 gtk = "=0.18.2"
 url = "=2.5.8"
 openssl = "=0.10.81"

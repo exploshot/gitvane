@@ -1,0 +1,554 @@
+use crate::jobs::{GitOperationKind, GitScheduler};
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use serde::{Deserialize, Serialize};
+use shared_errors::Error;
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutOutcome,
+    CheckoutRequest, CommitOutcome, CommitRequest, HunkSelection, JobId,
+};
+use shared_types::{
+    ConflictResolution, PatchApplyOutcome, PatchApplyRequest, RebasePause, RebasePlan,
+    RebaseRecovery, WorkingFileSave, WorkingFileSaveRequest,
+};
+use shared_types::{
+    HistoryEdit, RebaseExecution, ResetRequest, RevertRequest, TagCreateOutcome, TagCreateRequest,
+};
+use shared_types::{Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "operation",
+    content = "parameters",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum MutationOperation {
+    SaveWorkingFile { request: WorkingFileSaveRequest },
+    IgnoreFile { file: String },
+    DiscardHunk { selection: HunkSelection },
+    ApplyPatch { request: PatchApplyRequest },
+    ExecuteRebase { plan: RebasePlan },
+    ContinueRebase { pause: RebasePause },
+    ResolveConflicts { resolutions: Vec<ConflictResolution> },
+    AbortRebase { pause: RebasePause },
+
+    AddWorktree { name: String, worktree_path: String, branch_name: String },
+    RemoveWorktree { worktree_path: String },
+    WorktreeLock { request: WorktreeLockRequest },
+    RemoveWorktreeWithBranch { request: WorktreeRemoveWithBranchRequest },
+    PruneWorktrees {},
+
+    CreateTag { request: TagCreateRequest },
+    ResetBranch { request: ResetRequest },
+    RevertCommit { request: RevertRequest },
+    HistoryEdit { edit: HistoryEdit },
+
+    StageFile { path: String },
+    UnstageFile { path: String },
+    StageHunk { selection: HunkSelection },
+    UnstageHunk { selection: HunkSelection },
+    CreateCommit { request: CommitRequest },
+    AmendCommit { request: CommitRequest },
+    Checkout { request: CheckoutRequest },
+    CreateBranch { request: BranchCreateRequest },
+    DeleteBranch { request: BranchDeleteRequest },
+    RenameBranch { request: BranchRenameRequest },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
+pub enum MutationResult {
+    SaveWorkingFile(WorkingFileSave),
+    IgnoreFile(()),
+    DiscardHunk(()),
+    ApplyPatch(PatchApplyOutcome),
+    ExecuteRebase(RebaseExecution),
+    ContinueRebase(RebaseExecution),
+    ResolveConflicts(()),
+    AbortRebase(RebaseRecovery),
+
+    AddWorktree(WorktreeState),
+    RemoveWorktree(WorktreeState),
+    WorktreeLock(WorktreeState),
+    RemoveWorktreeWithBranch(WorktreeState),
+    PruneWorktrees(Vec<Worktree>),
+
+    CreateTag(TagCreateOutcome),
+    ResetBranch(CommitOutcome),
+    RevertCommit(CommitOutcome),
+    HistoryEdit(RebaseExecution),
+
+    StageFile(()),
+    UnstageFile(()),
+    StageHunk(()),
+    UnstageHunk(()),
+    CreateCommit(CommitOutcome),
+    AmendCommit(CommitOutcome),
+    Checkout(CheckoutOutcome),
+    CreateBranch(()),
+    DeleteBranch(()),
+    RenameBranch(()),
+}
+
+impl shared_types::remote_protocol::RpcOperation for MutationOperation {
+    fn method(&self) -> shared_types::remote_protocol::RpcMethod {
+        shared_types::remote_protocol::RpcMethod::RepositoryMutation
+    }
+}
+
+impl MutationOperation {
+    pub fn command_name(&self) -> &'static str {
+        match self {
+            Self::SaveWorkingFile { .. } => "save_working_file",
+            Self::IgnoreFile { .. } => "ignore_file",
+            Self::DiscardHunk { .. } => "discard_hunk",
+            Self::ApplyPatch { .. } => "apply_patch",
+            Self::ExecuteRebase { .. } => "execute_rebase_plan",
+            Self::ContinueRebase { .. } => "continue_rebase_plan",
+            Self::ResolveConflicts { .. } => "resolve_merge_conflicts",
+            Self::AbortRebase { .. } => "abort_rebase",
+            Self::AddWorktree { .. } => "add_worktree",
+            Self::RemoveWorktree { .. } => "remove_worktree",
+            Self::WorktreeLock { .. } => "set_worktree_lock",
+            Self::RemoveWorktreeWithBranch { .. } => "remove_worktree_with_branch",
+            Self::PruneWorktrees { .. } => "prune_worktrees",
+            Self::CreateTag { .. } => "create_tag",
+            Self::ResetBranch { .. } => "reset_branch",
+            Self::RevertCommit { .. } => "revert_commit",
+            Self::HistoryEdit { .. } => "apply_history_edit",
+            Self::StageFile { .. } => "stage_file",
+            Self::UnstageFile { .. } => "unstage_file",
+            Self::StageHunk { .. } => "stage_hunk",
+            Self::UnstageHunk { .. } => "unstage_hunk",
+            Self::CreateCommit { .. } => "create_commit",
+            Self::AmendCommit { .. } => "amend_commit",
+            Self::Checkout { .. } => "checkout_branch",
+            Self::CreateBranch { .. } => "create_branch",
+            Self::DeleteBranch { .. } => "delete_branch",
+            Self::RenameBranch { .. } => "rename_branch",
+        }
+    }
+}
+
+impl MutationResult {
+    pub fn into_save_working_file(self) -> Result<WorkingFileSave, Error> {
+        match self {
+            Self::SaveWorkingFile(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_ignore_file(self) -> Result<(), Error> {
+        match self {
+            Self::IgnoreFile(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_discard_hunk(self) -> Result<(), Error> {
+        match self {
+            Self::DiscardHunk(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_apply_patch(self) -> Result<PatchApplyOutcome, Error> {
+        match self {
+            Self::ApplyPatch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_execute_rebase_plan(self) -> Result<RebaseExecution, Error> {
+        match self {
+            Self::ExecuteRebase(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_continue_rebase_plan(self) -> Result<RebaseExecution, Error> {
+        match self {
+            Self::ContinueRebase(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_resolve_merge_conflicts(self) -> Result<(), Error> {
+        match self {
+            Self::ResolveConflicts(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_abort_rebase(self) -> Result<RebaseRecovery, Error> {
+        match self {
+            Self::AbortRebase(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+
+    pub fn into_add_worktree(self) -> Result<WorktreeState, Error> {
+        match self {
+            Self::AddWorktree(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_remove_worktree(self) -> Result<WorktreeState, Error> {
+        match self {
+            Self::RemoveWorktree(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_set_worktree_lock(self) -> Result<WorktreeState, Error> {
+        match self {
+            Self::WorktreeLock(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_remove_worktree_with_branch(self) -> Result<WorktreeState, Error> {
+        match self {
+            Self::RemoveWorktreeWithBranch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_prune_worktrees(self) -> Result<Vec<Worktree>, Error> {
+        match self {
+            Self::PruneWorktrees(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+
+    pub fn into_create_tag(self) -> Result<TagCreateOutcome, Error> {
+        match self {
+            Self::CreateTag(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_reset_branch(self) -> Result<CommitOutcome, Error> {
+        match self {
+            Self::ResetBranch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_revert_commit(self) -> Result<CommitOutcome, Error> {
+        match self {
+            Self::RevertCommit(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_apply_history_edit(self) -> Result<RebaseExecution, Error> {
+        match self {
+            Self::HistoryEdit(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+
+    pub fn matches(&self, operation: &MutationOperation) -> bool {
+        matches!(
+            (self, operation),
+            (Self::SaveWorkingFile(_), MutationOperation::SaveWorkingFile { .. })
+                | (Self::IgnoreFile(_), MutationOperation::IgnoreFile { .. })
+                | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
+                | (Self::ApplyPatch(_), MutationOperation::ApplyPatch { .. })
+                | (Self::ExecuteRebase(_), MutationOperation::ExecuteRebase { .. })
+                | (Self::ContinueRebase(_), MutationOperation::ContinueRebase { .. })
+                | (Self::ResolveConflicts(_), MutationOperation::ResolveConflicts { .. })
+                | (Self::AbortRebase(_), MutationOperation::AbortRebase { .. })
+                | (Self::AddWorktree(_), MutationOperation::AddWorktree { .. })
+                | (Self::RemoveWorktree(_), MutationOperation::RemoveWorktree { .. })
+                | (Self::WorktreeLock(_), MutationOperation::WorktreeLock { .. })
+                | (
+                    Self::RemoveWorktreeWithBranch(_),
+                    MutationOperation::RemoveWorktreeWithBranch { .. }
+                )
+                | (Self::PruneWorktrees(_), MutationOperation::PruneWorktrees { .. })
+                | (Self::CreateTag(_), MutationOperation::CreateTag { .. })
+                | (Self::ResetBranch(_), MutationOperation::ResetBranch { .. })
+                | (Self::RevertCommit(_), MutationOperation::RevertCommit { .. })
+                | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
+                | (Self::StageFile(_), MutationOperation::StageFile { .. })
+                | (Self::UnstageFile(_), MutationOperation::UnstageFile { .. })
+                | (Self::StageHunk(_), MutationOperation::StageHunk { .. })
+                | (Self::UnstageHunk(_), MutationOperation::UnstageHunk { .. })
+                | (Self::CreateCommit(_), MutationOperation::CreateCommit { .. })
+                | (Self::AmendCommit(_), MutationOperation::AmendCommit { .. })
+                | (Self::Checkout(_), MutationOperation::Checkout { .. })
+                | (Self::CreateBranch(_), MutationOperation::CreateBranch { .. })
+                | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
+                | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
+        )
+    }
+    pub fn into_stage_file(self) -> Result<(), Error> {
+        match self {
+            Self::StageFile(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_unstage_file(self) -> Result<(), Error> {
+        match self {
+            Self::UnstageFile(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_stage_hunk(self) -> Result<(), Error> {
+        match self {
+            Self::StageHunk(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_unstage_hunk(self) -> Result<(), Error> {
+        match self {
+            Self::UnstageHunk(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_create_commit(self) -> Result<CommitOutcome, Error> {
+        match self {
+            Self::CreateCommit(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_amend_commit(self) -> Result<CommitOutcome, Error> {
+        match self {
+            Self::AmendCommit(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_checkout_branch(self) -> Result<CheckoutOutcome, Error> {
+        match self {
+            Self::Checkout(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_create_branch(self) -> Result<(), Error> {
+        match self {
+            Self::CreateBranch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_delete_branch(self) -> Result<(), Error> {
+        match self {
+            Self::DeleteBranch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_rename_branch(self) -> Result<(), Error> {
+        match self {
+            Self::RenameBranch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct AdmittedRepository {
+    canonical: PathBuf,
+    #[serde(skip)]
+    admission: RepositoryAdmission,
+}
+
+pub async fn execute_mutation(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: PathBuf,
+    operation: MutationOperation,
+    job: Option<JobId>,
+) -> Result<MutationResult, Error> {
+    let admission_scope = Arc::clone(&scope);
+    let admitted = scheduler
+        .run(GitOperationKind::Read, None, None, move |_| {
+            let admission = admission_scope.admit(&path)?;
+            Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
+        })
+        .await?;
+    let common = admitted.admission.common().to_path_buf();
+    scheduler
+        .run(GitOperationKind::Mutation, Some(common), job, move |context| {
+            scope.validate(&admitted.admission)?;
+            context.checkpoint()?;
+            let path = admitted
+                .canonical
+                .to_str()
+                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
+            dispatch_mutation(path, operation, &|| {
+                scope.validate(&admitted.admission)?;
+                context.checkpoint()
+            })
+        })
+        .await
+}
+
+pub trait MutationGuard: Send {
+    fn checkpoint(&self) -> Result<(), Error>;
+}
+pub trait MutationAdmission: Send + Sync {
+    fn acquire(&self, admission: Arc<RepositoryAdmission>)
+        -> Result<Box<dyn MutationGuard>, Error>;
+}
+
+// Backend entry requiring the same lease authority used to own worker processes.
+pub async fn execute_guarded_mutation(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    path: PathBuf,
+    operation: MutationOperation,
+    job: Option<JobId>,
+    gate: Arc<dyn MutationAdmission>,
+) -> Result<MutationResult, Error> {
+    let admission_scope = Arc::clone(&scope);
+    let admitted = scheduler
+        .run(GitOperationKind::Read, None, None, move |_| {
+            let admission = admission_scope.admit(&path)?;
+            Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
+        })
+        .await?;
+    execute_admitted_guarded_mutation(
+        scope,
+        scheduler,
+        Arc::new(admitted.admission),
+        operation,
+        job,
+        gate,
+        || Ok(()),
+    )
+    .await
+}
+
+pub async fn execute_admitted_guarded_mutation<F>(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    admission: Arc<RepositoryAdmission>,
+    operation: MutationOperation,
+    job: Option<JobId>,
+    gate: Arc<dyn MutationAdmission>,
+    external_checkpoint: F,
+) -> Result<MutationResult, Error>
+where
+    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+{
+    let common = admission.common().to_path_buf();
+    scheduler
+        .run(GitOperationKind::Mutation, Some(common), job, move |context| {
+            scope.validate(&admission)?;
+            context.checkpoint()?;
+            external_checkpoint()?;
+            let guard = gate.acquire(Arc::clone(&admission))?;
+            let checkpoint = || {
+                scope.validate(&admission)?;
+                context.checkpoint()?;
+                external_checkpoint()?;
+                guard.checkpoint()
+            };
+            checkpoint()?;
+            let path = admission
+                .canonical()
+                .to_str()
+                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
+            dispatch_mutation(path, operation, &checkpoint)
+        })
+        .await
+}
+
+fn dispatch_mutation(
+    path: &str,
+    operation: MutationOperation,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<MutationResult, Error> {
+    checkpoint()?;
+    match operation {
+        MutationOperation::SaveWorkingFile { request } => {
+            git_engine::save_working_file(path, &request).map(MutationResult::SaveWorkingFile)
+        }
+        MutationOperation::IgnoreFile { file } => {
+            git_engine::ignore_file(path, &file).map(MutationResult::IgnoreFile)
+        }
+        MutationOperation::DiscardHunk { selection } => {
+            git_engine::discard_hunk(path, &selection).map(MutationResult::DiscardHunk)
+        }
+        MutationOperation::ApplyPatch { request } => {
+            git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)
+        }
+        MutationOperation::ExecuteRebase { plan } => {
+            git_engine::execute_rebase_plan(path, plan).map(MutationResult::ExecuteRebase)
+        }
+        MutationOperation::ContinueRebase { pause } => {
+            git_engine::continue_rebase_plan(path, pause).map(MutationResult::ContinueRebase)
+        }
+        MutationOperation::ResolveConflicts { resolutions } => {
+            git_engine::resolve_merge_conflicts(path, &resolutions)
+                .map(MutationResult::ResolveConflicts)
+        }
+        MutationOperation::AbortRebase { pause } => {
+            git_engine::abort_rebase(path, pause).map(MutationResult::AbortRebase)
+        }
+
+        MutationOperation::AddWorktree { name, worktree_path, branch_name } => {
+            git_engine::add_worktree(path, &name, &worktree_path, &branch_name)
+                .map(MutationResult::AddWorktree)
+        }
+        MutationOperation::RemoveWorktree { worktree_path } => {
+            git_engine::remove_worktree(path, &worktree_path).map(MutationResult::RemoveWorktree)
+        }
+        MutationOperation::WorktreeLock { request } => {
+            git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)
+        }
+        MutationOperation::RemoveWorktreeWithBranch { request } => {
+            git_engine::remove_worktree_with_branch(path, &request)
+                .map(MutationResult::RemoveWorktreeWithBranch)
+        }
+        MutationOperation::PruneWorktrees {} => {
+            git_engine::prune_worktrees(path).map(MutationResult::PruneWorktrees)
+        }
+
+        MutationOperation::CreateTag { request } => {
+            git_engine::create_tag(path, &request).map(MutationResult::CreateTag)
+        }
+        MutationOperation::ResetBranch { request } => {
+            git_engine::reset_branch(path, &request).map(MutationResult::ResetBranch)
+        }
+        MutationOperation::RevertCommit { request } => {
+            git_engine::revert_commit(path, &request).map(MutationResult::RevertCommit)
+        }
+        MutationOperation::HistoryEdit { edit } => {
+            git_engine::apply_history_edit(path, &edit).map(MutationResult::HistoryEdit)
+        }
+
+        MutationOperation::StageFile { path: file } => git_engine::stage_file_with_retry(
+            path,
+            &file,
+            &mut git_engine::SystemIndexLockWait,
+            checkpoint,
+        )
+        .map(MutationResult::StageFile),
+        MutationOperation::UnstageFile { path: file } => git_engine::unstage_file_with_retry(
+            path,
+            &file,
+            &mut git_engine::SystemIndexLockWait,
+            checkpoint,
+        )
+        .map(MutationResult::UnstageFile),
+        MutationOperation::StageHunk { selection } => {
+            git_engine::stage_hunk(path, &selection).map(MutationResult::StageHunk)
+        }
+        MutationOperation::UnstageHunk { selection } => {
+            git_engine::unstage_hunk(path, &selection).map(MutationResult::UnstageHunk)
+        }
+        MutationOperation::CreateCommit { request } => {
+            git_engine::create_commit(path, &request).map(MutationResult::CreateCommit)
+        }
+        MutationOperation::AmendCommit { request } => {
+            git_engine::amend_commit(path, &request).map(MutationResult::AmendCommit)
+        }
+        MutationOperation::Checkout { request } => {
+            git_engine::checkout_branch(path, &request).map(MutationResult::Checkout)
+        }
+        MutationOperation::CreateBranch { request } => {
+            git_engine::create_branch(path, &request).map(MutationResult::CreateBranch)
+        }
+        MutationOperation::DeleteBranch { request } => {
+            git_engine::delete_branch(path, &request, false).map(MutationResult::DeleteBranch)
+        }
+        MutationOperation::RenameBranch { request } => {
+            git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)
+        }
+    }
+}

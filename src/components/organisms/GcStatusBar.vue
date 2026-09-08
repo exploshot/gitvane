@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { storeToRefs } from 'pinia'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -13,6 +15,8 @@ const { repoPath, loadState, status, currentBranch, watchStatus } = storeToRefs(
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { sessionError } = storeToRefs(settings)
+const workspace = useWorkspaceStore()
+const reviewTab = computed(() => shell.activeView === 'review' && workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 
 function openSessionSettings(): void {
   shell.openSettings()
@@ -27,14 +31,15 @@ function watchStatusLabel(): string {
 
 <template>
   <footer class="flex h-full items-center gap-[var(--gc-shell-statusbar-gap)] overflow-hidden whitespace-nowrap border-t border-bd bg-panel px-[var(--gc-shell-statusbar-padding-x)] text-gc-11_5 text-tx3">
-    <template v-if="loadState === 'ready' && status !== null">
+    <span v-if="reviewTab" class="truncate">{{ reviewTab.review.fullPath }} · #{{ reviewTab.review.number }}</span>
+    <template v-else-if="loadState === 'ready' && status !== null">
       <GcBranchChip v-if="status.head !== null" :name="status.head" />
       <span v-else-if="status.detached">{{ SHELL_COPY.detached }}</span>
       <GcAheadBehind :ahead="currentBranch?.ahead" :behind="currentBranch?.behind" :changes="status.entries.length" />
       <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
     </template>
     <span v-else class="truncate font-mono">{{ repoPath ?? SHELL_COPY.noRepository }}</span>
-    <span v-if="repoPath !== null && watchStatus.kind !== 'idle'" class="truncate" :title="watchStatus.message" :aria-label="watchStatus.message">{{ watchStatusLabel() }}</span>
+    <span v-if="!reviewTab && repoPath !== null && watchStatus.kind !== 'idle'" class="truncate" :title="watchStatus.message" :aria-label="watchStatus.message">{{ watchStatusLabel() }}</span>
     <span v-if="sessionError !== null" role="status" data-ui="session-degraded-notice" class="flex shrink-0 items-center gap-gc-7 text-amber">
       <GcIcon name="warning" size="status" />
       <span class="truncate" :title="sessionError">{{ SHELL_COPY.sessionDegraded }}</span>

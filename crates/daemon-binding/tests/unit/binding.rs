@@ -1,0 +1,600 @@
+use super::*;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+fn leases() -> Arc<agents::LeaseService> {
+    Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
+}
+use shared_types::remote_protocol::{
+    HandshakeNonce, JsonRpcVersion, ProtocolText, RequestId, RpcMethod,
+};
+use shared_types::JobPhase;
+use std::time::Duration;
+use workspace_runtime::repository_scope::{repository_identity_from_directory, GrantSource};
+const DEADLINE: Duration = Duration::from_secs(10);
+
+fn welcome(id: &str) -> ServerWelcome {
+    ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("nonce-1234567890123456".to_owned()).unwrap(),
+        session_id: RemoteSessionId::try_from(id.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("daemon-1234567890123456".to_owned()).unwrap(),
+        daemon_version: ProtocolText::try_from("test".to_owned()).unwrap(),
+        request_bytes: 4096,
+        response_bytes: 4096,
+    }
+}
+fn request(
+    welcome: &ServerWelcome,
+    grant_id: RemoteGrantId,
+    number: u64,
+) -> RpcRequest<RepositoryOperation> {
+    RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        id: RequestId::new(number).unwrap(),
+        grant_id,
+        method: RpcMethod::RepositoryRead,
+        params: ReadOperation::Branches {}.into(),
+    }
+}
+fn fixture() -> (tempfile::TempDir, Arc<RepositoryScope>, GitScheduler, DaemonReadBinding) {
+    let root = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    enroll(&scope, root.path());
+    let scheduler = GitScheduler::default();
+    let binding = DaemonReadBinding::new(
+        Arc::clone(&scope),
+        scheduler.clone(),
+        ReadServices::default(),
+        leases(),
+    );
+    (root, scope, scheduler, binding)
+}
+fn enroll(scope: &RepositoryScope, path: &Path) {
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(path).unwrap(),
+            path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn explicit_grants_are_session_and_incarnation_bound_and_reads_use_real_runtime() {
+    let (root, _, _, binding) = fixture();
+    let first = welcome("session-first-12345678");
+    let second = welcome("session-second-1234567");
+    binding.session_opened(&first).unwrap();
+    binding.session_opened(&second).unwrap();
+    let grant = binding.grant_repository(&first.session_id, root.path()).await.unwrap();
+    let valid = request(&first, grant.clone(), 1);
+    assert_eq!(binding.resolve_grant(&valid).unwrap(), grant);
+    assert!(matches!(
+        binding.execute(valid, Cancellation::default()).await.unwrap(),
+        RepositoryResult::Read(ReadResult::Branches(_))
+    ));
+    assert!(binding.resolve_grant(&request(&second, grant.clone(), 1)).is_err());
+    let mut wrong = request(&first, grant, 2);
+    wrong.incarnation = RemoteIncarnationId::try_from("other-daemon-123456789").unwrap();
+    assert!(binding.resolve_grant(&wrong).is_err());
+}
+
+#[tokio::test]
+async fn old_remote_grant_never_inherits_a_reenrolled_scope_generation() {
+    let (root, scope, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let old = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let identity = repository_identity_from_directory(root.path()).unwrap();
+    assert!(scope.remove(&identity).unwrap().is_some());
+    enroll(&scope, root.path());
+    assert!(matches!(
+        binding.execute(request(&session, old.clone(), 1), Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert!(binding.revoke_grant(&session.session_id, &old).unwrap());
+    let fresh = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    assert_ne!(old, fresh);
+    assert!(binding.resolve_grant(&request(&session, old, 2)).is_err());
+    assert!(matches!(
+        binding.execute(request(&session, fresh, 3), Cancellation::default()).await.unwrap(),
+        RepositoryResult::Read(ReadResult::Branches(_))
+    ));
+}
+
+#[tokio::test]
+async fn closing_one_session_keeps_other_session_authority_and_global_enrollment() {
+    let (root, scope, _, binding) = fixture();
+    let first = welcome("session-first-12345678");
+    let second = welcome("session-second-1234567");
+    binding.session_opened(&first).unwrap();
+    binding.session_opened(&second).unwrap();
+    let first_grant = binding.grant_repository(&first.session_id, root.path()).await.unwrap();
+    let second_grant = binding.grant_repository(&second.session_id, root.path()).await.unwrap();
+    binding.session_closed(&first.session_id);
+    assert!(binding.resolve_grant(&request(&first, first_grant, 1)).is_err());
+    assert!(matches!(
+        binding.execute(request(&second, second_grant, 1), Cancellation::default()).await.unwrap(),
+        RepositoryResult::Read(ReadResult::Branches(_))
+    ));
+    scope.validate(&scope.admit(root.path()).unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn pre_cancelled_reads_do_not_register_a_scheduler_job() {
+    let (root, _, scheduler, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let cancelled = Cancellation::default();
+    cancelled.request();
+    let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
+    assert!(binding.execute(request(&session, grant, 1), cancelled).await.is_err());
+    assert!(matches!(scheduler.poll(&job), Err(Error::JobNotFound { .. })));
+}
+
+#[tokio::test]
+async fn session_close_cancels_queued_read_and_keeps_worker_permits_until_completion() {
+    let (root, _, scheduler, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::HeavyRead, None, None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
+    let mut pending = request(&session, grant, 1);
+    pending.params = ReadOperation::CommitGraph { seed_filter: None }.into();
+    let worker_binding = binding.clone();
+    let worker =
+        tokio::spawn(async move { worker_binding.execute(pending, Cancellation::default()).await });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    binding.session_closed(&session.session_id);
+    assert!(matches!(
+        tokio::time::timeout(DEADLINE, worker).await.unwrap().unwrap(),
+        Err(Error::JobCancelled { .. })
+    ));
+    assert!(!held.is_finished(), "session cancellation must not release an unrelated worker");
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn explicit_host_grant_refuses_unenrolled_paths_and_closed_sessions() {
+    let (_, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    git2::Repository::init(other.path()).unwrap();
+    assert!(binding.grant_repository(&session.session_id, other.path()).await.is_err());
+    binding.session_closed(&session.session_id);
+    assert!(binding.grant_repository(&session.session_id, other.path()).await.is_err());
+}
+
+#[tokio::test]
+async fn closed_session_cancels_host_grant_while_initial_admission_is_queued() {
+    let (root, _, scheduler, binding) = fixture();
+    let welcome = welcome("session-first-12345678");
+    binding.session_opened(&welcome).unwrap();
+    let mut held = Vec::new();
+    let mut releases = Vec::new();
+    // The scheduler currently has two independent read workers.
+    for _ in 0..2 {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let current = scheduler.clone();
+        held.push(tokio::spawn(async move {
+            current
+                .run(GitOperationKind::Read, None, None, move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                })
+                .await
+        }));
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        releases.push(release);
+    }
+    let session = binding.session(&welcome.session_id).unwrap();
+    let current = binding.clone();
+    let id = welcome.session_id.clone();
+    let path = root.path().to_path_buf();
+    let admission = tokio::spawn(async move { current.grant_repository(&id, &path).await });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let key = lock(&session.jobs).unwrap().keys().next().cloned();
+            if let Some(key) = key {
+                if let Ok(progress) = scheduler.poll(&job_id(&session, &key)) {
+                    assert_eq!(progress.phase, JobPhase::Queued);
+                    break;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    binding.session_closed(&welcome.session_id);
+    assert!(matches!(
+        tokio::time::timeout(DEADLINE, admission).await.unwrap().unwrap(),
+        Err(Error::JobCancelled { .. })
+    ));
+    assert_eq!(lock(&session.grants).unwrap().len(), 0);
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    for worker in held {
+        worker.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn captured_watcher_authority_signals_revocation_without_rebinding_old_grant() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-first-12345678");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let captured =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
+    captured.checkpoint().unwrap();
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).unwrap());
+    tokio::time::timeout(DEADLINE, captured.revoked()).await.unwrap();
+    assert!(captured.checkpoint().is_err());
+    let fresh = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let captured =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &fresh).unwrap();
+    binding.session_closed(&welcome.session_id);
+    tokio::time::timeout(DEADLINE, captured.revoked()).await.unwrap();
+    assert!(captured.checkpoint().is_err());
+}
+
+#[tokio::test]
+async fn notification_receiver_is_taken_once_and_rejects_a_foreign_incarnation() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let bound = binding.capture_grant(&session.session_id, &session.incarnation, &grant).unwrap();
+    assert!(bound.invalidations().is_ok());
+    let mut wrong = session.clone();
+    wrong.incarnation = RemoteIncarnationId::try_from("other-daemon-123456789".to_owned()).unwrap();
+    assert!(binding.take_invalidations(&wrong).is_err());
+    assert!(binding.take_invalidations(&session).unwrap().is_some());
+    assert!(binding.take_invalidations(&session).unwrap().is_none());
+    binding.session_closed(&session.session_id);
+    assert!(bound.invalidations().is_err());
+    assert!(binding.take_invalidations(&session).is_err());
+}
+
+#[tokio::test]
+async fn configured_catalog_keeps_original_admissions_and_new_session_ids() {
+    let (root, scope, scheduler, _) = fixture();
+    let admission = Arc::new(scope.admit(root.path()).unwrap());
+    let binding = DaemonReadBinding::with_repositories(
+        Arc::clone(&scope),
+        scheduler,
+        ReadServices::default(),
+        leases(),
+        vec![(ProtocolText::try_from("Repository".to_owned()).unwrap(), admission)],
+    )
+    .unwrap();
+    let first = welcome("session-first-12345678");
+    let second = welcome("session-second-1234567");
+    binding.session_opened(&first).unwrap();
+    binding.session_opened(&second).unwrap();
+    let a = binding.repository_grants(&first).unwrap().unwrap();
+    let b = binding.repository_grants(&second).unwrap().unwrap();
+    assert_eq!(a.repositories.len(), 1);
+    assert_eq!(b.repositories.len(), 1);
+    assert_ne!(a.repositories[0].grant_id, b.repositories[0].grant_id);
+    let identity = repository_identity_from_directory(root.path()).unwrap();
+    scope.remove(&identity).unwrap();
+    enroll(&scope, root.path());
+    assert!(binding
+        .execute(request(&first, a.repositories[0].grant_id.clone(), 1), Cancellation::default())
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn terminal_shutdown_waits_until_tracked_blocking_worker_finishes() {
+    let (_, _, scheduler, binding) = fixture();
+    let welcome = welcome("session-first-12345678");
+    binding.session_opened(&welcome).unwrap();
+    let session = binding.session(&welcome.session_id).unwrap();
+    let job = job_id(&session, "held");
+    let cancellation = Cancellation::default();
+    let lease = job_lease(Arc::clone(&binding.lifecycle), session, "held".to_owned(), cancellation)
+        .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let worker = tokio::spawn(async move {
+        let _lease = lease;
+        scheduler
+            .run(GitOperationKind::Read, None, Some(job), move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let current = binding.clone();
+    let shutdown = tokio::spawn(async move { current.shutdown_and_drain().await });
+    tokio::time::timeout(DEADLINE, async {
+        while !binding.lifecycle.closed.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!shutdown.is_finished());
+    assert!(binding.session_opened(&welcome).is_err());
+    release.send(()).unwrap();
+    let _result = worker.await.unwrap();
+    tokio::time::timeout(DEADLINE, shutdown).await.unwrap().unwrap().unwrap();
+    assert_eq!(binding.lifecycle.jobs.load(Ordering::Acquire), 0);
+}
+
+#[tokio::test]
+async fn closing_sessions_during_watch_initialization_drains_every_native_owner() {
+    let (root, scope, scheduler, _) = fixture();
+    let admission = Arc::new(scope.admit(root.path()).unwrap());
+    let binding = DaemonReadBinding::with_repositories_and_watches(
+        scope,
+        scheduler,
+        ReadServices::default(),
+        leases(),
+        vec![(ProtocolText::try_from("Repository".to_owned()).unwrap(), admission)],
+    )
+    .unwrap();
+    for number in 0..4 {
+        let session = welcome(&format!("session-race-12345678-{number}"));
+        binding.session_opened(&session).unwrap();
+        binding.session_closed(&session.session_id);
+    }
+    tokio::time::timeout(DEADLINE, binding.shutdown_and_drain()).await.unwrap().unwrap();
+    assert_eq!(binding.lifecycle.watches.load(Ordering::Acquire), 0);
+    assert_eq!(binding.lifecycle.jobs.load(Ordering::Acquire), 0);
+    assert!(!binding.lifecycle.watch_failed.load(Ordering::Acquire));
+    assert!(binding.session_opened(&welcome("session-late-12345678")).is_err());
+}
+
+fn mutation_request(
+    welcome: &ServerWelcome,
+    grant: RemoteGrantId,
+    number: u64,
+    operation: workspace_runtime::mutations::MutationOperation,
+) -> RpcRequest<RepositoryOperation> {
+    let mut request = request(welcome, grant, number);
+    request.method = RpcMethod::RepositoryMutation;
+    request.params = operation.into();
+    request
+}
+
+#[tokio::test]
+async fn remote_mutation_uses_the_same_lease_service_and_rejects_a_forged_read_method() {
+    use workspace_runtime::mutations::{MutationOperation, MutationResult};
+    let (root, _, _, binding) = fixture();
+    std::fs::write(root.path().join("change.txt"), "change\n").unwrap();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let admission = binding
+        .capture_grant(&session.session_id, &session.incarnation, &grant)
+        .unwrap()
+        .admission();
+    let gate = LeaseMutationAdmission::new(Arc::clone(&binding.scope), Arc::clone(&binding.leases));
+    let worktree = gate.register(admission).unwrap();
+    let owner = binding.leases.open_session("Agent fixture").unwrap();
+    let worker =
+        binding.leases.acquire(&owner, &worktree, "fixture-task", Duration::from_secs(30)).unwrap();
+    let operation = MutationOperation::StageFile { path: "change.txt".to_owned() };
+    let mut forged = mutation_request(&session, grant.clone(), 1, operation.clone());
+    forged.method = RpcMethod::RepositoryRead;
+    assert!(binding.resolve_grant(&forged).is_err());
+    assert!(matches!(
+        binding
+            .execute(
+                mutation_request(&session, grant.clone(), 2, operation.clone()),
+                Cancellation::default()
+            )
+            .await,
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    let repository = git2::Repository::open(root.path()).unwrap();
+    assert!(repository.index().unwrap().get_path(Path::new("change.txt"), 0).is_none());
+    drop(worker);
+    assert!(matches!(
+        binding
+            .execute(mutation_request(&session, grant, 3, operation), Cancellation::default())
+            .await
+            .unwrap(),
+        RepositoryResult::Mutation(MutationResult::StageFile(()))
+    ));
+    assert!(repository.index().unwrap().get_path(Path::new("change.txt"), 0).is_some());
+}
+
+#[tokio::test]
+async fn queued_remote_mutation_cannot_inherit_a_reenrolled_original_grant() {
+    use workspace_runtime::mutations::MutationOperation;
+    let (root, scope, scheduler, binding) = fixture();
+    std::fs::write(root.path().join("change.txt"), "change\n").unwrap();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let common = scope.admit(root.path()).unwrap().common().to_path_buf();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let job = job_id(&binding.session(&session.session_id).unwrap(), "1");
+    let current = binding.clone();
+    let pending = mutation_request(
+        &session,
+        grant,
+        1,
+        MutationOperation::StageFile { path: "change.txt".to_owned() },
+    );
+    let mutation =
+        tokio::spawn(async move { current.execute(pending, Cancellation::default()).await });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let identity = repository_identity_from_directory(root.path()).unwrap();
+    scope.remove(&identity).unwrap();
+    enroll(&scope, root.path());
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(matches!(mutation.await.unwrap(), Err(Error::RepositoryNotInSession { .. })));
+    assert!(git2::Repository::open(root.path())
+        .unwrap()
+        .index()
+        .unwrap()
+        .get_path(Path::new("change.txt"), 0)
+        .is_none());
+}
+
+#[tokio::test]
+async fn running_mutation_cancellation_preserves_its_actual_successful_completion() {
+    let scheduler = GitScheduler::default();
+    let job = JobId { query_key: "running-mutation-fixture".to_owned(), sequence: 1 };
+    let cancellation = Cancellation::default();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let current_scheduler = scheduler.clone();
+    let current_job = job.clone();
+    let current_cancel = cancellation.clone();
+    let execution = tokio::spawn(async move {
+        let future = current_scheduler.run(
+            GitOperationKind::Mutation,
+            None,
+            Some(current_job.clone()),
+            move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(42u32)
+            },
+        );
+        cancellable(
+            &current_scheduler,
+            &current_job,
+            RpcMethod::RepositoryMutation,
+            current_cancel,
+            future,
+        )
+        .await
+    });
+    started.await.unwrap();
+    cancellation.request();
+    assert_eq!(
+        scheduler.cancel_queued_mutation(&job).unwrap(),
+        workspace_runtime::jobs::MutationCancellation::AlreadyRunningOrFinished
+    );
+    release.send(()).unwrap();
+    assert_eq!(execution.await.unwrap().unwrap(), 42);
+}
+
+#[tokio::test]
+async fn queued_mutation_cancellation_releases_only_the_cancelled_request() {
+    let scheduler = GitScheduler::default();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Mutation, None, None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    started.await.unwrap();
+    let job = JobId { query_key: "queued-mutation-fixture".to_owned(), sequence: 1 };
+    let cancellation = Cancellation::default();
+    let ran = Arc::new(AtomicBool::new(false));
+    let effect = Arc::clone(&ran);
+    let current_scheduler = scheduler.clone();
+    let current_job = job.clone();
+    let current_cancel = cancellation.clone();
+    let execution = tokio::spawn(async move {
+        let future = current_scheduler.run(
+            GitOperationKind::Mutation,
+            None,
+            Some(current_job.clone()),
+            move |_| {
+                effect.store(true, Ordering::Release);
+                Ok(())
+            },
+        );
+        cancellable(
+            &current_scheduler,
+            &current_job,
+            RpcMethod::RepositoryMutation,
+            current_cancel,
+            future,
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Ok(progress) = scheduler.poll(&job) {
+                assert_eq!(progress.phase, JobPhase::Queued);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    cancellation.request();
+    assert!(matches!(
+        tokio::time::timeout(DEADLINE, execution).await.unwrap().unwrap(),
+        Err(Error::JobCancelled { .. })
+    ));
+    assert!(!ran.load(Ordering::Acquire));
+    assert!(!held.is_finished());
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+}

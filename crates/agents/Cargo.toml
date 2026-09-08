@@ -7,3 +7,10 @@ license.workspace = true
 [lib]
 name = "agents"
 path = "src/lib.rs"
+
+[dependencies]
+getrandom = { workspace = true }
+shared-errors = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

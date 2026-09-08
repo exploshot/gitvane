@@ -49,6 +49,7 @@ pub fn checkout_branch(
     };
     let full_name = format!("{LOCAL_PREFIX}{branch_name}");
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
+    crate::checkout_reservations::require_available(&repo, repo_path, &full_name)?;
     let mut created = match remote {
         Some((local_name, upstream)) => {
             let mut local =

@@ -248,7 +248,7 @@ export class Ci {
   @func()
   async clippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
       .stdout()
   }
 
@@ -308,7 +308,7 @@ export class Ci {
     let rust = this.rustToolchainContainer(source)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
 
     if (tests) {
       await this.generatedTypes(source).sync()

@@ -102,7 +102,7 @@ describe('GcNavigationRail', () => {
     expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
     expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
     for (const destination of destinations) {
-      expect(destination.get('button').element.disabled).toBe(destination.props('label') !== SHELL_COPY.home)
+      expect(destination.get('button').element.disabled).toBe(destination.props('label') !== SHELL_COPY.home && destination.props('label') !== SHELL_COPY.pullRequests)
       expect(destination.get('button').attributes('aria-label')).toBe(destination.props('label'))
       expect(destination.get('button').text()).toBe('')
       expect(destination.get('button').attributes('aria-current')).toBe(

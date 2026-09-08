@@ -31,13 +31,16 @@ export function useRepositoryNavigation() {
 
   function activateTab(tabId: TabId): boolean {
     if (!workspace.activateTab(tabId)) return false
-    shell.navigate({ view: 'repository', surface: shell.repositorySurface })
+    shell.navigate({ view: workspace.tabFor(tabId)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })
     return true
   }
 
   function closeTab(tabId: TabId): TabId | null {
     const successor = workspace.closeTab(tabId)
     if (successor === null) shell.navigate({ view: 'home', surface: shell.repositorySurface })
+    else if (workspace.activeTabId === successor && (shell.activeView === 'repository' || shell.activeView === 'review')) {
+      shell.navigate({ view: workspace.tabFor(successor)?.kind === 'review' ? 'review' : 'repository', surface: shell.repositorySurface })
+    }
     return successor
   }
 

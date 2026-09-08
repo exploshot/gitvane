@@ -1,3 +1,7 @@
+pub mod remote_protocol;
+
+pub use remote_protocol::RemoteProtocolRefusal;
+
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +39,12 @@ fn repository_absent_detail() -> String {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
+    WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
+    #[error("remote transport refused: {reason}")]
+    RemoteTransport { reason: &'static str },
+    #[error("remote protocol refused: {reason}")]
+    RemoteProtocol { reason: RemoteProtocolRefusal },
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 
@@ -73,6 +83,9 @@ pub enum Error {
 
     #[error("worktree operation '{operation}' failed: {detail}")]
     Worktree { operation: &'static str, detail: String },
+
+    #[error("worktree index remains locked after bounded retries: {worktree_path}")]
+    WorktreeLockedByAgent { worktree_path: String },
 
     #[error("store operation '{operation}' on table '{table}' failed: {detail}")]
     Store { operation: &'static str, table: String, detail: String },
@@ -216,3 +229,9 @@ pub enum Error {
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
+
+mod lease;
+pub use lease::{LeaseError, LeaseResult};
+
+mod ssh_tunnel;
+pub use ssh_tunnel::SshTunnelError;

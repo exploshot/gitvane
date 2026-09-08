@@ -1,0 +1,149 @@
+use shared_errors::Error;
+use shared_types::{DiffContextRequest, DiffTarget, GraphPageRequest, WorkingFileRead};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+use workspace_runtime::graph_cache::GraphCacheService;
+use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
+use workspace_runtime::reads::{execute_read, ReadOperation, ReadResult, ReadServices};
+use workspace_runtime::repository_scope::{
+    repository_identity_from_directory, GrantSource, RepositoryScope,
+};
+
+#[tokio::test]
+async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    let text = (1..=80).map(|n| format!("line {n}\n")).collect::<String>();
+    std::fs::write(path.join("sample.txt"), &text).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("sample.txt")).unwrap();
+    index.write().unwrap();
+    let tree_id = index.write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repo.commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    std::fs::write(path.join("sample.txt"), text.replace("line 40\n", "changed line 40\n"))
+        .unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
+    let cache = Arc::new(GraphCacheService::new(database).unwrap());
+    let services = ReadServices {
+        graph_cache: Some(cache.clone()),
+        graph_pages: Some(Arc::new(Mutex::new(
+            git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
+        ))),
+    };
+    let target = DiffTarget::WorkdirToIndex;
+    let file = execute_read(
+        scope.clone(),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::DiffFile { target: target.clone(), path: "sample.txt".into() },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_diff_file()
+    .unwrap();
+    let context = file.context.unwrap();
+    let operations = vec![
+        ReadOperation::CommitGraph { seed_filter: None },
+        ReadOperation::Branches {},
+        ReadOperation::Status {},
+        ReadOperation::ChangeToken {},
+        ReadOperation::Diff { target: target.clone() },
+        ReadOperation::DiffFiles { target: target.clone() },
+        ReadOperation::DiffStats { target: target.clone(), paths: vec!["sample.txt".into()] },
+        ReadOperation::DiffFile { target, path: "sample.txt".into() },
+        ReadOperation::DiffContext {
+            request: DiffContextRequest { context, old_start: 1, new_start: 1, count: 3 },
+        },
+        ReadOperation::WorkingFile { path: "sample.txt".into() },
+        ReadOperation::GraphPage {
+            request: GraphPageRequest { seed_filter: None, cursor: None, limit: 20 },
+        },
+    ];
+    let mut seen = BTreeSet::new();
+    for operation in operations {
+        assert!(seen.insert(operation.command_name()));
+        let decoded: ReadOperation =
+            serde_json::from_value(serde_json::to_value(&operation).unwrap()).unwrap();
+        let result =
+            execute_read(scope.clone(), &scheduler, services.clone(), path.clone(), decoded, None)
+                .await
+                .unwrap();
+        assert!(result.matches(&operation));
+        match result {
+            ReadResult::Remotes(_)
+            | ReadResult::BuildRebase(_)
+            | ReadResult::ParseRebase(_)
+            | ReadResult::MergeConflicts(_)
+            | ReadResult::RebaseRecoveries(_)
+            | ReadResult::Worktrees(_)
+            | ReadResult::WorktreeState(_)
+            | ReadResult::Submodules(_)
+            | ReadResult::SubmoduleInspection(_)
+            | ReadResult::CommitIdentity(_)
+            | ReadResult::DestructivePreview(_) => panic!("unexpected operation"),
+            ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
+            ReadResult::Branches(branches) => assert!(!branches.is_empty()),
+            ReadResult::Status(status) => assert_eq!(status.entries.len(), 1),
+            ReadResult::ChangeToken(token) => assert!(!token.is_empty()),
+            ReadResult::Diff(files) => assert_eq!(files.len(), 1),
+            ReadResult::DiffFiles(files) => assert_eq!(files.len(), 1),
+            ReadResult::DiffStats(files) => assert_eq!(files.len(), 1),
+            ReadResult::DiffFile(file) => assert!(!file.hunks.is_empty()),
+            ReadResult::DiffContext(lines) => {
+                assert_eq!(lines.len(), 3);
+                assert_eq!(lines[0].content, "line 1\n");
+            }
+            ReadResult::WorkingFile(WorkingFileRead::Editable { content, .. }) => {
+                assert!(content.contains("changed line 40"))
+            }
+            ReadResult::WorkingFile(other) => panic!("expected editable file: {other:?}"),
+            ReadResult::GraphPage(page) => assert_eq!(page.nodes.len(), 1),
+        }
+    }
+    assert_eq!(seen.len(), 11);
+    let denied = execute_read(
+        Arc::new(RepositoryScope::default()),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::Status {},
+        None,
+    )
+    .await;
+    assert!(matches!(denied, Err(Error::RepositoryNotInSession { .. })));
+    let invalid = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        ReadOperation::DiffStats { target: DiffTarget::WorkdirToIndex, paths: vec![] },
+        None,
+    )
+    .await;
+    assert!(matches!(invalid, Err(Error::Validation { .. })));
+    cache.shutdown().unwrap();
+}
+
+#[test]
+fn wire_operations_reject_unknown_methods_and_parameters_and_mismatched_results() {
+    for value in [
+        serde_json::json!({"operation":"shell","parameters":{"command":"git status"}}),
+        serde_json::json!({"operation":"status","parameters":{"repoPath":"/tmp/other"}}),
+        serde_json::json!({"operation":"branches","parameters":{},"grant":"invented"}),
+    ] {
+        assert!(serde_json::from_value::<ReadOperation>(value).is_err());
+    }
+    let result = ReadResult::ChangeToken("token".into());
+    assert!(!result.matches(&ReadOperation::Status {}));
+    assert!(matches!(result.into_status(), Err(Error::Validation { .. })));
+}

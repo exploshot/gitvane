@@ -1,0 +1,172 @@
+use shared_errors::Error;
+use shared_types::{
+    JobId, SubmoduleCheckout, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+};
+use std::sync::Arc;
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::mutations::{execute_mutation, MutationOperation};
+use workspace_runtime::reads::{execute_read, ReadOperation, ReadServices};
+use workspace_runtime::repository_scope::{
+    repository_identity_from_directory, GrantSource, RepositoryScope,
+};
+fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, GitScheduler) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    std::fs::write(path.join("file.txt"), "original\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("file.txt")).unwrap();
+    index.write().unwrap();
+    let oid = index.write_tree().unwrap();
+    let tree = repo.find_tree(oid).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    repo.commit(Some("refs/heads/main"), &signature, &signature, "initial", &tree, &[]).unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    (root, path, scope, GitScheduler::default())
+}
+
+#[tokio::test]
+async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
+    let (_root, path, scope, scheduler) = fixture();
+    macro_rules! mutate {
+        ($op:expr) => {
+            execute_mutation(scope.clone(), &scheduler, path.clone(), $op, None).await
+        };
+    }
+    macro_rules! read {
+        ($op:expr) => {
+            execute_read(
+                scope.clone(),
+                &scheduler,
+                ReadServices::default(),
+                path.clone(),
+                $op,
+                None,
+            )
+            .await
+        };
+    }
+    let created = mutate!(MutationOperation::AddWorktree {
+        name: "linked".into(),
+        worktree_path: "linked".into(),
+        branch_name: "topic".into()
+    })
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    assert_eq!(created.worktree.branch_name.as_deref(), Some("topic"));
+    assert!(matches!(
+        scope.admit(std::path::Path::new(&created.worktree.path)),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    let listed = read!(ReadOperation::Worktrees {}).unwrap().into_list_worktrees().unwrap();
+    assert_eq!(listed.len(), 2);
+    let state =
+        read!(ReadOperation::WorktreeState { worktree_path: created.worktree.path.clone() })
+            .unwrap()
+            .into_get_worktree_state()
+            .unwrap();
+    assert!(!state.is_current);
+    mutate!(MutationOperation::WorktreeLock {
+        request: WorktreeLockRequest {
+            worktree_path: created.worktree.path.clone(),
+            locked: true,
+            reason: Some("keep".into())
+        }
+    })
+    .unwrap();
+    let refused =
+        mutate!(MutationOperation::RemoveWorktree { worktree_path: created.worktree.path.clone() });
+    assert!(matches!(refused, Err(Error::Worktree { .. })));
+    assert!(std::path::Path::new(&created.worktree.path).exists());
+    mutate!(MutationOperation::WorktreeLock {
+        request: WorktreeLockRequest {
+            worktree_path: created.worktree.path.clone(),
+            locked: false,
+            reason: None
+        }
+    })
+    .unwrap();
+    mutate!(MutationOperation::RemoveWorktree { worktree_path: created.worktree.path.clone() })
+        .unwrap();
+    assert!(!std::path::Path::new(&created.worktree.path).exists());
+    let second = mutate!(MutationOperation::AddWorktree {
+        name: "second".into(),
+        worktree_path: "second".into(),
+        branch_name: "second".into()
+    })
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    mutate!(MutationOperation::RemoveWorktreeWithBranch {
+        request: WorktreeRemoveWithBranchRequest {
+            worktree_path: second.worktree.path.clone(),
+            branch_name: "second".into()
+        }
+    })
+    .unwrap();
+    assert!(!std::path::Path::new(&second.worktree.path).exists());
+    assert!(git2::Repository::open(&path)
+        .unwrap()
+        .find_branch("second", git2::BranchType::Local)
+        .is_err());
+    let stale = mutate!(MutationOperation::AddWorktree {
+        name: "stale".into(),
+        worktree_path: "stale".into(),
+        branch_name: "stale".into()
+    })
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    std::fs::remove_dir_all(&stale.worktree.path).unwrap();
+    let pruned =
+        mutate!(MutationOperation::PruneWorktrees {}).unwrap().into_prune_worktrees().unwrap();
+    assert_eq!(pruned.len(), 1);
+    assert_eq!(pruned[0].path, stale.worktree.path);
+}
+
+#[tokio::test]
+async fn submodule_reads_preserve_explicit_job_and_missing_checkout_state() {
+    let (_root, path, scope, scheduler) = fixture();
+    std::fs::write(
+        path.join(".gitmodules"),
+        "[submodule \"child\"]\npath = child\nurl = https://example.test/child.git\n",
+    )
+    .unwrap();
+    let listing = execute_read(
+        scope.clone(),
+        &scheduler,
+        ReadServices::default(),
+        path.clone(),
+        ReadOperation::Submodules {},
+        Some(JobId { query_key: "list-submodules".into(), sequence: 1 }),
+    )
+    .await
+    .unwrap()
+    .into_list_submodules()
+    .unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].path, "child");
+    let inspection = execute_read(
+        scope,
+        &scheduler,
+        ReadServices::default(),
+        path,
+        ReadOperation::SubmoduleInspection { submodule_path: "child".into() },
+        Some(JobId { query_key: "inspect-submodule".into(), sequence: 1 }),
+    )
+    .await
+    .unwrap()
+    .into_inspect_submodule()
+    .unwrap();
+    assert_eq!(inspection.entry.path, "child");
+    assert!(matches!(inspection.checkout, SubmoduleCheckout::Missing));
+}

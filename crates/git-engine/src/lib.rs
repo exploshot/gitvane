@@ -83,3 +83,13 @@ mod history_stream;
 pub use history_stream::{
     capture_commit_history_snapshot, stream_commit_history, CommitHistorySnapshot,
 };
+
+mod watch_snapshot;
+pub use watch_snapshot::{repository_watch_snapshot, RepositoryWatchSnapshot};
+
+mod index_lock_retry;
+pub use index_lock_retry::{IndexLockWait, SystemIndexLockWait};
+pub use staging::{stage_file_with_retry, unstage_file_with_retry};
+pub use status::get_repository_status_with_retry;
+
+mod checkout_reservations;

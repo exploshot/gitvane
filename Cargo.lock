@@ -28,6 +28,11 @@ dependencies = [
 [[package]]
 name = "agents"
 version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "shared-errors",
+ "tempfile",
+]
 
 [[package]]
 name = "aho-corasick"
@@ -759,6 +764,23 @@ name = "ctor-proc-macro"
 version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "52560adf09603e58c9a7ee1fe1dcb95a16927b17c127f0ac02d6e768a0e25bc1"
+
+[[package]]
+name = "daemon-binding"
+version = "0.1.0"
+dependencies = [
+ "agents",
+ "getrandom 0.3.4",
+ "git-engine",
+ "git2",
+ "providers-remote",
+ "serde",
+ "shared-errors",
+ "shared-types",
+ "tempfile",
+ "tokio",
+ "workspace-runtime",
+]
 
 [[package]]
 name = "darling"
@@ -1665,6 +1687,7 @@ dependencies = [
 name = "git-engine"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "git2",
  "openssl",
  "rustix",
@@ -1688,6 +1711,26 @@ dependencies = [
  "openssl-probe 0.1.6",
  "openssl-sys",
  "url",
+]
+
+[[package]]
+name = "gitvane-daemon"
+version = "0.1.0"
+dependencies = [
+ "daemon-binding",
+ "getrandom 0.3.4",
+ "git-engine",
+ "git2",
+ "providers-remote",
+ "rustix",
+ "serde",
+ "serde_json",
+ "shared-errors",
+ "shared-types",
+ "store",
+ "tempfile",
+ "tokio",
+ "workspace-runtime",
 ]
 
 [[package]]
@@ -3786,6 +3829,23 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "tokio",
+]
+
+[[package]]
+name = "providers-remote"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "rustix",
+ "serde",
+ "serde_json",
+ "shared-errors",
+ "shared-types",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -6603,10 +6663,12 @@ version = "0.1.0"
 dependencies = [
  "git-engine",
  "git2",
+ "notify",
  "serde",
  "serde_json",
  "shared-errors",
  "shared-types",
+ "specta",
  "store",
  "tempfile",
  "tokio",

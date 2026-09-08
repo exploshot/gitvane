@@ -32,13 +32,15 @@ fn sample_session() -> WorkspaceSession {
             WorkspaceTab {
                 id: "tab-1".to_string(),
                 title: "gitvane".to_string(),
-                repository_path: "/does/not/exist/anymore".to_string(),
+                repository_path: Some("/does/not/exist/anymore".to_string()),
+                review: None,
                 surface: "history".to_string(),
             },
             WorkspaceTab {
                 id: "tab-2".to_string(),
                 title: "second".to_string(),
-                repository_path: "/tmp".to_string(),
+                repository_path: Some("/tmp".to_string()),
+                review: None,
                 surface: "changes".to_string(),
             },
         ],
@@ -99,7 +101,7 @@ fn settings_and_session_round_trip_through_a_reopened_store() {
     let restored = get_workspace_session(&database).expect("read session").expect("present");
     assert_eq!(restored.tabs.len(), session.tabs.len());
     assert_eq!(restored, session);
-    assert_eq!(restored.tabs[0].repository_path, "/does/not/exist/anymore");
+    assert_eq!(restored.tabs[0].repository_path.as_deref(), Some("/does/not/exist/anymore"));
 }
 
 #[test]
@@ -135,4 +137,83 @@ fn an_unknown_payload_encoding_byte_is_a_typed_error_and_keeps_the_row() {
     let identity = store_identity(&database).expect("identity still readable");
     assert_eq!(identity.app_settings_rows, 1, "a failed read must not delete the record");
     assert_eq!(identity.workspace_session_rows, 1, "a failed read must not delete the record");
+}
+
+fn write_session_bytes(database: &Database, bytes: &[u8]) {
+    let tx = database.begin_write().unwrap();
+    {
+        tx.open_table(WORKSPACE_SESSION_TABLE)
+            .unwrap()
+            .insert(WORKSPACE_SESSION_CURRENT_SLOT, bytes)
+            .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+fn session_bytes(database: &Database) -> Vec<u8> {
+    let tx = database.begin_read().unwrap();
+    let table = tx.open_table(WORKSPACE_SESSION_TABLE).unwrap();
+    table.get(WORKSPACE_SESSION_CURRENT_SLOT).unwrap().unwrap().value().to_vec()
+}
+
+#[test]
+fn original_repository_payload_reads_without_rewriting_and_mixed_contexts_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed.redb");
+    let database = open_or_create(&path).unwrap();
+    let mut original = vec![1];
+    original.extend_from_slice(br#"{"tabs":[{"id":"old","title":"repo","repositoryPath":"/original/repo","surface":"history"}],"activeTabId":"old"}"#);
+    write_session_bytes(&database, &original);
+    let mut session = get_workspace_session(&database).unwrap().unwrap();
+    assert_eq!(session.tabs.len(), 1);
+    assert_eq!(session.tabs[0].repository_path.as_deref(), Some("/original/repo"));
+    assert!(session.tabs[0].review.is_none());
+    assert_eq!(session_bytes(&database), original);
+    session.tabs.push(WorkspaceTab {
+        id: "review".to_owned(),
+        title: "#13".to_owned(),
+        repository_path: None,
+        surface: "review".to_owned(),
+        review: Some(shared_types::WorkspaceReview {
+            connection_id: "github-account".to_owned(),
+            remote_id: "42".to_owned(),
+            full_path: "owner/repo".to_owned(),
+            number: 13,
+        }),
+    });
+    session.active_tab_id = Some("review".to_owned());
+    put_workspace_session(&database, &session).unwrap();
+    drop(database);
+    let reopened = open_or_create(&path).unwrap();
+    assert_eq!(get_workspace_session(&reopened).unwrap().unwrap(), session);
+}
+
+#[test]
+fn invalid_both_or_neither_context_never_replaces_saved_tabs_or_rewrites_unreadable_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = open_or_create(&dir.path().join("invalid.redb")).unwrap();
+    let valid = sample_session();
+    put_workspace_session(&database, &valid).unwrap();
+    let original = session_bytes(&database);
+    for both in [false, true] {
+        let mut invalid = valid.clone();
+        if both {
+            invalid.tabs[0].review = Some(shared_types::WorkspaceReview {
+                connection_id: "account".to_owned(),
+                remote_id: "repo".to_owned(),
+                full_path: "owner/repo".to_owned(),
+                number: 1,
+            });
+        } else {
+            invalid.tabs[0].repository_path = None;
+        }
+        assert!(put_workspace_session(&database, &invalid).is_err());
+        assert_eq!(session_bytes(&database), original);
+        let mut corrupt = vec![1];
+        corrupt.extend_from_slice(&serde_json::to_vec(&invalid).unwrap());
+        write_session_bytes(&database, &corrupt);
+        assert!(get_workspace_session(&database).is_err());
+        assert_eq!(session_bytes(&database), corrupt);
+        write_session_bytes(&database, &original);
+    }
 }

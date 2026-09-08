@@ -1,0 +1,214 @@
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use shared_errors::SshTunnelError;
+use tokio::io::AsyncReadExt;
+use tokio::net::UnixStream;
+use tokio::process::Command;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
+
+const STARTUP_LIMIT: Duration = Duration::from_secs(30);
+const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const STDERR_LIMIT: usize = 16 * 1024;
+const READ_CHUNK: usize = 1024;
+const SOCKET_PATH_LIMIT: usize = 103;
+const HOST_LIMIT: usize = 253;
+const USER_LIMIT: usize = 64;
+const SOCKET_NAME: &str = "s";
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+const PRIVATE_SOCKET_MODE: u32 = 0o600;
+
+/// Backend-owned configuration; host must be a hostname, not an ambient SSH config alias.
+pub struct SshTunnelConfig {
+    pub ssh_binary: PathBuf,
+    pub known_hosts: PathBuf,
+    pub host: String,
+    pub user: Option<String>,
+    pub port: u16,
+    pub remote_socket: PathBuf,
+    pub startup_timeout: Duration,
+}
+
+pub struct SshTunnelExit {
+    pub code: Option<i32>,
+    pub stderr: Vec<u8>,
+    pub stderr_truncated: bool,
+}
+
+#[derive(Clone)]
+enum ProcessState { Running, Exited(Option<i32>), Failed }
+type Supervisor = JoinHandle<Result<SshTunnelExit, SshTunnelError>>;
+
+pub struct SshTunnel {
+    shutdown: Option<oneshot::Sender<()>>,
+    supervisor: Option<Supervisor>,
+    state: watch::Receiver<ProcessState>,
+    socket: PathBuf,
+}
+
+impl SshTunnel {
+    /// Returns a forwarding-ready socket; callers must still authenticate the RPC connection.
+    pub async fn open(config: SshTunnelConfig) -> Result<(Self, UnixStream), SshTunnelError> {
+        validate(&config)?;
+        tokio::runtime::Handle::try_current().map_err(|_| SshTunnelError::NoRuntime)?;
+        let directory = tempfile::Builder::new().prefix("gv-").tempdir().map_err(|source| io("create_private_directory", source))?;
+        let metadata = directory.path().symlink_metadata().map_err(|source| io("inspect_private_directory", source))?;
+        if metadata.mode() & 0o777 != PRIVATE_DIRECTORY_MODE || metadata.uid() != rustix::process::geteuid().as_raw() {
+            return Err(invalid("local_directory"));
+        }
+        let socket = directory.path().join(SOCKET_NAME);
+        let local = socket.to_str().ok_or_else(|| invalid("local_socket"))?;
+        if local.len() > SOCKET_PATH_LIMIT || local.contains(':') || local.chars().any(char::is_whitespace) { return Err(invalid("local_socket")); }
+        let remote = config.remote_socket.to_str().ok_or_else(|| invalid("remote_socket"))?;
+        let known_hosts = config.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
+        let mut command = Command::new(&config.ssh_binary);
+        command.args(["-F", "/dev/null", "-N", "-T", "-o", "UpdateHostKeys=no", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "RemoteCommand=none", "-o", "ForkAfterAuthentication=no", "-o", "StreamLocalBindMask=0177", "-o", "StreamLocalBindUnlink=no"])
+            .arg("-o").arg(format!("UserKnownHostsFile={known_hosts}"))
+            .arg("-p").arg(config.port.to_string())
+            .arg("-L").arg(format!("{local}:{remote}"));
+        if let Some(user) = &config.user { command.arg("-l").arg(user); }
+        command.arg("--").arg(&config.host).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+        let mut child = command.spawn().map_err(|source| io("spawn_ssh", source))?;
+        let stderr = match child.stderr.take() {
+            Some(stderr) => stderr,
+            None => {
+                child.kill().await.map_err(|source| io("kill_ssh_without_stderr", source))?;
+                return Err(SshTunnelError::SupervisorStopped);
+            }
+        };
+        let (shutdown, mut requested) = oneshot::channel();
+        let (state_sender, state) = watch::channel(ProcessState::Running);
+        let supervisor = tokio::spawn(async move {
+            let mut reader = tokio::spawn(read_stderr(stderr));
+            let status = tokio::select! {
+                result = child.wait() => result,
+                _ = &mut requested => {
+                    let kill_error = child.start_kill().err();
+                    let exited = child.wait().await;
+                    match (exited, kill_error) {
+                        (Ok(_), Some(source)) => Err(source),
+                        (result, _) => result,
+                    }
+                }
+            };
+            let result = match status {
+                Ok(status) => {
+                    state_sender.send_replace(ProcessState::Exited(status.code()));
+                    match tokio::time::timeout(CLEANUP_LIMIT, &mut reader).await {
+                        Ok(Ok(Ok((stderr, stderr_truncated)))) => Ok(SshTunnelExit { code: status.code(), stderr, stderr_truncated }),
+                        Ok(Ok(Err(error))) => Err(error),
+                        Ok(Err(_)) => Err(SshTunnelError::SupervisorStopped),
+                        Err(_) => { reader.abort(); Err(SshTunnelError::CleanupTimeout) },
+                    }
+                }
+                Err(source) => {
+                    state_sender.send_replace(ProcessState::Failed);
+                    reader.abort();
+                    Err(io("wait_ssh", source))
+                }
+            };
+            if matches!(*state_sender.borrow(), ProcessState::Failed) {
+                let _retained_directory = directory.keep();
+            } else {
+                drop(directory);
+            }
+            result
+        });
+        let mut tunnel = Self { shutdown: Some(shutdown), supervisor: Some(supervisor), state, socket };
+        match tunnel.forwarding_stream(config.startup_timeout).await {
+            Ok(stream) => Ok((tunnel, stream)),
+            Err(error) => { tunnel.shutdown().await?; Err(error) }
+        }
+    }
+
+    pub fn local_socket(&self) -> &Path { &self.socket }
+
+    pub fn is_running(&self) -> bool { matches!(*self.state.borrow(), ProcessState::Running) }
+
+    async fn forwarding_stream(&mut self, timeout: Duration) -> Result<UnixStream, SshTunnelError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            match self.state.borrow().clone() {
+                ProcessState::Running => {},
+                ProcessState::Exited(code) => return Err(SshTunnelError::Exited { code }),
+                ProcessState::Failed => return Err(SshTunnelError::SupervisorStopped),
+            }
+            match self.socket.symlink_metadata() {
+                Ok(metadata) => {
+                    if !metadata.file_type().is_socket() || metadata.permissions().mode() & 0o777 != PRIVATE_SOCKET_MODE || metadata.uid() != rustix::process::geteuid().as_raw() { return Err(invalid("forwarding_socket")); }
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    let connection = tokio::time::timeout(remaining, UnixStream::connect(&self.socket))
+                        .await.map_err(|_| SshTunnelError::StartTimeout)?;
+                    match connection {
+                        Ok(stream) if self.is_running() => return Ok(stream),
+                        Ok(_) => return Err(SshTunnelError::SupervisorStopped),
+                        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused || error.kind() == std::io::ErrorKind::NotFound => {},
+                        Err(source) => return Err(io("connect_forwarding_socket", source)),
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                Err(source) => return Err(io("inspect_forwarding_socket", source)),
+            }
+            if tokio::time::Instant::now() >= deadline { return Err(SshTunnelError::StartTimeout); }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    /// Explicit shutdown reaps the child. Drop only requests cleanup on the owning Tokio runtime.
+    pub async fn shutdown(mut self) -> Result<SshTunnelExit, SshTunnelError> {
+        self.request_shutdown();
+        let mut supervisor = self.supervisor.take().ok_or(SshTunnelError::SupervisorStopped)?;
+        match tokio::time::timeout(CLEANUP_LIMIT, &mut supervisor).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(SshTunnelError::SupervisorStopped),
+            Err(_) => Err(SshTunnelError::CleanupTimeout),
+        }
+    }
+
+    fn request_shutdown(&mut self) {
+        if let Some(sender) = self.shutdown.take() { let _already_finished = sender.send(()); }
+    }
+}
+impl Drop for SshTunnel { fn drop(&mut self) { self.request_shutdown(); } }
+
+async fn read_stderr(mut stderr: tokio::process::ChildStderr) -> Result<(Vec<u8>, bool), SshTunnelError> {
+    let mut retained = Vec::new();
+    let mut truncated = false;
+    let mut chunk = [0; READ_CHUNK];
+    loop {
+        let count = stderr.read(&mut chunk).await.map_err(|source| io("read_ssh_stderr", source))?;
+        if count == 0 { return Ok((retained, truncated)); }
+        let overflow = retained.len().saturating_add(count).saturating_sub(STDERR_LIMIT);
+        if overflow > 0 { retained.drain(..overflow); truncated = true; }
+        retained.extend_from_slice(&chunk[..count]);
+    }
+}
+
+fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
+    if !label(&config.host, HOST_LIMIT) { return Err(invalid("host")); }
+    if config.user.as_ref().is_some_and(|user| !label(user, USER_LIMIT)) { return Err(invalid("user")); }
+    if config.port == 0 { return Err(invalid("port")); }
+    if config.startup_timeout.is_zero() || config.startup_timeout > STARTUP_LIMIT { return Err(invalid("startup_timeout")); }
+    safe_path(&config.remote_socket, "remote_socket")?;
+    if config.remote_socket.as_os_str().len() > SOCKET_PATH_LIMIT { return Err(invalid("remote_socket")); }
+    safe_path(&config.known_hosts, "known_hosts")?;
+    if !config.known_hosts.is_file() { return Err(invalid("known_hosts")); }
+    if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() { return Err(invalid("ssh_binary")); }
+    let metadata = config.ssh_binary.metadata().map_err(|source| io("inspect_ssh_binary", source))?;
+    if metadata.mode() & 0o111 == 0 { return Err(invalid("ssh_binary")); }
+    Ok(())
+}
+fn safe_path(path: &Path, field: &'static str) -> Result<(), SshTunnelError> {
+    let text = path.to_str().ok_or_else(|| invalid(field))?;
+    if !path.is_absolute() || path.components().any(|part| matches!(part, Component::CurDir | Component::ParentDir)) || text.bytes().any(|byte| !(byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))) { return Err(invalid(field)); }
+    Ok(())
+}
+fn label(value: &str, limit: usize) -> bool {
+    !value.is_empty() && value.len() <= limit && !value.starts_with('-') && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+fn invalid(field: &'static str) -> SshTunnelError { SshTunnelError::InvalidConfig { field } }
+fn io(operation: &'static str, source: std::io::Error) -> SshTunnelError { SshTunnelError::Io { operation, source } }

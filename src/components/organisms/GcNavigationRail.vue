@@ -15,14 +15,24 @@ import {
   RAIL_DESTINATIONS,
 } from '@/constants/shell'
 import type { ShellView } from '@/constants/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useRepositoryStore } from '@/stores/repository'
+import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 
 const shell = useShellStore()
 const { activeView, repositoryOpen } = storeToRefs(shell)
 const topInsetClass = reservesMacOsChromeInset() ? NAVIGATION_RAIL_TOP_INSET_CLASS : NAVIGATION_RAIL_BASE_TOP_INSET_CLASS
 
+const workspace = useWorkspaceStore()
+const repository = useRepositoryStore()
+const navigation = useRepositoryNavigation()
 function navigate(view: ShellView): void {
-  if (view === 'home' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
+  if (view === 'repository' && workspace.activeTab?.kind === 'review' && repository.activeTabId !== null) {
+    navigation.activateTab(repository.activeTabId)
+    return
+  }
+  if (view === 'home' || view === 'pullRequests' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
 }
 </script>
 
@@ -39,8 +49,8 @@ function navigate(view: ShellView): void {
         :key="destination.view"
         :icon="destination.icon"
         :label="SHELL_COPY[destination.view]"
-        :active="activeView === destination.view"
-        :dimmed="destination.view !== 'home' && !repositoryOpen"
+        :active="activeView === destination.view || (activeView === 'review' && destination.view === 'pullRequests')"
+        :dimmed="destination.view !== 'home' && destination.view !== 'pullRequests' && !repositoryOpen"
         @select="navigate(destination.view)"
       />
     </div>

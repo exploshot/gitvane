@@ -222,8 +222,12 @@ fn version_four_migration_preserves_all_durable_rows_and_resets_only_cache() {
     drop(database);
     let database = store::open_or_create(&path).unwrap();
     let transaction = database.begin_read().unwrap();
-    assert_eq!(transaction.list_tables().unwrap().count(), 9);
+    assert_eq!(transaction.list_tables().unwrap().count(), 10);
     assert_eq!(transaction.open_table(store::PROVIDER_PROFILES_TABLE).unwrap().len().unwrap(), 0);
+    assert_eq!(
+        transaction.open_table(store::AUTHORIZED_REPOSITORY_TABLE).unwrap().len().unwrap(),
+        0
+    );
     for definition in [
         store::APP_SETTINGS_TABLE,
         store::WORKSPACE_SESSION_TABLE,

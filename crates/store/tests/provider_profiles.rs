@@ -178,7 +178,7 @@ fn migration_from_v5_preserves_all_durable_and_cache_tables() {
             .unwrap()
             .unwrap()
             .value(),
-        6
+        store::SCHEMA_VERSION
     );
     let mut preserved = 0;
     for table in [
@@ -207,6 +207,8 @@ fn migration_from_v5_preserves_all_durable_and_cache_tables() {
     assert_eq!(preserved, 7);
     assert_eq!(read.open_table(store::PROVIDER_PROFILES_TABLE).unwrap().len().unwrap(), 0);
     assert_eq!(store::PROVIDER_PROFILES_TABLE.name(), "provider_profiles_v1");
+    assert_eq!(read.open_table(store::AUTHORIZED_REPOSITORY_TABLE).unwrap().len().unwrap(), 0);
+    assert_eq!(store::AUTHORIZED_REPOSITORY_TABLE.name(), "authorized_repositories_v1");
 }
 
 #[test]

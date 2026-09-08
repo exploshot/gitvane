@@ -188,7 +188,9 @@ describe('automatic repository refresh', () => {
     await flushPromises()
     store.activateTab('tab-a')
     await flushPromises()
-    expect(getToken).toHaveBeenCalledTimes(2)
+    // NGG-240 C2: per-tab controllers ignore tab activation, so a bare
+    // switch replays neither the token check nor the refresh.
+    expect(getToken).toHaveBeenCalledTimes(1)
     expect(refresh).toHaveBeenCalledTimes(1)
   })
   it('refreshes each ready tab exactly once across a round trip and skips repeat visits', async () => {

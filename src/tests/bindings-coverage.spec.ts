@@ -172,6 +172,7 @@ function rustCommands(source: string): Signature[] {
       const type = parameter.slice(2)
       if (type[0] === 'State' && type[1] === '<' && type[type.length - 1] === '>') return []
       if (type.length === 3 && type[0] === 'tauri' && type[1] === '::' && type[2] === 'WebviewWindow') return []
+      if (type.length === 3 && type[0] === 'tauri' && type[1] === '::' && type[2] === 'AppHandle') return []
       return [{ name: camelCase(parameter[0]), type: rustType(type) }]
     })
     if (tokens[++index] !== '->') throw new Error(`Missing return type for ${name}`)

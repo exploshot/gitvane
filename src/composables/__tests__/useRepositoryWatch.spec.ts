@@ -24,7 +24,7 @@ beforeEach(() => {
   subscriptionId = 0
   mocks.native.mockReturnValue(true)
   mocks.listen.mockImplementation((_event: string, callback: typeof receive) => { receive = callback; return Promise.resolve(mocks.stop) })
-  mocks.watch.mockImplementation((repoPath: string, generation: number, tabId: string) =>
+  mocks.watch.mockImplementation((repoPath: string, generation: number, _tabId: string) =>
     Promise.resolve({ status: 'ok', data: { subscription: ++subscriptionId, repoPath, generation, watchedDirectories: 3 } }))
   mocks.unwatch.mockResolvedValue({ status: 'ok', data: null })
 })

@@ -1,4 +1,4 @@
-import { Container, Directory, File, argument, dag, func, object } from '@dagger.io/dagger'
+import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { verifyLanes } from './verify-lanes.js'
 
@@ -26,7 +26,7 @@ const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh']
-const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/tests/**', 'Makefile', 'eslint.config.js']
+const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'Makefile', 'eslint.config.js']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -46,6 +46,46 @@ const SQL_SCHEMA_EMPTY = 'crates/store/src/sql/schema.rs: print-schema produced 
 
 @object()
 export class Ci {
+  @func()
+  async daemonBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
+    if (target !== 'aarch64-unknown-linux-musl' && target !== 'x86_64-unknown-linux-musl') {
+      throw new Error('daemon-bundle requires aarch64-unknown-linux-musl or x86_64-unknown-linux-musl')
+    }
+    const platform = (target === 'aarch64-unknown-linux-musl' ? 'linux/arm64' : 'linux/amd64') as Platform
+    const release = `/src/target/${target}/release`
+    const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
+    const builder = dag.container({ platform })
+      .from('rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235')
+      .withExec(['apk', 'add', '--no-cache', 'build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git'])
+      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
+      .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
+      .withEnvVariable('OPENSSL_STATIC', '1')
+      .withEnvVariable('OPENSSL_NO_VENDOR', '1')
+      .withEnvVariable('LIBZ_SYS_STATIC', '1')
+      .withEnvVariable(`CARGO_TARGET_${targetEnvironment}_RUSTFLAGS`, '-C target-feature=+crt-static')
+      .withEnvVariable(`CARGO_TARGET_${targetEnvironment}_LINKER`, 'gcc')
+      .withEnvVariable('CC', 'gcc')
+      .withEnvVariable('AR', 'ar')
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withDirectory('/src', source, { include: RUST_SOURCE })
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(`ngg-daemon-${target}-rust-1.98-release`))
+      .withWorkdir('/src')
+      .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
+      .withExec(['cargo', 'fetch', '--locked', '--target', target])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', 'gitvane-daemon', '--bins', '--target', target])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'gitvane-daemon', '--target', target, '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact'])
+      .withExec(['mkdir', '/bundle'])
+      .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
+      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', '/bundle', target, '/src/Cargo.toml', `${release}/verify_daemon_bundle`])
+    const runtime = dag.container({ platform })
+      .from('alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40')
+      .withDirectory('/bundle', builder.directory('/bundle'))
+      .withExec(['timeout', '15', '/bundle/gitvane-daemon', '--probe'])
+    await runtime.sync()
+    return runtime.directory('/bundle')
+  }
+
   @func()
   tauriMcpLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
     return this.nodeContainer(source.directory('tools/tauri-mcp'))

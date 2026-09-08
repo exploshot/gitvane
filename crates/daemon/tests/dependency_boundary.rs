@@ -10,6 +10,12 @@ fn resolved_daemon_feature_closure_excludes_desktop_and_keyring_packages() {
         } else {
             "x86_64-apple-darwin"
         }
+    } else if cfg!(target_env = "musl") {
+        if cfg!(target_arch = "aarch64") {
+            "aarch64-unknown-linux-musl"
+        } else {
+            "x86_64-unknown-linux-musl"
+        }
     } else if cfg!(target_arch = "aarch64") {
         "aarch64-unknown-linux-gnu"
     } else {

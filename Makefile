@@ -159,3 +159,26 @@ _ci-failure-session: gate-lock-acquire
 _ci-inspect-failure-session: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) inspect-failure-session-probe --run-id="$(PROBE_ID)"
+
+export DAEMON_TARGET
+
+.PHONY: daemon-bundle
+daemon-bundle: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	case "$${DAEMON_TARGET:-}" in aarch64-unknown-linux-musl|x86_64-unknown-linux-musl) ;; *) echo 'set DAEMON_TARGET to aarch64-unknown-linux-musl or x86_64-unknown-linux-musl' >&2; exit 1;; esac; \
+	mkdir -p dist/daemon-bundles; \
+	temporary=$$(mktemp -d dist/daemon-bundles/.export.XXXXXX); \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; preserve=0; \
+		if [ -e "$$temporary/previous" ] || [ -L "$$temporary/previous" ]; then \
+			if [ ! -e "dist/daemon-bundles/$$DAEMON_TARGET" ] && [ ! -L "dist/daemon-bundles/$$DAEMON_TARGET" ]; then \
+				if ! mv "$$temporary/previous" "dist/daemon-bundles/$$DAEMON_TARGET"; then preserve=1; status=1; fi; \
+			elif [ "$$status" -ne 0 ]; then preserve=1; fi; \
+		fi; \
+		if [ "$$preserve" -eq 1 ]; then echo "daemon-bundle: recovery bundle preserved at $$temporary/previous; restore it before retrying" >&2; else rm -rf "$$temporary" || status=1; fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	$(DAGGER_RUN) daemon-bundle --source=. --target="$$DAEMON_TARGET" export --path="$$temporary/bundle"; \
+	test -s "$$temporary/bundle/gitvane-daemon"; \
+	test -s "$$temporary/bundle/manifest.json"; \
+	if [ -e "dist/daemon-bundles/$$DAEMON_TARGET" ]; then mv "dist/daemon-bundles/$$DAEMON_TARGET" "$$temporary/previous"; fi; \
+	mv "$$temporary/bundle" "dist/daemon-bundles/$$DAEMON_TARGET"

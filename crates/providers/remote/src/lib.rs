@@ -19,3 +19,6 @@ pub use ssh_tunnel::{SshTunnel, SshTunnelConfig, SshTunnelExit};
 
 mod ssh_probe;
 pub use ssh_probe::{probe_daemon, DaemonProbeState, SshProbeConfig, SshProbeResult};
+
+mod daemon_artifact;
+pub use daemon_artifact::{verify_daemon_artifact_bundle, VerifiedDaemonArtifact};

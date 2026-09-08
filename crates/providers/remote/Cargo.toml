@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+sha2 = { workspace = true }
 tempfile = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

@@ -1,0 +1,107 @@
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path};
+
+use rustix::fs::{open, openat, Mode, OFlags};
+use sha2::{Digest, Sha256};
+use shared_errors::DaemonArtifactError;
+use shared_types::daemon_artifact::{
+    decode_daemon_artifact_manifest, DaemonArtifactManifest, DaemonArtifactTarget,
+    DAEMON_ARTIFACT_FILENAME, MAX_DAEMON_ARTIFACT_MANIFEST_BYTES,
+};
+
+const MANIFEST_FILENAME: &str = "manifest.json";
+
+pub struct VerifiedDaemonArtifact {
+    manifest: DaemonArtifactManifest,
+    bytes: Vec<u8>,
+}
+
+impl VerifiedDaemonArtifact {
+    pub fn manifest(&self) -> &DaemonArtifactManifest {
+        &self.manifest
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+pub fn verify_daemon_artifact_bundle(
+    path: &Path,
+    target: DaemonArtifactTarget,
+    expected_version: &str,
+) -> Result<VerifiedDaemonArtifact, DaemonArtifactError> {
+    let directory = directory(path)?;
+    let manifest_file = regular_file(&directory, MANIFEST_FILENAME)?;
+    let manifest_bytes = read_limited(manifest_file, MAX_DAEMON_ARTIFACT_MANIFEST_BYTES as u64)?;
+    let manifest = decode_daemon_artifact_manifest(&manifest_bytes, expected_version)?;
+    if manifest.target() != target {
+        return Err(DaemonArtifactError::TargetMismatch);
+    }
+    let binary = regular_file(&directory, DAEMON_ARTIFACT_FILENAME)?;
+    if binary.metadata().map_err(|source| io("inspect_binary", source))?.len()
+        != manifest.byte_length()
+    {
+        return Err(DaemonArtifactError::InvalidLength);
+    }
+    let bytes = read_limited(binary, manifest.byte_length())?;
+    if bytes.len() as u64 != manifest.byte_length() {
+        return Err(DaemonArtifactError::InvalidLength);
+    }
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    if digest != manifest.sha256() {
+        return Err(DaemonArtifactError::DigestMismatch);
+    }
+    Ok(VerifiedDaemonArtifact { manifest, bytes })
+}
+
+fn directory(path: &Path) -> Result<File, DaemonArtifactError> {
+    if !path.is_absolute() {
+        return Err(DaemonArtifactError::UnsafeResource);
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut directory =
+        File::from(open("/", flags, Mode::empty()).map_err(|error| io("open_root", error.into()))?);
+    for part in path.components() {
+        match part {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                directory = File::from(
+                    openat(&directory, name, flags, Mode::empty())
+                        .map_err(|error| io("open_directory", error.into()))?,
+                );
+            }
+            _ => return Err(DaemonArtifactError::UnsafeResource),
+        }
+    }
+    Ok(directory)
+}
+
+fn regular_file(directory: &File, name: &str) -> Result<File, DaemonArtifactError> {
+    let file = File::from(
+        openat(
+            directory,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map_err(|error| io("open_resource", error.into()))?,
+    );
+    let metadata = file.metadata().map_err(|source| io("inspect_resource", source))?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(DaemonArtifactError::UnsafeResource);
+    }
+    Ok(file)
+}
+
+fn read_limited(file: File, maximum: u64) -> Result<Vec<u8>, DaemonArtifactError> {
+    let mut bytes = Vec::new();
+    file.take(maximum + 1).read_to_end(&mut bytes).map_err(|source| io("read_resource", source))?;
+    Ok(bytes)
+}
+
+fn io(operation: &'static str, source: std::io::Error) -> DaemonArtifactError {
+    DaemonArtifactError::Io { operation, source }
+}

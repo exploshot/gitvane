@@ -190,3 +190,36 @@ fn sequential_range_refuses_missing_middle_and_tail_rows() {
     assert_eq!(get_commit_range(&db, "repo", "s", 2, 1).expect("surviving row").nodes.len(), 1);
     assert!(get_commit_range(&db, "repo", "s", 100, 1).expect("beyond end").nodes.is_empty());
 }
+
+#[test]
+fn json_bounded_ranges_return_ordered_prefixes_and_preserve_metadata() {
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    begin_commit_index(&db, "large", "snapshot").expect("begin");
+    let nodes: Vec<_> = (0..32)
+        .map(|index| {
+            let mut commit = node(index);
+            commit.body = Some("\"\\\n".repeat(100_000));
+            commit
+        })
+        .collect();
+    append_indexed_commits(&db, "large", "snapshot", 0, &nodes).expect("append");
+    finish_commit_index(&db, "large", "snapshot").expect("finish");
+    let first = get_commit_range(&db, "large", "snapshot", 0, 32).expect("prefix");
+    assert!(!first.nodes.is_empty());
+    assert!(first.nodes.len() < nodes.len());
+    assert!(serde_json::to_vec(&first).expect("JSON").len() <= 16 * 1024 * 1024);
+    assert_eq!(first.indexed_count, 32);
+    assert!(first.is_complete);
+    let next = first.nodes.len() as u64;
+    let second = get_commit_range(&db, "large", "snapshot", next, 32).expect("remaining");
+    assert_eq!(second.start, next);
+    assert_eq!(second.indexed_count, 32);
+    assert!(second.is_complete);
+    assert!(serde_json::to_vec(&second).expect("JSON").len() <= 16 * 1024 * 1024);
+    let actual: Vec<_> = first.nodes.into_iter().chain(second.nodes).collect();
+    assert_eq!(
+        serde_json::to_value(actual).expect("actual"),
+        serde_json::to_value(nodes).expect("expected")
+    );
+}

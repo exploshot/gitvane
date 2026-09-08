@@ -1,5 +1,5 @@
 mod commit_index;
-pub use commit_index::{CommitIndexStatus, CommitRange};
+pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 
 pub mod remote_catalog;
 pub mod remote_codec;

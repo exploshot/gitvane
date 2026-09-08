@@ -74,11 +74,18 @@ impl RemoteConnections {
         {
             return Err(refused("remote catalog session mismatch"));
         }
-        let mut invalidations = client.take_invalidations()
+        let mut invalidations = client
+            .take_invalidations()
             .ok_or_else(|| refused("remote invalidations already claimed"))?;
-        let key = format!("{}-{}-{}", catalog.session_id.as_str().len(), catalog.session_id.as_str(), catalog.incarnation.as_str());
+        let key = format!(
+            "{}-{}-{}",
+            catalog.session_id.as_str().len(),
+            catalog.session_id.as_str(),
+            catalog.incarnation.as_str()
+        );
         let mut state = lock(&self.state)?;
-        if state.closed || state.sessions.len() >= MAX_CONNECTIONS
+        if state.closed
+            || state.sessions.len() >= MAX_CONNECTIONS
             || state.endpoints.len() + catalog.repositories.len() > MAX_ENDPOINTS
         {
             return Err(refused("remote connection registry is closed or full"));
@@ -87,15 +94,21 @@ impl RemoteConnections {
             return Err(refused("remote session is already registered"));
         }
         let session = Arc::new(Session {
-            client: Arc::new(client), active: AtomicBool::new(true),
-            stop: Cancellation::default(), worker: Mutex::new(None),
+            client: Arc::new(client),
+            active: AtomicBool::new(true),
+            stop: Cancellation::default(),
+            worker: Mutex::new(None),
         });
         let mut repositories = Vec::with_capacity(catalog.repositories.len());
         for repository in catalog.repositories {
             let endpoint = format!("{REMOTE_PREFIX}{key}/{}", repository.grant_id.as_str());
             parse_repository_endpoint(&endpoint)?;
-            state.endpoints.insert(endpoint.clone(), Binding { session: Arc::clone(&session), grant: repository.grant_id });
-            repositories.push(RemoteRepository { endpoint, label: repository.label.as_str().to_owned() });
+            state.endpoints.insert(
+                endpoint.clone(),
+                Binding { session: Arc::clone(&session), grant: repository.grant_id },
+            );
+            repositories
+                .push(RemoteRepository { endpoint, label: repository.label.as_str().to_owned() });
         }
         let stop = session.stop.clone();
         let weak = Arc::downgrade(&session);
@@ -110,8 +123,11 @@ impl RemoteConnections {
                         event = invalidations.next() => emit(event?)?,
                     }
                 }
-            }.await;
-            if let Some(session) = weak.upgrade() { session.active.store(false, Ordering::Release); }
+            }
+            .await;
+            if let Some(session) = weak.upgrade() {
+                session.active.store(false, Ordering::Release);
+            }
             let close = client.close().await;
             result.and(close)
         });
@@ -120,15 +136,27 @@ impl RemoteConnections {
         Ok(repositories)
     }
 
-    pub async fn request(&self, endpoint: &str, operation: RepositoryOperation) -> Result<RpcResponse<RepositoryResult>> {
+    pub async fn request(
+        &self,
+        endpoint: &str,
+        operation: RepositoryOperation,
+    ) -> Result<RpcResponse<RepositoryResult>> {
         match parse_repository_endpoint(endpoint)? {
-            RepositoryEndpoint::Remote { .. } => {},
-            RepositoryEndpoint::Local { .. } => return Err(refused("local endpoint cannot use remote routing")),
+            RepositoryEndpoint::Remote { .. } => {}
+            RepositoryEndpoint::Local { .. } => {
+                return Err(refused("local endpoint cannot use remote routing"))
+            }
         }
         let binding = {
             let state = lock(&self.state)?;
-            if state.closed { return Err(refused("remote registry is closed")); }
-            state.endpoints.get(endpoint).cloned().ok_or_else(|| refused("remote endpoint is not registered"))?
+            if state.closed {
+                return Err(refused("remote registry is closed"));
+            }
+            state
+                .endpoints
+                .get(endpoint)
+                .cloned()
+                .ok_or_else(|| refused("remote endpoint is not registered"))?
         };
         if !binding.session.active.load(Ordering::Acquire) {
             return Err(refused("remote session ended; reconnect explicitly"));
@@ -157,11 +185,19 @@ impl RemoteConnections {
         for session in sessions.into_values() {
             let worker = lock(&session.worker)?.take();
             if let Some(worker) = worker {
-                let result = worker.await.map_err(|_| refused("remote event worker did not complete")).and_then(|result| result);
-                if failure.is_none() { failure = result.err(); }
+                let result = worker
+                    .await
+                    .map_err(|_| refused("remote event worker did not complete"))
+                    .and_then(|result| result);
+                if failure.is_none() {
+                    failure = result.err();
+                }
             }
         }
-        match failure { Some(error) => Err(error), None => Ok(()) }
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 

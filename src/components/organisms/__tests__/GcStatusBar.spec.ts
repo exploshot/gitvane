@@ -7,6 +7,8 @@ import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import { SHELL_COPY } from '@/constants/copy'
+import { useHistoryProgressStore } from '@/stores/historyProgress'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -78,4 +80,46 @@ describe('GcStatusBar', () => {
     expect(wrapper.find(SESSION_NOTICE_SELECTOR).exists()).toBe(false)
     expect(settings.sessionError).toBeNull()
   })
+})
+
+
+it('shows active repository indexing percentage in the footer with an accessible tooltip', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const shell = useShellStore(pinia)
+  const progress = useHistoryProgressStore(pinia)
+  const owner = Symbol('fixture')
+  repository.repoPath = '/repo'
+  shell.activeView = 'repository'
+  progress.claim('/repo', owner)
+  progress.update('/repo', owner, 250, 1000, false)
+  const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+  const bar = wrapper.get('[role="progressbar"]')
+  expect(bar.text()).toContain('25%')
+  expect(bar.attributes('aria-valuenow')).toBe('25')
+  expect(wrapper.getComponent(GcTooltip).props('text')).toContain('250 / 1,000')
+  progress.update('/repo', owner, 1000, 1000, true)
+  await nextTick()
+  expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
+})
+
+it('uses indeterminate progress before the total is known and hides inactive repository progress', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const shell = useShellStore(pinia)
+  const progress = useHistoryProgressStore(pinia)
+  const owner = Symbol('fixture')
+  repository.repoPath = '/repo'
+  shell.activeView = 'repository'
+  progress.claim('/repo', owner)
+  const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+  expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBeUndefined()
+  expect(wrapper.get('[role="progressbar"]').text()).not.toContain('%')
+  repository.repoPath = '/other'
+  await nextTick()
+  expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
+  repository.repoPath = '/repo'
+  progress.fail('/repo', owner)
+  await nextTick()
+  expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
 })

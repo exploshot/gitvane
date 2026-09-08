@@ -17,3 +17,12 @@ pub struct CommitRange {
     pub indexed_count: u64,
     pub is_complete: bool,
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryIndexStatus {
+    pub snapshot: String,
+    pub indexed_count: u64,
+    pub is_complete: bool,
+    pub total_count: Option<u64>,
+}

@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::thread::JoinHandle;
 
 use crate::ipc::dispatch::HistoryAdmission;
 use shared_errors::{Error, Result};
-use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter};
+use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
 use tauri::Emitter;
 
+const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
 const MAX_ENTRIES: usize = 16;
 const BATCH_SIZE: usize = 10_000;
@@ -24,6 +25,7 @@ struct IndexProgress {
     snapshot: String,
     indexed_count: u64,
     is_complete: bool,
+    total_count: Option<u64>,
 }
 
 struct Entry {
@@ -32,6 +34,7 @@ struct Entry {
     snapshot: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    total: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
 }
 
@@ -44,6 +47,22 @@ pub struct HistoryIndexService {
 
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
+}
+
+fn live_status(status: CommitIndexStatus, total: &AtomicU64) -> HistoryIndexStatus {
+    let known = total.load(Ordering::Acquire);
+    HistoryIndexStatus {
+        snapshot: status.snapshot,
+        indexed_count: status.indexed_count,
+        is_complete: status.is_complete,
+        total_count: if status.is_complete {
+            Some(status.indexed_count)
+        } else if known != UNKNOWN_TOTAL {
+            Some(known)
+        } else {
+            None
+        },
+    }
 }
 
 impl HistoryIndexService {
@@ -70,7 +89,7 @@ impl HistoryIndexService {
         snapshot: git_engine::CommitHistorySnapshot,
         admission: HistoryAdmission,
         retry_failed: bool,
-    ) -> Result<CommitIndexStatus> {
+    ) -> Result<HistoryIndexStatus> {
         if self.stopped.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
         }
@@ -104,8 +123,14 @@ impl HistoryIndexService {
             if entry.snapshot == token && !failed && !entry.cancel.load(Ordering::Acquire) {
                 if let Some(status) = store::get_commit_index_status(&self.db, &key)? {
                     if status.snapshot == token {
-                        return Ok(status);
+                        return Ok(live_status(status, &entry.total));
                     }
+                }
+                if !finished {
+                    return Ok(live_status(
+                        CommitIndexStatus { snapshot: token, indexed_count: 0, is_complete: false },
+                        &entry.total,
+                    ));
                 }
             }
             entry.cancel.store(true, Ordering::Release);
@@ -140,7 +165,14 @@ impl HistoryIndexService {
                 return Err(invalid("history index capacity is full; retry shortly"));
             }
         }
-        let status = store::begin_commit_index(&self.db, &key, &token)?;
+        let status = match store::get_commit_index_status(&self.db, &key)? {
+            Some(status) if status.snapshot == token => status,
+            _ => {
+                CommitIndexStatus { snapshot: token.clone(), indexed_count: 0, is_complete: false }
+            }
+        };
+        let total = Arc::new(AtomicU64::new(UNKNOWN_TOTAL));
+        let initial_status = live_status(status.clone(), &total);
         let cancel = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
         let mut entry = Entry {
@@ -149,6 +181,7 @@ impl HistoryIndexService {
             snapshot: token.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
+            total: Arc::clone(&total),
             failure: Arc::clone(&failure),
         };
         if !status.is_complete {
@@ -156,7 +189,6 @@ impl HistoryIndexService {
             let progress = Arc::clone(&self.progress);
             let event_repo = entry.repo.clone();
             let worker_key = key.clone();
-            let resumed = status.indexed_count;
             let worker = std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
@@ -164,7 +196,14 @@ impl HistoryIndexService {
                     let work = move |admission: &HistoryAdmission,
                                      context: &crate::ipc::dispatch::JobContext|
                           -> Result<()> {
-                        let streamed_count = git_engine::stream_commit_history(
+                        context.checkpoint()?;
+                        admission.checkpoint()?;
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(invalid(INDEX_STOPPED));
+                        }
+                        let initialized = store::begin_commit_index(&db, &worker_key, &token)?;
+                        let resumed = initialized.indexed_count;
+                        let streamed_count = git_engine::stream_commit_history_with_progress(
                             &snapshot,
                             BATCH_SIZE,
                             || {
@@ -178,6 +217,22 @@ impl HistoryIndexService {
                                 {
                                     admission.checkpoint()?;
                                 }
+                                Ok(())
+                            },
+                            |population| {
+                                admission.checkpoint()?;
+                                context.checkpoint()?;
+                                if cancel.load(Ordering::Acquire) {
+                                    return Err(invalid(INDEX_STOPPED));
+                                }
+                                total.store(population, Ordering::Release);
+                                progress(IndexProgress {
+                                    repo_path: event_repo.clone(),
+                                    snapshot: token.clone(),
+                                    indexed_count: resumed,
+                                    is_complete: false,
+                                    total_count: Some(population),
+                                });
                                 Ok(())
                             },
                             |start, nodes| {
@@ -205,6 +260,7 @@ impl HistoryIndexService {
                                     snapshot: status.snapshot,
                                     indexed_count: status.indexed_count,
                                     is_complete: status.is_complete,
+                                    total_count: Some(total.load(Ordering::Acquire)),
                                 });
                                 Ok(())
                             },
@@ -229,6 +285,7 @@ impl HistoryIndexService {
                             snapshot: status.snapshot,
                             indexed_count: status.indexed_count,
                             is_complete: status.is_complete,
+                            total_count: Some(status.indexed_count),
                         });
                         Ok(())
                     };
@@ -252,7 +309,7 @@ impl HistoryIndexService {
             entry.worker = Some(worker);
         }
         entries.insert(key, entry);
-        Ok(status)
+        Ok(initial_status)
     }
 
     pub(crate) fn range(

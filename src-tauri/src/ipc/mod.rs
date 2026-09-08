@@ -11,11 +11,11 @@ use dispatch::{
 };
 use shared_types::{
     AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
-    BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitIndexStatus,
-    CommitNode, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
-    DestructiveOperation, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
-    DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter,
-    HistoryEdit, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
+    CommitOutcome, CommitRange, CommitRequest, ConflictResolution, DestructiveOperation,
+    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget,
+    FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
+    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
     OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
     PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
     RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
@@ -1043,7 +1043,7 @@ pub async fn get_commit_index_status(
     seed_filter: Option<GraphSeedFilter>,
     retry_failed: bool,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
-) -> Result<CommitIndexStatus, IpcError> {
+) -> Result<HistoryIndexStatus, IpcError> {
     let admission = dispatch::admit_history(repo_path.clone()).await?;
     let service = Arc::clone(history.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {

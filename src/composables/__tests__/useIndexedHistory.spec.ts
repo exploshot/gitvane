@@ -1,3 +1,5 @@
+import { useHistoryProgressStore } from '@/stores/historyProgress'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
 
@@ -7,7 +9,7 @@ import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitRange: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
-beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks() })
+beforeEach(() => { setActivePinia(createPinia()); vi.useFakeTimers(); vi.resetAllMocks() })
 afterEach(() => { vi.useRealTimers() })
 
 it('maps the complete million-row scroll track through CSS-safe physical coordinates', () => {
@@ -32,16 +34,18 @@ it('evicts distant cached rows and preserves the visible prefetch neighborhood',
 })
 
 describe('indexed requests', () => {
-  it('coalesces a full-track scrub into one bounded range near row500000', async () => {
+  it('coalesces a full-track scrub and prioritizes visible rows before bounded prefetch', async () => {
     commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'one', indexedCount: 1_000_000, isComplete: true } })
     commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 1_000_000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
     const scope = effectScope()
     const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab-one'), ref<GraphSeedFilter | null>(null)))!
     await nextTick()
     history.request(1000, 60); history.request(300000, 60); history.request(500000, 60)
-    await vi.advanceTimersByTimeAsync(32)
-    expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
-    expect(commands.getCommitRange).toHaveBeenCalledWith('/repo', 'one', 499500, 1024)
+    await vi.advanceTimersByTimeAsync(80)
+    expect(commands.getCommitRange).toHaveBeenCalledTimes(3)
+    expect(commands.getCommitRange).toHaveBeenNthCalledWith(1, '/repo', 'one', 500000, 60)
+    expect(commands.getCommitRange).toHaveBeenNthCalledWith(2, '/repo', 'one', 499500, 500)
+    expect(commands.getCommitRange).toHaveBeenNthCalledWith(3, '/repo', 'one', 500060, 500)
     expect(history.nodes.value.has(500000)).toBe(true)
     expect(history.nodes.value.size).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
     scope.stop()
@@ -51,7 +55,7 @@ describe('indexed requests', () => {
     let resolveOld: (value: unknown) => void = () => { throw new Error('range did not start') }
     const old = new Promise(resolve => { resolveOld = resolve })
     commands.getCommitIndexStatus.mockImplementation(async (path) => ({ status: 'ok', data: { snapshot: path, indexedCount: 100, isComplete: true } }))
-    commands.getCommitRange.mockImplementation((path, snapshot, start) => path === '/old' ? old : Promise.resolve({ status: 'ok', data: { snapshot, start, indexedCount: 100, isComplete: true, nodes: Array.from({ length: 100 }, () => ({ ...childCommit, summary: 'new context' })) } }))
+    commands.getCommitRange.mockImplementation((path, snapshot, start, count) => path === '/old' ? old : Promise.resolve({ status: 'ok', data: { snapshot, start, indexedCount: 100, isComplete: true, nodes: Array.from({ length: count }, () => ({ ...childCommit, summary: 'new context' })) } }))
     const scope = effectScope()
     const path = ref('/old')
     const history = scope.run(() => useIndexedHistory(path, ref('tab'), ref<GraphSeedFilter | null>(null)))!
@@ -172,4 +176,83 @@ it('preserves the visible logical position through live indexing batches without
   await nextTick()
   expect(logicalScroll(scroll.value, history.indexedCount.value, viewport.value)).toBeCloseTo(scrub)
   scope.stop()
+})
+
+it('fills visible rows from partial chunks before prefetch without requesting fulfilled prefixes', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'partial', indexedCount: 50, isComplete: true } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 50, isComplete: true, nodes: Array.from({ length: Math.min(2, count) }, () => childCommit) } }))
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  history.request(20, 6)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(commands.getCommitRange).toHaveBeenNthCalledWith(1, '/repo', 'partial', 20, 6)
+  expect(commands.getCommitRange).toHaveBeenNthCalledWith(2, '/repo', 'partial', 22, 4)
+  expect(commands.getCommitRange).toHaveBeenNthCalledWith(3, '/repo', 'partial', 24, 2)
+  expect(history.nodes.value.size).toBe(50)
+  expect(history.error.value).toBeNull()
+  const starts = commands.getCommitRange.mock.calls.map(call => call[2])
+  expect(new Set(starts).size).toBe(starts.length)
+  expect(starts.length).toBe(25)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(25)
+  scope.stop()
+})
+
+it('prioritizes a new viewport after an older partial response completes', async () => {
+  let resolveOld: (value: unknown) => void = () => { throw new Error('old range not started') }
+  const old = new Promise(resolve => { resolveOld = resolve })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'same', indexedCount: 10000, isComplete: true } })
+  commands.getCommitRange.mockImplementationOnce(() => old)
+    .mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 10000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(32)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+  history.request(5000, 6)
+  await vi.advanceTimersByTimeAsync(32)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+  resolveOld({ status: 'ok', data: { snapshot: 'same', start: 0, nodes: [childCommit] } })
+  await vi.advanceTimersByTimeAsync(80)
+  expect(commands.getCommitRange).toHaveBeenNthCalledWith(2, '/repo', 'same', 5000, 6)
+  expect(history.nodes.value.has(5000)).toBe(true)
+  expect(history.nodes.value.has(0)).toBe(false)
+  expect(history.nodes.value.size).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
+  scope.stop()
+})
+
+it('refuses an empty partial response without spinning requestAnimationFrame retries', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'empty', indexedCount: 10, isComplete: true } })
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'empty', start: 0, nodes: [] } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+  expect(history.error.value).not.toBeNull()
+  expect(history.nodes.value.size).toBe(0)
+  scope.stop()
+})
+
+
+it('publishes existing poll progress and releases only its own repository context', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'progress', indexedCount: 25, totalCount: 100, isComplete: false } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, nodes: Array.from({ length: count }, () => childCommit) } }))
+  const scope = effectScope()
+  const path = ref('/first')
+  scope.run(() => useIndexedHistory(path, ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(80)
+  const progress = useHistoryProgressStore()
+  expect(progress.repositories['/first']?.indexedCount).toBe(25)
+  expect(progress.repositories['/first']?.totalCount).toBe(100)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  path.value = '/second'
+  await vi.advanceTimersByTimeAsync(80)
+  expect(progress.repositories['/first']).toBeUndefined()
+  expect(progress.repositories['/second']?.indexedCount).toBe(25)
+  const replacement = Symbol('new scope')
+  progress.claim('/second', replacement)
+  progress.update('/second', replacement, 50, 100, false)
+  scope.stop()
+  expect(progress.repositories['/second']?.indexedCount).toBe(50)
+  progress.release('/second', replacement)
+  expect(Object.keys(progress.repositories)).toHaveLength(0)
 })

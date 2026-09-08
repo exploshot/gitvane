@@ -2844,6 +2844,7 @@ dependencies = [
  "notify",
  "proc-macro2",
  "providers",
+ "providers-remote",
  "serde",
  "serde_json",
  "shared-errors",

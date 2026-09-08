@@ -4,6 +4,9 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { storeToRefs } from 'pinia'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcTooltip from '@/components/atoms/GcTooltip.vue'
+import { INDEX_COPY } from '@/constants/indexedHistory'
+import { useHistoryProgressStore } from '@/stores/historyProgress'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
@@ -17,6 +20,24 @@ const shell = useShellStore()
 const { sessionError } = storeToRefs(settings)
 const workspace = useWorkspaceStore()
 const reviewTab = computed(() => shell.activeView === 'review' && workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
+
+const historyProgress = useHistoryProgressStore()
+const indexing = computed(() => {
+  if (shell.activeView !== 'repository' || repoPath.value === null) return null
+  const progress = historyProgress.repositories[repoPath.value]
+  return progress !== undefined && !progress.isComplete && !progress.failed ? progress : null
+})
+const indexingPercent = computed(() => {
+  const progress = indexing.value
+  if (progress === null || progress.totalCount === null || progress.totalCount <= 0) return null
+  return Math.min(100, Math.floor(progress.indexedCount / progress.totalCount * 100))
+})
+const indexingDescription = computed(() => {
+  const progress = indexing.value
+  if (progress === null) return ''
+  const total = progress.totalCount
+  return `${progress.indexedCount.toLocaleString()}${total !== null && total > 0 ? ` / ${total.toLocaleString()}` : ''} ${INDEX_COPY.indexed}. ${INDEX_COPY.indexingDetail}`
+})
 
 function openSessionSettings(): void {
   shell.openSettings()
@@ -48,6 +69,17 @@ function watchStatusLabel(): string {
         <GcIcon name="close" size="tiny" />
       </button>
     </span>
+    <GcTooltip v-if="indexing !== null" v-slot="{ describedBy }" :text="indexingDescription" trigger-class="shrink-0">
+      <span tabindex="0" role="progressbar" :aria-label="INDEX_COPY.indexing" :aria-describedby="describedBy"
+        :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="indexingPercent ?? undefined" :aria-valuetext="indexingDescription"
+        data-ui="history-index-progress" class="inline-flex items-center gap-gc-7">
+        <span class="h-1 w-16 overflow-hidden rounded-full bg-bd" aria-hidden="true">
+          <span class="block h-full rounded-full bg-ac" :class="indexingPercent === null ? 'motion-safe:animate-pulse' : ''"
+            :style="{ width: indexingPercent === null ? '35%' : `${indexingPercent}%` }" />
+        </span>
+        <span class="font-mono">{{ indexingPercent === null ? INDEX_COPY.indexing : `${indexingPercent}%` }}</span>
+      </span>
+    </GcTooltip>
     <span class="ml-auto font-mono">{{ SHELL_COPY.encoding }}</span>
   </footer>
 </template>

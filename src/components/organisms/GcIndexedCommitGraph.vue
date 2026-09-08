@@ -108,10 +108,8 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex shrink-0 gap-gc-8 px-gc-8 text-gc-11 text-tx3" role="status">
-      <span>{{ history.indexedCount.value.toLocaleString() }} {{ INDEX_COPY.indexed }}{{ history.isComplete.value ? '' : INDEX_COPY.indexing }}</span>
-      <span>{{ INDEX_COPY.windowGraph }}</span>
-      <button v-if="history.error.value" @click="history.retry">{{ INDEX_COPY.retry }}: {{ history.error.value }}</button>
+    <div v-if="history.error.value" class="flex shrink-0 gap-gc-8 px-gc-8 text-gc-11 text-tx3">
+      <button @click="history.retry">{{ INDEX_COPY.retry }}: {{ history.error.value }}</button>
     </div>
     <GcCommitGraphList v-if="history.indexedCount.value === 0 && commits.length > 0" :commits="commits" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktrees="worktrees" :selected-worktree="selectedWorktree" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @select="emit('select', $event)" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)" @scrollbar-width="emit('scrollbarWidth', $event)" />
     <div v-else ref="container" data-ui="indexed-history-scroll" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" @scroll="scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus">

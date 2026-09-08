@@ -49,9 +49,14 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     let observed = Arc::clone(&deliveries);
     let service = HistoryIndexService::with_progress(
         db,
-        Arc::new(move |_| {
-            if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+        Arc::new(move |progress| {
+            assert_eq!(progress.total_count, Some(3));
+            if progress.indexed_count > 0 && observed.load(Ordering::SeqCst) == 0 {
+                observed.fetch_add(1, Ordering::SeqCst);
                 panic!("injected progress delivery failure after durable append");
+            }
+            if progress.is_complete {
+                observed.fetch_add(1, Ordering::SeqCst);
             }
         }),
     );
@@ -133,4 +138,77 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         serde_json::to_value(&expected).expect("uninterrupted expected")
     );
     prefix_service.shutdown();
+
+    let pending_directory = tempfile::tempdir().expect("pending store directory");
+    let pending_db = Arc::new(
+        store::open_or_create(&pending_directory.path().join("state.redb")).expect("pending store"),
+    );
+    store::begin_commit_index(&pending_db, &key, "old-snapshot").expect("old begin");
+    store::append_indexed_commits(&pending_db, &key, "old-snapshot", 0, &expected)
+        .expect("old rows");
+    store::finish_commit_index(&pending_db, &key, "old-snapshot").expect("old finish");
+    let pending_service =
+        Arc::new(HistoryIndexService::with_progress(Arc::clone(&pending_db), Arc::new(|_| {})));
+    let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
+        .expect("pending snapshot");
+    let admission =
+        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("pending admission");
+    let write = pending_db.begin_write().expect("hold writer during initialization");
+    let (sent, received) = std::sync::mpsc::channel();
+    let starting_service = Arc::clone(&pending_service);
+    let starting_repo = repo.clone();
+    let starter = std::thread::spawn(move || {
+        let result = starting_service.start(starting_repo, None, snapshot, admission, false);
+        sent.send(result).expect("send initial status");
+    });
+    let initial = received.recv_timeout(Duration::from_secs(2));
+    if initial.is_err() {
+        drop(write);
+        starter.join().expect("starter cleanup");
+        panic!("status waited for the background initialization writer");
+    }
+    let initial = initial.expect("initial result").expect("initial status");
+    assert_eq!(initial.indexed_count, 0);
+    assert_eq!(initial.total_count, None);
+    assert!(!initial.is_complete);
+    assert_eq!(initial.snapshot, token);
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("poll snapshot");
+    let admission =
+        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("poll admission");
+    assert_eq!(
+        pending_service
+            .start(repo.clone(), None, snapshot, admission, false)
+            .expect("pending poll")
+            .indexed_count,
+        0
+    );
+    assert!(pending_service.range(&repo, "old-snapshot", 0, 1).is_err());
+    assert!(pending_service.range(&repo, &token, 0, 1).is_err());
+    assert!(!pending_service
+        .entries
+        .lock()
+        .expect("entries")
+        .get(&key)
+        .expect("pending entry")
+        .cancel
+        .load(Ordering::Acquire));
+    drop(write);
+    starter.join().expect("starter");
+    settled(&pending_service).await;
+    let range = pending_service.range(&repo, &token, 0, 10).expect("initialized range");
+    assert!(range.is_complete);
+    assert_eq!(
+        serde_json::to_value(range.nodes).expect("actual"),
+        serde_json::to_value(expected).expect("expected")
+    );
+    let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
+        .expect("completed snapshot");
+    let admission =
+        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("completed admission");
+    let completed =
+        pending_service.start(repo, None, snapshot, admission, false).expect("completed status");
+    assert_eq!(completed.total_count, Some(population));
+    assert_eq!(completed.indexed_count, population);
+    pending_service.shutdown();
 }

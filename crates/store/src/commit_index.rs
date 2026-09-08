@@ -12,6 +12,7 @@ use crate::schema::{
 };
 pub const COMMIT_INDEX_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const COMMIT_INDEX_MAX_NAMESPACES: u64 = 8;
+const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
 pub const COMMIT_INDEX_MAX_RANGE: u32 = 5_000;
 pub const COMMIT_INDEX_MAX_CHUNK: usize = 10_000;
@@ -233,6 +234,15 @@ pub fn get_commit_range(
     let rows = read.open_table(ROWS).map_err(failure)?;
     let mut nodes = Vec::with_capacity(end.saturating_sub(start) as usize);
     let mut bytes_total = 0_u64;
+    let envelope = CommitRange {
+        snapshot: status.snapshot.clone(),
+        start,
+        nodes: Vec::new(),
+        indexed_count: status.indexed_count,
+        is_complete: status.is_complete,
+    };
+    let mut json_bytes = serde_json::to_vec(&envelope).map_err(failure)?.len();
+    let mut limited = false;
     if start < end {
         let mut expected = start;
         for record in rows.range((key.as_slice(), start)..(key.as_slice(), end)).map_err(failure)? {
@@ -245,10 +255,24 @@ pub fn get_commit_range(
             if bytes_total > MAX_BATCH_BYTES {
                 return Err(failure("commit range exceeds byte budget"));
             }
-            nodes.push(decode(value.value(), MAX_NODE_BYTES)?);
+            let node: CommitNode = decode(value.value(), MAX_NODE_BYTES)?;
+            let node_bytes = serde_json::to_vec(&node).map_err(failure)?.len();
+            if node_bytes > MAX_NODE_JSON_BYTES {
+                return Err(failure("commit node exceeds JSON byte budget"));
+            }
+            let next_bytes = json_bytes + node_bytes + usize::from(!nodes.is_empty());
+            if next_bytes > MAX_RANGE_JSON_BYTES {
+                if nodes.is_empty() {
+                    return Err(failure("commit range envelope exceeds byte budget"));
+                }
+                limited = true;
+                break;
+            }
+            json_bytes = next_bytes;
+            nodes.push(node);
             expected += 1;
         }
-        if expected != end {
+        if expected != end && !limited {
             return Err(failure("commit index row is missing"));
         }
     }

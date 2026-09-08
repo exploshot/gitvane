@@ -81,7 +81,8 @@ pub use worktrees::{
 
 mod history_stream;
 pub use history_stream::{
-    capture_commit_history_snapshot, stream_commit_history, CommitHistorySnapshot,
+    capture_commit_history_snapshot, stream_commit_history, stream_commit_history_with_progress,
+    CommitHistorySnapshot,
 };
 
 mod watch_snapshot;

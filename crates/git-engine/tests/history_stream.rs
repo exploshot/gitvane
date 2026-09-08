@@ -218,3 +218,37 @@ fn shallow_boundary_preserves_real_parent_ids_without_traversing_missing_history
     assert_eq!(merge.parents.len(), 2);
     assert!(merge.parents.iter().any(|parent| !actual.iter().any(|node| &node.sha == parent)));
 }
+
+#[test]
+fn progress_reports_selected_population_before_any_nonempty_batch() {
+    let (directory, _, _) = fixture();
+    let filter = GraphSeedFilter { hidden_refs: vec!["refs/heads/other".into()], solo_ref: None };
+    let snapshot = capture_commit_history_snapshot(
+        directory.path().to_str().expect("path"),
+        Some(&filter),
+        || Ok(()),
+    )
+    .expect("snapshot");
+    let total = Cell::new(None);
+    let calls = Cell::new(0);
+    let count = git_engine::stream_commit_history_with_progress(
+        &snapshot,
+        2,
+        || Ok(()),
+        |population| {
+            assert_eq!(calls.get(), 0);
+            assert_eq!(population, 4);
+            total.set(Some(population));
+            Ok(())
+        },
+        |_, nodes| {
+            assert_eq!(total.get(), Some(4));
+            assert!(!nodes.is_empty());
+            calls.set(calls.get() + 1);
+            Ok(())
+        },
+    )
+    .expect("stream");
+    assert_eq!(count, 4);
+    assert_eq!(calls.get(), 2);
+}

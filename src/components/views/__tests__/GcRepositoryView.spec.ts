@@ -1,3 +1,4 @@
+import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
@@ -503,4 +504,29 @@ describe('repository view tab round trips', () => {
     expect(wrapper.text()).not.toContain(VIEW_STATE_COPY.missing)
     expect(store.worktreeRows[0].state).not.toBeNull()
   })
+})
+
+
+it('routes view restoration failure to a retry toast and reports explicit recovery without a banner', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const toasts = useToastStore(pinia)
+  repository.$patch({ repoPath: '/toast-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'Storage offline' } })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.kind).toBe('error')
+  expect(toasts.items[0]?.message).toContain('Storage offline')
+  expect(wrapper.find('[data-ui="repo.view-state.retry"]').exists()).toBe(false)
+  const failure = toasts.items[0]
+  if (failure === undefined) throw new Error('Missing persistence toast')
+  await toasts.act(failure.id)
+  await flushPromises()
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(2)
+  expect(toasts.items).toHaveLength(1)
+  expect(toasts.items[0]?.kind).toBe('success')
+  expect(toasts.items[0]?.message).toBe(TOAST_COPY.recovered)
+  wrapper.unmount()
+  expect(toasts.items).toHaveLength(0)
 })

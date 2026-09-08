@@ -48,6 +48,15 @@ export function normalizeWorktreeViewState(value: unknown): NormalizedWorktreeVi
 }
 function clone(state: WorktreeViewState): WorktreeViewState { return JSON.parse(JSON.stringify(state)) as WorktreeViewState }
 
+function failureDetail(reason: unknown): string {
+  if (typeof reason === 'string' && reason.trim()) return reason.trim()
+  if (object(reason)) {
+    if (typeof reason.message === 'string' && reason.message.trim()) return reason.message.trim()
+    if (typeof reason.code === 'string' && reason.code.trim()) return `${copy.errorCode}: ${reason.code.trim()}`
+  }
+  return copy.noErrorDetails
+}
+
 interface FailedViewWrite { state: WorktreeViewState; message: string }
 const failedWrites = shallowRef(new Map<string, FailedViewWrite>())
 let pendingWrites = Promise.resolve()
@@ -80,11 +89,11 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     pendingWrites = pendingWrites.then(async () => {
       try {
         const result = await commands.saveWorktreeViewState(state)
-        if (result.status === 'error') throw new Error(result.error.message)
+        if (result.status === 'error') throw result.error
         forgetFailure(state.worktreePath)
         if (activePath === state.worktreePath) restoreError.value = null
       } catch (reason: unknown) {
-        rememberFailure(state, `${copy.saveFailed} ${state.worktreePath}: ${reason instanceof Error ? reason.message : copy.saveFailed}`)
+        rememberFailure(state, `${copy.saveFailed} ${state.worktreePath}: ${failureDetail(reason)}`)
       }
     })
     return pendingWrites
@@ -139,7 +148,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       loaded = true
       latest = clone(snapshot.value)
     } catch (reason: unknown) {
-      if (current()) restoreError.value = `${copy.restoreFailed} ${reason instanceof Error ? reason.message : copy.restoreFailed}`
+      if (current()) restoreError.value = `${copy.restoreFailed} ${failureDetail(reason)}`
     } finally { if (current()) restoring.value = false }
   }
   function interact(event?: Event): void {

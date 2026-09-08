@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
+import GcToastHost from '@/components/organisms/GcToastHost.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import GcAppShell from '@/components/templates/GcAppShell.vue'
@@ -68,5 +69,6 @@ onBeforeUnmount(() => {
     <component :is="views[activeView]" />
     <template #statusbar><GcStatusBar /></template>
   </GcAppShell>
+  <GcToastHost />
 </template>
 

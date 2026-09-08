@@ -9,7 +9,7 @@ const props = withDefaults(defineProps<{
 }>(), { axis: 'x', direction: 1 })
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
 const drag = ref<{ id: number; coordinate: number; size: number } | null>(null)
-function update(value: number): void { emit('update:modelValue', Math.max(props.min, Math.min(props.max, value))) }
+function update(value: number): void { emit('update:modelValue', Math.max(Math.ceil(props.min), Math.min(Math.floor(props.max), Math.round(value)))) }
 function start(event: PointerEvent): void {
   if (event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) return
   event.preventDefault()

@@ -1,0 +1,2 @@
+export const TOAST_COPY = { dismiss: 'Dismiss notification', actionFailed: 'The action could not be completed. Please try again.', recovered: 'Workspace view storage recovered.' } as const
+export const TOAST_SUCCESS_MS = 5000

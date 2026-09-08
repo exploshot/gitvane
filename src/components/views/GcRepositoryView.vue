@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
@@ -365,7 +366,7 @@ function captureView(): WorktreeViewState {
     workingComparison: diffTarget.value.kind === 'indexToHead' ? 'indexToHead' : 'workdirToIndex',
     inspection: inspectionPath.value === null ? null : { path: inspectionPath.value, comparison: inspectionComparison.value, selectedPath: inspectionSelectedPath.value },
     graphScrollTop: graphScrollTop.value, diffScrollTop: diffScrollTop.value, diffScrollLeft: diffScrollLeft.value,
-    layout: { explorerWidth: leftWidth.value, inspectorWidth: rightWidth.value, diffHeight: diffHeight.value,
+    layout: { explorerWidth: Math.round(leftWidth.value), inspectorWidth: Math.round(rightWidth.value), diffHeight: Math.round(diffHeight.value),
       explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
   }
 }
@@ -456,6 +457,37 @@ const viewPersistence = useWorktreeViewPersistence({
   restore: restoreView,
 })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
+const toasts = useToastStore()
+const persistenceToastKey = `workspace-view:${useId()}`
+const persistenceNoticeKey = `${persistenceToastKey}:notice`
+let persistenceToastOwner = 0
+let persistenceDisposed = false
+watch([viewStateError, viewStateNotice, repoPath, () => repository.activeTabId, () => repository.loadGeneration], ([error, notice]) => {
+  const owner = ++persistenceToastOwner
+  if (error) {
+    toasts.show({ key: persistenceToastKey, kind: 'error', message: error, action: {
+      label: VIEW_STATE_COPY.retry,
+      run: async () => {
+        if (owner !== persistenceToastOwner) return
+        const path = repoPath.value
+        const tabId = repository.activeTabId
+        const generation = repository.loadGeneration
+        await viewPersistence.retry()
+        await nextTick()
+        if (persistenceDisposed || repoPath.value !== path || repository.activeTabId !== tabId || repository.loadGeneration !== generation) return
+        if (viewStateError.value === null) toasts.show({ key: persistenceToastKey, kind: 'success', message: TOAST_COPY.recovered })
+      },
+    } })
+  } else toasts.remove(persistenceToastKey)
+  if (notice) toasts.show({ key: persistenceNoticeKey, kind: 'warning', message: notice })
+  else toasts.remove(persistenceNoticeKey)
+}, { immediate: true })
+onBeforeUnmount(() => {
+  persistenceDisposed = true
+  persistenceToastOwner += 1
+  toasts.remove(persistenceToastKey)
+  toasts.remove(persistenceNoticeKey)
+})
 watch(() => [repository.activeTabId, filePath.value, diffContextKey.value] as const, ([owner, path, context], [previousOwner, previousPath, previousContext]) => {
   if (owner === previousOwner && (path !== previousPath || context !== previousContext) && !restoringView.value) { diffScrollTop.value = 0; diffScrollLeft.value = 0 }
 })
@@ -483,8 +515,6 @@ watch(tab, async value => {
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </GcWorkspaceToolbar>
     <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
-    <p v-if="viewStateError" class="view-state-note text-red" role="alert">{{ viewStateError }} <button data-ui="repo.view-state.retry" @click="viewPersistence.retry">{{ VIEW_STATE_COPY.retry }}</button></p>
-    <p v-if="viewStateNotice" class="view-state-note" role="status">{{ viewStateNotice }}</p>
     <GcRepositorySettings v-if="settingsOpen" @back="settingsOpen = false" />
     <div v-show="!settingsOpen" class="repo-body">
       <nav :aria-label="REPOSITORY_SURFACE_COPY.navigation" class="repo-surfaces">

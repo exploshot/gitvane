@@ -34,6 +34,21 @@ beforeEach(() => {
 afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
 
 describe('worktree view persistence', () => {
+  it.each([
+    [{ code: 'store_unavailable', message: '' }, 'store_unavailable'],
+    ['invalid layout argument', 'invalid layout argument'],
+    [new Error(''), 'No error details were returned.'],
+  ])('keeps useful save failure details and retries the retained state', async (reason, expected) => {
+    const { state, persistence } = setup(); await settle()
+    saveWorktreeViewState.mockRejectedValueOnce(reason)
+    state.value.search = 'retained view'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(persistence.error.value).toContain(expected)
+    await persistence.retry()
+    expect(saveWorktreeViewState).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'retained view' }))
+    expect(persistence.error.value).toBeNull()
+  })
+
   it('does not write initial defaults while restoration is pending', async () => {
     let resolve!: (value: unknown) => void
     getWorktreeViewState.mockImplementation(() => new Promise(done => { resolve = done }))

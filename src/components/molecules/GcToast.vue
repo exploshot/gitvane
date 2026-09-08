@@ -1,0 +1,28 @@
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { TOAST_COPY, TOAST_SUCCESS_MS, useToastStore, type Toast } from '@/stores/toasts'
+const props = defineProps<{ toast: Toast }>()
+const store = useToastStore()
+const hovered = ref(false)
+const focused = ref(false)
+let timer: ReturnType<typeof setTimeout> | null = null
+function clear(): void { if (timer !== null) clearTimeout(timer); timer = null }
+watch([() => props.toast.id, () => props.toast.kind, hovered, focused], () => {
+  clear()
+  if (props.toast.kind === 'success' && !hovered.value && !focused.value) timer = setTimeout(() => store.dismiss(props.toast.id), TOAST_SUCCESS_MS)
+}, { immediate: true })
+function blur(event: FocusEvent): void {
+  if (event.currentTarget instanceof HTMLElement && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+  focused.value = false
+}
+onBeforeUnmount(clear)
+</script>
+<template>
+  <div class="pointer-events-auto flex items-start gap-gc-8 rounded-gc-6 border bg-panel p-gc-12 shadow-lg" :class="toast.kind === 'error' ? 'border-red' : toast.kind === 'warning' ? 'border-amber' : 'border-green'"
+    :role="toast.kind === 'error' ? 'alert' : 'status'" aria-atomic="true" :data-toast-kind="toast.kind"
+    @mouseenter="hovered = true" @mouseleave="hovered = false" @focusin="focused = true" @focusout="blur">
+    <span class="min-w-0 flex-1 break-words text-gc-13 text-tx">{{ toast.message }}</span>
+    <button v-if="toast.action" type="button" class="shrink-0 text-ac underline" :disabled="toast.busy" @click="store.act(toast.id)">{{ toast.action.label }}</button>
+    <button type="button" class="shrink-0 text-tx3" :aria-label="TOAST_COPY.dismiss" @click="store.dismiss(toast.id)">×</button>
+  </div>
+</template>

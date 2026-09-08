@@ -7,4 +7,5 @@ export const VIEW_STATE_COPY = {
   saveFailed: 'Could not save the workspace view.', invalid: 'The saved workspace view is invalid.',
   missing: 'Some saved selections are no longer available and were not restored.',
   retry: 'Retry view storage',
+  errorCode: 'Error code', noErrorDetails: 'No error details were returned.',
 } as const

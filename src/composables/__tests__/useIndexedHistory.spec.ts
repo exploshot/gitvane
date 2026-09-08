@@ -100,7 +100,7 @@ it('automatically recovers a transient index refusal with nonempty range data', 
   scope.stop()
 })
 
-it('bounds automatic status retries and leaves a visible error for manual retry', async () => {
+it('backs off failed indexing and automatically recovers without a button', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: { code: 'ipc', message: 'Index still unavailable' } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
@@ -109,6 +109,9 @@ it('bounds automatic status retries and leaves a visible error for manual retry'
   expect(history.error.value).toBe('Index still unavailable')
   await vi.advanceTimersByTimeAsync(10000)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(4)
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(5)
+  expect(commands.getCommitIndexStatus).toHaveBeenLastCalledWith('/repo', null, true)
   scope.stop()
 })
 

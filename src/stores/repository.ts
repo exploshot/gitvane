@@ -1295,6 +1295,11 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.branches = []
       tab.state.status = null
 
+      // Start the durable index independently of the History view and status scan.
+      // The service deduplicates starts; its latched failures are surfaced by
+      // the indexed-history status reader, which also owns explicit retry.
+      void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).catch(() => undefined)
+
       const changeToken = await fetchRepositoryChangeTokenSeed(repoPath)
 
       const seeded = this.resolveTab(scope)

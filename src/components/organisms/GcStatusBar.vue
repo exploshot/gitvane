@@ -14,7 +14,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
-const { repoPath, loadState, status, currentBranch, watchStatus } = storeToRefs(useRepositoryStore())
+const { repoPath, loadState, status, currentBranch } = storeToRefs(useRepositoryStore())
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { sessionError } = storeToRefs(settings)
@@ -43,11 +43,6 @@ function openSessionSettings(): void {
   shell.openSettings()
 }
 
-function watchStatusLabel(): string {
-  if (watchStatus.value.kind === 'active') return SHELL_COPY.watchActive
-  if (watchStatus.value.kind === 'starting') return SHELL_COPY.watchStarting
-  return SHELL_COPY.watchPolling
-}
 </script>
 
 <template>
@@ -60,7 +55,6 @@ function watchStatusLabel(): string {
       <span v-if="currentBranch && (currentBranch.ahead > 0 || currentBranch.behind > 0)" class="font-mono text-amber">{{ SHELL_COPY.changes(status.entries.length) }}</span>
     </template>
     <span v-else class="truncate font-mono">{{ repoPath ?? SHELL_COPY.noRepository }}</span>
-    <span v-if="!reviewTab && repoPath !== null && watchStatus.kind !== 'idle'" class="truncate" :title="watchStatus.message" :aria-label="watchStatus.message">{{ watchStatusLabel() }}</span>
     <span v-if="sessionError !== null" role="status" data-ui="session-degraded-notice" class="flex shrink-0 items-center gap-gc-7 text-amber">
       <GcIcon name="warning" size="status" />
       <span class="truncate" :title="sessionError">{{ SHELL_COPY.sessionDegraded }}</span>
@@ -69,6 +63,7 @@ function watchStatusLabel(): string {
         <GcIcon name="close" size="tiny" />
       </button>
     </span>
+    <span class="min-w-0 flex-1" aria-hidden="true" />
     <GcTooltip v-if="indexing !== null" v-slot="{ describedBy }" :text="indexingDescription" trigger-class="shrink-0">
       <span tabindex="0" role="progressbar" :aria-label="INDEX_COPY.indexing" :aria-describedby="describedBy"
         :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="indexingPercent ?? undefined" :aria-valuetext="indexingDescription"
@@ -80,6 +75,6 @@ function watchStatusLabel(): string {
         <span class="font-mono">{{ indexingPercent === null ? INDEX_COPY.indexing : `${indexingPercent}%` }}</span>
       </span>
     </GcTooltip>
-    <span class="ml-auto font-mono">{{ SHELL_COPY.encoding }}</span>
+    <span class="font-mono">{{ SHELL_COPY.encoding }}</span>
   </footer>
 </template>

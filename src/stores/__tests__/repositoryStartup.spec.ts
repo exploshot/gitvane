@@ -6,7 +6,7 @@ import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 
-const commands = vi.hoisted(() => ({ getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listDiffFiles: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listDiffFiles: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 it('publishes usable history while status is pending and keeps status errors separate', async () => {
@@ -21,6 +21,7 @@ it('publishes usable history while status is pending and keeps status errors sep
   const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
   const load = store.loadRepository('/repo')
   await flushPromises()
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledWith('/repo', null, false)
   expect(store.loadState).toBe('ready')
   expect(store.commitGraph).toHaveLength(1)
   expect(store.commitGraph[0]?.sha).toBe(childCommit.sha)
@@ -68,4 +69,22 @@ it('keeps deep selections in a bounded separate cache without changing fallback 
   expect(store.indexedCommits).toHaveLength(16)
   expect(store.selectedCommit?.sha).toBe(deep.sha)
   expect(store.commitGraph).toEqual([childCommit])
+})
+
+it('starts indexing on open without waiting for the graph or mounting History', async () => {
+  setActivePinia(createPinia())
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => undefined))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  let finishGraph: (value: unknown) => void = () => { throw new Error('graph not started') }
+  commands.getCommitGraph.mockReturnValue(new Promise(resolve => { finishGraph = resolve }))
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Unavailable' } })
+  const store = useRepositoryStore()
+  const load = store.loadRepository('/automatic-index')
+  await flushPromises()
+  expect(store.loadState).toBe('loading')
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledWith('/automatic-index', null, false)
+  finishGraph({ status: 'ok', data: [] })
+  await load
+  expect(store.loadState).toBe('ready')
 })

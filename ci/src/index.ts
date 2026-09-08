@@ -258,6 +258,14 @@ export class Ci {
   }
 
   @func()
+  async historyIndexTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'history_index::tests'])
+      .stdout()
+  }
+
+  @func()
   async agentqTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return dag.container()
       .from(YOUTRACK_IMAGE)

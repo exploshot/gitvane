@@ -11,7 +11,6 @@ import { clearGraphPins } from '@/composables/graphPin'
 import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
-import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
 import type { ConsequenceBlocker, OperationConsequence, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -124,22 +123,12 @@ describe('GcCommitGraphPanel', () => {
     expect(list.props('selectedWorktree')).toBe('/work/feature')
   })
 
-  it('explains the overflow rail and clears its summary when all lanes fit', async () => {
+  it('has no manual history-loading toolbar', async () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
     await nextTick()
-    const list = wrapper.getComponent({ name: LIST_NAME })
-    list.vm.$emit('overflowLanes', 92)
-    await nextTick()
-    const summary = wrapper.get('[data-graph-overflow-summary]')
-    expect(wrapper.findAll('[data-graph-overflow-summary]')).toHaveLength(1)
-    expect(summary.attributes('tabindex')).toBe('0')
-    expect(summary.text()).toContain(COMMIT_GRAPH_OVERFLOW_COPY.count(92))
-    await summary.trigger('focusin')
-    await nextTick()
-    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(COMMIT_GRAPH_OVERFLOW_COPY.explanation)
-    list.vm.$emit('overflowLanes', 0)
-    await nextTick()
+    expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)
+    expect(wrapper.text()).not.toMatch(/Load more history|Locate commit|Restart history|Cancel loading/)
     expect(wrapper.find('[data-graph-overflow-summary]').exists()).toBe(false)
   })
 

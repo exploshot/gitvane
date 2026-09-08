@@ -612,7 +612,7 @@ fn history_call_scan_includes_free_calls_inside_dispatch_closures() {
 #[test]
 fn history_index_keeps_original_admission_through_background_dispatch() {
     let universe = universe();
-    for name in ["get_commit_index_status", "get_commit_range"] {
+    for name in ["get_commit_index_status", "get_commit_range", "get_commit_position"] {
         let (signature, block) = universe.commands.get(name).expect("registered history command");
         assert!(takes_repository_path(signature));
         assert!(

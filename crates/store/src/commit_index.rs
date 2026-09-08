@@ -7,8 +7,8 @@ use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange};
 
 use crate::schema::{
-    COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_META as META, COMMIT_INDEX_ROWS as ROWS,
-    OLD_COMMIT_INDEX_META, OLD_COMMIT_INDEX_ROWS,
+    COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_META as META, COMMIT_INDEX_POSITIONS as POSITIONS,
+    COMMIT_INDEX_ROWS as ROWS, OLD_COMMIT_INDEX_META, OLD_COMMIT_INDEX_ROWS,
 };
 pub const COMMIT_INDEX_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const COMMIT_INDEX_MAX_NAMESPACES: u64 = 8;
@@ -81,44 +81,48 @@ pub fn begin_commit_index(
     repo_id: &str,
     snapshot: &str,
 ) -> Result<CommitIndexStatus, Error> {
+    begin_commit_index_with_checkpoint(db, repo_id, snapshot, || Ok(()))
+}
+
+pub fn begin_commit_index_with_checkpoint<C>(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    mut checkpoint: C,
+) -> Result<CommitIndexStatus, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
     let key = key(repo_id)?;
     validate_snapshot(snapshot)?;
     let status =
         CommitIndexStatus { snapshot: snapshot.into(), indexed_count: 0, is_complete: false };
     let bytes = encode(&status, MAX_METADATA_BYTES)?;
+    checkpoint()?;
+    evict_commit_index_if_full(db, &key, &mut checkpoint)?;
+    checkpoint()?;
     let write = db.begin_write().map_err(failure)?;
     {
         write.delete_table(OLD_COMMIT_INDEX_ROWS).map_err(failure)?;
         write.delete_table(OLD_COMMIT_INDEX_META).map_err(failure)?;
-        let mut rows = write.open_table(ROWS).map_err(failure)?;
+        write.open_table(ROWS).map_err(failure)?;
         let mut budgets = write.open_table(BYTES).map_err(failure)?;
+        let mut positions = write.open_table(POSITIONS).map_err(failure)?;
         let mut metadata = write.open_table(META).map_err(failure)?;
         let replacing = metadata.get(key.as_slice()).map_err(failure)?.is_some();
+        if !replacing && metadata.len().map_err(failure)? >= COMMIT_INDEX_MAX_NAMESPACES {
+            return Err(failure("commit index capacity changed; retry initialization"));
+        }
         if let Some(value) = metadata.get(key.as_slice()).map_err(failure)? {
             let existing: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
             if existing.snapshot == snapshot {
                 return Ok(existing);
             }
         }
-        if !replacing && metadata.len().map_err(failure)? >= COMMIT_INDEX_MAX_NAMESPACES {
-            let victim = {
-                let mut entries = metadata.iter().map_err(failure)?;
-                let (candidate, _) = entries
-                    .next()
-                    .ok_or_else(|| failure("commit index namespace accounting is inconsistent"))?
-                    .map_err(failure)?;
-                candidate.value().to_vec()
-            };
-            rows.retain_in((victim.as_slice(), 0)..=(victim.as_slice(), u64::MAX), |_, _| false)
-                .map_err(failure)?;
-            metadata.remove(victim.as_slice()).map_err(failure)?;
-            budgets.remove(victim.as_slice()).map_err(failure)?;
+        positions.insert((key.as_slice(), ""), 0).map_err(failure)?;
+        if !replacing {
+            budgets.insert(key.as_slice(), 0).map_err(failure)?;
         }
-        if replacing {
-            rows.retain_in((key.as_slice(), 0)..=(key.as_slice(), u64::MAX), |_, _| false)
-                .map_err(failure)?;
-        }
-        budgets.insert(key.as_slice(), 0).map_err(failure)?;
         metadata.insert(key.as_slice(), bytes.as_slice()).map_err(failure)?;
     }
     write.commit().map_err(failure)?;
@@ -143,7 +147,7 @@ pub fn append_indexed_commits(
             return Err(failure("commit node exceeds JSON byte budget"));
         }
         let bytes = encode(node, MAX_NODE_BYTES)?;
-        bytes_total += bytes.len() as u64;
+        bytes_total += bytes.len() as u64 + node.sha.len() as u64 + 40;
         if bytes_total > MAX_BATCH_BYTES {
             return Err(failure("commit index chunk exceeds byte budget"));
         }
@@ -173,14 +177,42 @@ pub fn append_indexed_commits(
             .map_err(failure)?
             .ok_or_else(|| failure("commit index byte accounting missing"))?
             .value();
-        let total = used
-            .checked_add(bytes_total)
-            .filter(|total| *total <= COMMIT_INDEX_MAX_BYTES)
-            .ok_or_else(|| failure("commit index namespace exceeds byte budget"))?;
+        let mut total = used;
         let mut rows = write.open_table(ROWS).map_err(failure)?;
+        let mut positions = write.open_table(POSITIONS).map_err(failure)?;
+        let covered =
+            positions.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
         for (offset, bytes) in encoded.iter().enumerate() {
-            rows.insert((key.as_slice(), start + offset as u64), bytes.as_slice())
+            let ordinal = start + offset as u64;
+            if let Some(old) = rows.remove((key.as_slice(), ordinal)).map_err(failure)? {
+                total = total
+                    .checked_sub(old.value().len() as u64)
+                    .ok_or_else(|| failure("commit index byte accounting underflow"))?;
+                let node: CommitNode = decode(old.value(), MAX_NODE_BYTES)?;
+                let old_position = positions
+                    .get((key.as_slice(), node.sha.as_str()))
+                    .map_err(failure)?
+                    .map(|value| value.value());
+                if old_position == Some(ordinal) {
+                    positions.remove((key.as_slice(), node.sha.as_str())).map_err(failure)?;
+                    total = total
+                        .checked_sub(node.sha.len() as u64 + 40)
+                        .ok_or_else(|| failure("commit index byte accounting underflow"))?;
+                }
+            }
+            rows.insert((key.as_slice(), ordinal), bytes.as_slice()).map_err(failure)?;
+            let previous = positions
+                .insert((key.as_slice(), nodes[offset].sha.as_str()), ordinal)
                 .map_err(failure)?;
+            let added = bytes.len() as u64
+                + if previous.is_none() { nodes[offset].sha.len() as u64 + 40 } else { 0 };
+            total = total
+                .checked_add(added)
+                .filter(|total| *total <= COMMIT_INDEX_MAX_BYTES)
+                .ok_or_else(|| failure("commit index namespace exceeds byte budget"))?;
+        }
+        if start == 0 || covered == Some(start) {
+            positions.insert((key.as_slice(), ""), end).map_err(failure)?;
         }
         budgets.insert(key.as_slice(), total).map_err(failure)?;
         current.indexed_count = end;
@@ -303,26 +335,14 @@ pub fn finish_commit_index(
             decode(value.value(), MAX_METADATA_BYTES)?
         };
         require_snapshot(&current, snapshot)?;
-        let mut rows = write.open_table(ROWS).map_err(failure)?;
-        let mut removed_bytes = 0_u64;
-        rows.retain_in(
-            (key.as_slice(), current.indexed_count)..=(key.as_slice(), u64::MAX),
-            |_, bytes| {
-                removed_bytes = removed_bytes.saturating_add(bytes.len() as u64);
-                false
-            },
-        )
-        .map_err(failure)?;
-        let mut budgets = write.open_table(BYTES).map_err(failure)?;
-        let used = budgets
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index byte accounting missing"))?
-            .value();
-        let remaining = used
-            .checked_sub(removed_bytes)
-            .ok_or_else(|| failure("commit index byte accounting underflow"))?;
-        budgets.insert(key.as_slice(), remaining).map_err(failure)?;
+        let mut positions = write.open_table(POSITIONS).map_err(failure)?;
+        let coverage =
+            positions.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
+        if let Some(coverage) = coverage {
+            positions
+                .insert((key.as_slice(), ""), coverage.min(current.indexed_count))
+                .map_err(failure)?;
+        }
         current.is_complete = true;
         let bytes = encode(&current, MAX_METADATA_BYTES)?;
         metadata.insert(key.as_slice(), bytes.as_slice()).map_err(failure)?;
@@ -330,4 +350,226 @@ pub fn finish_commit_index(
     }
     write.commit().map_err(failure)?;
     Ok(status)
+}
+
+pub fn get_commit_position<C>(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    sha: &str,
+    mut checkpoint: C,
+) -> Result<Option<u64>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(failure("invalid commit SHA"));
+    }
+    let sha = sha.to_ascii_lowercase();
+    checkpoint()?;
+    let key = key(repo_id)?;
+    let (candidate, covered, indexed) = {
+        let read = db.begin_read().map_err(failure)?;
+        let metadata = read.open_table(META).map_err(failure)?;
+        let value = metadata
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index has not begun"))?;
+        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+        require_snapshot(&status, snapshot)?;
+        let lookup = match read.open_table(POSITIONS) {
+            Ok(table) => {
+                let candidate = table
+                    .get((key.as_slice(), sha.as_str()))
+                    .map_err(failure)?
+                    .map(|value| value.value());
+                let covered =
+                    table.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
+                (candidate, covered, status.indexed_count)
+            }
+            Err(redb::TableError::TableDoesNotExist(_)) => (None, None, status.indexed_count),
+            Err(error) => return Err(failure(error)),
+        };
+        lookup
+    };
+    if let Some(position) = candidate.filter(|position| *position < indexed) {
+        checkpoint()?;
+        let range = get_commit_range(db, repo_id, snapshot, position, 1)?;
+        if range.nodes.first().is_some_and(|node| node.sha == sha) {
+            return Ok(Some(position));
+        }
+    }
+    let mut start = covered.map_or(0, |count| count).min(indexed);
+    while start < indexed {
+        checkpoint()?;
+        let read = db.begin_read().map_err(failure)?;
+        let metadata = read.open_table(META).map_err(failure)?;
+        let value = metadata
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index has not begun"))?;
+        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+        require_snapshot(&status, snapshot)?;
+        let rows = read.open_table(ROWS).map_err(failure)?;
+        let end = start.saturating_add(u64::from(COMMIT_INDEX_MAX_RANGE)).min(indexed);
+        for record in rows.range((key.as_slice(), start)..(key.as_slice(), end)).map_err(failure)? {
+            checkpoint()?;
+            let (row_key, value) = record.map_err(failure)?;
+            if row_key.value() != (key.as_slice(), start) {
+                return Err(failure("commit index row is missing or out of order"));
+            }
+            let node: CommitNode = decode(value.value(), MAX_NODE_BYTES)?;
+            if node.sha == sha {
+                return Ok(Some(start));
+            }
+            start += 1;
+        }
+        if start != end {
+            return Err(failure("commit index row is missing"));
+        }
+    }
+    checkpoint()?;
+    let current = get_commit_index_status(db, repo_id)?
+        .ok_or_else(|| failure("commit index has not begun"))?;
+    require_snapshot(&current, snapshot)?;
+    Ok(None)
+}
+
+pub fn cleanup_commit_index_batch(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+) -> Result<bool, Error> {
+    cleanup_commit_index_key(db, &key(repo_id)?, Some(snapshot))
+}
+
+fn cleanup_commit_index_key(
+    db: &Database,
+    key: &[u8; 32],
+    snapshot: Option<&str>,
+) -> Result<bool, Error> {
+    let write = db.begin_write().map_err(failure)?;
+    let more;
+    {
+        let metadata = write.open_table(META).map_err(failure)?;
+        let value = metadata.get(key.as_slice()).map_err(failure)?;
+        let start = if let Some(snapshot) = snapshot {
+            let value = value.ok_or_else(|| failure("commit index has not begun"))?;
+            let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+            require_snapshot(&status, snapshot)?;
+            if !status.is_complete {
+                return Err(failure("cannot reclaim an incomplete history index"));
+            }
+            status.indexed_count
+        } else {
+            if value.is_some() {
+                return Err(failure("evicted history index was reopened"));
+            }
+            0
+        };
+        let mut rows = write.open_table(ROWS).map_err(failure)?;
+        let ordinals = rows
+            .range((key.as_slice(), start)..=(key.as_slice(), u64::MAX))
+            .map_err(failure)?
+            .take(256)
+            .map(|item| item.map(|(key, _)| key.value().1))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(failure)?;
+        more = ordinals.len() == 256;
+        let mut positions = write.open_table(POSITIONS).map_err(failure)?;
+        let mut removed = 0u64;
+        for ordinal in ordinals {
+            let old = rows
+                .remove((key.as_slice(), ordinal))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit cleanup row disappeared"))?;
+            removed += old.value().len() as u64;
+            let node: CommitNode = decode(old.value(), MAX_NODE_BYTES)?;
+            let position = positions
+                .get((key.as_slice(), node.sha.as_str()))
+                .map_err(failure)?
+                .map(|value| value.value());
+            if position == Some(ordinal) {
+                positions.remove((key.as_slice(), node.sha.as_str())).map_err(failure)?;
+                removed += node.sha.len() as u64 + 40;
+            }
+        }
+        let mut budgets = write.open_table(BYTES).map_err(failure)?;
+        let used = budgets
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index byte accounting missing"))?
+            .value();
+        let remaining = used
+            .checked_sub(removed)
+            .ok_or_else(|| failure("commit index byte accounting underflow"))?;
+        budgets.insert(key.as_slice(), remaining).map_err(failure)?;
+    }
+    write.commit().map_err(failure)?;
+    Ok(more)
+}
+
+fn evict_commit_index_if_full<C>(
+    db: &Database,
+    incoming: &[u8; 32],
+    checkpoint: &mut C,
+) -> Result<(), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    let write = db.begin_write().map_err(failure)?;
+    let victim;
+    {
+        let mut metadata = write.open_table(META).map_err(failure)?;
+        let budgets = write.open_table(BYTES).map_err(failure)?;
+        let mut orphan = None;
+        for record in budgets.iter().map_err(failure)? {
+            let (key, _) = record.map_err(failure)?;
+            if metadata.get(key.value()).map_err(failure)?.is_none() {
+                orphan = Some(<[u8; 32]>::try_from(key.value()).map_err(failure)?);
+                break;
+            }
+        }
+        if let Some(orphan) = orphan {
+            victim = orphan;
+        } else {
+            if metadata.get(incoming.as_slice()).map_err(failure)?.is_some()
+                || metadata.len().map_err(failure)? < COMMIT_INDEX_MAX_NAMESPACES
+            {
+                return Ok(());
+            }
+            victim = {
+                let mut entries = metadata.iter().map_err(failure)?;
+                let (key, _) = entries
+                    .next()
+                    .ok_or_else(|| failure("commit index namespace accounting is inconsistent"))?
+                    .map_err(failure)?;
+                <[u8; 32]>::try_from(key.value()).map_err(failure)?
+            };
+        }
+        metadata.remove(victim.as_slice()).map_err(failure)?;
+    }
+    write.commit().map_err(failure)?;
+    loop {
+        checkpoint()?;
+        if !cleanup_commit_index_key(db, &victim, None)? {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let write = db.begin_write().map_err(failure)?;
+    {
+        let metadata = write.open_table(META).map_err(failure)?;
+        if metadata.get(victim.as_slice()).map_err(failure)?.is_some() {
+            return Err(failure("evicted history index was reopened"));
+        }
+        write
+            .open_table(POSITIONS)
+            .map_err(failure)?
+            .remove((victim.as_slice(), ""))
+            .map_err(failure)?;
+        write.open_table(BYTES).map_err(failure)?.remove(victim.as_slice()).map_err(failure)?;
+    }
+    write.commit().map_err(failure)?;
+    evict_commit_index_if_full(db, incoming, checkpoint)
 }

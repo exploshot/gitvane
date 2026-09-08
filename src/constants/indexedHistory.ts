@@ -2,13 +2,15 @@ export const INDEX_SELECTED_CACHE_LIMIT = 16
 export const INDEX_STATUS_RETRIES = 3
 export const INDEX_RETRY_MULTIPLIER = 2
 export const INDEX_COPY = {
+  commitNotInIndex: 'The selected commit is not reachable in the current history filter.',
+  invalidPosition: 'Invalid indexed commit position',
   invalidRange: 'Invalid indexed history range',
   rangeUnavailable: 'History range unavailable',
   invalidStatus: 'Invalid history index status',
   indexUnavailable: 'History index unavailable',
-  indexed: 'commits indexed',
+  indexed: 'unique commits indexed',
   indexing: 'Indexing…',
-  indexingDetail: 'Preparing the full history for scrolling. You can keep browsing.',
+  indexingDetail: 'Counts commits across the current history’s branches and tags, counting each commit once. You can keep browsing.',
   retry: 'Retry',
   history: 'Indexed commit history',
   loadingCommit: 'Loading commit',

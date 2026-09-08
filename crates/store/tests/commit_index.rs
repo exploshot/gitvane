@@ -137,7 +137,7 @@ fn byte_budget_refusal_is_atomic_and_oversized_nodes_are_rejected() {
         0
     );
     begin_commit_index(&db, "repo", "replacement").expect("reset budget");
-    append_indexed_commits(&db, "repo", "replacement", 0, &[node(2)]).expect("new budget usable");
+    assert!(append_indexed_commits(&db, "repo", "replacement", 0, &[node(2)]).is_err());
 }
 
 #[test]
@@ -154,6 +154,7 @@ fn replaced_snapshot_physically_removes_stale_tail() {
     begin_commit_index(&db, "repo", "new").expect("replace");
     append_indexed_commits(&db, "repo", "new", 0, &[node(4)]).expect("one row");
     finish_commit_index(&db, "repo", "new").expect("finish");
+    while store::cleanup_commit_index_batch(&db, "repo", "new").expect("bounded cleanup") {}
     let read = db.begin_read().expect("read");
     let rows = read
         .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
@@ -221,5 +222,180 @@ fn json_bounded_ranges_return_ordered_prefixes_and_preserve_metadata() {
     assert_eq!(
         serde_json::to_value(actual).expect("actual"),
         serde_json::to_value(nodes).expect("expected")
+    );
+}
+
+#[test]
+fn positions_are_snapshot_scoped_and_legacy_fallback_is_cancellable() {
+    use redb::TableDefinition;
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    begin_commit_index(&db, "repo", "one").expect("begin");
+    let nodes: Vec<_> = (0..5_002).map(node).collect();
+    append_indexed_commits(&db, "repo", "one", 0, &nodes).expect("append");
+    let mut checks = 0;
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "one", &node(5_001).sha, || {
+            checks += 1;
+            Ok(())
+        })
+        .expect("reverse lookup"),
+        Some(5_001)
+    );
+    assert!(checks <= 3);
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "one", &node(9_999).sha, || Ok(()))
+            .expect("not indexed"),
+        None
+    );
+    assert!(store::get_commit_position(&db, "repo", "stale", &node(1).sha, || Ok(())).is_err());
+    let write = db.begin_write().expect("legacy write");
+    write
+        .delete_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v2"))
+        .expect("remove additive table");
+    write.commit().expect("legacy fixture");
+    let mut checkpoints = 0;
+    let cancelled = store::get_commit_position(&db, "repo", "one", &node(5_001).sha, || {
+        checkpoints += 1;
+        if checkpoints == 10 {
+            Err(shared_errors::Error::Validation { reason: "cancel lookup".into() })
+        } else {
+            Ok(())
+        }
+    })
+    .expect_err("cancel legacy scan");
+    assert!(cancelled.to_string().contains("cancel lookup"));
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "one", &node(5_001).sha, || Ok(()))
+            .expect("legacy second chunk"),
+        Some(5_001)
+    );
+    begin_commit_index(&db, "repo", "two").expect("reset");
+    append_indexed_commits(&db, "repo", "two", 0, &[node(7)]).expect("new generation");
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "two", &node(5_001).sha, || Ok(()))
+            .expect("old SHA absent"),
+        None
+    );
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "two", &node(7).sha, || Ok(()))
+            .expect("new position"),
+        Some(0)
+    );
+    assert!(store::get_commit_position(&db, "repo", "one", &node(7).sha, || Ok(())).is_err());
+}
+
+#[test]
+fn finishing_a_shorter_index_removes_reverse_tail_and_its_byte_charge() {
+    use bincode::Options;
+    use redb::TableDefinition;
+    use sha2::{Digest, Sha256};
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    begin_commit_index(&db, "repo", "s").expect("begin");
+    let nodes: Vec<_> = (0..3).map(node).collect();
+    append_indexed_commits(&db, "repo", "s", 0, &nodes).expect("append");
+    let digest = Sha256::digest(b"repo");
+    let write = db.begin_write().expect("truncate metadata");
+    {
+        let mut metadata = write
+            .open_table(TableDefinition::<&[u8], &[u8]>::new("commit_repo_index_meta_v2"))
+            .expect("metadata");
+        let status = shared_types::CommitIndexStatus {
+            snapshot: "s".into(),
+            indexed_count: 1,
+            is_complete: false,
+        };
+        let bytes = bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialize(&status)
+            .expect("encode");
+        metadata.insert(&digest[..], bytes.as_slice()).expect("short population");
+    }
+    write.commit().expect("fixture");
+    finish_commit_index(&db, "repo", "s").expect("finish");
+    while store::cleanup_commit_index_batch(&db, "repo", "s").expect("bounded cleanup") {}
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "s", &node(2).sha, || Ok(())).expect("tail gone"),
+        None
+    );
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "s", &node(0).sha, || Ok(()))
+            .expect("head remains"),
+        Some(0)
+    );
+    let read = db.begin_read().expect("read");
+    let positions = read
+        .open_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v2"))
+        .expect("positions");
+    assert_eq!(positions.get((&digest[..], "")).expect("coverage").expect("marker").value(), 1);
+    let budget = read
+        .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+        .expect("budget");
+    let expected = bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .serialized_size(&nodes[0])
+        .expect("size")
+        + nodes[0].sha.len() as u64
+        + 40;
+    assert_eq!(budget.get(&digest[..]).expect("used").expect("entry").value(), expected);
+}
+
+#[test]
+fn reset_reuses_physical_rows_and_cleanup_is_bounded_and_restartable() {
+    use redb::{ReadableTableMetadata, TableDefinition};
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("index.redb");
+    let db = redb::Database::create(&path).expect("db");
+    begin_commit_index(&db, "repo", "old").expect("begin");
+    append_indexed_commits(&db, "repo", "old", 0, &(0..700).map(node).collect::<Vec<_>>())
+        .expect("old rows");
+    let mut checkpoints = 0;
+    store::begin_commit_index_with_checkpoint(&db, "repo", "new", || {
+        checkpoints += 1;
+        Ok(())
+    })
+    .expect("logical reset");
+    assert_eq!(checkpoints, 2);
+    {
+        let read = db.begin_read().expect("read");
+        let rows = read
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+            .expect("rows");
+        assert_eq!(rows.len().expect("physical rows"), 700);
+    }
+    assert!(get_commit_range(&db, "repo", "old", 0, 1).is_err());
+    assert!(get_commit_range(&db, "repo", "new", 0, 1).expect("empty generation").nodes.is_empty());
+    append_indexed_commits(&db, "repo", "new", 0, &[node(999)]).expect("replace first");
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "new", &node(0).sha, || Ok(())).expect("stale SHA"),
+        None
+    );
+    assert_eq!(
+        store::get_commit_position(&db, "repo", "new", &node(699).sha, || Ok(()))
+            .expect("stale tail"),
+        None
+    );
+    finish_commit_index(&db, "repo", "new").expect("publish completion");
+    assert!(store::cleanup_commit_index_batch(&db, "repo", "new").expect("first batch"));
+    {
+        let read = db.begin_read().expect("read");
+        let rows = read
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+            .expect("rows");
+        assert_eq!(rows.len().expect("bounded deletion"), 444);
+    }
+    drop(db);
+    let db = redb::Database::open(path).expect("reopen");
+    assert!(begin_commit_index(&db, "repo", "new").expect("resume complete").is_complete);
+    while store::cleanup_commit_index_batch(&db, "repo", "new").expect("resume cleanup") {}
+    let read = db.begin_read().expect("read");
+    let rows = read
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v2"))
+        .expect("rows");
+    assert_eq!(rows.len().expect("reclaimed"), 1);
+    assert_eq!(
+        get_commit_range(&db, "repo", "new", 0, 1).expect("new row").nodes[0].sha,
+        node(999).sha
     );
 }

@@ -1,6 +1,14 @@
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
+
+async function pointer(element: Element, type: string, pointerId: number, coordinate: number): Promise<void> {
+  const event = new MouseEvent(type, { button: 0, clientX: coordinate, clientY: coordinate, bubbles: true })
+  Object.defineProperty(event, 'pointerId', { value: pointerId })
+  element.dispatchEvent(event)
+  await nextTick()
+}
 
 describe('pane resizing', () => {
   it('bounds keyboard resizing and exposes the current accessible value', async () => {
@@ -20,16 +28,16 @@ describe('pane resizing', () => {
     const wrapper = mount(GcResizeHandle, { props: { modelValue: 220.4, min: 160, max: 420, label: 'Pane', axis, direction } })
     const capture = vi.fn()
     Object.defineProperty(wrapper.element, 'setPointerCapture', { value: capture })
-    await wrapper.trigger('pointerdown', { button: 0, pointerId: 7, clientX: 10.25, clientY: 10.25 })
+    await pointer(wrapper.element, 'pointerdown', 7, 10.25)
     expect(capture).toHaveBeenCalledWith(7)
-    await wrapper.trigger('pointermove', { pointerId: 8, clientX: 99.5, clientY: 99.5 })
+    await pointer(wrapper.element, 'pointermove', 8, 99.5)
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     for (const coordinate of [11.5, 10000.75, -10000.75]) {
-      await wrapper.trigger('pointermove', { pointerId: 7, clientX: coordinate, clientY: coordinate })
+      await pointer(wrapper.element, 'pointermove', 7, coordinate)
     }
     expect(wrapper.emitted('update:modelValue')).toEqual(expected.map(value => [value]))
-    await wrapper.trigger('pointerup', { pointerId: 7 })
-    await wrapper.trigger('pointermove', { pointerId: 7, clientX: 40.5, clientY: 40.5 })
+    await pointer(wrapper.element, 'pointerup', 7, 11.5)
+    await pointer(wrapper.element, 'pointermove', 7, 40.5)
     expect(wrapper.emitted('update:modelValue')).toHaveLength(3)
     wrapper.unmount()
   })

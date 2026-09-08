@@ -10,6 +10,7 @@ import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 export const INDEX_CACHE_LIMIT = 5000
 export const INDEX_PREFETCH = 500
 export const INDEX_RANGE_LIMIT = 1024
+export const INDEX_RECOVERY_MS = 30_000
 export const INDEX_POLL_MS = 300
 export const INDEX_TRACK_LIMIT = 4_000_000
 export const INDEX_ROW_HEIGHT = COMMIT_ROW_HEIGHT_PX
@@ -55,6 +56,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let statusFailures = 0
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+  let rangeTimer: ReturnType<typeof setTimeout> | null = null
   let frame: number | null = null
   let desired = { first: 0, count: 60 }
   let busy = false
@@ -108,6 +110,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     } finally {
       if (owned === generation) {
         busy = false
+        if (rangeError.value !== null && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
         if (token !== snapshot.value || desired.first !== viewportFirst || desired.count !== viewportCount
           || (progressed && missingRange() !== null)) schedule()
       }
@@ -124,9 +127,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function retryStatus(owned: number): void {
     if (progressPath !== null) progress.fail(progressPath, progressOwner)
     statusFailures += 1
-    if (statusFailures > INDEX_STATUS_RETRIES || disposed || owned !== generation) return
-    const delay = INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (statusFailures - 1)
-    timer = setTimeout(() => { timer = null; void status(owned) }, delay)
+    if (disposed || owned !== generation) return
+    const recover = statusFailures > INDEX_STATUS_RETRIES
+    const delay = recover ? INDEX_RECOVERY_MS : INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (statusFailures - 1)
+    timer = setTimeout(() => { timer = null; void status(owned, recover) }, delay)
   }
   async function status(owned: number, retryFailed = false): Promise<void> {
     const repo = path.value
@@ -160,6 +164,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (progressPath !== null) progress.release(progressPath, progressOwner)
     progressPath = path.value
     if (progressPath !== null) progress.claim(progressPath, progressOwner)
+    if (rangeTimer !== null) clearTimeout(rangeTimer)
+    rangeTimer = null
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
@@ -173,6 +179,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   onScopeDispose(() => {
     disposed = true; generation += 1
     if (progressPath !== null) progress.release(progressPath, progressOwner)
+    if (rangeTimer !== null) clearTimeout(rangeTimer)
+    rangeTimer = null
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })

@@ -27,8 +27,8 @@ describe('GcStatusBar', () => {
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
     expect(wrapper.get('.truncate').text()).toBe(SHELL_COPY.noRepository)
-    expect(wrapper.get('footer').element.children).toHaveLength(2)
-    expect(wrapper.get('.ml-auto').text()).toBe(SHELL_COPY.encoding)
+    expect(wrapper.get('footer').element.children).toHaveLength(3)
+    expect(wrapper.get('footer > :last-child').text()).toBe(SHELL_COPY.encoding)
 
     repository.$patch({
       loadState: 'ready',
@@ -38,8 +38,8 @@ describe('GcStatusBar', () => {
 
     expect(wrapper.getComponent(GcBranchChip).text()).toBe('main')
     expect(wrapper.getComponent(GcAheadBehind).text()).toBe(SHELL_COPY.clean)
-    expect(wrapper.get('.ml-auto').text()).toBe(SHELL_COPY.encoding)
-    expect(wrapper.get('footer').element.children).toHaveLength(3)
+    expect(wrapper.get('footer > :last-child').text()).toBe(SHELL_COPY.encoding)
+    expect(wrapper.get('footer').element.children).toHaveLength(4)
   })
 
   it('surfaces a degraded session indicator shell-wide and clears it once persistence recovers', async () => {

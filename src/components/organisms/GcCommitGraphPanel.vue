@@ -6,9 +6,6 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
-import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
-import { INDEX_COPY } from '@/constants/indexedHistory'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import type { CommitNode } from '@/types/generated/bindings'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
@@ -34,14 +31,13 @@ import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphMinimumWidth, useGraphColumns } from '@/composables/useGraphColumns'
 import { collectGraphWorktrees } from '@/composables/useGraphWorktrees'
-import { graphSeedFilterFor, seedGraphFilter } from '@/composables/graphSeedFilter'
-import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
+import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
-import { GRAPH_PAGES } from '@/constants/graphPages'
+import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
@@ -206,24 +202,16 @@ async function submitPrompt(): Promise<void> {
   if (succeeded) prompt.value = null
 }
 const pages = useGraphPages()
-const seedFilter = computed(() => graphSeedFilterFor(store.repoPath))
-function clearSeedFilter(): void { if (store.repoPath !== null) seedGraphFilter(store.repoPath, null) }
-const missingReveal = computed(() => {
-  const target = props.revealTarget
-  return target?.kind === 'commit' && !store.commitGraph.some(node => node.sha === target.sha) ? target.sha : null
+const toasts = useToastStore()
+watch(pages.error, error => {
+  if (error !== null) toasts.show({ key: `history-pages:${store.repoPath}`, kind: 'error', message: error })
 })
-async function locate(): Promise<void> {
-  const target = missingReveal.value
-  if (target !== null && await pages.loadMore(target)) {
-    if (props.revealTarget?.kind === 'commit' && props.revealTarget.sha === target) void store.selectCommit(target)
-  }
-}
+const seedFilter = computed(() => graphSeedFilterFor(store.repoPath))
 const { commitGraph, refsBySha, selectedSha, loadState, status, repoPath, worktreeRows, worktreeLoadState, stagingError } = storeToRefs(store)
 const { widths, requiredRail, availableWidth, resize } = useGraphColumns()
 const panelRef = ref<HTMLElement | null>(null)
 let resizeObserver: ResizeObserver | null = null
 const scrollbarWidth = ref(0)
-const overflowLanes = ref(0)
 watch([panelRef, scrollbarWidth], ([panel]) => {
   resizeObserver?.disconnect()
   resizeObserver = null
@@ -240,6 +228,8 @@ const worktrees = computed(() => loadState.value === 'ready' ? collectGraphWorkt
 ) : [])
 function rememberIndexedNode(node: CommitNode): void {
   store.rememberIndexedCommit(node)
+  if (props.revealTarget?.kind === 'commit' && props.revealTarget.sha === node.sha
+    && (store.selectedSha !== node.sha || store.commitDiffLoadState === 'idle')) void store.selectCommit(node.sha)
 }
 function onSelect(sha: string): void {
   emit('select', sha)
@@ -249,25 +239,9 @@ function onSelect(sha: string): void {
 
 <template>
   <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg">
-    <div class="flex shrink-0 items-center gap-gc-8 border-b border-bd px-gc-8 text-gc-12">
-      <span v-if="query.trim()">{{ INDEX_COPY.loadedSearch }}</span>
-      <span v-if="seedFilter !== null" :title="GRAPH_SEED_FILTER.hint" data-ui="graph-seed-filter">
-        {{ seedFilter.soloRef === null ? `${GRAPH_SEED_FILTER.hidden}: ${seedFilter.hiddenRefs.length}` : `${GRAPH_SEED_FILTER.solo}: ${seedFilter.soloRef}` }}
-        <button @click="clearSeedFilter">{{ GRAPH_SEED_FILTER.clear }}</button>
-      </span>
-      <button v-if="pages.more.value" :disabled="pages.busy.value || loadState !== 'ready'" @click="pages.loadMore()">{{ GRAPH_PAGES.more }}</button>
-      <button v-if="pages.busy.value" @click="pages.cancel()">{{ GRAPH_PAGES.cancel }}</button>
-      <button v-if="missingReveal !== null" :disabled="pages.busy.value || loadState !== 'ready'" @click="locate">{{ GRAPH_PAGES.locate }}</button>
-      <GcTooltip v-if="overflowLanes > 0" v-slot="{ describedBy }" :text="COMMIT_GRAPH_OVERFLOW_COPY.explanation">
-        <span tabindex="0" data-graph-overflow-summary :aria-describedby="describedBy" class="whitespace-nowrap text-amber">◇ {{ COMMIT_GRAPH_OVERFLOW_COPY.count(overflowLanes) }}</span>
-      </GcTooltip>
-      <span v-if="pages.message.value" role="status">{{ pages.message.value }}</span>
-      <button v-if="pages.error.value" :disabled="pages.busy.value || loadState !== 'ready'" @click="pages.restart">{{ GRAPH_PAGES.restart }}</button>
-      <span v-if="pages.error.value" role="alert" class="text-red">{{ pages.error.value }}</span>
-    </div>
     <div class="flex min-h-0 flex-1 flex-col" :style="{ minWidth: `${graphMinimumWidth(widths) + scrollbarWidth}px` }">
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
-      <GcIndexedCommitGraph v-if="repoPath !== null && !query.trim() && revealTarget === null" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter"
+      <GcIndexedCommitGraph v-if="repoPath !== null && !query.trim()" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget"
         :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
         :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha"
         @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @scrollbar-width="scrollbarWidth = $event" />
@@ -277,7 +251,7 @@ function onSelect(sha: string): void {
           @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @commit-action="actOnCommit"
           :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
-          @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" @overflow-lanes="overflowLanes = $event" />
+          @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
       </GcCommitGraphView>
     </div>
     <div v-if="commits.error.value !== null || commits.notice.value !== null" class="flex shrink-0 items-center gap-gc-8 border-t border-bd px-gc-8 py-gc-4 text-gc-12">

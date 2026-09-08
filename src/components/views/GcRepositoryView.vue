@@ -246,7 +246,11 @@ function selectRef(sha: string): void {
   diffClosed.value = false
   search.value = ''
   graphReveal.value = { kind: 'commit', sha }
-  if (repository.selectedSha !== sha || repository.commitDiffLoadState === 'error' || repository.commitDiffLoadState === 'idle') {
+  const loaded = repository.commitGraph.some(node => node.sha === sha) || repository.indexedCommits.some(node => node.sha === sha)
+  if (!loaded) {
+    repository.resetCommitDiff()
+    repository.selectedSha = sha
+  } else if (repository.selectedSha !== sha || repository.commitDiffLoadState === 'error' || repository.commitDiffLoadState === 'idle') {
     void repository.selectCommit(sha)
   }
 }

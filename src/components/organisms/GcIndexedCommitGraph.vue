@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, toRef, watch } from 'vue'
 
+import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
+import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { INDEX_COPY } from '@/constants/indexedHistory'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
@@ -12,10 +14,12 @@ import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRe
 import type { CommitActionRequest } from '@/constants/commitActions'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
+import { useToastStore } from '@/stores/toasts'
 import { useIndexedHistory, useIndexedScrollAnchor, logicalScroll, physicalScroll, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT } from '@/composables/useIndexedHistory'
 import type { BranchRef, CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const props = defineProps<{
+  revealTarget?: GraphRevealTarget | null
   repositoryKey: string | null; contextKey: string; seedFilter: GraphSeedFilter | null
   commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null
   now: number; widths: GraphColumnWidths; worktrees: readonly GraphWorktree[]; selectedWorktree: string | null
@@ -24,6 +28,12 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha.keys()], props.worktrees.map(tree => [tree.path, tree.headOid])]))
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'))
+const toasts = useToastStore()
+watch(history.error, error => {
+  const key = `history-index:${props.repositoryKey}`
+  if (error !== null) toasts.show({ key, kind: 'error', message: error })
+  else toasts.remove(key)
+})
 const container = ref<HTMLElement | null>(null)
 const scroll = ref(0)
 const viewport = ref(560)
@@ -72,6 +82,29 @@ const scrollbar = useScrollbarWidth(container, element => { viewport.value = ele
 watch(scrollbar, width => emit('scrollbarWidth', width), { immediate: true })
 watch([first, visibleCount, () => history.indexedCount.value], () => history.request(Math.max(0, first.value - props.worktrees.length), visibleCount.value), { immediate: true })
 watch(() => props.contextKey, () => { scroll.value = 0; focused.value = 0; if (container.value !== null) container.value.scrollTop = 0 })
+const revealSha = computed(() => props.revealTarget?.kind === 'commit' ? props.revealTarget : null)
+function revealRow(index: number): void {
+  focused.value = index
+  scroll.value = physicalScroll(Math.max(0, (index - 1) * INDEX_ROW_HEIGHT), count.value, viewport.value)
+  if (container.value !== null) container.value.scrollTop = scroll.value
+  history.request(Math.max(0, index - props.worktrees.length - 1), visibleCount.value)
+}
+useIndexedCommitReveal(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete, revealSha,
+  index => revealRow(index + props.worktrees.length), message => {
+    const key = `history-reveal:${props.repositoryKey}`
+    if (message === null) toasts.remove(key)
+    else toasts.show({ key, kind: 'error', message })
+  })
+watch([() => props.revealTarget, () => props.worktrees, container], ([target, worktrees, element]) => {
+  if (target?.kind !== 'worktree' || element === null) return
+  const index = worktrees.findIndex(tree => tree.path === target.path)
+  if (index >= 0) revealRow(index)
+}, { immediate: true })
+watch([history.nodes, revealSha], ([nodes, target]) => {
+  if (target === null) return
+  const node = [...nodes.values()].find(node => node.sha === target.sha)
+  if (node !== undefined) emit('hydrate', node)
+})
 function select(node: CommitNode): void { emit('hydrate', node); emit('select', node.sha) }
 function action(node: CommitNode, request: CommitActionRequest): void { emit('hydrate', node); emit('commitAction', request) }
 function onFocus(event: FocusEvent): void {
@@ -108,10 +141,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div v-if="history.error.value" class="flex shrink-0 gap-gc-8 px-gc-8 text-gc-11 text-tx3">
-      <button @click="history.retry">{{ INDEX_COPY.retry }}: {{ history.error.value }}</button>
-    </div>
-    <GcCommitGraphList v-if="history.indexedCount.value === 0 && commits.length > 0" :commits="commits" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktrees="worktrees" :selected-worktree="selectedWorktree" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @select="emit('select', $event)" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)" @scrollbar-width="emit('scrollbarWidth', $event)" />
+    <GcCommitGraphList v-if="history.indexedCount.value === 0 && commits.length > 0" suppress-reveal-notice :reveal-target="revealTarget" :commits="commits" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktrees="worktrees" :selected-worktree="selectedWorktree" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @select="emit('select', $event)" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)" @scrollbar-width="emit('scrollbarWidth', $event)" />
     <div v-else ref="container" data-ui="indexed-history-scroll" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" @scroll="scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus">
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
         <GcCommitGraphCanvas v-for="segment in graphSegments" :key="segment.start" class="absolute z-[1] pointer-events-none" :rows="segment.rows" :edge-rows="segment.rows" :row-offset="segment.start" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + segment.start * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />

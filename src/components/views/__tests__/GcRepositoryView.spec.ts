@@ -211,16 +211,18 @@ describe('GcRepositoryView', () => {
     expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: rootCommit.sha })
   })
 
-  it('retries the current commit after an unavailable parent cleared its diff', async () => {
+  it('keeps an unloaded parent pending and permits selecting a loaded commit again', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', commitGraph: [childCommit], selectedSha: childCommit.sha,
       commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], commitDiffLoadState: 'ready' })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
     await nextTick()
     await wrapper.get('[data-parent-sha] [data-ui="commit-hash.reveal"]').trigger('click')
-    expect(store.commitDiffLoadState).toBe('error')
-    expect(store.selectedSha).toBe(childCommit.sha)
-    await wrapper.get('[data-commit-sha] [data-ui="commit-hash.reveal"]').trigger('click')
+    expect(store.commitDiffLoadState).toBe('idle')
+    expect(store.commitDiffError).toBeNull()
+    expect(store.selectedSha).toBe(childCommit.parents[0])
+    expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.parents[0] })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
     await flushPromises()
     expect(commands.listDiffFiles).toHaveBeenCalledOnce()
     expect(store.commitDiffLoadState).toBe('ready')

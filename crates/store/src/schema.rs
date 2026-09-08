@@ -136,3 +136,6 @@ pub const OLD_COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("commit_index_v1");
 pub const OLD_COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("commit_repo_index_meta_v1");
+
+pub const COMMIT_INDEX_POSITIONS: TableDefinition<(&[u8], &str), u64> =
+    TableDefinition::new("commit_index_positions_v2");

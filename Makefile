@@ -79,6 +79,10 @@ test-tauri-mcp:
 check-tauri-mcp:
 	$(DAGGER_RUN) tauri-mcp-rust --source=.
 
+.PHONY: test-history-index
+test-history-index:
+	$(DAGGER_RUN) history-index-tests --source=.
+
 test-fe:
 	$(DAGGER_RUN) vitest --source=.
 

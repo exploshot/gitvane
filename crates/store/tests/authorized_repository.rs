@@ -1,4 +1,4 @@
-use redb::{ReadableTable, ReadableTableMetadata, TableHandle};
+use redb::{ReadableTableMetadata, TableHandle};
 use shared_types::RepositoryIdentity;
 use std::path::PathBuf;
 

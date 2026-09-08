@@ -15,7 +15,7 @@ const MAX_ERROR_CHARACTERS: usize = 256;
 const COALESCE_INTERVAL: Duration = Duration::from_millis(200);
 pub const REPOSITORY_INVALIDATED_EVENT: &str = "repository-invalidated";
 const MAX_OWNER_ID_LENGTH: usize = 128;
-const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = [b'-', b'_'];
+const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
 
 #[derive(Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

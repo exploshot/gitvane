@@ -58,12 +58,10 @@ pub fn list_authorized_repositories(database: &Database) -> Result<Vec<Authorize
 pub fn remove_authorized_repository(database: &Database, identity: &str) -> Result<bool> {
     validate_identity(identity)?;
     let transaction = database.begin_write().map_err(grant_error("begin_write"))?;
-    let removed = {
-        let mut table = transaction
-            .open_table(AUTHORIZED_REPOSITORY_TABLE)
-            .map_err(grant_error("open_table"))?;
-        table.remove(identity).map_err(grant_error("remove"))?.is_some()
-    };
+    let mut table =
+        transaction.open_table(AUTHORIZED_REPOSITORY_TABLE).map_err(grant_error("open_table"))?;
+    let removed = table.remove(identity).map_err(grant_error("remove"))?.is_some();
+    drop(table);
     transaction.commit().map_err(grant_error("commit"))?;
     Ok(removed)
 }

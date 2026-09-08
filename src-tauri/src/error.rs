@@ -1,7 +1,7 @@
 use serde::Serialize;
 use specta::Type;
 
-#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
     Repo,
@@ -17,6 +17,8 @@ pub enum IpcErrorCode {
     Agent,
     Ipc,
     Validation,
+    RepositoryUriInvalid,
+    RepositoryEndpointUnsupported,
     GitDirectoryAccessRefused,
     NonRegularFileAccessRefused,
     ExecutableFileAccessRefused,
@@ -51,7 +53,7 @@ pub enum IpcErrorCode {
     Unknown,
 }
 
-#[derive(Debug, Serialize, Type)]
+#[derive(Debug, PartialEq, Eq, Serialize, Type)]
 pub struct IpcError {
     pub code: IpcErrorCode,
     pub message: String,
@@ -74,6 +76,11 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::Agent { .. } => IpcErrorCode::Agent,
             shared_errors::Error::Ipc { .. } => IpcErrorCode::Ipc,
             shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,
+            shared_errors::Error::RepositoryUriInvalid { .. } => IpcErrorCode::RepositoryUriInvalid,
+            shared_errors::Error::RepositoryEndpointUnsupported { .. } => {
+                IpcErrorCode::RepositoryEndpointUnsupported
+            }
+            shared_errors::Error::RepositoryNotInSession { .. } => IpcErrorCode::Repo,
             shared_errors::Error::GitDirectoryAccessRefused { .. } => {
                 IpcErrorCode::GitDirectoryAccessRefused
             }

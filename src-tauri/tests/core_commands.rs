@@ -11,11 +11,22 @@ fn git(path: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+fn enroll(path: &std::path::Path) {
+    let identity = ngg::ipc::dispatch::repository_identity_from_directory(path).unwrap();
+    ngg::ipc::dispatch::grant_repository_identity(
+        identity,
+        path,
+        ngg::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
+}
+
 #[tokio::test]
 async fn desktop_commands_stage_commit_amend_and_manage_a_branch() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     git(path, &["init", "-b", "main"]);
+    enroll(path);
     let repo_path = path.to_str().unwrap().to_owned();
     std::fs::write(path.join("file.txt"), "first\n").unwrap();
     stage_file(repo_path.clone(), "file.txt".into()).await.unwrap();
@@ -63,9 +74,10 @@ async fn invalid_repository_and_unsafe_branch_input_return_typed_errors() {
     )
     .await
     .unwrap_err();
-    assert!(matches!(error.code, ngg::error::IpcErrorCode::Repo));
+    assert!(matches!(error.code, ngg::error::IpcErrorCode::RepositoryUriInvalid));
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init", "-b", "main"]);
+    enroll(directory.path());
     let error = delete_branch(
         directory.path().to_str().unwrap().into(),
         BranchDeleteRequest { branch_name: "../HEAD".into() },

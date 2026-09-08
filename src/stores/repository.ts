@@ -34,6 +34,19 @@ import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcE
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
+// NGG-240: per-tab native-watch status; GcStatusBar reads the active tab's
+// projection of this field, never a module-level singleton.
+export type RepositoryWatchStatusKind = 'idle' | 'starting' | 'active' | 'polling'
+
+export interface RepositoryWatchStatus {
+  kind: RepositoryWatchStatusKind
+  message: string
+}
+
+function idleWatchStatus(): RepositoryWatchStatus {
+  return { kind: 'idle', message: '' }
+}
+
 interface RepositoryRefreshEntry {
   repoPath: string
   loadGeneration: number
@@ -91,6 +104,7 @@ export interface RepositoryTabState {
   commitGraph: CommitNode[]
   branches: BranchRef[]
   status: RepositoryStatus | null
+  watchStatus: RepositoryWatchStatus
 }
 
 export interface RepositoryTabHandles {
@@ -156,6 +170,7 @@ function initialTabState(): RepositoryTabState {
     commitGraph: [],
     branches: [],
     status: null,
+    watchStatus: idleWatchStatus(),
   }
 }
 
@@ -207,6 +222,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     commitGraph: source.commitGraph,
     branches: source.branches,
     status: source.status,
+    watchStatus: source.watchStatus,
   }
 }
 
@@ -395,6 +411,12 @@ export const useRepositoryStore = defineStore('repository', {
       const handles = this.tabHandles[tabId]
       if (state === undefined || handles === undefined) return null
       return { state, handles }
+    },
+    setTabWatchStatus(tabId: TabId, status: RepositoryWatchStatus): boolean {
+      const tab = this.resolveTab(tabId)
+      if (tab === null) return false
+      tab.state.watchStatus = status
+      return true
     },
     registerTab(tabId: TabId): boolean {
       if (this.activeTabId === tabId || this.tabStates[tabId] !== undefined) return false

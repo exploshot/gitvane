@@ -8,9 +8,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
-
-const { open } = vi.hoisted(() => ({ open: vi.fn() }))
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open }))
+import { commands } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks() })
@@ -77,12 +75,12 @@ describe('GcRepositorySwitchers', () => {
 
   it('offers the folder picker and preserves state on cancellation', async () => {
     const { wrapper, store } = mountSwitchers()
-    open.mockResolvedValue(null)
+    const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: null })
     const load = vi.spyOn(store, 'loadRepository')
     await wrapper.get('[data-ui="repo.switch"]').trigger('click')
     popup().querySelector<HTMLButtonElement>('footer button')!.click()
     await flushPromises()
-    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).not.toHaveBeenCalled()
   })
 

@@ -1,6 +1,8 @@
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+pub mod common;
 
+use std::path::{Path, PathBuf};
+
+use common::scratch_repo_path;
 use git2::{Repository, Signature};
 use git_engine::list_branches;
 
@@ -9,10 +11,8 @@ struct TestDirectory {
 }
 
 impl TestDirectory {
-    fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("ngg-git-engine-{timestamp}-{}", std::process::id()));
+    fn new(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let path = scratch_repo_path(name);
         std::fs::create_dir(&path)?;
         Ok(Self { path })
     }
@@ -38,7 +38,7 @@ fn create_commit(repo: &Repository) -> Result<git2::Commit<'_>, git2::Error> {
 
 #[test]
 fn annotated_tag_uses_its_tagged_commit() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = TestDirectory::new()?;
+    let directory = TestDirectory::new("annotated-tag-uses-its-tagged-commit")?;
     let repo = Repository::init(directory.path())?;
     let commit = create_commit(&repo)?;
     let expected = commit.id().to_string();
@@ -59,7 +59,8 @@ fn annotated_tag_uses_its_tagged_commit() -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn non_commit_tag_is_skipped_while_commit_refs_remain_available(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let directory = TestDirectory::new()?;
+    let directory =
+        TestDirectory::new("non-commit-tag-is-skipped-while-commit-refs-remain-available")?;
     let repo = Repository::init(directory.path())?;
     let expected = create_commit(&repo)?.id().to_string();
     let blob_id = repo.blob(b"not a commit")?;

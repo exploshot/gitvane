@@ -38,6 +38,8 @@ tauri-plugin-single-instance = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+syn = { workspace = true }
+proc-macro2 = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 tokio-tungstenite = { workspace = true }
 

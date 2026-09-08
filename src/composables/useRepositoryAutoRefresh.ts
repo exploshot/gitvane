@@ -1,11 +1,12 @@
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import type { WatchStopHandle } from 'vue'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
-import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
+import type { RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError } from '@/types/generated/bindings'
@@ -17,16 +18,7 @@ interface RepositoryChangeToken {
 }
 
 type PollReason = 'restart' | 'reconcile' | 'native'
-
-const repositoryChangeTokens = new WeakMap<object, Map<TabId, RepositoryChangeToken>>()
-
-function changeTokens(store: object): Map<TabId, RepositoryChangeToken> {
-  const existing = repositoryChangeTokens.get(store)
-  if (existing !== undefined) return existing
-  const created = new Map<TabId, RepositoryChangeToken>()
-  repositoryChangeTokens.set(store, created)
-  return created
-}
+type RepositoryStore = ReturnType<typeof useRepositoryStore>
 
 function refreshError(reason: unknown): IpcError {
   if (typeof reason === 'object' && reason !== null && 'code' in reason && 'message' in reason
@@ -36,93 +28,102 @@ function refreshError(reason: unknown): IpcError {
   return { code: 'ipc', message: reason instanceof Error ? reason.message : REFRESH_COPY.failed }
 }
 
-export function useRepositoryAutoRefresh() {
-  const store = useRepositoryStore()
-  let mounted = false
+interface TabController {
+  wake: () => void
+  poll: (trigger: PollReason) => Promise<void>
+  destroy: () => void
+}
+
+// NGG-240: one controller per open tab, independent of which tab is active —
+// switching the active tab starts and stops nothing, and a background tab's
+// watch survives it becoming inactive.
+function createTabController(store: RepositoryStore, tabId: TabId): TabController {
+  let alive = true
   let generation = 0
   let running: number | null = null
   let pendingInvalidation = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const tokens = changeTokens(store)
-  const nativeWatch = useRepositoryWatch(computed(() => store.repoPath), computed(() => store.loadGeneration), () => {
+  let accepted: RepositoryChangeToken | null = null
+
+  const repoPath = computed(() => store.resolveTab(tabId)?.state.repoPath ?? null)
+  const loadGeneration = computed(() => store.resolveTab(tabId)?.handles.loadGeneration ?? 0)
+  const loadState = computed(() => store.resolveTab(tabId)?.state.loadState ?? 'idle')
+  const watchKind = computed<RepositoryWatchStatusKind>(() => store.resolveTab(tabId)?.state.watchStatus.kind ?? 'idle')
+
+  const nativeWatch = useRepositoryWatch(tabId, repoPath, loadGeneration, () => {
     pendingInvalidation = true
     if (running !== generation) void poll('native')
   })
-  function tabKey(): TabId { return store.activeTabId ?? UNATTACHED_TAB_KEY }
-  function forgetClosedTabs(): void {
-    const live = new Set<TabId>([...Object.keys(store.tabStates), tabKey()])
-    for (const key of [...tokens.keys()]) if (!live.has(key)) tokens.delete(key)
-  }
+
   function clearTimer(): void { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
   function visible(): boolean { return document.visibilityState !== 'hidden' }
   function schedule(): void {
     clearTimer()
-    if (mounted && visible() && store.repoPath !== null && store.loadState === 'ready') {
-      const interval = nativeWatch.status.value.kind === 'active'
-        ? REPOSITORY_REFRESH.reconciliationMs : REPOSITORY_REFRESH.intervalMs
+    if (alive && visible() && repoPath.value !== null && loadState.value === 'ready') {
+      const interval = watchKind.value === 'active' ? REPOSITORY_REFRESH.reconciliationMs : REPOSITORY_REFRESH.intervalMs
       timer = setTimeout(() => { void poll('reconcile') }, interval)
     }
   }
   async function poll(trigger: PollReason): Promise<void> {
     const current = generation
-    const path = store.repoPath
-    if (!mounted || !visible() || path === null || store.loadState !== 'ready' || running === current) return
-    const key = tabKey()
-    const loadGeneration = store.loadGeneration
-    const known = tokens.get(key)
-    const accepted = known?.repoPath === path && known.loadGeneration === loadGeneration ? known.token : null
+    const path = repoPath.value
+    if (!alive || !visible() || path === null || loadState.value !== 'ready' || running === current) return
+    const generationAtStart = loadGeneration.value
+    const acceptedToken = accepted?.repoPath === path && accepted.loadGeneration === generationAtStart ? accepted.token : null
     running = current
-    const nativeInvalidation = pendingInvalidation && nativeWatch.status.value.kind === 'active'
+    const nativeInvalidation = pendingInvalidation && watchKind.value === 'active'
     pendingInvalidation = false
     clearTimer()
     try {
       if (nativeInvalidation) {
-        const refreshed = await store.refreshRepository()
-        if (refreshed && mounted && current === generation && path === store.repoPath) {
-          tokens.delete(key)
+        const refreshed = await store.refreshRepository(tabId)
+        if (refreshed && alive && current === generation && path === repoPath.value) {
+          accepted = null
           void nativeWatch.rebuild()
         }
         return
       }
       const result = await commands.getRepositoryChangeToken(path)
-      if (!mounted || !visible() || current !== generation || path !== store.repoPath) return
+      if (!alive || !visible() || current !== generation || path !== repoPath.value) return
       if (result.status === 'error') throw result.error
       if (!isRepositoryChangeToken(result.data)) {
         throw { code: 'validation', message: REFRESH_COPY.invalid }
       }
-      if (trigger === 'reconcile' || result.data !== accepted || store.refreshState === 'error') {
-        const refreshed = await store.refreshRepository()
-        if (refreshed && mounted && current === generation && path === store.repoPath) {
-          tokens.set(key, { repoPath: path, loadGeneration, token: result.data })
-          if (accepted !== null && result.data !== accepted && nativeWatch.status.value.kind === 'active') void nativeWatch.rebuild()
+      const tab = store.resolveTab(tabId)
+      if (trigger === 'reconcile' || result.data !== acceptedToken || tab?.state.refreshState === 'error') {
+        const refreshed = await store.refreshRepository(tabId)
+        if (refreshed && alive && current === generation && path === repoPath.value) {
+          accepted = { repoPath: path, loadGeneration: generationAtStart, token: result.data }
+          if (acceptedToken !== null && result.data !== acceptedToken && watchKind.value === 'active') void nativeWatch.rebuild()
         }
       }
     } catch (reason: unknown) {
-      if (mounted && current === generation && path === store.repoPath) {
-        store.refreshError = refreshError(reason)
-        store.refreshState = 'error'
+      if (alive && current === generation && path === repoPath.value) {
+        const tab = store.resolveTab(tabId)
+        if (tab !== null) {
+          tab.state.refreshError = refreshError(reason)
+          tab.state.refreshState = 'error'
+        }
       }
     } finally {
       if (running === current) running = null
       if (current === generation) {
-        if (pendingInvalidation && mounted && visible()) void poll('native')
+        if (pendingInvalidation && alive && visible()) void poll('native')
         else schedule()
       }
     }
   }
   function seedAcceptedToken(): void {
-    const path = store.repoPath
-    if (path === null || store.loadState !== 'ready' || !isRepositoryChangeToken(store.loadChangeToken)) return
-    const key = tabKey()
-    const loadGeneration = store.loadGeneration
-    const known = tokens.get(key)
-    if (known?.repoPath === path && known.loadGeneration === loadGeneration) return
-    tokens.set(key, { repoPath: path, loadGeneration, token: store.loadChangeToken })
+    const tab = store.resolveTab(tabId)
+    const path = repoPath.value
+    if (tab === null || path === null || tab.state.loadState !== 'ready' || !isRepositoryChangeToken(tab.state.loadChangeToken)) return
+    const generationNow = loadGeneration.value
+    if (accepted?.repoPath === path && accepted.loadGeneration === generationNow) return
+    accepted = { repoPath: path, loadGeneration: generationNow, token: tab.state.loadChangeToken }
   }
   function restart(): void {
     generation += 1
     pendingInvalidation = false
-    forgetClosedTabs()
     seedAcceptedToken()
     clearTimer()
     void poll('restart')
@@ -131,21 +132,71 @@ export function useRepositoryAutoRefresh() {
     if (visible()) void poll('reconcile')
     else clearTimer()
   }
-  watch(() => [store.activeTabId, store.repoPath, store.loadGeneration, store.loadState], restart)
-  watch(() => nativeWatch.status.value.kind, schedule)
-  onMounted(() => {
-    mounted = true
-    window.addEventListener('focus', wake)
-    document.addEventListener('visibilitychange', wake)
-    restart()
-  })
-  onBeforeUnmount(() => {
-    mounted = false
-    store.cancelRepositoryRefresh()
+
+  const stopWatchers: WatchStopHandle[] = [
+    watch([repoPath, loadGeneration, loadState], restart),
+    watch(watchKind, schedule),
+  ]
+
+  restart()
+
+  function destroy(): void {
+    alive = false
+    store.cancelRepositoryRefresh(tabId)
     generation += 1
     clearTimer()
-    window.removeEventListener('focus', wake)
-    document.removeEventListener('visibilitychange', wake)
+    for (const stopWatcher of stopWatchers) stopWatcher()
+    nativeWatch.stop()
+  }
+
+  return { wake, poll, destroy }
+}
+
+export function useRepositoryAutoRefresh() {
+  const store = useRepositoryStore()
+  const controllers = new Map<TabId, TabController>()
+
+  function liveTabIds(): TabId[] {
+    const ids = new Set<TabId>(Object.keys(store.tabStates))
+    if (store.activeTabId !== null) ids.add(store.activeTabId)
+    return [...ids]
+  }
+  function syncControllers(): void {
+    const live = new Set(liveTabIds())
+    for (const [tabId, controller] of controllers) {
+      if (!live.has(tabId)) {
+        controller.destroy()
+        controllers.delete(tabId)
+      }
+    }
+    for (const tabId of live) {
+      if (!controllers.has(tabId)) controllers.set(tabId, createTabController(store, tabId))
+    }
+  }
+  function wakeAll(): void {
+    for (const controller of controllers.values()) controller.wake()
+  }
+  function onFocus(): void { wakeAll() }
+  function onVisibility(): void { wakeAll() }
+
+  const stopTabWatcher = watch(() => [store.activeTabId, ...Object.keys(store.tabStates)].join(','), syncControllers, { immediate: true })
+
+  onMounted(() => {
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
   })
-  return { refresh: (): Promise<void> => poll('reconcile'), watcherStatus: nativeWatch.status }
+  onBeforeUnmount(() => {
+    window.removeEventListener('focus', onFocus)
+    document.removeEventListener('visibilitychange', onVisibility)
+    stopTabWatcher()
+    for (const controller of controllers.values()) controller.destroy()
+    controllers.clear()
+  })
+
+  return {
+    refresh: (): Promise<void> => {
+      const controller = store.activeTabId !== null ? controllers.get(store.activeTabId) : undefined
+      return controller !== undefined ? controller.poll('reconcile') : Promise.resolve()
+    },
+  }
 }

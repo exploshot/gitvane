@@ -2797,6 +2797,7 @@ version = "0.1.0"
 dependencies = [
  "git-engine",
  "notify",
+ "proc-macro2",
  "providers",
  "serde",
  "serde_json",
@@ -2805,6 +2806,7 @@ dependencies = [
  "specta",
  "specta-typescript",
  "store",
+ "syn 2.0.119",
  "tauri",
  "tauri-build",
  "tauri-plugin-deep-link",
@@ -4491,7 +4493,9 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "shared-errors",
  "specta",
+ "tempfile",
 ]
 
 [[package]]

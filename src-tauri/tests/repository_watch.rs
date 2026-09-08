@@ -3,7 +3,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use ngg::repository_watch::RepositoryWatchService;
+use ngg::repository_watch::{RepositoryWatchService, MAX_SUBSCRIPTIONS};
 
 fn git(path: &Path, args: &[&str]) {
     let result = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
@@ -18,8 +18,8 @@ fn native_watcher_emits_scoped_events_and_stops_after_unsubscribe() {
     let service = RepositoryWatchService::new(move |event| {
         sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
     });
-    service.reset_owner("main").unwrap();
-    let request = service.begin_subscription("main").unwrap();
+    service.reset_owner("main", "main").unwrap();
+    let request = service.begin_subscription("main").unwrap().unwrap();
     let subscription = service.subscribe(request, directory.path().to_str().unwrap(), 7).unwrap();
     assert!(subscription.watched_directories >= 2);
     for index in 0..20 {
@@ -63,12 +63,14 @@ fn repeated_document_reload_reclaims_native_watchers_without_frontend_unmount() 
     git(directory.path(), &["init"]);
     let service = RepositoryWatchService::new(|_| Ok(()));
     for generation in 0..32 {
-        service.reset_owner("main").unwrap();
-        let request = service.begin_subscription("main").unwrap();
+        service.reset_owner("main", "main").unwrap();
+        let request = service.begin_subscription("main").unwrap().unwrap();
         service.subscribe(request, directory.path().to_str().unwrap(), generation).unwrap();
     }
-    service.unsubscribe_owner("main").unwrap();
-    assert!(service.begin_subscription("main").is_err());
+    let released = service.release_window("main").unwrap();
+    assert_eq!(released, 1);
+    assert_eq!(service.owner_count().unwrap(), 0);
+    assert!(service.begin_subscription("main").unwrap().is_none());
 }
 
 #[test]
@@ -79,11 +81,11 @@ fn superseded_async_subscription_cannot_replace_the_new_active_watcher() {
     let service = RepositoryWatchService::new(move |event| {
         sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
     });
-    service.reset_owner("main").unwrap();
-    let first = service.begin_subscription("main").unwrap();
+    service.reset_owner("main", "main").unwrap();
+    let first = service.begin_subscription("main").unwrap().unwrap();
     let previous = service.subscribe(first, directory.path().to_str().unwrap(), 1).unwrap();
-    let stale = service.begin_subscription("main").unwrap();
-    let latest = service.begin_subscription("main").unwrap();
+    let stale = service.begin_subscription("main").unwrap().unwrap();
+    let latest = service.begin_subscription("main").unwrap().unwrap();
     let active = service.subscribe(latest, directory.path().to_str().unwrap(), 3).unwrap();
     assert!(service.subscribe(stale, directory.path().to_str().unwrap(), 2).is_err());
     service.unsubscribe("main", previous.subscription).unwrap();
@@ -100,19 +102,19 @@ fn close_and_reload_invalidate_pending_requests_without_resurrecting_owners() {
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);
     let service = RepositoryWatchService::new(|_| Ok(()));
-    service.reset_owner("main").unwrap();
-    let before_close = service.begin_subscription("main").unwrap();
-    service.unsubscribe_owner("main").unwrap();
+    service.reset_owner("main", "main").unwrap();
+    let before_close = service.begin_subscription("main").unwrap().unwrap();
+    service.release_window("main").unwrap();
     assert!(service.subscribe(before_close, directory.path().to_str().unwrap(), 1).is_err());
-    assert!(service.begin_subscription("main").is_err());
-    service.reset_owner("main").unwrap();
-    let before_reload = service.begin_subscription("main").unwrap();
-    service.reset_owner("main").unwrap();
+    assert!(service.begin_subscription("main").unwrap().is_none());
+    service.reset_owner("main", "main").unwrap();
+    let before_reload = service.begin_subscription("main").unwrap().unwrap();
+    service.reset_owner("main", "main").unwrap();
     assert!(service.subscribe(before_reload, directory.path().to_str().unwrap(), 2).is_err());
-    let current = service.begin_subscription("main").unwrap();
+    let current = service.begin_subscription("main").unwrap().unwrap();
     service.subscribe(current, directory.path().to_str().unwrap(), 3).unwrap();
     service.shutdown().unwrap();
-    assert!(service.reset_owner("main").is_err());
+    assert!(service.reset_owner("main", "main").is_err());
 }
 
 #[test]
@@ -123,15 +125,139 @@ fn one_window_cannot_unsubscribe_another_windows_watcher() {
     let service = RepositoryWatchService::new(move |event| {
         sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
     });
-    service.reset_owner("main").unwrap();
-    service.reset_owner("other").unwrap();
-    let request = service.begin_subscription("other").unwrap();
+    service.reset_owner("main", "main").unwrap();
+    service.reset_owner("other", "other").unwrap();
+    let request = service.begin_subscription("other").unwrap().unwrap();
     let active = service.subscribe(request, directory.path().to_str().unwrap(), 4).unwrap();
     service.unsubscribe("main", active.subscription).unwrap();
-    service.unsubscribe_owner("main").unwrap();
+    let released = service.release_window("main").unwrap();
+    assert_eq!(released, 1, "releasing one window must not release the other window's owner");
+    assert_eq!(service.owner_count().unwrap(), 1);
     while receiver.try_recv().is_ok() {}
     std::fs::write(directory.path().join("other.txt"), "other watcher").unwrap();
     let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(event.subscription, active.subscription);
+    service.shutdown().unwrap();
+}
+
+// NGG-240 unit C1: two topbar tabs share one Tauri window ("main"), so the
+// owner key must be the tab id, not the window label, or a second tab evicts
+// the first tab's watcher.
+
+#[test]
+fn distinct_tab_ids_in_one_window_hold_independent_subscriptions() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("main", "tab-a").unwrap();
+    let request_a = service.begin_subscription("tab-a").unwrap().unwrap();
+    let tab_a = service.subscribe(request_a, directory.path().to_str().unwrap(), 1).unwrap();
+    service.reset_owner("main", "tab-b").unwrap();
+    let request_b = service.begin_subscription("tab-b").unwrap().unwrap();
+    let tab_b = service.subscribe(request_b, directory.path().to_str().unwrap(), 2).unwrap();
+    assert_ne!(tab_a.subscription, tab_b.subscription);
+    let expected_active_subscriptions = 2;
+    assert_eq!(service.active_subscription_count().unwrap(), expected_active_subscriptions);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn subscribing_tab_b_does_not_evict_or_alter_tab_a() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("main", "tab-a").unwrap();
+    let request_a = service.begin_subscription("tab-a").unwrap().unwrap();
+    let tab_a = service.subscribe(request_a, directory.path().to_str().unwrap(), 1).unwrap();
+    service.reset_owner("main", "tab-b").unwrap();
+    let request_b = service.begin_subscription("tab-b").unwrap().unwrap();
+    service.subscribe(request_b, directory.path().to_str().unwrap(), 2).unwrap();
+    let expected_active_subscriptions = 2;
+    assert_eq!(service.active_subscription_count().unwrap(), expected_active_subscriptions);
+    assert!(service.unsubscribe("tab-a", tab_a.subscription).is_ok());
+    let remaining_after_removing_tab_a = 1;
+    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_a);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn unsubscribing_tab_a_leaves_tab_b_subscription_intact() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("main", "tab-a").unwrap();
+    let request_a = service.begin_subscription("tab-a").unwrap().unwrap();
+    let tab_a = service.subscribe(request_a, directory.path().to_str().unwrap(), 1).unwrap();
+    service.reset_owner("main", "tab-b").unwrap();
+    let request_b = service.begin_subscription("tab-b").unwrap().unwrap();
+    let tab_b = service.subscribe(request_b, directory.path().to_str().unwrap(), 2).unwrap();
+    service.unsubscribe("tab-a", tab_a.subscription).unwrap();
+    let remaining_after_removing_tab_a = 1;
+    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_a);
+    assert!(service.unsubscribe("tab-b", tab_b.subscription).is_ok());
+    let remaining_after_removing_tab_b = 0;
+    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_b);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn malformed_or_over_long_tab_id_is_refused() {
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    let over_long_tab_id = "x".repeat(200);
+    assert!(service.reset_owner("main", &over_long_tab_id).is_err());
+    assert!(service.begin_subscription(&over_long_tab_id).is_err());
+    let path_traversal_tab_id = "../../etc/passwd";
+    assert!(service.reset_owner("main", path_traversal_tab_id).is_err());
+    assert!(service.reset_owner(path_traversal_tab_id, "tab-legitimate-1").is_err());
+    let embedded_separator_tab_id = "tab a";
+    assert!(service.reset_owner("main", embedded_separator_tab_id).is_err());
+    let empty_tab_id = "";
+    assert!(service.reset_owner("main", empty_tab_id).is_err());
+    assert!(service.reset_owner("main", "tab-legitimate-1").is_ok());
+}
+
+#[test]
+fn tab_churn_beyond_the_owner_capacity_still_admits_a_new_subscription() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    let churn = MAX_SUBSCRIPTIONS + 4;
+    assert!(churn > MAX_SUBSCRIPTIONS, "the churn loop must exceed the owner capacity");
+    for index in 0..churn {
+        let tab = format!("tab-{index}");
+        service.reset_owner("main", &tab).unwrap();
+        let request = service.begin_subscription(&tab).unwrap().unwrap();
+        let subscription =
+            service.subscribe(request, directory.path().to_str().unwrap(), 1).unwrap();
+        service.unsubscribe(&tab, subscription.subscription).unwrap();
+        assert!(service.owner_count().unwrap() <= MAX_SUBSCRIPTIONS);
+    }
+    assert_eq!(service.owner_count().unwrap(), 0, "closing a tab must retire its owner entry");
+
+    service.reset_owner("main", "tab-final").unwrap();
+    let request = service.begin_subscription("tab-final").unwrap().unwrap();
+    service.subscribe(request, directory.path().to_str().unwrap(), 2).unwrap();
+    assert_eq!(service.active_subscription_count().unwrap(), 1);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn an_idle_owner_is_evicted_before_a_live_one_when_capacity_is_reached() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("main", "tab-live").unwrap();
+    let request = service.begin_subscription("tab-live").unwrap().unwrap();
+    let live = service.subscribe(request, directory.path().to_str().unwrap(), 1).unwrap();
+
+    let idle = MAX_SUBSCRIPTIONS + 4;
+    assert!(idle > MAX_SUBSCRIPTIONS, "the idle loop must exceed the owner capacity");
+    for index in 0..idle {
+        service.reset_owner("main", &format!("tab-idle-{index}")).unwrap();
+    }
+    assert_eq!(service.owner_count().unwrap(), MAX_SUBSCRIPTIONS);
+    assert_eq!(service.active_subscription_count().unwrap(), 1);
+    service.unsubscribe("tab-live", live.subscription).unwrap();
+    assert_eq!(service.active_subscription_count().unwrap(), 0);
     service.shutdown().unwrap();
 }

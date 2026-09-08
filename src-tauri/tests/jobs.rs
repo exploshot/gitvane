@@ -292,6 +292,17 @@ async fn abandoning_a_queued_future_records_cancellation_and_releases_admission(
 }
 
 #[cfg(unix)]
+fn enroll(path: &std::path::Path) {
+    let identity = ngg::ipc::dispatch::repository_identity_from_directory(path).unwrap();
+    ngg::ipc::dispatch::grant_repository_identity(
+        identity,
+        path,
+        ngg::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn queued_repository_alias_retarget_is_rejected_before_mutation() {
     use ngg::ipc::dispatch::{poll_job, run_repository_job, run_repository_operation};
@@ -305,6 +316,8 @@ async fn queued_repository_alias_retarget_is_rejected_before_mutation() {
     std::fs::create_dir(&second_path).unwrap();
     git(&first_path, &["init"]);
     git(&second_path, &["init"]);
+    enroll(&first_path);
+    enroll(&second_path);
     std::os::unix::fs::symlink(&first_path, &alias).unwrap();
     let (started, entered) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();

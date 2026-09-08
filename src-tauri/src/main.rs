@@ -53,6 +53,7 @@ mod mcp {
 
 const NORMAL_EXIT_CODE: i32 = 0;
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
+const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
 
 fn main() {
     let runtime = match tokio::runtime::Runtime::new() {
@@ -84,7 +85,7 @@ fn main() {
                     .app_handle()
                     .try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
                 {
-                    if let Err(error) = service.reset_owner(webview.window().label()) {
+                    if let Err(error) = service.release_window(webview.window().label()) {
                         eprintln!("repository watcher reload cleanup failed: {error}");
                     }
                 }
@@ -106,10 +107,6 @@ fn main() {
                         .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
                 },
             )));
-            for label in app.webview_windows().keys() {
-                app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
-                    .reset_owner(label)?;
-            }
             let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
             app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
             let store_handle = Arc::new(store::open_app_store(&app_data_dir)?);
@@ -136,6 +133,12 @@ fn main() {
                     }
                 });
             }
+            let seed = ngg::ipc::seed_repository_scope(store_handle.as_ref())?;
+            eprintln!(
+                "{REPOSITORY_SCOPE_SEED_PREFIX}: restored={} unavailable={} \
+                 mismatched={} unreadable={}",
+                seed.restored, seed.unavailable, seed.mismatched, seed.unreadable
+            );
             let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
             app.manage(Arc::new(graph_cache));
             let store_managed = app.manage(store_handle);
@@ -224,7 +227,7 @@ fn main() {
             if let Some(service) =
                 app.try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
             {
-                if let Err(error) = service.unsubscribe_owner(&label) {
+                if let Err(error) = service.release_window(&label) {
                     eprintln!("repository watcher window cleanup failed: {error}");
                 }
             }

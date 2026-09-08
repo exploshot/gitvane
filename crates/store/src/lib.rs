@@ -1,3 +1,4 @@
+mod authorized_repository;
 mod cache_retention;
 mod commit_graph;
 mod commit_nodes;
@@ -10,6 +11,12 @@ mod secure_fs;
 mod sql;
 mod view_state;
 
+pub use authorized_repository::{
+    load_authorized_repositories, record_authorized_repository, remove_authorized_repository,
+    AuthorizedRepositoryGrant, AuthorizedRepositoryLoad, AUTHORIZED_REPOSITORY_ENCODING_VERSION,
+    AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
+    AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
+};
 pub use commit_graph::{
     get_commit_graph, put_commit_graph, GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES,
 };
@@ -26,9 +33,10 @@ pub use recovery::{
 };
 pub use schema::{
     commit_graph_cache_key, worktree_view_state_key, APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE,
-    CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE, COMMIT_GRAPH_CACHE_TABLE,
-    COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME,
-    WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
+    AUTHORIZED_REPOSITORY_TABLE, CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
+    SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
+    WORKTREE_VIEW_STATE_TABLE,
 };
 pub use view_state::{
     get_worktree_view_state, load_worktree_view_states, put_worktree_view_state,

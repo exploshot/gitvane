@@ -6,8 +6,6 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { open } from '@tauri-apps/plugin-dialog'
-
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import {
@@ -22,8 +20,7 @@ import {
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
+import { commands } from '@/types/generated/bindings'
 
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
@@ -335,7 +332,7 @@ describe('GcWorkspaceTabs', () => {
     const workspace = useWorkspaceStore(pinia)
     const repository = useRepositoryStore(pinia)
     const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
-    vi.mocked(open).mockResolvedValue(PICKED_REPO)
+    const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: { kind: 'local', path: PICKED_REPO } })
     workspace.openRepositoryTab(FIRST_REPO)
     const countBefore = workspace.tabCount
     expect(workspace.repositoryTabFor(PICKED_REPO)).toBeNull()
@@ -344,8 +341,7 @@ describe('GcWorkspaceTabs', () => {
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
 
-    expect(open).toHaveBeenCalledTimes(1)
-    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    expect(openRepository).toHaveBeenCalledTimes(1)
     const opened = workspace.repositoryTabFor(PICKED_REPO)
     expect(opened).not.toBeNull()
     expect(workspace.tabCount).toBeGreaterThan(countBefore)
@@ -360,13 +356,13 @@ describe('GcWorkspaceTabs', () => {
     expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
     const before = context(shell, workspace)
     const failure = new Error('Dialog unavailable')
-    vi.mocked(open).mockRejectedValue(failure)
-    const callsBefore = vi.mocked(open).mock.calls.length
+    const openRepository = vi.spyOn(commands, 'openRepository').mockRejectedValue(failure)
+    const callsBefore = openRepository.mock.calls.length
 
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
 
-    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(openRepository.mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
     expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
     expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(failure.message)
     expect(wrapper.get(PICKER_ERROR_SELECTOR).attributes('title')).toBe(failure.message)
@@ -381,13 +377,13 @@ describe('GcWorkspaceTabs', () => {
     await nextTick()
     expect(workspace.tabCount).toBeGreaterThan(1)
     const before = context(shell, workspace)
-    vi.mocked(open).mockResolvedValue(EMPTY_SELECTION)
-    const callsBefore = vi.mocked(open).mock.calls.length
+    const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: { kind: 'local', path: EMPTY_SELECTION } })
+    const callsBefore = openRepository.mock.calls.length
 
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
 
-    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(openRepository.mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
     expect(wrapper.get(PICKER_ERROR_SELECTOR).text()).toBe(REPOSITORY_COPY.invalidSelection)
     expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
     expect(context(shell, workspace)).toEqual(before)
@@ -399,13 +395,13 @@ describe('GcWorkspaceTabs', () => {
     await nextTick()
     expect(workspace.tabCount).toBeGreaterThan(1)
     const before = context(shell, workspace)
-    vi.mocked(open).mockResolvedValue(null)
-    const callsBefore = vi.mocked(open).mock.calls.length
+    const openRepository = vi.spyOn(commands, 'openRepository').mockResolvedValue({ status: 'ok', data: null })
+    const callsBefore = openRepository.mock.calls.length
 
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
 
-    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
+    expect(openRepository.mock.calls.length - callsBefore).toBe(SINGLE_PICKER_ATTEMPT)
     expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
     expect(wrapper.findAll(ALERT_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
     expect(context(shell, workspace)).toEqual(before)
@@ -418,18 +414,18 @@ describe('GcWorkspaceTabs', () => {
     expect(workspace.tabCount).toBeGreaterThan(1)
     const countBefore = workspace.tabCount
     const load = vi.spyOn(useRepositoryStore(pinia), 'loadRepository').mockResolvedValue()
-    vi.mocked(open).mockRejectedValue(new Error('Dialog unavailable'))
-    const callsBefore = vi.mocked(open).mock.calls.length
+    const openRepository = vi.spyOn(commands, 'openRepository').mockRejectedValue(new Error('Dialog unavailable'))
+    const callsBefore = openRepository.mock.calls.length
 
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
     expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(PICKER_ERROR_COUNT)
 
-    vi.mocked(open).mockResolvedValue(PICKED_REPO)
+    openRepository.mockResolvedValue({ status: 'ok', data: { kind: 'local', path: PICKED_REPO } })
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()
 
-    expect(vi.mocked(open).mock.calls.length - callsBefore).toBe(RETRIED_PICKER_ATTEMPTS)
+    expect(openRepository.mock.calls.length - callsBefore).toBe(RETRIED_PICKER_ATTEMPTS)
     expect(wrapper.findAll(PICKER_ERROR_SELECTOR)).toHaveLength(NO_PICKER_ERROR_COUNT)
     const opened = workspace.repositoryTabFor(PICKED_REPO)
     expect(opened).not.toBeNull()
@@ -440,7 +436,7 @@ describe('GcWorkspaceTabs', () => {
   it('renders picker failure text as text, never as markup', async () => {
     const { wrapper, workspace } = setup()
     expect(workspace.tabCount).toBeGreaterThan(1)
-    vi.mocked(open).mockRejectedValue(new Error(MARKUP_ERROR_MESSAGE))
+    vi.spyOn(commands, 'openRepository').mockRejectedValue(new Error(MARKUP_ERROR_MESSAGE))
 
     await wrapper.get(NEW_TAB_SELECTOR).trigger('click')
     await flushPromises()

@@ -11,7 +11,6 @@ import { CLOCK_REFRESH_MS, DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/consta
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { localStorage.removeItem(RECENT_REPOSITORIES_KEY) })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })

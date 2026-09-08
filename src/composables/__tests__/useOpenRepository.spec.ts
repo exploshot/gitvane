@@ -3,19 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
+import type { RepositoryEndpoint, Result, IpcError } from '@/types/generated/bindings'
 
-const { open } = vi.hoisted(() => ({ open: vi.fn() }))
+const { openRepository } = vi.hoisted(() => ({ openRepository: vi.fn() }))
 
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { openRepository } }))
 
 const { useOpenRepository } = await import('@/composables/useOpenRepository')
 const { useRepositoryStore } = await import('@/stores/repository')
 const { useShellStore } = await import('@/stores/shell')
 const { useWorkspaceStore } = await import('@/stores/workspace')
 
+function ok(data: RepositoryEndpoint | null): Result<RepositoryEndpoint | null, IpcError> {
+  return { status: 'ok', data }
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
-  open.mockReset()
+  openRepository.mockReset()
 })
 
 afterEach(() => {
@@ -23,9 +28,9 @@ afterEach(() => {
 })
 
 describe('useOpenRepository', () => {
-  it('loads the exact selected path and opens the repository view', async () => {
+  it('loads the exact selected local endpoint path and opens the repository view', async () => {
     const path = '/repositories/selected repo '
-    open.mockResolvedValue(path)
+    openRepository.mockResolvedValue(ok({ kind: 'local', path }))
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
     const shell = useShellStore()
     const navigate = vi.spyOn(shell, 'navigate')
@@ -33,8 +38,7 @@ describe('useOpenRepository', () => {
 
     await picker.openRepository()
 
-    expect(open).toHaveBeenCalledTimes(1)
-    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false })
+    expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(1)
     const tab = useWorkspaceStore().repositoryTabFor(path)
     expect(tab).not.toBeNull()
@@ -47,7 +51,7 @@ describe('useOpenRepository', () => {
   })
 
   it('leaves the current repository and view unchanged on cancellation', async () => {
-    open.mockResolvedValue(null)
+    openRepository.mockResolvedValue(ok(null))
     const repository = useRepositoryStore()
     repository.repoPath = '/existing'
     const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
@@ -58,7 +62,7 @@ describe('useOpenRepository', () => {
 
     await picker.openRepository()
 
-    expect(open).toHaveBeenCalledTimes(1)
+    expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(navigate).toHaveBeenCalledTimes(0)
     expect(repository.repoPath).toBe('/existing')
@@ -67,39 +71,68 @@ describe('useOpenRepository', () => {
     expect(picker.opening.value).toBe(false)
   })
 
-  it('reports a rejected dialog without loading or changing the view', async () => {
+  it('reports a rejected command invocation without loading or changing the view', async () => {
     const failure = new Error('Dialog unavailable')
-    open.mockRejectedValue(failure)
+    openRepository.mockRejectedValue(failure)
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
     await picker.openRepository()
 
-    expect(open).toHaveBeenCalledTimes(1)
+    expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(navigate).toHaveBeenCalledTimes(0)
     expect(picker.error.value).toBe(failure.message)
     expect(picker.opening.value).toBe(false)
   })
 
-  it('rejects an unexpected multiple-selection response', async () => {
-    open.mockResolvedValue(['/first', '/second'])
+  it('surfaces a structured IPC refusal from the command result', async () => {
+    const refusal: IpcError = { code: 'validation', message: 'No repository was selected.' }
+    openRepository.mockResolvedValue({ status: 'error', error: refusal })
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
 
     await picker.openRepository()
 
-    expect(open).toHaveBeenCalledTimes(1)
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(0)
+    expect(navigate).toHaveBeenCalledTimes(0)
+    expect(picker.error.value).toBe(refusal.message)
+  })
+
+  it('rejects a non-local endpoint as an invalid selection', async () => {
+    openRepository.mockResolvedValue(ok({ kind: 'remote', host: 'example.com', port: null, path: '/repo' }))
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const navigate = vi.spyOn(useShellStore(), 'navigate')
+    const picker = useOpenRepository()
+
+    await picker.openRepository()
+
+    expect(openRepository).toHaveBeenCalledTimes(1)
     expect(load).toHaveBeenCalledTimes(0)
     expect(navigate).toHaveBeenCalledTimes(0)
     expect(picker.error.value).toBe(REPOSITORY_COPY.invalidSelection)
   })
 
-  it('allows only one picker while a dialog is pending', async () => {
-    let cancel: (path: null) => void = () => { throw new Error('Dialog was not invoked') }
-    open.mockImplementation(() => new Promise<null>((resolve) => { cancel = resolve }))
+  it('rejects a local endpoint with an empty path as an invalid selection', async () => {
+    openRepository.mockResolvedValue(ok({ kind: 'local', path: '' }))
+    const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
+    const navigate = vi.spyOn(useShellStore(), 'navigate')
+    const picker = useOpenRepository()
+
+    await picker.openRepository()
+
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(0)
+    expect(navigate).toHaveBeenCalledTimes(0)
+    expect(picker.error.value).toBe(REPOSITORY_COPY.invalidSelection)
+  })
+
+  it('allows only one picker while a command invocation is pending', async () => {
+    let cancel: (value: Result<RepositoryEndpoint | null, IpcError>) => void = () => { throw new Error('Command was not invoked') }
+    openRepository.mockImplementation(() => new Promise<Result<RepositoryEndpoint | null, IpcError>>((resolve) => { cancel = resolve }))
     const load = vi.spyOn(useRepositoryStore(), 'loadRepository').mockResolvedValue()
     const navigate = vi.spyOn(useShellStore(), 'navigate')
     const picker = useOpenRepository()
@@ -107,8 +140,8 @@ describe('useOpenRepository', () => {
     const pending = picker.openRepository()
     expect(picker.opening.value).toBe(true)
     await picker.openRepository()
-    expect(open).toHaveBeenCalledTimes(1)
-    cancel(null)
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    cancel(ok(null))
     await pending
 
     expect(load).toHaveBeenCalledTimes(0)
@@ -116,16 +149,16 @@ describe('useOpenRepository', () => {
     expect(picker.opening.value).toBe(false)
   })
 
-  it('shares the pending dialog guard between dashboard and topbar controls', async () => {
-    let cancel: (path: null) => void = () => { throw new Error('Dialog was not invoked') }
-    open.mockImplementation(() => new Promise<null>((resolve) => { cancel = resolve }))
+  it('shares the pending command guard between dashboard and topbar controls', async () => {
+    let cancel: (value: Result<RepositoryEndpoint | null, IpcError>) => void = () => { throw new Error('Command was not invoked') }
+    openRepository.mockImplementation(() => new Promise<Result<RepositoryEndpoint | null, IpcError>>((resolve) => { cancel = resolve }))
     const dashboard = useOpenRepository()
     const topbar = useOpenRepository()
     const pending = dashboard.openRepository()
     expect(topbar.opening.value).toBe(true)
     await topbar.openRepository()
-    expect(open).toHaveBeenCalledTimes(1)
-    cancel(null)
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    cancel(ok(null))
     await pending
     expect(dashboard.opening.value).toBe(false)
     expect(topbar.opening.value).toBe(false)

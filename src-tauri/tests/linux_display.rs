@@ -1,14 +1,13 @@
 #![cfg(target_os = "linux")]
 
-use ngg::linux_display::{corrected_xft_dpi, DEFAULT_FONT_DPI, GTK_DPI_UNITS};
+use ngg::linux_display::{corrected_xft_dpi, GTK_DPI_UNITS};
 
 #[test]
 fn unknown_and_zero_dpi_receive_positive_logical_resolution() {
-    let expected = Some(DEFAULT_FONT_DPI * GTK_DPI_UNITS);
+    let expected = Some(98_304);
     assert_eq!(corrected_xft_dpi(-1), expected);
     assert_eq!(corrected_xft_dpi(0), expected);
     assert_eq!(corrected_xft_dpi(i32::MIN), expected);
-    assert!(DEFAULT_FONT_DPI > 0);
 }
 
 #[test]

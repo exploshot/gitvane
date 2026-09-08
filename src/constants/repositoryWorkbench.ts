@@ -17,7 +17,7 @@ export const WORKBENCH_COPY = {
   chooseFile: 'Select a file to inspect its diff.', worktree: 'Worktree changes',
   openWorktree: 'Open worktree', inspecting: 'Inspection only · active workspace unchanged',
   settings: 'Repository settings', back: 'Back to repository', general: 'General', integrations: 'Integrations',
-  agents: 'Agent accounts', rules: 'Rules, skills & MCP', path: 'Repository path', branch: 'Current branch',
+  agents: 'Agent accounts', rules: 'Rules, skills & MCP', access: 'Repository access', path: 'Repository path', branch: 'Current branch',
   detached: 'Detached HEAD', remotes: 'Remotes', noRemotes: 'No remote branches available',
   providerUnknown: 'Provider not available',
   integrationUnavailable: 'Forge URLs, issue connections and account configuration are not exposed by the application yet.',
@@ -29,7 +29,7 @@ export const WORKBENCH_COPY = {
   diffFailed: 'Could not load the worktree diff.',
   compactNotice: 'Appearance is shared across the application.',
 } as const
-export const REPO_SETTINGS_TABS = ['general', 'integrations', 'agents', 'rules'] as const
+export const REPO_SETTINGS_TABS = ['general', 'integrations', 'agents', 'rules', 'access'] as const
 export type RepoSettingsTab = typeof REPO_SETTINGS_TABS[number]
 export type WorkingComparison = 'workdirToIndex' | 'indexToHead'
 export type DiffMode = 'unified' | 'split'

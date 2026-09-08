@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { ref } from 'vue'
 
+import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
@@ -20,7 +21,8 @@ const tab = ref<RepoSettingsTab>('general')
     </nav>
     <div class="settings-content">
       <h2>{{ copy[tab] }}</h2>
-      <p v-if="repoPath === null">{{ copy.noRepository }}</p>
+      <GcRepositoryGrantsPanel v-if="tab === 'access'" />
+      <p v-else-if="repoPath === null">{{ copy.noRepository }}</p>
       <dl v-else-if="tab === 'general'">
         <dt>{{ copy.path }}</dt><dd>{{ repoPath }}</dd>
         <dt>{{ copy.branch }}</dt><dd>{{ currentBranch?.name ?? copy.detached }}</dd>

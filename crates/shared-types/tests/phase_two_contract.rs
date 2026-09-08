@@ -244,6 +244,7 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
                 comparison: WorktreeInspectionComparison::WorkdirToIndex,
                 selected_path: None,
             }),
+            pinned_ref: None,
             layout: layout(),
         },
         [
@@ -254,6 +255,7 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
             "graphScrollTop",
             "inspection",
             "layout",
+            "pinnedRef",
             "search",
             "selectedSha",
             "surface",

@@ -29,6 +29,7 @@ const RESPONSE_REASON: &str = "Requested context exceeds the 256 KiB response li
 const PATH_REASON: &str =
     "Context path must be an exact repository-relative path outside Git metadata.";
 const MISSING_REASON: &str = "Diff source is no longer available. Reload the comparison.";
+const TREE_PATH_OPERATION: &str = "context_tree_path";
 
 struct Sources {
     old: Vec<u8>,
@@ -126,6 +127,7 @@ pub fn get_diff_context(
     let revisions: &[&str] = match &request.context.target {
         DiffTarget::TreeToTree { old_sha, new_sha } => &[old_sha, new_sha],
         DiffTarget::EmptyTreeToTree { new_sha } => &[new_sha],
+        DiffTarget::TreeToWorkdir { sha } => &[sha],
         DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => &[],
     };
     for sha in revisions {
@@ -258,13 +260,18 @@ fn source(
         }
         (DiffTarget::TreeToTree { old_sha, new_sha }, _) => {
             let tree = resolve_tree(repo, if old { old_sha } else { new_sha })?;
-            tree_source(repo, &tree, &path, "context_tree_path")
+            tree_source(repo, &tree, &path, TREE_PATH_OPERATION)
         }
         (DiffTarget::EmptyTreeToTree { .. }, true) => Ok(Source::Bytes(Vec::new())),
         (DiffTarget::EmptyTreeToTree { new_sha }, false) => {
             let tree = resolve_tree(repo, new_sha)?;
-            tree_source(repo, &tree, &path, "context_tree_path")
+            tree_source(repo, &tree, &path, TREE_PATH_OPERATION)
         }
+        (DiffTarget::TreeToWorkdir { sha }, true) => {
+            let tree = resolve_tree(repo, sha)?;
+            tree_source(repo, &tree, &path, TREE_PATH_OPERATION)
+        }
+        (DiffTarget::TreeToWorkdir { .. }, false) => read_workdir(repo, &path),
     }
 }
 

@@ -4,7 +4,7 @@ use git2::{Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
-use crate::diff::{live_diff, tree_diff, validate_single_file};
+use crate::diff::{live_diff, tree_diff, validate_single_file, workdir_diff};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_path;
 
@@ -46,6 +46,7 @@ fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<Diff
             tree_diff(repo, Some(old_sha), new_sha, Some(path))?
         }
         DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(repo, None, new_sha, Some(path))?,
+        DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha, Some(path))?,
     };
     validate_single_file(&diff, Some(path))?;
     let patch = Patch::from_diff(&diff, 0).map_err(|error| git_err("diff_count_patch", error))?;

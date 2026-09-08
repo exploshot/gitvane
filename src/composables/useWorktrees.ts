@@ -9,6 +9,9 @@ export const IPC_ERROR_CODES = [
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',
+  'reset_refused', 'branch_rename_refused', 'tag_exists', 'tag_target_invalid',
+  'patch_rejected', 'patch_path_refused', 'patch_conflict', 'worktree_lock_refused',
+  'revert_refused', 'revert_conflict', 'revert_mainline_invalid', 'history_edit_refused',
 ] as const satisfies readonly IpcErrorCode[]
 
 // NGG-221: fails typecheck the moment a Rust IpcErrorCode variant

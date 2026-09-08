@@ -35,6 +35,18 @@ pub enum IpcErrorCode {
     WorkingFileUnsupported,
     WorkingFilePublished,
     WorkingFile,
+    ResetRefused,
+    BranchRenameRefused,
+    TagExists,
+    TagTargetInvalid,
+    PatchRejected,
+    PatchPathRefused,
+    PatchConflict,
+    WorktreeLockRefused,
+    RevertRefused,
+    RevertConflict,
+    RevertMainlineInvalid,
+    HistoryEditRefused,
     Unknown,
 }
 
@@ -88,6 +100,20 @@ impl From<shared_errors::Error> for IpcError {
             }
             shared_errors::Error::WorkingFilePublished { .. } => IpcErrorCode::WorkingFilePublished,
             shared_errors::Error::WorkingFile { .. } => IpcErrorCode::WorkingFile,
+            shared_errors::Error::ResetRefused { .. } => IpcErrorCode::ResetRefused,
+            shared_errors::Error::BranchRenameRefused { .. } => IpcErrorCode::BranchRenameRefused,
+            shared_errors::Error::TagExists { .. } => IpcErrorCode::TagExists,
+            shared_errors::Error::TagTargetInvalid { .. } => IpcErrorCode::TagTargetInvalid,
+            shared_errors::Error::PatchRejected { .. } => IpcErrorCode::PatchRejected,
+            shared_errors::Error::PatchPathRefused { .. } => IpcErrorCode::PatchPathRefused,
+            shared_errors::Error::PatchConflict { .. } => IpcErrorCode::PatchConflict,
+            shared_errors::Error::WorktreeLockRefused { .. } => IpcErrorCode::WorktreeLockRefused,
+            shared_errors::Error::RevertRefused { .. } => IpcErrorCode::RevertRefused,
+            shared_errors::Error::RevertConflict { .. } => IpcErrorCode::RevertConflict,
+            shared_errors::Error::RevertMainlineInvalid { .. } => {
+                IpcErrorCode::RevertMainlineInvalid
+            }
+            shared_errors::Error::HistoryEditRefused { .. } => IpcErrorCode::HistoryEditRefused,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message }

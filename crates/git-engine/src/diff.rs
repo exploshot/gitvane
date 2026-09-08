@@ -12,6 +12,8 @@ use crate::{
     validation::{validated_oid, validated_path},
 };
 
+const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
+
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
     selectable_diff(repo_path, false, None)
 }
@@ -135,6 +137,35 @@ fn tree_diff_files(
     Ok(files)
 }
 
+pub(crate) fn workdir_diff<'repo>(
+    repo: &'repo Repository,
+    sha: &str,
+    path: Option<&str>,
+) -> Result<Diff<'repo>, Error> {
+    let tree = resolve_tree(repo, sha)?;
+    let mut options = DiffOptions::new();
+    options.disable_pathspec_match(true);
+    if let Some(path) = path {
+        options.pathspec(path);
+    }
+    repo.diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
+        .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))
+}
+
+fn workdir_diff_files(
+    repo_path: &str,
+    sha: &str,
+    path: Option<&str>,
+) -> Result<Vec<DiffFile>, Error> {
+    let repo = open_repository(repo_path)?;
+    let diff = workdir_diff(&repo, sha, path)?;
+    validate_single_file(&diff, path)?;
+    let mut files = collect_diff_files(&diff)?;
+    let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
+    crate::diff_context::attach_context(&repo, &diff, &mut files, &target)?;
+    Ok(files)
+}
+
 pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, Error> {
     match target {
         DiffTarget::WorkdirToIndex => diff_workdir_to_index(repo_path),
@@ -143,6 +174,7 @@ pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, E
             diff_tree_to_tree(repo_path, old_sha, new_sha)
         }
         DiffTarget::EmptyTreeToTree { new_sha } => tree_diff_files(repo_path, None, new_sha, None),
+        DiffTarget::TreeToWorkdir { sha } => workdir_diff_files(repo_path, sha, None),
     }
 }
 
@@ -158,6 +190,7 @@ pub fn list_diff_files(
             tree_diff(&repo, Some(old_sha), new_sha, None)?
         }
         DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, None)?,
+        DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha, None)?,
     };
     Ok(diff
         .deltas()
@@ -180,6 +213,7 @@ pub fn get_diff_file(repo_path: &str, target: &DiffTarget, path: &str) -> Result
         DiffTarget::EmptyTreeToTree { new_sha } => {
             tree_diff_files(repo_path, None, new_sha, Some(path))?
         }
+        DiffTarget::TreeToWorkdir { sha } => workdir_diff_files(repo_path, sha, Some(path))?,
     };
     files.into_iter().next().ok_or_else(missing_diff_file)
 }

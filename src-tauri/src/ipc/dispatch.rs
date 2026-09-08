@@ -16,6 +16,7 @@ use shared_types::{
 use crate::error::IpcError;
 
 const REPOSITORY_SCOPE_LOCK_POISONED: &str = "repository scope lock is poisoned";
+const REPOSITORY_GRANT_GENERATION_EXHAUSTED: &str = "repository grant generation is exhausted";
 
 const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
 
@@ -68,9 +69,27 @@ pub struct ScopeEntry {
     pub granted: GrantSource,
 }
 
+#[derive(Debug)]
+struct VersionedScopeEntry {
+    entry: ScopeEntry,
+    generation: u64,
+}
+
+#[derive(Debug, Default)]
+struct RepositoryScopeState {
+    entries: HashMap<RepositoryIdentity, VersionedScopeEntry>,
+    generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AuthorizedGrant {
+    identity: RepositoryIdentity,
+    generation: u64,
+}
+
 #[derive(Debug, Default)]
 pub struct RepositoryScope {
-    entries: RwLock<HashMap<RepositoryIdentity, ScopeEntry>>,
+    entries: RwLock<RepositoryScopeState>,
 }
 
 impl RepositoryScope {
@@ -80,7 +99,25 @@ impl RepositoryScope {
         entry: ScopeEntry,
     ) -> shared_errors::Result<Option<ScopeEntry>> {
         let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
-        Ok(entries.insert(identity, entry))
+        let generation = entries.generation.checked_add(1).ok_or_else(|| {
+            shared_errors::Error::Ipc { detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string() }
+        })?;
+        entries.generation = generation;
+        Ok(entries
+            .entries
+            .insert(identity, VersionedScopeEntry { entry, generation })
+            .map(|previous| previous.entry))
+    }
+
+    fn authorization(
+        &self,
+        identity: &RepositoryIdentity,
+    ) -> shared_errors::Result<Option<AuthorizedGrant>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        Ok(entries.entries.get(identity).map(|value| AuthorizedGrant {
+            identity: identity.clone(),
+            generation: value.generation,
+        }))
     }
 
     pub fn lookup(
@@ -88,12 +125,16 @@ impl RepositoryScope {
         identity: &RepositoryIdentity,
     ) -> shared_errors::Result<Option<ScopeEntry>> {
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
-        Ok(entries.get(identity).cloned())
+        Ok(entries.entries.get(identity).map(|value| value.entry.clone()))
     }
 
     pub fn list(&self) -> shared_errors::Result<Vec<(RepositoryIdentity, ScopeEntry)>> {
         let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
-        Ok(entries.iter().map(|(identity, entry)| (identity.clone(), entry.clone())).collect())
+        Ok(entries
+            .entries
+            .iter()
+            .map(|(identity, value)| (identity.clone(), value.entry.clone()))
+            .collect())
     }
 
     pub fn remove(
@@ -101,7 +142,7 @@ impl RepositoryScope {
         identity: &RepositoryIdentity,
     ) -> shared_errors::Result<Option<ScopeEntry>> {
         let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
-        Ok(entries.remove(identity))
+        Ok(entries.entries.remove(identity).map(|value| value.entry))
     }
 }
 
@@ -171,7 +212,7 @@ pub fn granted_repository_identities() -> shared_errors::Result<Vec<String>> {
         .collect())
 }
 
-fn authorize_repository(path: &Path) -> shared_errors::Result<ScopeEntry> {
+fn authorize_repository(path: &Path) -> shared_errors::Result<AuthorizedGrant> {
     let metadata =
         path.metadata().map_err(|_| refuse_repository(path, REFUSAL_METADATA_UNAVAILABLE))?;
     if !metadata.is_dir() {
@@ -179,8 +220,8 @@ fn authorize_repository(path: &Path) -> shared_errors::Result<ScopeEntry> {
     }
     let identity = RepositoryIdentity::from_directory(path)
         .map_err(|_| refuse_repository(path, REFUSAL_IDENTITY_UNAVAILABLE))?;
-    match repository_scope().lookup(&identity)? {
-        Some(entry) => Ok(entry),
+    match repository_scope().authorization(&identity)? {
+        Some(grant) => Ok(grant),
         None => Err(refuse_repository(path, REFUSAL_NOT_GRANTED)),
     }
 }
@@ -198,14 +239,7 @@ fn log_repository_refusal(path: &Path, reason: &'static str) {
 #[cfg(not(debug_assertions))]
 fn log_repository_refusal(_path: &Path, _reason: &'static str) {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GitOperationKind {
-    Read,
-    Refresh,
-    HeavyRead,
-    Mutation,
-    TransportMutation,
-}
+pub use workspace_runtime::jobs::GitOperationKind;
 
 fn scheduler() -> &'static GitScheduler {
     static SCHEDULER: OnceLock<GitScheduler> = OnceLock::new();
@@ -220,7 +254,18 @@ where
     scheduler().run(kind, None, None, move |_| operation()).await
 }
 
-async fn identity(repo_path: String) -> Result<(PathBuf, PathBuf, PathBuf), IpcError> {
+// Internal admission result. Only paths contribute to the scheduler payload budget;
+// the backend-only identity remains in memory and never becomes a wire capability.
+#[derive(Serialize)]
+struct AdmissionIdentity {
+    local: PathBuf,
+    canonical: PathBuf,
+    common: PathBuf,
+    #[serde(skip)]
+    grant: AuthorizedGrant,
+}
+
+async fn identity(repo_path: String) -> Result<AdmissionIdentity, IpcError> {
     run_git_operation(GitOperationKind::Read, move || {
         let local = match parse_repository_endpoint(&repo_path)? {
             RepositoryEndpoint::Local { path } => path,
@@ -231,7 +276,7 @@ async fn identity(repo_path: String) -> Result<(PathBuf, PathBuf, PathBuf), IpcE
             }
         };
         let path = local.as_path();
-        authorize_repository(path)?;
+        let grant = authorize_repository(path)?;
         let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
             operation: REPOSITORY_IDENTITY_OPERATION,
             path: Some(path.to_path_buf()),
@@ -241,7 +286,7 @@ async fn identity(repo_path: String) -> Result<(PathBuf, PathBuf, PathBuf), IpcE
             shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
         })?;
         let common = git_engine::repository_identity(canonical_text)?;
-        Ok((local, canonical, common))
+        Ok(AdmissionIdentity { local, canonical, common, grant })
     })
     .await
 }
@@ -255,10 +300,11 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
-    let (local, worktree, identity) = identity(repo_path).await?;
+    let AdmissionIdentity { local, canonical: worktree, common: identity, grant } =
+        identity(repo_path).await?;
     scheduler()
         .run(kind, Some(identity.clone()), None, move |_| {
-            check_identity(&local, &worktree, &identity)?;
+            check_identity(&local, &worktree, &identity, &grant)?;
             operation()
         })
         .await
@@ -274,10 +320,11 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(JobContext) -> shared_errors::Result<T> + Send + 'static,
 {
-    let (local, worktree, identity) = identity(repo_path).await?;
+    let AdmissionIdentity { local, canonical: worktree, common: identity, grant } =
+        identity(repo_path).await?;
     scheduler()
         .run(kind, Some(identity.clone()), Some(job), move |context| {
-            check_identity(&local, &worktree, &identity)?;
+            check_identity(&local, &worktree, &identity, &grant)?;
             operation(context)
         })
         .await
@@ -293,7 +340,16 @@ pub fn shutdown_jobs() -> Result<(), IpcError> {
     scheduler().shutdown().map_err(IpcError::from)
 }
 
-fn check_identity(local: &Path, worktree: &Path, expected: &Path) -> shared_errors::Result<()> {
+fn check_identity(
+    local: &Path,
+    worktree: &Path,
+    expected: &Path,
+    grant: &AuthorizedGrant,
+) -> shared_errors::Result<()> {
+    let current_grant = authorize_repository(local)?;
+    if &current_grant != grant {
+        return Err(refuse_repository(local, REFUSAL_NOT_GRANTED));
+    }
     let text = local.to_str().ok_or_else(|| shared_errors::Error::Validation {
         reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
     })?;

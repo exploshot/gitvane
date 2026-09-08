@@ -156,11 +156,20 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
     );
     check!(GraphCursor, cursor(), ["position", "snapshotId"]);
     check!(
-        GraphPageRequest,
-        GraphPageRequest { cursor: Some(cursor()), limit: 500 },
-        ["cursor", "limit"]
+        GraphSeedFilter,
+        GraphSeedFilter { hidden_refs: vec!["refs/heads/topic".into()], solo_ref: None },
+        ["hiddenRefs", "soloRef"]
     );
-    check!(GraphPageRequest, GraphPageRequest { cursor: None, limit: 1 }, ["cursor", "limit"]);
+    check!(
+        GraphPageRequest,
+        GraphPageRequest { seed_filter: None, cursor: Some(cursor()), limit: 500 },
+        ["cursor", "limit", "seedFilter"]
+    );
+    check!(
+        GraphPageRequest,
+        GraphPageRequest { seed_filter: None, cursor: None, limit: 1 },
+        ["cursor", "limit", "seedFilter"]
+    );
     check!(GraphTruncation, GraphTruncation::NodeBudgetExhausted, []);
     check!(
         GraphPage,
@@ -227,6 +236,7 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
     check!(
         WorktreeViewState,
         WorktreeViewState {
+            graph_seed_filter: None,
             working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
             graph_scroll_top: 840,
             diff_scroll_top: 128,
@@ -253,6 +263,7 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
             "explorerQuery",
             "graphReveal",
             "graphScrollTop",
+            "graphSeedFilter",
             "inspection",
             "layout",
             "pinnedRef",
@@ -350,7 +361,14 @@ fn phase_two_input_dtos_reject_unknown_fields() {
         JobCancelRequest { job: job_id(), reason: JobCancellationReason::RequestedByUser }
     );
     check_input!(GraphCursor, cursor());
-    check_input!(GraphPageRequest, GraphPageRequest { cursor: Some(cursor()), limit: 250 });
+    check_input!(
+        GraphSeedFilter,
+        GraphSeedFilter { hidden_refs: vec![], solo_ref: Some("refs/heads/main".into()) }
+    );
+    check_input!(
+        GraphPageRequest,
+        GraphPageRequest { seed_filter: None, cursor: Some(cursor()), limit: 250 }
+    );
     check_input!(
         HunkSelection,
         HunkSelection {

@@ -1,6 +1,8 @@
 pub mod error;
 pub mod graph_cache;
 pub mod ipc;
+#[cfg(target_os = "linux")]
+pub mod linux_display;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod repository_watch;

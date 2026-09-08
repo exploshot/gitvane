@@ -1,0 +1,579 @@
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+
+use serde::Serialize;
+use shared_errors::Error;
+use shared_types::{
+    JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, JobProgress,
+};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitOperationKind {
+    Read,
+    Refresh,
+    HeavyRead,
+    Mutation,
+    TransportMutation,
+}
+
+const READ_CAPACITY: usize = 2;
+const HEAVY_READ_CAPACITY: usize = 1;
+const MUTATION_CAPACITY: usize = 4;
+const ADMISSION_CAPACITY: usize = 32;
+const JOB_CAPACITY: usize = 128;
+const RESULT_BYTES: usize = 32 * 1024 * 1024;
+const QUERY_KEY_BYTES: usize = 256;
+const ERROR_BYTES: usize = 1024;
+const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
+const CLOSED: &str = "Git command dispatcher is closed";
+const FAILED_WORKER: &str = "Git command worker did not complete";
+const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime";
+
+#[derive(Debug, Clone)]
+pub struct SchedulerLimits {
+    pub admitted: usize,
+    pub records: usize,
+    pub result_bytes: usize,
+}
+
+impl Default for SchedulerLimits {
+    fn default() -> Self {
+        Self { admitted: ADMISSION_CAPACITY, records: JOB_CAPACITY, result_bytes: RESULT_BYTES }
+    }
+}
+
+struct State {
+    closed: bool,
+    anonymous_sequence: u32,
+    records: HashMap<JobId, Arc<Record>>,
+    order: VecDeque<JobId>,
+    repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
+}
+
+struct Inner {
+    state: Mutex<State>,
+    active_mutations: AtomicUsize,
+    mutations_drained: Notify,
+    admission: Arc<Semaphore>,
+    reads: Arc<Semaphore>,
+    heavy: Arc<Semaphore>,
+    mutations: Arc<Semaphore>,
+    legacy_mutation: Arc<Semaphore>,
+    limits: SchedulerLimits,
+}
+
+#[derive(Clone)]
+pub struct GitScheduler {
+    inner: Arc<Inner>,
+}
+
+impl Default for GitScheduler {
+    fn default() -> Self {
+        Self::with_limits(SchedulerLimits::default())
+    }
+}
+
+struct RecordState {
+    progress: JobProgress,
+    cancellation: Option<JobCancellationReason>,
+}
+struct Record {
+    state: Mutex<RecordState>,
+    kind: GitOperationKind,
+    notify: Notify,
+}
+
+struct RegisteredJob {
+    record: Arc<Record>,
+    repository_slot: Option<Arc<Semaphore>>,
+}
+
+#[derive(Clone)]
+pub struct JobContext {
+    record: Arc<Record>,
+}
+
+impl JobContext {
+    pub fn checkpoint(&self) -> Result<(), Error> {
+        let mut state = lock(&self.record.state)?;
+        if !matches!(
+            self.record.kind,
+            GitOperationKind::Mutation | GitOperationKind::TransportMutation
+        ) {
+            if let Some(reason) = state.cancellation {
+                state.progress.phase =
+                    JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
+                return Err(cancelled_error(&state.progress.job, reason));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn cancellation_requested(&self) -> Result<bool, Error> {
+        Ok(lock(&self.record.state)?.cancellation.is_some())
+    }
+
+    pub fn complete_transport_cancellation(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::TransportMutation {
+            return Err(invalid("only transport mutations have cooperative cancellation"));
+        }
+        let mut state = lock(&self.record.state)?;
+        let reason = state
+            .cancellation
+            .ok_or_else(|| invalid("transport cancellation was not requested"))?;
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
+        Ok(())
+    }
+
+    pub fn report(&self, completed_units: u32, total_units: Option<u32>) -> Result<(), Error> {
+        self.checkpoint()?;
+        let mut state = lock(&self.record.state)?;
+        if !matches!(state.progress.phase, JobPhase::Running) {
+            return Err(invalid("job is not running"));
+        }
+        if completed_units < state.progress.completed_units
+            || total_units.is_some_and(|total| completed_units > total)
+        {
+            return Err(invalid("job progress must be monotonic and within its total"));
+        }
+        state.progress.completed_units = completed_units;
+        state.progress.total_units = total_units;
+        Ok(())
+    }
+}
+
+impl GitScheduler {
+    pub fn new(limits: SchedulerLimits) -> Result<Self, Error> {
+        if limits.admitted == 0
+            || limits.admitted > ADMISSION_CAPACITY
+            || limits.records < limits.admitted
+            || limits.records > JOB_CAPACITY
+            || limits.result_bytes == 0
+            || limits.result_bytes > RESULT_BYTES
+        {
+            return Err(invalid("invalid job scheduler limits"));
+        }
+        Ok(Self::with_limits(limits))
+    }
+
+    fn with_limits(limits: SchedulerLimits) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                active_mutations: AtomicUsize::new(0),
+                mutations_drained: Notify::new(),
+                admission: Arc::new(Semaphore::new(limits.admitted)),
+                reads: Arc::new(Semaphore::new(READ_CAPACITY)),
+                heavy: Arc::new(Semaphore::new(HEAVY_READ_CAPACITY)),
+                mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
+                legacy_mutation: Arc::new(Semaphore::new(1)),
+                state: Mutex::new(State {
+                    closed: false,
+                    anonymous_sequence: 0,
+                    records: HashMap::new(),
+                    order: VecDeque::new(),
+                    repository_slots: HashMap::new(),
+                }),
+                limits,
+            }),
+        }
+    }
+
+    pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {
+        let record = self.record(job)?;
+        let progress = lock(&record.state)?.progress.clone();
+        Ok(progress)
+    }
+
+    fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
+        validate_job(job)?;
+        lock(&self.inner.state)?.records.get(job).cloned().ok_or_else(|| Error::JobNotFound {
+            query_key: job.query_key.clone(),
+            sequence: job.sequence,
+        })
+    }
+
+    pub fn cancel(&self, request: &JobCancelRequest) -> Result<JobProgress, Error> {
+        if request.reason != JobCancellationReason::RequestedByUser {
+            return Err(invalid("only user-requested cancellation may be submitted"));
+        }
+        let record = self.record(&request.job)?;
+        request_cancellation(&record, request.reason, true)?;
+        self.poll(&request.job)
+    }
+
+    pub fn shutdown(&self) -> Result<(), Error> {
+        let mut state = lock(&self.inner.state)?;
+        state.closed = true;
+        self.inner.admission.close();
+        for record in state.records.values() {
+            request_cancellation(record, JobCancellationReason::SchedulerShutdown, false)?;
+        }
+        Ok(())
+    }
+
+    pub async fn shutdown_and_drain(&self) -> Result<(), Error> {
+        self.shutdown()?;
+        loop {
+            let notified = self.inner.mutations_drained.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.inner.active_mutations.load(Ordering::Acquire) == 0 {
+                return Ok(());
+            }
+            notified.await;
+        }
+    }
+
+    pub async fn run<T, F>(
+        &self,
+        kind: GitOperationKind,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        let runtime =
+            tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
+        let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
+            if matches!(error, tokio::sync::TryAcquireError::Closed) {
+                ipc(CLOSED)
+            } else {
+                Error::SchedulerSaturated {
+                    queued: self.inner.limits.admitted as u32,
+                    capacity: self.inner.limits.admitted as u32,
+                }
+            }
+        })?;
+        let RegisteredJob { record, repository_slot } = self.register(kind, repository, job)?;
+        let mut guard = QueuedGuard { record: Arc::clone(&record), started: false };
+        let repository_permit = match repository_slot {
+            Some(slot) => Some(acquire(slot, &record).await?),
+            None => None,
+        };
+        let slots = match kind {
+            GitOperationKind::Read | GitOperationKind::Refresh => &self.inner.reads,
+            GitOperationKind::HeavyRead => &self.inner.heavy,
+            GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
+                &self.inner.mutations
+            }
+        };
+        let worker_permit = acquire(Arc::clone(slots), &record).await?;
+        {
+            let mut state = lock(&record.state)?;
+            if let Some(reason) = state.cancellation {
+                state.progress.phase =
+                    JobPhase::Cancelled { reason, point: JobCancellationPoint::BeforeExecution };
+                return Err(cancelled_error(&state.progress.job, reason));
+            }
+            if matches!(kind, GitOperationKind::Mutation | GitOperationKind::TransportMutation) {
+                self.inner.active_mutations.fetch_add(1, Ordering::AcqRel);
+            }
+            state.progress.phase = JobPhase::Running;
+        }
+        let mutation = MutationCompletion {
+            inner: Arc::clone(&self.inner),
+            active: matches!(
+                kind,
+                GitOperationKind::Mutation | GitOperationKind::TransportMutation
+            ),
+        };
+        guard.started = true;
+        let result_bytes = self.inner.limits.result_bytes;
+        runtime
+            .spawn_blocking(move || {
+                let _mutation = mutation;
+                let _permits = (admission, repository_permit, worker_permit);
+                let context = JobContext { record: Arc::clone(&record) };
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    operation(context.clone())
+                }))
+                .map_err(|_| ipc(FAILED_WORKER))
+                .and_then(|result| result)
+                .and_then(|value| {
+                    context.checkpoint()?;
+                    check_result(&value, result_bytes)?;
+                    Ok(value)
+                });
+                finish(&record, &result)?;
+                result
+            })
+            .await
+            .map_err(|_| ipc(FAILED_WORKER))?
+    }
+
+    fn register(
+        &self,
+        kind: GitOperationKind,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+    ) -> Result<RegisteredJob, Error> {
+        let mut state = lock(&self.inner.state)?;
+        if state.closed {
+            return Err(ipc(CLOSED));
+        }
+        let explicit = job.is_some();
+        let job = match job {
+            Some(job) => {
+                validate_job(&job)?;
+                if job.query_key == ANONYMOUS_QUERY {
+                    return Err(invalid("job query key is reserved"));
+                }
+                job
+            }
+            None => {
+                state.anonymous_sequence = state
+                    .anonymous_sequence
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("anonymous job sequence exhausted"))?;
+                JobId { query_key: ANONYMOUS_QUERY.to_string(), sequence: state.anonymous_sequence }
+            }
+        };
+        if state.records.contains_key(&job) {
+            return Err(invalid("job identity has already been submitted"));
+        }
+        if explicit {
+            if state
+                .records
+                .keys()
+                .any(|id| id.query_key == job.query_key && id.sequence >= job.sequence)
+            {
+                return Err(invalid("job sequence must increase"));
+            }
+            for (id, old) in &state.records {
+                if id.query_key == job.query_key {
+                    request_cancellation(
+                        old,
+                        JobCancellationReason::SupersededByNewerRequest,
+                        false,
+                    )?;
+                }
+            }
+        }
+        while state.records.len() >= self.inner.limits.records {
+            let mut removable = None;
+            for (index, id) in state.order.iter().enumerate() {
+                let old =
+                    state.records.get(id).ok_or_else(|| invalid("job registry is inconsistent"))?;
+                if terminal(&lock(&old.state)?.progress.phase) {
+                    removable = Some(index);
+                    break;
+                }
+            }
+            let index = removable.ok_or_else(|| Error::SchedulerSaturated {
+                queued: state.records.len() as u32,
+                capacity: self.inner.limits.records as u32,
+            })?;
+            let id = state
+                .order
+                .remove(index)
+                .ok_or_else(|| invalid("job registry order is inconsistent"))?;
+            state.records.remove(&id);
+        }
+        let record = Arc::new(Record {
+            kind,
+            notify: Notify::new(),
+            state: Mutex::new(RecordState {
+                progress: JobProgress {
+                    job: job.clone(),
+                    phase: JobPhase::Queued,
+                    completed_units: 0,
+                    total_units: None,
+                },
+                cancellation: None,
+            }),
+        });
+        state.order.push_back(job.clone());
+        state.records.insert(job, Arc::clone(&record));
+        let repository_slot = if matches!(
+            kind,
+            GitOperationKind::Mutation
+                | GitOperationKind::TransportMutation
+                | GitOperationKind::Refresh
+        ) {
+            match repository {
+                None => Some(Arc::clone(&self.inner.legacy_mutation)),
+                Some(path) => {
+                    state.repository_slots.retain(|_, slot| slot.strong_count() > 0);
+                    let slot = match state.repository_slots.get(&path).and_then(Weak::upgrade) {
+                        Some(slot) => slot,
+                        None => {
+                            let slot = Arc::new(Semaphore::new(1));
+                            state.repository_slots.insert(path, Arc::downgrade(&slot));
+                            slot
+                        }
+                    };
+                    Some(slot)
+                }
+            }
+        } else {
+            None
+        };
+        Ok(RegisteredJob { record, repository_slot })
+    }
+}
+
+struct MutationCompletion {
+    inner: Arc<Inner>,
+    active: bool,
+}
+impl Drop for MutationCompletion {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        match self.inner.active_mutations.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |count| count.checked_sub(1),
+        ) {
+            Ok(1) => self.inner.mutations_drained.notify_waiters(),
+            Ok(_) => {}
+            Err(_) => eprintln!("Git mutation completion count is inconsistent"),
+        }
+    }
+}
+
+struct QueuedGuard {
+    record: Arc<Record>,
+    started: bool,
+}
+impl Drop for QueuedGuard {
+    fn drop(&mut self) {
+        if self.started {
+            return;
+        }
+        match self.record.state.lock() {
+            Ok(mut state) => {
+                if matches!(state.progress.phase, JobPhase::Queued) {
+                    let reason = match state.cancellation {
+                        Some(reason) => reason,
+                        None => JobCancellationReason::RequestedByUser,
+                    };
+                    state.progress.phase = JobPhase::Cancelled {
+                        reason,
+                        point: JobCancellationPoint::BeforeExecution,
+                    };
+                }
+            }
+            Err(poisoned) => {
+                let mut state = poisoned.into_inner();
+                state.progress.phase =
+                    JobPhase::Failed { detail: "job state lock poisoned".to_string() };
+            }
+        }
+    }
+}
+
+async fn acquire(slot: Arc<Semaphore>, record: &Record) -> Result<OwnedSemaphorePermit, Error> {
+    {
+        let state = lock(&record.state)?;
+        if let Some(reason) = state.cancellation {
+            return Err(cancelled_error(&state.progress.job, reason));
+        }
+    }
+    tokio::select! {
+        permit = slot.acquire_owned() => permit.map_err(|_| ipc(CLOSED)),
+        _ = record.notify.notified() => {
+            let state = lock(&record.state)?;
+            let reason = state.cancellation.ok_or_else(|| invalid("job cancellation notification has no reason"))?;
+            Err(cancelled_error(&state.progress.job, reason))
+        }
+    }
+}
+
+fn request_cancellation(
+    record: &Record,
+    reason: JobCancellationReason,
+    reject_running_mutation: bool,
+) -> Result<(), Error> {
+    let mut state = lock(&record.state)?;
+    if terminal(&state.progress.phase) {
+        return Ok(());
+    }
+    if record.kind == GitOperationKind::Mutation
+        && matches!(state.progress.phase, JobPhase::Running)
+    {
+        return if reject_running_mutation {
+            Err(invalid("a running Git mutation cannot be cancelled; wait for completion"))
+        } else {
+            Ok(())
+        };
+    }
+    if state.cancellation.is_none() {
+        state.cancellation = Some(reason);
+    }
+    record.notify.notify_one();
+    Ok(())
+}
+
+fn finish<T>(record: &Record, result: &Result<T, Error>) -> Result<(), Error> {
+    let mut state = lock(&record.state)?;
+    if matches!(state.progress.phase, JobPhase::Cancelled { .. }) {
+        return Ok(());
+    }
+    state.progress.phase = match result {
+        Ok(_) => JobPhase::Succeeded,
+        Err(error) => {
+            JobPhase::Failed { detail: error.to_string().chars().take(ERROR_BYTES / 4).collect() }
+        }
+    };
+    Ok(())
+}
+
+fn terminal(phase: &JobPhase) -> bool {
+    matches!(phase, JobPhase::Succeeded | JobPhase::Failed { .. } | JobPhase::Cancelled { .. })
+}
+fn validate_job(job: &JobId) -> Result<(), Error> {
+    if job.query_key.is_empty()
+        || job.query_key.len() > QUERY_KEY_BYTES
+        || job.query_key.chars().any(char::is_control)
+    {
+        return Err(invalid("job query key is invalid"));
+    }
+    Ok(())
+}
+fn cancelled_error(job: &JobId, reason: JobCancellationReason) -> Error {
+    Error::JobCancelled {
+        query_key: job.query_key.clone(),
+        sequence: job.sequence,
+        reason: format!("{reason:?}"),
+    }
+}
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, Error> {
+    mutex.lock().map_err(|_| ipc("job state lock poisoned"))
+}
+fn invalid(detail: &str) -> Error {
+    Error::Validation { reason: detail.to_string() }
+}
+fn ipc(detail: &str) -> Error {
+    Error::Ipc { detail: detail.to_string() }
+}
+
+struct ResultBudget {
+    written: usize,
+    maximum: usize,
+}
+impl Write for ResultBudget {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if buffer.len() > self.maximum - self.written {
+            return Err(io::Error::other("Git command result exceeds the payload budget"));
+        }
+        self.written += buffer.len();
+        Ok(buffer.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn check_result(value: &impl Serialize, maximum: usize) -> Result<(), Error> {
+    serde_json::to_writer(ResultBudget { written: 0, maximum }, value)
+        .map_err(|error| invalid(&format!("Git command result rejected: {error}")))
+}

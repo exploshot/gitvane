@@ -56,6 +56,11 @@ const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = ngg::linux_display::initialize() {
+        eprintln!("fatal: {error}");
+        std::process::exit(1);
+    }
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(err) => {

@@ -59,8 +59,12 @@ fn collect_pages(
         assert_eq!(page.has_more, page.next_cursor.is_some());
         nodes.extend(page.nodes);
         let Some(cursor) = page.next_cursor else { break };
-        page =
-            store.page(fixture.path(), &GraphPageRequest { cursor: Some(cursor), limit }).unwrap();
+        page = store
+            .page(
+                fixture.path(),
+                &GraphPageRequest { seed_filter: None, cursor: Some(cursor), limit },
+            )
+            .unwrap();
     }
     nodes
 }
@@ -123,22 +127,31 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
     let limits = GraphPageLimits { max_sessions: 1, ..GraphPageLimits::default() };
     let mut store = GraphPageStore::new(limits.clone()).unwrap();
     let cursor = store.insert(fixture.session(limits.clone()), 1).unwrap().next_cursor.unwrap();
-    let request = GraphPageRequest { cursor: Some(cursor.clone()), limit: 1 };
+    let request = GraphPageRequest { seed_filter: None, cursor: Some(cursor.clone()), limit: 1 };
     assert!(matches!(store.page(other.path(), &request), Err(Error::GraphCursorRejected { .. })));
     let mut tampered = cursor.clone();
     tampered.position = "0000000000000002-0000000000000000".to_string();
     assert!(matches!(
-        store.page(fixture.path(), &GraphPageRequest { cursor: Some(tampered), limit: 1 }),
+        store.page(
+            fixture.path(),
+            &GraphPageRequest { seed_filter: None, cursor: Some(tampered), limit: 1 }
+        ),
         Err(Error::GraphCursorRejected { .. })
     ));
     let mut malformed = cursor.clone();
     malformed.snapshot_id = "bad".to_string();
     assert!(matches!(
-        store.page(fixture.path(), &GraphPageRequest { cursor: Some(malformed), limit: 1 }),
+        store.page(
+            fixture.path(),
+            &GraphPageRequest { seed_filter: None, cursor: Some(malformed), limit: 1 }
+        ),
         Err(Error::GraphCursorRejected { .. })
     ));
     assert!(store
-        .page(fixture.path(), &GraphPageRequest { cursor: Some(cursor), limit: 0 })
+        .page(
+            fixture.path(),
+            &GraphPageRequest { seed_filter: None, cursor: Some(cursor), limit: 0 }
+        )
         .is_err());
     store.insert(fixture.session(limits), 1).unwrap();
     assert!(matches!(store.page(fixture.path(), &request), Err(Error::GraphCursorRejected { .. })));
@@ -146,7 +159,7 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
     let mut expired = GraphPageStore::new(expired_limits.clone()).unwrap();
     let cursor = expired.insert(fixture.session(expired_limits), 1).unwrap().next_cursor;
     assert!(matches!(
-        expired.page(fixture.path(), &GraphPageRequest { cursor, limit: 1 }),
+        expired.page(fixture.path(), &GraphPageRequest { seed_filter: None, cursor, limit: 1 }),
         Err(Error::GraphCursorRejected { .. })
     ));
 }
@@ -173,7 +186,10 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
             break;
         };
         page = store
-            .page(fixture.path(), &GraphPageRequest { cursor: Some(cursor), limit: 5 })
+            .page(
+                fixture.path(),
+                &GraphPageRequest { seed_filter: None, cursor: Some(cursor), limit: 5 },
+            )
             .unwrap();
     }
     assert_eq!(population, 5);
@@ -243,6 +259,7 @@ fn invalid_first_page_limits_reject_before_opening_or_capturing_history() {
             "repository-must-not-be-opened",
             GraphPageLimits::default(),
             page_limit,
+            None,
             || {
                 checkpoints += 1;
                 Ok(())
@@ -265,4 +282,140 @@ fn missing_parent_is_an_error_unless_the_commit_is_a_recorded_shallow_boundary()
     assert!(
         GraphPageSession::capture(fixture.path(), GraphPageLimits::default(), || Ok(())).is_err()
     );
+}
+
+#[test]
+fn seed_filters_remove_exclusive_ancestry_and_head_aliases_but_keep_shared_commits() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let left = fixture.commit(2, &[root], "left");
+    let right = fixture.commit(3, &[root], "right");
+    fixture.tip("refs/heads/main", left);
+    fixture.tip("refs/heads/right", right);
+    fixture.repo.set_head("refs/heads/right").unwrap();
+    let filter = shared_types::GraphSeedFilter {
+        hidden_refs: vec!["refs/heads/right".into()],
+        solo_ref: None,
+    };
+    let snapshot =
+        git_engine::capture_commit_graph_refs_filtered(fixture.path(), Some(&filter)).unwrap();
+    assert_eq!(snapshot.tips().len(), 1);
+    assert_eq!(snapshot.tips()[0].name(), "refs/heads/main");
+    let nodes =
+        git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, vec![]).unwrap().nodes;
+    assert_eq!(nodes.len(), 2);
+    assert!(nodes.iter().any(|node| node.sha == root.to_string()));
+    assert!(nodes.iter().all(|node| node.sha != right.to_string()));
+    fixture.tip("refs/heads/also-right", right);
+    let snapshot =
+        git_engine::capture_commit_graph_refs_filtered(fixture.path(), Some(&filter)).unwrap();
+    let nodes =
+        git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, vec![]).unwrap().nodes;
+    assert_eq!(nodes.len(), 3);
+    assert!(nodes.iter().any(|node| node.sha == right.to_string()));
+}
+
+#[test]
+fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() {
+    let fixture = Fixture::new();
+    let chain = fixture.chain(3);
+    let other = fixture.commit(8, &[], "other");
+    fixture.tip("refs/heads/other", other);
+    let filter = shared_types::GraphSeedFilter {
+        hidden_refs: vec![],
+        solo_ref: Some("refs/heads/main".into()),
+    };
+    let limits = GraphPageLimits::default();
+    let session = GraphPageSession::capture_filtered(
+        fixture.path(),
+        limits.clone(),
+        Some(&filter),
+        || Ok(()),
+    )
+    .unwrap();
+    let mut pages = GraphPageStore::new(limits).unwrap();
+    let first = pages.insert(session, 1).unwrap();
+    assert_eq!(first.nodes.len(), 1);
+    assert!(first.has_more);
+    let cursor = first.next_cursor.unwrap();
+    assert!(matches!(
+        pages.page(
+            fixture.path(),
+            &GraphPageRequest { cursor: Some(cursor.clone()), seed_filter: None, limit: 3 }
+        ),
+        Err(Error::GraphCursorRejected { .. })
+    ));
+    let rest = pages
+        .page(
+            fixture.path(),
+            &GraphPageRequest { cursor: Some(cursor), seed_filter: Some(filter), limit: 3 },
+        )
+        .unwrap();
+    assert_eq!(rest.nodes.len() + first.nodes.len(), chain.len());
+    assert_eq!(rest.nodes.len(), 2);
+    assert!(rest.nodes.iter().all(|node| node.sha != other.to_string()));
+}
+
+#[test]
+fn filters_refuse_invalid_or_empty_selection_and_clear_restores_all_refs() {
+    let fixture = Fixture::new();
+    fixture.chain(2);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let filters = [
+        shared_types::GraphSeedFilter {
+            hidden_refs: vec!["refs/heads/main".into()],
+            solo_ref: None,
+        },
+        shared_types::GraphSeedFilter {
+            hidden_refs: vec![],
+            solo_ref: Some("refs/heads/missing".into()),
+        },
+        shared_types::GraphSeedFilter { hidden_refs: vec!["main".into()], solo_ref: None },
+    ];
+    let mut refusals = 0;
+    for filter in &filters {
+        assert!(matches!(
+            git_engine::capture_commit_graph_refs_filtered(fixture.path(), Some(filter)),
+            Err(Error::Validation { .. })
+        ));
+        refusals += 1;
+    }
+    assert_eq!(refusals, 3);
+    let snapshot = git_engine::capture_commit_graph_refs(fixture.path()).unwrap();
+    assert_eq!(snapshot.tips().len(), 2);
+}
+
+#[test]
+fn hide_suppresses_worktree_head_and_remote_symbolic_alias_seeds() {
+    let fixture = Fixture::new();
+    let chain = fixture.chain(2);
+    let other = fixture.commit(8, &[], "other");
+    fixture.tip("refs/heads/other", other);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let branch = fixture.repo.find_reference("refs/heads/other").unwrap();
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(&branch));
+    let parent = tempfile::tempdir().unwrap();
+    fixture.repo.worktree("other", &parent.path().join("other"), Some(&options)).unwrap();
+    fixture.tip("refs/remotes/origin/other", other);
+    fixture
+        .repo
+        .reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/other",
+            true,
+            "fixture",
+        )
+        .unwrap();
+    let filter = shared_types::GraphSeedFilter {
+        hidden_refs: vec!["refs/heads/other".into(), "refs/remotes/origin/other".into()],
+        solo_ref: None,
+    };
+    let snapshot =
+        git_engine::capture_commit_graph_refs_filtered(fixture.path(), Some(&filter)).unwrap();
+    assert_eq!(snapshot.tips().len(), 2);
+    let nodes =
+        git_engine::get_commit_graph_from_snapshot_with_cache(&snapshot, vec![]).unwrap().nodes;
+    assert_eq!(nodes.len(), chain.len());
+    assert!(nodes.iter().all(|node| node.sha != other.to_string()));
 }

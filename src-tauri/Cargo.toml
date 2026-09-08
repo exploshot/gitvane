@@ -31,10 +31,14 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }
 store = { workspace = true }
+workspace-runtime = { workspace = true }
 providers = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 tauri-plugin-single-instance = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

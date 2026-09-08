@@ -7,6 +7,7 @@ members = [
     "crates/shared-types",
     "crates/git-engine",
     "crates/store",
+    "crates/workspace-runtime",
     "crates/agents",
     "crates/providers",
 ]
@@ -18,6 +19,7 @@ license = "UNLICENSED"
 repository = "https://github.com/exploshot/next-git-gui"
 
 [workspace.dependencies]
+gtk = "=0.18.2"
 url = "=2.5.8"
 openssl = "=0.10.81"
 notify = "=7.0.0"
@@ -25,6 +27,7 @@ shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
 git-engine = { path = "crates/git-engine" }
 store = { path = "crates/store" }
+workspace-runtime = { path = "crates/workspace-runtime" }
 agents = { path = "crates/agents" }
 providers = { path = "crates/providers" }
 

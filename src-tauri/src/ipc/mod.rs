@@ -11,14 +11,14 @@ use shared_types::{
     BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
     CommitOutcome, CommitRequest, ConflictResolution, DestructiveOperation, DiffContextRequest,
     DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
-    GraphPage, GraphPageRequest, HistoryEdit, HunkSelection, JobCancelRequest, JobId, JobProgress,
-    MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
-    PullRequest, PullStatus, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
-    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus,
-    ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing,
-    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
-    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeState, WorktreeViewState,
+    GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit, HunkSelection, JobCancelRequest,
+    JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest,
+    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest, RebaseExecution, RebasePause,
+    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
+    RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection,
+    SubmoduleListing, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -46,11 +46,13 @@ const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
 #[specta::specta]
 pub async fn get_commit_graph(
     repo_path: String,
+    seed_filter: Option<GraphSeedFilter>,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
 ) -> Result<Vec<CommitNode>, IpcError> {
     let graph_cache = Arc::clone(graph_cache.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        let snapshot = git_engine::capture_commit_graph_refs(&repo_path)?;
+        let snapshot =
+            git_engine::capture_commit_graph_refs_filtered(&repo_path, seed_filter.as_ref())?;
         graph_cache.load(&snapshot)
     })
     .await
@@ -739,6 +741,7 @@ pub async fn get_commit_graph_page(
                 &repo_path,
                 git_engine::GraphPageLimits::default(),
                 request.limit,
+                request.seed_filter.as_ref(),
                 || context.checkpoint(),
             )?;
             let mut store = pages.lock().map_err(|_| shared_errors::Error::Ipc {
@@ -862,6 +865,13 @@ pub struct RepositoryGrantView {
     pub active: bool,
 }
 
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryGrantList {
+    pub grants: Vec<RepositoryGrantView>,
+    pub unreadable_count: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepositoryScopeSeed {
     pub restored: usize,
@@ -936,10 +946,16 @@ pub async fn open_repository(
 #[specta::specta]
 pub async fn list_repository_grants(
     store_handle: State<'_, Arc<store::StoreHandle>>,
-) -> Result<Vec<RepositoryGrantView>, IpcError> {
+) -> Result<RepositoryGrantList, IpcError> {
+    Ok(repository_grant_list(store_handle.inner().as_ref())?)
+}
+
+pub fn repository_grant_list(
+    store: &store::StoreHandle,
+) -> shared_errors::Result<RepositoryGrantList> {
     let active = dispatch::granted_repository_identities()?;
-    let load = store::load_authorized_repositories(store_handle.inner().as_ref())?;
-    Ok(load
+    let load = store::load_authorized_repositories(store)?;
+    let grants = load
         .grants
         .into_iter()
         .map(|grant| RepositoryGrantView {
@@ -948,7 +964,8 @@ pub async fn list_repository_grants(
             canonical_path: grant.canonical_path,
             granted_at_unix_seconds: grant.granted_at_unix_seconds,
         })
-        .collect())
+        .collect();
+    Ok(RepositoryGrantList { grants, unreadable_count: load.recoveries.len() })
 }
 
 #[tauri::command]

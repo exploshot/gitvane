@@ -8,6 +8,7 @@ use shared_types::{
 
 fn view(path: &Path) -> WorktreeViewState {
     WorktreeViewState {
+        graph_seed_filter: None,
         worktree_path: path.to_str().unwrap().into(),
         surface: RepositorySurfaceTab::Changes,
         search: "retained search".into(),

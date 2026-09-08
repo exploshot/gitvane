@@ -49,6 +49,7 @@ impl Drop for FixtureDirectory {
 
 fn view_state(worktree_path: &Path) -> WorktreeViewState {
     WorktreeViewState {
+        graph_seed_filter: None,
         working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
         graph_scroll_top: 840,
         diff_scroll_top: 128,
@@ -623,4 +624,36 @@ fn every_pinned_ref_state_round_trips_through_put_and_get() {
     assert_eq!(restored.len(), pins.len());
     assert_eq!(restored, pins.to_vec());
     assert_eq!(row_population(&database), 1);
+}
+
+#[test]
+fn graph_seed_filters_survive_reopen_and_old_rows_default_to_unfiltered() {
+    let directory = FixtureDirectory::new();
+    let path = directory.path().join("state.redb");
+    let worktree = directory.worktree("filtered");
+    let old_worktree = directory.worktree("old");
+    let database = store::open_or_create(&path).unwrap();
+    let mut state = view_state(&worktree);
+    state.graph_seed_filter = Some(shared_types::GraphSeedFilter {
+        hidden_refs: vec!["refs/heads/topic".into()],
+        solo_ref: Some("refs/heads/main".into()),
+    });
+    store::put_worktree_view_state(&database, &state).unwrap();
+    let (key, mut row) = saved_row(&old_worktree);
+    let fields = row.get_mut(1).unwrap().as_object_mut().unwrap();
+    let population = fields.len();
+    assert!(population > 1);
+    assert!(fields.remove("graphSeedFilter").is_some());
+    assert_eq!(fields.len(), population - 1);
+    insert_raw(&database, &key, framed(&row).as_slice());
+    assert_eq!(row_population(&database), 2);
+    drop(database);
+    let reopened = store::open_or_create(&path).unwrap();
+    let filtered = store::get_worktree_view_state(&reopened, &worktree).unwrap();
+    assert_eq!(filtered.state.unwrap().graph_seed_filter, state.graph_seed_filter);
+    let old = store::get_worktree_view_state(&reopened, &old_worktree).unwrap();
+    assert_eq!(old.state.unwrap().graph_seed_filter, None);
+    let loaded = store::load_worktree_view_states(&reopened).unwrap();
+    assert_eq!(loaded.states.len(), 2);
+    assert!(loaded.recoveries.is_empty());
 }

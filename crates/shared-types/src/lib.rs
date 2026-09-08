@@ -489,10 +489,20 @@ pub struct GraphCursor {
     pub position: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct GraphSeedFilter {
+    pub hidden_refs: Vec<String>,
+    pub solo_ref: Option<String>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct GraphPageRequest {
+    #[serde(default)]
+    pub seed_filter: Option<GraphSeedFilter>,
     pub cursor: Option<GraphCursor>,
     pub limit: u32,
 }
@@ -557,6 +567,8 @@ pub struct RepositoryPaneLayout {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeViewState {
+    #[serde(default)]
+    pub graph_seed_filter: Option<GraphSeedFilter>,
     pub working_comparison: WorktreeInspectionComparison,
     #[serde(default)]
     pub graph_scroll_top: u32,

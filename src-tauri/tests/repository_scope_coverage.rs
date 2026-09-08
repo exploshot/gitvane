@@ -8,6 +8,7 @@ use syn::{Block, Expr, File, Signature};
 const REGISTRATION_MODULE: &str = "src/lib.rs";
 const REGISTRATION_MACRO: &str = "collect_commands";
 const SOURCE_ROOT: &str = "src";
+const RUNTIME_SOURCE_ROOT: &str = "../crates/workspace-runtime/src";
 const MODULE_FILE_SUFFIX: &str = ".rs";
 const MODULE_DIRECTORY_FILE: &str = "mod.rs";
 const BINARY_ROOT: &str = "src/main.rs";
@@ -27,7 +28,7 @@ const REGISTERED_COMMAND_FLOOR: usize = 66;
 const SCOPED_COMMAND_FLOOR: usize = 57;
 
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 4] = [
-    ("src/graph_cache.rs", "GraphCacheService::load"),
+    ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     ("src/ipc/dispatch.rs", "check_identity"),
     ("src/ipc/dispatch.rs", "identity"),
     ("src/repository_watch.rs", "RepositoryWatchService::subscribe"),
@@ -321,6 +322,7 @@ fn collect_sources(relative: &str, found: &mut Vec<String>) {
 fn library_sources() -> Vec<String> {
     let mut found = Vec::new();
     collect_sources(SOURCE_ROOT, &mut found);
+    collect_sources(RUNTIME_SOURCE_ROOT, &mut found);
     found.sort();
     found
 }

@@ -36,9 +36,9 @@ pub use change_token::get_repository_change_token;
 pub use checkout::{checkout_branch, create_branch, delete_branch};
 pub use commit::{amend_commit, create_commit, get_commit_identity};
 pub use commit_graph::{
-    capture_commit_graph_refs, get_commit_graph, get_commit_graph_from_snapshot,
-    get_commit_graph_from_snapshot_with_cache, CommitGraphBuild, CommitGraphRefSnapshot,
-    CommitGraphSeedTip,
+    capture_commit_graph_refs, capture_commit_graph_refs_filtered, get_commit_graph,
+    get_commit_graph_from_snapshot, get_commit_graph_from_snapshot_with_cache, CommitGraphBuild,
+    CommitGraphRefSnapshot, CommitGraphSeedTip,
 };
 pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use consequences::preview_destructive_operation;

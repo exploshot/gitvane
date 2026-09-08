@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 
 use git2::Repository;
 use shared_errors::Error;
-use shared_types::{CommitNode, GraphCursor, GraphPage, GraphPageRequest, GraphTruncation};
+use shared_types::{
+    CommitNode, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation,
+};
 
 use crate::commit_graph::{commit_node, order_commit_window, CommitFrontier};
 use crate::repository::{git_err, open_repository};
-use crate::{capture_commit_graph_refs, CommitGraphRefSnapshot};
+use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
 const MAX_NODES: usize = 200_000;
 const MAX_SESSION_BYTES: usize = 128 * 1024 * 1024;
@@ -88,6 +90,7 @@ impl GraphPageSession {
         repo_path: &str,
         limits: GraphPageLimits,
         page_limit: u32,
+        seed_filter: Option<&GraphSeedFilter>,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -96,12 +99,24 @@ impl GraphPageSession {
         if page_limit == 0 || page_limit > limits.max_page_nodes {
             return Err(invalid("graph page limit is outside the allowed range"));
         }
-        Self::capture(repo_path, limits, checkpoint)
+        Self::capture_filtered(repo_path, limits, seed_filter, checkpoint)
     }
 
     pub fn capture<F>(
         repo_path: &str,
         limits: GraphPageLimits,
+        checkpoint: F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        Self::capture_filtered(repo_path, limits, None, checkpoint)
+    }
+
+    pub fn capture_filtered<F>(
+        repo_path: &str,
+        limits: GraphPageLimits,
+        seed_filter: Option<&GraphSeedFilter>,
         mut checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -109,7 +124,7 @@ impl GraphPageSession {
     {
         limits.validate()?;
         checkpoint()?;
-        let snapshot = capture_commit_graph_refs(repo_path)?;
+        let snapshot = capture_commit_graph_refs_filtered(repo_path, seed_filter)?;
         if snapshot.tips().len() > MAX_SEED_TIPS {
             return Err(invalid("repository exceeds the graph reference budget"));
         }
@@ -253,6 +268,9 @@ impl GraphPageStore {
             .sessions
             .get(&cursor.snapshot_id)
             .ok_or_else(|| rejected(cursor, "graph snapshot expired or unknown; reload history"))?;
+        if retained.session.snapshot.seed_filter() != request.seed_filter.as_ref() {
+            return Err(rejected(cursor, "graph cursor belongs to another seed filter"));
+        }
         let repo = open_repository(repo_path)?;
         let canonical = repo
             .path()

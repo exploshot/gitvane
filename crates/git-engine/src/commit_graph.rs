@@ -4,7 +4,7 @@ use std::io::Read;
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
-use shared_types::{CommitNode, Signature};
+use shared_types::{CommitNode, GraphSeedFilter, Signature};
 
 use crate::repository::{git_err, open_repository};
 
@@ -28,6 +28,11 @@ const CHILD_COUNT_UNDERFLOW_DETAIL: &str = "commit window child count underflowe
 const ORDER_COVERAGE_DETAIL: &str = "commit window order did not cover every collected node";
 const ORDER_SLOT_DETAIL: &str = "commit window order visited a collected node twice";
 const HEAD_REF_NAME: &str = "HEAD";
+const EMPTY_FILTER_DETAIL: &str =
+    "Graph filter selects no commit references. Clear the filter to restore history.";
+const INVALID_FILTER_DETAIL: &str =
+    "Graph filter contains invalid references or exceeds the reference budget.";
+const REF_PREFIX: &str = "refs/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitGraphSeedTip {
@@ -50,9 +55,14 @@ pub struct CommitGraphRefSnapshot {
     repository_id: String,
     tips: Vec<CommitGraphSeedTip>,
     shallow: HashSet<String>,
+    seed_filter: Option<GraphSeedFilter>,
 }
 
 impl CommitGraphRefSnapshot {
+    pub fn seed_filter(&self) -> Option<&GraphSeedFilter> {
+        self.seed_filter.as_ref()
+    }
+
     pub fn repository_id(&self) -> &str {
         &self.repository_id
     }
@@ -329,12 +339,20 @@ fn apply_window_order(window: Vec<CommitNode>, order: &[usize]) -> Result<Vec<Co
 }
 
 pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapshot, Error> {
+    capture_commit_graph_refs_filtered(repo_path, None)
+}
+
+pub fn capture_commit_graph_refs_filtered(
+    repo_path: &str,
+    seed_filter: Option<&GraphSeedFilter>,
+) -> Result<CommitGraphRefSnapshot, Error> {
+    validate_seed_filter(seed_filter)?;
     let repo = open_repository(repo_path)?;
     let repository_id = repo.path().to_str().map(str::to_string).ok_or_else(|| Error::Git {
         operation: REPOSITORY_ID_OPERATION,
         detail: "repository path is not UTF-8".to_string(),
     })?;
-    let tips = collect_seed_tips(&repo)?
+    let tips = collect_seed_tips(&repo, seed_filter)?
         .into_iter()
         .map(|seed_tip| CommitGraphSeedTip {
             name: seed_tip.name,
@@ -342,7 +360,12 @@ pub fn capture_commit_graph_refs(repo_path: &str) -> Result<CommitGraphRefSnapsh
         })
         .collect();
 
-    Ok(CommitGraphRefSnapshot { repository_id, tips, shallow: shallow_boundaries(&repo)? })
+    Ok(CommitGraphRefSnapshot {
+        repository_id,
+        tips,
+        shallow: shallow_boundaries(&repo)?,
+        seed_filter: seed_filter.cloned(),
+    })
 }
 
 struct SeedTip {
@@ -350,16 +373,63 @@ struct SeedTip {
     target_oid: Oid,
 }
 
-fn collect_seed_tips(repo: &Repository) -> Result<Vec<SeedTip>, Error> {
+fn validate_seed_filter(filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
+    let Some(filter) = filter else {
+        return Ok(());
+    };
+    if filter.hidden_refs.len() > MAX_GRAPH_SEED_TIPS
+        || filter.hidden_refs.iter().chain(filter.solo_ref.iter()).any(|name| {
+            name.len() > MAX_GRAPH_REFERENCE_BYTES
+                || !name.starts_with(REF_PREFIX)
+                || !git2::Reference::is_valid_name(name)
+        })
+    {
+        return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
+    }
+    Ok(())
+}
+
+struct SeedSelection<'a> {
+    hidden: HashSet<&'a str>,
+    solo: Option<&'a str>,
+}
+
+impl SeedSelection<'_> {
+    fn includes(&self, name: &str, resolved_name: &str) -> bool {
+        match self.solo {
+            Some(solo) => name == solo || resolved_name == solo,
+            None => !self.hidden.contains(name) && !self.hidden.contains(resolved_name),
+        }
+    }
+}
+
+fn collect_seed_tips(
+    repo: &Repository,
+    filter: Option<&GraphSeedFilter>,
+) -> Result<Vec<SeedTip>, Error> {
+    let selection = SeedSelection {
+        hidden: filter
+            .into_iter()
+            .flat_map(|filter| filter.hidden_refs.iter().map(String::as_str))
+            .collect(),
+        solo: filter.and_then(|filter| filter.solo_ref.as_deref()),
+    };
     let mut seed_tips = Vec::new();
-    collect_repository_head_seed(repo, HEAD_REF_NAME, &mut seed_tips, "head")?;
+    collect_repository_head_seed(repo, HEAD_REF_NAME, &mut seed_tips, "head", &selection)?;
 
     let references = repo.references().map_err(|err| git_err("references", err))?;
     for reference_result in references {
         let reference = reference_result.map_err(|err| git_err("reference", err))?;
         if reference.is_branch() || reference.is_remote() || reference.is_tag() {
             let name = reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;
-            collect_reference_seed(&reference, name, &mut seed_tips)?;
+            let resolved = reference
+                .resolve()
+                .map_err(|error| git_err(RESOLVE_REFERENCE_TIP_OPERATION, error))?;
+            let resolved_name =
+                resolved.name().map_err(|error| git_err(REFERENCE_NAME_OPERATION, error))?;
+            if selection.includes(name, resolved_name) {
+                collect_reference_seed(&reference, name, &mut seed_tips)?;
+            }
         }
     }
 
@@ -382,9 +452,13 @@ fn collect_seed_tips(repo: &Repository) -> Result<Vec<SeedTip>, Error> {
             &seed_name,
             &mut seed_tips,
             WORKTREE_HEAD_OPERATION,
+            &selection,
         )?;
     }
 
+    if filter.is_some() && seed_tips.is_empty() {
+        return Err(Error::Validation { reason: EMPTY_FILTER_DETAIL.to_string() });
+    }
     seed_tips.sort_unstable_by(|left, right| {
         (&left.name, left.target_oid).cmp(&(&right.name, right.target_oid))
     });
@@ -396,9 +470,17 @@ fn collect_repository_head_seed(
     seed_name: &str,
     seed_tips: &mut Vec<SeedTip>,
     operation: &'static str,
+    selection: &SeedSelection<'_>,
 ) -> Result<(), Error> {
     match repo.head() {
-        Ok(head) => collect_reference_seed(&head, seed_name, seed_tips),
+        Ok(head) => {
+            let name = head.name().map_err(|error| git_err(REFERENCE_NAME_OPERATION, error))?;
+            if selection.includes(name, name) {
+                collect_reference_seed(&head, seed_name, seed_tips)
+            } else {
+                Ok(())
+            }
+        }
         Err(err) if err.code() == git2::ErrorCode::UnbornBranch => Ok(()),
         Err(err) => Err(git_err(operation, err)),
     }

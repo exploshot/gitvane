@@ -435,7 +435,9 @@ async fn remote_mutation_uses_the_same_lease_service_and_rejects_a_forged_read_m
             .unwrap(),
         RepositoryResult::Mutation(MutationResult::StageFile(()))
     ));
-    assert!(repository.index().unwrap().get_path(Path::new("change.txt"), 0).is_some());
+    let mut index = repository.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new("change.txt"), 0).is_some());
 }
 
 #[tokio::test]

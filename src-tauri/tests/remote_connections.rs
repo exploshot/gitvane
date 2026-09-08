@@ -34,13 +34,13 @@ impl ReadHandler for Handler {
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
             repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from("grant-one".to_owned())?,
+                grant_id: RemoteGrantId::try_from("fixture-grant-one".to_owned())?,
                 label: ProtocolText::try_from("Remote fixture".to_owned())?,
             }],
         }))
     }
     fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
-        if request.grant_id.as_str() != "grant-one" {
+        if request.grant_id.as_str() != "fixture-grant-one" {
             return Err(Error::RemoteTransport { reason: "unregistered fixture grant" });
         }
         Ok(request.grant_id.clone())
@@ -118,7 +118,7 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
         &AuthSecret::from_bytes([9; 32]),
         ClientHello {
             protocol_version: REMOTE_PROTOCOL_VERSION,
-            client_nonce: HandshakeNonce::try_from("fixture-nonce".to_owned()).unwrap(),
+            client_nonce: HandshakeNonce::try_from("fixture-client-nonce".to_owned()).unwrap(),
             client_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
         },
         TransportLimits::default(),
@@ -150,7 +150,7 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
         .unwrap();
     let RpcResponse::Failure(failure) = result else { panic!("mutation uncertainty was lost") };
     assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
-    assert_eq!(failure.grant_id.as_str(), "grant-one");
+    assert_eq!(failure.grant_id.as_str(), "fixture-grant-one");
     assert!(failure.id.value() > success.id.value());
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 2);
     registry.shutdown().await.unwrap();

@@ -61,6 +61,7 @@ impl SshTunnel {
         tokio::runtime::Handle::try_current().map_err(|_| SshTunnelError::NoRuntime)?;
         let directory = tempfile::Builder::new()
             .prefix("gv-")
+            .permissions(std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
             .tempdir()
             .map_err(|source| io("create_private_directory", source))?;
         let metadata = directory

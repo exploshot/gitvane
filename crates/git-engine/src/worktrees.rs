@@ -11,10 +11,11 @@ use shared_types::{
 };
 
 use crate::{
-    checkout::delete_branch,
+    checkout::{branch_is_merged, delete_branch},
+    consequences::MAX_CONSEQUENCE_DISCARDED_PATHS,
     repository::{git_err, open_repository},
     status::get_repository_status,
-    validation::validated_repo_path,
+    validation::{local_branch_name_is_valid, validated_repo_path},
 };
 
 const ADD_OPERATION: &str = "add";
@@ -32,12 +33,10 @@ const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const LOCK_OPERATION: &str = "set_worktree_lock";
 const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
 const MAIN_WORKTREE_NOT_REMOVABLE: &str = "the repository's main worktree cannot be removed";
-const MAX_CONSEQUENCE_DISCARDED_PATHS: usize = 1_000;
 const MAX_LOCK_REASON_LENGTH: usize = 512;
 const NOT_LOCKED: &str = "worktree is not locked";
 const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
-const REF_NAME_PREFIX: &str = "refs/";
 const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked";
 const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
@@ -559,28 +558,11 @@ fn worktree_removal_blockers(
                 .push(ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: record.path });
         }
     }
-    if !branch_is_merged(repo, branch)? {
+    if !branch_is_merged(repo, branch, BRANCH_OPERATION)? {
         blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name: branch_name.to_string() });
     }
 
     Ok(blockers)
-}
-
-fn branch_is_merged(repo: &Repository, branch: &Branch<'_>) -> Result<bool, Error> {
-    let target = branch.get().peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?;
-    let head = match repo.head() {
-        Ok(head) => head,
-        Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
-            return Ok(false)
-        }
-        Err(err) => return Err(git_err(BRANCH_OPERATION, err)),
-    };
-    let head_commit = head.peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?;
-    if head_commit.id() == target.id() {
-        return Ok(true);
-    }
-    repo.graph_descendant_of(head_commit.id(), target.id())
-        .map_err(|err| git_err(BRANCH_OPERATION, err))
 }
 
 fn require_local_branch<'repo>(
@@ -654,8 +636,7 @@ fn validated_lock_reason(
 
 fn validate_deletable_branch_name(name: &str, operation: &'static str) -> Result<(), Error> {
     if name.is_empty()
-        || name.starts_with(REF_NAME_PREFIX)
-        || !Branch::name_is_valid(name).map_err(|err| git_err(operation, err))?
+        || !local_branch_name_is_valid(name).map_err(|err| git_err(operation, err))?
     {
         return Err(invalid_worktree(operation, INVALID_BRANCH_NAME));
     }

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git2::{Branch, BranchType, Commit, Diff, Oid, Repository, ResetType, Sort};
+use git2::{BranchType, Commit, Diff, Oid, Repository, ResetType, Sort};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, CommitOutcome, DestructiveOperation, OperationConsequence, ResetMode, ResetRequest,
@@ -8,15 +8,15 @@ use shared_types::{
 
 use crate::{
     commit_graph::commit_node,
+    consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
     repository::{git_err, open_repository},
-    validation::validated_oid,
+    validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
 };
 
 const RESET: &str = "reset_branch";
 const RESET_CONSEQUENCE: &str = "reset_hard_consequence";
-const REF_PREFIX: &str = "refs/";
 const INVALID_BRANCH: &str = "reset requires a local branch name";
 const ACTIVE_OPERATION: &str = "repository has an operation in progress";
 const DETACHED_HEAD: &str = "HEAD is detached; reset moves the checked-out branch only";
@@ -24,8 +24,6 @@ const NOT_CHECKED_OUT: &str =
     "branch is not checked out here; reset moves the checked-out branch only";
 const CHECKED_OUT_ELSEWHERE: &str = "branch is checked out in another worktree";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
-
-pub(crate) const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
 
 pub fn reset_branch(repo_path: &str, request: &ResetRequest) -> Result<CommitOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
@@ -127,9 +125,7 @@ fn unreachable_commits(
 }
 
 fn validate_branch_name(branch_name: &str, target_oid: &str) -> Result<(), Error> {
-    if branch_name.starts_with(REF_PREFIX)
-        || !Branch::name_is_valid(branch_name).map_err(|err| git_err(RESET, err))?
-    {
+    if !local_branch_name_is_valid(branch_name).map_err(|err| git_err(RESET, err))? {
         return Err(refused(branch_name, target_oid, INVALID_BRANCH.to_string()));
     }
     Ok(())
@@ -140,7 +136,7 @@ fn require_clean_operation(
     branch_name: &str,
     target_oid: &str,
 ) -> Result<(), Error> {
-    if repo.state() != git2::RepositoryState::Clean {
+    if repository_operation_in_progress(repo) {
         return Err(refused(branch_name, target_oid, ACTIVE_OPERATION.to_string()));
     }
     Ok(())

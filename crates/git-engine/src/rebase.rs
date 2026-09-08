@@ -76,7 +76,7 @@ const APPLIED_STEP_COUNT_DETAIL: &str = "the applied rebase step count exceeds t
 const DURABLE_OBJECT_DETAIL: &str = "the durable object database returned an unexpected object id";
 const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
 const NO_APPLIED_COMMITS: usize = 0;
-const MERGE_PARENT_THRESHOLD: usize = 1;
+pub(crate) const MERGE_PARENT_THRESHOLD: usize = 1;
 const NEXT_RANGE_POSITION: usize = 1;
 const INITIAL_APPLIED_STEP_COUNT: u32 = 0;
 
@@ -1333,13 +1333,20 @@ fn validate_source_tip(repository: &Repository, branch: &str, expected: Oid) -> 
     Ok(())
 }
 
-fn require_clean_source(repository: &Repository, publication_only: bool) -> Result<(), Error> {
+pub(crate) fn source_has_pending_changes(
+    repository: &Repository,
+    include_ignored: bool,
+) -> Result<bool, git2::Error> {
     let mut options = git2::StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(!publication_only);
-    let statuses = repository
-        .statuses(Some(&mut options))
-        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
-    if !statuses.is_empty() || repository.state() != git2::RepositoryState::Clean {
+    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(include_ignored);
+    let statuses = repository.statuses(Some(&mut options))?;
+    Ok(!statuses.is_empty() || repository.state() != git2::RepositoryState::Clean)
+}
+
+fn require_clean_source(repository: &Repository, publication_only: bool) -> Result<(), Error> {
+    if source_has_pending_changes(repository, !publication_only)
+        .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?
+    {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
     }
     Ok(())

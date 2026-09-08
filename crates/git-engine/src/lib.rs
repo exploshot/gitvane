@@ -5,6 +5,7 @@ mod checkout;
 mod commit;
 mod commit_graph;
 mod conflicts;
+mod consequences;
 mod credentials;
 mod diff;
 mod diff_context;
@@ -40,6 +41,7 @@ pub use commit_graph::{
     CommitGraphSeedTip,
 };
 pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
+pub use consequences::preview_destructive_operation;
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
     RemoteIntent, RemoteScheme, SecretBytes,

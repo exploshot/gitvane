@@ -1,11 +1,11 @@
-use git2::{Branch, BranchType, ErrorCode, Repository, RepositoryState};
+use git2::{Branch, BranchType, ErrorCode, Repository};
 use shared_errors::Error;
 use shared_types::BranchRenameRequest;
 
 use crate::repository::{git_err, open_repository};
+use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
 
 const RENAME_BRANCH: &str = "rename_branch";
-const REF_PREFIX: &str = "refs/";
 const FORCE_RENAME: bool = false;
 const INVALID_CURRENT_DETAIL: &str = "the current name is not a legal local branch name";
 const INVALID_NEW_DETAIL: &str = "the new name is not a legal local branch name";
@@ -23,7 +23,7 @@ pub fn rename_branch(repo_path: &str, request: &BranchRenameRequest) -> Result<(
         return Err(refused(&request.current_name, IDENTICAL_NAME_DETAIL));
     }
     let repository = open_repository(repo_path)?;
-    if repository.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repository) {
         return Err(refused(&request.current_name, OPERATION_IN_PROGRESS_DETAIL));
     }
     let mut branch = find_local_branch(&repository, &request.current_name)?
@@ -59,10 +59,10 @@ fn full_reference_name(branch: &Branch<'_>, subject: &str) -> Result<String, Err
 }
 
 fn validate_branch_name(name: &str, subject: &str, detail: &'static str) -> Result<(), Error> {
-    if name.is_empty() || name.as_bytes().contains(&0) || name.starts_with(REF_PREFIX) {
+    if name.is_empty() || name.as_bytes().contains(&0) {
         return Err(refused(subject, detail));
     }
-    if !Branch::name_is_valid(name).map_err(|err| git_err(RENAME_BRANCH, err))? {
+    if !local_branch_name_is_valid(name).map_err(|err| git_err(RENAME_BRANCH, err))? {
         return Err(refused(subject, detail));
     }
     Ok(())

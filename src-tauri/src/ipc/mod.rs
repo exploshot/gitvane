@@ -6,14 +6,17 @@ pub mod feedback;
 use dispatch::{run_git_operation, run_repository_job, run_repository_operation, GitOperationKind};
 use shared_types::{
     AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
-    CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode, CommitOutcome, CommitRequest,
-    ConflictResolution, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
-    DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, HunkSelection,
-    JobCancelRequest, JobId, JobProgress, MergeConflict, PullOutcome, PullRequest, PullStatus,
-    PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryStatus, StoreIdentity, SubmoduleInspection,
-    SubmoduleListing, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
-    Worktree, WorktreeState, WorktreeViewState,
+    BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
+    CommitOutcome, CommitRequest, ConflictResolution, DestructiveOperation, DiffContextRequest,
+    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
+    GraphPage, GraphPageRequest, HistoryEdit, HunkSelection, JobCancelRequest, JobId, JobProgress,
+    MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
+    PullRequest, PullStatus, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
+    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryStatus, ResetRequest,
+    RevertRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, TagCreateOutcome,
+    TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
+    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
+    WorktreeViewState,
 };
 use tauri::State;
 
@@ -265,6 +268,19 @@ pub async fn discard_hunk(repo_path: String, selection: HunkSelection) -> Result
 
 #[tauri::command]
 #[specta::specta]
+pub async fn apply_patch(
+    repo_path: String,
+    request: PatchApplyRequest,
+) -> Result<PatchApplyOutcome, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::apply_patch(&repo_path, request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn build_rebase_plan(
     repo_path: String,
     upstream_oid: String,
@@ -370,6 +386,32 @@ pub async fn remove_worktree(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn set_worktree_lock(
+    repo_path: String,
+    request: WorktreeLockRequest,
+) -> Result<WorktreeState, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::set_worktree_lock(&repo_path, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_worktree_with_branch(
+    repo_path: String,
+    request: WorktreeRemoveWithBranchRequest,
+) -> Result<WorktreeState, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::remove_worktree_with_branch(&repo_path, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn prune_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
         git_engine::prune_worktrees(&repo_path)
@@ -427,6 +469,58 @@ pub async fn amend_commit(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn reset_branch(
+    repo_path: String,
+    request: ResetRequest,
+) -> Result<CommitOutcome, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::reset_branch(&repo_path, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn revert_commit(
+    repo_path: String,
+    request: RevertRequest,
+) -> Result<CommitOutcome, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::revert_commit(&repo_path, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_history_edit(
+    repo_path: String,
+    edit: HistoryEdit,
+) -> Result<RebaseExecution, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::apply_history_edit(&repo_path, &edit)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_destructive_operation(
+    repo_path: String,
+    operation: DestructiveOperation,
+) -> Result<OperationConsequence, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::preview_destructive_operation(&repo_path, &operation)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn create_branch(
     repo_path: String,
     request: BranchCreateRequest,
@@ -447,6 +541,32 @@ pub async fn delete_branch(
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
         validate_repository_directory(&repo_path)?;
         git_engine::delete_branch(&repo_path, &request, false)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_branch(
+    repo_path: String,
+    request: BranchRenameRequest,
+) -> Result<(), IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::rename_branch(&repo_path, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_tag(
+    repo_path: String,
+    request: TagCreateRequest,
+) -> Result<TagCreateOutcome, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
+        validate_repository_directory(&repo_path)?;
+        git_engine::create_tag(&repo_path, &request)
     })
     .await
 }

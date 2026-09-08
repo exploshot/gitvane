@@ -1,4 +1,4 @@
-use git2::{Commit, ErrorCode, Oid, Repository, RepositoryState, Sort, StatusOptions};
+use git2::{Commit, ErrorCode, Oid, Repository, Sort};
 use shared_errors::Error;
 use shared_types::{
     CommitMoveDirection, ConsequenceBlocker, DestructiveOperation, HistoryEdit,
@@ -7,7 +7,10 @@ use shared_types::{
 
 use crate::{
     commit_graph::commit_node,
-    rebase::{build_rebase_plan, execute_rebase_plan},
+    consequences::MAX_CONSEQUENCE_ENTRIES,
+    rebase::{
+        build_rebase_plan, execute_rebase_plan, source_has_pending_changes, MERGE_PARENT_THRESHOLD,
+    },
     repository::{git_err, open_repository},
     validation::validated_oid,
 };
@@ -17,9 +20,8 @@ const DROP_PREVIEW: &str = "preview_drop_commit";
 const FIRST_PARENT: usize = 0;
 const NO_PARENTS: usize = 0;
 const NEIGHBOUR_OFFSET: usize = 1;
-const MAX_REPLAYABLE_PARENTS: usize = 1;
 const NO_COMMITS_VISITED: usize = 0;
-const MAX_HISTORY_EDIT_RANGE_NODES: usize = 5_000;
+const INCLUDE_IGNORED_CHANGES: bool = true;
 const DETACHED_HEAD_DETAIL: &str = "history edits require an attached HEAD branch";
 const UNREACHABLE_DETAIL: &str = "the commit is not reachable from the current branch tip";
 const ROOT_COMMIT_DETAIL: &str = "the root commit has no parent to replay onto";
@@ -62,7 +64,9 @@ pub fn preview_drop_commit(
             }
         }
     }
-    if dirty_source(&repository)? {
+    if source_has_pending_changes(&repository, INCLUDE_IGNORED_CHANGES)
+        .map_err(|err| git_err(DROP_PREVIEW, err))?
+    {
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     Ok(OperationConsequence {
@@ -105,25 +109,17 @@ fn merge_commits_in_range(
     let mut merges = Vec::new();
     let mut visited = NO_COMMITS_VISITED;
     for oid in walk {
-        if visited >= MAX_HISTORY_EDIT_RANGE_NODES {
+        if visited >= MAX_CONSEQUENCE_ENTRIES {
             return Ok((merges, false));
         }
         visited += NEIGHBOUR_OFFSET;
         let oid = oid.map_err(|err| git_err(DROP_PREVIEW, err))?;
         let commit = find_commit(repository, oid, DROP_PREVIEW)?;
-        if commit.parent_count() > MAX_REPLAYABLE_PARENTS {
+        if commit.parent_count() > MERGE_PARENT_THRESHOLD {
             merges.push(oid.to_string());
         }
     }
     Ok((merges, true))
-}
-
-fn dirty_source(repository: &Repository) -> Result<bool, Error> {
-    let mut options = StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(true);
-    let statuses =
-        repository.statuses(Some(&mut options)).map_err(|err| git_err(DROP_PREVIEW, err))?;
-    Ok(!statuses.is_empty() || repository.state() != RepositoryState::Clean)
 }
 
 fn edit_commit_oid(edit: &HistoryEdit) -> &str {

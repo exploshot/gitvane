@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 
-use git2::{
-    build::CheckoutBuilder, Commit, Index, Repository, RepositoryState, Status, StatusOptions,
-};
+use git2::{build::CheckoutBuilder, Commit, Index, Repository, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
@@ -11,8 +9,10 @@ use shared_types::{
 use crate::{
     commit_graph::commit_node,
     diff::tree_diff,
+    rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
+    validation::repository_operation_in_progress,
 };
 
 const REVERT: &str = "revert_commit";
@@ -33,7 +33,6 @@ const MESSAGE_SEPARATOR: &str = "\n\n";
 const MESSAGE_TERMINATOR: &str = "\n";
 const FIRST_MAINLINE_INDEX: u32 = 1;
 const NON_MERGE_MAINLINE: u32 = 0;
-const MERGE_PARENT_THRESHOLD: usize = 1;
 
 pub fn revert_commit(repo_path: &str, request: &RevertRequest) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
@@ -160,7 +159,7 @@ fn conflict_paths(index: &Index) -> Result<Vec<String>, Error> {
 }
 
 fn require_clean_operation(repo: &Repository, commit_oid: &str) -> Result<(), Error> {
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(repo) {
         return Err(refused(commit_oid, ACTIVE_OPERATION));
     }
     Ok(())

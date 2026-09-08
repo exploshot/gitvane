@@ -23,5 +23,6 @@ rustix = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+specta = { workspace = true }
 store = { workspace = true }
 openssl = { workspace = true }

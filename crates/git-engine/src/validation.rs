@@ -1,7 +1,17 @@
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Oid, Repository};
+use git2::{Branch, Oid, Repository, RepositoryState};
 use shared_errors::Error;
+
+const REF_NAME_PREFIX: &str = "refs/";
+
+pub(crate) fn local_branch_name_is_valid(name: &str) -> Result<bool, git2::Error> {
+    Ok(!name.starts_with(REF_NAME_PREFIX) && Branch::name_is_valid(name)?)
+}
+
+pub(crate) fn repository_operation_in_progress(repo: &Repository) -> bool {
+    repo.state() != RepositoryState::Clean
+}
 
 pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {
     if path.is_empty() || path.as_bytes().contains(&0) {

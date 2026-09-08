@@ -2,6 +2,7 @@ use git2::{Commit, ErrorCode, Oid, Repository, Tag};
 use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
+use crate::commit::{build_signature, signature_fields_are_valid};
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
@@ -10,7 +11,7 @@ const INVALID_TAG_NAME: &str = "tag name is not a valid reference name";
 const INVALID_TAG_MESSAGE: &str = "annotated tag message must not contain NUL";
 const TAG_MESSAGE_TOO_LONG: &str = "annotated tag message exceeds the maximum length";
 const INVALID_TAGGER_SIGNATURE: &str = "tag signature is malformed";
-const MAX_OFFSET_MINUTES: i32 = 23 * 60 + 59;
+const TAG_SIGNATURE: &str = "tag_signature";
 
 pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCreateOutcome, Error> {
     validated_tag_name(&request.tag_name)?;
@@ -93,26 +94,9 @@ fn validated_tag_message(message: &str) -> Result<&str, Error> {
     Ok(message)
 }
 
-// Duplicated from commit.rs:98 validated_signature: that fn is not pub(crate)
-// and commit.rs is out of scope for this ticket (NGG-220 brief). See report.
 fn validated_tag_signature(signature: &Signature) -> Result<git2::Signature<'static>, Error> {
-    if signature.name.trim().is_empty()
-        || signature.email.trim().is_empty()
-        || signature.name.trim() != signature.name
-        || signature.email.trim() != signature.email
-        || signature.name.chars().any(|ch| ch.is_control() || matches!(ch, '<' | '>'))
-        || signature
-            .email
-            .chars()
-            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '<' | '>'))
-        || !(-MAX_OFFSET_MINUTES..=MAX_OFFSET_MINUTES).contains(&signature.offset_minutes)
-    {
+    if !signature_fields_are_valid(signature) {
         return Err(Error::Validation { reason: INVALID_TAGGER_SIGNATURE.to_string() });
     }
-    git2::Signature::new(
-        &signature.name,
-        &signature.email,
-        &git2::Time::new(signature.timestamp, signature.offset_minutes),
-    )
-    .map_err(|err| git_err("tag_signature", err))
+    build_signature(signature).map_err(|err| git_err(TAG_SIGNATURE, err))
 }

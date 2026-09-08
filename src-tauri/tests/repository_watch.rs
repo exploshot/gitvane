@@ -135,3 +135,78 @@ fn one_window_cannot_unsubscribe_another_windows_watcher() {
     assert_eq!(event.subscription, active.subscription);
     service.shutdown().unwrap();
 }
+
+// NGG-240 unit C1: two topbar tabs share one Tauri window ("main"), so the
+// owner key must be the tab id, not the window label, or a second tab evicts
+// the first tab's watcher.
+
+#[test]
+fn distinct_tab_ids_in_one_window_hold_independent_subscriptions() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("tab-a").unwrap();
+    let request_a = service.begin_subscription("tab-a").unwrap();
+    let tab_a = service.subscribe(request_a, directory.path().to_str().unwrap(), 1).unwrap();
+    service.reset_owner("tab-b").unwrap();
+    let request_b = service.begin_subscription("tab-b").unwrap();
+    let tab_b = service.subscribe(request_b, directory.path().to_str().unwrap(), 2).unwrap();
+    assert_ne!(tab_a.subscription, tab_b.subscription);
+    let expected_active_subscriptions = 2;
+    assert_eq!(service.active_subscription_count().unwrap(), expected_active_subscriptions);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn subscribing_tab_b_does_not_evict_or_alter_tab_a() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("tab-a").unwrap();
+    let request_a = service.begin_subscription("tab-a").unwrap();
+    let tab_a = service.subscribe(request_a, directory.path().to_str().unwrap(), 1).unwrap();
+    service.reset_owner("tab-b").unwrap();
+    let request_b = service.begin_subscription("tab-b").unwrap();
+    service.subscribe(request_b, directory.path().to_str().unwrap(), 2).unwrap();
+    let expected_active_subscriptions = 2;
+    assert_eq!(service.active_subscription_count().unwrap(), expected_active_subscriptions);
+    assert!(service.unsubscribe("tab-a", tab_a.subscription).is_ok());
+    let remaining_after_removing_tab_a = 1;
+    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_a);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn unsubscribing_tab_a_leaves_tab_b_subscription_intact() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    service.reset_owner("tab-a").unwrap();
+    let request_a = service.begin_subscription("tab-a").unwrap();
+    let tab_a = service.subscribe(request_a, directory.path().to_str().unwrap(), 1).unwrap();
+    service.reset_owner("tab-b").unwrap();
+    let request_b = service.begin_subscription("tab-b").unwrap();
+    let tab_b = service.subscribe(request_b, directory.path().to_str().unwrap(), 2).unwrap();
+    service.unsubscribe("tab-a", tab_a.subscription).unwrap();
+    let remaining_after_removing_tab_a = 1;
+    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_a);
+    assert!(service.unsubscribe("tab-b", tab_b.subscription).is_ok());
+    let remaining_after_removing_tab_b = 0;
+    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_b);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn malformed_or_over_long_tab_id_is_refused() {
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    let over_long_tab_id = "x".repeat(200);
+    assert!(service.reset_owner(&over_long_tab_id).is_err());
+    assert!(service.begin_subscription(&over_long_tab_id).is_err());
+    let path_traversal_tab_id = "../../etc/passwd";
+    assert!(service.reset_owner(path_traversal_tab_id).is_err());
+    let embedded_separator_tab_id = "tab a";
+    assert!(service.reset_owner(embedded_separator_tab_id).is_err());
+    let empty_tab_id = "";
+    assert!(service.reset_owner(empty_tab_id).is_err());
+    assert!(service.reset_owner("tab-legitimate-1").is_ok());
+}

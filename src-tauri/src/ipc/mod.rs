@@ -824,11 +824,11 @@ pub async fn abort_rebase(
 pub async fn watch_repository(
     repo_path: String,
     generation: u32,
-    window: tauri::WebviewWindow,
+    tab_id: String,
     service: State<'_, Arc<RepositoryWatchService>>,
 ) -> Result<RepositoryWatchSubscription, IpcError> {
     let service = Arc::clone(service.inner());
-    let request = service.begin_subscription(window.label()).map_err(IpcError::from)?;
+    let request = service.begin_subscription(&tab_id).map_err(IpcError::from)?;
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         service.subscribe(request, &repo_path, generation)
     })

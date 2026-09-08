@@ -14,6 +14,8 @@ const MAX_WATCH_PATHS: usize = 4096;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const COALESCE_INTERVAL: Duration = Duration::from_millis(200);
 pub const REPOSITORY_INVALIDATED_EVENT: &str = "repository-invalidated";
+const MAX_OWNER_ID_LENGTH: usize = 128;
+const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = [b'-', b'_'];
 
 #[derive(Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +98,7 @@ impl RepositoryWatchService {
     }
 
     pub fn reset_owner(&self, owner: &str) -> Result<(), Error> {
+        validate_owner_id(owner)?;
         let removed = {
             let mut state = lock(&self.state)?;
             if state.closed {
@@ -116,6 +119,7 @@ impl RepositoryWatchService {
     }
 
     pub fn begin_subscription(&self, owner: &str) -> Result<RepositoryWatchRequest, Error> {
+        validate_owner_id(owner)?;
         let mut state = lock(&self.state)?;
         if state.closed || !state.owners.contains_key(owner) {
             return Err(invalid("repository watcher window is closed"));
@@ -130,6 +134,7 @@ impl RepositoryWatchService {
     }
 
     pub fn unsubscribe_owner(&self, owner: &str) -> Result<(), Error> {
+        validate_owner_id(owner)?;
         let removed = {
             let mut state = lock(&self.state)?;
             state
@@ -252,6 +257,7 @@ impl RepositoryWatchService {
     }
 
     pub fn unsubscribe(&self, owner: &str, subscription: u32) -> Result<(), Error> {
+        validate_owner_id(owner)?;
         let removed = {
             let mut state = lock(&self.state)?;
             let matching = state
@@ -280,6 +286,11 @@ impl RepositoryWatchService {
         drop(subscriptions);
         Ok(())
     }
+
+    pub fn active_subscription_count(&self) -> Result<usize, Error> {
+        let state = lock(&self.state)?;
+        Ok(state.subscriptions.len())
+    }
 }
 
 fn next_ticket(state: &mut WatchState) -> Result<u64, Error> {
@@ -288,6 +299,18 @@ fn next_ticket(state: &mut WatchState) -> Result<u64, Error> {
         .checked_add(1)
         .ok_or_else(|| invalid("repository watcher request identity exhausted"))?;
     Ok(state.next_ticket)
+}
+
+fn validate_owner_id(owner: &str) -> Result<(), Error> {
+    if owner.is_empty() || owner.len() > MAX_OWNER_ID_LENGTH {
+        return Err(invalid("repository watcher owner id has an invalid length"));
+    }
+    let allowed =
+        |byte: u8| byte.is_ascii_alphanumeric() || OWNER_ID_EXTRA_CHARACTERS.contains(&byte);
+    if !owner.bytes().all(allowed) {
+        return Err(invalid("repository watcher owner id contains a disallowed character"));
+    }
+    Ok(())
 }
 
 fn validate_request(state: &WatchState, request: &RepositoryWatchRequest) -> Result<(), Error> {

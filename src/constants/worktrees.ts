@@ -29,4 +29,12 @@ export const WORKTREE_COPY = {
   protected: 'The current or locked worktree cannot be removed.',
   stale: 'The worktree selection changed. Review it again.',
   failed: 'The worktree request failed.',
+  unlock: 'Unlock this worktree',
+  noBranch: 'This worktree has no branch to delete.',
+  lockedNotice: (path: string) => `${path} is locked.`,
+  unlockedNotice: (path: string) => `${path} is unlocked.`,
+  removedWithBranch: (path: string, branch: string) => `${path} was removed and ${branch} deleted.`,
+  branchSurvives: (path: string, branch: string) => `${path} was removed, but ${branch} still exists. Delete the branch separately.`,
+  unsupportedOperation: 'This confirmation does not belong to a worktree action.',
+  dismiss: 'Dismiss',
 } as const

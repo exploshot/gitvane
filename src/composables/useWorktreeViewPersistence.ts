@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
+import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -33,6 +34,7 @@ export function isWorktreeViewState(value: unknown): value is WorktreeViewState 
     && (value.graphScrollTop === undefined || uint(value.graphScrollTop))
     && (value.diffScrollTop === undefined || uint(value.diffScrollTop))
     && (value.diffScrollLeft === undefined || uint(value.diffScrollLeft))
+    && (value.pinnedRef === undefined || stringOrNull(value.pinnedRef))
     && uint(layout.explorerWidth) && uint(layout.inspectorWidth) && uint(layout.diffHeight)
     && typeof layout.explorerCollapsed === 'boolean' && typeof layout.inspectorCollapsed === 'boolean' && typeof layout.diffClosed === 'boolean'
     && (reveal === null || object(reveal) && (reveal.kind === 'commit' && typeof reveal.sha === 'string' || reveal.kind === 'worktree' && typeof reveal.path === 'string'))
@@ -70,7 +72,7 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   let latest: WorktreeViewState | null = null
   let dirty = false
   let disposed = false
-  const snapshot = computed(adapter.capture)
+  const snapshot = computed(() => withGraphPin(adapter.capture()))
   function clearTimer(): void { if (timer !== null) clearTimeout(timer); timer = null }
   function enqueue(state: WorktreeViewState): Promise<void> {
     pendingWrites = pendingWrites.then(async () => {
@@ -126,9 +128,10 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { restoreError.value = copy.invalid; return }
+        seedGraphPin(path, normalized.pinnedRef ?? null)
         const restoredNotice = await adapter.restore(normalized, current)
         if (current()) notice.value = restoredNotice
-      }
+      } else seedGraphPin(path, null)
       if (!current()) return
       loaded = true
       latest = clone(snapshot.value)

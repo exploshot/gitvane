@@ -14,10 +14,11 @@ export function graphDisplayRows(
   refsBySha: ReadonlyMap<string, readonly BranchRef[]>,
   worktrees: readonly GraphWorktree[],
   query = '',
+  pinnedSha: string | null = null,
 ): GraphDisplayRow[] {
   const needle = query.trim().toLocaleLowerCase()
   const matches = (values: readonly string[]) => values.some((value) => value.toLocaleLowerCase().includes(needle))
-  const layout = computeCommitGraphLayout(commits)
+  const layout = computeCommitGraphLayout(commits, pinnedSha)
   const worktreesByHead = new Map<string, GraphWorktree[]>()
   for (const worktree of worktrees) {
     if (worktree.changeCount === 0) continue

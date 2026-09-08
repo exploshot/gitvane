@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
-import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { useExplorer } from '@/composables/useExplorer'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { useWorktreeActions } from '@/composables/useWorktreeActions'
+import type { WorktreeRow } from '@/composables/useWorktrees'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { EXPLORER_COPY } from '@/constants/explorer'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
@@ -63,7 +66,14 @@ const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
-const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError } = storeToRefs(store)
+const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending } = storeToRefs(store)
+const actions = useWorktreeActions()
+const { pending: actionPending, actionError, notice: actionNotice, partialRemoval } = actions
+const {
+  state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
+} = actions.confirmation
+const worktreeBusy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value
+  || actionPending.value || confirmationState.value !== null)
 const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
 watch(() => props.query, value => { if (value !== explorerQuery.value) explorerQuery.value = value }, { immediate: true })
 watch(explorerQuery, value => emit('update:query', value))
@@ -107,22 +117,32 @@ function toggleIssues(): void {
 }
 
 function worktreeContextActions(tree: typeof trees.value[number]): ContextMenuAction[] {
-  const removable = tree.row.state?.isCurrent !== true && !tree.row.worktree.locked
+  const busy = worktreeBusy.value
+  const locked = tree.row.worktree.locked
+  const removable = tree.row.state?.isCurrent !== true && !locked
+  const branchName = tree.row.worktree.branchName
   return [
     menuItem('inspect', menuLabels.openThisWorktree),
     menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),
     menuSeparator('separator-remove'),
     conditionalItem(removable, 'remove', WORKTREE_COPY.remove, menuUnavailable.worktreeRemoval, true),
-    disabledItem('remove-branch', menuLabels.removeWorktreeAndBranch, menuUnavailable.worktreeBranchDelete, true),
+    conditionalItem(!busy && removable && branchName !== null, 'remove-branch', menuLabels.removeWorktreeAndBranch,
+      busy ? menuUnavailable.worktreeBusy : branchName === null ? WORKTREE_COPY.noBranch : menuUnavailable.worktreeRemoval, true),
     menuSeparator('separator-lock'),
-    disabledItem('lock', menuLabels.lockWorktree, menuUnavailable.worktreeLock),
+    conditionalItem(!busy, locked ? 'unlock' : 'lock',
+      locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree, menuUnavailable.worktreeBusy),
   ]
 }
 
-async function chooseWorktreeAction(action: string, path: string): Promise<void> {
+async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
+  const path = row.worktree.path
+  const branchName = row.worktree.branchName
   if (action === 'inspect') emit('inspectWorktree', path)
   else if (action === 'open-new-tab') await navigation.openPath(path)
   else if (action === 'remove') store.requestWorktreeRemoval(path)
+  else if (action === 'lock') await actions.setLock(path, true)
+  else if (action === 'unlock') await actions.setLock(path, false)
+  else if (action === 'remove-branch' && branchName !== null) actions.requestRemovalWithBranch(path, branchName)
 }
 
 watch(repoPath, () => {
@@ -271,7 +291,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             <p v-if="worktreeLoadState === 'loading'" role="status" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ WORKTREE_COPY.loading }}</p>
             <p v-else-if="worktreeError" role="alert" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ worktreeError.message }}</p>
             <p v-else-if="trees.length === 0" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noWorktrees }}</p>
-            <GcContextMenu v-for="tree in trees" :key="tree.row.worktree.path" :actions="worktreeContextActions(tree)" @select="chooseWorktreeAction($event, tree.row.worktree.path)">
+            <GcContextMenu v-for="tree in trees" :key="tree.row.worktree.path" :actions="worktreeContextActions(tree)" @select="chooseWorktreeAction($event, tree.row)">
               <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5">
                 <GcExplorerAction
                   :label="tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
@@ -290,6 +310,28 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
               </div>
             </GcContextMenu>
           </slot>
+          <div v-if="actionError" role="alert" data-ui="explorer-worktree-action.error" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">
+            <p>{{ actionError.message }}</p>
+            <p class="font-mono">{{ actionError.code }}</p>
+          </div>
+          <div v-if="partialRemoval" role="alert" data-ui="explorer-worktree-action.partial" class="break-words px-gc-12 py-gc-6 text-gc-11 text-amber">
+            <p>{{ WORKTREE_COPY.branchSurvives(partialRemoval.worktreePath, partialRemoval.branchName) }}</p>
+            <p>{{ partialRemoval.message }}</p>
+            <GcExplorerAction :label="WORKTREE_COPY.dismiss" icon="close" data-ui="explorer-worktree-action.dismiss" @click="actions.dismissOutcome()" />
+          </div>
+          <p v-if="actionNotice" role="status" data-ui="explorer-worktree-action.notice" class="break-words px-gc-12 py-gc-6 text-gc-11 text-tx2">{{ actionNotice }}</p>
+          <GcDestructiveConfirmation
+            v-if="confirmationState !== null"
+            :operation="confirmationState.operation"
+            :consequence="confirmationState.consequence"
+            :mainline-candidates="confirmationState.mainlineCandidates"
+            :selected-mainline-index="confirmationState.selectedMainlineIndex"
+            :error="confirmationState.error"
+            :pending="confirmationState.pending"
+            @cancel="cancelConfirmation()"
+            @update:selected-mainline-index="selectMainline($event)"
+            @confirm="confirmRemoval()"
+          />
         </div>
       </section>
 

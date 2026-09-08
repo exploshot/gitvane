@@ -1,0 +1,254 @@
+import { computed, onScopeDispose, ref, watch } from 'vue'
+import type { ComputedRef, Ref } from 'vue'
+import { storeToRefs } from 'pinia'
+
+import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
+import { isIpcErrorCode } from '@/composables/useWorktrees'
+import { BRANCH_ACTION_COPY as copy } from '@/constants/branchActions'
+import type { BranchActionPrompt, BranchActionPromptKind } from '@/constants/branchActions'
+import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
+import { shortOid } from '@/constants/destructiveConfirmation'
+import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
+import {
+  CONFIRMED_RESET_MODE,
+  FIRST_MAINLINE_PARENT_INDEX,
+  HISTORY_ACTION_COPY as history,
+  MOVE_COMMIT_DOWN_DIRECTION,
+  taggerSignature,
+} from '@/constants/historyActions'
+import type { DirectResetMode } from '@/constants/historyActions'
+import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
+import type {
+  BranchRef, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, RebaseExecution, Result,
+  TagCreateOutcome,
+} from '@/types/generated/bindings'
+
+class BranchActionFailure extends Error {
+  readonly code: IpcErrorCode
+
+  constructor(failure: IpcError) {
+    super(failure.message)
+    this.code = failure.code
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function branchActionMessage(reason: unknown): string {
+  if (isRecord(reason) && typeof reason.message === 'string' && typeof reason.code === 'string' && isIpcErrorCode(reason.code)) return reason.message
+  return reason instanceof Error ? reason.message : copy.failed
+}
+
+function historyEditSummary(completed: string): (execution: RebaseExecution) => string {
+  return execution => execution.pause === null ? completed : copy.historyEditPaused(shortOid(execution.pause.editCommitOid))
+}
+
+function emptyPrompt(kind: BranchActionPromptKind): BranchActionPrompt {
+  return { kind, text: '', annotation: '' }
+}
+
+export function useBranchActions(branch: Ref<BranchRef>) {
+  const repository = useRepositoryStore()
+  const { repoPath, commitGraph, loadGeneration } = storeToRefs(repository)
+  const pending = ref(false)
+  const error = ref<string | null>(null)
+  const notice = ref<string | null>(null)
+  const prompt = ref<BranchActionPrompt | null>(null)
+  let epoch = 0
+
+  const confirmationPath = computed(() => repoPath.value ?? '')
+  const confirmation = useDestructiveConfirmation(confirmationPath)
+
+  const currentBranchName = computed(() => repository.currentBranch?.name ?? null)
+  const mainlineCandidates: ComputedRef<MainlineCandidate[]> = computed(() => {
+    const node = commitGraph.value.find(entry => entry.sha === branch.value.targetSha)
+    if (node === undefined) return []
+    return node.parents.map((oid, position) => ({
+      index: position + FIRST_MAINLINE_PARENT_INDEX,
+      oid,
+      summary: commitGraph.value.find(entry => entry.sha === oid)?.summary ?? null,
+    }))
+  })
+
+  const busy = computed(() => pending.value || repoPath.value === null || confirmation.state.value !== null)
+  const busyReason = computed(() => repoPath.value === null ? history.refusals.noRepository : copy.unavailable.busy)
+  const resetReason = computed(() => busy.value ? busyReason.value
+    : currentBranchName.value === null ? history.refusals.detachedHead : null)
+  const revertReason = computed(() => {
+    if (busy.value) return busyReason.value
+    if (commitGraph.value.every(entry => entry.sha !== branch.value.targetSha)) return history.refusals.commitNotLoaded
+    return mainlineCandidates.value.length === 0 ? CONTEXT_MENU_COPY.unavailable.revertRootCommit : null
+  })
+  const mutationReason = computed(() => busy.value ? busyReason.value : null)
+
+  watch([repoPath, loadGeneration], () => {
+    epoch += 1
+    pending.value = false
+    error.value = null
+    notice.value = null
+    prompt.value = null
+    confirmation.cancel()
+  })
+  onScopeDispose(() => { epoch += 1 })
+
+  async function run<T>(
+    action: (path: string) => Promise<Result<T, IpcError>>,
+    describe: (data: T) => string,
+  ): Promise<void> {
+    const path = repoPath.value
+    if (path === null) { error.value = history.refusals.noRepository; return }
+    if (pending.value) return
+    const attempt = ++epoch
+    pending.value = true
+    error.value = null
+    notice.value = null
+    try {
+      const result = await action(path)
+      if (attempt !== epoch) return
+      if (result.status === 'error') { error.value = result.error.message; return }
+      notice.value = describe(result.data)
+      const refreshed = await repository.refreshRepository()
+      if (attempt === epoch && !refreshed) error.value = copy.refreshFailed
+    } catch (reason: unknown) {
+      if (attempt === epoch) error.value = branchActionMessage(reason)
+    } finally {
+      if (attempt === epoch) pending.value = false
+    }
+  }
+
+  async function runConfirmed<T>(
+    action: (path: string) => Promise<Result<T, IpcError>>,
+    describe: (data: T) => string,
+  ): Promise<void> {
+    const path = repoPath.value
+    if (path === null) throw new BranchActionFailure({ code: 'validation', message: history.refusals.noRepository })
+    const result = await action(path)
+    if (result.status === 'error') throw new BranchActionFailure(result.error)
+    notice.value = describe(result.data)
+    error.value = null
+    const refreshed = await repository.refreshRepository()
+    if (!refreshed) error.value = copy.refreshFailed
+  }
+
+  confirmation.onConfirmed(async (operation: DestructiveOperation): Promise<void> => {
+    switch (operation.kind) {
+      case 'resetHard':
+        return runConfirmed(
+          path => commands.resetBranch(path, { branchName: operation.branch_name, targetOid: operation.target_oid, mode: CONFIRMED_RESET_MODE }),
+          () => history.outcomes.reset,
+        )
+      case 'dropCommit':
+        return runConfirmed(
+          path => commands.applyHistoryEdit(path, { kind: 'drop', commit_oid: operation.commit_oid }),
+          historyEditSummary(history.outcomes.dropped),
+        )
+      case 'revertCommit':
+        return runConfirmed(
+          path => commands.revertCommit(path, { commitOid: operation.commit_oid, mainlineParentIndex: operation.mainline_parent_index }),
+          () => history.outcomes.reverted,
+        )
+      case 'removeWorktreeWithBranch':
+        throw new BranchActionFailure({ code: 'validation', message: copy.unsupportedOperation })
+    }
+  })
+
+  function resetTo(mode: DirectResetMode): void {
+    const branchName = currentBranchName.value
+    if (branchName === null) { error.value = history.refusals.detachedHead; return }
+    void run(
+      path => commands.resetBranch(path, { branchName, targetOid: branch.value.targetSha, mode }),
+      () => history.outcomes.reset,
+    )
+  }
+
+  function requestResetHard(): void {
+    const branchName = currentBranchName.value
+    if (branchName === null) { error.value = history.refusals.detachedHead; return }
+    confirmation.request({ kind: 'resetHard', branch_name: branchName, target_oid: branch.value.targetSha })
+  }
+
+  function requestDropCommit(): void {
+    confirmation.request({ kind: 'dropCommit', commit_oid: branch.value.targetSha })
+  }
+
+  function requestRevertCommit(): void {
+    const candidates = mainlineCandidates.value
+    const first = candidates[0]
+    if (first === undefined) { error.value = CONTEXT_MENU_COPY.unavailable.revertRootCommit; return }
+    confirmation.request({ kind: 'revertCommit', commit_oid: branch.value.targetSha, mainline_parent_index: first.index }, candidates)
+  }
+
+  function moveCommitDown(): void {
+    void run(
+      path => commands.applyHistoryEdit(path, { kind: 'move', commit_oid: branch.value.targetSha, direction: MOVE_COMMIT_DOWN_DIRECTION }),
+      historyEditSummary(history.outcomes.moved),
+    )
+  }
+
+  async function createAnnotatedTag(path: string, tagName: string, message: string): Promise<Result<TagCreateOutcome, IpcError>> {
+    const identity = await commands.getCommitIdentity(path)
+    if (identity.status === 'error') return identity
+    if (identity.data === null) return { status: 'error', error: { code: 'validation', message: history.refusals.identityUnavailable } }
+    const tagger = taggerSignature(identity.data, new Date())
+    return commands.createTag(path, { tagName, targetOid: branch.value.targetSha, annotation: { message, tagger } })
+  }
+
+  function patchSummary(outcome: PatchApplyOutcome): string {
+    return [
+      copy.patchApplied(outcome.appliedPaths.length),
+      copy.patchConflicted(outcome.conflictedPaths.length),
+      copy.patchSkipped(outcome.skippedPaths.length),
+    ].join(copy.summarySeparator)
+  }
+
+  function openPrompt(kind: BranchActionPromptKind): void {
+    error.value = null
+    notice.value = null
+    prompt.value = emptyPrompt(kind)
+  }
+
+  function cancelPrompt(): void {
+    prompt.value = null
+  }
+
+  function dismissOutcome(): void {
+    error.value = null
+    notice.value = null
+  }
+
+  async function submitPrompt(): Promise<void> {
+    const opened = prompt.value
+    if (opened === null) return
+    const value = opened.text.trim()
+    const annotation = opened.annotation.trim()
+    if (value.length === 0 || (opened.kind === 'annotatedTag' && annotation.length === 0)) {
+      error.value = history.refusals.incompleteInput
+      return
+    }
+    prompt.value = null
+    const targetOid = branch.value.targetSha
+    switch (opened.kind) {
+      case 'rename':
+        return run(path => commands.renameBranch(path, { currentName: branch.value.name, newName: value }), () => copy.renamed(value))
+      case 'reword':
+        return run(path => commands.applyHistoryEdit(path, { kind: 'reword', commit_oid: targetOid, message: value }), historyEditSummary(history.outcomes.reworded))
+      case 'tag':
+        return run(path => commands.createTag(path, { tagName: value, targetOid, annotation: null }), outcome => history.outcomes.tagCreated(outcome.tagName))
+      case 'annotatedTag':
+        return run(path => createAnnotatedTag(path, value, annotation), outcome => history.outcomes.tagCreated(outcome.tagName))
+      case 'patch':
+        return run(path => commands.applyPatch(path, { patchText: opened.text }), patchSummary)
+    }
+  }
+
+  return {
+    pending, error, notice, prompt,
+    confirmation,
+    resetReason, revertReason, mutationReason,
+    resetTo, requestResetHard, requestDropCommit, requestRevertCommit, moveCommitDown,
+    openPrompt, submitPrompt, cancelPrompt, dismissOutcome,
+  }
+}

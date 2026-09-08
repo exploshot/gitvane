@@ -188,15 +188,8 @@ describe('GcExplorerRefRow', () => {
     expect(wrapper.emitted('checkoutBranch')).toBeUndefined()
   })
 
-  it('never copies a fabricated branch link and still copies the branch name', async () => {
-    const { wrapper, items } = await openMenu(localBranch)
-    const link = itemFor(items, labels.copyBranchLink)
-    expect(link.attributes('disabled')).toBeDefined()
-    const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
-    expect(reasons.length).toBeGreaterThan(0)
-    expect(reasons).toContain(unavailable.providerLinks)
-    await link.trigger('click')
-    expect(writeText).not.toHaveBeenCalled()
+  it('copies the branch name', async () => {
+    const { items } = await openMenu(localBranch)
     const copy = itemFor(items, labels.copyBranchName)
     await copy.trigger('click')
     expect(writeText).toHaveBeenCalledTimes(1)
@@ -228,7 +221,7 @@ describe('GcExplorerRefRow', () => {
 
     const unbacked = [
       labels.pull, labels.push, labels.setUpstream, labels.startPullRequest,
-      labels.explainBranchChanges, labels.recomposeCommit, labels.copyBranchLink,
+      labels.explainBranchChanges, labels.recomposeCommit,
     ]
     expect(new Set(unbacked).size).toBe(unbacked.length)
     unbacked.forEach((label) => expect(disabled).toContain(label))
@@ -370,27 +363,24 @@ describe('GcExplorerRefRow', () => {
     })
   })
 
-  it('tags an annotated tag with the identity the engine reports', async () => {
+  it('sends an annotated tag message without client identity or time', async () => {
     const wrapper = await chooseFromMenu(localBranch, labels.createAnnotatedTag)
     await submitPrompt(wrapper, 'v2.0.0', 'the release')
-    expect(commands.getCommitIdentity).toHaveBeenCalledWith(REPO_PATH)
+    expect(commands.getCommitIdentity).not.toHaveBeenCalled()
     expect(commands.createTag).toHaveBeenCalledTimes(1)
-    expect(commands.createTag).toHaveBeenCalledWith(REPO_PATH, expect.objectContaining({
-      tagName: 'v2.0.0',
-      targetOid: localBranch.targetSha,
-      annotation: expect.objectContaining({
-        message: 'the release',
-        tagger: expect.objectContaining({ name: 'Ada', email: 'ada@example.com' }),
-      }),
-    }))
+    expect(commands.createTag).toHaveBeenCalledWith(REPO_PATH, {
+      tagName: 'v2.0.0', targetOid: localBranch.targetSha, annotation: { message: 'the release' },
+    })
   })
 
-  it('refuses an annotated tag rather than fabricating an identity', async () => {
-    commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
+  it('surfaces the engine refusal when an annotated tag has no configured identity', async () => {
+    const message = 'configure repository user.name and user.email before creating an annotated tag'
+    commands.createTag.mockResolvedValue({ status: 'error', error: { code: 'validation', message } })
     const wrapper = await chooseFromMenu(localBranch, labels.createAnnotatedTag)
     await submitPrompt(wrapper, 'v3.0.0', 'the release')
-    expect(commands.createTag).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe(HISTORY_ACTION_COPY.refusals.identityUnavailable)
+    expect(commands.getCommitIdentity).not.toHaveBeenCalled()
+    expect(commands.createTag).toHaveBeenCalledOnce()
+    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe(message)
   })
 
   it('applies a patch and reports what the engine did with each path', async () => {

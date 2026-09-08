@@ -13,7 +13,7 @@ import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBM
 import type { BranchRef, DestructiveOperation, OperationConsequence, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
+  listWorktrees: vi.fn(), getWorktreeState: vi.fn(), removeWorktree: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
 }))
@@ -91,6 +91,7 @@ function seedWorktrees(records: readonly Worktree[]): void {
 beforeEach(() => {
   vi.resetAllMocks()
   seedWorktrees(worktrees)
+  commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: { ...linkedStatus, entries: [] } } })
   commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
   commands.previewDestructiveOperation.mockImplementation((_repoPath: string, operation: DestructiveOperation) =>
@@ -535,6 +536,90 @@ describe('GcWorkspaceSidebar worktree actions', () => {
       WORKTREE_COPY.remove, menuLabels.removeWorktreeAndBranch, menuLabels.lockWorktree,
     ])
     for (const entry of entries) expect(entry.attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows sidebar removal confirmation and cancels without invoking removal', async () => {
+    const { wrapper, store } = await mountLoaded()
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(1)
+    expect(commands.getWorktreeState).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH)
+    const dialog = wrapper.get('[role="alertdialog"]')
+    expect(dialog.text()).toContain(WORKTREE_COPY.confirmRemove)
+    expect(dialog.text()).toContain(LINKED_PATH)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+    await menuEntry(dialog.findAll('button'), WORKTREE_COPY.cancel).trigger('click')
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(store.worktreeConfirmation).toBeNull()
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('shows a status inspection refusal instead of opening removal confirmation', async () => {
+    const { wrapper } = await mountLoaded()
+    const refusal = { code: 'worktree', message: 'Worktree status could not be inspected' }
+    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: refusal })
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(refusal.message)
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('leaves confirmation ownership to the visible worktree manager', async () => {
+    const { wrapper, store } = await mountLoaded()
+    await wrapper.setProps({ managingWorktrees: true })
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
+    await flushPromises()
+    expect(store.worktreeConfirmation?.paths).toEqual([LINKED_PATH])
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    await wrapper.setProps({ managingWorktrees: false })
+    expect(wrapper.findAll('[role="alertdialog"]')).toHaveLength(1)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('confirms sidebar removal through the safe store command and reloads the listing', async () => {
+    const { wrapper } = await mountLoaded()
+    const listings = commands.listWorktrees.mock.calls.length
+    expect(listings).toBeGreaterThan(0)
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
+    await flushPromises()
+    seedWorktrees([worktrees[0]])
+    await menuEntry(wrapper.get('[role="alertdialog"]').findAll('button'), WORKTREE_COPY.confirm).trigger('click')
+    await flushPromises()
+    expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
+    expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH)
+    expect(commands.listWorktrees.mock.calls.length).toBe(listings + 1)
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(wrapper.find(`[title="${LINKED_PATH}"]`).exists()).toBe(false)
+  })
+
+  it('surfaces dirty worktree refusal and retains the sidebar row', async () => {
+    const refusal = { code: 'worktree', message: 'Dirty worktrees cannot be removed' }
+    commands.removeWorktree.mockResolvedValue({ status: 'error', error: refusal })
+    const { wrapper } = await mountLoaded()
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
+    await flushPromises()
+    await menuEntry(wrapper.get('[role="alertdialog"]').findAll('button'), WORKTREE_COPY.confirm).trigger('click')
+    await flushPromises()
+    expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
+    expect(commands.removeWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH)
+    expect(wrapper.get('[role="alert"]').text()).toContain(refusal.message)
+    expect(wrapper.find(`[title="${LINKED_PATH}"]`).exists()).toBe(true)
+  })
+
+  it.each([REPO_PATH, LOCKED_PATH])('refuses ordinary removal of protected worktree %s', async (path) => {
+    const { wrapper } = await mountLoaded([worktrees[0], lockedWorktree])
+    const entries = await openWorktreeMenu(wrapper, path)
+    const remove = menuEntry(entries, WORKTREE_COPY.remove)
+    expect(remove.attributes('disabled')).toBeDefined()
+    await remove.trigger('click')
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
   })
 
   it('locks an unlocked worktree through the engine and reloads the listing', async () => {

@@ -5,10 +5,10 @@ import { storeToRefs } from 'pinia'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
-import GcModal from '@/components/atoms/GcModal.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
 import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
@@ -50,7 +50,7 @@ function worktreeActions(row: WorktreeRow): ContextMenuAction[] {
     conditionalItem(!busy.value, row.worktree.locked ? 'unlock' : 'lock',
       row.worktree.locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree, menuUnavailable.worktreeBusy),
     conditionalItem(!busy.value && removable && branchName !== null, 'remove-with-branch', menuLabels.removeWorktreeAndBranch,
-      busy.value ? menuUnavailable.worktreeBusy : WORKTREE_COPY.noBranch, true),
+      busy.value ? menuUnavailable.worktreeBusy : !removable ? menuUnavailable.worktreeRemoval : WORKTREE_COPY.noBranch, true),
   ]
 }
 const loadedGeneration = new Map<TabId, number>()
@@ -139,27 +139,13 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
           @update:selected-mainline-index="selectMainline($event)"
           @confirm="confirmRemoval()"
         />
-        <GcModal
+        <GcWorktreeConfirmation
           v-if="worktreeConfirmation"
-          open
-          role="alertdialog"
-          :title="worktreeConfirmation.kind === 'remove' ? WORKTREE_COPY.confirmRemove : WORKTREE_COPY.confirmPrune"
-          @close="store.cancelWorktreeConfirmation()"
-        >
-          <div class="flex flex-col gap-gc-8">
-            <template v-if="worktreeConfirmation.kind === 'prune'">
-              <p class="break-all font-mono">{{ worktreeConfirmation.repoPath }}</p>
-              <p>{{ WORKTREE_COPY.pruneScope }}</p>
-            </template>
-            <ul>
-              <li v-for="target in worktreeConfirmation.paths" :key="target" class="break-all font-mono">{{ target }}</li>
-            </ul>
-            <div class="flex gap-gc-8">
-              <GcButton @click="store.cancelWorktreeConfirmation()">{{ WORKTREE_COPY.cancel }}</GcButton>
-              <GcButton :disabled="busy" @click="store.confirmWorktreeMutation()">{{ WORKTREE_COPY.confirm }}</GcButton>
-            </div>
-          </div>
-        </GcModal>
+          :confirmation="worktreeConfirmation"
+          :busy="busy"
+          @cancel="store.cancelWorktreeConfirmation()"
+          @confirm="store.confirmWorktreeMutation()"
+        />
         <p v-if="worktreeLoadState === 'loading'" role="status" class="text-tx3">{{ WORKTREE_COPY.loading }}</p>
         <template v-if="worktreeLoadState === 'ready'">
           <GcButton :disabled="busy || !canPrune" @click="store.requestWorktreePrune()">{{ WORKTREE_COPY.prune }}</GcButton>

@@ -4,7 +4,7 @@ use common::{commit_all, scratch_repo_path, write_file};
 use git2::{ObjectType, Oid, Repository};
 use git_engine::create_tag;
 use shared_errors::Error;
-use shared_types::{Signature, TagAnnotation, TagCreateRequest};
+use shared_types::{TagAnnotation, TagCreateRequest};
 
 const FILE: &str = "tagged.txt";
 const CONTENT: &str = "tagged\n";
@@ -17,12 +17,11 @@ const ILLEGAL_TAG_NAME: &str = "bad~name";
 const MISSING_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const TAGGER_NAME: &str = "Tag Author";
 const TAGGER_EMAIL: &str = "tagger@example.test";
-const TAGGER_TIMESTAMP: i64 = 1_700_000_000;
-const TAGGER_OFFSET: i32 = 60;
 const ANNOTATION_MESSAGE: &str = "release notes";
 const OVER_LONG_MESSAGE_BYTES: usize = 16 * 1024 + 1;
 const SINGLE_TAG_POPULATION: usize = 1;
 const NO_TAG_POPULATION: usize = 0;
+const MISSING_IDENTITY_CASE: &str = "GITVANE_MISSING_TAG_IDENTITY";
 
 struct Fixture {
     directory: std::path::PathBuf,
@@ -46,20 +45,14 @@ impl Fixture {
         index.add_path(std::path::Path::new(FILE)).unwrap();
         index.write().unwrap();
         let head_oid = commit_all(&repo, "initial", None);
+        let mut config = repo.config().unwrap();
+        config.set_str("user.name", TAGGER_NAME).unwrap();
+        config.set_str("user.email", TAGGER_EMAIL).unwrap();
         Self { directory, repo, head_oid }
     }
 
     fn path(&self) -> &str {
         self.directory.to_str().unwrap()
-    }
-}
-
-fn tagger() -> Signature {
-    Signature {
-        name: TAGGER_NAME.to_string(),
-        email: TAGGER_EMAIL.to_string(),
-        timestamp: TAGGER_TIMESTAMP,
-        offset_minutes: TAGGER_OFFSET,
     }
 }
 
@@ -75,10 +68,7 @@ fn annotated_request(fixture: &Fixture, tag_name: &str) -> TagCreateRequest {
     TagCreateRequest {
         tag_name: tag_name.to_string(),
         target_oid: fixture.head_oid.to_string(),
-        annotation: Some(TagAnnotation {
-            message: ANNOTATION_MESSAGE.to_string(),
-            tagger: tagger(),
-        }),
+        annotation: Some(TagAnnotation { message: ANNOTATION_MESSAGE.to_string() }),
     }
 }
 
@@ -104,7 +94,9 @@ fn lightweight_tag_points_directly_at_target_and_is_read_back_as_such() {
 #[test]
 fn annotated_tag_creates_a_distinct_tag_object_with_message_and_tagger() {
     let fixture = Fixture::new("tag-create-annotated");
+    let before = fixture.repo.signature().unwrap().when();
     let outcome = create_tag(fixture.path(), &annotated_request(&fixture, ANNOTATED_TAG)).unwrap();
+    let after = fixture.repo.signature().unwrap().when();
 
     assert!(outcome.annotated);
     assert_eq!(outcome.tag_name, ANNOTATED_TAG);
@@ -118,8 +110,9 @@ fn annotated_tag_creates_a_distinct_tag_object_with_message_and_tagger() {
     assert_eq!(tag_object.message().unwrap(), Some(ANNOTATION_MESSAGE));
     assert_eq!(tag_object.tagger().unwrap().name().unwrap(), TAGGER_NAME);
     assert_eq!(tag_object.tagger().unwrap().email().unwrap(), TAGGER_EMAIL);
-    assert_eq!(tag_object.tagger().unwrap().when().seconds(), TAGGER_TIMESTAMP);
-    assert_eq!(tag_object.tagger().unwrap().when().offset_minutes(), TAGGER_OFFSET);
+    let when = tag_object.tagger().unwrap().when();
+    assert!((before.seconds()..=after.seconds()).contains(&when.seconds()));
+    assert!([before.offset_minutes(), after.offset_minutes()].contains(&when.offset_minutes()));
 
     let reference = fixture.repo.find_reference(&format!("refs/tags/{ANNOTATED_TAG}")).unwrap();
     assert_eq!(reference.target().unwrap(), tag_oid);
@@ -178,8 +171,7 @@ fn unresolvable_target_oid_is_a_typed_refusal() {
 fn over_long_annotated_message_is_a_typed_refusal() {
     let fixture = Fixture::new("tag-message-too-long");
     let mut request = annotated_request(&fixture, ANNOTATED_TAG);
-    request.annotation =
-        Some(TagAnnotation { message: "a".repeat(OVER_LONG_MESSAGE_BYTES), tagger: tagger() });
+    request.annotation = Some(TagAnnotation { message: "a".repeat(OVER_LONG_MESSAGE_BYTES) });
 
     let failure = create_tag(fixture.path(), &request).unwrap_err();
 
@@ -204,17 +196,59 @@ fn tag_on_a_non_commit_object_is_refused() {
 }
 
 #[test]
-fn malformed_tagger_signature_is_a_typed_refusal() {
+fn malformed_configured_tagger_is_a_typed_refusal() {
     let fixture = Fixture::new("tag-invalid-signature");
-    let mut request = annotated_request(&fixture, ANNOTATED_TAG);
-    request.annotation =
-        Some(TagAnnotation { message: ANNOTATION_MESSAGE.to_string(), tagger: tagger() });
-    if let Some(annotation) = request.annotation.as_mut() {
-        annotation.tagger.name = "bad\nname".to_string();
-    }
-
-    let failure = create_tag(fixture.path(), &request).unwrap_err();
-
+    fixture.repo.config().unwrap().set_str("user.email", "contains spaces").unwrap();
+    let failure =
+        create_tag(fixture.path(), &annotated_request(&fixture, ANNOTATED_TAG)).unwrap_err();
     assert!(matches!(failure, Error::Validation { .. }), "{failure:?}");
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
+}
+
+#[test]
+fn missing_repository_identity_refuses_annotations_but_allows_lightweight_tags() {
+    for key in ["user.name", "user.email"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "missing_tag_identity_child", "--nocapture"])
+            .env(MISSING_IDENTITY_CASE, key)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{key}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+#[ignore = "isolated child fixture configures process-global libgit2 paths"]
+fn missing_tag_identity_child() {
+    let missing = std::env::var(MISSING_IDENTITY_CASE).unwrap();
+    let config_root = tempfile::tempdir().unwrap();
+    unsafe {
+        for level in [
+            git2::ConfigLevel::System,
+            git2::ConfigLevel::Global,
+            git2::ConfigLevel::XDG,
+            git2::ConfigLevel::ProgramData,
+        ] {
+            git2::opts::set_search_path(level, config_root.path().to_str().unwrap()).unwrap();
+        }
+    }
+    let fixture = Fixture::new("tag-missing-identity");
+    fixture.repo.config().unwrap().remove(&missing).unwrap();
+    let failure =
+        create_tag(fixture.path(), &annotated_request(&fixture, ANNOTATED_TAG)).unwrap_err();
+    assert!(
+        matches!(failure, Error::Validation { ref reason }
+        if reason.contains("user.name") && reason.contains("user.email")),
+        "{failure:?}"
+    );
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), NO_TAG_POPULATION);
+    let outcome =
+        create_tag(fixture.path(), &lightweight_request(&fixture, LIGHTWEIGHT_TAG)).unwrap();
+    assert!(!outcome.annotated);
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), SINGLE_TAG_POPULATION);
 }

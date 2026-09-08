@@ -738,7 +738,6 @@ pub struct PatchApplyOutcome {
 #[serde(deny_unknown_fields)]
 pub struct TagAnnotation {
     pub message: String,
-    pub tagger: Signature,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

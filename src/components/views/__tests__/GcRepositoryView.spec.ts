@@ -57,6 +57,28 @@ function mountView() {
 }
 
 describe('GcRepositoryView', () => {
+  it.each(['tab', 'sidebar'])('opens working changes from the %s and selects a file diff', async (entry) => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+    await flushPromises()
+    if (entry === 'tab') await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    else wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('changes')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.changes"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(true)
+    expect(wrapper.getComponent(GcCommitGraphPanel).isVisible()).toBe(false)
+    expect(store.selectedSha).toBeNull()
+    wrapper.getComponent(GcRepositoryStatusPanel).vm.$emit('select', diffFile.newPath, 'unstaged')
+    await flushPromises()
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('file')).toEqual(diffFile)
+    expect(wrapper.getComponent(GcRepositoryDiffPanel).props('selectable')).toBe(true)
+    await wrapper.get('[data-ui="repo.history"]').trigger('click')
+    expect(wrapper.getComponent(GcCommitGraphPanel).isVisible()).toBe(true)
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(false)
+  })
+
   it('labels an empty-tree comparison and keeps its diff read-only', async () => {
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const { store, wrapper } = mountView()
@@ -448,6 +470,20 @@ describe('repository view tab round trips', () => {
     wrapper.getComponent(GcRepositoryDiffPanel).vm.$emit('focus')
     await nextTick()
     expect(wrapper.get('.repo-diff-slot').attributes('style')).toContain('240px')
+  })
+
+  it('restores the Changes surface after switching repository tabs', async () => {
+    const { wrapper, workspace, first, second } = await tabbedView()
+    await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(true)
+    workspace.activateTab(second)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.history"]').attributes('aria-pressed')).toBe('true')
+    workspace.activateTab(first)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.changes"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(true)
   })
 
   it('keeps an explicitly closed diff closed after visiting another selected commit', async () => {

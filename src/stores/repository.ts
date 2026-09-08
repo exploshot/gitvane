@@ -915,6 +915,43 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.worktreeLoadState = 'error'
       }
     },
+    async prepareWorktreeRemoval(path: string): Promise<void> {
+      const scope = this.activeTabId
+      const epoch = this.activeTabEpoch
+      const tab = this.resolveTab(scope)
+      if (tab === null || tab.state.worktreeMutationPending || tab.state.worktreeLoadState !== 'ready') return
+      const repoPath = tab.state.repoPath
+      const generation = tab.handles.worktreeGeneration
+      const row = tab.state.worktreeRows.find(item => item.worktree.path === path)
+      if (repoPath === null || row === undefined || row.state !== null || row.worktree.locked) {
+        this.requestWorktreeRemoval(path, scope)
+        return
+      }
+      tab.state.worktreeError = null
+      tab.state.worktreeConfirmation = null
+      const current = () => {
+        const live = this.resolveTab(scope)
+        return this.activeTabId === scope && this.activeTabEpoch === epoch && live !== null && live.state.repoPath === repoPath
+          && live.handles.worktreeGeneration === generation && !live.state.worktreeMutationPending
+          ? live : null
+      }
+      try {
+        const result = await commands.getWorktreeState(repoPath, path)
+        const live = current()
+        if (live === null) return
+        if (result.status === 'error') { live.state.worktreeError = result.error; return }
+        if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
+          live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
+          return
+        }
+        live.state.worktreeRows = live.state.worktreeRows.map(item => item.worktree.path === path
+          ? { worktree: result.data.worktree, state: result.data, error: null } : item)
+        this.requestWorktreeRemoval(path, scope)
+      } catch (reason: unknown) {
+        const live = current()
+        if (live !== null) live.state.worktreeError = worktreeError(reason)
+      }
+    },
     requestWorktreeRemoval(path: string, tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return

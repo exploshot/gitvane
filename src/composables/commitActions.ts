@@ -2,7 +2,7 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 
 import { COMMIT_ACTION_COPY } from '@/constants/commitActions'
-import { HISTORY_ACTION_COPY, historyEditSummary, MOVE_COMMIT_DOWN_DIRECTION, taggerSignature } from '@/constants/historyActions'
+import { HISTORY_ACTION_COPY, historyEditSummary, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, ResetMode, Result, TagAnnotation } from '@/types/generated/bindings'
 
@@ -79,13 +79,8 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
     return run(repo => commands.createTag(repo, { tagName, targetOid, annotation }), outcome => HISTORY_ACTION_COPY.outcomes.tagCreated(outcome.tagName))
   }
 
-  async function createAnnotatedTagAt(tagName: string, targetOid: string, message: string, now: number): Promise<boolean> {
-    const repo = repoPath.value
-    if (repo === null) { error.value = HISTORY_ACTION_COPY.refusals.noRepository; return false }
-    const identity = await commands.getCommitIdentity(repo)
-    if (identity.status === 'error') { error.value = identity.error.message; return false }
-    if (identity.data === null) { error.value = HISTORY_ACTION_COPY.refusals.identityUnavailable; return false }
-    return createTagAt(tagName, targetOid, { message, tagger: taggerSignature(identity.data, new Date(now)) })
+  async function createAnnotatedTagAt(tagName: string, targetOid: string, message: string): Promise<boolean> {
+    return createTagAt(tagName, targetOid, { message })
   }
 
   return {

@@ -196,7 +196,7 @@ async function submitPrompt(): Promise<void> {
       case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.editMessage]: return commits.rewordCommit(opened.sha, text)
       case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.tag]: return commits.createTagAt(text, opened.sha, null)
       case COMMIT_PROMPT_BY_ACTION[COMMIT_ACTION_IDS.annotatedTag]:
-        return commits.createAnnotatedTagAt(text, opened.sha, annotation, props.now)
+        return commits.createAnnotatedTagAt(text, opened.sha, annotation)
     }
   })()
   if (succeeded) prompt.value = null

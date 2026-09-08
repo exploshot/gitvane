@@ -74,6 +74,48 @@ describe('repository worktree slice', () => {
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(records.length)
     expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
   })
+  it('hydrates only the requested lazy worktree before preparing removal', async () => {
+    const store = useRepositoryStore()
+    store.repoPath = current.path
+    await store.loadWorktrees(null, true)
+    await store.prepareWorktreeRemoval(linked.path)
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(1)
+    expect(commands.getWorktreeState).toHaveBeenCalledWith(current.path, linked.path)
+    expect(store.worktreeConfirmation?.paths).toEqual([linked.path])
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it.each(['current', 'locked', 'error', 'invalid'] as const)('refuses removal after lazy status reports %s', async (kind) => {
+    const store = useRepositoryStore()
+    store.repoPath = current.path
+    await store.loadWorktrees(null, true)
+    const loaded = state(linked)
+    if (kind === 'current') loaded.isCurrent = true
+    if (kind === 'locked') loaded.worktree = { ...linked, locked: true }
+    commands.getWorktreeState.mockResolvedValue(kind === 'error'
+      ? { status: 'error', error: failure }
+      : { status: 'ok', data: kind === 'invalid' ? state(current) : loaded })
+    await store.prepareWorktreeRemoval(linked.path)
+    expect(store.worktreeConfirmation).toBeNull()
+    expect(store.worktreeError).not.toBeNull()
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('ignores lazy removal preparation invalidated by a worktree reload', async () => {
+    const store = useRepositoryStore()
+    store.repoPath = current.path
+    await store.loadWorktrees(null, true)
+    const pending = deferred<Result<WorktreeState, IpcError>>()
+    commands.getWorktreeState.mockReturnValue(pending.promise)
+    const preparation = store.prepareWorktreeRemoval(linked.path)
+    await store.loadWorktrees(null, true)
+    pending.resolve({ status: 'ok', data: state(linked) })
+    await preparation
+    expect(store.worktreeConfirmation).toBeNull()
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state).toBeNull()
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
   it('loads every worktree and its current status through IPC', async () => {
     const store = await readyStore()
     expect(store.worktreeRows.map((row) => row.worktree)).toEqual(records)

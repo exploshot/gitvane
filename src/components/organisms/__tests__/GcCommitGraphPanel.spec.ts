@@ -399,16 +399,19 @@ describe('graph commit actions', () => {
     expect(document.body.querySelector('[data-ui="commit-prompt.text"]')).toBeNull()
   })
 
-  it('surfaces the missing identity instead of fabricating a tagger for an annotated tag', async () => {
-    commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
+  it('sends only the annotation message and surfaces engine identity failures', async () => {
+    const message = 'configure repository user.name and user.email before creating an annotated tag'
+    commands.createTag.mockResolvedValue({ status: 'error', error: { code: 'validation', message } })
     const { wrapper, act } = await ready()
     act(COMMIT_ACTION_IDS.annotatedTag)
     await nextTick()
     await typePrompt('v1.0.0', 'Release one')
     await clickPrompt()
-    expect(commands.getCommitIdentity).toHaveBeenCalledWith(REPO_PATH)
-    expect(commands.createTag).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(HISTORY_ACTION_COPY.refusals.identityUnavailable)
+    expect(commands.getCommitIdentity).not.toHaveBeenCalled()
+    expect(commands.createTag).toHaveBeenCalledWith(REPO_PATH, {
+      tagName: 'v1.0.0', targetOid: childCommit.sha, annotation: { message: 'Release one' },
+    })
+    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(message)
   })
 
   it('ignores a commit action addressed to a stale repository scope', async () => {

@@ -13,6 +13,7 @@ import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfi
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
+import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { useExplorer } from '@/composables/useExplorer'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -66,13 +67,14 @@ const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
-const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending } = storeToRefs(store)
+const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
 const actions = useWorktreeActions()
 const { pending: actionPending, actionError, notice: actionNotice, partialRemoval } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
 } = actions.confirmation
-const worktreeBusy = computed(() => worktreeLoadState.value === 'loading' || worktreeMutationPending.value
+const preparingRemoval = ref(false)
+const worktreeBusy = computed(() => preparingRemoval.value || worktreeLoadState.value === 'loading' || worktreeMutationPending.value
   || actionPending.value || confirmationState.value !== null)
 const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
 watch(() => props.query, value => { if (value !== explorerQuery.value) explorerQuery.value = value }, { immediate: true })
@@ -125,7 +127,8 @@ function worktreeContextActions(tree: typeof trees.value[number]): ContextMenuAc
     menuItem('inspect', menuLabels.openThisWorktree),
     menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),
     menuSeparator('separator-remove'),
-    conditionalItem(removable, 'remove', WORKTREE_COPY.remove, menuUnavailable.worktreeRemoval, true),
+    conditionalItem(!busy && removable, 'remove', WORKTREE_COPY.remove,
+      busy ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval, true),
     conditionalItem(!busy && removable && branchName !== null, 'remove-branch', menuLabels.removeWorktreeAndBranch,
       busy ? menuUnavailable.worktreeBusy : branchName === null ? WORKTREE_COPY.noBranch : menuUnavailable.worktreeRemoval, true),
     menuSeparator('separator-lock'),
@@ -139,7 +142,12 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
   const branchName = row.worktree.branchName
   if (action === 'inspect') emit('inspectWorktree', path)
   else if (action === 'open-new-tab') await navigation.openPath(path)
-  else if (action === 'remove') store.requestWorktreeRemoval(path)
+  else if (action === 'remove') {
+    if (worktreeBusy.value) return
+    preparingRemoval.value = true
+    try { await store.prepareWorktreeRemoval(path) }
+    finally { preparingRemoval.value = false }
+  }
   else if (action === 'lock') await actions.setLock(path, true)
   else if (action === 'unlock') await actions.setLock(path, false)
   else if (action === 'remove-branch' && branchName !== null) actions.requestRemovalWithBranch(path, branchName)
@@ -395,5 +403,12 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         @click="emit('settings')"
       />
     </footer>
+    <GcWorktreeConfirmation
+      v-if="worktreeConfirmation && !managingWorktrees"
+      :confirmation="worktreeConfirmation"
+      :busy="worktreeBusy"
+      @cancel="store.cancelWorktreeConfirmation()"
+      @confirm="store.confirmWorktreeMutation()"
+    />
   </aside>
 </template>

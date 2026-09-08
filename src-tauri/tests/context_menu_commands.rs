@@ -147,3 +147,175 @@ fn worktree_view_state_carries_the_pinned_ref_through_the_existing_commands() {
     assert_eq!(save.len(), 1);
     assert!(save[0].contains("view: WorktreeViewState"));
 }
+
+async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::IpcError)> {
+    use ngg::ipc;
+    use shared_types::*;
+    vec![
+        (
+            "reset_branch",
+            ipc::reset_branch(
+                repo.to_owned(),
+                ResetRequest {
+                    branch_name: String::new(),
+                    target_oid: String::new(),
+                    mode: ResetMode::Hard,
+                },
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "revert_commit",
+            ipc::revert_commit(
+                repo.to_owned(),
+                RevertRequest { commit_oid: String::new(), mainline_parent_index: 1 },
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "apply_history_edit",
+            ipc::apply_history_edit(
+                repo.to_owned(),
+                HistoryEdit::Drop { commit_oid: String::new() },
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "rename_branch",
+            ipc::rename_branch(
+                repo.to_owned(),
+                BranchRenameRequest { current_name: String::new(), new_name: String::new() },
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "create_tag",
+            ipc::create_tag(
+                repo.to_owned(),
+                TagCreateRequest {
+                    tag_name: String::new(),
+                    target_oid: String::new(),
+                    annotation: None,
+                },
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "apply_patch",
+            ipc::apply_patch(repo.to_owned(), PatchApplyRequest { patch_text: String::new() })
+                .await
+                .unwrap_err(),
+        ),
+        (
+            "set_worktree_lock",
+            ipc::set_worktree_lock(
+                repo.to_owned(),
+                WorktreeLockRequest { worktree_path: repo.to_owned(), locked: true, reason: None },
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "remove_worktree_with_branch",
+            ipc::remove_worktree_with_branch(
+                repo.to_owned(),
+                WorktreeRemoveWithBranchRequest {
+                    worktree_path: repo.to_owned(),
+                    branch_name: String::new(),
+                },
+            )
+            .await
+            .unwrap_err(),
+        ),
+        (
+            "preview_destructive_operation",
+            ipc::preview_destructive_operation(
+                repo.to_owned(),
+                DestructiveOperation::ResetHard {
+                    branch_name: String::new(),
+                    target_oid: String::new(),
+                },
+            )
+            .await
+            .unwrap_err(),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors() {
+    use ngg::ipc::dispatch::{
+        grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+        GrantSource,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().canonicalize().unwrap();
+    for arguments in [
+        vec!["init", "-b", "main"],
+        vec![
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    ] {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&path)
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+    let repo = path.to_str().unwrap();
+    let absent = path.join("absent");
+    let opaque =
+        ngg::error::IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None });
+    let before_head = std::fs::read(path.join(".git/refs/heads/main")).unwrap();
+    let before_index = std::fs::read(path.join(".git/index")).ok();
+    for target in [repo, absent.to_str().unwrap()] {
+        let errors = context_menu_refusals(target).await;
+        assert_eq!(errors.len(), CONTEXT_MENU_COMMANDS.len());
+        assert_eq!(errors.len(), 9);
+        for (name, error) in errors {
+            assert_eq!(error, opaque, "{name} disclosed an ungranted path or reached the engine");
+            assert_eq!(serde_json::to_value(error).unwrap()["code"], "repo");
+        }
+    }
+    let identity = repository_identity_from_directory(&path).unwrap();
+    let identity_text = identity.as_str().to_owned();
+    grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let expected = [
+        "reset_refused",
+        "validation",
+        "validation",
+        "branch_rename_refused",
+        "validation",
+        "patch_rejected",
+        "worktree_lock_refused",
+        "worktree",
+        "reset_refused",
+    ];
+    let errors = context_menu_refusals(repo).await;
+    assert_eq!(errors.len(), expected.len());
+    for ((name, error), code) in errors.into_iter().zip(expected) {
+        assert!(!error.message.is_empty(), "{name} lost its refusal message");
+        assert_eq!(serde_json::to_value(error).unwrap()["code"], code, "{name}");
+    }
+    assert!(remove_repository_grant(&identity_text).unwrap());
+    for (name, error) in context_menu_refusals(repo).await {
+        assert_eq!(error, opaque, "{name} reused a revoked grant");
+    }
+    assert_eq!(std::fs::read(path.join(".git/refs/heads/main")).unwrap(), before_head);
+    assert!(path.is_dir());
+    assert_eq!(std::fs::read(path.join(".git/index")).ok(), before_index);
+}

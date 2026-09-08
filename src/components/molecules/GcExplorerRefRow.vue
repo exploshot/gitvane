@@ -94,8 +94,6 @@ function contextActions(): ContextMenuAction[] {
     ...(remote ? [] : [actionItem(mutationReason.value, 'rename', labels.renameRef(props.branch.name))]),
     menuSeparator('separator-copy'),
     menuItem('copy-sha', labels.copyCommitSha),
-    // Parked; enable or delete in Phase 2. See NGG-245.
-    disabledItem('copy-remote-link', labels.copyBranchLink, unavailable.providerLinks),
     menuSeparator('separator-view'),
     menuItem('hide', seedFilter.value?.hiddenRefs.includes(props.branch.fullName) ? GRAPH_SEED_FILTER.show : labels.hide),
     disabledItem('pin', labels.pinToLeft, unavailable.graphAction),

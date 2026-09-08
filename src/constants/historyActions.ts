@@ -1,6 +1,5 @@
 import { shortOid } from '@/constants/destructiveConfirmation'
-import { MILLISECONDS_PER_SECOND } from '@/constants/repositoryView'
-import type { CommitMoveDirection, RebaseExecution, ResetMode, Signature } from '@/types/generated/bindings'
+import type { CommitMoveDirection, RebaseExecution, ResetMode } from '@/types/generated/bindings'
 
 export const FIRST_MAINLINE_PARENT_INDEX = 1
 export const ROOT_COMMIT_PARENT_COUNT = 0
@@ -57,7 +56,6 @@ export const HISTORY_ACTION_COPY = {
     detachedHead: 'Check out a branch before resetting it.',
     commitNotLoaded: 'This commit is outside the loaded graph, so its parents are unknown.',
     incompleteInput: 'Fill in every field before continuing.',
-    identityUnavailable: 'No commit identity is configured, so an annotated tag cannot be signed.',
   },
   outcomes: {
     reset: 'The current branch was reset to this commit.',
@@ -71,15 +69,6 @@ export const HISTORY_ACTION_COPY = {
   cancel: 'Cancel',
   close: 'Close',
 } as const
-
-export function taggerSignature(identity: { name: string, email: string }, now: Date): Signature {
-  return {
-    name: identity.name,
-    email: identity.email,
-    timestamp: Math.floor(now.getTime() / MILLISECONDS_PER_SECOND),
-    offsetMinutes: -now.getTimezoneOffset(),
-  }
-}
 
 export function historyEditSummary(completed: string): (execution: RebaseExecution) => string {
   return execution => execution.pause === null ? completed : HISTORY_ACTION_COPY.outcomes.historyEditPaused(shortOid(execution.pause.editCommitOid))

@@ -46,7 +46,7 @@ import type { WorktreeViewState } from '@/types/generated/bindings'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
-import { CHANGES_VIEW_ENABLED, REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
+import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
@@ -166,7 +166,6 @@ async function focusCommit(): Promise<void> {
   commitComposer.value?.focus()
 }
 async function showChanges(): Promise<void> {
-  if (!CHANGES_VIEW_ENABLED) { showHistory(); return }
   graphReveal.value = null
   inspection.close()
   submodules.clearInspection()
@@ -316,7 +315,7 @@ function snapshotRepositoryView(): RepositoryTabViewRecord {
   }
 }
 function applyRepositoryView(view: RepositoryTabViewRecord | null): void {
-  tab.value = view?.surface === 'changes' && !CHANGES_VIEW_ENABLED ? 'history' : view?.surface ?? 'history'
+  tab.value = view?.surface ?? 'history'
   search.value = view?.search ?? ''
   graphReveal.value = view?.graphReveal ?? null
   workingPath.value = view?.workingPath ?? null
@@ -442,7 +441,7 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   leftCollapsed.value = state.layout.explorerCollapsed
   rightCollapsed.value = state.layout.inspectorCollapsed
   diffClosed.value = state.layout.diffClosed
-  tab.value = state.surface === 'changes' && !CHANGES_VIEW_ENABLED ? 'history' : state.surface
+  tab.value = state.surface
   if (state.graphReveal !== null) {
     const reveal = state.graphReveal
     const exists = reveal.kind === 'commit' ? repository.commitGraph.some(commit => commit.sha === reveal.sha)
@@ -541,7 +540,7 @@ watch(tab, async value => {
         <GcIsland as="section" class="repo-center" :aria-label="copy.history">
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ copy.history }}</button>
-            <button v-if="CHANGES_VIEW_ENABLED" data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
+            <button data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
             <input v-model="search" type="search" :aria-label="copy.search" :placeholder="copy.search">
           </div>
           <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" @inspect-worktree="inspectWorktree" @select="graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />

@@ -18,7 +18,6 @@ export const CONTEXT_MENU_COPY = {
   unavailable: {
     branchMutation: 'Git mutation is not available from this menu yet.',
     providerIntegration: 'Provider integration is not connected yet.',
-    providerLinks: 'A branch link needs a connected provider account (NGG-39).',
     graphAction: 'This graph action is not available from this menu yet.',
     pullFromMenu: 'Pull is available from the repository command bar, not this menu.',
     pushFromMenu: 'Push is available from the repository command bar, not this menu.',
@@ -45,7 +44,6 @@ export const CONTEXT_MENU_COPY = {
     copyBranchName: 'Copy branch name',
     copyCommitSha: 'Copy commit SHA',
     copyFilePath: 'Copy file path',
-    copyBranchLink: 'Copy link to branch',
     openDiff: 'Open diff',
     openWorktree: 'Open worktree',
     openThisWorktree: 'Open this worktree',

@@ -14,7 +14,6 @@ import {
   HISTORY_ACTION_COPY as history,
   historyEditSummary,
   MOVE_COMMIT_DOWN_DIRECTION,
-  taggerSignature,
 } from '@/constants/historyActions'
 import type { DirectResetMode } from '@/constants/historyActions'
 import { useRepositoryStore } from '@/stores/repository'
@@ -185,11 +184,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   }
 
   async function createAnnotatedTag(path: string, tagName: string, message: string): Promise<Result<TagCreateOutcome, IpcError>> {
-    const identity = await commands.getCommitIdentity(path)
-    if (identity.status === 'error') return identity
-    if (identity.data === null) return { status: 'error', error: { code: 'validation', message: history.refusals.identityUnavailable } }
-    const tagger = taggerSignature(identity.data, new Date())
-    return commands.createTag(path, { tagName, targetOid: branch.value.targetSha, annotation: { message, tagger } })
+    return commands.createTag(path, { tagName, targetOid: branch.value.targetSha, annotation: { message } })
   }
 
   function patchSummary(outcome: PatchApplyOutcome): string {

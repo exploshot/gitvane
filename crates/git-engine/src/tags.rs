@@ -2,7 +2,7 @@ use git2::{Commit, ErrorCode, Oid, Repository, Tag};
 use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
-use crate::commit::{build_signature, signature_fields_are_valid};
+use crate::commit::signature_fields_are_valid;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
@@ -12,6 +12,8 @@ const INVALID_TAG_MESSAGE: &str = "annotated tag message must not contain NUL";
 const TAG_MESSAGE_TOO_LONG: &str = "annotated tag message exceeds the maximum length";
 const INVALID_TAGGER_SIGNATURE: &str = "tag signature is malformed";
 const TAG_SIGNATURE: &str = "tag_signature";
+const MISSING_TAG_IDENTITY: &str =
+    "configure repository user.name and user.email before creating an annotated tag";
 
 pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCreateOutcome, Error> {
     validated_tag_name(&request.tag_name)?;
@@ -34,7 +36,7 @@ pub fn create_tag(repo_path: &str, request: &TagCreateRequest) -> Result<TagCrea
         }
         Some(annotation) => {
             let message = validated_tag_message(&annotation.message)?;
-            let tagger = validated_tag_signature(&annotation.tagger)?;
+            let tagger = repository_tag_signature(&repo)?;
             let oid = repo
                 .tag(&request.tag_name, target_commit.as_object(), &tagger, message, false)
                 .map_err(|err| tag_create_error(&request.tag_name, err))?;
@@ -94,9 +96,22 @@ fn validated_tag_message(message: &str) -> Result<&str, Error> {
     Ok(message)
 }
 
-fn validated_tag_signature(signature: &Signature) -> Result<git2::Signature<'static>, Error> {
-    if !signature_fields_are_valid(signature) {
+fn repository_tag_signature(repo: &Repository) -> Result<git2::Signature<'static>, Error> {
+    let tagger = repo.signature().map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            Error::Validation { reason: MISSING_TAG_IDENTITY.to_string() }
+        } else {
+            git_err(TAG_SIGNATURE, err)
+        }
+    })?;
+    let signature = Signature {
+        name: tagger.name().map_err(|err| git_err(TAG_SIGNATURE, err))?.to_string(),
+        email: tagger.email().map_err(|err| git_err(TAG_SIGNATURE, err))?.to_string(),
+        timestamp: tagger.when().seconds(),
+        offset_minutes: tagger.when().offset_minutes(),
+    };
+    if !signature_fields_are_valid(&signature) {
         return Err(Error::Validation { reason: INVALID_TAGGER_SIGNATURE.to_string() });
     }
-    build_signature(signature).map_err(|err| git_err(TAG_SIGNATURE, err))
+    Ok(tagger)
 }

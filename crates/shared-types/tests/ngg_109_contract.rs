@@ -7,6 +7,22 @@ use serde::{
 };
 use shared_types::*;
 
+#[test]
+fn tag_annotation_accepts_only_the_message_and_rejects_client_signatures() {
+    let message = serde_json::json!({ "message": "Release 1.0" });
+    assert!(serde_json::from_value::<TagAnnotation>(message.clone()).is_ok());
+    let mut legacy = message.clone();
+    legacy["tagger"] = serde_json::to_value(signature()).unwrap();
+    assert!(serde_json::from_value::<TagAnnotation>(legacy).is_err());
+    let client_fields = ["tagger", "timestamp", "offsetMinutes", "name", "email"];
+    assert!(!client_fields.is_empty());
+    for field in client_fields {
+        let mut request = message.clone();
+        request[field] = serde_json::json!("client supplied");
+        assert!(serde_json::from_value::<TagAnnotation>(request).is_err(), "{field}");
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum WireValue {
     String(String),
@@ -558,17 +574,13 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         },
         ["appliedPaths", "conflictedPaths", "skippedPaths"]
     );
-    check!(
-        TagAnnotation,
-        TagAnnotation { message: "Release 1.0".into(), tagger: signature() },
-        ["message", "tagger"]
-    );
+    check!(TagAnnotation, TagAnnotation { message: "Release 1.0".into() }, ["message"]);
     check!(
         TagCreateRequest,
         TagCreateRequest {
             tag_name: "v1.0.0".into(),
             target_oid: "e".repeat(40),
-            annotation: Some(TagAnnotation { message: "Release 1.0".into(), tagger: signature() })
+            annotation: Some(TagAnnotation { message: "Release 1.0".into() })
         },
         ["annotation", "tagName", "targetOid"]
     );

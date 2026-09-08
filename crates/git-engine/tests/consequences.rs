@@ -238,3 +238,95 @@ fn every_destructive_operation_variant_reaches_a_preview() {
 
     assert_eq!(exercised.len(), declared, "exercised variants: {exercised:?}");
 }
+
+const CONSEQUENCE_CAP: usize = 5_000;
+
+#[test]
+fn reset_and_drop_previews_mark_history_beyond_the_actual_cap() {
+    let fixture = Fixture::new("consequences-history-cap");
+    let tree = fixture.repo.find_commit(fixture.tip).unwrap().tree().unwrap();
+    let signature = common::test_signature();
+    let mut parent = fixture.tip;
+    let mut first = None;
+    for ordinal in 0..=CONSEQUENCE_CAP {
+        let previous = fixture.repo.find_commit(parent).unwrap();
+        parent = fixture
+            .repo
+            .commit(
+                Some(HEAD_REF),
+                &signature,
+                &signature,
+                &format!("bounded {ordinal}"),
+                &tree,
+                &[&previous],
+            )
+            .unwrap();
+        first.get_or_insert(parent);
+        if ordinal + 1 >= CONSEQUENCE_CAP {
+            let reset = reset_hard_consequence(
+                fixture.repo_path(),
+                &fixture.head_branch(),
+                &fixture.tip.to_string(),
+            )
+            .unwrap();
+            assert_eq!(reset.discarded_commits.len(), CONSEQUENCE_CAP);
+            assert_eq!(reset.truncated, ordinal + 1 > CONSEQUENCE_CAP);
+            let drop =
+                preview_drop_commit(fixture.repo_path(), &first.unwrap().to_string()).unwrap();
+            assert_eq!(drop.discarded_commits.len(), 1);
+            assert_eq!(drop.truncated, ordinal + 1 > CONSEQUENCE_CAP);
+        }
+    }
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(parent));
+}
+
+#[test]
+fn reset_revert_and_worktree_previews_bound_real_path_populations() {
+    let fixture = Fixture::new("consequences-path-cap");
+    let linked = fixture.add_feature_worktree();
+    let removal = WorktreeRemoveWithBranchRequest {
+        worktree_path: linked.clone(),
+        branch_name: FEATURE_BRANCH.to_owned(),
+    };
+    let mut index = fixture.repo.index().unwrap();
+    let mut tip = fixture.tip;
+    let signature = common::test_signature();
+    for ordinal in 0..=CONSEQUENCE_CAP {
+        let name = format!("bounded-{ordinal:05}.txt");
+        write_file(&fixture.path, &name, CONTENT_A);
+        write_file(Path::new(&linked), &name, CONTENT_A);
+        index.add_path(Path::new(&name)).unwrap();
+        if ordinal + 1 >= CONSEQUENCE_CAP {
+            index.write().unwrap();
+            let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+            let parent = fixture.repo.find_commit(fixture.tip).unwrap();
+            tip = fixture
+                .repo
+                .commit(None, &signature, &signature, "bounded paths", &tree, &[&parent])
+                .unwrap();
+            fixture.repo.head().unwrap().set_target(tip, "bounded fixture").unwrap();
+            let reset = reset_hard_consequence(
+                fixture.repo_path(),
+                &fixture.head_branch(),
+                &fixture.tip.to_string(),
+            )
+            .unwrap();
+            let revert = revert_commit_consequence(
+                fixture.repo_path(),
+                &tip.to_string(),
+                FIRST_MAINLINE_INDEX,
+            )
+            .unwrap();
+            let remove =
+                preview_worktree_removal_with_branch(fixture.repo_path(), &removal).unwrap();
+            assert_eq!(reset.discarded_paths.len(), CONSEQUENCE_CAP);
+            assert_eq!(revert.changed_paths.len(), CONSEQUENCE_CAP);
+            assert_eq!(remove.discarded_paths.len(), CONSEQUENCE_CAP);
+            for consequence in [reset, revert, remove] {
+                assert_eq!(consequence.truncated, ordinal + 1 > CONSEQUENCE_CAP);
+            }
+        }
+    }
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(tip));
+    assert!(Path::new(&linked).is_dir());
+}

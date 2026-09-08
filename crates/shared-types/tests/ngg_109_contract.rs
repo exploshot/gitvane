@@ -292,6 +292,11 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["author", "message"]
     );
     check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
+    check!(
+        GraphSeedFilter,
+        GraphSeedFilter { hidden_refs: vec!["refs/heads/topic".into()], solo_ref: None },
+        ["hiddenRefs", "soloRef"]
+    );
     let version = WorkingFileVersion {
         scope: "a".repeat(40),
         identity: "b".repeat(40),

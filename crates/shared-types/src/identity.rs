@@ -1,3 +1,6 @@
+#[cfg(unix)]
+const OPENED_IDENTITY_NOT_DIRECTORY: &str = "opened identity is not a directory";
+
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
@@ -24,6 +27,39 @@ impl RepositoryIdentity {
             detail: error.to_string(),
         })?;
         Ok(Self(format!("{DIRECTORY_IDENTITY_PREFIX}:{}:{}", metadata.dev(), metadata.ino())))
+    }
+
+    /// Pin a directory inode for the lifetime of a live authorization. O_DIRECTORY
+    /// refuses files/FIFOs even if the path is replaced just before opening.
+    #[cfg(unix)]
+    pub fn open_directory(path: &Path) -> Result<(Self, std::fs::File), RepositoryIdentityError> {
+        use std::os::unix::fs::MetadataExt;
+        let descriptor = rustix::fs::open(
+            path,
+            rustix::fs::OFlags::RDONLY
+                | rustix::fs::OFlags::DIRECTORY
+                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(|error| RepositoryIdentityError::Metadata {
+            path: path.to_path_buf(),
+            detail: error.to_string(),
+        })?;
+        let file = std::fs::File::from(descriptor);
+        let metadata = file.metadata().map_err(|error| RepositoryIdentityError::Metadata {
+            path: path.to_path_buf(),
+            detail: error.to_string(),
+        })?;
+        if !metadata.is_dir() {
+            return Err(RepositoryIdentityError::Metadata {
+                path: path.to_path_buf(),
+                detail: OPENED_IDENTITY_NOT_DIRECTORY.to_owned(),
+            });
+        }
+        Ok((
+            Self(format!("{DIRECTORY_IDENTITY_PREFIX}:{}:{}", metadata.dev(), metadata.ino())),
+            file,
+        ))
     }
 
     #[cfg(not(unix))]

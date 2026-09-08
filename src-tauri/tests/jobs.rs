@@ -359,7 +359,11 @@ async fn queued_repository_alias_retarget_is_rejected_before_mutation() {
     release.send(()).unwrap();
     held.await.unwrap().unwrap();
     let error = queued.await.unwrap().unwrap_err();
-    assert!(matches!(error.code, IpcErrorCode::Validation));
+    assert_eq!(
+        error,
+        ngg::error::IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None })
+    );
+    assert!(matches!(poll_job(&id).unwrap().phase, JobPhase::Failed { .. }));
     assert!(!called.load(Ordering::Acquire));
 }
 

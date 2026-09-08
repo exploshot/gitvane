@@ -73,6 +73,8 @@ pub struct ScopeEntry {
 struct VersionedScopeEntry {
     entry: ScopeEntry,
     generation: u64,
+    #[cfg(unix)]
+    pin: std::sync::Arc<std::fs::File>,
 }
 
 #[derive(Debug, Default)]
@@ -81,11 +83,28 @@ struct RepositoryScopeState {
     generation: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 struct AuthorizedGrant {
     identity: RepositoryIdentity,
     generation: u64,
+    // Retain the original inode even after revocation until queued admissions drop.
+    #[cfg(unix)]
+    pin: std::sync::Arc<std::fs::File>,
 }
+impl PartialEq for AuthorizedGrant {
+    fn eq(&self, other: &Self) -> bool {
+        let same = self.identity == other.identity && self.generation == other.generation;
+        #[cfg(unix)]
+        {
+            same && std::sync::Arc::ptr_eq(&self.pin, &other.pin)
+        }
+        #[cfg(not(unix))]
+        {
+            same
+        }
+    }
+}
+impl Eq for AuthorizedGrant {}
 
 #[derive(Debug, Default)]
 pub struct RepositoryScope {
@@ -98,6 +117,15 @@ impl RepositoryScope {
         identity: RepositoryIdentity,
         entry: ScopeEntry,
     ) -> shared_errors::Result<Option<ScopeEntry>> {
+        #[cfg(unix)]
+        let pin = {
+            let (opened_identity, file) = RepositoryIdentity::open_directory(&entry.canonical)
+                .map_err(map_repository_identity_error)?;
+            if opened_identity != identity {
+                return Err(refuse_repository(&entry.canonical, REFUSAL_NOT_GRANTED));
+            }
+            std::sync::Arc::new(file)
+        };
         let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
         let generation = entries.generation.checked_add(1).ok_or_else(|| {
             shared_errors::Error::Ipc { detail: REPOSITORY_GRANT_GENERATION_EXHAUSTED.to_string() }
@@ -105,7 +133,15 @@ impl RepositoryScope {
         entries.generation = generation;
         Ok(entries
             .entries
-            .insert(identity, VersionedScopeEntry { entry, generation })
+            .insert(
+                identity,
+                VersionedScopeEntry {
+                    entry,
+                    generation,
+                    #[cfg(unix)]
+                    pin,
+                },
+            )
             .map(|previous| previous.entry))
     }
 
@@ -117,6 +153,8 @@ impl RepositoryScope {
         Ok(entries.entries.get(identity).map(|value| AuthorizedGrant {
             identity: identity.clone(),
             generation: value.generation,
+            #[cfg(unix)]
+            pin: std::sync::Arc::clone(&value.pin),
         }))
     }
 
@@ -369,3 +407,7 @@ fn check_identity(
 pub async fn shutdown_jobs_and_drain() -> Result<(), IpcError> {
     scheduler().shutdown_and_drain().await.map_err(IpcError::from)
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../tests/unit/directory_pins.rs"]
+mod directory_pin_tests;

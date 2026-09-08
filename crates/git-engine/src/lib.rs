@@ -1,3 +1,4 @@
+mod branch_rename;
 mod branches;
 mod change_token;
 mod checkout;
@@ -9,20 +10,26 @@ mod diff;
 mod diff_context;
 mod diff_stats;
 mod graph_pages;
+mod history_edit;
+mod patch;
 mod pull;
 mod rebase;
 mod remote_guard;
 mod remotes;
 mod repository;
+mod reset;
+mod revert;
 mod staging;
 mod status;
 mod submodules;
+mod tags;
 mod validation;
 mod watch_paths;
 mod workdir_paths;
 mod working_file;
 mod worktrees;
 
+pub use branch_rename::rename_branch;
 pub use branches::list_branches;
 pub use change_token::get_repository_change_token;
 pub use checkout::{checkout_branch, create_branch, delete_branch};
@@ -44,6 +51,8 @@ pub use diff::{
 pub use diff_context::get_diff_context;
 pub use diff_stats::get_diff_file_stats;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
+pub use history_edit::{apply_history_edit, preview_drop_commit};
+pub use patch::{apply_patch, MAX_PATCH_BYTES};
 pub use pull::pull_branch;
 pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
@@ -54,12 +63,16 @@ pub use remotes::{
     RefUpdate, RemoteEntry,
 };
 pub use repository::repository_identity;
+pub use reset::{reset_branch, reset_hard_consequence};
+pub use revert::{revert_commit, revert_commit_consequence};
 pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use status::get_repository_status;
 pub use submodules::{inspect_submodule, list_submodules};
+pub use tags::create_tag;
 pub use watch_paths::repository_watch_paths;
 pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open};
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{
-    add_worktree, get_worktree_state, list_worktrees, prune_worktrees, remove_worktree,
+    add_worktree, get_worktree_state, list_worktrees, preview_worktree_removal_with_branch,
+    prune_worktrees, remove_worktree, remove_worktree_with_branch, set_worktree_lock,
 };

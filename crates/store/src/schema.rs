@@ -2,6 +2,7 @@ use std::path::Path;
 
 use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
+use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
 pub const SCHEMA_VERSION: u32 = 6;
 
@@ -52,27 +53,22 @@ pub fn worktree_view_state_key(worktree_path: &Path) -> Result<String, shared_er
     canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
         reason: format!("worktree path {} is not valid UTF-8", canonical.display()),
     })?;
-    directory_identity(&canonical)
+    RepositoryIdentity::from_directory(&canonical)
+        .map(|identity| identity.as_str().to_string())
+        .map_err(directory_identity_error)
 }
 
-#[cfg(unix)]
-fn directory_identity(path: &Path) -> Result<String, shared_errors::Error> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = std::fs::metadata(path).map_err(|error| shared_errors::Error::Store {
-        operation: WORKTREE_VIEW_STATE_KEY_OPERATION,
-        table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
-        detail: error.to_string(),
-    })?;
-    Ok(format!("directory:{}:{}", metadata.dev(), metadata.ino()))
-}
-
-#[cfg(not(unix))]
-fn directory_identity(path: &Path) -> Result<String, shared_errors::Error> {
-    path.to_str().map(|path| format!("path:{path}")).ok_or_else(|| {
-        shared_errors::Error::Validation {
+fn directory_identity_error(error: RepositoryIdentityError) -> shared_errors::Error {
+    match error {
+        RepositoryIdentityError::Metadata { detail, .. } => shared_errors::Error::Store {
+            operation: WORKTREE_VIEW_STATE_KEY_OPERATION,
+            table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
+            detail,
+        },
+        RepositoryIdentityError::NotUtf8 { path } => shared_errors::Error::Validation {
             reason: format!("worktree path {} is not valid UTF-8", path.display()),
-        }
-    })
+        },
+    }
 }
 
 const COMMIT_GRAPH_CACHE_KEY_VERSION: u8 = 2;

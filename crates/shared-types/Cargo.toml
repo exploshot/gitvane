@@ -10,7 +10,9 @@ path = "src/lib.rs"
 
 [dependencies]
 serde = { workspace = true }
+shared-errors = { workspace = true }
 specta = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+tempfile = { workspace = true }

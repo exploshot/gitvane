@@ -1,3 +1,11 @@
+pub mod endpoint;
+
+pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
+
+pub mod identity;
+
+pub use identity::{RepositoryIdentity, RepositoryIdentityError};
+
 pub mod provider;
 mod pull;
 pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};

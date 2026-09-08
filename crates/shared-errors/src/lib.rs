@@ -25,6 +25,13 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
 
 const REJECTION_SEPARATOR: &str = "; ";
 
+const REPOSITORY_ABSENT_OPERATION: &str = "validate_repository_directory";
+const REPOSITORY_ABSENT_OS_ERROR: i32 = 2;
+
+fn repository_absent_detail() -> String {
+    std::io::Error::from_raw_os_error(REPOSITORY_ABSENT_OS_ERROR).to_string()
+}
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -116,6 +123,15 @@ pub enum Error {
 
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
+
+    #[error("repository endpoint '{input}' is invalid: {reason}")]
+    RepositoryUriInvalid { input: String, reason: &'static str },
+
+    #[error("repository endpoint scheme '{scheme}' is not supported")]
+    RepositoryEndpointUnsupported { scheme: &'static str },
+
+    #[error("repository {} failed: {}", REPOSITORY_ABSENT_OPERATION, repository_absent_detail())]
+    RepositoryNotInSession { path: Option<PathBuf> },
 
     #[error("access to '{path}' refused: inside the git directory")]
     GitDirectoryAccessRefused { path: String },

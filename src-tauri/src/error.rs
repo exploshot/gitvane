@@ -17,6 +17,8 @@ pub enum IpcErrorCode {
     Agent,
     Ipc,
     Validation,
+    RepositoryUriInvalid,
+    RepositoryEndpointUnsupported,
     GitDirectoryAccessRefused,
     NonRegularFileAccessRefused,
     ExecutableFileAccessRefused,
@@ -74,6 +76,11 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::Agent { .. } => IpcErrorCode::Agent,
             shared_errors::Error::Ipc { .. } => IpcErrorCode::Ipc,
             shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,
+            shared_errors::Error::RepositoryUriInvalid { .. } => IpcErrorCode::RepositoryUriInvalid,
+            shared_errors::Error::RepositoryEndpointUnsupported { .. } => {
+                IpcErrorCode::RepositoryEndpointUnsupported
+            }
+            shared_errors::Error::RepositoryNotInSession { .. } => IpcErrorCode::Repo,
             shared_errors::Error::GitDirectoryAccessRefused { .. } => {
                 IpcErrorCode::GitDirectoryAccessRefused
             }

@@ -91,6 +91,7 @@ fn main() {
             }
         })
         .manage(runtime)
+        .manage(ngg::ipc::dispatch::RepositoryScope::default())
         .manage(std::sync::Arc::new(providers::OsCredentialSource)
             as std::sync::Arc<dyn git_engine::CredentialSource>)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {

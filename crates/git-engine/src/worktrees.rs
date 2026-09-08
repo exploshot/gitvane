@@ -1,26 +1,47 @@
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    BranchType, ErrorCode, Reference, Repository, Worktree as GitWorktree, WorktreeAddOptions,
-    WorktreeLockStatus, WorktreePruneOptions,
+    Branch, BranchType, ErrorCode, Reference, Repository, Status as GitStatus, StatusOptions,
+    Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
 };
 use shared_errors::Error;
-use shared_types::{Worktree, WorktreeState};
+use shared_types::{
+    BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation, OperationConsequence, Worktree,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
+};
 
 use crate::{
+    checkout::{branch_is_merged, delete_branch},
+    consequences::MAX_CONSEQUENCE_ENTRIES,
     repository::{git_err, open_repository},
     status::get_repository_status,
-    validation::validated_repo_path,
+    validation::{local_branch_name_is_valid, validated_repo_path},
 };
 
 const ADD_OPERATION: &str = "add";
+const ALREADY_LOCKED: &str = "worktree is already locked";
+const BLOCKER_SEPARATOR: &str = "; ";
+const BRANCH_NOT_FOUND: &str = "local branch does not exist";
 const BRANCH_OPERATION: &str = "branch";
 const COMMONDIR_FILE: &str = "commondir";
+const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
 const CURRENT_WORKTREE_OPERATION: &str = "current_worktree";
+const EMPTY_LOCK_REASON: &str = "lock reason must not be blank";
 const FIND_OPERATION: &str = "find";
+const INVALID_BRANCH_NAME: &str = "branch name is invalid";
 const LIST_OPERATION: &str = "list";
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const LOCK_OPERATION: &str = "set_worktree_lock";
+const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
+const MAIN_WORKTREE_NOT_REMOVABLE: &str = "the repository's main worktree cannot be removed";
+const MAX_LOCK_REASON_LENGTH: usize = 512;
+const NOT_LOCKED: &str = "worktree is not locked";
+const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
+const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked";
+const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
+const UNLOCK_CARRIES_REASON: &str = "an unlock request must not carry a lock reason";
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
@@ -98,6 +119,137 @@ pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeS
     options.valid(true).working_tree(true);
     worktree.prune(Some(&mut options)).map_err(|err| git_err(PRUNE_OPERATION, err))?;
     Ok(state)
+}
+
+pub fn set_worktree_lock(
+    repo_path: &str,
+    request: &WorktreeLockRequest,
+) -> Result<WorktreeState, Error> {
+    let reason =
+        validated_lock_reason(&request.worktree_path, request.locked, request.reason.as_deref())?;
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, &request.worktree_path, LOCK_OPERATION, true)
+        .map_err(|err| lock_refused(&request.worktree_path, &err.to_string()))?;
+    let worktree =
+        require_linked_worktree(&repo, &target_path, LOCK_OPERATION, MAIN_WORKTREE_NOT_LOCKABLE)
+            .map_err(|err| lock_refused(&request.worktree_path, &err.to_string()))?;
+
+    let status = worktree.is_locked().map_err(|err| git_err(LOCK_OPERATION, err))?;
+    match (request.locked, status) {
+        (true, WorktreeLockStatus::Locked(_)) => {
+            return Err(lock_refused(&request.worktree_path, ALREADY_LOCKED))
+        }
+        (true, WorktreeLockStatus::Unlocked) => worktree
+            .lock(reason.as_deref())
+            .map_err(|err| lock_refused(&request.worktree_path, err.message()))?,
+        (false, WorktreeLockStatus::Unlocked) => {
+            return Err(lock_refused(&request.worktree_path, NOT_LOCKED))
+        }
+        (false, WorktreeLockStatus::Locked(_)) => {
+            worktree.unlock().map_err(|err| lock_refused(&request.worktree_path, err.message()))?
+        }
+    }
+
+    worktree_state(&repo, &worktree)
+}
+
+pub fn remove_worktree_with_branch(
+    repo_path: &str,
+    request: &WorktreeRemoveWithBranchRequest,
+) -> Result<WorktreeState, Error> {
+    let (state, blockers) =
+        inspect_worktree_removal(repo_path, request, REMOVE_WITH_BRANCH_OPERATION)?;
+    if !blockers.is_empty() {
+        return Err(invalid_worktree(
+            REMOVE_WITH_BRANCH_OPERATION,
+            &format!("{REMOVAL_BLOCKED}: {}", describe_blockers(&blockers)),
+        ));
+    }
+
+    let removed = remove_worktree(repo_path, &state.worktree.path)?;
+    let delete_request = BranchDeleteRequest { branch_name: request.branch_name.clone() };
+    delete_branch(repo_path, &delete_request, false).map_err(|err| {
+        Error::WorktreeRemovalPartiallySucceeded {
+            worktree_path: removed.worktree.path.clone(),
+            branch_name: request.branch_name.clone(),
+            detail: err.to_string(),
+        }
+    })?;
+
+    Ok(removed)
+}
+
+pub fn preview_worktree_removal_with_branch(
+    repo_path: &str,
+    request: &WorktreeRemoveWithBranchRequest,
+) -> Result<OperationConsequence, Error> {
+    let (state, blockers) = inspect_worktree_removal(repo_path, request, PREVIEW_OPERATION)?;
+    let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
+    let worktree_path = state.worktree.path;
+
+    Ok(OperationConsequence {
+        operation: DestructiveOperation::RemoveWorktreeWithBranch {
+            worktree_path: worktree_path.clone(),
+            branch_name: request.branch_name.clone(),
+        },
+        discarded_commits: Vec::new(),
+        deleted_refs: vec![format!("{LOCAL_BRANCH_PREFIX}{}", request.branch_name)],
+        discarded_paths,
+        changed_paths: Vec::new(),
+        removed_worktree_paths: vec![worktree_path],
+        truncated,
+        blockers,
+    })
+}
+
+fn bounded_worktree_status_paths(worktree_path: &str) -> Result<(Vec<String>, bool), Error> {
+    let repo = open_repository(worktree_path)?;
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .renames_head_to_index(true)
+        .renames_index_to_workdir(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|err| git_err(PREVIEW_OPERATION, err))?;
+
+    let mut paths = Vec::new();
+    let mut truncated = false;
+    for entry in statuses.iter() {
+        if entry.status() == GitStatus::CURRENT {
+            continue;
+        }
+        if paths.len() >= MAX_CONSEQUENCE_ENTRIES {
+            truncated = true;
+            break;
+        }
+        paths.push(entry.path().map_err(|err| git_err(PREVIEW_OPERATION, err))?.to_string());
+    }
+    Ok((paths, truncated))
+}
+
+fn describe_blockers(blockers: &[ConsequenceBlocker]) -> String {
+    blockers.iter().map(describe_blocker).collect::<Vec<_>>().join(BLOCKER_SEPARATOR)
+}
+
+fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
+    match blocker {
+        ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path } => {
+            format!("the branch is checked out in another worktree: {worktree_path}")
+        }
+        ConsequenceBlocker::WorktreeIsCurrent => "the worktree is the current worktree".to_string(),
+        ConsequenceBlocker::WorktreeLocked => "the worktree is locked".to_string(),
+        ConsequenceBlocker::BranchUnmerged { branch_name } => {
+            format!("branch '{branch_name}' is not fully merged")
+        }
+        ConsequenceBlocker::DirtyWorktree => "the worktree has uncommitted changes".to_string(),
+        ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
+            format!("commit {commit_oid} is outside the rewritable range")
+        }
+        ConsequenceBlocker::MergeCommitUnsupported { commit_oid } => {
+            format!("commit {commit_oid} is a merge commit, which is unsupported")
+        }
+    }
 }
 
 pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
@@ -406,6 +558,139 @@ fn validate_name(name: &str, kind: &str) -> Result<(), Error> {
         return Err(invalid_worktree(ADD_OPERATION, &format!("{kind} is invalid")));
     }
     Ok(())
+}
+
+fn inspect_worktree_removal(
+    repo_path: &str,
+    request: &WorktreeRemoveWithBranchRequest,
+    operation: &'static str,
+) -> Result<(WorktreeState, Vec<ConsequenceBlocker>), Error> {
+    validate_deletable_branch_name(&request.branch_name, operation)?;
+    let repo = open_repository(repo_path)?;
+    let target_path = resolve_worktree_path(&repo, &request.worktree_path, operation, true)?;
+    let worktree =
+        require_linked_worktree(&repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
+    let state = worktree_state(&repo, &worktree)?;
+    let branch = require_local_branch(&repo, &request.branch_name, operation)?;
+    let blockers = worktree_removal_blockers(&repo, &state, &branch, &request.branch_name)?;
+
+    Ok((state, blockers))
+}
+
+fn worktree_removal_blockers(
+    repo: &Repository,
+    state: &WorktreeState,
+    branch: &Branch<'_>,
+    branch_name: &str,
+) -> Result<Vec<ConsequenceBlocker>, Error> {
+    let mut blockers = Vec::new();
+
+    if state.is_current {
+        blockers.push(ConsequenceBlocker::WorktreeIsCurrent);
+    }
+    if state.worktree.locked {
+        blockers.push(ConsequenceBlocker::WorktreeLocked);
+    }
+    if !state.status.entries.is_empty() {
+        blockers.push(ConsequenceBlocker::DirtyWorktree);
+    }
+    for record in worktree_records(repo)? {
+        if record.branch_name.as_deref() == Some(branch_name) && record.path != state.worktree.path
+        {
+            blockers
+                .push(ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: record.path });
+        }
+    }
+    if !branch_is_merged(repo, branch, BRANCH_OPERATION)? {
+        blockers.push(ConsequenceBlocker::BranchUnmerged { branch_name: branch_name.to_string() });
+    }
+
+    Ok(blockers)
+}
+
+fn require_local_branch<'repo>(
+    repo: &'repo Repository,
+    branch_name: &str,
+    operation: &'static str,
+) -> Result<Branch<'repo>, Error> {
+    match repo.find_branch(branch_name, BranchType::Local) {
+        Ok(branch) => Ok(branch),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            Err(invalid_worktree(operation, BRANCH_NOT_FOUND))
+        }
+        Err(err) => Err(git_err(operation, err)),
+    }
+}
+
+fn require_linked_worktree(
+    repo: &Repository,
+    target_path: &Path,
+    operation: &'static str,
+    main_worktree_detail: &'static str,
+) -> Result<GitWorktree, Error> {
+    match find_worktree_at_path(repo, target_path) {
+        Ok(worktree) => Ok(worktree),
+        Err(err) => {
+            if is_main_worktree_path(repo, target_path)? {
+                return Err(invalid_worktree(operation, main_worktree_detail));
+            }
+            Err(err)
+        }
+    }
+}
+
+fn is_main_worktree_path(repo: &Repository, target_path: &Path) -> Result<bool, Error> {
+    if repo.is_worktree() {
+        let main = main_repository(repo)?;
+        return paths_match(&repository_workdir(&main)?, target_path);
+    }
+    match repo.workdir() {
+        Some(workdir) => paths_match(workdir, target_path),
+        None => Ok(false),
+    }
+}
+
+fn validated_lock_reason(
+    worktree_path: &str,
+    locked: bool,
+    reason: Option<&str>,
+) -> Result<Option<String>, Error> {
+    match (locked, reason) {
+        (false, Some(_)) => Err(lock_refused(worktree_path, UNLOCK_CARRIES_REASON)),
+        (false, None) | (true, None) => Ok(None),
+        (true, Some(reason)) => {
+            let trimmed = reason.trim();
+            if trimmed.is_empty() {
+                return Err(lock_refused(worktree_path, EMPTY_LOCK_REASON));
+            }
+            if trimmed.chars().any(char::is_control) {
+                return Err(lock_refused(worktree_path, CONTROL_LOCK_REASON));
+            }
+            if trimmed.chars().count() > MAX_LOCK_REASON_LENGTH {
+                return Err(lock_refused(
+                    worktree_path,
+                    &format!("lock reason exceeds {MAX_LOCK_REASON_LENGTH} characters"),
+                ));
+            }
+            Ok(Some(trimmed.to_string()))
+        }
+    }
+}
+
+fn validate_deletable_branch_name(name: &str, operation: &'static str) -> Result<(), Error> {
+    if name.is_empty()
+        || !local_branch_name_is_valid(name).map_err(|err| git_err(operation, err))?
+    {
+        return Err(invalid_worktree(operation, INVALID_BRANCH_NAME));
+    }
+    Ok(())
+}
+
+fn lock_refused(worktree_path: &str, detail: &str) -> Error {
+    Error::WorktreeLockRefused {
+        worktree_path: worktree_path.to_string(),
+        detail: detail.to_string(),
+    }
 }
 
 fn invalid_worktree(operation: &'static str, reason: &str) -> Error {

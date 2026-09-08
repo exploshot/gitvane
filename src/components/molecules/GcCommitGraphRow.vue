@@ -12,7 +12,10 @@ import { refLabel, refTone } from '@/composables/useRefTone'
 import { relativeShort } from '@/composables/useRelativeTime'
 import { signatureLabel } from '@/composables/useSignature'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
+import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActions'
+import type { CommitActionRequest } from '@/constants/commitActions'
+import { ROOT_COMMIT_PARENT_COUNT } from '@/constants/historyActions'
+import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ROW_SELECT_ATTRIBUTE, GRAPH_REF_MENU_ATTRIBUTE, GRAPH_REF_MENU_COPY, GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_KEYS, GRAPH_REF_MENU_TRIGGER_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_COLUMN_IDS, GRAPH_REF_PREVIEW_LIMIT, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
@@ -24,14 +27,15 @@ defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<{
   commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; now: number; widths?: GraphColumnWidths
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
-  contextKey?: string | null; activeRefSha?: string | null
+  contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
   refActionPending?: boolean; refActionError?: string | null
 }>(), {
   widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), worktreePaths: () => [], worktreeBranches: () => [],
-  repositoryKey: null, contextKey: null, refActionPending: false, refActionError: null,
+  repositoryKey: null, contextKey: null, pinnedRef: null, refActionPending: false, refActionError: null,
 })
 const emit = defineEmits<{
   select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
+  commitAction: [request: CommitActionRequest]
 }>()
 
 const attrs = useAttrs()
@@ -166,34 +170,46 @@ function onRowClick(event: MouseEvent): void {
 }
 
 const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
+const primaryRef = computed(() => props.refs[0] ?? null)
+const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
 
 function commitActions(): ContextMenuAction[] {
+  const revertable = props.commit.parents.length > ROOT_COMMIT_PARENT_COUNT
   return [
-    menuItem('select', menuLabels.selectCommit),
-    menuItem('copy-sha', menuLabels.copyCommitSha),
+    menuItem(COMMIT_ACTION_IDS.select, menuLabels.selectCommit),
+    menuItem(COMMIT_ACTION_IDS.copySha, menuLabels.copyCommitSha),
     menuSeparator('separator-branch'),
     disabledItem('pull', menuLabels.pull, unavailable.pullFromBar),
     disabledItem('push', menuLabels.push, unavailable.pushFromBar),
-    disabledItem('create-branch', menuLabels.createBranchHere, unavailable.commitMutation),
-    disabledItem('reset', menuLabels.resetCurrentBranch, unavailable.commitMutation),
+    menuItem(COMMIT_ACTION_IDS.createBranch, menuLabels.createBranchHere),
+    menuItem(COMMIT_ACTION_IDS.resetSoft, menuLabels.resetCurrentBranchSoft),
+    menuItem(COMMIT_ACTION_IDS.resetMixed, menuLabels.resetCurrentBranchMixed),
+    menuItem(COMMIT_ACTION_IDS.resetHard, menuLabels.resetCurrentBranchHard, true),
     menuSeparator('separator-history'),
-    disabledItem('edit-message', menuLabels.editCommitMessage, unavailable.commitMutation),
-    disabledItem('revert', menuLabels.revertCommit, unavailable.commitMutation, true),
-    disabledItem('drop', menuLabels.dropCommit, unavailable.commitMutation, true),
-    disabledItem('move-down', menuLabels.moveCommitDown, unavailable.commitMutation),
+    menuItem(COMMIT_ACTION_IDS.editMessage, menuLabels.editCommitMessage),
+    conditionalItem(revertable, COMMIT_ACTION_IDS.revert, menuLabels.revertCommit, unavailable.revertRootCommit, true),
+    menuItem(COMMIT_ACTION_IDS.drop, menuLabels.dropCommit, true),
+    menuItem(COMMIT_ACTION_IDS.moveDown, menuLabels.moveCommitDown),
     menuSeparator('separator-review'),
     disabledItem('pull-request', menuLabels.startPullRequest, unavailable.providerIntegration),
     disabledItem('explain', menuLabels.explainBranchChanges, unavailable.aiReview),
     menuSeparator('separator-view'),
-    disabledItem('compare', menuLabels.compareWithWorkingDirectory, unavailable.commitComparison),
-    disabledItem('tag', menuLabels.createTag, unavailable.commitMutation),
-    disabledItem('annotated-tag', menuLabels.createAnnotatedTag, unavailable.commitMutation),
+    menuItem(COMMIT_ACTION_IDS.compare, menuLabels.compareWithWorkingDirectory),
+    conditionalItem(primaryRef.value !== null, COMMIT_ACTION_IDS.pin,
+      pinnedHere.value ? menuLabels.unpinFromLeft : menuLabels.pinToLeft, unavailable.pinRequiresRef),
+    menuItem(COMMIT_ACTION_IDS.tag, menuLabels.createTag),
+    menuItem(COMMIT_ACTION_IDS.annotatedTag, menuLabels.createAnnotatedTag),
   ]
 }
 
 async function chooseCommitAction(action: string): Promise<void> {
-  if (action === 'select') emit('select', props.commit.sha)
-  else if (action === 'copy-sha') await navigator.clipboard.writeText(props.commit.sha)
+  if (action === COMMIT_ACTION_IDS.select) { emit('select', props.commit.sha); return }
+  if (action === COMMIT_ACTION_IDS.copySha) { await navigator.clipboard.writeText(props.commit.sha); return }
+  if (!isEmittedCommitAction(action)) return
+  emit('commitAction', {
+    repositoryKey: props.repositoryKey, contextKey: props.contextKey, sha: props.commit.sha,
+    fullName: primaryRef.value?.fullName ?? null, action,
+  })
 }
 
 function onTriggerClick(): void {

@@ -6,11 +6,18 @@ import { nextTick } from 'vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import { clearGraphPins } from '@/composables/graphPin'
+import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
+import type { EmittedCommitAction } from '@/constants/commitActions'
+import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { COMMIT_GRAPH_OVERFLOW_COPY } from '@/constants/graph'
-import type { RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
+import type { ConsequenceBlocker, OperationConsequence, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
+  listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
+  applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
@@ -238,3 +245,214 @@ describe('graph ref actions', () => {
     expect(wrapper.emitted('select')).toBeUndefined()
   })
 })
+
+describe('graph commit actions', () => {
+  beforeEach(() => { clearGraphPins() })
+  const headBranch = { ...branch, isHead: true }
+  const mergeCommit = { ...childCommit, sha: 'c'.repeat(40), parents: [childCommit.sha, rootCommit.sha] }
+
+  function consequence(blockers: ConsequenceBlocker[] = []): OperationConsequence {
+    return {
+      operation: { kind: 'dropCommit', commit_oid: childCommit.sha },
+      discardedCommits: [], deletedRefs: [], discardedPaths: [], changedPaths: [], removedWorktreePaths: [],
+      truncated: false, blockers,
+    }
+  }
+
+  async function ready(commitGraph = [childCommit, rootCommit]) {
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: commitGraph })
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [headBranch] })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, commitGraph, branches: [headBranch], loadState: 'ready', worktreeLoadState: 'ready', status })
+    await nextTick()
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    function act(action: EmittedCommitAction, sha = childCommit.sha, fullName: string | null = headBranch.fullName): void {
+      list.vm.$emit('commitAction', { repositoryKey: REPO_PATH, contextKey: list.props('contextKey'), sha, fullName, action })
+    }
+    return { store, wrapper, list, act }
+  }
+
+  function confirmationOf(wrapper: ReturnType<typeof mountPanel>['wrapper']) {
+    const modal = wrapper.findComponent(GcDestructiveConfirmation)
+    expect(modal.exists()).toBe(true)
+    return modal
+  }
+
+  it('previews a hard reset before it resets, and resets only after the preview is confirmed', async () => {
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    commands.resetBranch.mockResolvedValue({ status: 'ok', data: { commitOid: childCommit.sha } })
+    const { wrapper, act } = await ready()
+
+    act(COMMIT_ACTION_IDS.resetHard)
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledTimes(1)
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'resetHard', branch_name: headBranch.name, target_oid: childCommit.sha })
+    expect(commands.resetBranch).not.toHaveBeenCalled()
+
+    confirmationOf(wrapper).vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.resetBranch).toHaveBeenCalledTimes(1)
+    expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'hard' })
+  })
+
+  it('refuses to drop a commit the engine reports blockers for, even when confirm is pressed', async () => {
+    const blockers: ConsequenceBlocker[] = [{ kind: 'dirtyWorktree' }]
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence(blockers) })
+    const { wrapper, act } = await ready()
+
+    act(COMMIT_ACTION_IDS.drop)
+    await flushPromises()
+    expect(blockers.length).toBeGreaterThan(0)
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'dropCommit', commit_oid: childCommit.sha })
+    const modal = confirmationOf(wrapper)
+    expect(modal.props('consequence')?.blockers).toEqual(blockers)
+    modal.vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+  })
+
+  it('drops through HistoryEdit once a blocker-free preview is confirmed', async () => {
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: { steps: [], conflicts: [] } })
+    const { wrapper, act } = await ready()
+    act(COMMIT_ACTION_IDS.drop)
+    await flushPromises()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+    confirmationOf(wrapper).vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'drop', commit_oid: childCommit.sha })
+  })
+
+  it('builds revert mainline candidates from the loaded graph parents without extra IPC', async () => {
+    commands.previewDestructiveOperation.mockResolvedValue({ status: 'ok', data: consequence() })
+    commands.revertCommit.mockResolvedValue({ status: 'ok', data: { commitOid: mergeCommit.sha } })
+    const { wrapper, act } = await ready([mergeCommit, childCommit, rootCommit])
+
+    act(COMMIT_ACTION_IDS.revert, mergeCommit.sha)
+    await flushPromises()
+    const candidates = confirmationOf(wrapper).props('mainlineCandidates')
+    expect(mergeCommit.parents.length).toBeGreaterThan(1)
+    expect(candidates).toHaveLength(mergeCommit.parents.length)
+    expect(candidates.map((candidate) => [candidate.index, candidate.oid, candidate.summary])).toEqual([
+      [FIRST_MAINLINE_PARENT_INDEX, childCommit.sha, childCommit.summary],
+      [FIRST_MAINLINE_PARENT_INDEX + 1, rootCommit.sha, rootCommit.summary],
+    ])
+    expect(commands.revertCommit).not.toHaveBeenCalled()
+
+    confirmationOf(wrapper).vm.$emit('confirm')
+    await flushPromises()
+    expect(commands.revertCommit).toHaveBeenCalledWith(REPO_PATH, { commitOid: mergeCommit.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX })
+  })
+
+  it('resets soft and mixed directly and moves a commit toward the older end of the rebase plan', async () => {
+    commands.resetBranch.mockResolvedValue({ status: 'ok', data: { commitOid: childCommit.sha } })
+    commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: { steps: [], conflicts: [] } })
+    const { act } = await ready()
+
+    act(COMMIT_ACTION_IDS.resetSoft)
+    await flushPromises()
+    act(COMMIT_ACTION_IDS.resetMixed)
+    await flushPromises()
+    act(COMMIT_ACTION_IDS.moveDown)
+    await flushPromises()
+
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.resetBranch).toHaveBeenCalledTimes(2)
+    expect(commands.resetBranch).toHaveBeenNthCalledWith(1, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'soft' })
+    expect(commands.resetBranch).toHaveBeenNthCalledWith(2, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'mixed' })
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'move', commit_oid: childCommit.sha, direction: MOVE_COMMIT_DOWN_DIRECTION })
+    expect(MOVE_COMMIT_DOWN_DIRECTION).toBe('older')
+  })
+
+  it('compares the commit tree against the working directory through the diff target', async () => {
+    const { store, act } = await ready()
+    act(COMMIT_ACTION_IDS.compare)
+    await flushPromises()
+    expect(store.selectedSha).toBeNull()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, { kind: 'treeToWorkdir', sha: childCommit.sha })
+  })
+
+  it('pins and unpins the ref on the row without mutating it, and feeds the pin to the list', async () => {
+    const { list, act } = await ready()
+    expect(list.props('pinnedRef')).toBeNull()
+    act(COMMIT_ACTION_IDS.pin)
+    await nextTick()
+    expect(list.props('pinnedRef')).toBe(headBranch.fullName)
+    expect(list.props('pinnedSha')).toBe(childCommit.sha)
+    act(COMMIT_ACTION_IDS.pin)
+    await nextTick()
+    expect(list.props('pinnedRef')).toBeNull()
+    expect(list.props('pinnedSha')).toBeNull()
+    expect(commands.resetBranch).not.toHaveBeenCalled()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+    expect(commands.createBranch).not.toHaveBeenCalled()
+  })
+
+  it('refuses to pin a row that carries no ref', async () => {
+    const { wrapper, act } = await ready()
+    act(COMMIT_ACTION_IDS.pin, childCommit.sha, null)
+    await nextTick()
+    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(COMMIT_ACTION_COPY.refusals.pinWithoutRef)
+  })
+
+  it('creates a branch from the prompt the create-branch entry opens', async () => {
+    commands.createBranch.mockResolvedValue({ status: 'ok', data: null })
+    const { act } = await ready()
+    act(COMMIT_ACTION_IDS.createBranch)
+    await nextTick()
+    await typePrompt('feature/pin')
+    await clickPrompt()
+    expect(commands.createBranch).toHaveBeenCalledTimes(1)
+    expect(commands.createBranch).toHaveBeenCalledWith(REPO_PATH, { branchName: 'feature/pin', startPoint: childCommit.sha })
+    expect(document.body.querySelector('[data-ui="commit-prompt.text"]')).toBeNull()
+  })
+
+  it('surfaces the missing identity instead of fabricating a tagger for an annotated tag', async () => {
+    commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
+    const { wrapper, act } = await ready()
+    act(COMMIT_ACTION_IDS.annotatedTag)
+    await nextTick()
+    await typePrompt('v1.0.0', 'Release one')
+    await clickPrompt()
+    expect(commands.getCommitIdentity).toHaveBeenCalledWith(REPO_PATH)
+    expect(commands.createTag).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="commit-action.error"]').text()).toBe(HISTORY_ACTION_COPY.refusals.identityUnavailable)
+  })
+
+  it('ignores a commit action addressed to a stale repository scope', async () => {
+    const { list, store } = await ready()
+    const staleKey = list.props('contextKey')
+    store.loadGeneration += 1
+    await nextTick()
+    expect(list.props('contextKey')).not.toBe(staleKey)
+    list.vm.$emit('commitAction', { repositoryKey: REPO_PATH, contextKey: staleKey, sha: childCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.drop })
+    list.vm.$emit('commitAction', { repositoryKey: '/other', contextKey: list.props('contextKey'), sha: childCommit.sha, fullName: null, action: COMMIT_ACTION_IDS.drop })
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+  })
+})
+
+async function typePrompt(text: string, annotation: string | null = null): Promise<void> {
+  const field = document.body.querySelector('[data-ui="commit-prompt.text"]')
+  if (!(field instanceof HTMLInputElement) && !(field instanceof HTMLTextAreaElement)) throw new Error(HISTORY_ACTION_COPY.refusals.incompleteInput)
+  field.value = text
+  field.dispatchEvent(new Event('input'))
+  if (annotation !== null) {
+    const note = document.body.querySelector('[data-ui="commit-prompt.annotation"]')
+    if (!(note instanceof HTMLTextAreaElement)) throw new Error(HISTORY_ACTION_COPY.refusals.incompleteInput)
+    note.value = annotation
+    note.dispatchEvent(new Event('input'))
+  }
+  await nextTick()
+}
+
+async function clickPrompt(): Promise<void> {
+  const submit = document.body.querySelector('[data-ui="commit-prompt.submit"]')
+  if (!(submit instanceof HTMLElement)) throw new Error(HISTORY_ACTION_COPY.refusals.incompleteInput)
+  submit.click()
+  await flushPromises()
+}

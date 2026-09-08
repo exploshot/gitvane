@@ -11,6 +11,7 @@ import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
+import type { CommitActionRequest } from '@/constants/commitActions'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
@@ -21,14 +22,15 @@ const props = withDefaults(defineProps<{
   commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
   repositoryKey?: string | null; contextKey?: string | null; worktreeBranches?: readonly GraphRefWorktree[]; refActionPending?: boolean; refActionError?: string | null
   revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
-}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }) })
-const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number] }>()
+  pinnedRef?: string | null; pinnedSha?: string | null
+}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null })
+const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number] }>()
 const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
 let pendingReveal = false
 const revealUnavailable = ref(false)
-const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.query))
+const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.query, props.pinnedSha))
 const worktreePathsByHead = computed(() => {
   const byHead = new Map<string, string[]>()
   for (const worktree of props.worktrees) {
@@ -166,8 +168,8 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
         class="absolute z-[1]" :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs}px` }" />
       <template v-for="row in visibleRows" :key="row.key">
         <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :refs="refsBySha.get(row.commit.sha) ?? []"
-          :repository-key="repositoryKey" :context-key="contextKey" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha"
-          @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)"
+          :repository-key="repositoryKey" :context-key="contextKey" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef"
+          @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
           :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :now="now" :widths="widths" class="absolute inset-x-0"
           :[COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE]="row.graph.row" :tabindex="row.graph.row === focusedIndex ? 0 : -1"
           :style="{ top: `${row.graph.row * COMMIT_ROW_HEIGHT_PX}px` }" @select="emit('select', $event)" />

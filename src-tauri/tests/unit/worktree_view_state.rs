@@ -18,6 +18,7 @@ fn view(path: &Path) -> WorktreeViewState {
         working_path: Some("ordinary.txt".into()),
         working_row_key: Some("workdir:ordinary.txt".into()),
         inspection: None,
+        pinned_ref: None,
         graph_scroll_top: 840,
         diff_scroll_top: 128,
         diff_scroll_left: 24,

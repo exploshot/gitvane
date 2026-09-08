@@ -1,15 +1,50 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
-import type { DOMWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
+import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import type { BranchRef } from '@/types/generated/bindings'
+import { shortOid } from '@/constants/destructiveConfirmation'
+import { HISTORY_ACTION_COPY } from '@/constants/historyActions'
+import type {
+  BranchRef, CommitNode, ConsequenceBlocker, DestructiveOperation, OperationConsequence,
+  RebaseExecution, RepositoryStatus, Signature,
+} from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  getCommitGraph: vi.fn(),
+  listBranches: vi.fn(),
+  getRepositoryStatus: vi.fn(),
+  listWorktrees: vi.fn(),
+  getWorktreeState: vi.fn(),
+  previewDestructiveOperation: vi.fn(),
+  resetBranch: vi.fn(),
+  revertCommit: vi.fn(),
+  applyHistoryEdit: vi.fn(),
+  renameBranch: vi.fn(),
+  createTag: vi.fn(),
+  applyPatch: vi.fn(),
+  getCommitIdentity: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const { useRepositoryStore } = await import('@/stores/repository')
+const GcExplorerRefRow = (await import('@/components/molecules/GcExplorerRefRow.vue')).default
 
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const writeText = vi.fn()
+const REPO_PATH = '/repo'
+
+const signature: Signature = { name: 'Ada', email: 'ada@example.com', timestamp: 0, offsetMinutes: 0 }
+const status: RepositoryStatus = { head: 'main', headSha: 'f00dbeef', detached: false, entries: [] }
+
+function commitNode(sha: string, parents: string[], summary: string): CommitNode {
+  return { sha, parents, author: signature, committer: signature, summary, body: null }
+}
 
 const remoteBranch: BranchRef = {
   name: 'origin/topic', fullName: 'refs/remotes/origin/topic', kind: 'remoteBranch',
@@ -20,15 +55,80 @@ const localBranch: BranchRef = {
   name: 'topic', fullName: 'refs/heads/topic', kind: 'localBranch',
   targetSha: 'a1b2c3', isHead: false, upstream: 'origin/topic', ahead: 1, behind: 2,
 }
+const MUTATION_ENTRY_LABELS = [
+  labels.resetCurrentBranchSoft, labels.resetCurrentBranchMixed, labels.resetCurrentBranchHard,
+  labels.editCommitMessage, labels.revertCommit, labels.dropCommit, labels.moveCommitDown,
+  labels.applyPatch, labels.renameRef(localBranch.name), labels.createTag, labels.createAnnotatedTag,
+]
+const headBranch: BranchRef = {
+  name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
+  targetSha: 'f00dbeef', isHead: true, upstream: null, ahead: 0, behind: 0,
+}
+const mergeBranch: BranchRef = { ...localBranch, name: 'merge', fullName: 'refs/heads/merge', targetSha: 'mmmmmm' }
+const rootBranch: BranchRef = { ...localBranch, name: 'root', fullName: 'refs/heads/root', targetSha: 'rrrrrr' }
+
+const GRAPH: CommitNode[] = [
+  commitNode('a1b2c3', ['p1p1p1'], 'topic tip'),
+  commitNode('p1p1p1', [], 'first parent'),
+  commitNode('mmmmmm', ['p1p1p1', 'p2p2p2'], 'merge tip'),
+  commitNode('p2p2p2', [], 'second parent'),
+  commitNode('rrrrrr', [], 'root commit'),
+  commitNode('f00dbeef', ['a1b2c3'], 'head'),
+]
+
+function consequence(operation: DestructiveOperation, blockers: ConsequenceBlocker[] = []): OperationConsequence {
+  return {
+    operation,
+    discardedCommits: [],
+    deletedRefs: [],
+    discardedPaths: [],
+    changedPaths: [],
+    removedWorktreePaths: [],
+    truncated: false,
+    blockers,
+  }
+}
 
 enableAutoUnmount(afterEach)
 
+const COMPLETED_HISTORY_EDIT: RebaseExecution = { sequencerHeadOid: 'a1b2c3', appliedStepCount: 1, pause: null }
+const PAUSED_EDIT_OID = 'a1b2c3d4e5f6'
+const PAUSED_HISTORY_EDIT: RebaseExecution = {
+  sequencerHeadOid: 'a1b2c3', appliedStepCount: 0,
+  pause: { sequencerPath: '/repo/.git/rebase-merge', editCommitOid: PAUSED_EDIT_OID, nextStepIndex: 0 },
+}
+
 beforeEach(() => {
+  setActivePinia(createPinia())
   writeText.mockReset().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  Object.values(commands).forEach((command) => command.mockReset())
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: GRAPH })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [headBranch, localBranch] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
+  commands.previewDestructiveOperation.mockImplementation((_path: string, operation: DestructiveOperation) =>
+    Promise.resolve({ status: 'ok', data: consequence(operation) }))
+  commands.resetBranch.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
+  commands.revertCommit.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
+  commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: COMPLETED_HISTORY_EDIT })
+  commands.renameBranch.mockResolvedValue({ status: 'ok', data: null })
+  commands.createTag.mockResolvedValue({ status: 'ok', data: { tagName: 'v1', tagOid: 't1', targetOid: 'a1b2c3', annotated: false } })
+  commands.applyPatch.mockResolvedValue({ status: 'ok', data: { appliedPaths: ['a.txt'], conflictedPaths: [], skippedPaths: [] } })
+  commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: { name: 'Ada', email: 'ada@example.com' } })
 })
 
+function primeStore(): void {
+  const store = useRepositoryStore()
+  store.repoPath = REPO_PATH
+  store.loadState = 'ready'
+  store.branches = [headBranch, localBranch]
+  store.commitGraph = GRAPH
+  store.status = status
+}
+
 function mountRow(branch: BranchRef) {
+  primeStore()
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
 
@@ -41,10 +141,34 @@ async function openMenu(branch: BranchRef) {
   return { wrapper, items }
 }
 
+async function reopenMenu(wrapper: VueWrapper) {
+  await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
+  await nextTick()
+  const items = wrapper.findAll('[role="menuitem"]')
+  expect(items.length).toBeGreaterThan(0)
+  return items
+}
+
 function itemFor(items: DOMWrapper<Element>[], label: string): DOMWrapper<Element> {
   const match = items.find((item) => item.text() === label)
   if (match === undefined) throw new Error(`Missing context-menu item: ${label}`)
   return match
+}
+
+async function chooseFromMenu(branch: BranchRef, label: string) {
+  const { wrapper, items } = await openMenu(branch)
+  const entry = itemFor(items, label)
+  expect(entry.attributes('disabled')).toBeUndefined()
+  await entry.trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
+async function submitPrompt(wrapper: VueWrapper, value: string, annotation: string | null = null) {
+  await wrapper.get('[data-ui="branch-action.value"]').setValue(value)
+  if (annotation !== null) await wrapper.get('[data-ui="branch-action.annotation"]').setValue(annotation)
+  await wrapper.get('[data-ui="branch-action.form"]').trigger('submit')
+  await flushPromises()
 }
 
 describe('GcExplorerRefRow', () => {
@@ -83,5 +207,212 @@ describe('GcExplorerRefRow', () => {
     const { wrapper, items } = await openMenu(localBranch)
     await itemFor(items, labels.selectCommit).trigger('click')
     expect(wrapper.emitted('select')).toEqual([[localBranch.targetSha]])
+  })
+
+  it('enables every backed mutation and leaves the unbacked entries disabled', async () => {
+    const { items } = await openMenu(localBranch)
+    const enabled = items.filter((item) => item.attributes('disabled') === undefined).map((item) => item.text())
+    const disabled = items.filter((item) => item.attributes('disabled') !== undefined).map((item) => item.text())
+    expect(items.length).toBe(enabled.length + disabled.length)
+    expect(enabled.length).toBeGreaterThan(0)
+    expect(disabled.length).toBeGreaterThan(0)
+
+    const backed = [
+      labels.resetCurrentBranchSoft, labels.resetCurrentBranchMixed, labels.resetCurrentBranchHard,
+      labels.editCommitMessage, labels.revertCommit, labels.dropCommit, labels.moveCommitDown,
+      labels.applyPatch, labels.renameRef(localBranch.name), labels.createTag, labels.createAnnotatedTag,
+    ]
+    expect(new Set(backed).size).toBe(backed.length)
+    backed.forEach((label) => expect(enabled).toContain(label))
+    expect(enabled.length).toBeGreaterThanOrEqual(backed.length)
+
+    const unbacked = [
+      labels.pull, labels.push, labels.setUpstream, labels.startPullRequest,
+      labels.explainBranchChanges, labels.recomposeCommit, labels.copyBranchLink,
+    ]
+    expect(new Set(unbacked).size).toBe(unbacked.length)
+    unbacked.forEach((label) => expect(disabled).toContain(label))
+  })
+
+  it('resets the current branch straight through for a soft reset', async () => {
+    await chooseFromMenu(localBranch, labels.resetCurrentBranchSoft)
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.resetBranch).toHaveBeenCalledTimes(1)
+    expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, {
+      branchName: headBranch.name, targetOid: localBranch.targetSha, mode: 'soft',
+    })
+  })
+
+  it('never resets hard without a previewed consequence the user confirmed', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.resetCurrentBranchHard)
+    expect(commands.resetBranch).not.toHaveBeenCalled()
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'resetHard', branch_name: headBranch.name, target_oid: localBranch.targetSha,
+    })
+    expect(wrapper.find('[data-ui="destructive-confirmation.description"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.resetBranch).toHaveBeenCalledTimes(1)
+    expect(commands.resetBranch).toHaveBeenCalledWith(REPO_PATH, {
+      branchName: headBranch.name, targetOid: localBranch.targetSha, mode: 'hard',
+    })
+  })
+
+  it('never drops a commit without a previewed consequence the user confirmed', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.dropCommit)
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'dropCommit', commit_oid: localBranch.targetSha,
+    })
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.applyHistoryEdit).toHaveBeenCalledTimes(1)
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'drop', commit_oid: localBranch.targetSha,
+    })
+  })
+
+  it('never reverts a commit without a previewed consequence the user confirmed', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.revertCommit)
+    expect(commands.revertCommit).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="destructive-confirmation.mainline"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.revertCommit).toHaveBeenCalledTimes(1)
+    expect(commands.revertCommit).toHaveBeenCalledWith(REPO_PATH, {
+      commitOid: localBranch.targetSha, mainlineParentIndex: 1,
+    })
+  })
+
+  it('makes the user pick a mainline parent before reverting a merge commit', async () => {
+    const wrapper = await chooseFromMenu(mergeBranch, labels.revertCommit)
+    const options = wrapper.findAll('[data-ui="destructive-confirmation.mainline-option"]')
+    expect(options.length).toBe(2)
+    expect(commands.previewDestructiveOperation).toHaveBeenLastCalledWith(REPO_PATH, {
+      kind: 'revertCommit', commit_oid: mergeBranch.targetSha, mainline_parent_index: 1,
+    })
+    await options[1]!.setValue(true)
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).toHaveBeenLastCalledWith(REPO_PATH, {
+      kind: 'revertCommit', commit_oid: mergeBranch.targetSha, mainline_parent_index: 2,
+    })
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.revertCommit).toHaveBeenCalledWith(REPO_PATH, {
+      commitOid: mergeBranch.targetSha, mainlineParentIndex: 2,
+    })
+  })
+
+  it('refuses to revert a root commit and says why', async () => {
+    const { wrapper, items } = await openMenu(rootBranch)
+    const revert = itemFor(items, labels.revertCommit)
+    expect(revert.attributes('disabled')).toBeDefined()
+    const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
+    expect(reasons.length).toBeGreaterThan(0)
+    expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.revertRootCommit)
+    await revert.trigger('click')
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).not.toHaveBeenCalled()
+    expect(commands.revertCommit).not.toHaveBeenCalled()
+  })
+
+  it('blocks confirmation when the engine reports blockers', async () => {
+    commands.previewDestructiveOperation.mockImplementation((_path: string, operation: DestructiveOperation) =>
+      Promise.resolve({ status: 'ok', data: consequence(operation, [{ kind: 'dirtyWorktree' }]) }))
+    const wrapper = await chooseFromMenu(localBranch, labels.dropCommit)
+    const blockers = wrapper.findAll('[data-ui="destructive-confirmation.blocker"]')
+    expect(blockers.length).toBe(1)
+    const confirm = wrapper.get('[data-ui="destructive-confirmation.confirm"]')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+  })
+
+  it('renames the branch from the prompt', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.renameRef(localBranch.name))
+    await submitPrompt(wrapper, 'renamed-topic')
+    expect(commands.renameBranch).toHaveBeenCalledWith(REPO_PATH, {
+      currentName: localBranch.name, newName: 'renamed-topic',
+    })
+  })
+
+  it('rewords the commit message from the prompt', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.editCommitMessage)
+    await submitPrompt(wrapper, 'a better summary')
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'reword', commit_oid: localBranch.targetSha, message: 'a better summary',
+    })
+  })
+
+  it('reports a paused history edit instead of claiming success', async () => {
+    commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: PAUSED_HISTORY_EDIT })
+    const wrapper = await chooseFromMenu(localBranch, labels.moveCommitDown)
+    await flushPromises()
+    const notice = wrapper.get('[data-ui="branch-action.notice"]').text()
+    expect(notice).toContain(shortOid(PAUSED_EDIT_OID))
+    expect(notice).not.toBe(HISTORY_ACTION_COPY.outcomes.moved)
+  })
+
+  it('moves the commit toward the older side of the history', async () => {
+    await chooseFromMenu(localBranch, labels.moveCommitDown)
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'move', commit_oid: localBranch.targetSha, direction: 'older',
+    })
+  })
+
+  it('creates a lightweight tag with no annotation', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.createTag)
+    await submitPrompt(wrapper, 'v1.0.0')
+    expect(commands.getCommitIdentity).not.toHaveBeenCalled()
+    expect(commands.createTag).toHaveBeenCalledWith(REPO_PATH, {
+      tagName: 'v1.0.0', targetOid: localBranch.targetSha, annotation: null,
+    })
+  })
+
+  it('tags an annotated tag with the identity the engine reports', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.createAnnotatedTag)
+    await submitPrompt(wrapper, 'v2.0.0', 'the release')
+    expect(commands.getCommitIdentity).toHaveBeenCalledWith(REPO_PATH)
+    expect(commands.createTag).toHaveBeenCalledTimes(1)
+    expect(commands.createTag).toHaveBeenCalledWith(REPO_PATH, expect.objectContaining({
+      tagName: 'v2.0.0',
+      targetOid: localBranch.targetSha,
+      annotation: expect.objectContaining({
+        message: 'the release',
+        tagger: expect.objectContaining({ name: 'Ada', email: 'ada@example.com' }),
+      }),
+    }))
+  })
+
+  it('refuses an annotated tag rather than fabricating an identity', async () => {
+    commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: null })
+    const wrapper = await chooseFromMenu(localBranch, labels.createAnnotatedTag)
+    await submitPrompt(wrapper, 'v3.0.0', 'the release')
+    expect(commands.createTag).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe(HISTORY_ACTION_COPY.refusals.identityUnavailable)
+  })
+
+  it('applies a patch and reports what the engine did with each path', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.applyPatch)
+    await submitPrompt(wrapper, 'diff --git a/a.txt b/a.txt\n')
+    expect(commands.applyPatch).toHaveBeenCalledWith(REPO_PATH, { patchText: 'diff --git a/a.txt b/a.txt\n' })
+    expect(wrapper.get('[data-ui="branch-action.notice"]').text()).toContain(BRANCH_ACTION_COPY.patchApplied(1))
+  })
+
+  it('surfaces an engine refusal instead of reporting success', async () => {
+    commands.renameBranch.mockResolvedValue({ status: 'error', error: { code: 'branch_rename_refused', message: 'name taken' } })
+    const wrapper = await chooseFromMenu(localBranch, labels.renameRef(localBranch.name))
+    await submitPrompt(wrapper, 'taken')
+    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('name taken')
+    expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
+  })
+
+  it('disables every mutation entry while a confirmation is open', async () => {
+    const wrapper = await chooseFromMenu(localBranch, labels.dropCommit)
+    const items = await reopenMenu(wrapper)
+    for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('disabled')).toBeDefined()
+    const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
+    expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(MUTATION_ENTRY_LABELS.length)
   })
 })

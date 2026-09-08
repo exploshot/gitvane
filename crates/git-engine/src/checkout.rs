@@ -8,13 +8,12 @@ use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, Ch
 
 use crate::{
     repository::{git_err, open_repository},
-    validation::validated_oid,
+    validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
 };
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 const REMOTE_PREFIX: &str = "refs/remotes/";
-const REF_PREFIX: &str = "refs/";
 const HEAD: &str = "HEAD";
 const OID_HEX_LENGTH: usize = 40;
 const CHECKOUT: &str = "checkout";
@@ -115,35 +114,41 @@ pub fn delete_branch(
     if branch.is_head() {
         return Err(Error::Git { operation: DELETE, detail: CURRENT_BRANCH.into() });
     }
-    if !allow_unmerged {
-        let head = repo
-            .head()
-            .map_err(|err| git_err(DELETE, err))?
-            .peel_to_commit()
-            .map_err(|err| git_err(DELETE, err))?;
-        let target = branch.get().peel_to_commit().map_err(|err| git_err(DELETE, err))?;
-        if head.id() != target.id()
-            && !repo
-                .graph_descendant_of(head.id(), target.id())
-                .map_err(|err| git_err(DELETE, err))?
-        {
-            return Err(Error::Git { operation: DELETE, detail: UNMERGED_BRANCH.into() });
-        }
+    if !allow_unmerged && !branch_is_merged(&repo, &branch, DELETE)? {
+        return Err(Error::Git { operation: DELETE, detail: UNMERGED_BRANCH.into() });
     }
     branch.delete().map_err(|err| git_err(DELETE, err))
 }
 
+pub(crate) fn branch_is_merged(
+    repo: &Repository,
+    branch: &Branch<'_>,
+    operation: &'static str,
+) -> Result<bool, Error> {
+    let target = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+    let head = match repo.head() {
+        Ok(head) => head,
+        Err(err) if err.code() == ErrorCode::UnbornBranch || err.code() == ErrorCode::NotFound => {
+            return Ok(false)
+        }
+        Err(err) => return Err(git_err(operation, err)),
+    };
+    let head_commit = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
+    if head_commit.id() == target.id() {
+        return Ok(true);
+    }
+    repo.graph_descendant_of(head_commit.id(), target.id()).map_err(|err| git_err(operation, err))
+}
+
 fn validate_branch_name(name: &str) -> Result<(), Error> {
-    if name.starts_with(REF_PREFIX)
-        || !Branch::name_is_valid(name).map_err(|err| git_err(CREATE, err))?
-    {
+    if !local_branch_name_is_valid(name).map_err(|err| git_err(CREATE, err))? {
         return Err(Error::Validation { reason: INVALID_BRANCH.into() });
     }
     Ok(())
 }
 
 fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
-    if repo.state() != git2::RepositoryState::Clean {
+    if repository_operation_in_progress(repo) {
         return Err(Error::Validation { reason: INVALID_STATE.into() });
     }
     Ok(())

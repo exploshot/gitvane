@@ -152,6 +152,51 @@ pub enum Error {
 
     #[error("working file '{path}' {operation} failed: {detail}")]
     WorkingFile { operation: &'static str, path: String, detail: String },
+
+    #[error("reset of '{branch_name}' to {target_oid} refused: {detail}")]
+    ResetRefused { branch_name: String, target_oid: String, detail: String },
+
+    #[error("rename of branch '{branch_name}' refused: {detail}")]
+    BranchRenameRefused { branch_name: String, detail: String },
+
+    #[error("tag '{tag_name}' already exists")]
+    TagExists { tag_name: String },
+
+    #[error("tag '{tag_name}' target {target_oid} is invalid: {detail}")]
+    TagTargetInvalid { tag_name: String, target_oid: String, detail: String },
+
+    #[error("patch rejected: {detail}")]
+    PatchRejected { detail: String },
+
+    #[error("patch path '{path}' refused: {detail}")]
+    PatchPathRefused { path: String, detail: String },
+
+    #[error("patch application conflicted in {paths:?}")]
+    PatchConflict { paths: Vec<String> },
+
+    #[error("lock change for worktree '{worktree_path}' refused: {detail}")]
+    WorktreeLockRefused { worktree_path: String, detail: String },
+
+    #[error("revert of {commit_oid} refused: {detail}")]
+    RevertRefused { commit_oid: String, detail: String },
+
+    #[error("revert of {commit_oid} conflicted in {paths:?}")]
+    RevertConflict { commit_oid: String, paths: Vec<String> },
+
+    #[error(
+        "mainline parent {mainline_parent_index} names no parent of {commit_oid} \
+         (it has {parent_count})"
+    )]
+    RevertMainlineInvalid { commit_oid: String, mainline_parent_index: u32, parent_count: u32 },
+
+    #[error("history edit of {commit_oid} refused: {detail}")]
+    HistoryEditRefused { commit_oid: String, detail: String },
+
+    #[error(
+        "worktree '{worktree_path}' was removed, but branch '{branch_name}' could not be \
+         deleted: {detail}"
+    )]
+    WorktreeRemovalPartiallySucceeded { worktree_path: String, branch_name: String, detail: String },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

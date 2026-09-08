@@ -1,0 +1,126 @@
+import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
+import type { ConsequenceBlocker, DestructiveOperation, IpcError, OperationConsequence } from '@/types/generated/bindings'
+
+export interface MainlineCandidate {
+  index: number
+  oid: string
+  summary: string | null
+}
+
+export interface DestructiveConfirmationState {
+  operation: DestructiveOperation
+  consequence: OperationConsequence | null
+  mainlineCandidates: readonly MainlineCandidate[]
+  selectedMainlineIndex: number | null
+  error: IpcError | null
+  pending: boolean
+}
+
+export const MAINLINE_PICKER_MINIMUM = 2
+
+export function shortOid(oid: string): string {
+  return oid.slice(0, COMMIT_GRAPH_SHORT_SHA_LENGTH)
+}
+
+function plural(count: number, singular: string, many: string): string {
+  return `${count} ${count === 1 ? singular : many}`
+}
+
+export const DESTRUCTIVE_CONFIRMATION_COPY = {
+  titles: {
+    resetHard: 'Reset branch and discard work',
+    dropCommit: 'Drop commit',
+    revertCommit: 'Revert commit',
+    removeWorktreeWithBranch: 'Remove worktree and delete branch',
+  },
+  descriptions: {
+    resetHard: (branchName: string, targetOid: string) => `${branchName} will be reset hard to ${shortOid(targetOid)}.`,
+    dropCommit: (commitOid: string) => `${shortOid(commitOid)} will be removed from the branch history.`,
+    revertCommit: (commitOid: string) => `A new commit undoing ${shortOid(commitOid)} will be created.`,
+    removeWorktreeWithBranch: (worktreePath: string, branchName: string) => `${worktreePath} will be removed and ${branchName} deleted.`,
+  },
+  blockers: {
+    branchCheckedOutElsewhere: (worktreePath: string) => `The branch is checked out in another worktree at ${worktreePath}.`,
+    worktreeIsCurrent: () => 'This is the current worktree and cannot be removed.',
+    worktreeLocked: () => 'The worktree is locked. Unlock it before removing it.',
+    branchUnmerged: (branchName: string) => `${branchName} has commits that are not merged anywhere else.`,
+    dirtyWorktree: () => 'The worktree has uncommitted changes. Commit or stash them first.',
+    commitOutsideRewritableRange: (commitOid: string) => `${shortOid(commitOid)} lies outside the range this operation can rewrite.`,
+    mergeCommitUnsupported: (commitOid: string) => `${shortOid(commitOid)} is a merge commit, which this operation does not support.`,
+  },
+  sections: {
+    discardedCommits: (count: number) => `${plural(count, 'commit', 'commits')} discarded`,
+    deletedRefs: (count: number) => `${plural(count, 'ref', 'refs')} deleted`,
+    discardedPaths: (count: number) => `${plural(count, 'path', 'paths')} with uncommitted changes discarded`,
+    changedPaths: (count: number) => `${plural(count, 'path', 'paths')} this operation will change`,
+    removedWorktreePaths: (count: number) => `${plural(count, 'worktree', 'worktrees')} removed`,
+  },
+  commitEntry: (oid: string, summary: string) => `${shortOid(oid)} ${summary}`,
+  blockersHeading: 'This operation cannot proceed:',
+  truncated: 'The engine capped this list. More is affected than is shown here.',
+  warning: 'This destroys work and cannot be undone here.',
+  pending: 'Working out what this will destroy…',
+  mainlineLegend: 'Keep the changes from this parent',
+  mainlineOption: (index: number, oid: string, summary: string | null) => summary === null
+    ? `${index}. ${shortOid(oid)}`
+    : `${index}. ${shortOid(oid)} — ${summary}`,
+  cancel: 'Cancel',
+  confirm: 'Confirm',
+  failed: 'The operation failed.',
+  previewFailed: 'The consequences could not be calculated.',
+} as const
+
+type BlockerCopyKey = keyof typeof DESTRUCTIVE_CONFIRMATION_COPY.blockers
+type BlockerCopyDrift = Exclude<ConsequenceBlocker['kind'], BlockerCopyKey> | Exclude<BlockerCopyKey, ConsequenceBlocker['kind']>
+const blockerCopyMatchesEngine: BlockerCopyDrift extends never ? true : never = true
+void blockerCopyMatchesEngine
+
+type OperationCopyKey = keyof typeof DESTRUCTIVE_CONFIRMATION_COPY.titles
+type OperationCopyDrift = Exclude<DestructiveOperation['kind'], OperationCopyKey> | Exclude<OperationCopyKey, DestructiveOperation['kind']>
+const operationCopyMatchesEngine: OperationCopyDrift extends never ? true : never = true
+void operationCopyMatchesEngine
+
+export function consequenceBlockerSentence(blocker: ConsequenceBlocker): string {
+  const copy = DESTRUCTIVE_CONFIRMATION_COPY.blockers
+  switch (blocker.kind) {
+    case 'branchCheckedOutElsewhere': return copy.branchCheckedOutElsewhere(blocker.worktree_path)
+    case 'worktreeIsCurrent': return copy.worktreeIsCurrent()
+    case 'worktreeLocked': return copy.worktreeLocked()
+    case 'branchUnmerged': return copy.branchUnmerged(blocker.branch_name)
+    case 'dirtyWorktree': return copy.dirtyWorktree()
+    case 'commitOutsideRewritableRange': return copy.commitOutsideRewritableRange(blocker.commit_oid)
+    case 'mergeCommitUnsupported': return copy.mergeCommitUnsupported(blocker.commit_oid)
+  }
+}
+
+export function destructiveOperationTitle(operation: DestructiveOperation): string {
+  return DESTRUCTIVE_CONFIRMATION_COPY.titles[operation.kind]
+}
+
+export function destructiveOperationDescription(operation: DestructiveOperation): string {
+  const copy = DESTRUCTIVE_CONFIRMATION_COPY.descriptions
+  switch (operation.kind) {
+    case 'resetHard': return copy.resetHard(operation.branch_name, operation.target_oid)
+    case 'dropCommit': return copy.dropCommit(operation.commit_oid)
+    case 'revertCommit': return copy.revertCommit(operation.commit_oid)
+    case 'removeWorktreeWithBranch': return copy.removeWorktreeWithBranch(operation.worktree_path, operation.branch_name)
+  }
+}
+
+export interface ConsequenceSection {
+  key: keyof typeof DESTRUCTIVE_CONFIRMATION_COPY.sections
+  label: string
+  entries: readonly string[]
+}
+
+export function consequenceSections(consequence: OperationConsequence): ConsequenceSection[] {
+  const copy = DESTRUCTIVE_CONFIRMATION_COPY.sections
+  const sections: ConsequenceSection[] = [
+    { key: 'discardedCommits', label: copy.discardedCommits(consequence.discardedCommits.length), entries: consequence.discardedCommits.map(commit => DESTRUCTIVE_CONFIRMATION_COPY.commitEntry(commit.sha, commit.summary)) },
+    { key: 'deletedRefs', label: copy.deletedRefs(consequence.deletedRefs.length), entries: consequence.deletedRefs },
+    { key: 'discardedPaths', label: copy.discardedPaths(consequence.discardedPaths.length), entries: consequence.discardedPaths },
+    { key: 'changedPaths', label: copy.changedPaths(consequence.changedPaths.length), entries: consequence.changedPaths },
+    { key: 'removedWorktreePaths', label: copy.removedWorktreePaths(consequence.removedWorktreePaths.length), entries: consequence.removedWorktreePaths },
+  ]
+  return sections.filter(section => section.entries.length > 0)
+}

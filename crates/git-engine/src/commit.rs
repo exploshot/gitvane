@@ -95,26 +95,34 @@ fn head_commit(repo: &Repository) -> Result<Option<git2::Commit<'_>>, Error> {
     }
 }
 
-fn validated_signature(signature: &Signature) -> Result<git2::Signature<'static>, Error> {
-    if signature.name.trim().is_empty()
-        || signature.email.trim().is_empty()
-        || signature.name.trim() != signature.name
-        || signature.email.trim() != signature.email
-        || signature.name.chars().any(|ch| ch.is_control() || matches!(ch, '<' | '>'))
-        || signature
+pub(crate) fn signature_fields_are_valid(signature: &Signature) -> bool {
+    !signature.name.trim().is_empty()
+        && !signature.email.trim().is_empty()
+        && signature.name.trim() == signature.name
+        && signature.email.trim() == signature.email
+        && !signature.name.chars().any(|ch| ch.is_control() || matches!(ch, '<' | '>'))
+        && !signature
             .email
             .chars()
             .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '<' | '>'))
-        || !(-MAX_OFFSET_MINUTES..=MAX_OFFSET_MINUTES).contains(&signature.offset_minutes)
-    {
-        return Err(commit_error(INVALID_SIGNATURE));
-    }
+        && (-MAX_OFFSET_MINUTES..=MAX_OFFSET_MINUTES).contains(&signature.offset_minutes)
+}
+
+pub(crate) fn build_signature(
+    signature: &Signature,
+) -> Result<git2::Signature<'static>, git2::Error> {
     git2::Signature::new(
         &signature.name,
         &signature.email,
         &git2::Time::new(signature.timestamp, signature.offset_minutes),
     )
-    .map_err(|_| commit_error(INVALID_SIGNATURE))
+}
+
+fn validated_signature(signature: &Signature) -> Result<git2::Signature<'static>, Error> {
+    if !signature_fields_are_valid(signature) {
+        return Err(commit_error(INVALID_SIGNATURE));
+    }
+    build_signature(signature).map_err(|_| commit_error(INVALID_SIGNATURE))
 }
 
 fn commit_error(detail: &str) -> Error {

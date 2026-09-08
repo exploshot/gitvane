@@ -8,6 +8,12 @@ use shared_types::{
     WorktreeInspectionComparison, WorktreeInspectionState, WorktreeViewState,
 };
 
+const VIEW_STATE_ENCODING_VERSION_BYTE: u8 = 1;
+const REWRITTEN_PERSISTED_NANOS: u64 = 1;
+const PINNED_REF_FIELD: &str = "pinnedRef";
+const FIELD_FROM_A_NEWER_BUILD: &str = "revisionRailCollapsed";
+const FIXTURE_PINNED_REF: &str = "refs/heads/main";
+
 struct FixtureDirectory(PathBuf);
 
 impl FixtureDirectory {
@@ -60,6 +66,7 @@ fn view_state(worktree_path: &Path) -> WorktreeViewState {
             comparison: WorktreeInspectionComparison::IndexToHead,
             selected_path: Some("src/lib.rs".into()),
         }),
+        pinned_ref: Some(FIXTURE_PINNED_REF.into()),
         layout: RepositoryPaneLayout {
             explorer_width: 280,
             inspector_width: 360,
@@ -86,6 +93,31 @@ fn graph() -> Vec<CommitNode> {
         summary: "fixture".into(),
         body: None,
     }]
+}
+
+fn saved_row(worktree: &Path) -> (String, serde_json::Value) {
+    let key = store::worktree_view_state_key(worktree).unwrap();
+    let mut canonical = view_state(worktree);
+    canonical.worktree_path =
+        std::fs::canonicalize(worktree).unwrap().to_str().unwrap().to_string();
+    let row = serde_json::to_value((key.clone(), canonical)).unwrap();
+    (key, row)
+}
+
+fn framed(body: &serde_json::Value) -> Vec<u8> {
+    let mut encoded = vec![VIEW_STATE_ENCODING_VERSION_BYTE];
+    encoded.extend_from_slice(&REWRITTEN_PERSISTED_NANOS.to_be_bytes());
+    encoded.extend_from_slice(&serde_json::to_vec(body).unwrap());
+    encoded
+}
+
+fn insert_raw(database: &Database, key: &str, value: &[u8]) {
+    let write_txn = database.begin_write().unwrap();
+    {
+        let mut table = write_txn.open_table(store::WORKTREE_VIEW_STATE_TABLE).unwrap();
+        table.insert(key, value).unwrap();
+    }
+    write_txn.commit().unwrap();
 }
 
 fn row_population(database: &Database) -> u64 {
@@ -125,6 +157,7 @@ fn round_trip_restores_every_persisted_field() {
     assert_eq!(restored.layout.explorer_collapsed, written.layout.explorer_collapsed);
     assert_eq!(restored.layout.inspector_collapsed, written.layout.inspector_collapsed);
     assert_eq!(restored.layout.diff_closed, written.layout.diff_closed);
+    assert_eq!(restored.pinned_ref, written.pinned_ref);
     assert_eq!(row_population(&database), 1);
 }
 
@@ -506,4 +539,88 @@ fn positively_replaced_worktree_identity_is_pruned_during_load() {
     assert!(loaded.states.is_empty());
     assert_eq!(loaded.recoveries.len(), 1);
     assert_eq!(row_population(&database), 0);
+}
+
+#[test]
+fn a_view_saved_before_pinned_ref_existed_decodes_with_no_pin() {
+    let directory = FixtureDirectory::new();
+    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
+    let worktree = directory.worktree("repository");
+    let (key, mut row) = saved_row(&worktree);
+
+    let fields = row.get_mut(1).unwrap().as_object_mut().unwrap();
+    let field_count_with_pin = fields.len();
+    assert!(field_count_with_pin > 1);
+    assert!(fields.remove(PINNED_REF_FIELD).is_some());
+    assert_eq!(fields.len(), field_count_with_pin - 1);
+    assert!(!fields.contains_key(PINNED_REF_FIELD));
+
+    insert_raw(&database, &key, framed(&row).as_slice());
+    assert_eq!(row_population(&database), 1);
+
+    let read = store::get_worktree_view_state(&database, &worktree).unwrap();
+    assert!(read.recovery.is_none());
+    let restored = read.state.unwrap();
+    assert_eq!(restored.pinned_ref, None);
+    assert_eq!(restored.search, view_state(&worktree).search);
+    assert_eq!(restored.graph_scroll_top, view_state(&worktree).graph_scroll_top);
+    assert_eq!(restored.layout.diff_height, view_state(&worktree).layout.diff_height);
+
+    let loaded = store::load_worktree_view_states(&database).unwrap();
+    assert!(loaded.recoveries.is_empty());
+    assert_eq!(loaded.states.len(), 1);
+    assert_eq!(loaded.states[0].pinned_ref, None);
+    assert_eq!(row_population(&database), 1);
+}
+
+#[test]
+fn a_view_saved_by_a_newer_build_still_decodes() {
+    let directory = FixtureDirectory::new();
+    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
+    let worktree = directory.worktree("repository");
+    let (key, mut row) = saved_row(&worktree);
+
+    let fields = row.get_mut(1).unwrap().as_object_mut().unwrap();
+    let field_count_before = fields.len();
+    assert!(field_count_before > 1);
+    assert!(fields
+        .insert(FIELD_FROM_A_NEWER_BUILD.to_string(), serde_json::Value::Bool(true))
+        .is_none());
+    assert_eq!(fields.len(), field_count_before + 1);
+
+    insert_raw(&database, &key, framed(&row).as_slice());
+    assert_eq!(row_population(&database), 1);
+
+    let read = store::get_worktree_view_state(&database, &worktree).unwrap();
+    assert!(read.recovery.is_none());
+    assert_eq!(read.state.unwrap().pinned_ref, view_state(&worktree).pinned_ref);
+    assert_eq!(row_population(&database), 1);
+}
+
+#[test]
+fn every_pinned_ref_state_round_trips_through_put_and_get() {
+    let directory = FixtureDirectory::new();
+    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
+    let worktree = directory.worktree("repository");
+    let pins = [
+        None,
+        Some("refs/heads/main".to_string()),
+        Some("refs/remotes/origin/release".to_string()),
+        Some("refs/tags/v1.0.0".to_string()),
+    ];
+    assert!(pins.len() > 1);
+
+    let mut restored = Vec::new();
+    for pin in &pins {
+        let mut state = view_state(&worktree);
+        state.pinned_ref = pin.clone();
+        store::put_worktree_view_state(&database, &state).unwrap();
+        let read = store::get_worktree_view_state(&database, &worktree).unwrap();
+        assert!(read.recovery.is_none());
+        restored.push(read.state.unwrap().pinned_ref);
+    }
+
+    assert_eq!(restored.len(), pins.len());
+    assert_eq!(restored, pins.to_vec());
+    assert_eq!(row_population(&database), 1);
 }

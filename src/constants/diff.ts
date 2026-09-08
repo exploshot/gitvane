@@ -7,6 +7,7 @@ export const DIFF_COPY = {
   indexToHead: 'Index to HEAD',
   treeToTree: 'Commit to commit',
   emptyTreeToTree: 'Empty tree to commit',
+  treeToWorkdir: 'Commit to working tree',
   oldSha: 'Old commit SHA',
   newSha: 'New commit SHA',
   load: 'Load diff',

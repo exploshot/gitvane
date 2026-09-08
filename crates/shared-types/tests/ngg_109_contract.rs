@@ -495,6 +495,195 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         CommitIdentity { name: "Author".into(), email: "author@example.com".into() },
         ["email", "name"]
     );
+    check!(
+        DiffContext,
+        DiffContext {
+            id: "ctx-4".into(),
+            target: DiffTarget::TreeToWorkdir { sha: "a1b2c3d4e5f6".into() },
+            old_path_bytes: Some(b"src/old_name.rs".to_vec()),
+            new_path_bytes: Some(b"src/old_name.rs".to_vec()),
+            old_line_count: 5,
+            new_line_count: 6,
+        },
+        ["id", "newLineCount", "newPathBytes", "oldLineCount", "oldPathBytes", "target"]
+    );
+    for mode in [ResetMode::Soft, ResetMode::Mixed, ResetMode::Hard] {
+        check!(ResetMode, mode, []);
+        check!(
+            ResetRequest,
+            ResetRequest { branch_name: "topic".into(), target_oid: "a".repeat(40), mode },
+            ["branchName", "mode", "targetOid"]
+        );
+    }
+    check!(
+        BranchRenameRequest,
+        BranchRenameRequest { current_name: "old-topic".into(), new_name: "new-topic".into() },
+        ["currentName", "newName"]
+    );
+    for direction in [CommitMoveDirection::Older, CommitMoveDirection::Newer] {
+        check!(CommitMoveDirection, direction, []);
+    }
+    check!(
+        HistoryEdit,
+        HistoryEdit::Reword { commit_oid: "a".repeat(40), message: "fix: typo".into() },
+        ["commitOid", "kind", "message"]
+    );
+    check!(HistoryEdit, HistoryEdit::Drop { commit_oid: "b".repeat(40) }, ["commitOid", "kind"]);
+    check!(
+        HistoryEdit,
+        HistoryEdit::Move { commit_oid: "c".repeat(40), direction: CommitMoveDirection::Newer },
+        ["commitOid", "direction", "kind"]
+    );
+    check!(
+        RevertRequest,
+        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: 1 },
+        ["commitOid", "mainlineParentIndex"]
+    );
+    check!(
+        PatchApplyRequest,
+        PatchApplyRequest { patch_text: "diff --git a/x b/x\n".into() },
+        ["patchText"]
+    );
+    check!(
+        PatchApplyOutcome,
+        PatchApplyOutcome {
+            applied_paths: vec!["src/lib.rs".into()],
+            conflicted_paths: vec![],
+            skipped_paths: vec![]
+        },
+        ["appliedPaths", "conflictedPaths", "skippedPaths"]
+    );
+    check!(
+        TagAnnotation,
+        TagAnnotation { message: "Release 1.0".into(), tagger: signature() },
+        ["message", "tagger"]
+    );
+    check!(
+        TagCreateRequest,
+        TagCreateRequest {
+            tag_name: "v1.0.0".into(),
+            target_oid: "e".repeat(40),
+            annotation: Some(TagAnnotation { message: "Release 1.0".into(), tagger: signature() })
+        },
+        ["annotation", "tagName", "targetOid"]
+    );
+    check!(
+        TagCreateRequest,
+        TagCreateRequest {
+            tag_name: "v1.0.0".into(),
+            target_oid: "e".repeat(40),
+            annotation: None
+        },
+        ["annotation", "tagName", "targetOid"]
+    );
+    check!(
+        TagCreateOutcome,
+        TagCreateOutcome {
+            tag_name: "v1.0.0".into(),
+            tag_oid: "f".repeat(40),
+            target_oid: "e".repeat(40),
+            annotated: true
+        },
+        ["annotated", "tagName", "tagOid", "targetOid"]
+    );
+    check!(
+        WorktreeLockRequest,
+        WorktreeLockRequest {
+            worktree_path: "/tmp/worktree".into(),
+            locked: true,
+            reason: Some("in use by CI".into())
+        },
+        ["locked", "reason", "worktreePath"]
+    );
+    check!(
+        WorktreeLockRequest,
+        WorktreeLockRequest { worktree_path: "/tmp/worktree".into(), locked: false, reason: None },
+        ["locked", "reason", "worktreePath"]
+    );
+    check!(
+        WorktreeRemoveWithBranchRequest,
+        WorktreeRemoveWithBranchRequest {
+            worktree_path: "/tmp/worktree".into(),
+            branch_name: "topic".into()
+        },
+        ["branchName", "worktreePath"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::ResetHard { branch_name: "topic".into(), target_oid: "a".repeat(40) },
+        ["branchName", "kind", "targetOid"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::DropCommit { commit_oid: "b".repeat(40) },
+        ["commitOid", "kind"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::RevertCommit { commit_oid: "c".repeat(40), mainline_parent_index: 1 },
+        ["commitOid", "kind", "mainlineParentIndex"]
+    );
+    check!(
+        DestructiveOperation,
+        DestructiveOperation::RemoveWorktreeWithBranch {
+            worktree_path: "/tmp/worktree".into(),
+            branch_name: "topic".into()
+        },
+        ["branchName", "kind", "worktreePath"]
+    );
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: "/tmp/worktree".into() },
+        ["kind", "worktreePath"]
+    );
+    check!(ConsequenceBlocker, ConsequenceBlocker::WorktreeIsCurrent, ["kind"]);
+    check!(ConsequenceBlocker, ConsequenceBlocker::WorktreeLocked, ["kind"]);
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::BranchUnmerged { branch_name: "topic".into() },
+        ["branchName", "kind"]
+    );
+    check!(ConsequenceBlocker, ConsequenceBlocker::DirtyWorktree, ["kind"]);
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid: "d".repeat(40) },
+        ["commitOid", "kind"]
+    );
+    check!(
+        ConsequenceBlocker,
+        ConsequenceBlocker::MergeCommitUnsupported { commit_oid: "e".repeat(40) },
+        ["commitOid", "kind"]
+    );
+    check!(
+        OperationConsequence,
+        OperationConsequence {
+            operation: DestructiveOperation::DropCommit { commit_oid: "b".repeat(40) },
+            discarded_commits: vec![CommitNode {
+                sha: "b".repeat(40),
+                parents: vec!["a".repeat(40)],
+                author: signature(),
+                committer: signature(),
+                summary: "wip".into(),
+                body: None
+            }],
+            deleted_refs: vec!["refs/heads/topic".into()],
+            discarded_paths: vec!["src/lib.rs".into()],
+            changed_paths: vec![],
+            removed_worktree_paths: vec![],
+            truncated: false,
+            blockers: vec![ConsequenceBlocker::DirtyWorktree]
+        },
+        [
+            "blockers",
+            "changedPaths",
+            "deletedRefs",
+            "discardedCommits",
+            "discardedPaths",
+            "operation",
+            "removedWorktreePaths",
+            "truncated"
+        ]
+    );
     let baseline: BTreeSet<_> = [
         "Signature",
         "CommitNode",
@@ -619,6 +808,45 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             old_start: 1,
             new_start: 2,
             count: 4,
+        }
+    );
+    check_input!(
+        ResetRequest,
+        ResetRequest {
+            branch_name: "topic".into(),
+            target_oid: "a".repeat(40),
+            mode: ResetMode::Hard
+        }
+    );
+    check_input!(
+        BranchRenameRequest,
+        BranchRenameRequest { current_name: "old-topic".into(), new_name: "new-topic".into() }
+    );
+    check_input!(
+        RevertRequest,
+        RevertRequest { commit_oid: "d".repeat(40), mainline_parent_index: 1 }
+    );
+    check_input!(
+        PatchApplyRequest,
+        PatchApplyRequest { patch_text: "diff --git a/x b/x\n".into() }
+    );
+    check_input!(
+        TagCreateRequest,
+        TagCreateRequest {
+            tag_name: "v1.0.0".into(),
+            target_oid: "e".repeat(40),
+            annotation: None
+        }
+    );
+    check_input!(
+        WorktreeLockRequest,
+        WorktreeLockRequest { worktree_path: "/tmp/worktree".into(), locked: true, reason: None }
+    );
+    check_input!(
+        WorktreeRemoveWithBranchRequest,
+        WorktreeRemoveWithBranchRequest {
+            worktree_path: "/tmp/worktree".into(),
+            branch_name: "topic".into()
         }
     );
     let declared_inputs: BTreeSet<_> =

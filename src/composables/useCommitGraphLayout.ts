@@ -13,12 +13,13 @@ export interface CommitGraphRow {
   edges: CommitGraphEdge[]
 }
 
-export function computeCommitGraphLayout(commits: readonly CommitNode[]): CommitGraphRow[] {
+export function computeCommitGraphLayout(commits: readonly CommitNode[], pinnedSha: string | null = null): CommitGraphRow[] {
   const rowBySha = new Map<string, number>()
   const laneBySha = new Map<string, number>()
   const laneOccupants: Array<string | null> = []
   const rows: CommitGraphRow[] = []
   const windowShas = new Set(commits.map((commit) => commit.sha))
+  if (pinnedSha !== null && windowShas.has(pinnedSha)) laneOccupants.push(pinnedSha)
 
   commits.forEach((commit, row) => {
     rowBySha.set(commit.sha, row)

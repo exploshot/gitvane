@@ -1,18 +1,21 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type DOMWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
-import type { BranchRef, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
+import type { BranchRef, DestructiveOperation, OperationConsequence, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -59,17 +62,39 @@ const feature = makeBranch(LINKED_BRANCH, FEATURE_SHA)
 const remote = makeBranch('origin/main', HEAD_SHA, 'remoteBranch')
 const tag = makeBranch('v0.1.0', FEATURE_SHA, 'tag')
 
-beforeEach(() => {
-  vi.resetAllMocks()
-  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: worktrees })
+const LOCKED_PATH = '/tmp/next-git-gui-locked'
+const LOCKED_BRANCH = 'agentq/locked'
+const lockedWorktree: Worktree = { path: LOCKED_PATH, branchName: LOCKED_BRANCH, headOid: FEATURE_SHA, locked: true, prunable: false }
+const lockRefusal = { code: 'worktree_lock_refused', message: 'The worktree is already locked' }
+const branchSurvivesRefusal = { code: 'worktree_removal_partially_succeeded', message: `worktree '${LINKED_PATH}' was removed but branch '${LINKED_BRANCH}' survives` }
+const menuLabels = CONTEXT_MENU_COPY.labels
+
+function consequenceFor(operation: DestructiveOperation): OperationConsequence {
+  return {
+    operation, discardedCommits: [], deletedRefs: [], discardedPaths: [],
+    changedPaths: [], removedWorktreePaths: [], truncated: false, blockers: [],
+  }
+}
+
+function seedWorktrees(records: readonly Worktree[]): void {
+  commands.listWorktrees.mockResolvedValue({ status: 'ok', data: records })
   commands.getWorktreeState.mockImplementation(async (_repoPath: string, path: string) => {
-    const worktree = worktrees.find((candidate) => candidate.path === path)
+    const worktree = records.find((candidate) => candidate.path === path)
     if (worktree === undefined) throw new Error('Missing worktree fixture')
     const state: WorktreeState = {
       worktree, isCurrent: path === REPO_PATH, status: path === REPO_PATH ? status : linkedStatus,
     }
     return { status: 'ok', data: state }
   })
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  seedWorktrees(worktrees)
+  commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
+  commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
+  commands.previewDestructiveOperation.mockImplementation((_repoPath: string, operation: DestructiveOperation) =>
+    Promise.resolve({ status: 'ok', data: consequenceFor(operation) }))
   localStorage.clear()
 })
 
@@ -82,7 +107,7 @@ function mountSidebar(open = false, options: { collapsed?: boolean; managingWork
   const wrapper = mount(GcWorkspaceSidebar, {
     props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees, ...options.submodule },
     slots: options.slot === undefined ? {} : { worktrees: options.slot },
-    global: { plugins: [pinia] },
+    global: { plugins: [pinia], stubs: { teleport: true } },
   })
   return { store, wrapper }
 }
@@ -471,5 +496,133 @@ describe('GcWorkspaceSidebar submodules', () => {
     await flushPromises()
     await wrapper.get(ui('explorer-submodules-refresh')).trigger('click')
     expect(wrapper.emitted('reloadSubmodules')).toEqual([[]])
+  })
+})
+
+describe('GcWorkspaceSidebar worktree actions', () => {
+  type SidebarWrapper = ReturnType<typeof mountSidebar>['wrapper']
+
+  async function openWorktreeMenu(wrapper: SidebarWrapper, path: string): Promise<DOMWrapper<HTMLButtonElement>[]> {
+    const rows = wrapper.findAll(ui('explorer-worktree'))
+    expect(rows.length).toBeGreaterThan(0)
+    const row = rows.find((candidate) => candidate.find(`[title="${path}"]`).exists())
+    if (row === undefined) throw new Error(`Missing worktree row: ${path}`)
+    await row.trigger('contextmenu', { clientX: 40, clientY: 40 })
+    const entries = wrapper.get('[role="menu"]').findAll('button')
+    expect(entries.length).toBeGreaterThan(0)
+    return entries
+  }
+
+  function menuEntry(entries: DOMWrapper<HTMLButtonElement>[], label: string): DOMWrapper<HTMLButtonElement> {
+    const match = entries.find((entry) => entry.text() === label)
+    if (match === undefined) throw new Error(`Missing worktree menu entry: ${label}`)
+    return match
+  }
+
+  async function mountLoaded(records: readonly Worktree[] = worktrees) {
+    seedWorktrees(records)
+    const mounted = mountSidebar(true)
+    await flushPromises()
+    expect(mounted.store.worktreeRows.length).toBe(records.length)
+    return mounted
+  }
+
+  it('derives the worktree menu at runtime and enables every backed entry', async () => {
+    const { wrapper } = await mountLoaded()
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    expect(entries.map((entry) => entry.text())).toEqual([
+      menuLabels.openThisWorktree, menuLabels.openWorktreeInNewTab,
+      WORKTREE_COPY.remove, menuLabels.removeWorktreeAndBranch, menuLabels.lockWorktree,
+    ])
+    for (const entry of entries) expect(entry.attributes('disabled')).toBeUndefined()
+  })
+
+  it('locks an unlocked worktree through the engine and reloads the listing', async () => {
+    const { wrapper } = await mountLoaded()
+    const listings = commands.listWorktrees.mock.calls.length
+    expect(listings).toBeGreaterThan(0)
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
+    await flushPromises()
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
+    expect(commands.setWorktreeLock).toHaveBeenCalledWith(REPO_PATH, { worktreePath: LINKED_PATH, locked: true, reason: null })
+    expect(wrapper.get(ui('explorer-worktree-action.notice')).text()).toContain(LINKED_PATH)
+    expect(commands.listWorktrees.mock.calls.length).toBe(listings + 1)
+  })
+
+  it('labels a locked worktree with unlock and unlocks it', async () => {
+    const { wrapper } = await mountLoaded([worktrees[0], lockedWorktree])
+    const entries = await openWorktreeMenu(wrapper, LOCKED_PATH)
+    const labels = entries.map((entry) => entry.text())
+    expect(labels).toContain(WORKTREE_COPY.unlock)
+    expect(labels).not.toContain(menuLabels.lockWorktree)
+    await menuEntry(entries, WORKTREE_COPY.unlock).trigger('click')
+    await flushPromises()
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
+    expect(commands.setWorktreeLock).toHaveBeenCalledWith(REPO_PATH, { worktreePath: LOCKED_PATH, locked: false, reason: null })
+  })
+
+  it('surfaces a lock refusal instead of a silent no-op', async () => {
+    const { wrapper } = await mountLoaded()
+    commands.setWorktreeLock.mockResolvedValue({ status: 'error', error: lockRefusal })
+    const listings = commands.listWorktrees.mock.calls.length
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
+    await flushPromises()
+    const alert = wrapper.get(ui('explorer-worktree-action.error'))
+    expect(alert.text()).toContain(lockRefusal.message)
+    expect(alert.text()).toContain(lockRefusal.code)
+    expect(wrapper.find(ui('explorer-worktree-action.notice')).exists()).toBe(false)
+    expect(commands.listWorktrees.mock.calls.length).toBe(listings)
+  })
+
+  it('never removes a worktree with its branch without a confirmed preview', async () => {
+    const { wrapper } = await mountLoaded()
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledTimes(1)
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, {
+      kind: 'removeWorktreeWithBranch', worktree_path: LINKED_PATH, branch_name: LINKED_BRANCH,
+    })
+    expect(commands.removeWorktreeWithBranch).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-ui="destructive-confirmation.description"]').text()).toContain(LINKED_PATH)
+    await wrapper.get('[data-ui="destructive-confirmation.cancel"]').trigger('click')
+    await flushPromises()
+    expect(commands.removeWorktreeWithBranch).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
+  })
+
+  it('removes the worktree and its branch once the previewed consequence is confirmed', async () => {
+    const { wrapper } = await mountLoaded()
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
+    expect(commands.removeWorktreeWithBranch).toHaveBeenCalledWith(REPO_PATH, { worktreePath: LINKED_PATH, branchName: LINKED_BRANCH })
+    expect(wrapper.get(ui('explorer-worktree-action.notice')).text()).toContain(LINKED_PATH)
+    expect(wrapper.find('[data-ui="destructive-confirmation.confirm"]').exists()).toBe(false)
+  })
+
+  it('reports a surviving branch as its own outcome rather than a plain failure', async () => {
+    const { wrapper } = await mountLoaded()
+    commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'error', error: branchSurvivesRefusal })
+    seedWorktrees([worktrees[0]])
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
+    await flushPromises()
+    const partial = wrapper.get(ui('explorer-worktree-action.partial'))
+    expect(partial.text()).toContain(WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
+    expect(partial.text()).toContain(branchSurvivesRefusal.message)
+    expect(wrapper.find(ui('explorer-worktree-action.error')).exists()).toBe(false)
+    const rows = wrapper.findAll(ui('explorer-worktree'))
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(worktrees.length - 1)
+    await wrapper.get(ui('explorer-worktree-action.dismiss')).trigger('click')
+    expect(wrapper.find(ui('explorer-worktree-action.partial')).exists()).toBe(false)
   })
 })

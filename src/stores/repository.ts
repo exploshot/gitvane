@@ -850,11 +850,13 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath) return
         if (result.status === 'error') {
           live.state.worktreeError = result.error
+          live.state.worktreeRows = []
           live.state.worktreeLoadState = 'error'
           return
         }
         if (!isWorktreeList(result.data)) {
           live.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.invalid }
+          live.state.worktreeRows = []
           live.state.worktreeLoadState = 'error'
           return
         }

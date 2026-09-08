@@ -4,6 +4,75 @@ use std::process::Command;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
+#[tokio::test]
+async fn history_index_worker_leaves_capacity_for_foreground_reads() {
+    use crate::ipc::dispatch::{self, GitOperationKind};
+
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let admission = dispatch::admit_history(path.to_str().expect("repo text").to_owned())
+        .await
+        .expect("history admission");
+    let (history_entered, history_started) = tokio::sync::oneshot::channel();
+    let (release_history, wait_history) = std::sync::mpsc::channel();
+    let history = tokio::spawn(async move {
+        dispatch::run_history_operation(admission, move |_, _| {
+            let _ = history_entered.send(());
+            wait_history
+                .recv_timeout(Duration::from_secs(60))
+                .map_err(|error| invalid(error.to_string()))
+        })
+        .await
+    });
+    let (read_entered, read_started) = tokio::sync::oneshot::channel();
+    let (release_read, wait_read) = std::sync::mpsc::channel();
+    let read = tokio::spawn(async move {
+        dispatch::run_git_operation(GitOperationKind::Read, move || {
+            let _ = read_entered.send(());
+            wait_read
+                .recv_timeout(Duration::from_secs(60))
+                .map_err(|error| invalid(error.to_string()))
+        })
+        .await
+    });
+    let started = tokio::time::timeout(Duration::from_secs(30), async {
+        (history_started.await, read_started.await)
+    })
+    .await;
+    let foreground = if matches!(&started, Ok((Ok(()), Ok(())))) {
+        Some(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                dispatch::run_git_operation(GitOperationKind::Read, || Ok(42_u32)),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+
+    let _ = release_history.send(());
+    let _ = release_read.send(());
+    let history_result = history.await;
+    let read_result = read.await;
+    let (history_started, read_started) = started.expect("both held operations must start");
+    history_started.expect("history entered");
+    read_started.expect("read entered");
+    history_result.expect("history task").expect("history operation");
+    read_result.expect("read task").expect("read operation");
+    assert_eq!(
+        foreground.expect("foreground probe").expect("foreground read was starved").expect("read"),
+        42,
+    );
+}
+
 fn git(path: &Path, arguments: &[&str]) {
     let output = Command::new("git").arg("-C").arg(path).args(arguments).output().expect("git");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

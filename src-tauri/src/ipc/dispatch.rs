@@ -173,7 +173,7 @@ where
     F: FnOnce(&HistoryAdmission, &JobContext) -> shared_errors::Result<()> + Send + 'static,
 {
     scheduler()
-        .run(GitOperationKind::Read, Some(admission.0.common.clone()), None, move |context| {
+        .run(GitOperationKind::HeavyRead, Some(admission.0.common.clone()), None, move |context| {
             context.checkpoint()?;
             admission.checkpoint()?;
             operation(&admission, &context)

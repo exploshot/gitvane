@@ -15,11 +15,17 @@ fn tag_annotation_accepts_only_the_message_and_rejects_client_signatures() {
     legacy["tagger"] = serde_json::to_value(signature()).unwrap();
     assert!(serde_json::from_value::<TagAnnotation>(legacy).is_err());
     let client_fields = ["tagger", "timestamp", "offsetMinutes", "name", "email"];
-    assert!(!client_fields.is_empty());
-    for field in client_fields {
-        let mut request = message.clone();
-        request[field] = serde_json::json!("client supplied");
-        assert!(serde_json::from_value::<TagAnnotation>(request).is_err(), "{field}");
+    let results: Vec<_> = client_fields
+        .into_iter()
+        .map(|field| {
+            let mut request = message.clone();
+            request[field] = serde_json::json!("client supplied");
+            (field, serde_json::from_value::<TagAnnotation>(request))
+        })
+        .collect();
+    assert_eq!(results.len(), 5);
+    for (field, result) in results {
+        assert!(result.is_err(), "{field}");
     }
 }
 

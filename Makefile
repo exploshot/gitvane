@@ -141,3 +141,17 @@ test-agentq:
 test-agentq-web: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) agentq-web --source=.
+
+
+.PHONY: test-ci-failure-session _ci-failure-session _ci-inspect-failure-session
+
+test-ci-failure-session:
+	python3 tools/ci/probe_failure_session.py
+
+_ci-failure-session: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) failure-session-probe --run-id="$(PROBE_ID)"
+
+_ci-inspect-failure-session: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) inspect-failure-session-probe --run-id="$(PROBE_ID)"

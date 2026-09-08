@@ -1,4 +1,6 @@
 import { Container, Directory, File, argument, dag, func, object } from '@dagger.io/dagger'
+import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
+import { verifyLanes } from './verify-lanes.js'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
@@ -17,18 +19,16 @@ const GENERATED_TYPES_TARGET_VOLUME = 'ngg-cargo-target-generated-types'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
 const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'index.html']
-const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri.conf.json']
+const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
 const ESLINT_SOURCE_IGNORE = ['vendor/**', 'dist/**', 'docs/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**']
 const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh']
-const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/tests/**', 'Makefile', 'eslint.config.js']
+const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/tests/**', 'Makefile', 'eslint.config.js']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
-const VERIFY_OUTPUT_SEPARATOR = '\n\n'
-const VERIFY_FAILED = 'FAILED'
 const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
 const AGENTQ_WEB_SOURCE = 'tools/agent-queue/web'
 const AGENTQ_WEB_WORKDIR = '/app'
@@ -43,15 +43,6 @@ const SQL_MIGRATIONS_DIR = '/src/crates/store/migrations'
 const SQL_SCHEMA_DATABASE = '/tmp/schema-probe.sqlite3'
 const SQL_SCHEMA_PATH = '/src/crates/store/src/sql/schema.rs'
 const SQL_SCHEMA_EMPTY = 'crates/store/src/sql/schema.rs: print-schema produced no nonempty module'
-
-function isExecFailure(value: unknown): value is { stdout: string; stderr: string } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { stdout?: unknown }).stdout === 'string' &&
-    typeof (value as { stderr?: unknown }).stderr === 'string'
-  )
-}
 
 @object()
 export class Ci {
@@ -297,9 +288,9 @@ export class Ci {
       probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')
     }
     return dag.container()
-      .from(YOUTRACK_IMAGE)
+      .from(NODE_IMAGE)
       .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'make'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'make', 'python3'])
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
       .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
       .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))
@@ -307,6 +298,7 @@ export class Ci {
       .withMountedDirectory(`${SOURCE_FILTER_PROBE}/youtrack`, dag.directory().withDirectory('/', probe, { include: YOUTRACK_SOURCE }))
       .withEnvVariable('NGG_SOURCE_FILTER_PROBE', SOURCE_FILTER_PROBE)
       .withWorkdir('/src')
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .stdout()
   }
@@ -338,24 +330,7 @@ export class Ci {
       )
     }
 
-    const results = await Promise.allSettled(lanes.map(async ({ name, run }) => {
-      try {
-        return `[${name}]\n${await run()}`
-      } catch (cause) {
-        const detail = isExecFailure(cause)
-          ? [String(cause), cause.stdout, cause.stderr].join(VERIFY_OUTPUT_SEPARATOR)
-          : String(cause)
-        throw new Error(`[${name}] ${VERIFY_FAILED}\n${detail}`, { cause })
-      }
-    }))
-    const output = results.map(result => result.status === 'fulfilled'
-      ? result.value
-      : String(result.reason)).join(VERIFY_OUTPUT_SEPARATOR)
-    const failures = results.filter(result => result.status === 'rejected')
-    if (failures.length > 0) {
-      throw new Error(output)
-    }
-    return output
+    return verifyLanes(lanes)
   }
 
   @func()
@@ -397,4 +372,14 @@ export class Ci {
       .withExec(['pnpm', 'tauri', 'build', '--target', target])
       .directory('/src/src-tauri/target')
   }
+  @func()
+  async failureSessionProbe(runId: string): Promise<string> {
+    return failureSessionProbe(runId)
+  }
+
+  @func()
+  async inspectFailureSessionProbe(runId: string): Promise<string> {
+    return inspectFailureSessionProbe(runId)
+  }
+
 }

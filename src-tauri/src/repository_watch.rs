@@ -9,7 +9,7 @@ use serde::Serialize;
 use shared_errors::Error;
 use specta::Type;
 
-const MAX_SUBSCRIPTIONS: usize = 16;
+pub const MAX_SUBSCRIPTIONS: usize = 16;
 const MAX_WATCH_PATHS: usize = 4096;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const COALESCE_INTERVAL: Duration = Duration::from_millis(200);
@@ -64,6 +64,7 @@ pub struct RepositoryWatchRequest {
 }
 
 struct Owner {
+    window: String,
     ticket: u64,
     subscription: Option<u32>,
 }
@@ -97,7 +98,8 @@ impl RepositoryWatchService {
         }
     }
 
-    pub fn reset_owner(&self, owner: &str) -> Result<(), Error> {
+    pub fn reset_owner(&self, window: &str, owner: &str) -> Result<(), Error> {
+        validate_owner_id(window)?;
         validate_owner_id(owner)?;
         let removed = {
             let mut state = lock(&self.state)?;
@@ -105,11 +107,13 @@ impl RepositoryWatchService {
                 return Err(invalid("repository watcher is shut down"));
             }
             if !state.owners.contains_key(owner) && state.owners.len() >= MAX_SUBSCRIPTIONS {
-                return Err(invalid("repository watcher window capacity reached"));
+                evict_idle_owner(&mut state)?;
             }
             let ticket = next_ticket(&mut state)?;
-            let previous =
-                state.owners.insert(owner.to_string(), Owner { ticket, subscription: None });
+            let previous = state.owners.insert(
+                owner.to_string(),
+                Owner { window: window.to_string(), ticket, subscription: None },
+            );
             previous
                 .and_then(|value| value.subscription)
                 .and_then(|id| state.subscriptions.remove(&id))
@@ -118,33 +122,46 @@ impl RepositoryWatchService {
         Ok(())
     }
 
-    pub fn begin_subscription(&self, owner: &str) -> Result<RepositoryWatchRequest, Error> {
+    pub fn begin_subscription(&self, owner: &str) -> Result<Option<RepositoryWatchRequest>, Error> {
         validate_owner_id(owner)?;
         let mut state = lock(&self.state)?;
-        if state.closed || !state.owners.contains_key(owner) {
-            return Err(invalid("repository watcher window is closed"));
+        if state.closed {
+            return Err(invalid("repository watcher is shut down"));
+        }
+        if !state.owners.contains_key(owner) {
+            return Ok(None);
         }
         let ticket = next_ticket(&mut state)?;
-        let current = state
-            .owners
-            .get_mut(owner)
-            .ok_or_else(|| invalid("repository watcher window is closed"))?;
-        current.ticket = ticket;
-        Ok(RepositoryWatchRequest { owner: owner.to_string(), ticket })
+        match state.owners.get_mut(owner) {
+            Some(current) => {
+                current.ticket = ticket;
+                Ok(Some(RepositoryWatchRequest { owner: owner.to_string(), ticket }))
+            }
+            None => Ok(None),
+        }
     }
 
-    pub fn unsubscribe_owner(&self, owner: &str) -> Result<(), Error> {
-        validate_owner_id(owner)?;
-        let removed = {
+    pub fn release_window(&self, window: &str) -> Result<usize, Error> {
+        validate_owner_id(window)?;
+        let (released, subscriptions) = {
             let mut state = lock(&self.state)?;
-            state
+            let owners: Vec<String> = state
                 .owners
-                .remove(owner)
-                .and_then(|value| value.subscription)
-                .and_then(|id| state.subscriptions.remove(&id))
+                .iter()
+                .filter(|(_, owner)| owner.window == window)
+                .map(|(key, _)| key.clone())
+                .collect();
+            let mut subscriptions = Vec::new();
+            for owner in &owners {
+                let identifier = state.owners.remove(owner).and_then(|value| value.subscription);
+                if let Some(identifier) = identifier {
+                    subscriptions.extend(state.subscriptions.remove(&identifier));
+                }
+            }
+            (owners.len(), subscriptions)
         };
-        drop(removed);
-        Ok(())
+        drop(subscriptions);
+        Ok(released)
     }
 
     pub fn subscribe(
@@ -267,9 +284,7 @@ impl RepositoryWatchService {
             if !matching {
                 return Ok(());
             }
-            if let Some(owner) = state.owners.get_mut(owner) {
-                owner.subscription = None;
-            }
+            state.owners.remove(owner);
             state.subscriptions.remove(&subscription)
         };
         drop(removed);
@@ -291,6 +306,23 @@ impl RepositoryWatchService {
         let state = lock(&self.state)?;
         Ok(state.subscriptions.len())
     }
+
+    pub fn owner_count(&self) -> Result<usize, Error> {
+        let state = lock(&self.state)?;
+        Ok(state.owners.len())
+    }
+}
+
+fn evict_idle_owner(state: &mut WatchState) -> Result<(), Error> {
+    let candidate = state
+        .owners
+        .iter()
+        .filter(|(_, owner)| owner.subscription.is_none())
+        .min_by_key(|(_, owner)| owner.ticket)
+        .map(|(key, _)| key.clone())
+        .ok_or_else(|| invalid("repository watcher window capacity reached"))?;
+    state.owners.remove(&candidate);
+    Ok(())
 }
 
 fn next_ticket(state: &mut WatchState) -> Result<u64, Error> {

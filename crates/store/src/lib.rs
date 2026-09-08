@@ -12,8 +12,8 @@ mod sql;
 mod view_state;
 
 pub use authorized_repository::{
-    list_authorized_repositories, record_authorized_repository, remove_authorized_repository,
-    AuthorizedRepositoryGrant, AUTHORIZED_REPOSITORY_ENCODING_VERSION,
+    load_authorized_repositories, record_authorized_repository, remove_authorized_repository,
+    AuthorizedRepositoryGrant, AuthorizedRepositoryLoad, AUTHORIZED_REPOSITORY_ENCODING_VERSION,
     AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
     AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
 };

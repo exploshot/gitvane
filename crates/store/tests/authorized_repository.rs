@@ -80,10 +80,11 @@ fn reopening_a_v7_database_does_not_migrate_again() {
     );
     drop(read);
 
-    let grants = store::list_authorized_repositories(&database).unwrap();
-    assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].identity, "directory:1:2");
-    assert_eq!(grants[0].canonical_path, "/repo/one");
+    let load = store::load_authorized_repositories(&database).unwrap();
+    assert!(load.recoveries.is_empty());
+    assert_eq!(load.grants.len(), 1);
+    assert_eq!(load.grants[0].identity, "directory:1:2");
+    assert_eq!(load.grants[0].canonical_path, "/repo/one");
 
     let _ = std::fs::remove_file(&path);
 }
@@ -106,17 +107,17 @@ fn record_list_and_remove_round_trip_without_duplication() {
     store::record_authorized_repository(&database, identity_b.as_str(), repo_b.to_str().unwrap())
         .unwrap();
 
-    let grants = store::list_authorized_repositories(&database).unwrap();
+    let grants = store::load_authorized_repositories(&database).unwrap().grants;
     assert_eq!(grants.len(), 2);
 
     store::record_authorized_repository(&database, identity_a.as_str(), repo_a.to_str().unwrap())
         .unwrap();
-    let grants = store::list_authorized_repositories(&database).unwrap();
+    let grants = store::load_authorized_repositories(&database).unwrap().grants;
     assert_eq!(grants.len(), 2, "recording the same identity twice must not duplicate its entry");
 
     let removed = store::remove_authorized_repository(&database, identity_a.as_str()).unwrap();
     assert!(removed);
-    let grants = store::list_authorized_repositories(&database).unwrap();
+    let grants = store::load_authorized_repositories(&database).unwrap().grants;
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].identity, identity_b.as_str());
 
@@ -132,6 +133,50 @@ fn removing_an_identity_that_was_never_recorded_is_not_an_error() {
 
     let removed = store::remove_authorized_repository(&database, "directory:99:99").unwrap();
     assert!(!removed, "removal of an unrecorded identity must report false, not error");
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_corrupt_grant_row_is_skipped_and_the_remaining_rows_still_load() {
+    let path = scratch_path("corrupt-row");
+    let database = store::open_or_create(&path).unwrap();
+    store::record_authorized_repository(&database, "directory:1:2", "/repo/good").unwrap();
+
+    let write = database.begin_write().unwrap();
+    {
+        let mut table = write.open_table(store::AUTHORIZED_REPOSITORY_TABLE).unwrap();
+        table.insert("directory:3:4", b"\x01{ not json".as_slice()).unwrap();
+        let mut wrong_version = vec![store::AUTHORIZED_REPOSITORY_ENCODING_VERSION.wrapping_add(1)];
+        wrong_version.extend_from_slice(br#"{"identity":"directory:5:6","#);
+        wrong_version.extend_from_slice(br#""canonical_path":"/repo/other","#);
+        wrong_version.extend_from_slice(br#""granted_at_unix_seconds":0}"#);
+        table.insert("directory:5:6", wrong_version.as_slice()).unwrap();
+    }
+    write.commit().unwrap();
+
+    let stored = database
+        .begin_read()
+        .unwrap()
+        .open_table(store::AUTHORIZED_REPOSITORY_TABLE)
+        .unwrap()
+        .len()
+        .unwrap();
+    assert_eq!(stored, 3, "the fixture must hold one good row and two damaged rows");
+
+    let load = store::load_authorized_repositories(&database).unwrap();
+    assert_eq!(load.grants.len(), 1);
+    assert_eq!(load.grants[0].identity, "directory:1:2");
+    assert_eq!(load.recoveries.len(), 2);
+
+    let surviving = database
+        .begin_read()
+        .unwrap()
+        .open_table(store::AUTHORIZED_REPOSITORY_TABLE)
+        .unwrap()
+        .len()
+        .unwrap();
+    assert_eq!(surviving, stored, "a failed decode must not delete the durable grant row");
 
     let _ = std::fs::remove_file(&path);
 }

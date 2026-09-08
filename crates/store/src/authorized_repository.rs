@@ -43,16 +43,25 @@ pub fn record_authorized_repository(
     transaction.commit().map_err(grant_error("commit"))
 }
 
-pub fn list_authorized_repositories(database: &Database) -> Result<Vec<AuthorizedRepositoryGrant>> {
+#[derive(Debug)]
+pub struct AuthorizedRepositoryLoad {
+    pub grants: Vec<AuthorizedRepositoryGrant>,
+    pub recoveries: Vec<Error>,
+}
+
+pub fn load_authorized_repositories(database: &Database) -> Result<AuthorizedRepositoryLoad> {
     let transaction = database.begin_read().map_err(grant_error("begin_read"))?;
     let table =
         transaction.open_table(AUTHORIZED_REPOSITORY_TABLE).map_err(grant_error("open_table"))?;
-    let mut grants = Vec::new();
+    let mut load = AuthorizedRepositoryLoad { grants: Vec::new(), recoveries: Vec::new() };
     for entry in table.iter().map_err(grant_error("iter"))? {
         let (key, value) = entry.map_err(grant_error("read"))?;
-        grants.push(decode_grant(key.value(), value.value())?);
+        match decode_grant(key.value(), value.value()) {
+            Ok(grant) => load.grants.push(grant),
+            Err(recovery) => load.recoveries.push(recovery),
+        }
     }
-    Ok(grants)
+    Ok(load)
 }
 
 pub fn remove_authorized_repository(database: &Database, identity: &str) -> Result<bool> {

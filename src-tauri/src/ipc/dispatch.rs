@@ -128,13 +128,24 @@ pub fn grant_repository_identity(
     Ok(())
 }
 
-pub fn restore_repository_grant(canonical: &Path) -> shared_errors::Result<bool> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoredGrant {
+    Granted,
+    Unavailable,
+    IdentityMismatch,
+}
+
+pub fn restore_repository_grant(
+    recorded_identity: &str,
+    canonical: &Path,
+) -> shared_errors::Result<RestoredGrant> {
     match RepositoryIdentity::from_directory(canonical) {
-        Ok(identity) => {
+        Ok(identity) if identity.as_str() == recorded_identity => {
             grant_repository_identity(identity, canonical, GrantSource::RestoredGrant)?;
-            Ok(true)
+            Ok(RestoredGrant::Granted)
         }
-        Err(RepositoryIdentityError::Metadata { .. }) => Ok(false),
+        Ok(_) => Ok(RestoredGrant::IdentityMismatch),
+        Err(RepositoryIdentityError::Metadata { .. }) => Ok(RestoredGrant::Unavailable),
         Err(error) => Err(map_repository_identity_error(error)),
     }
 }

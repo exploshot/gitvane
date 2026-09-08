@@ -39,6 +39,8 @@ const OPEN_WORKDIR_FILE_FAILED: &str =
     "the file could not be opened with the system default application";
 const REVEAL_WORKDIR_FILE_FAILED: &str =
     "the file could not be revealed in the system file manager";
+const WATCH_OWNER_UNAVAILABLE: &str = "repository watcher owner could not be established";
+const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
 
 #[tauri::command]
 #[specta::specta]
@@ -788,15 +790,16 @@ pub async fn abort_rebase(
 
 fn begin_tab_subscription(
     service: &RepositoryWatchService,
+    window: &str,
     tab_id: &str,
 ) -> shared_errors::Result<RepositoryWatchRequest> {
-    match service.begin_subscription(tab_id) {
-        Ok(request) => Ok(request),
-        Err(_) => {
-            service.reset_owner(tab_id)?;
-            service.begin_subscription(tab_id)
-        }
+    if let Some(request) = service.begin_subscription(tab_id)? {
+        return Ok(request);
     }
+    service.reset_owner(window, tab_id)?;
+    service
+        .begin_subscription(tab_id)?
+        .ok_or_else(|| shared_errors::Error::Ipc { detail: WATCH_OWNER_UNAVAILABLE.to_string() })
 }
 
 #[tauri::command]
@@ -805,10 +808,11 @@ pub async fn watch_repository(
     repo_path: String,
     generation: u32,
     tab_id: String,
+    window: tauri::Window,
     service: State<'_, Arc<RepositoryWatchService>>,
 ) -> Result<RepositoryWatchSubscription, IpcError> {
     let service = Arc::clone(service.inner());
-    let request = begin_tab_subscription(service.as_ref(), &tab_id)?;
+    let request = begin_tab_subscription(service.as_ref(), window.label(), &tab_id)?;
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         service.subscribe(request, &repo_path, generation)
     })
@@ -862,18 +866,32 @@ pub struct RepositoryGrantView {
 pub struct RepositoryScopeSeed {
     pub restored: usize,
     pub unavailable: usize,
+    pub mismatched: usize,
+    pub unreadable: usize,
 }
 
 pub fn seed_repository_scope(
     store: &store::StoreHandle,
 ) -> shared_errors::Result<RepositoryScopeSeed> {
-    let mut seed = RepositoryScopeSeed { restored: 0, unavailable: 0 };
-    for grant in store::list_authorized_repositories(store)? {
+    let load = store::load_authorized_repositories(store)?;
+    let mut seed = RepositoryScopeSeed {
+        restored: 0,
+        unavailable: 0,
+        mismatched: 0,
+        unreadable: load.recoveries.len(),
+    };
+    for recovery in &load.recoveries {
+        eprintln!("{GRANT_RECOVERY_PREFIX}: {recovery}");
+    }
+    for grant in load.grants {
         let canonical = std::path::PathBuf::from(&grant.canonical_path);
-        if dispatch::restore_repository_grant(&canonical)? {
-            seed.restored += 1;
-        } else {
-            seed.unavailable += 1;
+        match dispatch::restore_repository_grant(&grant.identity, &canonical)? {
+            dispatch::RestoredGrant::Granted => seed.restored += 1,
+            dispatch::RestoredGrant::Unavailable => seed.unavailable += 1,
+            dispatch::RestoredGrant::IdentityMismatch => {
+                store::remove_authorized_repository(store, &grant.identity)?;
+                seed.mismatched += 1;
+            }
         }
     }
     Ok(seed)
@@ -920,8 +938,9 @@ pub async fn list_repository_grants(
     store_handle: State<'_, Arc<store::StoreHandle>>,
 ) -> Result<Vec<RepositoryGrantView>, IpcError> {
     let active = dispatch::granted_repository_identities()?;
-    let grants = store::list_authorized_repositories(store_handle.inner().as_ref())?;
-    Ok(grants
+    let load = store::load_authorized_repositories(store_handle.inner().as_ref())?;
+    Ok(load
+        .grants
         .into_iter()
         .map(|grant| RepositoryGrantView {
             active: active.iter().any(|identity| identity == &grant.identity),
@@ -938,9 +957,16 @@ pub async fn revoke_repository_grant(
     identity: String,
     store_handle: State<'_, Arc<store::StoreHandle>>,
 ) -> Result<bool, IpcError> {
-    let recorded = store::remove_authorized_repository(store_handle.inner().as_ref(), &identity)?;
-    let scoped = dispatch::remove_repository_grant(&identity)?;
-    Ok(recorded || scoped)
+    Ok(revoke_repository_scope(store_handle.inner().as_ref(), &identity)?)
+}
+
+pub fn revoke_repository_scope(
+    store: &store::StoreHandle,
+    identity: &str,
+) -> shared_errors::Result<bool> {
+    let scoped = dispatch::remove_repository_grant(identity)?;
+    let recorded = store::remove_authorized_repository(store, identity)?;
+    Ok(scoped || recorded)
 }
 
 #[cfg(test)]

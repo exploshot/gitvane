@@ -147,19 +147,19 @@ describe('history snapshot paging', () => {
   })
 })
 
-it('invalidates paging cursors visibly after a completed refresh even if its initial graph is unchanged', async () => {
+it('invalidates paging cursors silently after a completed refresh even if its initial graph is unchanged', async () => {
   const { repository, pages } = setup()
   getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
     .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
   await pages.loadMore()
   repository.refreshRevision += 1
   expect(pages.initialized.value).toBe(false)
-  expect(pages.message.value).toBe(GRAPH_PAGES.refreshed)
+  expect(pages.message.value).toBeNull()
   expect(await pages.loadMore()).toBe(true)
   expect(getCommitGraphPage.mock.calls[1]?.[1].cursor).toBeNull()
 })
 
-it('explains replacement of expanded history by a refreshed initial window', async () => {
+it('silently resets expanded history after refresh', async () => {
   const { repository, pages } = setup()
   getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1), node(2)], 'page-3')))
   await pages.loadMore()
@@ -167,7 +167,7 @@ it('explains replacement of expanded history by a refreshed initial window', asy
   repository.commitGraph = [node(1)]
   repository.refreshRevision += 1
   expect(pages.initialized.value).toBe(false)
-  expect(pages.message.value).toBe(GRAPH_PAGES.refreshed)
+  expect(pages.message.value).toBeNull()
   expect(repository.commitGraph).toHaveLength(1)
 })
 

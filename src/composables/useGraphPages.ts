@@ -29,7 +29,6 @@ export function useGraphPages() {
   const initialized = ref(false)
   const more = ref(true)
   const truncated = ref(false)
-  const refreshed = ref(false)
   const cursor = shallowRef<GraphCursor | null>(null)
   let snapshot: string | null = null
   let generation = 0
@@ -57,8 +56,7 @@ export function useGraphPages() {
     }
   }
   function cancel(): Promise<void> { return stop(true) }
-  function reset(afterRefresh = false): void {
-    refreshed.value = afterRefresh
+  function reset(): void {
     void stop(false)
     initialized.value = false; more.value = true; truncated.value = false
     cursor.value = null; snapshot = null; error.value = null
@@ -66,10 +64,10 @@ export function useGraphPages() {
   }
   watch(() => [scope(), repository.commitGraph] as const,
     ([context, graph]) => {
-      if (context !== ownedScope || graph !== ownedGraph) reset(context === ownedScope && (initialized.value || busy.value))
+      if (context !== ownedScope || graph !== ownedGraph) reset()
     }, { flush: 'sync' })
   watch(() => repository.refreshRevision, () => {
-    if (scope() === ownedScope && (initialized.value || busy.value)) reset(true)
+    if (scope() === ownedScope && (initialized.value || busy.value)) reset()
   }, { flush: 'sync' })
 
   async function loadMore(target: string | null = null): Promise<boolean> {
@@ -137,5 +135,5 @@ export function useGraphPages() {
   function restart(): Promise<boolean> { reset(); return loadMore() }
   onScopeDispose(() => { disposed = true; void stop(false) })
   return { busy, error, initialized, more, truncated, loadMore, cancel, restart,
-    message: computed(() => busy.value ? GRAPH_PAGES.loading : !initialized.value ? refreshed.value ? GRAPH_PAGES.refreshed : null : more.value ? null : truncated.value ? GRAPH_PAGES.limited : GRAPH_PAGES.complete) }
+    message: computed(() => busy.value ? GRAPH_PAGES.loading : !initialized.value ? null : more.value ? null : truncated.value ? GRAPH_PAGES.limited : GRAPH_PAGES.complete) }
 }

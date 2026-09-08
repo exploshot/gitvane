@@ -1,14 +1,29 @@
 <script setup lang="ts">
+import GcWindowResizeHandles from '@/components/atoms/GcWindowResizeHandles.vue'
+import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+
 withDefaults(defineProps<{ edgeToEdge?: boolean }>(), { edgeToEdge: false })
 </script>
 
 <template>
-  <div class="flex h-screen overflow-hidden bg-bg text-tx">
-    <div class="w-gc-72 shrink-0"><slot name="rail" /></div>
-    <div class="flex min-w-0 flex-1 flex-col">
-      <div class="h-[var(--gc-shell-topbar-height)] shrink-0"><slot name="topbar" /></div>
-      <main :class="edgeToEdge ? 'overflow-hidden' : 'overflow-auto px-gc-28 pb-gc-32 pt-gc-26'" class="min-h-0 flex-1"><slot /></main>
-      <div class="h-[var(--gc-shell-statusbar-height)] shrink-0"><slot name="statusbar" /></div>
+  <div class="app-shell bg-bg text-tx">
+    <div class="shell-titlebar" :class="{ 'shell-macos': reservesMacOsChromeInset() }" data-tauri-drag-region><slot name="topbar" /></div>
+    <div class="shell-layout">
+      <div class="shell-rail w-gc-72"><slot name="rail" /></div>
+      <main :class="{ 'shell-scroll': !edgeToEdge }" class="shell-stage"><slot /></main>
     </div>
+    <GcWindowResizeHandles />
+    <div class="shell-status"><slot name="statusbar" /></div>
   </div>
 </template>
+
+<style scoped>
+.app-shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.shell-titlebar { height: var(--gc-shell-topbar-height); flex: none; background: var(--gc-topbar); }
+.shell-titlebar.shell-macos { padding-left: var(--gc-shell-rail-width); }
+.shell-layout { display: flex; flex: 1; min-height: 0; }
+.shell-rail { flex: none; }
+.shell-stage { flex: 1; min-width: 0; min-height: 0; overflow: hidden; padding: var(--gc-island-gap); }
+.shell-scroll { overflow: auto; }
+.shell-status { height: var(--gc-shell-statusbar-height); flex: none; }
+</style>

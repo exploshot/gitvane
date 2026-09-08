@@ -15,6 +15,7 @@ import type { WorktreeDraft } from '@/stores/repository'
 import type { DestructiveOperation, OperationConsequence, RepositoryStatus, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
+  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), addWorktree: vi.fn(),
   removeWorktree: vi.fn(), pruneWorktrees: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
@@ -65,6 +66,9 @@ const DRAFT_B: WorktreeDraft = { name: 'beta', path: 'trees/beta', branch: 'beta
 
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: records })
   commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
     const worktree = records.find((record) => record.path === path)

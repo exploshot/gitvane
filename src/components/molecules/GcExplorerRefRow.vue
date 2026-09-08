@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue'
 
+import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
+import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
+import { useRepositoryStore } from '@/stores/repository'
+
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
@@ -22,6 +26,8 @@ import type { BranchRef } from '@/types/generated/bindings'
 const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
 const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: ExplorerWorktree[]; compact?: boolean }>(), { worktrees: () => [], compact: false })
 
+const repository = useRepositoryStore()
+const seedFilter = computed(() => graphSeedFilterFor(repository.repoPath))
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
 const actions = useBranchActions(toRef(props, 'branch'))
@@ -91,9 +97,9 @@ function contextActions(): ContextMenuAction[] {
     // Parked; enable or delete in Phase 2. See NGG-245.
     disabledItem('copy-remote-link', labels.copyBranchLink, unavailable.providerLinks),
     menuSeparator('separator-view'),
-    disabledItem('hide', labels.hide, unavailable.graphAction),
+    menuItem('hide', seedFilter.value?.hiddenRefs.includes(props.branch.fullName) ? GRAPH_SEED_FILTER.show : labels.hide),
     disabledItem('pin', labels.pinToLeft, unavailable.graphAction),
-    disabledItem('solo', labels.solo, unavailable.graphAction),
+    menuItem('solo', seedFilter.value?.soloRef === props.branch.fullName ? GRAPH_SEED_FILTER.unsolo : labels.solo),
     disabledItem('compare', labels.compareWithWorkingDirectory, unavailable.graphAction),
     menuSeparator('separator-tag'),
     actionItem(mutationReason.value, 'tag', labels.createTag),
@@ -103,7 +109,9 @@ function contextActions(): ContextMenuAction[] {
 
 async function chooseContextAction(action: string): Promise<void> {
   const worktreeBranch = localBranchNameOf(props.branch)
-  if (action === 'select') emit('select', props.branch.targetSha)
+  if (action === 'hide' && repository.repoPath !== null) toggleHiddenGraphRef(repository.repoPath, props.branch.fullName)
+  else if (action === 'solo' && repository.repoPath !== null) toggleSoloGraphRef(repository.repoPath, props.branch.fullName)
+  else if (action === 'select') emit('select', props.branch.targetSha)
   else if (action === 'create-branch') emit('createBranch', props.branch.targetSha)
   else if (action === 'checkout') emit('checkoutBranch', props.branch.fullName)
   else if (action === 'create-worktree' && worktreeBranch !== null) emit('createWorktree', worktreeBranch)

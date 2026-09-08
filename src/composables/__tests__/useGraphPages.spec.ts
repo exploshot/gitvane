@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { effectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
 import { isGraphPage, useGraphPages } from '@/composables/useGraphPages'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useRepositoryStore } from '@/stores/repository'
@@ -25,7 +26,7 @@ function setup(nodes: CommitNode[] = []) {
   const pages = scope.run(useGraphPages)!
   return { repository, pages }
 }
-beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks(); cancelJob.mockResolvedValue({ status: 'ok', data: {} }) })
+beforeEach(() => { setActivePinia(createPinia()); clearGraphSeedFilters(); vi.resetAllMocks(); cancelJob.mockResolvedValue({ status: 'ok', data: {} }) })
 afterEach(() => { for (const scope of scopes.splice(0)) scope.stop() })
 
 describe('history snapshot paging', () => {
@@ -37,7 +38,7 @@ describe('history snapshot paging', () => {
     expect(repository.commitGraph).toHaveLength(2)
     expect(await pages.loadMore()).toBe(true)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha, node(2).sha, node(3).sha])
-    expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: { snapshotId: 'snapshot-a', position: 'page-2' }, limit: GRAPH_PAGES.size })
+    expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: { snapshotId: 'snapshot-a', position: 'page-2' }, limit: GRAPH_PAGES.size, seedFilter: null })
     expect(pages.more.value).toBe(false)
     expect(pages.message.value).toBe(GRAPH_PAGES.complete)
   })
@@ -206,4 +207,23 @@ it('creates different job query identities after the module is reloaded', async 
   expect(previous).toMatch(/^history-pages-[0-9a-f-]{36}$/)
   expect(next).toMatch(/^history-pages-[0-9a-f-]{36}$/)
   expect(next).not.toBe(previous)
+})
+
+it('replaces unfiltered history on solo, rejects a late response, and clears back to all branches', async () => {
+  const { repository, pages } = setup([node(1), node(2)])
+  let finish!: (result: unknown) => void
+  getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const old = pages.loadMore()
+  getCommitGraphPage.mockResolvedValueOnce(respond(page([node(2)], null, 'solo')))
+  const filter = { hiddenRefs: [], soloRef: 'refs/heads/topic' }
+  seedGraphFilter('/repo', filter)
+  await vi.waitFor(() => expect(repository.commitGraph.map(value => value.sha)).toEqual([node(2).sha]))
+  expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: null, limit: GRAPH_PAGES.size, seedFilter: filter })
+  finish(respond(page([node(1)], null)))
+  expect(await old).toBe(false)
+  expect(repository.commitGraph).toHaveLength(1)
+  getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1), node(2)], null, 'all')))
+  seedGraphFilter('/repo', null)
+  await vi.waitFor(() => expect(repository.commitGraph).toHaveLength(2))
+  expect(getCommitGraphPage.mock.calls[2]?.[1].seedFilter).toBeNull()
 })

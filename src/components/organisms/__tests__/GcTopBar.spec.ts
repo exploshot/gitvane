@@ -40,6 +40,7 @@ const ROOT = process.cwd()
 const SRC_DIR = resolve(ROOT, 'src')
 const SOURCE_EXTENSIONS = ['.vue', '.ts']
 const TOPBAR_RELATIVE_PATH = join('components', 'organisms', 'GcTopBar.vue')
+const SHELL_RELATIVE_PATH = join('components', 'templates', 'GcAppShell.vue')
 const TOPBAR_SPEC_RELATIVE_PATH = join('components', 'organisms', '__tests__', 'GcTopBar.spec.ts')
 const CAPABILITY_PATH = 'src-tauri/capabilities/default.json'
 const TAURI_CONFIG_PATH = 'src-tauri/tauri.conf.json'
@@ -157,10 +158,10 @@ describe('window drag capability', () => {
     expect(relative).toContain(TOPBAR_SPEC_RELATIVE_PATH)
 
     const dragRegionFiles = files
-      .filter((file) => readFileSync(file, 'utf8').includes(DRAG_REGION_ATTRIBUTE))
+      .filter((file) => !file.includes('__tests__') && readFileSync(file, 'utf8').includes(DRAG_REGION_ATTRIBUTE))
       .map((file) => file.slice(SRC_DIR.length + 1))
     expect(relative.length).toBeGreaterThan(dragRegionFiles.length)
-    expect([...dragRegionFiles].sort()).toEqual([TOPBAR_RELATIVE_PATH, TOPBAR_SPEC_RELATIVE_PATH].sort())
+    expect([...dragRegionFiles].sort()).toEqual([TOPBAR_RELATIVE_PATH, SHELL_RELATIVE_PATH].sort())
 
     const capability = JSON.parse(readRepositoryFile(CAPABILITY_PATH)) as CapabilityFile
     expect(capability.permissions).toContain(DRAG_PERMISSION)

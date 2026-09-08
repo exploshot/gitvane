@@ -5,18 +5,19 @@ export function formatGrantedAt(unixSeconds: number): string {
 }
 
 export const REPOSITORY_GRANTS_COPY = {
-  title: 'Repository access',
   description: 'Every repository this application has been granted access to, on disk. Nothing here expires automatically — revoke a repository explicitly to take access back.',
-  path: 'Path', granted: 'Granted', status: 'Status',
-  activeStatus: 'Active in this session', restoredStatus: 'Restored grant, not open right now',
+  granted: 'Granted',
+  activeStatus: 'Active in this session', restoredStatus: 'Needs authorization',
   loading: 'Loading authorised repositories…',
   empty: 'No repositories are currently authorised. Open one from the folder picker to grant it access.',
   revoke: 'Revoke', revoking: 'Revoking…',
   confirmTitle: (path: string) => `Revoke access to ${path}?`,
-  confirmBody: 'Every IPC call for this repository will be refused, the same as a path this application has never seen, until you grant it access again through a fresh folder picker.',
+  confirmBody: 'GitVane will stop accessing this repository until you choose its folder again to authorize access.',
   confirmCancel: 'Cancel', confirmConfirm: 'Revoke access',
   staleNotice: 'That grant was already gone. The list below is now current.',
-  loadErrorPrefix: 'Could not load authorised repositories: ',
-  revokeErrorPrefix: 'Could not revoke access: ',
+  loadErrorPrefix: 'Repository access: ',
   retry: 'Retry',
+  authorize: 'Choose folder to authorize', authorizing: 'Choosing folder…',
+  unreadable: (count: number) => `${count} saved repository access record${count === 1 ? '' : 's'} could not be read. Access was not restored from these records. They are preserved for recovery.`,
+  authorizationHelp: 'Choose the repository again in the system folder picker to grant access, then return to its saved tab and retry loading it.',
 } as const

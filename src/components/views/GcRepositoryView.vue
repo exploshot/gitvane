@@ -3,6 +3,8 @@ import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
@@ -468,7 +470,7 @@ watch(tab, async value => {
 
 <template>
   <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
-    <header class="repo-toolbar">
+    <GcWorkspaceToolbar class="repo-toolbar">
       <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent">‹ {{ parentTab.label }}</button>
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       <div class="repo-tools">
@@ -479,7 +481,7 @@ watch(tab, async value => {
       <span v-if="repository.refreshState === 'loading'" role="status" class="refresh-note">{{ REFRESH_COPY.updating }}</span>
       <button v-if="repository.refreshError" role="alert" class="refresh-note text-red" :title="repository.refreshError.message" @click="refresh">{{ REFRESH_COPY.retry }}</button>
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
-    </header>
+    </GcWorkspaceToolbar>
     <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
     <p v-if="viewStateError" class="view-state-note text-red" role="alert">{{ viewStateError }} <button data-ui="repo.view-state.retry" @click="viewPersistence.retry">{{ VIEW_STATE_COPY.retry }}</button></p>
     <p v-if="viewStateNotice" class="view-state-note" role="status">{{ viewStateNotice }}</p>
@@ -490,7 +492,7 @@ watch(tab, async value => {
           :aria-pressed="surface === destination.id" @click="shell.navigate({ view: 'repository', surface: destination.id })">{{ destination.id === 'graph' ? copy.history : destination.label }}</button>
       </nav>
       <div v-if="surface === 'graph'" class="repo-columns">
-        <div class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
+        <GcIsland class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
           <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees"
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
@@ -500,9 +502,9 @@ watch(tab, async value => {
             @select-ref="selectRef" @create-branch="createBranchAt" @checkout-branch="checkoutBranch" @create-worktree="createWorktreeFromBranch" @manage-worktrees="managingWorktrees = !managingWorktrees">
             <template v-if="managingWorktrees" #worktrees><GcWorktreeManager :initial-branch="worktreeInitialBranch" /></template>
           </GcWorkspaceSidebar>
-        </div>
+        </GcIsland>
         <GcResizeHandle v-if="!leftCollapsed" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />
-        <section class="repo-center" :aria-label="copy.history">
+        <GcIsland as="section" class="repo-center" :aria-label="copy.history">
           <div class="repo-viewbar">
             <button data-ui="repo.history" :aria-pressed="tab === 'history'" @click="showHistory">{{ copy.history }}</button>
             <button v-if="CHANGES_VIEW_ENABLED" data-ui="repo.changes" :aria-pressed="tab === 'changes'" @click="showChanges">{{ copy.changes }} <small>{{ changeCount }}</small></button>
@@ -524,9 +526,9 @@ watch(tab, async value => {
               </template>
             </GcRepositoryDiffPanel>
           </div>
-        </section>
+        </GcIsland>
         <GcResizeHandle v-if="!rightCollapsed" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
-        <aside class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
+        <GcIsland as="aside" class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
           <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed">{{ rightCollapsed ? '«' : '»' }}</button><span v-if="!rightCollapsed">{{ submodulePath ? SUBMODULE_COPY.inspector : inspectionPath ? copy.worktree : copy.inspector }}</span></header>
           <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
@@ -558,7 +560,7 @@ watch(tab, async value => {
           <div v-if="!rightCollapsed && inspectionPath === null && selectedSha === null && repoPath !== null" class="inspector-composer">
             <GcCommitComposer ref="commitComposer" @committed="repository.loadDiff(true)" />
           </div>
-        </aside>
+        </GcIsland>
       </div>
       <div v-else-if="surface === 'rebase'" class="flex min-h-0 flex-1">
         <div class="min-w-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcRebasePanel /></div>
@@ -574,9 +576,9 @@ watch(tab, async value => {
 .inspector-content.changes-content { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .changes-content > .inspection-summary, .changes-content > .inspection-note { flex: none; }
 .inspector-composer { flex: none; max-height: 45%; overflow-y: auto; border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
-.repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--gc-bg); font-size: var(--gc-size-12); }
+.repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--gc-island-gap); font-size: var(--gc-size-12); }
 .view-state-note { flex: none; padding: var(--gc-size-4) var(--gc-size-12); font-size: var(--gc-size-11); color: var(--gc-tx2); }
-.repo-toolbar { min-height: var(--gc-size-42); display: flex; align-items: center; gap: var(--gc-size-12); padding: var(--gc-size-5) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); flex: none; }
+.repo-toolbar { white-space: nowrap; }
 .refresh-note { font-size: var(--gc-size-11); color: var(--gc-tx2); white-space: nowrap; }
 .parent-link { flex: none; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-11); color: var(--gc-tx2); }
 .repo-tools { display: flex; margin: 0 auto; }
@@ -584,7 +586,7 @@ button { padding: var(--gc-size-4) var(--gc-size-8); border-radius: var(--gc-siz
 button:hover:not(:disabled), button[aria-pressed=true] { background: var(--gc-acbg); color: var(--gc-ac2); }
 button:disabled { opacity: .4; cursor: default; }
 .remote-label { display: flex; gap: var(--gc-size-6); align-items: center; max-width: var(--gc-size-210); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gc-tx2); }
-.repo-body { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.repo-body { gap: var(--gc-island-gap); display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .repo-surfaces { min-height: var(--gc-size-30); display: flex; gap: var(--gc-size-6); padding: var(--gc-size-2) var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); color: var(--gc-tx2); flex: none; font-size: var(--gc-size-11); }
 .repo-columns { display: flex; flex: 1; min-height: 0; overflow: auto; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
@@ -595,7 +597,7 @@ button:disabled { opacity: .4; cursor: default; }
 .working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }
 .repo-diff-slot.focused { flex: 1; max-height: none; }
-.repo-inspector { display: flex; flex-direction: column; background: var(--gc-elev2); }
+.repo-inspector { display: flex; flex-direction: column; background: var(--gc-island-background); }
 .repo-inspector>header { display: flex; align-items: center; gap: var(--gc-size-10); height: var(--gc-size-36); border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-4); color: var(--gc-tx2); flex: none; }
 .inspector-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-content :deep(aside) { width: 100%; border: 0; background: transparent; }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcNavigationHistory from '@/components/molecules/GcNavigationHistory.vue'
@@ -27,5 +28,6 @@ const { openRepository, opening, error } = useOpenRepository()
       <GcIcon name="clone" size="control" />
       {{ SHELL_COPY.clone }}
     </GcButton>
+    <GcWindowControls />
   </header>
 </template>

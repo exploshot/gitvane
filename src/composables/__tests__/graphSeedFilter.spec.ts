@@ -1,0 +1,34 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+
+import { clearGraphSeedFilters, graphSeedFilterFor, seedGraphFilter, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
+import { fetchCommitGraph } from '@/composables/useRepository'
+
+const { getCommitGraph } = vi.hoisted(() => ({ getCommitGraph: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getCommitGraph } }))
+beforeEach(() => { clearGraphSeedFilters(); vi.resetAllMocks() })
+
+it('retains hidden refs while solo is active and restores them when solo is cleared', () => {
+  toggleHiddenGraphRef('/repo', 'refs/heads/topic')
+  toggleSoloGraphRef('/repo', 'refs/heads/main')
+  expect(graphSeedFilterFor('/repo')).toEqual({ hiddenRefs: ['refs/heads/topic'], soloRef: 'refs/heads/main' })
+  toggleSoloGraphRef('/repo', 'refs/heads/main')
+  expect(graphSeedFilterFor('/repo')).toEqual({ hiddenRefs: ['refs/heads/topic'], soloRef: null })
+  toggleHiddenGraphRef('/repo', 'refs/heads/topic')
+  expect(graphSeedFilterFor('/repo')).toBeNull()
+  expect(graphSeedFilterFor('/other')).toBeNull()
+})
+
+it('does not return an unfiltered refresh result after a filter changes while it is in flight', async () => {
+  let finish!: (value: unknown) => void
+  getCommitGraph.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const request = fetchCommitGraph('/repo')
+  const filtered = { status: 'ok', data: [] }
+  getCommitGraph.mockResolvedValueOnce(filtered)
+  const filter = { hiddenRefs: ['refs/heads/topic'], soloRef: null }
+  seedGraphFilter('/repo', filter)
+  finish({ status: 'error', error: { code: 'git', message: 'stale unfiltered error' } })
+  expect(await request).toEqual(filtered)
+  expect(getCommitGraph).toHaveBeenCalledTimes(2)
+  expect(getCommitGraph).toHaveBeenNthCalledWith(1, '/repo', null)
+  expect(getCommitGraph).toHaveBeenNthCalledWith(2, '/repo', filter)
+})

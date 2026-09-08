@@ -8,7 +8,7 @@ import { formatGrantedAt, REPOSITORY_GRANTS_COPY as copy } from '@/constants/rep
 import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
 import type { RepositoryGrantView } from '@/types/generated/bindings'
 
-const { grants, loading, error, revokingIdentity, staleIdentity, load, revoke } = useRepositoryGrants()
+const { grants, unreadableCount, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize } = useRepositoryGrants()
 const pendingRevoke = ref<RepositoryGrantView | null>(null)
 
 onMounted(load)
@@ -32,6 +32,12 @@ async function confirmRevoke(): Promise<void> {
 <template>
   <section data-ui="repo.grants" class="flex flex-col gap-gc-16">
     <p data-ui="repo.grants.description" class="text-tx2">{{ copy.description }}</p>
+
+    <div v-if="unreadableCount > 0" data-ui="repo.grants.recovery" role="alert" class="text-red">
+      {{ copy.unreadable(unreadableCount) }}
+    </div>
+    <p class="text-tx2">{{ copy.authorizationHelp }}</p>
+    <GcButton data-ui="repo.grants.authorize" :disabled="authorizing || revokingIdentity !== null" @click="authorize">{{ authorizing ? copy.authorizing : copy.authorize }}</GcButton>
 
     <p v-if="loading" data-ui="repo.grants.loading" role="status" class="text-tx2">{{ copy.loading }}</p>
 

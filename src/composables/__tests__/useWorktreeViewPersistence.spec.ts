@@ -1,6 +1,7 @@
 import { effectScope, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { clearGraphSeedFilters, graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import { VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -26,7 +27,7 @@ function setup() {
 }
 async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
 beforeEach(() => {
-  vi.useFakeTimers(); vi.resetAllMocks()
+  clearGraphSeedFilters(); vi.useFakeTimers(); vi.resetAllMocks()
   getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })
   saveWorktreeViewState.mockResolvedValue({ status: 'ok', data: null })
 })
@@ -184,4 +185,30 @@ it('restores omitted defaulted scroll fields as zero but rejects malformed prese
   expect(normalizeWorktreeViewState({ ...legacy, graphScrollTop: null })).toBeNull()
   expect(normalizeWorktreeViewState({ ...legacy, diffScrollTop: '10' })).toBeNull()
   expect(normalizeWorktreeViewState({ ...legacy, diffScrollLeft: -1 })).toBeNull()
+})
+
+it('persists independent graph filters, switches tabs, and restores them after remount', async () => {
+  const views = new Map<string, WorktreeViewState>()
+  saveWorktreeViewState.mockImplementation(async (state: WorktreeViewState) => {
+    views.set(state.worktreePath, structuredClone(state))
+    return { status: 'ok', data: null }
+  })
+  getWorktreeViewState.mockImplementation(async (path: string) => ({ status: 'ok', data: { state: views.get(path) ?? null, recovery: null } }))
+  const first = setup(); await settle()
+  toggleHiddenGraphRef('/repo', 'refs/heads/topic')
+  await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+  expect(views.size).toBe(1)
+  expect(views.get('/repo')?.graphSeedFilter).toEqual({ hiddenRefs: ['refs/heads/topic'], soloRef: null })
+  first.key.value = 'other'; first.path.value = '/other'; first.state.value = fixture('/other')
+  await settle(); await settle()
+  toggleSoloGraphRef('/other', 'refs/heads/main')
+  await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+  expect(views.size).toBe(2)
+  expect(graphSeedFilterFor('/repo')?.hiddenRefs).toEqual(['refs/heads/topic'])
+  first.scope.stop(); await settle()
+  clearGraphSeedFilters()
+  const second = setup(); await settle(); await settle()
+  expect(second.restore).toHaveBeenCalled()
+  expect(graphSeedFilterFor('/repo')).toEqual(views.get('/repo')?.graphSeedFilter)
+  expect(isWorktreeViewState({ ...fixture(), graphSeedFilter: { hiddenRefs: [1], soloRef: null } })).toBe(false)
 })

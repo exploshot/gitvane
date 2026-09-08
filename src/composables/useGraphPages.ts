@@ -1,5 +1,6 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
+import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
@@ -37,7 +38,7 @@ export function useGraphPages() {
   const queryKey = `history-pages-${crypto.randomUUID()}`
   let activeJob: JobId | null = null
   let ownedGraph = repository.commitGraph
-  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration])
+  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration, graphSeedFilterFor(repository.repoPath)])
   let ownedScope = scope()
 
   async function stop(report: boolean): Promise<void> {
@@ -90,7 +91,7 @@ export function useGraphPages() {
         const job: JobId = { queryKey, sequence: ++sequence }
         activeJob = job
         const requestedCursor = cursor.value
-        const result = await commands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size }, job)
+        const result = await commands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size, seedFilter: graphSeedFilterFor(path) }, job)
         if (!current()) return false
         activeJob = null
         if (result.status === 'error') { error.value = result.error.message; return false }
@@ -126,6 +127,13 @@ export function useGraphPages() {
       if (run === generation) { busy.value = false; activeJob = null }
     }
   }
+  watch(() => graphSeedFilterFor(repository.repoPath), (filter, previous) => {
+    if ((previous === undefined && filter === null) || JSON.stringify(filter) === JSON.stringify(previous)) return
+    reset()
+    ownedGraph = markRaw([])
+    repository.commitGraph = ownedGraph
+    void loadMore()
+  }, { flush: 'post', immediate: true })
   function restart(): Promise<boolean> { reset(); return loadMore() }
   onScopeDispose(() => { disposed = true; void stop(false) })
   return { busy, error, initialized, more, truncated, loadMore, cancel, restart,

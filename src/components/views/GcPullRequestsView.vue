@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 
+import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
@@ -12,6 +13,7 @@ import type { ProviderConnectRequest } from '@/types/generated/bindings'
 const providers = useProvidersStore()
 const showConnect = ref(false)
 const repositoryPath = ref('')
+const reviewPanel = ref<InstanceType<typeof GcProviderReview> | null>(null)
 
 onMounted(() => { void providers.loadAccounts() })
 
@@ -37,7 +39,8 @@ function selectRepository(event: Event): void {
 
 <template>
   <div class="provider-workspace">
-    <header class="provider-title"><h1>{{ copy.title }}</h1><GcButton v-if="providers.accounts.length" :disabled="providers.submitting" @click="toggleConnect">{{ showConnect ? copy.closeConnect : copy.addAccount }}</GcButton></header>
+    <GcWorkspaceToolbar class="provider-title"><h1>{{ providers.review ? `#${providers.review.request.number} ${providers.review.request.title}` : copy.title }}</h1><span v-if="providers.review" class="provider-branches">{{ providers.review.request.sourceBranch }} → {{ providers.review.request.targetBranch }}</span><div v-if="providers.review" class="provider-review-actions"><GcButton @click="reviewPanel?.showSection('checks')">{{ copy.checks }}</GcButton><GcButton @click="reviewPanel?.showSection('comments')">{{ copy.comments }}</GcButton><GcButton @click="reviewPanel?.focusReview()">{{ copy.review }}</GcButton></div><GcButton v-else-if="providers.accounts.length" :disabled="providers.submitting" @click="toggleConnect">{{ showConnect ? copy.closeConnect : copy.addAccount }}</GcButton></GcWorkspaceToolbar>
+    <div class="provider-content">
     <div v-if="providers.error" class="provider-error" role="alert">{{ providers.error }}</div>
     <p v-if="providers.accountsLoading" class="provider-loading" role="status" data-ui="provider.accounts-loading">{{ copy.restoringAccounts }}</p>
     <section v-if="providers.unavailable.length" class="provider-error" role="alert">
@@ -65,7 +68,7 @@ function selectRepository(event: Event): void {
       </GcCard>
       <p v-if="providers.busy" class="provider-loading" role="status">{{ copy.loading }}</p>
       <GcCard v-if="providers.review && providers.account">
-        <GcProviderReview :detail="providers.review" :draft="providers.draftBody" :action="providers.action" :kind="providers.account.kind" :busy="providers.busy" :submitting="providers.submitting" :receipt="providers.receipt"
+        <GcProviderReview ref="reviewPanel" :detail="providers.review" :draft="providers.draftBody" :action="providers.action" :kind="providers.account.kind" :busy="providers.busy" :submitting="providers.submitting" :receipt="providers.receipt"
           @draft="providers.setDraft" @action="providers.action = $event" @more="providers.loadMore" @submit="providers.submit" @back="providers.closeReview" @refresh="providers.loadReview(providers.review.request.number)" />
       </GcCard>
       <GcCard v-else-if="providers.repository" class="provider-requests">
@@ -78,11 +81,16 @@ function selectRepository(event: Event): void {
       </GcCard>
       <GcCard v-else-if="!providers.busy"><p class="provider-empty">{{ copy.noRepository }}</p></GcCard>
     </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.provider-workspace { display: grid; gap: 18px; }
+.provider-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: var(--gc-island-gap); }
+.provider-review-actions { display: flex; flex: none; gap: var(--gc-size-6); margin-left: auto; }
+.provider-content { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; overflow: auto; }
+.provider-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-13); }
+.provider-branches { color: var(--gc-tx2); font-size: var(--gc-size-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .provider-title { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 h1 { font-size: 20px; font-weight: 650; }
 .provider-intro { padding: 24px 24px 0; color: var(--gc-tx3); font-size: 13px; }

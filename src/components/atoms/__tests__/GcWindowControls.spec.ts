@@ -1,0 +1,96 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
+import GcWindowResizeHandles from '@/components/atoms/GcWindowResizeHandles.vue'
+import { WINDOW_CHROME_COPY as copy, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
+
+const native = vi.hoisted(() => ({
+  minimize: vi.fn(), close: vi.fn(), toggleMaximize: vi.fn(), isMaximized: vi.fn(),
+  onResized: vi.fn(), startResizeDragging: vi.fn(),
+}))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => native }))
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.stubEnv('TAURI_ENV_PLATFORM', 'linux')
+  native.isMaximized.mockResolvedValue(false)
+  native.onResized.mockResolvedValue(vi.fn())
+})
+afterEach(() => { vi.unstubAllEnvs() })
+
+const button = (label: string) => `button[aria-label="${label}"]`
+describe('Linux window chrome', () => {
+  it('hides controls and resize edges on macOS without touching the native window', async () => {
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'darwin')
+    const controls = mount(GcWindowControls)
+    const resize = mount(GcWindowResizeHandles)
+    await flushPromises()
+    expect(controls.find('button').exists()).toBe(false)
+    expect(resize.find('.window-resize').exists()).toBe(false)
+    expect(native.onResized).not.toHaveBeenCalled()
+    expect(native.isMaximized).not.toHaveBeenCalled()
+  })
+  it('routes controls and reflects maximize and restore state', async () => {
+    const wrapper = mount(GcWindowControls)
+    await flushPromises()
+    await wrapper.get(button(copy.minimize)).trigger('click')
+    expect(native.minimize).toHaveBeenCalledTimes(1)
+    native.isMaximized.mockResolvedValue(true)
+    await wrapper.get(button(copy.maximize)).trigger('click')
+    await flushPromises()
+    expect(wrapper.find(button(copy.restore)).exists()).toBe(true)
+    native.isMaximized.mockResolvedValue(false)
+    await wrapper.get(button(copy.restore)).trigger('click')
+    await flushPromises()
+    expect(wrapper.find(button(copy.maximize)).exists()).toBe(true)
+    await wrapper.get(button(copy.close)).trigger('click')
+    expect(native.close).toHaveBeenCalledTimes(1)
+    expect(native.toggleMaximize).toHaveBeenCalledTimes(2)
+  })
+  it('surfaces a native refusal as text and releases a late resize listener on unmount', async () => {
+    let resolve!: (stop: () => void) => void
+    native.onResized.mockReturnValue(new Promise(done => { resolve = done }))
+    const wrapper = mount(GcWindowControls)
+    native.minimize.mockRejectedValue(new Error('<blocked>'))
+    await wrapper.get(button(copy.minimize)).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('<blocked>')
+    expect(wrapper.find('blocked').exists()).toBe(false)
+    wrapper.unmount()
+    const stop = vi.fn()
+    resolve(stop)
+    await flushPromises()
+    expect(stop).toHaveBeenCalledTimes(1)
+  })
+  it('leaves drag-region double-click handling to Tauri without a second maximize toggle', async () => {
+    const wrapper = mount(GcWindowControls)
+    const drag = document.createElement('div')
+    drag.setAttribute('data-tauri-drag-region', '')
+    const control = document.createElement('button')
+    drag.append(control)
+    document.body.append(drag)
+    try {
+      control.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      expect(native.toggleMaximize).not.toHaveBeenCalled()
+      drag.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      await flushPromises()
+      expect(native.toggleMaximize).not.toHaveBeenCalled()
+      wrapper.unmount()
+      drag.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      expect(native.toggleMaximize).not.toHaveBeenCalled()
+    } finally { drag.remove() }
+  })
+  it('routes every rendered edge and corner to native resize', async () => {
+    const wrapper = mount(GcWindowResizeHandles)
+    const handles = wrapper.findAll('.window-resize')
+    expect(handles.length).toBeGreaterThan(0)
+    expect(handles.length).toBe(WINDOW_RESIZE_EDGES.length)
+    for (const edge of WINDOW_RESIZE_EDGES) {
+      wrapper.get(`.${edge}`).element.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true }))
+      expect(native.startResizeDragging).toHaveBeenLastCalledWith(edge)
+    }
+    expect(native.startResizeDragging).toHaveBeenCalledTimes(handles.length)
+    handles[0]!.element.dispatchEvent(new MouseEvent('pointerdown', { button: 2, bubbles: true }))
+    expect(native.startResizeDragging).toHaveBeenCalledTimes(handles.length)
+  })
+})

@@ -103,7 +103,9 @@ describe('GcNavigationRail', () => {
     expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
     for (const destination of destinations) {
       expect(destination.get('button').element.disabled).toBe(destination.props('label') !== SHELL_COPY.home)
-      expect(destination.attributes('aria-current')).toBe(
+      expect(destination.get('button').attributes('aria-label')).toBe(destination.props('label'))
+      expect(destination.get('button').text()).toBe('')
+      expect(destination.get('button').attributes('aria-current')).toBe(
         destination.props('label') === SHELL_COPY[shell.activeView] ? 'page' : undefined,
       )
     }
@@ -113,7 +115,7 @@ describe('GcNavigationRail', () => {
     for (const destination of destinations) {
       expect(destination.get('button').element.disabled).toBe(false)
       await destination.get('button').trigger('click')
-      expect(destination.attributes('aria-current')).toBe('page')
+      expect(destination.get('button').attributes('aria-current')).toBe('page')
       expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
       expect(SHELL_COPY[shell.activeView]).toBe(destination.props('label'))
     }
@@ -132,6 +134,7 @@ describe('GcNavigationRail', () => {
     const views = { home: GcDashboardView, repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
     const header = wrapper.getComponent(GcTopBar).element
     const footer = wrapper.getComponent(GcStatusBar).element
+    const rail = wrapper.getComponent(GcNavigationRail).element
     const destinations = wrapper.findAllComponents(GcRailItem)
     expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
     expect(destinations.length).toBeGreaterThan(0)
@@ -146,6 +149,14 @@ describe('GcNavigationRail', () => {
       expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
       expect(wrapper.getComponent(GcTopBar).element).toBe(header)
       expect(wrapper.getComponent(GcStatusBar).element).toBe(footer)
+      expect(wrapper.getComponent(GcNavigationRail).element).toBe(rail)
+      if (destination.view !== 'agents') {
+        expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(1)
+        expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
+      }
+      const inactiveViews = Object.entries(views).filter(([name]) => name !== destination.view)
+      expect(inactiveViews.length).toBeGreaterThan(0)
+      for (const [, component] of inactiveViews) expect(wrapper.findComponent(component).exists()).toBe(false)
     }
     const home = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY.home)
     expect(home).toBeDefined()
@@ -235,7 +246,7 @@ describe('navigation rail top inset', () => {
     const macos = MACOS_PLATFORM_TOKENS[0]
     if (macos === undefined) throw new Error('Missing macOS platform token')
     const topInsetPx = tokenPixels(classToken(railTopInsetClasses(macos), TOP_INSET_CLASS_PREFIX))
-    const railColumn = mount(GcAppShell).element.firstElementChild
+    const railColumn = mount(GcAppShell).get('.shell-rail').element
     if (railColumn === null) throw new Error('Missing rail column in GcAppShell')
     const railWidthPx = tokenPixels(classToken(Array.from(railColumn.classList), RAIL_WIDTH_CLASS_PREFIX))
     const position = trafficLightPosition()

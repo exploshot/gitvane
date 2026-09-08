@@ -31,6 +31,8 @@ import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { graphMinimumWidth, useGraphColumns } from '@/composables/useGraphColumns'
 import { collectGraphWorktrees } from '@/composables/useGraphWorktrees'
+import { graphSeedFilterFor, seedGraphFilter } from '@/composables/graphSeedFilter'
+import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
@@ -201,6 +203,8 @@ async function submitPrompt(): Promise<void> {
   if (succeeded) prompt.value = null
 }
 const pages = useGraphPages()
+const seedFilter = computed(() => graphSeedFilterFor(store.repoPath))
+function clearSeedFilter(): void { if (store.repoPath !== null) seedGraphFilter(store.repoPath, null) }
 const missingReveal = computed(() => {
   const target = props.revealTarget
   return target?.kind === 'commit' && !store.commitGraph.some(node => node.sha === target.sha) ? target.sha : null
@@ -240,6 +244,10 @@ function onSelect(sha: string): void {
 <template>
   <section ref="panelRef" class="flex min-w-0 flex-1 flex-col overflow-x-auto bg-bg">
     <div class="flex shrink-0 items-center gap-gc-8 border-b border-bd px-gc-8 text-gc-12">
+      <span v-if="seedFilter !== null" :title="GRAPH_SEED_FILTER.hint" data-ui="graph-seed-filter">
+        {{ seedFilter.soloRef === null ? `${GRAPH_SEED_FILTER.hidden}: ${seedFilter.hiddenRefs.length}` : `${GRAPH_SEED_FILTER.solo}: ${seedFilter.soloRef}` }}
+        <button @click="clearSeedFilter">{{ GRAPH_SEED_FILTER.clear }}</button>
+      </span>
       <button v-if="pages.more.value" :disabled="pages.busy.value || loadState !== 'ready'" @click="pages.loadMore()">{{ GRAPH_PAGES.more }}</button>
       <button v-if="pages.busy.value" @click="pages.cancel()">{{ GRAPH_PAGES.cancel }}</button>
       <button v-if="missingReveal !== null" :disabled="pages.busy.value || loadState !== 'ready'" @click="locate">{{ GRAPH_PAGES.locate }}</button>

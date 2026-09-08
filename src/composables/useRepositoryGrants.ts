@@ -6,6 +6,8 @@ import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
 export function useRepositoryGrants() {
   const grants = ref<RepositoryGrantView[]>([])
+  const unreadableCount = ref(0)
+  const authorizing = ref(false)
   const loading = ref(false)
   const error = ref<IpcError | null>(null)
   const revokingIdentity = ref<string | null>(null)
@@ -23,12 +25,28 @@ export function useRepositoryGrants() {
         error.value = result.error
         return
       }
-      grants.value = result.data
+      grants.value = result.data.grants
+      unreadableCount.value = result.data.unreadableCount
     } catch (reason: unknown) {
       if (request !== generation) return
       error.value = worktreeError(reason)
     } finally {
       if (request === generation) loading.value = false
+    }
+  }
+
+  async function authorize(): Promise<void> {
+    if (authorizing.value) return
+    authorizing.value = true
+    error.value = null
+    try {
+      const result = await commands.openRepository()
+      if (result.status === 'error') { error.value = result.error; return }
+      if (result.data !== null) await load()
+    } catch (reason: unknown) {
+      error.value = worktreeError(reason)
+    } finally {
+      authorizing.value = false
     }
   }
 
@@ -53,5 +71,5 @@ export function useRepositoryGrants() {
     }
   }
 
-  return { grants, loading, error, revokingIdentity, staleIdentity, load, revoke }
+  return { grants, unreadableCount, authorizing, loading, error, revokingIdentity, staleIdentity, load, revoke, authorize }
 }

@@ -5,13 +5,13 @@ import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPa
 import { REPOSITORY_GRANTS_COPY } from '@/constants/repositoryGrants'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
-const { listRepositoryGrants, revokeRepositoryGrant } = vi.hoisted(() => ({
-  listRepositoryGrants: vi.fn(), revokeRepositoryGrant: vi.fn(),
+const { listRepositoryGrants, revokeRepositoryGrant, openRepository } = vi.hoisted(() => ({
+  listRepositoryGrants: vi.fn(), revokeRepositoryGrant: vi.fn(), openRepository: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listRepositoryGrants, revokeRepositoryGrant } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listRepositoryGrants, revokeRepositoryGrant, openRepository } }))
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset() })
+beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset(); openRepository.mockReset() })
 afterEach(() => { document.body.innerHTML = '' })
 
 const GRANT_A: RepositoryGrantView = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true }
@@ -24,8 +24,27 @@ function mountPanel() {
 }
 
 describe('GcRepositoryGrantsPanel', () => {
+  it('shows unreadable-record recovery alongside usable grants without granting access', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 2 } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.grants.recovery"]').text()).toContain('2 saved repository access records')
+    const rows = wrapper.findAll('[data-ui="repo.grants.row"]')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows).toHaveLength(EXPECTED_GRANT_COUNT)
+    expect(rows[1]!.text()).toContain('Needs authorization')
+    expect(openRepository).not.toHaveBeenCalled()
+    expect(revokeRepositoryGrant).not.toHaveBeenCalled()
+    openRepository.mockResolvedValue({ status: 'ok', data: null })
+    await wrapper.get('[data-ui="repo.grants.authorize"]').trigger('click')
+    await flushPromises()
+    expect(openRepository).toHaveBeenCalledTimes(1)
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="repo.grants.recovery"]').exists()).toBe(true)
+  })
+
   it('renders every row the backend returned, with a runtime population assertion', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [GRANT_A, GRANT_B] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 0 } })
     const wrapper = mountPanel()
     await flushPromises()
     const rows = wrapper.findAll('[data-ui="repo.grants.row"]')
@@ -36,7 +55,7 @@ describe('GcRepositoryGrantsPanel', () => {
   })
 
   it('renders the empty state and no rows when the backend returns nothing', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
     const wrapper = mountPanel()
     await flushPromises()
     expect(wrapper.findAll('[data-ui="repo.grants.row"]')).toHaveLength(0)
@@ -54,7 +73,7 @@ describe('GcRepositoryGrantsPanel', () => {
   })
 
   it('does not revoke until the confirmation dialog is confirmed', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [GRANT_A] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
     const wrapper = mountPanel()
     await flushPromises()
     await wrapper.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
@@ -63,7 +82,7 @@ describe('GcRepositoryGrantsPanel', () => {
     expect(wrapper.find('[data-ui="repo.grants.confirm.confirm"]').exists()).toBe(true)
 
     revokeRepositoryGrant.mockResolvedValue({ status: 'ok', data: true })
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
     await wrapper.find('[data-ui="repo.grants.confirm.confirm"]').trigger('click')
     await flushPromises()
     expect(revokeRepositoryGrant).toHaveBeenCalledTimes(1)
@@ -71,7 +90,7 @@ describe('GcRepositoryGrantsPanel', () => {
   })
 
   it('cancelling the confirmation never calls revoke', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [GRANT_A] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
     const wrapper = mountPanel()
     await flushPromises()
     await wrapper.find('[data-ui="repo.grants.row.revoke"]').trigger('click')
@@ -83,7 +102,7 @@ describe('GcRepositoryGrantsPanel', () => {
   })
 
   it('surfaces a false revoke result as staleness rather than reporting success', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [GRANT_A] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
     revokeRepositoryGrant.mockResolvedValue({ status: 'ok', data: false })
     const wrapper = mountPanel()
     await flushPromises()
@@ -95,7 +114,7 @@ describe('GcRepositoryGrantsPanel', () => {
   })
 
   it('surfaces a revokeRepositoryGrant IpcError instead of swallowing it', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [GRANT_A] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A], unreadableCount: 0 } })
     revokeRepositoryGrant.mockResolvedValue({ status: 'error', error: IPC_ERROR })
     const wrapper = mountPanel()
     await flushPromises()

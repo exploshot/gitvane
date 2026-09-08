@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRepositoryGrants } from '@/composables/useRepositoryGrants'
 import type { IpcError, RepositoryGrantView } from '@/types/generated/bindings'
 
-const { listRepositoryGrants, revokeRepositoryGrant } = vi.hoisted(() => ({
-  listRepositoryGrants: vi.fn(), revokeRepositoryGrant: vi.fn(),
+const { listRepositoryGrants, revokeRepositoryGrant, openRepository } = vi.hoisted(() => ({
+  listRepositoryGrants: vi.fn(), revokeRepositoryGrant: vi.fn(), openRepository: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listRepositoryGrants, revokeRepositoryGrant } }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listRepositoryGrants, revokeRepositoryGrant, openRepository } }))
 
-beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset() })
+beforeEach(() => { listRepositoryGrants.mockReset(); revokeRepositoryGrant.mockReset(); openRepository.mockReset() })
 afterEach(() => vi.restoreAllMocks())
 
 const GRANT_A: RepositoryGrantView = { identity: 'a', canonicalPath: '/repos/a', grantedAtUnixSeconds: 1_700_000_000, active: true }
@@ -18,8 +18,31 @@ const EXPECTED_GRANT_COUNT = 2
 const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }
 
 describe('useRepositoryGrants', () => {
+  it('only reloads grants after an explicit successful folder selection', async () => {
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_B], unreadableCount: 1 } })
+    const grants = useRepositoryGrants()
+    await grants.load()
+    expect(openRepository).not.toHaveBeenCalled()
+    openRepository.mockResolvedValueOnce({ status: 'ok', data: null })
+    await grants.authorize()
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(1)
+    expect(grants.unreadableCount.value).toBe(1)
+    openRepository.mockResolvedValueOnce({ status: 'error', error: IPC_ERROR })
+    await grants.authorize()
+    expect(grants.error.value).toEqual(IPC_ERROR)
+    expect(grants.grants.value).toEqual([GRANT_B])
+    expect(grants.unreadableCount.value).toBe(1)
+    openRepository.mockResolvedValueOnce({ status: 'ok', data: { kind: 'local', path: '/repos/b' } })
+    listRepositoryGrants.mockResolvedValueOnce({ status: 'ok', data: { grants: [{ ...GRANT_B, active: true }], unreadableCount: 1 } })
+    await grants.authorize()
+    expect(grants.grants.value[0]?.active).toBe(true)
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(2)
+    expect(grants.authorizing.value).toBe(false)
+    expect(grants.error.value).toBeNull()
+  })
+
   it('loads every grant the backend returns', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [GRANT_A, GRANT_B] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 0 } })
     const grants = useRepositoryGrants()
     await grants.load()
     await flushPromises()
@@ -46,8 +69,8 @@ describe('useRepositoryGrants', () => {
   })
 
   it('refreshes from the backend after a successful revoke instead of mutating locally', async () => {
-    listRepositoryGrants.mockResolvedValueOnce({ status: 'ok', data: [GRANT_A, GRANT_B] })
-    listRepositoryGrants.mockResolvedValueOnce({ status: 'ok', data: [GRANT_B] })
+    listRepositoryGrants.mockResolvedValueOnce({ status: 'ok', data: { grants: [GRANT_A, GRANT_B], unreadableCount: 0 } })
+    listRepositoryGrants.mockResolvedValueOnce({ status: 'ok', data: { grants: [GRANT_B], unreadableCount: 0 } })
     revokeRepositoryGrant.mockResolvedValue({ status: 'ok', data: true })
     const grants = useRepositoryGrants()
     await grants.load()
@@ -59,7 +82,7 @@ describe('useRepositoryGrants', () => {
   })
 
   it('surfaces a false revoke result as staleness rather than reporting success', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: [GRANT_B] })
+    listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [GRANT_B], unreadableCount: 0 } })
     revokeRepositoryGrant.mockResolvedValue({ status: 'ok', data: false })
     const grants = useRepositoryGrants()
     const result = await grants.revoke('a')

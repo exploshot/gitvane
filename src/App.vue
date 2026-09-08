@@ -60,7 +60,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <GcAppShell :edge-to-edge="activeView === 'repository' || activeView === 'settings'">
+  <GcAppShell :edge-to-edge="activeView !== 'agents' && activeView !== 'settings'">
     <template #rail><GcNavigationRail /></template>
     <template #topbar><GcTopBar /></template>
     <component :is="views[activeView]" />

@@ -5,7 +5,7 @@ import { markRaw } from 'vue'
 
 import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
-import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
+import { SHELL_COPY } from '@/constants/copy'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
 
@@ -129,17 +129,35 @@ describe('repository refresh reconciliation', () => {
     expect(store.refreshRevision).toBe(0)
   })
 
-  it('clears a selection that disappeared from the loaded graph and invalidates its pending diff', async () => {
+  it('preserves a selected older commit and its diff when refresh replaces the initial window', async () => {
     const store = ready()
     commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit] })
     const generation = store.commitDiffGeneration
-    expect(store.commitDiffFiles.length).toBeGreaterThan(0)
+    const files = store.commitDiffFiles
+    expect(files.length).toBeGreaterThan(0)
     expect(await store.refreshRepository()).toBe(true)
-    expect(store.selectedSha).toBeNull()
-    expect(store.selectedPath).toBeNull()
-    expect(store.commitDiffFiles).toHaveLength(0)
-    expect(store.commitDiffGeneration).toBeGreaterThan(generation)
-    expect(store.commitDiffError?.message).toBe(REPOSITORY_COPY.unknownCommit)
+    expect(store.commitGraph).toEqual([childCommit])
+    expect(store.selectedSha).toBe(rootCommit.sha)
+    expect(store.selectedCommit).toEqual(rootCommit)
+    expect(store.commitDiffFiles).toBe(files)
+    expect(store.commitDiffGeneration).toBe(generation)
+    expect(store.commitDiffError).toBeNull()
+    await store.selectCommit(rootCommit.sha)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith(repoPath, {
+      kind: 'emptyTreeToTree', newSha: rootCommit.sha,
+    })
+    expect(store.commitDiffLoadState).toBe('ready')
+  })
+
+  it('preserves a pending indexed selection while its metadata is being located', async () => {
+    const store = ready()
+    const pendingSha = 'f'.repeat(40)
+    store.resetCommitDiff()
+    store.selectedSha = pendingSha
+    expect(await store.refreshRepository()).toBe(true)
+    expect(store.selectedSha).toBe(pendingSha)
+    expect(store.commitDiffLoadState).toBe('idle')
+    expect(store.commitDiffError).toBeNull()
   })
 
   it('preserves the latest selection made while a refresh is in flight', async () => {

@@ -614,6 +614,8 @@ export const useRepositoryStore = defineStore('repository', {
           const sameBranches = sameMetadata(settled.state.branches, branches.data)
           const sameStatus = sameMetadata(settled.state.status, status.data)
           const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
+          const selectedCommit = selectedCommitOf(settled.state)
+          if (selectedCommit !== undefined) this.rememberIndexedCommit(selectedCommit, scope)
           if (!sameGraph) settled.state.commitGraph = graph.data
           if (!sameBranches) settled.state.branches = branches.data
           if (!sameStatus) settled.state.status = status.data
@@ -624,14 +626,6 @@ export const useRepositoryStore = defineStore('repository', {
           ++settled.handles.statusGeneration
           settled.state.worktreeConfirmation = null
           settled.state.discardConfirmation = null
-          const selectedSha = settled.state.selectedSha
-          if (selectedSha !== null && !graph.data.some(commit => commit.sha === selectedSha)
-            && !settled.state.indexedCommits.some(commit => commit.sha === selectedSha)) {
-            settled.state.selectedSha = null
-            this.resetCommitDiff(scope)
-            settled.state.commitDiffLoadState = 'error'
-            settled.state.commitDiffError = { code: 'validation', message: REPOSITORY_COPY.unknownCommit }
-          }
           settled.state.refreshState = 'ready'
           ++settled.state.refreshRevision
           return true

@@ -56,7 +56,7 @@ async fn invalid_checkout_returns_a_typed_refusal_without_waiting_for_an_unrelat
     .expect_err("empty repository path must fail");
     release_tx.send(()).expect("release held mutation");
     active.await.expect("mutation task joins").expect("mutation finishes");
-    assert!(matches!(error.code, IpcErrorCode::Repo));
+    assert!(matches!(error.code, IpcErrorCode::RepositoryUriInvalid));
 }
 
 #[tokio::test]
@@ -69,5 +69,5 @@ async fn checkout_rejects_a_file_without_discovering_its_parent_repository() {
     )
     .await
     .expect_err("repository path must identify a directory");
-    assert!(matches!(error.code, IpcErrorCode::Validation));
+    assert!(matches!(error.code, IpcErrorCode::Repo));
 }

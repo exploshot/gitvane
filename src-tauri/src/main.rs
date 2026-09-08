@@ -91,7 +91,6 @@ fn main() {
             }
         })
         .manage(runtime)
-        .manage(ngg::ipc::dispatch::RepositoryScope::default())
         .manage(std::sync::Arc::new(providers::OsCredentialSource)
             as std::sync::Arc<dyn git_engine::CredentialSource>)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
@@ -137,6 +136,7 @@ fn main() {
                     }
                 });
             }
+            ngg::ipc::seed_repository_scope(store_handle.as_ref())?;
             let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
             app.manage(Arc::new(graph_cache));
             let store_managed = app.manage(store_handle);

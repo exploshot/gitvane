@@ -3,7 +3,9 @@ use std::sync::Arc;
 pub mod dispatch;
 pub mod feedback;
 
-use dispatch::{run_git_operation, run_repository_job, run_repository_operation, GitOperationKind};
+use dispatch::{
+    run_git_operation, run_repository_job, run_repository_operation, GitOperationKind, GrantSource,
+};
 use shared_types::{
     AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
     BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
@@ -12,39 +14,31 @@ use shared_types::{
     GraphPage, GraphPageRequest, HistoryEdit, HunkSelection, JobCancelRequest, JobId, JobProgress,
     MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
     PullRequest, PullStatus, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
-    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryStatus, ResetRequest,
-    RevertRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, TagCreateOutcome,
-    TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
-    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
-    WorktreeViewState,
+    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus,
+    ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing,
+    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeViewState,
 };
 use tauri::State;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::error::IpcError;
-use crate::repository_watch::{RepositoryWatchService, RepositoryWatchSubscription};
+use crate::repository_watch::{
+    RepositoryWatchRequest, RepositoryWatchService, RepositoryWatchSubscription,
+};
 
 const APPLICATION_NAME: &str = "GitVane";
-const VALIDATE_REPOSITORY_DIRECTORY_OPERATION: &str = "validate_repository_directory";
-const REPOSITORY_DIRECTORY_REQUIRED: &str = "repository path must identify a directory";
+const REPOSITORY_PICKER_TITLE: &str = "Open repository";
+const REPOSITORY_PICKER_CHANNEL_CLOSED: &str = "the directory chooser closed without a result";
+const REPOSITORY_SELECTION_NOT_A_PATH: &str =
+    "the directory chooser returned a location that is not a filesystem path";
+const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
+const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const OPEN_WORKDIR_FILE_FAILED: &str =
     "the file could not be opened with the system default application";
 const REVEAL_WORKDIR_FILE_FAILED: &str =
     "the file could not be revealed in the system file manager";
-
-fn validate_repository_directory(repo_path: &str) -> shared_errors::Result<()> {
-    let path = std::path::Path::new(repo_path);
-    let metadata = path.metadata().map_err(|err| shared_errors::Error::Repo {
-        operation: VALIDATE_REPOSITORY_DIRECTORY_OPERATION,
-        path: Some(path.to_path_buf()),
-        detail: err.to_string(),
-    })?;
-    if !metadata.is_dir() {
-        return Err(shared_errors::Error::Validation {
-            reason: REPOSITORY_DIRECTORY_REQUIRED.to_string(),
-        });
-    }
-    Ok(())
-}
 
 #[tauri::command]
 #[specta::specta]
@@ -54,7 +48,6 @@ pub async fn get_commit_graph(
 ) -> Result<Vec<CommitNode>, IpcError> {
     let graph_cache = Arc::clone(graph_cache.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        validate_repository_directory(&repo_path)?;
         let snapshot = git_engine::capture_commit_graph_refs(&repo_path)?;
         graph_cache.load(&snapshot)
     })
@@ -65,7 +58,6 @@ pub async fn get_commit_graph(
 #[specta::specta]
 pub async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::list_branches(&repo_path)
     })
     .await
@@ -78,7 +70,6 @@ pub async fn checkout_branch(
     request: CheckoutRequest,
 ) -> Result<CheckoutOutcome, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::checkout_branch(&repo_path, &request)
     })
     .await
@@ -88,7 +79,6 @@ pub async fn checkout_branch(
 #[specta::specta]
 pub async fn get_repository_status(repo_path: String) -> Result<RepositoryStatus, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::get_repository_status(&repo_path)
     })
     .await
@@ -98,7 +88,6 @@ pub async fn get_repository_status(repo_path: String) -> Result<RepositoryStatus
 #[specta::specta]
 pub async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Refresh, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::get_repository_change_token(&repo_path)
     })
     .await
@@ -158,7 +147,6 @@ pub async fn get_diff_context(
     request: DiffContextRequest,
 ) -> Result<Vec<DiffLine>, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::HeavyRead, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::get_diff_context(&repo_path, &request)
     })
     .await
@@ -273,7 +261,6 @@ pub async fn apply_patch(
     request: PatchApplyRequest,
 ) -> Result<PatchApplyOutcome, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::apply_patch(&repo_path, request)
     })
     .await
@@ -391,7 +378,6 @@ pub async fn set_worktree_lock(
     request: WorktreeLockRequest,
 ) -> Result<WorktreeState, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::set_worktree_lock(&repo_path, &request)
     })
     .await
@@ -404,7 +390,6 @@ pub async fn remove_worktree_with_branch(
     request: WorktreeRemoveWithBranchRequest,
 ) -> Result<WorktreeState, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::remove_worktree_with_branch(&repo_path, &request)
     })
     .await
@@ -435,7 +420,6 @@ pub async fn get_worktree_state(
 #[specta::specta]
 pub async fn get_commit_identity(repo_path: String) -> Result<Option<CommitIdentity>, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::get_commit_identity(&repo_path)
     })
     .await
@@ -448,7 +432,6 @@ pub async fn create_commit(
     request: CommitRequest,
 ) -> Result<CommitOutcome, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::create_commit(&repo_path, &request)
     })
     .await
@@ -461,7 +444,6 @@ pub async fn amend_commit(
     request: CommitRequest,
 ) -> Result<CommitOutcome, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::amend_commit(&repo_path, &request)
     })
     .await
@@ -474,7 +456,6 @@ pub async fn reset_branch(
     request: ResetRequest,
 ) -> Result<CommitOutcome, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::reset_branch(&repo_path, &request)
     })
     .await
@@ -487,7 +468,6 @@ pub async fn revert_commit(
     request: RevertRequest,
 ) -> Result<CommitOutcome, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::revert_commit(&repo_path, &request)
     })
     .await
@@ -500,7 +480,6 @@ pub async fn apply_history_edit(
     edit: HistoryEdit,
 ) -> Result<RebaseExecution, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::apply_history_edit(&repo_path, &edit)
     })
     .await
@@ -513,7 +492,6 @@ pub async fn preview_destructive_operation(
     operation: DestructiveOperation,
 ) -> Result<OperationConsequence, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::preview_destructive_operation(&repo_path, &operation)
     })
     .await
@@ -526,7 +504,6 @@ pub async fn create_branch(
     request: BranchCreateRequest,
 ) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::create_branch(&repo_path, &request)
     })
     .await
@@ -539,7 +516,6 @@ pub async fn delete_branch(
     request: BranchDeleteRequest,
 ) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::delete_branch(&repo_path, &request, false)
     })
     .await
@@ -552,7 +528,6 @@ pub async fn rename_branch(
     request: BranchRenameRequest,
 ) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::rename_branch(&repo_path, &request)
     })
     .await
@@ -565,7 +540,6 @@ pub async fn create_tag(
     request: TagCreateRequest,
 ) -> Result<TagCreateOutcome, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::create_tag(&repo_path, &request)
     })
     .await
@@ -575,7 +549,6 @@ pub async fn create_tag(
 #[specta::specta]
 pub async fn list_remotes(repo_path: String) -> Result<Vec<RemoteEntry>, IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::list_remotes(&repo_path)
     })
     .await
@@ -590,7 +563,6 @@ pub async fn fetch_remote(
 ) -> Result<FetchOutcome, IpcError> {
     let credentials = Arc::clone(credentials.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::fetch_remote(&repo_path, &request, credentials.as_ref())
     })
     .await
@@ -610,7 +582,6 @@ pub async fn pull_branch(
         GitOperationKind::TransportMutation,
         job,
         move |context| {
-            validate_repository_directory(&repo_path)?;
             let failure = std::cell::RefCell::new(None);
             let outcome =
                 git_engine::pull_branch(&repo_path, &request, credentials.as_ref(), &|| {
@@ -643,7 +614,6 @@ pub async fn push_branch(
 ) -> Result<PushOutcome, IpcError> {
     let credentials = Arc::clone(credentials.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::Mutation, move || {
-        validate_repository_directory(&repo_path)?;
         git_engine::push_branch(&repo_path, &request, credentials.as_ref())
     })
     .await
@@ -673,7 +643,6 @@ fn read_worktree_view_state(
     repo_path: &str,
     store: &store::StoreHandle,
 ) -> shared_errors::Result<WorktreeViewRead> {
-    validate_repository_directory(repo_path)?;
     let result = store::get_worktree_view_state(store, std::path::Path::new(repo_path))?;
     // NGG-206: rebind the alias only after canonical store validation.
     let state = result.state.map(|mut state| {
@@ -691,7 +660,6 @@ pub async fn save_worktree_view_state(
 ) -> Result<(), IpcError> {
     let store = Arc::clone(store_handle.inner());
     run_repository_operation(view.worktree_path.clone(), GitOperationKind::Read, move || {
-        validate_repository_directory(&view.worktree_path)?;
         store::put_worktree_view_state(store.as_ref(), &view)
     })
     .await
@@ -763,7 +731,6 @@ pub async fn get_commit_graph_page(
 ) -> Result<GraphPage, IpcError> {
     let pages = Arc::clone(pages.inner());
     run_repository_job(repo_path.clone(), GitOperationKind::HeavyRead, job, move |context| {
-        validate_repository_directory(&repo_path)?;
         context.checkpoint()?;
         if request.cursor.is_none() {
             let session = git_engine::GraphPageSession::capture_for_page(
@@ -819,6 +786,19 @@ pub async fn abort_rebase(
     .await
 }
 
+fn begin_tab_subscription(
+    service: &RepositoryWatchService,
+    tab_id: &str,
+) -> shared_errors::Result<RepositoryWatchRequest> {
+    match service.begin_subscription(tab_id) {
+        Ok(request) => Ok(request),
+        Err(_) => {
+            service.reset_owner(tab_id)?;
+            service.begin_subscription(tab_id)
+        }
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn watch_repository(
@@ -828,7 +808,7 @@ pub async fn watch_repository(
     service: State<'_, Arc<RepositoryWatchService>>,
 ) -> Result<RepositoryWatchSubscription, IpcError> {
     let service = Arc::clone(service.inner());
-    let request = service.begin_subscription(&tab_id).map_err(IpcError::from)?;
+    let request = begin_tab_subscription(service.as_ref(), &tab_id)?;
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         service.subscribe(request, &repo_path, generation)
     })
@@ -839,12 +819,11 @@ pub async fn watch_repository(
 #[specta::specta]
 pub async fn unwatch_repository(
     subscription: u32,
-    window: tauri::WebviewWindow,
+    tab_id: String,
     service: State<'_, Arc<RepositoryWatchService>>,
 ) -> Result<(), IpcError> {
     let service = Arc::clone(service.inner());
-    let owner = window.label().to_string();
-    run_git_operation(GitOperationKind::Read, move || service.unsubscribe(&owner, subscription))
+    run_git_operation(GitOperationKind::Read, move || service.unsubscribe(&tab_id, subscription))
         .await
 }
 
@@ -852,7 +831,6 @@ pub async fn unwatch_repository(
 #[specta::specta]
 pub async fn list_submodules(repo_path: String, job: JobId) -> Result<SubmoduleListing, IpcError> {
     run_repository_job(repo_path.clone(), GitOperationKind::Read, job, move |context| {
-        validate_repository_directory(&repo_path)?;
         git_engine::list_submodules(&repo_path, || context.checkpoint())
     })
     .await
@@ -866,10 +844,103 @@ pub async fn inspect_submodule(
     job: JobId,
 ) -> Result<SubmoduleInspection, IpcError> {
     run_repository_job(repo_path.clone(), GitOperationKind::HeavyRead, job, move |context| {
-        validate_repository_directory(&repo_path)?;
         git_engine::inspect_submodule(&repo_path, &submodule_path, || context.checkpoint())
     })
     .await
+}
+
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryGrantView {
+    pub identity: String,
+    pub canonical_path: String,
+    pub granted_at_unix_seconds: i64,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepositoryScopeSeed {
+    pub restored: usize,
+    pub unavailable: usize,
+}
+
+pub fn seed_repository_scope(
+    store: &store::StoreHandle,
+) -> shared_errors::Result<RepositoryScopeSeed> {
+    let mut seed = RepositoryScopeSeed { restored: 0, unavailable: 0 };
+    for grant in store::list_authorized_repositories(store)? {
+        let canonical = std::path::PathBuf::from(&grant.canonical_path);
+        if dispatch::restore_repository_grant(&canonical)? {
+            seed.restored += 1;
+        } else {
+            seed.unavailable += 1;
+        }
+    }
+    Ok(seed)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_repository(
+    app: tauri::AppHandle,
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<Option<RepositoryEndpoint>, IpcError> {
+    let store = Arc::clone(store_handle.inner());
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title(REPOSITORY_PICKER_TITLE).pick_folder(move |selection| {
+        let _ = sender.send(selection);
+    });
+    let selection = receiver.await.map_err(|_| shared_errors::Error::Ipc {
+        detail: REPOSITORY_PICKER_CHANNEL_CLOSED.to_string(),
+    })?;
+    let selected = match selection {
+        Some(selected) => selected,
+        None => return Ok(None),
+    };
+    let path = selected.into_path().map_err(|_| shared_errors::Error::Validation {
+        reason: REPOSITORY_SELECTION_NOT_A_PATH.to_string(),
+    })?;
+    let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
+        operation: OPEN_REPOSITORY_OPERATION,
+        path: Some(path),
+        detail: error.to_string(),
+    })?;
+    let canonical_text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+        reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+    })?;
+    let identity = dispatch::repository_identity_from_directory(&canonical)?;
+    store::record_authorized_repository(store.as_ref(), identity.as_str(), canonical_text)?;
+    dispatch::grant_repository_identity(identity, &canonical, GrantSource::UserDialog)?;
+    Ok(Some(RepositoryEndpoint::Local { path: canonical }))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_repository_grants(
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<Vec<RepositoryGrantView>, IpcError> {
+    let active = dispatch::granted_repository_identities()?;
+    let grants = store::list_authorized_repositories(store_handle.inner().as_ref())?;
+    Ok(grants
+        .into_iter()
+        .map(|grant| RepositoryGrantView {
+            active: active.iter().any(|identity| identity == &grant.identity),
+            identity: grant.identity,
+            canonical_path: grant.canonical_path,
+            granted_at_unix_seconds: grant.granted_at_unix_seconds,
+        })
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn revoke_repository_grant(
+    identity: String,
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<bool, IpcError> {
+    let recorded = store::remove_authorized_repository(store_handle.inner().as_ref(), &identity)?;
+    let scoped = dispatch::remove_repository_grant(&identity)?;
+    Ok(recorded || scoped)
 }
 
 #[cfg(test)]

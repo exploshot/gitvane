@@ -21,6 +21,21 @@ const REPOSITORY_SCOPE_IDENTITY_OPERATION: &str = "repository_scope_identity";
 
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
+const REPOSITORY_IDENTITY_OPERATION: &str = "repository_identity";
+
+const REPOSITORY_IDENTITY_CHANGED: &str =
+    "repository identity changed while the Git operation was queued";
+
+const REPOSITORY_SCOPE_REFUSAL_PREFIX: &str = "repository scope refused";
+
+const REFUSAL_METADATA_UNAVAILABLE: &str = "path metadata is unavailable";
+
+const REFUSAL_NOT_A_DIRECTORY: &str = "path does not identify a directory";
+
+const REFUSAL_IDENTITY_UNAVAILABLE: &str = "path identity could not be computed";
+
+const REFUSAL_NOT_GRANTED: &str = "repository was never enrolled in this session";
+
 pub fn repository_identity_from_directory(
     path: &Path,
 ) -> shared_errors::Result<RepositoryIdentity> {
@@ -94,6 +109,84 @@ fn scope_lock_poisoned() -> shared_errors::Error {
     shared_errors::Error::Ipc { detail: REPOSITORY_SCOPE_LOCK_POISONED.to_string() }
 }
 
+pub fn repository_scope() -> &'static RepositoryScope {
+    static SCOPE: OnceLock<RepositoryScope> = OnceLock::new();
+    SCOPE.get_or_init(RepositoryScope::default)
+}
+
+pub fn grant_repository_identity(
+    identity: RepositoryIdentity,
+    canonical: &Path,
+    granted: GrantSource,
+) -> shared_errors::Result<()> {
+    let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
+        reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+    })?;
+    let endpoint = parse_repository_endpoint(text)?;
+    let entry = ScopeEntry { endpoint, canonical: canonical.to_path_buf(), granted };
+    repository_scope().insert(identity, entry)?;
+    Ok(())
+}
+
+pub fn restore_repository_grant(canonical: &Path) -> shared_errors::Result<bool> {
+    match RepositoryIdentity::from_directory(canonical) {
+        Ok(identity) => {
+            grant_repository_identity(identity, canonical, GrantSource::RestoredGrant)?;
+            Ok(true)
+        }
+        Err(RepositoryIdentityError::Metadata { .. }) => Ok(false),
+        Err(error) => Err(map_repository_identity_error(error)),
+    }
+}
+
+pub fn remove_repository_grant(identity: &str) -> shared_errors::Result<bool> {
+    let scope = repository_scope();
+    let matching = scope
+        .list()?
+        .into_iter()
+        .find(|(candidate, _)| candidate.as_str() == identity)
+        .map(|(candidate, _)| candidate);
+    match matching {
+        Some(candidate) => Ok(scope.remove(&candidate)?.is_some()),
+        None => Ok(false),
+    }
+}
+
+pub fn granted_repository_identities() -> shared_errors::Result<Vec<String>> {
+    Ok(repository_scope()
+        .list()?
+        .into_iter()
+        .map(|(identity, _)| identity.as_str().to_owned())
+        .collect())
+}
+
+fn authorize_repository(path: &Path) -> shared_errors::Result<ScopeEntry> {
+    let metadata =
+        path.metadata().map_err(|_| refuse_repository(path, REFUSAL_METADATA_UNAVAILABLE))?;
+    if !metadata.is_dir() {
+        return Err(refuse_repository(path, REFUSAL_NOT_A_DIRECTORY));
+    }
+    let identity = RepositoryIdentity::from_directory(path)
+        .map_err(|_| refuse_repository(path, REFUSAL_IDENTITY_UNAVAILABLE))?;
+    match repository_scope().lookup(&identity)? {
+        Some(entry) => Ok(entry),
+        None => Err(refuse_repository(path, REFUSAL_NOT_GRANTED)),
+    }
+}
+
+fn refuse_repository(path: &Path, reason: &'static str) -> shared_errors::Error {
+    log_repository_refusal(path, reason);
+    shared_errors::Error::RepositoryNotInSession { path: Some(path.to_path_buf()) }
+}
+
+#[cfg(debug_assertions)]
+fn log_repository_refusal(path: &Path, reason: &'static str) {
+    eprintln!("{REPOSITORY_SCOPE_REFUSAL_PREFIX} ({reason}): {}", path.display());
+}
+
+#[cfg(not(debug_assertions))]
+fn log_repository_refusal(_path: &Path, _reason: &'static str) {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitOperationKind {
     Read,
@@ -116,7 +209,7 @@ where
     scheduler().run(kind, None, None, move |_| operation()).await
 }
 
-async fn identity(repo_path: String) -> Result<(PathBuf, PathBuf), IpcError> {
+async fn identity(repo_path: String) -> Result<(PathBuf, PathBuf, PathBuf), IpcError> {
     run_git_operation(GitOperationKind::Read, move || {
         let local = match parse_repository_endpoint(&repo_path)? {
             RepositoryEndpoint::Local { path } => path,
@@ -127,26 +220,17 @@ async fn identity(repo_path: String) -> Result<(PathBuf, PathBuf), IpcError> {
             }
         };
         let path = local.as_path();
-        let metadata = path.metadata().map_err(|error| shared_errors::Error::Repo {
-            operation: "validate_repository_directory",
-            path: Some(path.to_path_buf()),
-            detail: error.to_string(),
-        })?;
-        if !metadata.is_dir() {
-            return Err(shared_errors::Error::Validation {
-                reason: "repository path must identify a directory".to_string(),
-            });
-        }
+        authorize_repository(path)?;
         let canonical = path.canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: "repository_identity",
+            operation: REPOSITORY_IDENTITY_OPERATION,
             path: Some(path.to_path_buf()),
             detail: error.to_string(),
         })?;
         let canonical_text = canonical.to_str().ok_or_else(|| {
-            shared_errors::Error::Validation { reason: "repository path is not UTF-8".to_string() }
+            shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_string() }
         })?;
         let common = git_engine::repository_identity(canonical_text)?;
-        Ok((canonical, common))
+        Ok((local, canonical, common))
     })
     .await
 }
@@ -160,10 +244,10 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
-    let (worktree, identity) = identity(repo_path.clone()).await?;
+    let (local, worktree, identity) = identity(repo_path).await?;
     scheduler()
         .run(kind, Some(identity.clone()), None, move |_| {
-            check_identity(&repo_path, &worktree, &identity)?;
+            check_identity(&local, &worktree, &identity)?;
             operation()
         })
         .await
@@ -179,10 +263,10 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(JobContext) -> shared_errors::Result<T> + Send + 'static,
 {
-    let (worktree, identity) = identity(repo_path.clone()).await?;
+    let (local, worktree, identity) = identity(repo_path).await?;
     scheduler()
         .run(kind, Some(identity.clone()), Some(job), move |context| {
-            check_identity(&repo_path, &worktree, &identity)?;
+            check_identity(&local, &worktree, &identity)?;
             operation(context)
         })
         .await
@@ -198,16 +282,18 @@ pub fn shutdown_jobs() -> Result<(), IpcError> {
     scheduler().shutdown().map_err(IpcError::from)
 }
 
-fn check_identity(repo_path: &str, worktree: &Path, expected: &Path) -> shared_errors::Result<()> {
-    let current =
-        Path::new(repo_path).canonicalize().map_err(|error| shared_errors::Error::Repo {
-            operation: "repository_identity",
-            path: Some(repo_path.into()),
-            detail: error.to_string(),
-        })?;
-    if current != worktree || git_engine::repository_identity(repo_path)? != expected {
+fn check_identity(local: &Path, worktree: &Path, expected: &Path) -> shared_errors::Result<()> {
+    let text = local.to_str().ok_or_else(|| shared_errors::Error::Validation {
+        reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+    })?;
+    let current = local.canonicalize().map_err(|error| shared_errors::Error::Repo {
+        operation: REPOSITORY_IDENTITY_OPERATION,
+        path: Some(local.to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    if current != worktree || git_engine::repository_identity(text)? != expected {
         return Err(shared_errors::Error::Validation {
-            reason: "repository identity changed while the Git operation was queued".to_string(),
+            reason: REPOSITORY_IDENTITY_CHANGED.to_string(),
         });
     }
     Ok(())

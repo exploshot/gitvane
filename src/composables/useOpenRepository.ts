@@ -1,9 +1,9 @@
-import { open } from '@tauri-apps/plugin-dialog'
 import { ref, toRef } from 'vue'
 
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
+import { commands } from '@/types/generated/bindings'
 
 export function useOpenRepository() {
   const { openPath } = useRepositoryNavigation()
@@ -16,13 +16,18 @@ export function useOpenRepository() {
     error.value = null
 
     try {
-      const path = await open({ directory: true, multiple: false })
-      if (path === null) return
-      if (typeof path !== 'string' || path.length === 0) {
+      const result = await commands.openRepository()
+      if (result.status === 'error') {
+        error.value = result.error.message
+        return
+      }
+      const endpoint = result.data
+      if (endpoint === null) return
+      if (endpoint.kind !== 'local' || endpoint.path.length === 0) {
         error.value = REPOSITORY_COPY.invalidSelection
         return
       }
-      await openPath(path)
+      await openPath(endpoint.path)
     } catch (reason: unknown) {
       error.value = reason instanceof Error ? reason.message : REPOSITORY_COPY.pickerFailed
     } finally {

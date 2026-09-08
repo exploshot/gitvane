@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,7 +19,8 @@ enableAutoUnmount(afterEach)
 beforeEach(() => { previewDestructiveOperation.mockReset() })
 afterEach(() => { document.body.innerHTML = '' })
 
-const BINDINGS_SOURCE = readFileSync(new URL('../../../types/generated/bindings.ts', import.meta.url), 'utf8')
+const BINDINGS_PATH = 'src/types/generated/bindings.ts'
+const BINDINGS_SOURCE = readFileSync(resolve(process.cwd(), BINDINGS_PATH), 'utf8')
 const KIND_LITERAL = /kind: "([A-Za-z]+)"/g
 const REPO_PATH = '/repo'
 const WORKTREE_PATH = '/repo/worktrees/feature'

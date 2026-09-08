@@ -107,7 +107,7 @@ function mountSidebar(open = false, options: { collapsed?: boolean; managingWork
   const wrapper = mount(GcWorkspaceSidebar, {
     props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees, ...options.submodule },
     slots: options.slot === undefined ? {} : { worktrees: options.slot },
-    global: { plugins: [pinia] },
+    global: { plugins: [pinia], stubs: { teleport: true } },
   })
   return { store, wrapper }
 }

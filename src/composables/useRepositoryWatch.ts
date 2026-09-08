@@ -26,11 +26,8 @@ function invalidation(value: unknown): value is Invalidation {
     && 'sequence' in value && unsigned(value.sequence) && 'error' in value && (value.error === null || typeof value.error === 'string')
 }
 
-// NGG-240: instantiated per tab from useRepositoryAutoRefresh's controller
-// map, never inside a component setup() — setup runs synchronously on
-// invocation instead of deferring to onMounted, and callers must invoke the
-// returned stop() explicitly since there is no owning component to fire
-// onBeforeUnmount.
+// NGG-240: built outside setup(), so there's no onBeforeUnmount hook; the
+// owner must call the returned stop() explicitly to release the watcher.
 export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, revision: Ref<number>, onInvalidation: () => void) {
   const store = useRepositoryStore()
   let active = true

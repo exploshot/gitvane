@@ -370,11 +370,36 @@ async fn observe_all(state: Weak<Mutex<Connections>>, sessions: Vec<Arc<Session>
     outcome
 }
 
-struct RetireOnDrop(Arc<Session>);
+enum LockPoison {
+    Propagate,
+    Recover,
+}
+
+fn retire_session(
+    state: &Weak<Mutex<Connections>>,
+    session: &Arc<Session>,
+    poison: LockPoison,
+) -> Result<()> {
+    session.active.store(false, Ordering::Release);
+    session.alive.store(false, Ordering::Release);
+    let Some(state) = state.upgrade() else {
+        return Ok(());
+    };
+    let mut guard = match poison {
+        LockPoison::Propagate => lock(&state)?,
+        LockPoison::Recover => match state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        },
+    };
+    guard.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, session));
+    Ok(())
+}
+
+struct RetireOnDrop(Weak<Mutex<Connections>>, Arc<Session>);
 impl Drop for RetireOnDrop {
     fn drop(&mut self) {
-        self.0.active.store(false, Ordering::Release);
-        self.0.alive.store(false, Ordering::Release);
+        let _ = retire_session(&self.0, &self.1, LockPoison::Recover);
     }
 }
 impl Drop for Connections {
@@ -388,13 +413,7 @@ fn session_key(catalog: &RemoteConnectionCatalog) -> (String, String) {
     (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned())
 }
 fn retire(state: &Weak<Mutex<Connections>>, session: &Arc<Session>) -> Result<()> {
-    session.active.store(false, Ordering::Release);
-    session.alive.store(false, Ordering::Release);
-    let Some(state) = state.upgrade() else {
-        return Ok(());
-    };
-    lock(&state)?.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, session));
-    Ok(())
+    retire_session(state, session, LockPoison::Propagate)
 }
 async fn supervise(
     state: Weak<Mutex<Connections>>,
@@ -403,7 +422,7 @@ async fn supervise(
     tunnel: SshTunnel,
     mut daemon: DaemonOwner,
 ) -> Result<()> {
-    let _retire = RetireOnDrop(Arc::clone(&session));
+    let _retire = RetireOnDrop(state.clone(), Arc::clone(&session));
     let activation = tokio::select! {
         biased;
         _ = session.stop.cancelled() => Ok(false),

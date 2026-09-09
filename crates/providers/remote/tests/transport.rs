@@ -11,7 +11,7 @@ use providers_remote::{
     AuthSecret, Cancellation, ReadHandler, RemoteClient, RemoteServer, TransportLimits,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
 use shared_types::remote_codec::{decode_welcome, encode_hello};
 use shared_types::remote_protocol::*;
 use tokio::net::{UnixListener, UnixStream};
@@ -189,14 +189,33 @@ async fn wrong_token_and_origin_never_open_a_session() -> TestResult {
         limits(),
     )
     .await;
-    assert!(result.is_err());
-    assert!(timeout(WAIT, task).await??.is_err());
+    let Err(error) = result else { panic!("wrong token must not open a session") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "HTTP authentication or upgrade failed");
+    let observed = timeout(WAIT, task).await??;
+    let Err(error) = observed else { panic!("server task must observe the same refusal") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "HTTP authentication or upgrade failed");
     let (stream, task) = pair(server).await?;
     let mut request = "ws://localhost/gitvane".into_client_request()?;
     request.headers_mut().insert("authorization", format!("Bearer {}", "07".repeat(32)).parse()?);
     request.headers_mut().insert("origin", "https://untrusted.example".parse()?);
-    assert!(tokio_tungstenite::client_async(request, stream).await.is_err());
-    assert!(timeout(WAIT, task).await??.is_err());
+    let upgrade = tokio_tungstenite::client_async(request, stream).await;
+    let Err(error) = upgrade else { panic!("wrong origin must not upgrade") };
+    let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+        panic!("expected an HTTP error, got {error:?}")
+    };
+    assert_eq!(response.status(), tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED);
+    let observed = timeout(WAIT, task).await??;
+    let Err(error) = observed else { panic!("server task must observe the same refusal") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "HTTP authentication or upgrade failed");
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     assert_eq!(state.started.load(Ordering::SeqCst), 0);
     Ok(())
@@ -240,7 +259,8 @@ async fn dropped_request_signals_cancellation_without_freeing_server_capacity() 
         );
     count(&state.started, 1).await?;
     held.abort();
-    assert!(held.await.is_err());
+    let Err(join) = held.await else { panic!("aborted request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
     count(&state.cancelled, 1).await?;
     assert_eq!(state.finished.load(Ordering::SeqCst), 0);
     client.close().await?;
@@ -272,7 +292,8 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         count(&state.started, 1).await?;
         if abort {
             task.abort();
-            assert!(task.await.is_err());
+            let Err(join) = task.await else { panic!("aborted server task must fail") };
+            assert!(join.is_cancelled(), "{join:?}");
         } else {
             client.close().await?;
             timeout(WAIT, task).await???;
@@ -282,7 +303,12 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         assert_eq!(state.finished.load(Ordering::SeqCst), 0);
         state.release.notify_waiters();
         count(&state.finished, 1).await?;
-        assert!(timeout(WAIT, held).await??.is_err());
+        let held_result = timeout(WAIT, held).await??;
+        let Err(error) = held_result else { panic!("held request must fail after disconnect") };
+        let Error::RemoteTransport { reason } = error else {
+            panic!("expected RemoteTransport, got {error:?}")
+        };
+        assert_eq!(reason, "remote connection closed");
     }
     Ok(())
 }
@@ -344,7 +370,28 @@ async fn malformed_session_grant_and_oversize_frames_have_no_handler_effects() -
             _ => Message::Text(serde_json::to_string(&request)?.into()),
         };
         socket.send(frame).await?;
-        assert!(timeout(WAIT, task).await??.is_err());
+        let refusal = timeout(WAIT, task).await??;
+        let Err(error) = refusal else { panic!("{case} must be refused before handler effects") };
+        match case {
+            "session" => {
+                let Error::RemoteProtocol { reason } = error else {
+                    panic!("expected RemoteProtocol, got {error:?}")
+                };
+                assert_eq!(reason, RemoteProtocolRefusal::SessionMismatch);
+            }
+            "grant" => {
+                let Error::RemoteTransport { reason } = error else {
+                    panic!("expected RemoteTransport, got {error:?}")
+                };
+                assert_eq!(reason, "fixture grant absent");
+            }
+            _ => {
+                let Error::RemoteTransport { reason } = error else {
+                    panic!("expected RemoteTransport, got {error:?}")
+                };
+                assert_eq!(reason, "unsupported or failed WebSocket frame");
+            }
+        }
         assert_eq!(state.started.load(Ordering::SeqCst), 0, "{case}");
     }
     Ok(())
@@ -365,7 +412,12 @@ async fn replayed_read_and_mutation_are_rejected_before_second_execution() -> Te
         let response = timeout(WAIT, socket.next()).await?.ok_or("missing response")??;
         assert!(response.is_text());
         socket.send(frame).await?;
-        assert!(timeout(WAIT, task).await??.is_err());
+        let replayed = timeout(WAIT, task).await??;
+        let Err(error) = replayed else { panic!("a replayed request must be refused") };
+        let Error::RemoteProtocol { reason } = error else {
+            panic!("expected RemoteProtocol, got {error:?}")
+        };
+        assert_eq!(reason, RemoteProtocolRefusal::ReplayedRequest);
         assert_eq!(state.started.load(Ordering::SeqCst), 1);
     }
     Ok(())
@@ -389,7 +441,12 @@ async fn heartbeat_remains_responsive_while_a_read_is_running() -> TestResult {
     }
     assert_eq!(state.finished.load(Ordering::SeqCst), 0);
     socket.send(Message::Pong(vec![0].into())).await?;
-    assert!(timeout(WAIT, task).await??.is_err());
+    let unexpected_pong = timeout(WAIT, task).await??;
+    let Err(error) = unexpected_pong else { panic!("an unexpected pong must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "unexpected heartbeat response");
     count(&state.cancelled, 1).await?;
     state.release.notify_waiters();
     count(&state.finished, 1).await?;
@@ -404,7 +461,12 @@ async fn missing_pong_disconnects_at_the_heartbeat_deadline() -> TestResult {
     tokio::time::advance(Duration::from_secs(5)).await;
     tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(10)).await;
-    assert!(timeout(WAIT, task).await??.is_err());
+    let missed_pong = timeout(WAIT, task).await??;
+    let Err(error) = missed_pong else { panic!("a missed pong deadline must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "heartbeat timed out");
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
 }
@@ -565,7 +627,12 @@ async fn invalidations_and_reads_share_a_connection_without_blocking_each_other(
     assert_eq!(event.updated_refs, vec!["refs/heads/main"]);
     client.close().await?;
     timeout(WAIT, task).await???;
-    assert!(timeout(WAIT, received.next()).await?.is_err());
+    let closed = timeout(WAIT, received.next()).await?;
+    let Err(error) = closed else { panic!("a closed invalidation channel must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
     Ok(())
 }
 
@@ -608,21 +675,33 @@ async fn slow_grant_validation_keeps_reads_responsive_and_overflow_requires_resy
     );
     let mut overflow = false;
     for sequence in 2..=18 {
-        if sink
-            .publish(providers_remote::PendingInvalidation::new(
-                notification(client.welcome(), sequence)?,
-                async { Ok(()) },
-                || Ok(()),
-            )?)
-            .is_err()
-        {
-            overflow = true;
-            break;
+        match sink.publish(providers_remote::PendingInvalidation::new(
+            notification(client.welcome(), sequence)?,
+            async { Ok(()) },
+            || Ok(()),
+        )?) {
+            Ok(()) => {}
+            Err(Error::RemoteTransport { reason }) => {
+                assert_eq!(reason, "repository invalidations require resynchronization");
+                overflow = true;
+                break;
+            }
+            Err(other) => panic!("expected RemoteTransport overflow error, got {other:?}"),
         }
     }
     assert!(overflow, "bounded receiver must refuse excess events");
-    assert!(timeout(WAIT, task).await??.is_err());
-    assert!(timeout(WAIT, received.next()).await?.is_err());
+    let overflowed = timeout(WAIT, task).await??;
+    let Err(error) = overflowed else { panic!("an overflowed invalidation queue must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "repository invalidations require resynchronization");
+    let closed = timeout(WAIT, received.next()).await?;
+    let Err(error) = closed else { panic!("a closed invalidation channel must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
     Ok(())
 }
 
@@ -655,7 +734,12 @@ async fn method_operation_mismatch_is_rejected_before_handler_effects() -> TestR
             entry.method = RpcMethod::RepositoryMutation;
         }
         socket.send(Message::Text(serde_json::to_string(&entry)?.into())).await?;
-        assert!(timeout(WAIT, task).await??.is_err());
+        let mismatched = timeout(WAIT, task).await??;
+        let Err(error) = mismatched else { panic!("a method/operation mismatch must be refused") };
+        let Error::RemoteTransport { reason } = error else {
+            panic!("expected RemoteTransport, got {error:?}")
+        };
+        assert_eq!(reason, "method does not match registered operation");
         assert_eq!(state.started.load(Ordering::SeqCst), 0);
     }
     Ok(())
@@ -767,8 +851,18 @@ async fn shutdown_joins_driver_and_settles_admitted_read() -> TestResult {
     count(&state.finished, 1).await?;
     timeout(WAIT, server_task).await???;
     shutdown??;
-    assert!(response??.is_err());
-    assert!(disconnected?.is_err());
+    let admitted_read = response??;
+    let Err(error) = admitted_read else { panic!("an admitted read must fail after shutdown") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "remote connection closed");
+    let disconnected = disconnected?;
+    let Err(error) = disconnected else { panic!("invalidations must end after shutdown") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
     assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
     Ok(())
@@ -876,7 +970,12 @@ async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult 
     .await?;
     assert_eq!(client.repository_grants().repositories.len(), 1);
     let mut events = client.take_invalidations().ok_or("missing invalidations")?;
-    assert!(timeout(WAIT, events.next()).await?.is_err());
+    let driver_failure = timeout(WAIT, events.next()).await?;
+    let Err(error) = driver_failure else { panic!("invalidations must end after driver failure") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "invalidation connection ended; resynchronization required");
     let result = timeout(WAIT, client.shutdown()).await?;
     timeout(WAIT, server_task).await??;
     assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));

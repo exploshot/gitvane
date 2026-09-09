@@ -112,9 +112,25 @@ fn artifact_verification_rejects_missing_links_directories_and_fifos_without_blo
         let path = fixture.path.join(&resource);
         let backup = fixture.path.join("backup");
         fs::rename(&path, &backup).unwrap();
-        assert!(verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION).is_err());
+        let missing = verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION);
+        let Err(error) = missing else { panic!("a removed resource cannot verify") };
+        let DaemonArtifactError::Io { operation, source } = &error else {
+            panic!("expected an io refusal, got {error:?}")
+        };
+        assert_eq!(*operation, "open_resource");
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound, "{source:?}");
         symlink(&backup, &path).unwrap();
-        assert!(verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION).is_err());
+        let linked_resource = verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION);
+        let Err(error) = linked_resource else { panic!("a symlinked resource cannot verify") };
+        let DaemonArtifactError::Io { operation, source } = &error else {
+            panic!("expected an io refusal, got {error:?}")
+        };
+        assert_eq!(*operation, "open_resource");
+        assert_eq!(
+            source.raw_os_error(),
+            Some(rustix::io::Errno::LOOP.raw_os_error()),
+            "a symlinked resource must be refused unfollowed: {source:?}"
+        );
         fs::remove_file(&path).unwrap();
         fs::hard_link(&backup, &path).unwrap();
         assert!(matches!(
@@ -156,10 +172,40 @@ fn artifact_verification_refuses_relative_parent_and_symlink_directory_component
         verify_daemon_artifact_bundle(std::path::Path::new("relative"), TARGET, VERSION),
         Err(DaemonArtifactError::UnsafeResource)
     ));
-    assert!(verify_daemon_artifact_bundle(&fixture.path.join(".."), TARGET, VERSION).is_err());
+    let parent_component = verify_daemon_artifact_bundle(&fixture.path.join(".."), TARGET, VERSION);
+    let Err(error) = parent_component else { panic!("a parent-dir component cannot verify") };
+    assert!(
+        matches!(error, DaemonArtifactError::UnsafeResource),
+        "expected UnsafeResource, got {error:?}"
+    );
     let parent = tempfile::tempdir().unwrap();
     let parent = parent.path().canonicalize().unwrap();
     symlink(&fixture.path, parent.join("linked")).unwrap();
-    assert!(verify_daemon_artifact_bundle(&parent.join("linked"), TARGET, VERSION).is_err());
-    assert!(verify_daemon_artifact_bundle(&parent.join("linked/child"), TARGET, VERSION).is_err());
+    let linked = verify_daemon_artifact_bundle(&parent.join("linked"), TARGET, VERSION);
+    let error = match linked {
+        Err(error) => error,
+        Ok(_) => panic!("a symlinked bundle directory cannot verify"),
+    };
+    let DaemonArtifactError::Io { operation, source } = &error else {
+        panic!("expected an io refusal, got {error:?}")
+    };
+    assert_eq!(*operation, "open_directory");
+    assert_eq!(
+        source.raw_os_error(),
+        Some(rustix::io::Errno::NOTDIR.raw_os_error()),
+        "a symlinked directory component must be refused unfollowed: {source:?}"
+    );
+    let linked_child = verify_daemon_artifact_bundle(&parent.join("linked/child"), TARGET, VERSION);
+    let Err(error) = linked_child else {
+        panic!("a symlinked intermediate component cannot verify")
+    };
+    let DaemonArtifactError::Io { operation, source } = &error else {
+        panic!("expected an io refusal, got {error:?}")
+    };
+    assert_eq!(*operation, "open_directory");
+    assert_eq!(
+        source.raw_os_error(),
+        Some(rustix::io::Errno::NOTDIR.raw_os_error()),
+        "an unfollowed symlink directory component must yield ENOTDIR: {source:?}"
+    );
 }

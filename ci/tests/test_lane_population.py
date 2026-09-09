@@ -52,7 +52,6 @@ class SelectedUnits(unittest.TestCase):
             ('--lib', 'module::tests'): 1,
             ('--lib', '--', '--list'): 1,
         }
-        self.assertEqual(len(cases), 5)
         for arguments, expected in cases.items():
             with self.subTest(arguments=arguments):
                 self.assertEqual(population.selected_units(list(arguments)), expected)
@@ -60,7 +59,6 @@ class SelectedUnits(unittest.TestCase):
     def test_rejects_selections_it_cannot_count(self):
         cases = [[], ['-p', 'store'], ['--all-targets'], ['--tests'], ['--bins'],
                  ['--benches'], ['--examples'], ['--test'], ['--test', '--locked']]
-        self.assertEqual(len(cases), 9)
         for arguments in cases:
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 population.selected_units(arguments)
@@ -75,7 +73,6 @@ class Headers(unittest.TestCase):
 
     def test_a_cache_replay_that_reprints_one_binary_fails(self):
         replays = [harness([15]), harness([]), harness([15, 20])]
-        self.assertEqual(len(replays), 3)
         for stdout in replays:
             with self.subTest(stdout=stdout), self.assertRaises(ValueError):
                 population.headers(['--lib', '--test', 'a', '--test', 'b'], launcher(stdout))
@@ -101,7 +98,7 @@ class Gated(unittest.TestCase):
         text = GATED_SOURCE.read_text()
         declared = population.DECLARED_TEST.findall(text)
         self.assertGreater(len(declared), 0)
-        self.assertEqual(len(declared), len(re.findall(r'\n#\[tokio::test\]\n', text)))
+        self.assertEqual(len(declared), len(re.findall(r'\n#\[(?:tokio::)?test\]\n', text)))
 
     def test_passes_when_the_target_compiles_every_declared_test(self):
         source = self.source('#[tokio::test]\nasync fn a() {}\n#[test]\nfn b() {}\n')
@@ -128,8 +125,11 @@ class LaneWiring(unittest.TestCase):
         self.text = CI_SOURCE.read_text()
 
     def test_cache_bust_lanes_take_an_optional_run_id(self):
-        lanes = ['daemonLifecycleTests', 'runtimeOwnershipTests']
-        self.assertEqual(len(lanes), 2)
+        lanes = sorted(set(re.findall(
+            r"async (\w+)\(@argument\(\{ ignore: SOURCE_IGNORE \}\) source: Directory, runId: string = ''\)",
+            self.text,
+        )))
+        self.assertGreaterEqual(len(lanes), 2)
         makefile = (ROOT / 'Makefile').read_text()
         self.assertIn('LANE_RUN_ID', makefile)
         for lane in lanes:
@@ -173,7 +173,6 @@ class LaneWiring(unittest.TestCase):
         mounted = includes.group(1)
         required = ['tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs',
                     'ci/tests/**', 'ci/src/index.ts', 'Makefile']
-        self.assertEqual(len(required), 5)
         for path in required:
             with self.subTest(path=path):
                 self.assertIn(f"'{path}'", mounted)

@@ -16,8 +16,8 @@ LISTED_TEST = re.compile(r'^[\w:]+: test$', re.MULTILINE)
 DECLARED_TEST = re.compile(r'^\s*#\[(?:[a-z_][\w:]*::)?test(?:\([^)]*\))?\]\s*$', re.MULTILINE)
 
 
-def selected_units(arguments):
-    units = 0
+def selected_unit_names(arguments):
+    names = []
     index = 0
     while index < len(arguments):
         argument = arguments[index]
@@ -26,16 +26,20 @@ def selected_units(arguments):
         if argument in AMBIGUOUS_SELECTORS:
             raise ValueError(f'{argument} selects an unpredictable number of test binaries')
         if argument == LIB_SELECTOR:
-            units += 1
+            names.append(argument)
         elif argument in NAMED_SELECTORS:
             index += 1
             if index == len(arguments) or arguments[index].startswith('-'):
                 raise ValueError(f'{argument} requires a value')
-            units += 1
+            names.append(f'{argument} {arguments[index]}')
         index += 1
-    if units == 0:
+    if not names:
         raise ValueError('lane population requires an explicit test binary selection')
-    return units
+    return names
+
+
+def selected_units(arguments):
+    return len(selected_unit_names(arguments))
 
 
 def cargo(arguments, launcher=None):
@@ -56,15 +60,16 @@ def cargo(arguments, launcher=None):
 
 
 def headers(arguments, launcher=None):
-    units = selected_units(arguments)
+    names = selected_unit_names(arguments)
     counts = [int(value) for value in POPULATION_HEADER.findall(cargo(arguments, launcher))]
-    if len(counts) != units:
+    if len(counts) != len(names):
         raise ValueError(
-            f'{len(counts)} test binaries reported a population, {units} were selected'
+            f'{len(counts)} test binaries reported a population, {len(names)} were selected'
         )
-    if sum(counts) == 0:
-        raise ValueError(f'all {units} selected test binaries reported an empty population')
-    print(f'lane population: {sum(counts)} tests across {units} selected binaries')
+    empty = [name for name, count in zip(names, counts) if count == 0]
+    if empty:
+        raise ValueError(f'selected test binaries reported an empty population: {", ".join(empty)}')
+    print(f'lane population: {sum(counts)} tests across {len(names)} selected binaries')
 
 
 def gated(source, arguments, launcher=None):

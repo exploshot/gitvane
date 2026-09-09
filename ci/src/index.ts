@@ -526,6 +526,7 @@ export class Ci {
         { name: 'tauriMcp', run: () => this.tauriMcpTests(source) },
         { name: 'ciTests', run: () => this.ciTests(source) },
         { name: 'sqlSchema', run: () => this.sqlSchemaCheck(source) },
+        { name: 'muslClippy', run: () => this.muslClippy(source) },
       )
     }
 

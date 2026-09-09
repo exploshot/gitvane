@@ -348,7 +348,9 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     let shim = fixture.root.join("staging-ssh");
     let hosts = fixture.root.join("staging-known-hosts");
     fs::write(&hosts, b"fixture host-key population\n").unwrap();
-    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nHOME='{}' exec /bin/sh -c \"$remote\"\n", home.to_str().unwrap())).unwrap();
+    let execution_cache = fixture.root.join("execution-cache");
+    fs::create_dir(&execution_cache).unwrap();
+    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nXDG_CACHE_HOME='{}' HOME='{}' exec /bin/sh -c \"$remote\"\n", execution_cache.to_str().unwrap(), home.to_str().unwrap())).unwrap();
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
     let intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
@@ -368,7 +370,11 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     let staged = stage_daemon(config, capabilities, Arc::clone(&artifact)).await.unwrap();
     let executable = PathBuf::from(staged.executable_path().unwrap());
     let staging_directory = executable.parent().unwrap().to_path_buf();
-    assert_eq!(fs::read_dir(&home).unwrap().count(), original_entries.len() + 1);
+    let staged_entries: BTreeSet<_> =
+        fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    let mut expected_entries = original_entries.clone();
+    assert!(expected_entries.insert(staging_directory.file_name().unwrap().to_owned()));
+    assert_eq!(staged_entries, expected_entries);
     assert_eq!(fs::read_dir(&staging_directory).unwrap().count(), 1);
     let staged_bytes = fs::read(&executable).unwrap();
     assert_eq!(staged_bytes, image);

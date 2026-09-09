@@ -10,12 +10,13 @@ use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
 use shared_types::{BranchRef, RefKind};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const WAIT: Duration = Duration::from_secs(15);
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 fn window() -> (RemoteWindow, Collected) {
     let collected = Arc::new(Mutex::new(Vec::new()));
@@ -31,9 +32,6 @@ fn window() -> (RemoteWindow, Collected) {
         },
         collected,
     )
-}
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
 }
 struct Handler {
     effects: AtomicUsize,
@@ -221,16 +219,14 @@ impl Fixture {
         let handoff = stderr_holder.map(|path| format!(
             "h=socket.socket(socket.AF_UNIX); h.settimeout(15); h.connect({})\nh.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[2]))]); assert h.recv(1)==b'R'; h.close()\n",
             serde_json::to_string(path.to_str().unwrap()).unwrap())).unwrap_or_default();
-        std::fs::write(&helper, format!("import array,os,socket,sys,time\n{handoff}a=sys.argv[1:]; p=a[a.index('-L')+1].split(':')[0]\ns=socket.socket(socket.AF_UNIX); s.bind(p); os.chmod(p,0o600); s.listen(1); s.settimeout(15)\nc,_=s.accept(); time.sleep(30)\n")).unwrap();
-        let tunnel_binary = root.path().join("tunnel");
-        std::fs::write(
-            &tunnel_binary,
-            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", quote(&helper)),
-        )
-        .unwrap();
-        std::fs::set_permissions(&tunnel_binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(&helper, format!("import array,os,socket,sys,time\n{handoff}a=sys.argv[1:]; p=a[a.index('-L')+1].split(':')[0]\ns=socket.socket(socket.AF_UNIX); os.umask(0o177); s.bind(p); os.chmod(p,0o600); s.listen(1); s.settimeout(15)\nc,_=s.accept(); time.sleep(30)\n")).unwrap();
+        std::fs::write(root.path().join("shim-python"), helper.to_str().unwrap()).unwrap();
+        std::fs::write(root.path().join("shim-launcher-exit"), launcher_exit.to_string()).unwrap();
+        if held {
+            std::fs::write(root.path().join("shim-launcher-hold"), "armed").unwrap();
+        }
         let (tunnel, stream) = SshTunnel::open(SshTunnelConfig {
-            ssh_binary: tunnel_binary,
+            ssh_binary: PathBuf::from(SSH_SHIM),
             known_hosts: hosts.clone(),
             host: "fixture.example.test".into(),
             user: None,
@@ -241,22 +237,6 @@ impl Fixture {
         .await
         .unwrap();
         drop(stream);
-        let launcher_binary = root.path().join("launcher");
-        let wait = if held {
-            format!("printf stopping > {}\nattempt=0; while [ ! -f {} ] && [ \"$attempt\" -lt 500 ]; do sleep 0.01; attempt=$((attempt + 1)); done\n",
-            quote(&root.path().join("launcher-stopping")), quote(&root.path().join("launcher-release")))
-        } else {
-            String::new()
-        };
-        std::fs::write(
-            &launcher_binary,
-            format!(
-                "#!/bin/sh\ncat > /dev/null\n{wait}printf done > {}\nexit {launcher_exit}\n",
-                quote(&root.path().join("launcher-done"))
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&launcher_binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         use shared_types::daemon_bootstrap::{
             decode_bootstrap_request, BootstrapInstallDisposition, DaemonBootstrapReceipt,
         };
@@ -269,7 +249,7 @@ impl Fixture {
             DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
         let launcher = SshDaemonLauncher::start(
             SshLauncherConfig {
-                ssh_binary: launcher_binary,
+                ssh_binary: PathBuf::from(SSH_SHIM),
                 known_hosts: hosts,
                 host: "fixture.example.test".into(),
                 user: None,

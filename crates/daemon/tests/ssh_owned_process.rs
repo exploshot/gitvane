@@ -110,6 +110,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const TOKEN: [u8; 32] = [71; 32];
 const OWNER_GRACE: Duration = Duration::from_secs(5);
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 const LABEL: &str = "Composed repository";
 const ARTIFACT: &[u8] = b"unrelated immutable artifact";
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
@@ -174,19 +175,11 @@ impl Fixture {
         Self { _temporary: temporary, root, receipt, sha, image_digest }
     }
     fn launcher(&self) -> SshDaemonLauncher {
-        let shim = self.root.join("fake-ssh");
         let hosts = self.root.join("known_hosts");
         fs::write(&hosts, b"fixture host-key population\n").unwrap();
-        let script = format!(
-            "#!/bin/sh\nexec '{}' --serve-owned '{}'\n",
-            self.receipt.executable_path(),
-            self.receipt.runtime_directory()
-        );
-        fs::write(&shim, script).unwrap();
-        fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
         SshDaemonLauncher::start(
             SshLauncherConfig {
-                ssh_binary: shim,
+                ssh_binary: PathBuf::from(SSH_SHIM),
                 known_hosts: hosts,
                 host: "fixture.example.test".to_owned(),
                 user: Some("fixture-user".to_owned()),
@@ -355,11 +348,9 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     let artifact = Arc::new(
         verify_daemon_artifact_bundle(&bundle, target(), env!("CARGO_PKG_VERSION")).unwrap(),
     );
-    let shim = fixture.root.join("staging-ssh");
     let hosts = fixture.root.join("staging-known-hosts");
     fs::write(&hosts, b"fixture host-key population\n").unwrap();
-    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nHOME='{}' exec /bin/sh -c \"$remote\"\n", home.to_str().unwrap())).unwrap();
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(fixture.root.join("shim-home"), home.to_str().unwrap()).unwrap();
     let intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
         "schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,
@@ -367,7 +358,8 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
         .unwrap(),
     )
     .unwrap();
-    let config = SshStagingConfig { ssh_binary: shim, known_hosts: hosts, intent };
+    let config =
+        SshStagingConfig { ssh_binary: PathBuf::from(SSH_SHIM), known_hosts: hosts, intent };
     let capabilities = discover_ssh_host(&config).await.unwrap();
     assert_eq!(capabilities.target(), target());
     assert_eq!(capabilities.managed_home(), home.to_str().unwrap());
@@ -467,11 +459,9 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     let artifact = Arc::new(
         verify_daemon_artifact_bundle(&bundle, target(), env!("CARGO_PKG_VERSION")).unwrap(),
     );
-    let shim = root.join("automatic-ssh");
     let hosts = root.join("known-hosts");
     fs::write(&hosts, b"populated fixture host-key file\n").unwrap();
-    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nHOME='{}' exec /bin/sh -c \"$remote\"\n", home.to_str().unwrap())).unwrap();
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("shim-home"), home.to_str().unwrap()).unwrap();
     let intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
         "schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,
@@ -479,7 +469,11 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
         .unwrap(),
     )
     .unwrap();
-    let config = SshStagingConfig { ssh_binary: shim, known_hosts: hosts, intent: intent.clone() };
+    let config = SshStagingConfig {
+        ssh_binary: PathBuf::from(SSH_SHIM),
+        known_hosts: hosts,
+        intent: intent.clone(),
+    };
     let capabilities = discover_ssh_host(&config).await.unwrap();
     let runtime_base = PathBuf::from(capabilities.runtime_base());
     assert_eq!(
@@ -610,20 +604,28 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
 const COORDINATOR_LIMIT: Duration = Duration::from_secs(120);
 const FORWARD_LIMIT: Duration = Duration::from_secs(60);
 const FORWARD_HELPER: &str = "native_coordinator_forwarder";
-
-fn coordinator_quote(path: &Path) -> String {
-    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
-}
+const FORWARD_ENV: &str = "GITVANE_FIXTURE_FORWARD";
+const ROOT_ENV: &str = "GITVANE_FIXTURE_ROOT";
 
 #[test]
 #[ignore]
 fn native_coordinator_forwarder() {
-    let forward = std::env::var("NGG_FIXTURE_FORWARD").unwrap();
-    let root = PathBuf::from(std::env::var("NGG_FIXTURE_ROOT").unwrap());
+    let forward = std::env::var(FORWARD_ENV).unwrap();
+    let root = PathBuf::from(std::env::var(ROOT_ENV).unwrap());
     let (local, remote) = forward.split_once(':').unwrap();
     fs::write(root.join("forward-local"), local).unwrap();
     fs::write(root.join("forward-remote"), remote).unwrap();
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        use rustix::fs::Mode;
+        rustix::process::umask(
+            Mode::XUSR
+                | Mode::RGRP
+                | Mode::WGRP
+                | Mode::XGRP
+                | Mode::ROTH
+                | Mode::WOTH
+                | Mode::XOTH,
+        );
         let listener = tokio::net::UnixListener::bind(local).unwrap();
         fs::set_permissions(local, fs::Permissions::from_mode(0o600)).unwrap();
         let (mut incoming, _) =
@@ -712,11 +714,12 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
         baseline,
         [".cache", "unrelated"].into_iter().map(std::ffi::OsString::from).collect()
     );
-    let shim = root.join("coordinator-ssh");
     let hosts = root.join("coordinator-known-hosts");
     fs::write(&hosts, b"populated fixed SSH fixture trust\n").unwrap();
-    fs::write(&shim, format!("#!/bin/sh\nprevious=; forward=; for argument do if [ \"$previous\" = -L ]; then forward=$argument; fi; previous=$argument; remote=$argument; done\nif [ -n \"$forward\" ]; then NGG_FIXTURE_FORWARD=\"$forward\" NGG_FIXTURE_ROOT={} exec {} --exact '{FORWARD_HELPER}' --ignored --nocapture >/dev/null; fi\nprintf '%s\\n' \"$remote\" >> {}\nHOME={} exec /bin/sh -c \"$remote\"\n", coordinator_quote(&root), coordinator_quote(&std::env::current_exe().unwrap()), coordinator_quote(&root.join("ssh-commands")), coordinator_quote(&home))).unwrap();
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.join("shim-home"), home.to_str().unwrap()).unwrap();
+    fs::write(root.join("shim-executable"), std::env::current_exe().unwrap().to_str().unwrap())
+        .unwrap();
+    fs::write(root.join("shim-forward-helper"), FORWARD_HELPER).unwrap();
     let intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
             "schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,
@@ -726,7 +729,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     )
     .unwrap();
     let config = SshConnectConfig {
-        ssh_binary: shim,
+        ssh_binary: PathBuf::from(SSH_SHIM),
         known_hosts: hosts,
         artifacts: vec![Arc::clone(&artifact)],
         client_version: ProtocolText::try_from("native-coordinator-test".to_owned()).unwrap(),
@@ -798,7 +801,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     let token = fs::read(runtime.join("token")).unwrap();
     assert_eq!(token.len(), TOKEN.len());
     let token_hex: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
-    let commands = fs::read_to_string(root.join("ssh-commands")).unwrap();
+    let commands = fs::read_to_string(root.join("commands")).unwrap();
     assert!(commands.lines().count() >= 4);
     assert!(!commands.contains(&token_hex));
     let installed = home.join(".gitvane/bin").join(&digest).join("gitvane-daemon");

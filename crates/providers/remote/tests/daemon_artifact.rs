@@ -112,9 +112,17 @@ fn artifact_verification_rejects_missing_links_directories_and_fifos_without_blo
         let path = fixture.path.join(&resource);
         let backup = fixture.path.join("backup");
         fs::rename(&path, &backup).unwrap();
-        assert!(verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION).is_err());
+        assert!(matches!(
+            verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION),
+            Err(DaemonArtifactError::Io { operation: "open_resource", source })
+                if source.kind() == std::io::ErrorKind::NotFound
+        ));
         symlink(&backup, &path).unwrap();
-        assert!(verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION).is_err());
+        assert!(matches!(
+            verify_daemon_artifact_bundle(&fixture.path, TARGET, VERSION),
+            Err(DaemonArtifactError::Io { operation: "open_resource", source })
+                if source.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+        ));
         fs::remove_file(&path).unwrap();
         fs::hard_link(&backup, &path).unwrap();
         assert!(matches!(
@@ -156,10 +164,21 @@ fn artifact_verification_refuses_relative_parent_and_symlink_directory_component
         verify_daemon_artifact_bundle(std::path::Path::new("relative"), TARGET, VERSION),
         Err(DaemonArtifactError::UnsafeResource)
     ));
-    assert!(verify_daemon_artifact_bundle(&fixture.path.join(".."), TARGET, VERSION).is_err());
+    assert!(matches!(
+        verify_daemon_artifact_bundle(&fixture.path.join(".."), TARGET, VERSION),
+        Err(DaemonArtifactError::UnsafeResource)
+    ));
     let parent = tempfile::tempdir().unwrap();
     let parent = parent.path().canonicalize().unwrap();
     symlink(&fixture.path, parent.join("linked")).unwrap();
-    assert!(verify_daemon_artifact_bundle(&parent.join("linked"), TARGET, VERSION).is_err());
-    assert!(verify_daemon_artifact_bundle(&parent.join("linked/child"), TARGET, VERSION).is_err());
+    assert!(matches!(
+        verify_daemon_artifact_bundle(&parent.join("linked"), TARGET, VERSION),
+        Err(DaemonArtifactError::Io { operation: "open_directory", source })
+            if source.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+    ));
+    assert!(matches!(
+        verify_daemon_artifact_bundle(&parent.join("linked/child"), TARGET, VERSION),
+        Err(DaemonArtifactError::Io { operation: "open_directory", source })
+            if source.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+    ));
 }

@@ -9,12 +9,13 @@ import { useProvidersStore } from '@/stores/providers'
 import type { ProviderSignInStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getProviderOauthAvailability: vi.fn(), cancelProviderSignIn: vi.fn() }))
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: clipboard.writeText }))
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.unstubAllGlobals() })
 
 function mockClipboard(writeText = vi.fn().mockResolvedValue(undefined)) {
-  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  clipboard.writeText.mockImplementation(writeText)
   return writeText
 }
 
@@ -126,6 +127,26 @@ describe('provider browser connection form', () => {
       vi.useRealTimers()
     }
   })
+
+  it.each(['cancelled', 'expired', 'denied', 'failed'] as const)(
+    'clears the countdown interval once the attempt reaches state %s',
+    async (state) => {
+      mockClipboard()
+      vi.useFakeTimers()
+      try {
+        const { store } = setup()
+        await flushPromises()
+        store.signIn = deviceStatus({ expiresInSeconds: 30 })
+        await flushPromises()
+        expect(vi.getTimerCount()).toBe(1)
+        store.signIn = deviceStatus({ state, expiresInSeconds: 30 })
+        await flushPromises()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it('offers a retry once the code expires and starts a fresh device authorization', async () => {
     const { wrapper, store, start } = setup()

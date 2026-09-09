@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
+import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderTokenKind } from '@/types/generated/bindings'
+import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderSignInState, ProviderTokenKind } from '@/types/generated/bindings'
 
 const props = defineProps<{ busy: boolean }>()
 const emit = defineEmits<{ connect: [request: ProviderConnectRequest] }>()
@@ -64,11 +65,15 @@ function startCountdown(seconds: number): void {
 
 async function copyUserCode(code: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(code)
+    await writeText(code)
     if (copiedForCode === code) copyState.value = 'copied'
   } catch {
     if (copiedForCode === code) copyState.value = 'failed'
   }
+}
+
+function isActiveSignInState(state: ProviderSignInState): boolean {
+  return (PROVIDER_SIGN_IN_ACTIVE as readonly string[]).includes(state)
 }
 
 watch(() => status.value?.userCode ?? null, (code) => {
@@ -82,6 +87,10 @@ watch(() => status.value?.userCode ?? null, (code) => {
 watch(() => status.value?.expiresInSeconds ?? null, (seconds) => {
   if (seconds === null) { stopCountdown(); return }
   startCountdown(seconds)
+})
+
+watch(() => status.value?.state ?? null, (state) => {
+  if (state !== null && !isActiveSignInState(state)) stopCountdown()
 })
 
 onMounted(() => { void providers.loadOAuthAvailability() })

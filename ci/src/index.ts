@@ -44,7 +44,9 @@ const SQL_MIGRATIONS_DIR = '/src/crates/store/migrations'
 const SQL_SCHEMA_DATABASE = '/tmp/schema-probe.sqlite3'
 const SQL_SCHEMA_PATH = '/src/crates/store/src/sql/schema.rs'
 const SQL_SCHEMA_GENERATED = '/tmp/schema-generated.rs'
-const SQL_SCHEMA_SOURCE = ['crates/store/migrations/**', 'crates/store/diesel.toml', 'crates/store/schema.patch', 'crates/store/src/sql/schema.rs']
+const SQL_SCHEMA_RUSTFMT_CONFIG = '/src/rustfmt.toml'
+const SQL_SCHEMA_RUSTFMT_EDITION = '2021'
+const SQL_SCHEMA_SOURCE = ['crates/store/migrations/**', 'crates/store/diesel.toml', 'crates/store/schema.patch', 'crates/store/src/sql/schema.rs', 'rustfmt.toml']
 const SQL_SCHEMA_TABLE_BLOCK = 'diesel::table! {'
 const SQL_SCHEMA_TABLE_QUERY = "select count(*) from sqlite_master where type = 'table' and name not like 'sqlite_%'"
 const SQL_SCHEMA_NO_MIGRATIONS = 'crates/store/migrations: no up.sql migration to apply'
@@ -307,6 +309,7 @@ export class Ci {
         `tables=$(sqlite3 ${SQL_SCHEMA_DATABASE} "${SQL_SCHEMA_TABLE_QUERY}")`,
         `test "$tables" -ge 1 || { echo '${SQL_SCHEMA_NO_TABLES}' >&2; exit 1; }`,
         `diesel print-schema > ${SQL_SCHEMA_GENERATED}`,
+        `rustfmt --edition ${SQL_SCHEMA_RUSTFMT_EDITION} --config-path ${SQL_SCHEMA_RUSTFMT_CONFIG} ${SQL_SCHEMA_GENERATED}`,
         `blocks=$(grep -c '^${SQL_SCHEMA_TABLE_BLOCK}$' ${SQL_SCHEMA_GENERATED} || true)`,
         `test "$blocks" -eq "$tables" || { echo '${SQL_SCHEMA_TABLE_MISMATCH}' "$blocks of $tables" >&2; exit 1; }`,
         `echo '${SQL_SCHEMA_REGENERATED}' "$blocks"`,

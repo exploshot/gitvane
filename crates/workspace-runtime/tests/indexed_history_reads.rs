@@ -1,0 +1,417 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use shared_errors::{Error, Result};
+use shared_types::HistoryIndexStatus;
+use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::{execute_admitted_read, execute_read, ReadOperation, ReadServices};
+use workspace_runtime::repository_scope::{
+    repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
+};
+
+const COMMITS: usize = 12;
+const SETTLE: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(20);
+const ABSENT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const OWNER_A: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaaaaaa";
+const OWNER_B: &str = "session-bbbbbbbbbbbb:incarnation-bbbbbbbb:grant-bbbbbbbbbbbbb";
+const SCOPE_A: &str = "session-aaaaaaaaaaaa:";
+
+fn git(path: &Path, arguments: &[&str]) {
+    let output = Command::new("git").arg("-C").arg(path).args(arguments).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn revision_shas(path: &Path) -> BTreeSet<String> {
+    let output =
+        Command::new("git").arg("-C").arg(path).args(["rev-list", "HEAD"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let shas: BTreeSet<String> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(shas.len(), COMMITS, "the fixture must contain exactly {COMMITS} commits");
+    shas
+}
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    path: PathBuf,
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    services: ReadServices,
+    events: Arc<Mutex<Vec<String>>>,
+}
+
+impl Fixture {
+    fn build() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().canonicalize().unwrap();
+        git(&path, &["init", "-b", "main"]);
+        git(&path, &["config", "user.name", "Indexed fixture"]);
+        git(&path, &["config", "user.email", "indexed@example.test"]);
+        for index in 0..COMMITS {
+            git(&path, &["commit", "--allow-empty", "-m", &format!("commit {index}")]);
+        }
+        let scope = Arc::new(RepositoryScope::default());
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&path).unwrap(),
+                &path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+        let scheduler = GitScheduler::default();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let history = Arc::new(HistoryIndexService::new(
+            Arc::new(store::open_in_memory().unwrap()),
+            Arc::clone(&scope),
+            scheduler.clone(),
+            tokio::runtime::Handle::current(),
+            Arc::new(move |progress: workspace_runtime::history_index::IndexProgress| {
+                sink.lock().unwrap().push(progress.snapshot);
+                Ok(())
+            }),
+        ));
+        let services =
+            ReadServices { graph_cache: None, graph_pages: None, history_index: Some(history) };
+        Self { _root: root, path, scope, scheduler, services, events }
+    }
+
+    async fn read(&self, operation: ReadOperation) -> Result<workspace_runtime::reads::ReadResult> {
+        execute_read(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            self.services.clone(),
+            self.path.clone(),
+            operation,
+            None,
+        )
+        .await
+    }
+
+    fn admission(&self) -> Arc<RepositoryAdmission> {
+        Arc::new(self.scope.admit(&self.path).unwrap())
+    }
+
+    async fn owned_read(
+        &self,
+        owner: &str,
+        operation: ReadOperation,
+    ) -> Result<workspace_runtime::reads::ReadResult> {
+        execute_admitted_read(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            self.services.clone(),
+            self.admission(),
+            HistoryOwner::new(owner.to_owned()).unwrap(),
+            operation,
+            None,
+            || Ok(()),
+        )
+        .await
+    }
+
+    fn history(&self) -> Arc<HistoryIndexService> {
+        Arc::clone(self.services.history_index.as_ref().unwrap())
+    }
+}
+
+async fn local_completed(fixture: &Fixture, snapshot: &str) -> HistoryIndexStatus {
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let status = fixture
+            .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
+            .await
+            .unwrap()
+            .into_commit_index_progress()
+            .unwrap();
+        if status.is_complete {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "the index worker never completed");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn owned_completed(fixture: &Fixture, owner: &str, snapshot: &str) -> HistoryIndexStatus {
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let status = fixture
+            .owned_read(owner, ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
+            .await
+            .unwrap()
+            .into_commit_index_progress()
+            .unwrap();
+        if status.is_complete {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "the owned index worker never completed");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn four_indexed_operations_execute_against_a_real_repository_through_typed_reads() {
+    let fixture = Fixture::build();
+    let expected = revision_shas(&fixture.path);
+
+    let started = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    assert!(!started.snapshot.is_empty(), "a real snapshot token must be captured");
+    let snapshot = started.snapshot.clone();
+
+    let complete = local_completed(&fixture, &snapshot).await;
+    assert_eq!(complete.snapshot, snapshot);
+    assert_eq!(complete.indexed_count, COMMITS as u64);
+    assert_eq!(complete.total_count, Some(COMMITS as u64));
+
+    let range = fixture
+        .read(ReadOperation::CommitRange {
+            snapshot: snapshot.clone(),
+            start: 0,
+            count: COMMITS as u32,
+        })
+        .await
+        .unwrap()
+        .into_commit_range()
+        .unwrap();
+    assert_eq!(range.nodes.len(), COMMITS, "the whole indexed extent must be readable");
+    assert_eq!(range.start, 0);
+    assert_eq!(range.indexed_count, COMMITS as u64);
+    assert!(range.is_complete);
+    let observed: BTreeSet<String> = range.nodes.iter().map(|node| node.sha.clone()).collect();
+    assert_eq!(observed.len(), COMMITS, "indexed rows must not repeat a commit");
+    assert_eq!(observed, expected);
+
+    let mut positions = Vec::new();
+    for (ordinal, node) in range.nodes.iter().enumerate() {
+        let position = fixture
+            .read(ReadOperation::CommitPosition {
+                snapshot: snapshot.clone(),
+                sha: node.sha.clone(),
+            })
+            .await
+            .unwrap()
+            .into_commit_position()
+            .unwrap();
+        positions.push((position, Some(ordinal as u64)));
+    }
+    assert_eq!(positions.len(), COMMITS);
+    assert!(
+        positions.iter().all(|(actual, expected)| actual == expected),
+        "each indexed ordinal must resolve its own commit: {positions:?}"
+    );
+
+    let absent = fixture
+        .read(ReadOperation::CommitPosition {
+            snapshot: snapshot.clone(),
+            sha: ABSENT_SHA.to_owned(),
+        })
+        .await
+        .unwrap()
+        .into_commit_position()
+        .unwrap();
+    assert_eq!(absent, None);
+
+    let events = fixture.events.lock().unwrap().clone();
+    assert!(!events.is_empty(), "ingestion must publish real progress");
+    assert!(events.iter().all(|token| *token == snapshot));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_session_owner_cannot_reach_another_owners_indexed_worker() {
+    let fixture = Fixture::build();
+    let started = fixture
+        .owned_read(
+            OWNER_A,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    let snapshot = started.snapshot.clone();
+    assert!(!snapshot.is_empty());
+
+    let owner_progress = fixture
+        .owned_read(OWNER_A, ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() })
+        .await
+        .unwrap()
+        .into_commit_index_progress()
+        .unwrap();
+    assert_eq!(owner_progress.snapshot, snapshot, "the owning session must keep reading its index");
+
+    let foreign = vec![
+        fixture
+            .owned_read(OWNER_B, ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() })
+            .await,
+        fixture
+            .owned_read(
+                OWNER_B,
+                ReadOperation::CommitRange { snapshot: snapshot.clone(), start: 0, count: 1 },
+            )
+            .await,
+        fixture
+            .owned_read(
+                OWNER_B,
+                ReadOperation::CommitPosition {
+                    snapshot: snapshot.clone(),
+                    sha: ABSENT_SHA.to_owned(),
+                },
+            )
+            .await,
+    ];
+    assert_eq!(foreign.len(), 3, "every borrowed-snapshot operation must be attempted");
+    assert!(
+        foreign.iter().all(Result::is_err),
+        "a copied snapshot token must not read another owner's index"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invalid_indexed_requests_are_refused_before_repository_admission() {
+    let fixture = Fixture::build();
+    let ungranted = tempfile::tempdir().unwrap();
+    let ungranted_path = ungranted.path().canonicalize().unwrap();
+    git(&ungranted_path, &["init", "-b", "main"]);
+
+    let malformed = vec![
+        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 0 },
+        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 5001 },
+        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: u64::MAX, count: 1 },
+        ReadOperation::CommitIndexProgress { snapshot: String::new() },
+        ReadOperation::CommitPosition {
+            snapshot: "snapshot".to_owned(),
+            sha: "not-a-sha".to_owned(),
+        },
+    ];
+    let mut refusals = Vec::new();
+    for operation in malformed {
+        refusals.push(
+            execute_read(
+                Arc::clone(&fixture.scope),
+                &fixture.scheduler,
+                fixture.services.clone(),
+                ungranted_path.clone(),
+                operation,
+                None,
+            )
+            .await,
+        );
+    }
+    assert_eq!(refusals.len(), 5, "every malformed request must be attempted");
+    assert!(
+        refusals.iter().all(|outcome| matches!(outcome, Err(Error::Validation { .. }))),
+        "wire validation must precede admission: {refusals:?}"
+    );
+
+    let admitted = execute_read(
+        Arc::clone(&fixture.scope),
+        &fixture.scheduler,
+        fixture.services.clone(),
+        ungranted_path,
+        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 1 },
+        None,
+    )
+    .await;
+    assert!(
+        matches!(admitted, Err(Error::RepositoryNotInSession { .. })),
+        "a well formed request on an ungranted repository must reach the grant refusal"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn indexed_reads_refuse_when_no_history_service_is_supplied() {
+    let fixture = Fixture::build();
+    let bare = ReadServices::default();
+    let operations = vec![
+        ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        ReadOperation::CommitIndexProgress { snapshot: "snapshot".to_owned() },
+        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 1 },
+        ReadOperation::CommitPosition {
+            snapshot: "snapshot".to_owned(),
+            sha: ABSENT_SHA.to_owned(),
+        },
+    ];
+    let mut refusals = Vec::new();
+    for operation in operations {
+        refusals.push(
+            execute_read(
+                Arc::clone(&fixture.scope),
+                &fixture.scheduler,
+                bare.clone(),
+                fixture.path.clone(),
+                operation,
+                None,
+            )
+            .await,
+        );
+    }
+    assert_eq!(refusals.len(), 4);
+    assert!(
+        refusals.iter().all(|outcome| matches!(outcome, Err(Error::Ipc { .. }))),
+        "an absent index service is a typed failure, never an empty success: {refusals:?}"
+    );
+
+    let status = execute_read(
+        Arc::clone(&fixture.scope),
+        &fixture.scheduler,
+        bare,
+        fixture.path.clone(),
+        ReadOperation::Status {},
+        None,
+    )
+    .await
+    .unwrap()
+    .into_status()
+    .unwrap();
+    assert!(status.head.is_some(), "the ordinary read control must still succeed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_an_owner_joins_its_worker_before_a_replacement_is_admitted() {
+    let fixture = Fixture::build();
+    let started = fixture
+        .owned_read(
+            OWNER_A,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    let snapshot = started.snapshot.clone();
+
+    let history = fixture.history();
+    tokio::task::spawn_blocking(move || history.stop_owner_scope(SCOPE_A)).await.unwrap().unwrap();
+
+    let orphaned = fixture
+        .owned_read(OWNER_A, ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() })
+        .await;
+    assert!(orphaned.is_err(), "a joined owner keeps no live snapshot");
+
+    let restarted = fixture
+        .owned_read(
+            OWNER_A,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await
+        .unwrap()
+        .into_commit_index_status()
+        .unwrap();
+    assert_eq!(restarted.snapshot, snapshot, "the same refs must capture the same snapshot");
+    let complete = owned_completed(&fixture, OWNER_A, &snapshot).await;
+    assert_eq!(complete.indexed_count, COMMITS as u64);
+}

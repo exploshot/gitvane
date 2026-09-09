@@ -37,6 +37,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         graph_pages: Some(Arc::new(Mutex::new(
             git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
         ))),
+        history_index: None,
     };
     let target = DiffTarget::WorkdirToIndex;
     let file = execute_read(

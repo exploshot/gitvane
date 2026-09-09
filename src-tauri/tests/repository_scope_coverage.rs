@@ -33,6 +33,9 @@ const VIEW_STATE_COMMAND: &str = "save_worktree_view_state";
 
 const REGISTERED_COMMAND_FLOOR: usize = 68;
 const SCOPED_COMMAND_FLOOR: usize = 59;
+const READ_REGISTRY_COMMANDS: usize = 26;
+const TYPED_READ_COMMANDS: usize = 22;
+const INDEXED_HISTORY_COMMANDS: usize = 4;
 
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 10] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
@@ -960,7 +963,11 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         })
         .flatten()
         .collect();
-    assert_eq!(variants.len(), 22, "read registry must contain the reviewed read family");
+    assert_eq!(
+        variants.len(),
+        READ_REGISTRY_COMMANDS,
+        "read registry must contain the reviewed read family"
+    );
     for helper in ["dispatch_read", "graph_page"] {
         assert!(matches!(functions[helper].vis, syn::Visibility::Inherited));
     }
@@ -1012,31 +1019,70 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     }
     let command_names = registry_command_names(&file, "ReadOperation");
     assert_eq!(command_names.keys().cloned().collect::<BTreeSet<_>>(), variants);
+    let universe = universe();
     let mut covered = BTreeSet::new();
     let mut operations = BTreeSet::new();
-    for (name, (_, block)) in universe().commands {
+    for (name, (_, block)) in &universe.commands {
         let mut calls = OrderedReadCalls::default();
-        calls.visit_block(&block);
+        calls.visit_block(block);
         if calls.calls.iter().any(|call| call == "run_repository_read") {
             assert_eq!(calls.variants.len(), 1, "{name} must select one typed operation");
             let variant = calls.variants.iter().next().unwrap();
             assert_eq!(
                 command_names.get(variant),
-                Some(&name),
+                Some(name),
                 "{name} dispatches the wrong typed operation {variant}"
             );
-            covered.insert(name);
+            covered.insert(name.clone());
             operations.extend(calls.variants);
         }
     }
-    assert_eq!(operations, variants);
-    assert_eq!(covered.len(), 22);
+    assert_eq!(operations.len(), TYPED_READ_COMMANDS, "typed read dispatch population changed");
+    assert_eq!(covered.len(), TYPED_READ_COMMANDS);
+    let indexed: BTreeSet<String> = variants.difference(&operations).cloned().collect();
+    assert_eq!(
+        indexed.len(),
+        INDEXED_HISTORY_COMMANDS,
+        "read variants outside typed command dispatch are {indexed:?}; every remaining variant \
+         must be an indexed-history operation served through the admitted history adapter"
+    );
+    for variant in &indexed {
+        let name = command_names
+            .get(variant)
+            .unwrap_or_else(|| panic!("{variant} has no registered command name"));
+        let (signature, block) = universe
+            .commands
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} is not a registered command"));
+        assert!(takes_repository_path(signature), "{name} must be repository scoped");
+        assert!(
+            EngineScan::of_block(block).dispatches,
+            "{name} must retain the ordinary grant chokepoint"
+        );
+        let calls = history_call_names(block);
+        assert!(
+            calls.contains("run_admitted_history_status") || calls.contains("run_history_query"),
+            "{name} serves {variant} and must route through the admitted history adapter"
+        );
+        assert!(
+            !calls.contains("run_repository_read"),
+            "{name} was counted as an admitted history path yet also dispatches a typed read"
+        );
+        assert!(covered.insert(name.clone()), "{name} is covered twice");
+    }
+    assert_eq!(
+        operations.union(&indexed).cloned().collect::<BTreeSet<_>>(),
+        variants,
+        "every read variant must be reached by a typed command or the admitted history adapter"
+    );
+    assert_eq!(covered.len(), READ_REGISTRY_COMMANDS);
     covered
 }
 
 #[test]
 fn typed_reads_preserve_admission_before_dispatch() {
-    assert_eq!(verified_read_registry_commands().len(), 22);
+    assert_eq!(TYPED_READ_COMMANDS + INDEXED_HISTORY_COMMANDS, READ_REGISTRY_COMMANDS);
+    assert_eq!(verified_read_registry_commands().len(), READ_REGISTRY_COMMANDS);
     let dispatch = parse("src/ipc/dispatch.rs");
     let function = dispatch
         .items

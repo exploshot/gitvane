@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use shared_errors::Error;
+use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{execute_admitted_read, ReadOperation, ReadServices};
 use workspace_runtime::repository_scope::{
@@ -23,6 +24,7 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
         &scheduler,
         ReadServices::default(),
         original.clone(),
+        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(()),
@@ -37,6 +39,7 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
         &scheduler,
         ReadServices::default(),
         original,
+        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(()),
@@ -49,6 +52,7 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
         &scheduler,
         ReadServices::default(),
         fresh,
+        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(())
@@ -76,6 +80,7 @@ async fn session_checkpoint_refuses_before_reading_a_file() {
         &scheduler,
         ReadServices::default(),
         admission,
+        HistoryOwner::in_process(),
         ReadOperation::WorkingFile { path: "absent.txt".into() },
         None,
         || Err(Error::RepositoryNotInSession { path: None }),
@@ -102,6 +107,7 @@ async fn admission_from_another_runtime_cannot_authorize_a_read() {
         &GitScheduler::default(),
         ReadServices::default(),
         admission,
+        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(()),
@@ -138,7 +144,8 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     let pages = Arc::new(Mutex::new(
         git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
     ));
-    let services = ReadServices { graph_cache: None, graph_pages: Some(pages.clone()) };
+    let services =
+        ReadServices { graph_cache: None, graph_pages: Some(pages.clone()), history_index: None };
     let scheduler = GitScheduler::default();
     let operation = ReadOperation::GraphPage {
         request: GraphPageRequest { seed_filter: None, cursor: None, limit: 10 },
@@ -148,6 +155,7 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
         &scheduler,
         services.clone(),
         admission.clone(),
+        HistoryOwner::in_process(),
         operation.clone(),
         None,
         || Ok(()),
@@ -170,13 +178,22 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     acquired.await.unwrap();
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        execute_admitted_read(scope, &scheduler, services, admission, operation, None, move || {
-            if observed.fetch_add(1, Ordering::SeqCst) == 0 {
-                Ok(())
-            } else {
-                Err(Error::RepositoryNotInSession { path: None })
-            }
-        }),
+        execute_admitted_read(
+            scope,
+            &scheduler,
+            services,
+            admission,
+            HistoryOwner::in_process(),
+            operation,
+            None,
+            move || {
+                if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Ok(())
+                } else {
+                    Err(Error::RepositoryNotInSession { path: None })
+                }
+            },
+        ),
     )
     .await;
     release.send(()).unwrap();

@@ -574,7 +574,7 @@ mod dispatch {
     pub fn admit(repo: &str) -> Result<HistoryAdmission> {
         let scope = scope();
         let admission = Arc::new(scope.admit(Path::new(repo))?);
-        HistoryAdmission::new(scope, admission)
+        HistoryAdmission::new(scope, admission, HistoryOwner::in_process())
     }
     pub async fn admit_history(repo: String) -> Result<HistoryAdmission> {
         admit(&repo)
@@ -613,8 +613,12 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
             crate::repository_scope::GrantSource::UserDialog,
         )
         .unwrap();
-    let admitted =
-        HistoryAdmission::new(scope.clone(), Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let admitted = HistoryAdmission::new(
+        scope.clone(),
+        Arc::new(scope.admit(&path).unwrap()),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
     let database = tempfile::tempdir().unwrap();
     let db = Arc::new(store::open_or_create(&database.path().join("state.redb")).unwrap());
     let (entered, started) = tokio::sync::oneshot::channel();
@@ -689,10 +693,18 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
             )
             .unwrap();
     }
-    let admission =
-        HistoryAdmission::new(scope.clone(), Arc::new(scope.admit(&path).unwrap())).unwrap();
-    let foreign_admission =
-        HistoryAdmission::new(foreign.clone(), Arc::new(foreign.admit(&path).unwrap())).unwrap();
+    let admission = HistoryAdmission::new(
+        scope.clone(),
+        Arc::new(scope.admit(&path).unwrap()),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
+    let foreign_admission = HistoryAdmission::new(
+        foreign.clone(),
+        Arc::new(foreign.admit(&path).unwrap()),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
     let database = tempfile::tempdir().unwrap();
     let db = Arc::new(store::open_or_create(&database.path().join("state.redb")).unwrap());
     let service = HistoryIndexService::new(
@@ -750,8 +762,12 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
             crate::repository_scope::GrantSource::UserDialog,
         )
         .unwrap();
-    let fresh =
-        HistoryAdmission::new(scope.clone(), Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let fresh = HistoryAdmission::new(
+        scope.clone(),
+        Arc::new(scope.admit(&path).unwrap()),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
     for authority in [&admission, &fresh] {
         failures.push(service.progress(authority, &token).unwrap_err());
         failures.push(service.range(authority, &token, 0, 1).unwrap_err());

@@ -102,7 +102,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::open_repository,
             ipc::list_repository_grants,
             ipc::revoke_repository_grant,
+            remote_connections::register_window,
+            remote_connections::connect,
+            remote_connections::close_window,
         ])
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
+        .typ::<shared_types::remote_connect::RemoteConnectIntent>()
 }

@@ -8,15 +8,18 @@ use providers_remote::{
 };
 use shared_errors::{Error, RemoteConnectError as ConnectError, RemoteConnectPhase};
 use shared_types::remote_connect::{
-    RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent, REMOTE_REPOSITORY_EVENT,
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
+    REMOTE_REPOSITORY_EVENT,
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
-use tauri::Emitter;
+use tauri::{Emitter, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+use crate::error::IpcError;
 
 const MAX_CONNECTIONS: usize = 16;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
@@ -498,6 +501,60 @@ fn transport(reason: &'static str) -> Error {
 }
 fn refused(reason: &'static str) -> ConnectError {
     ConnectError::Protocol(transport(reason))
+}
+
+fn ipc_error(error: ConnectError) -> IpcError {
+    IpcError::from(Error::Ipc { detail: error.to_string() })
+}
+
+#[derive(Default)]
+pub struct RemoteWindowRegistry(Mutex<HashMap<String, service::RegisteredRemoteWindow>>);
+impl RemoteWindowRegistry {
+    fn insert(&self, label: String, window: service::RegisteredRemoteWindow) -> Result<()> {
+        lock(&self.0)?.insert(label, window);
+        Ok(())
+    }
+    fn get(&self, label: &str) -> Result<service::RegisteredRemoteWindow> {
+        lock(&self.0)?.get(label).cloned().ok_or_else(|| refused("remote window not registered"))
+    }
+    fn remove(&self, label: &str) -> Result<service::RegisteredRemoteWindow> {
+        lock(&self.0)?.remove(label).ok_or_else(|| refused("remote window not registered"))
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn register_window(
+    window: tauri::Window,
+    service: State<'_, service::RemoteConnectionService>,
+    registry: State<'_, RemoteWindowRegistry>,
+) -> std::result::Result<(), IpcError> {
+    let label = window.label().to_owned();
+    let registered = service.inner().register_window(window).await.map_err(ipc_error)?;
+    registry.inner().insert(label, registered).map_err(ipc_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn connect(
+    window: tauri::Window,
+    intent: RemoteConnectIntent,
+    service: State<'_, service::RemoteConnectionService>,
+    registry: State<'_, RemoteWindowRegistry>,
+) -> std::result::Result<RemoteConnectionCatalog, IpcError> {
+    let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
+    service.inner().connect(&registered, intent).await.map_err(ipc_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn close_window(
+    window: tauri::Window,
+    service: State<'_, service::RemoteConnectionService>,
+    registry: State<'_, RemoteWindowRegistry>,
+) -> std::result::Result<(), IpcError> {
+    let registered = registry.inner().remove(window.label()).map_err(ipc_error)?;
+    service.inner().close_window(&registered).await.map_err(ipc_error)
 }
 
 #[cfg(test)]

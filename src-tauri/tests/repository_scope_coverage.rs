@@ -30,6 +30,15 @@ const CHOKEPOINTS: [&str; 6] = [
     "run_history_query",
 ];
 const VIEW_STATE_COMMAND: &str = "save_worktree_view_state";
+const ENDPOINT_DISPATCH_MODULE: &str = "src/ipc/dispatch.rs";
+const REPOSITORY_ENDPOINT_TYPE: &str = "RepositoryEndpoint";
+const LOCAL_ENDPOINT_VARIANT: &str = "Local";
+const REMOTE_ENDPOINT_VARIANT: &str = "Remote";
+const PARSE_REPOSITORY_ENDPOINT: &str = "parse_repository_endpoint";
+const REMOTE_UNSUPPORTED_ERROR_CONSTRUCTOR: &str = "Err";
+const REMOTE_ENDPOINT_DISPATCH_SITE_FLOOR: usize = 4;
+const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] =
+    ["identity_on", "run_repository_read", "run_repository_mutation", "run_repository_transport"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 68;
 const SCOPED_COMMAND_FLOOR: usize = 59;
@@ -713,6 +722,127 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
              can no longer tell a chokepoint bypass from an unrelated call"
         );
     }
+}
+
+fn match_scrutinee_call_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Try(inner) => match_scrutinee_call_name(&inner.expr),
+        Expr::Call(call) => called_name(&call.func),
+        _ => None,
+    }
+}
+
+fn variant_pattern_name(pattern: &syn::Pat) -> Option<String> {
+    match pattern {
+        syn::Pat::Struct(pattern) => pattern.path.segments.last().map(|s| s.ident.to_string()),
+        syn::Pat::TupleStruct(pattern) => pattern.path.segments.last().map(|s| s.ident.to_string()),
+        syn::Pat::Path(pattern) => pattern.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    }
+}
+
+fn tail_return_call(expr: &Expr) -> Option<&syn::ExprCall> {
+    match expr {
+        Expr::Return(ret) => match ret.expr.as_deref() {
+            Some(Expr::Call(call)) => Some(call),
+            _ => None,
+        },
+        Expr::Block(block) => match block.block.stmts.last() {
+            Some(syn::Stmt::Expr(inner, _)) => tail_return_call(inner),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn arm_returns_remote_unsupported_error(arm: &syn::Arm) -> bool {
+    tail_return_call(&arm.body).is_some_and(|call| {
+        called_name(&call.func).as_deref() == Some(REMOTE_UNSUPPORTED_ERROR_CONSTRUCTOR)
+    })
+}
+
+#[derive(Default)]
+struct EndpointMatchSites {
+    matches: Vec<syn::ExprMatch>,
+}
+impl<'ast> Visit<'ast> for EndpointMatchSites {
+    fn visit_expr_match(&mut self, node: &'ast syn::ExprMatch) {
+        if match_scrutinee_call_name(&node.expr).as_deref() == Some(PARSE_REPOSITORY_ENDPOINT) {
+            self.matches.push(node.clone());
+        }
+        syn::visit::visit_expr_match(self, node);
+    }
+}
+
+#[test]
+fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport() {
+    let source = parse(ENDPOINT_DISPATCH_MODULE);
+    let functions: BTreeMap<String, &syn::ItemFn> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect();
+    assert!(functions.len() >= 10, "dispatch functions unexpectedly disappeared");
+
+    let mut sites: BTreeSet<String> = BTreeSet::new();
+    for (name, function) in &functions {
+        let mut scan = EndpointMatchSites::default();
+        scan.visit_block(&function.block);
+        for endpoint_match in &scan.matches {
+            assert_eq!(
+                endpoint_match.arms.len(),
+                2,
+                "{name} matches {PARSE_REPOSITORY_ENDPOINT} with {} arms; {LOCAL_ENDPOINT_VARIANT} \
+                 and {REMOTE_ENDPOINT_VARIANT} must each be named explicitly so a local repository \
+                 path can never fall through to the remote daemon transport by omission",
+                endpoint_match.arms.len()
+            );
+            let variants: BTreeSet<String> = endpoint_match
+                .arms
+                .iter()
+                .filter_map(|arm| variant_pattern_name(&arm.pat))
+                .collect();
+            assert_eq!(
+                variants,
+                BTreeSet::from([
+                    LOCAL_ENDPOINT_VARIANT.to_owned(),
+                    REMOTE_ENDPOINT_VARIANT.to_owned()
+                ]),
+                "{name} must branch on {REPOSITORY_ENDPOINT_TYPE}::{LOCAL_ENDPOINT_VARIANT} and \
+                 {REPOSITORY_ENDPOINT_TYPE}::{REMOTE_ENDPOINT_VARIANT} explicitly rather than a \
+                 wildcard arm that could silently route a local path through remote transport"
+            );
+            let remote_arm = endpoint_match
+                .arms
+                .iter()
+                .find(|arm| {
+                    variant_pattern_name(&arm.pat).as_deref() == Some(REMOTE_ENDPOINT_VARIANT)
+                })
+                .expect("remote arm located by the variant check above");
+            assert!(
+                arm_returns_remote_unsupported_error(remote_arm),
+                "{name} must refuse a {REMOTE_ENDPOINT_VARIANT} endpoint with an explicit typed \
+                 error rather than falling through to the local dispatch path"
+            );
+            sites.insert(name.clone());
+        }
+    }
+    assert!(
+        sites.len() >= REMOTE_ENDPOINT_DISPATCH_SITE_FLOOR,
+        "only {} dispatch functions branch explicitly on {REPOSITORY_ENDPOINT_TYPE}; expected at \
+         least {REMOTE_ENDPOINT_DISPATCH_SITE_FLOOR} named in REMOTE_ENDPOINT_DISPATCH_SITES so a \
+         local repository path cannot silently gain remote daemon routing",
+        sites.len()
+    );
+    assert_eq!(
+        sites,
+        REMOTE_ENDPOINT_DISPATCH_SITES.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>(),
+        "the set of dispatch functions that branch explicitly on {REPOSITORY_ENDPOINT_TYPE} moved; \
+         update REMOTE_ENDPOINT_DISPATCH_SITES deliberately rather than letting this drift"
+    );
 }
 
 fn history_call_names(block: &syn::Block) -> BTreeSet<String> {

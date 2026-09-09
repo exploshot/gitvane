@@ -537,6 +537,19 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
 }
 
 #[tokio::test]
+async fn remote_command_refuses_local_endpoint() {
+    let registry = RemoteConnections::default();
+    let (owner, _emitted) = window();
+    let operation = RepositoryOperation::Read(ReadOperation::Branches {});
+    let error = registry.request(&owner, "/local/repository", operation).await;
+    let Err(error) = error else { panic!("local endpoint must be refused before routing") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "local endpoint cannot use remote routing");
+}
+
+#[tokio::test]
 async fn dropping_uncommitted_publication_retires_routes_and_keeps_cleanup_owned() {
     let Fixture { root, server, owned, .. } = Fixture::new().await;
     let registry = RemoteConnections::default();

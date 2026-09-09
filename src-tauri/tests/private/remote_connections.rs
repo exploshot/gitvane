@@ -790,12 +790,17 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
     })
     .await
     .unwrap();
-    assert!(matches!(
-        registry
-            .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
-            .await,
-        Err(Error::RemoteTransport { reason: "remote endpoint not registered" })
-    ));
+    let refused = registry
+        .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await;
+    let refusal = match refused {
+        Err(error) => error,
+        Ok(_) => panic!("a retired endpoint cannot route"),
+    };
+    assert!(
+        matches!(refusal, Error::RemoteTransport { reason: "remote endpoint not registered" }),
+        "actual refusal after retirement: {refusal:?}"
+    );
     assert!(matches!(registry.reap_finished().await, Err(ConnectError::SupervisorStopped)));
     assert!(lock(&registry.state).unwrap().sessions.is_empty());
     assert!(lock(&registry.state).unwrap().endpoints.is_empty());

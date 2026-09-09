@@ -182,8 +182,8 @@ fn artifact_verification_refuses_relative_parent_and_symlink_directory_component
     assert_eq!(*operation, "open_directory");
     assert_eq!(
         source.raw_os_error(),
-        Some(rustix::io::Errno::LOOP.raw_os_error()),
-        "actual errno for a symlinked directory component: {source:?}"
+        Some(rustix::io::Errno::NOTDIR.raw_os_error()),
+        "a symlinked directory component must be refused unfollowed: {source:?}"
     );
     assert!(matches!(
         verify_daemon_artifact_bundle(&parent.join("linked/child"), TARGET, VERSION),

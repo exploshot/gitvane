@@ -3,9 +3,9 @@ use providers::contract::identity::ProviderKind;
 use providers::oauth::code::{parse_callback, Callback, CallbackOutcome, MAX_CODE_BYTES};
 use providers::oauth::config::{
     availability, client_id_variable, domain_kind, scopes_for, wire_kind, OAuthClientConfig,
-    GITHUB_CLIENT_ID_VARIABLE, GITHUB_DEVICE_CODE_URL, GITHUB_SCOPES, GITHUB_TOKEN_URL,
-    GITLAB_AUTHORIZE_URL, GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES, GITLAB_REDIRECT_URI,
-    GITLAB_SCOPES, GITLAB_TOKEN_URL, MAX_CLIENT_ID_BYTES,
+    GITHUB_CLIENT_ID_VARIABLE, GITHUB_DEVICE_CODE_URL, GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES,
+    GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL, GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES,
+    GITLAB_REDIRECT_URI, GITLAB_SCOPES, GITLAB_TOKEN_URL, MAX_CLIENT_ID_BYTES,
 };
 use providers::oauth::form::{encode_form, endpoint, MAX_OAUTH_REQUEST_BYTES};
 use providers::oauth::grant::{parse_scopes, provider_error_code, GrantedToken, MAX_SCOPE_COUNT};
@@ -15,6 +15,7 @@ use providers::oauth::secret::{
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use shared_errors::Error;
 use shared_types::provider::{ProviderOAuthGrant, ProviderScopeProfile};
 
 const ACCESS: &str = "fixture-access-never-live";
@@ -331,8 +332,9 @@ fn malformed_runtime_client_configuration_never_falls_back_to_a_build_identifier
     )
     .unwrap();
     assert_eq!(absent.client_id(), "build-client");
-    let values = [String::new(), "bad client".to_owned()];
-    assert_eq!(values.len(), 2);
+    let long_client_id = "x".repeat(MAX_CLIENT_ID_BYTES + 1);
+    let values = ["bad client".to_owned(), long_client_id, String::new(), "   ".to_owned()];
+    assert_eq!(values.len(), 4);
     for value in values {
         assert!(resolve_client_id(ProviderKind::GitHub, Ok(value), Some("build-client")).is_err());
     }
@@ -346,6 +348,73 @@ fn malformed_runtime_client_configuration_never_falls_back_to_a_build_identifier
             Some("build-client")
         )
         .is_err());
+    }
+}
+
+#[test]
+fn client_id_resolution_order_is_runtime_then_build_then_default() {
+    use providers::oauth::config::resolve_client_id;
+    let runtime_wins = resolve_client_id(
+        ProviderKind::GitHub,
+        Ok("runtime-client".to_owned()),
+        Some("build-client"),
+    )
+    .unwrap();
+    assert_eq!(runtime_wins.client_id(), "runtime-client");
+
+    let build_wins = resolve_client_id(
+        ProviderKind::GitHub,
+        Err(std::env::VarError::NotPresent),
+        Some("build-client"),
+    )
+    .unwrap();
+    assert_eq!(build_wins.client_id(), "build-client");
+
+    let default_wins =
+        resolve_client_id(ProviderKind::GitHub, Err(std::env::VarError::NotPresent), None).unwrap();
+    assert_eq!(default_wins.client_id(), GITHUB_REGISTERED_CLIENT_ID);
+}
+
+#[test]
+fn blank_runtime_value_is_rejected_even_with_a_present_build_value() {
+    use providers::oauth::config::resolve_client_id;
+    let blank_runtime_present_build =
+        resolve_client_id(ProviderKind::GitHub, Ok(String::new()), Some("build-client"));
+    assert!(blank_runtime_present_build.is_err());
+
+    let whitespace_runtime_present_build =
+        resolve_client_id(ProviderKind::GitHub, Ok("   ".to_owned()), Some("build-client"));
+    assert!(whitespace_runtime_present_build.is_err());
+}
+
+#[test]
+fn blank_build_value_falls_through_to_the_registered_default_when_runtime_is_absent() {
+    use providers::oauth::config::resolve_client_id;
+    let absent_runtime_empty_build =
+        resolve_client_id(ProviderKind::GitHub, Err(std::env::VarError::NotPresent), Some(""))
+            .unwrap();
+    assert_eq!(absent_runtime_empty_build.client_id(), GITHUB_REGISTERED_CLIENT_ID);
+
+    let absent_runtime_whitespace_build =
+        resolve_client_id(ProviderKind::GitHub, Err(std::env::VarError::NotPresent), Some("   "))
+            .unwrap();
+    assert_eq!(absent_runtime_whitespace_build.client_id(), GITHUB_REGISTERED_CLIENT_ID);
+}
+
+#[test]
+fn registered_github_default_matches_the_ngg_200_oauth_app_registration() {
+    assert_eq!(GITHUB_REGISTERED_CLIENT_ID, "Ov23li2yX3NP5zLS3onW");
+}
+
+#[test]
+fn gitlab_has_no_compiled_in_default_and_stays_unconfigured_without_registration() {
+    use providers::oauth::config::{not_configured_detail, resolve_client_id};
+    let result = resolve_client_id(ProviderKind::GitLab, Err(std::env::VarError::NotPresent), None);
+    match result {
+        Err(Error::Provider { detail, .. }) => {
+            assert_eq!(detail, not_configured_detail(ProviderKind::GitLab))
+        }
+        other => panic!("expected NOT_CONFIGURED_GITLAB provider error, got {other:?}"),
     }
 }
 

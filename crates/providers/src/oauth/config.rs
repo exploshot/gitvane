@@ -9,6 +9,9 @@ use crate::contract::identity::ProviderKind;
 pub const GITHUB_CLIENT_ID_VARIABLE: &str = "GITVANE_GITHUB_CLIENT_ID";
 pub const GITLAB_CLIENT_ID_VARIABLE: &str = "GITVANE_GITLAB_CLIENT_ID";
 
+// Registered GitVane GitHub OAuth App client ID, see NGG-200.
+pub const GITHUB_REGISTERED_CLIENT_ID: &str = "Ov23li2yX3NP5zLS3onW";
+
 pub const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 pub const GITHUB_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 pub const GITHUB_VERIFICATION_URL: &str = "https://github.com/login/device";
@@ -159,28 +162,43 @@ pub fn resolve_client_id(
     runtime: std::result::Result<String, std::env::VarError>,
     build: Option<&str>,
 ) -> Result<OAuthClientConfig> {
-    let raw = match runtime {
-        Ok(value) => value,
-        Err(std::env::VarError::NotPresent) => build
-            .ok_or_else(|| Error::Provider {
-                provider: kind.label().to_owned(),
-                detail: not_configured_detail(kind).to_owned(),
-            })?
-            .to_owned(),
+    let runtime_value = match runtime {
+        Ok(value) if !value.trim().is_empty() => Some(value),
+        Ok(_) => return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() }),
+        Err(std::env::VarError::NotPresent) => None,
         Err(std::env::VarError::NotUnicode(_)) => {
             return Err(Error::Validation { reason: INVALID_CLIENT_ID.to_owned() })
         }
     };
-    OAuthClientConfig::new(kind, &raw)
+    if let Some(raw) = runtime_value {
+        return OAuthClientConfig::new(kind, &raw);
+    }
+    if let Some(raw) = non_blank(build) {
+        return OAuthClientConfig::new(kind, raw);
+    }
+    match default_client_id(kind) {
+        Some(default) => OAuthClientConfig::new(kind, default),
+        None => Err(Error::Provider {
+            provider: kind.label().to_owned(),
+            detail: not_configured_detail(kind).to_owned(),
+        }),
+    }
+}
+
+fn non_blank(value: Option<&str>) -> Option<&str> {
+    value.filter(|raw| !raw.trim().is_empty())
 }
 
 fn build_client_id(kind: ProviderKind) -> Option<&'static str> {
-    let value = match kind {
+    match kind {
         ProviderKind::GitHub => BUILD_GITHUB_CLIENT_ID,
         ProviderKind::GitLab => BUILD_GITLAB_CLIENT_ID,
-    }?;
-    if value.trim().is_empty() {
-        return None;
     }
-    Some(value)
+}
+
+fn default_client_id(kind: ProviderKind) -> Option<&'static str> {
+    match kind {
+        ProviderKind::GitHub => Some(GITHUB_REGISTERED_CLIENT_ID),
+        ProviderKind::GitLab => None,
+    }
 }

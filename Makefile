@@ -93,6 +93,11 @@ test-daemon-bootstrap-contract: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) daemon-bootstrap-contract --source=.
 
+.PHONY: test-runtime-ownership
+test-runtime-ownership: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) runtime-ownership-tests --source=.
+
 test-fe:
 	$(DAGGER_RUN) vitest --source=.
 

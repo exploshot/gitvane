@@ -798,3 +798,154 @@ async fn mutation_rejected_before_send_is_known_not_submitted() -> TestResult {
     timeout(WAIT, task).await???;
     Ok(())
 }
+
+#[tokio::test]
+async fn shutdown_joins_driver_and_settles_admitted_read() -> TestResult {
+    let state = Arc::new(State::default());
+    let (mut client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let mut invalidations = client.take_invalidations().ok_or("missing invalidations")?;
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let request = tokio::spawn(async move {
+        caller
+            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 41 })
+            .await
+    });
+    count(&state.started, 1).await?;
+    let shutdown = timeout(WAIT, client.shutdown()).await;
+    let response = timeout(WAIT, request).await;
+    let disconnected = timeout(WAIT, invalidations.next()).await;
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    timeout(WAIT, server_task).await???;
+    shutdown??;
+    assert!(response??.is_err());
+    assert!(disconnected?.is_err());
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.sessions.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_preserves_attempted_mutation_outcome_unknown() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
+    let client = Arc::new(client);
+    let caller = Arc::clone(&client);
+    let request = tokio::spawn(async move {
+        caller
+            .request(
+                RemoteGrantId::try_from(GRANT.to_owned())?,
+                Operation::HeldMutation { value: 42 },
+            )
+            .await
+    });
+    count(&state.started, 1).await?;
+    let shutdown = timeout(WAIT, client.shutdown()).await;
+    let response = timeout(WAIT, request).await;
+    let finished_at_client_join = state.finished.load(Ordering::SeqCst);
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    timeout(WAIT, server_task).await???;
+    shutdown??;
+    assert_unknown(response???);
+    assert_eq!(finished_at_client_join, 0);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn close_remains_enqueue_only_and_shutdown_observes_it() -> TestResult {
+    let state = Arc::new(State::default());
+    let (client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
+    assert_eq!(
+        value(
+            client
+                .request(
+                    RemoteGrantId::try_from(GRANT.to_owned())?,
+                    Operation::Immediate { value: 43 }
+                )
+                .await?
+        )?,
+        43
+    );
+    client.close().await?;
+    timeout(WAIT, client.shutdown()).await??;
+    timeout(WAIT, server_task).await???;
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    assert_eq!(state.finished.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        client.shutdown().await,
+        Err(Error::RemoteTransport { reason: "client driver already observed" })
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult {
+    use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+    use shared_types::remote_codec::{decode_hello, encode_welcome};
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let server_task = tokio::spawn(async move {
+        let mut socket = tokio_tungstenite::accept_async(server_stream).await.expect("upgrade");
+        let text = socket
+            .next()
+            .await
+            .expect("hello frame")
+            .expect("hello read")
+            .into_text()
+            .expect("text hello");
+        let hello = decode_hello(text.as_bytes()).expect("valid hello");
+        let welcome = ServerWelcome {
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            client_nonce: hello.client_nonce.clone(),
+            session_id: RemoteSessionId::try_from("shutdown-session".to_owned()).expect("session"),
+            incarnation: RemoteIncarnationId::try_from("shutdown-incarnation".to_owned())
+                .expect("incarnation"),
+            daemon_version: ProtocolText::try_from("fixture".to_owned()).expect("version"),
+            request_bytes: limits().request_bytes,
+            response_bytes: limits().response_bytes,
+        };
+        let catalog = RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            repositories: vec![GrantedRepository {
+                grant_id: RemoteGrantId::try_from(GRANT.to_owned()).expect("grant"),
+                label: ProtocolText::try_from("Populated fixture".to_owned()).expect("label"),
+            }],
+        };
+        catalog.validate().expect("valid populated catalog");
+        assert_eq!(catalog.repositories.len(), 1);
+        socket
+            .send(Message::Text(
+                String::from_utf8(encode_welcome(&welcome, &hello).expect("welcome encoding"))
+                    .expect("utf8")
+                    .into(),
+            ))
+            .await
+            .expect("welcome write");
+        socket
+            .send(Message::Text(serde_json::to_string(&catalog).expect("catalog encoding").into()))
+            .await
+            .expect("catalog write");
+        socket.send(Message::Text("{}".into())).await.expect("malformed frame write");
+        let _closed = timeout(WAIT, socket.next()).await;
+    });
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        client_stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    let mut events = client.take_invalidations().ok_or("missing invalidations")?;
+    assert!(timeout(WAIT, events.next()).await?.is_err());
+    let result = timeout(WAIT, client.shutdown()).await?;
+    timeout(WAIT, server_task).await??;
+    assert!(matches!(result, Err(Error::RemoteTransport { reason: "invalid server envelope" })));
+    Ok(())
+}

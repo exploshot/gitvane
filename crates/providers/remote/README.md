@@ -1,4 +1,4 @@
-# Headless remote read transport
+# Headless remote transport
 
 This provider-layer crate exposes an authenticated WebSocket connection over an already-connected,
 same-user Unix domain socket. It neither binds a public TCP listener nor enables a desktop remote
@@ -9,7 +9,7 @@ Authentication happens during HTTP upgrade. The JSON hello and session identifie
 protocol messages to that authenticated connection. The pinned tungstenite handshake parser limits
 HTTP headers to 64 KiB; handshake and write deadlines also bound stalled peers.
 
-`ReadHandler` is a read-only integration boundary. Its session callbacks must be nonblocking;
+`ReadHandler` is the repository operation integration boundary. Its session callbacks must be nonblocking;
 `session_closed` must revoke session-owned grants and cannot fail. `resolve_grant` must resolve a
 session/incarnation-bound opaque grant to an existing admission, and `execute` must use that original
 admission and revalidate it inside the scheduled worker. Looking up a path and issuing a fresh
@@ -18,8 +18,32 @@ admission would permit a stale grant to inherit a later enrollment.
 Handlers must connect `Cancellation` to the runtime scheduler's job cancellation. Dropping the
 transport does not prove a blocking read stopped. Global count and byte permits remain owned by
 the spawned handler until it actually finishes, including after disconnect. The handler is never
-aborted by the transport. No mutation dispatch, reconnect, or automatic request replay is exposed.
+aborted by the transport. An attempted mutation whose outcome cannot be confirmed returns
+`OutcomeUnknown`; the client does not automatically replay it.
 
-The runtime read registry should supply the operation and result types, including its operation
-match check. Bootstrap, daemon process lifecycle, admission mapping, desktop dispatch, invalidation
-events and remote workspace UI remain separate integration work.
+The runtime registry supplies operation and result types, including their operation match check.
+Desktop connection ownership, dispatch and remote workspace UI remain separate integration work.
+
+`RemoteClient::close` enqueues a close request. `shutdown` retains and joins the socket driver,
+preserving its original error and settling pending replies. Cancelling a shutdown waiter leaves the
+handle available to a later waiter; only one caller observes the terminal result. Client shutdown
+does not establish that remote workers have drained.
+
+`SshDaemonLauncher` starts an actually prepared daemon with `--serve-owned`, retains its stdin owner
+channel, continuously drains bounded output and supervises the direct SSH child. Starting it is not
+authenticated readiness. Explicit shutdown sends owner EOF and observes exit and pipe cleanup; a
+forced exit or timeout reports uncertainty. Drop requests cleanup on the live Tokio runtime but
+cannot report completion. A timed-out observer leaves the supervisor responsible for reaping;
+there is no OS-level bounded-reaping guarantee.
+
+The native musl `ssh_owned_process` test composes real preparation, the retained launcher through a
+local SSH shim, an authenticated exact-SHA read, client join and owned runtime cleanup. It preserves
+the installed artifact and unrelated files. This is local process evidence, not live SSH or desktop
+connection acceptance.
+
+`discover_ssh_host` selects the supported Linux utility and architecture profile using strict SSH
+host-key policy. `stage_daemon` uploads an immutable verified artifact snapshot into an exclusive
+private directory, checks its remote length and checksum, and runs its probe before handoff.
+Capabilities remain bound to their SSH destination. The staged owner checks recorded identities
+before cleanup and preserves replaced or unknown files. This stage creates no runtime token and
+does not start the daemon; preparation and desktop connection coordination remain separate work.

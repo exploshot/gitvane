@@ -1,0 +1,406 @@
+#![cfg(all(
+    target_os = "linux",
+    target_env = "musl",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const DEADLINE: Duration = Duration::from_secs(15);
+const REAP_DEADLINE: Duration = Duration::from_secs(3);
+const OUTPUT_LIMIT: u64 = 4097;
+const POLL: Duration = Duration::from_millis(10);
+
+struct Running(Child);
+impl Drop for Running {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let _ = self.0.kill();
+        let end = Instant::now() + REAP_DEADLINE;
+        while Instant::now() < end {
+            if matches!(self.0.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+}
+fn spawn(binary: &Path, arguments: &[&str]) -> Running {
+    Running(
+        Command::new(binary)
+            .args(arguments)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
+}
+fn finish(mut child: Running) -> Output {
+    let stdout = child.0.stdout.take().unwrap();
+    let stderr = child.0.stderr.take().unwrap();
+    let readers = [
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stdout.take(OUTPUT_LIMIT).read_to_end(&mut bytes).unwrap();
+            bytes
+        }),
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stderr.take(OUTPUT_LIMIT).read_to_end(&mut bytes).unwrap();
+            bytes
+        }),
+    ];
+    let deadline = Instant::now() + DEADLINE;
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "preparation child failed to exit");
+        std::thread::sleep(POLL);
+    };
+    for reader in &readers {
+        while !reader.is_finished() {
+            assert!(Instant::now() < deadline, "preparation output pipe failed to drain");
+            std::thread::sleep(POLL);
+        }
+    }
+    let [stdout, stderr] = readers.map(|reader| reader.join().unwrap());
+    assert!(stdout.len() < OUTPUT_LIMIT as usize);
+    assert!(stderr.len() < OUTPUT_LIMIT as usize);
+    Output { status, stdout, stderr }
+}
+fn invoke(binary: &Path, arguments: &[&str], frame: &[u8]) -> Output {
+    let mut child = spawn(binary, arguments);
+    let mut input = child.0.stdin.take().unwrap();
+    if !frame.is_empty() {
+        let _ = input.write_all(frame);
+    }
+    drop(input);
+    finish(child)
+}
+
+use daemon_binding::{RepositoryOperation, RepositoryResult};
+use providers_remote::{
+    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle, AuthSecret, RemoteClient,
+    SshDaemonLauncher, SshLauncherConfig, SshStagingConfig, TransportLimits,
+};
+use sha2::{Digest, Sha256};
+use shared_types::daemon_artifact::{DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES};
+use shared_types::daemon_bootstrap::{
+    decode_bootstrap_receipt, decode_bootstrap_request, encode_bootstrap_frame, BootstrapToken,
+    DaemonBootstrapReceipt,
+};
+use shared_types::remote_protocol::{
+    ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
+};
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::net::UnixStream;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const TOKEN: [u8; 32] = [71; 32];
+const OWNER_GRACE: Duration = Duration::from_secs(5);
+const LABEL: &str = "Composed repository";
+const ARTIFACT: &[u8] = b"unrelated immutable artifact";
+type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+
+struct Fixture {
+    _temporary: tempfile::TempDir,
+    root: PathBuf,
+    receipt: DaemonBootstrapReceipt,
+    sha: String,
+    image_digest: String,
+}
+impl Fixture {
+    fn prepared() -> Self {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        for name in ["home", "runtime", "repository"] {
+            fs::create_dir(root.join(name)).unwrap();
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let repo = git2::Repository::init(root.join("repository")).unwrap();
+        fs::write(root.join("repository/tracked.txt"), b"composed repository fixture\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("tracked.txt")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        assert_eq!(tree.len(), 1);
+        let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        let sha = repo
+            .commit(Some("HEAD"), &signature, &signature, "Composed fixture", &tree, &[])
+            .unwrap()
+            .to_string();
+        let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+        assert!(!image.is_empty());
+        assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
+        let staging = root.join("staging-daemon");
+        fs::write(&staging, &image).unwrap();
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o700)).unwrap();
+        let image_digest = format!("{:x}", Sha256::digest(&image));
+        let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon",
+            "binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":REMOTE_PROTOCOL_VERSION,
+            "target":target(),"byteLength":image.len(),"sha256":image_digest});
+        let wire = serde_json::json!({"schemaVersion":1,"managedHome":root.join("home"),
+            "runtimeBase":root.join("runtime"),"sessionId":"1".repeat(32),
+            "artifactManifestJson":manifest.to_string(),
+            "repositories":[{"label":LABEL,"path":root.join("repository")}]});
+        let request = decode_bootstrap_request(
+            &serde_json::to_vec(&wire).unwrap(),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .unwrap();
+        assert_eq!(request.repositories().len(), 1);
+        let frame = encode_bootstrap_frame(&request, &BootstrapToken::from_bytes(TOKEN)).unwrap();
+        let output = invoke(&staging, &["--prepare-bootstrap"], frame.as_bytes());
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(output.stderr.is_empty());
+        assert!(!output.stdout.is_empty());
+        let receipt = decode_bootstrap_receipt(&output.stdout, &request).unwrap();
+        assert_eq!(fs::read_dir(receipt.runtime_directory()).unwrap().count(), 2);
+        assert_eq!(fs::read(Path::new(receipt.runtime_directory()).join("token")).unwrap(), TOKEN);
+        fs::write(root.join("unrelated-artifact"), ARTIFACT).unwrap();
+        Self { _temporary: temporary, root, receipt, sha, image_digest }
+    }
+    fn launcher(&self) -> SshDaemonLauncher {
+        let shim = self.root.join("fake-ssh");
+        let hosts = self.root.join("known_hosts");
+        fs::write(&hosts, b"fixture host-key population\n").unwrap();
+        let script = format!(
+            "#!/bin/sh\nexec '{}' --serve-owned '{}'\n",
+            self.receipt.executable_path(),
+            self.receipt.runtime_directory()
+        );
+        fs::write(&shim, script).unwrap();
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+        SshDaemonLauncher::start(
+            SshLauncherConfig {
+                ssh_binary: shim,
+                known_hosts: hosts,
+                host: "fixture.example.test".to_owned(),
+                user: Some("fixture-user".to_owned()),
+                port: 2222,
+                graceful_timeout: OWNER_GRACE,
+            },
+            &self.receipt,
+        )
+        .unwrap()
+    }
+    async fn authenticate(&self, launcher: &SshDaemonLauncher) -> Client {
+        let stream = tokio::time::timeout(DEADLINE, async {
+            loop {
+                match UnixStream::connect(self.receipt.socket_path()).await {
+                    Ok(stream) => break stream,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                        ) => {}
+                    Err(error) => panic!("fixture socket failed: {error}"),
+                }
+                assert!(launcher.is_running(), "launcher exited before authenticated read");
+                tokio::time::sleep(POLL).await;
+            }
+        })
+        .await
+        .unwrap();
+        let client = tokio::time::timeout(
+            DEADLINE,
+            Client::connect_private_stream(
+                stream,
+                &AuthSecret::from_bytes(TOKEN),
+                ClientHello {
+                    protocol_version: REMOTE_PROTOCOL_VERSION,
+                    client_nonce: HandshakeNonce::try_from(
+                        "composed-fixture-nonce-1234567".to_owned(),
+                    )
+                    .unwrap(),
+                    client_version: ProtocolText::try_from("composition-test".to_owned()).unwrap(),
+                },
+                TransportLimits::default(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(client.repository_grants().repositories.len(), 1);
+        assert_eq!(client.repository_grants().repositories[0].label.as_str(), LABEL);
+        let response = tokio::time::timeout(
+            DEADLINE,
+            client.request(
+                client.repository_grants().repositories[0].grant_id.clone(),
+                ReadOperation::CommitGraph { seed_filter: None }.into(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        match response {
+            RpcResponse::Success(success) => match success.result {
+                RepositoryResult::Read(ReadResult::CommitGraph(nodes)) => {
+                    assert_eq!(nodes.len(), 1);
+                    assert_eq!(nodes[0].sha, self.sha);
+                }
+                other => panic!("unexpected repository result: {other:?}"),
+            },
+            other => panic!("unexpected read response: {other:?}"),
+        }
+        client
+    }
+}
+fn target() -> DaemonArtifactTarget {
+    #[cfg(target_arch = "aarch64")]
+    {
+        DaemonArtifactTarget::Aarch64UnknownLinuxMusl
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        DaemonArtifactTarget::X86_64UnknownLinuxMusl
+    }
+}
+
+#[tokio::test]
+async fn actual_prepared_daemon_launcher_reads_and_joins_before_owned_runtime_cleanup() {
+    let fixture = Fixture::prepared();
+    let launcher = fixture.launcher();
+    let client = fixture.authenticate(&launcher).await;
+    let runtime = Path::new(fixture.receipt.runtime_directory());
+    let resources = [
+        (runtime.to_path_buf(), 0o700),
+        (runtime.join("config.json"), 0o600),
+        (runtime.join("token"), 0o600),
+        (runtime.join("gitvane.sock"), 0o600),
+    ];
+    let modes: Vec<_> = resources
+        .iter()
+        .map(|(path, expected)| {
+            let metadata = fs::symlink_metadata(path).unwrap();
+            assert_eq!(metadata.uid(), rustix::process::geteuid().as_raw());
+            (metadata.mode() & 0o7777, *expected)
+        })
+        .collect();
+    assert_eq!(modes.len(), 4);
+    for (actual, expected) in modes {
+        assert_eq!(actual, expected);
+    }
+    let installed_inode = fs::symlink_metadata(fixture.receipt.executable_path()).unwrap().ino();
+    tokio::time::timeout(DEADLINE, client.shutdown()).await.unwrap().unwrap();
+    assert!(launcher.is_running());
+    assert!(runtime.is_dir(), "client join is not owner-channel EOF");
+    let output = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap();
+    assert_eq!(output.code, Some(0));
+    let outputs = [output.stdout, output.stderr];
+    assert_eq!(outputs.len(), 2);
+    for output in outputs {
+        assert!(!output.truncated);
+        assert!(output.bytes.is_empty());
+    }
+    assert!(!runtime.exists());
+    assert_eq!(fs::read(fixture.root.join("unrelated-artifact")).unwrap(), ARTIFACT);
+    assert_eq!(
+        fs::symlink_metadata(fixture.receipt.executable_path()).unwrap().ino(),
+        installed_inode
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(fs::read(fixture.receipt.executable_path()).unwrap())),
+        fixture.image_digest
+    );
+}
+
+#[tokio::test]
+async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate() {
+    use shared_types::daemon_probe::DaemonProbeIdentity;
+    use shared_types::remote_connect::decode_remote_connect_intent;
+    let fixture = Fixture::prepared();
+    let home = fixture.root.join("home");
+    let neighbor = home.join("unrelated-stage-neighbor");
+    fs::write(&neighbor, ARTIFACT).unwrap();
+    let original_entries: BTreeSet<_> =
+        fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(original_entries.len(), 2);
+    let installed_inode = fs::symlink_metadata(fixture.receipt.executable_path()).unwrap().ino();
+    let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+    assert!(!image.is_empty());
+    assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
+    assert_eq!(format!("{:x}", Sha256::digest(&image)), fixture.image_digest);
+    let bundle = fixture.root.join("native-bundle");
+    fs::create_dir(&bundle).unwrap();
+    fs::write(bundle.join("gitvane-daemon"), &image).unwrap();
+    let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon",
+        "binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":REMOTE_PROTOCOL_VERSION,
+        "target":target(),"byteLength":image.len(),"sha256":fixture.image_digest});
+    fs::write(bundle.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_eq!(fs::read_dir(&bundle).unwrap().count(), 2);
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(&bundle, target(), env!("CARGO_PKG_VERSION")).unwrap(),
+    );
+    let shim = fixture.root.join("staging-ssh");
+    let hosts = fixture.root.join("staging-known-hosts");
+    fs::write(&hosts, b"fixture host-key population\n").unwrap();
+    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nHOME='{}' exec /bin/sh -c \"$remote\"\n", home.to_str().unwrap())).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    let intent = decode_remote_connect_intent(
+        &serde_json::to_vec(&serde_json::json!({
+        "schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,
+        "repository":{"label":LABEL,"path":fixture.root.join("repository")}}))
+        .unwrap(),
+    )
+    .unwrap();
+    let config = SshStagingConfig { ssh_binary: shim, known_hosts: hosts, intent };
+    let capabilities = discover_ssh_host(&config).await.unwrap();
+    assert_eq!(capabilities.target(), target());
+    assert_eq!(capabilities.managed_home(), home.to_str().unwrap());
+    assert_eq!(
+        capabilities.runtime_base(),
+        format!("/tmp/gv-{}", rustix::process::geteuid().as_raw())
+    );
+    let staged = stage_daemon(config, capabilities, Arc::clone(&artifact)).await.unwrap();
+    let executable = PathBuf::from(staged.executable_path().unwrap());
+    let staging_directory = executable.parent().unwrap().to_path_buf();
+    assert_eq!(fs::read_dir(&home).unwrap().count(), original_entries.len() + 1);
+    assert_eq!(fs::read_dir(&staging_directory).unwrap().count(), 1);
+    let staged_bytes = fs::read(&executable).unwrap();
+    assert_eq!(staged_bytes, image);
+    assert_eq!(format!("{:x}", Sha256::digest(&staged_bytes)), fixture.image_digest);
+    let output = invoke(&executable, &["--probe"], &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty());
+    assert!(!output.stdout.is_empty());
+    let identity: DaemonProbeIdentity = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(identity.is_valid());
+    assert_eq!(identity.binary_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(identity.protocol_version, REMOTE_PROTOCOL_VERSION);
+    assert_eq!(identity.os, target().os());
+    assert_eq!(identity.arch, target().arch());
+    staged.cleanup().await.unwrap();
+    assert!(!staging_directory.exists());
+    let remaining: BTreeSet<_> =
+        fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(remaining, original_entries);
+    assert_eq!(fs::read(&neighbor).unwrap(), ARTIFACT);
+    assert_eq!(fs::read(fixture.root.join("unrelated-artifact")).unwrap(), ARTIFACT);
+    assert_eq!(fs::read(bundle.join("gitvane-daemon")).unwrap(), artifact.bytes());
+    assert_eq!(
+        fs::symlink_metadata(fixture.receipt.executable_path()).unwrap().ino(),
+        installed_inode
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(fs::read(fixture.receipt.executable_path()).unwrap())),
+        fixture.image_digest
+    );
+    let repository = git2::Repository::open(fixture.root.join("repository")).unwrap();
+    let commit = repository.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.id().to_string(), fixture.sha);
+    assert_eq!(commit.tree().unwrap().len(), 1);
+}

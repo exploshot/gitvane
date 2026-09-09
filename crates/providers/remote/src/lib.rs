@@ -22,3 +22,11 @@ pub use ssh_probe::{probe_daemon, DaemonProbeState, SshProbeConfig, SshProbeResu
 
 mod daemon_artifact;
 pub use daemon_artifact::{verify_daemon_artifact_bundle, VerifiedDaemonArtifact};
+
+mod ssh_launcher;
+pub use ssh_launcher::{SshDaemonLauncher, SshLauncherConfig, SshLauncherExit, SshLauncherOutput};
+
+mod ssh_staging;
+pub use ssh_staging::{
+    discover_ssh_host, stage_daemon, SshHostCapabilities, SshStagingConfig, StagedDaemon,
+};

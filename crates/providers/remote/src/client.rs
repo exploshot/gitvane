@@ -19,7 +19,8 @@ use shared_types::remote_protocol::{
     RpcResponse, ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
 use tokio::net::UnixStream;
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinHandle;
 use tokio::time::{timeout, Instant};
 use tokio_tungstenite::client_async_with_config;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -43,6 +44,7 @@ pub struct RemoteClient<P, R> {
     response_bytes: usize,
     invalidations: Option<ClientInvalidations>,
     catalog: RepositoryGrants,
+    driver: Mutex<Option<JoinHandle<Result<()>>>>,
 }
 
 struct Pending<P, R> {
@@ -129,12 +131,9 @@ impl<
         let (events, disconnected, invalidations) = client_invalidation_channel();
         let event_welcome = welcome.clone();
         let granted = catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect();
-        tokio::spawn(async move {
-            let result =
-                drive(socket, receiver, driver_binding, limits, events, &event_welcome, granted)
-                    .await;
-            disconnected.request();
-            result
+        let driver = tokio::spawn(async move {
+            let _disconnected = CancelOnDrop(disconnected);
+            drive(socket, receiver, driver_binding, limits, events, &event_welcome, granted).await
         });
         Ok(Self {
             sender,
@@ -145,6 +144,7 @@ impl<
             response_bytes,
             invalidations: Some(invalidations),
             catalog,
+            driver: Mutex::new(Some(driver)),
         })
     }
 
@@ -208,6 +208,10 @@ impl<
                 unavailable_response(&fallback, sent_id != 0, "remote connection closed")
             }
         }
+    }
+
+    pub async fn shutdown(&self) -> Result<()> {
+        shutdown_driver(&self.driver, &self.sender).await
     }
 
     pub async fn close(&self) -> Result<()> {
@@ -350,3 +354,24 @@ fn unavailable_response<P, R>(
         },
     }))
 }
+
+async fn shutdown_driver<P, R>(
+    driver: &Mutex<Option<JoinHandle<Result<()>>>>,
+    sender: &mpsc::Sender<Command<P, R>>,
+) -> Result<()> {
+    let mut retained = driver.lock().await;
+    let handle = retained.as_mut().ok_or_else(|| transport("client driver already observed"))?;
+    if !handle.is_finished() {
+        match sender.send(Command::Close).await {
+            Ok(()) => {}
+            Err(mpsc::error::SendError(_closed_command)) => {}
+        }
+    }
+    let outcome = handle.await;
+    *retained = None;
+    outcome.map_err(|_| transport("client driver join failed"))?
+}
+
+#[cfg(test)]
+#[path = "../tests/private/client_shutdown.rs"]
+mod shutdown_tests;

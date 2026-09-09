@@ -247,3 +247,6 @@ pub use daemon_bootstrap::DaemonBootstrapError;
 
 mod remote_connect;
 pub use remote_connect::{RemoteConnectError, RemoteConnectPhase};
+
+mod worker;
+pub use worker::{WorkerError, WorkerResult};

@@ -27,11 +27,13 @@ export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
 endif
 
 DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
+LANE_CACHE_BUST ?=
+LANE_RUN_ID = $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-sql-schema typecheck lint-fe gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-sql-schema check-sql-schema lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -39,6 +41,7 @@ fmt:
 lint:
 	$(DAGGER_RUN) fmt-check --source=.
 	$(DAGGER_RUN) clippy --source=.
+	$(DAGGER_RUN) musl-clippy --source=.
 
 test:
 	$(DAGGER_RUN) test --source=.
@@ -66,6 +69,12 @@ generate-cargo-lockfile:
 
 generate-sql-schema:
 	$(call export-lockfile,crates/store/src/sql/schema.rs,sql-schema)
+
+check-sql-schema:
+	$(DAGGER_RUN) sql-schema-check --source=.
+
+lint-musl:
+	$(DAGGER_RUN) musl-clippy --source=.
 
 generate-tauri-mcp-lockfile:
 	$(call export-lockfile,tools/tauri-mcp/pnpm-lock.yaml,tauri-mcp-lock)
@@ -96,7 +105,7 @@ test-lease-contracts: gate-lock-acquire
 .PHONY: test-daemon-lifecycle
 test-daemon-lifecycle: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	$(DAGGER_RUN) daemon-lifecycle-tests --source=.
+	$(DAGGER_RUN) daemon-lifecycle-tests --source=. --run-id="$(LANE_RUN_ID)"
 
 .PHONY: test-daemon-bootstrap-contract
 test-daemon-bootstrap-contract: gate-lock-acquire
@@ -106,7 +115,7 @@ test-daemon-bootstrap-contract: gate-lock-acquire
 .PHONY: test-runtime-ownership
 test-runtime-ownership: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	$(DAGGER_RUN) runtime-ownership-tests --source=.
+	$(DAGGER_RUN) runtime-ownership-tests --source=. --run-id="$(LANE_RUN_ID)"
 
 .PHONY: test-owned-worker
 test-owned-worker: gate-lock-acquire

@@ -26,7 +26,7 @@ const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh']
-const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'Makefile', 'eslint.config.js']
+const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -39,24 +39,50 @@ const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
 const DIESEL_CLI_VERSION = '2.3.3'
+const SQL_STORE_DIR = '/src/crates/store'
 const SQL_MIGRATIONS_DIR = '/src/crates/store/migrations'
 const SQL_SCHEMA_DATABASE = '/tmp/schema-probe.sqlite3'
 const SQL_SCHEMA_PATH = '/src/crates/store/src/sql/schema.rs'
-const SQL_SCHEMA_EMPTY = 'crates/store/src/sql/schema.rs: print-schema produced no nonempty module'
+const SQL_SCHEMA_GENERATED = '/tmp/schema-generated.rs'
+const SQL_SCHEMA_SOURCE = ['crates/store/migrations/**', 'crates/store/diesel.toml', 'crates/store/schema.patch', 'crates/store/src/sql/schema.rs']
+const SQL_SCHEMA_TABLE_BLOCK = 'diesel::table! {'
+const SQL_SCHEMA_TABLE_QUERY = "select count(*) from sqlite_master where type = 'table' and name not like 'sqlite_%'"
+const SQL_SCHEMA_NO_MIGRATIONS = 'crates/store/migrations: no up.sql migration to apply'
+const SQL_SCHEMA_NO_TABLES = 'crates/store/migrations: the applied migrations created no table'
+const SQL_SCHEMA_TABLE_MISMATCH = 'crates/store/src/sql/schema.rs: print-schema emitted fewer diesel::table! blocks than the migrated database has tables'
+const SQL_SCHEMA_DRIFT = 'crates/store/src/sql/schema.rs: committed schema differs from diesel print-schema plus schema.patch'
+const SQL_SCHEMA_REGENERATED = 'crates/store/src/sql/schema.rs regenerated; diesel::table! blocks:'
+const SQL_SCHEMA_MATCHED = 'crates/store/src/sql/schema.rs matches the migrations; diesel::table! blocks:'
+const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
+const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
+const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
+const MUSL_PLATFORMS: Record<string, Platform | undefined> = { 'aarch64-unknown-linux-musl': 'linux/arm64' as Platform, 'x86_64-unknown-linux-musl': 'linux/amd64' as Platform }
+const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
+const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
+const MUSL_GATED_TEST = 'ssh_owned_process'
+const MUSL_GATED_TEST_SOURCE = 'crates/daemon/tests/ssh_owned_process.rs'
+const DAEMON_PACKAGE = 'gitvane-daemon'
+const DAEMON_CACHE_PREFIX = 'ngg-daemon'
+const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
+const DAEMON_LINT_CACHE = 'rust-1.98-clippy'
+const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
+const LANE_POPULATION_HEADERS = 'headers'
+const LANE_POPULATION_GATED = 'gated'
+const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
 
 @object()
 export class Ci {
-  @func()
-  async daemonBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
-    if (target !== 'aarch64-unknown-linux-musl' && target !== 'x86_64-unknown-linux-musl') {
-      throw new Error('daemon-bundle requires aarch64-unknown-linux-musl or x86_64-unknown-linux-musl')
-    }
-    const platform = (target === 'aarch64-unknown-linux-musl' ? 'linux/arm64' : 'linux/amd64') as Platform
-    const release = `/src/target/${target}/release`
+  private muslPlatform(target: string): Platform {
+    const platform = MUSL_PLATFORMS[target]
+    if (platform === undefined) throw new Error(MUSL_TARGET_UNSUPPORTED)
+    return platform
+  }
+
+  private muslContainer(source: Directory, target: string, cacheVolume: string): Container {
     const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
-    const builder = dag.container({ platform })
-      .from('rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235')
-      .withExec(['apk', 'add', '--no-cache', 'build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git'])
+    return dag.container({ platform: this.muslPlatform(target) })
+      .from(MUSL_IMAGE)
+      .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES])
       .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withEnvVariable('OPENSSL_STATIC', '1')
@@ -68,22 +94,36 @@ export class Ci {
       .withEnvVariable('AR', 'ar')
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
       .withDirectory('/src', source, { include: RUST_SOURCE })
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(`ngg-daemon-${target}-rust-1.98-release`))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
       .withWorkdir('/src')
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
       .withExec(['cargo', 'fetch', '--locked', '--target', target])
-      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', 'gitvane-daemon', '--bins', '--target', target])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'gitvane-daemon', '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process', '--test', 'ssh_owned_process', '--no-fail-fast'])
+  }
+
+  @func()
+  async daemonBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
+    const release = `/src/target/${target}/release`
+    const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bins', '--target', target])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process', '--test', MUSL_GATED_TEST, '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact', '--no-fail-fast'])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
       .withExec(['python3', '/src/tools/ci/daemon_bundle.py', '/bundle', target, '/src/Cargo.toml', `${release}/verify_daemon_bundle`])
-    const runtime = dag.container({ platform })
-      .from('alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40')
+    const runtime = dag.container({ platform: this.muslPlatform(target) })
+      .from(MUSL_RUNTIME_IMAGE)
       .withDirectory('/bundle', builder.directory('/bundle'))
       .withExec(['timeout', '15', '/bundle/gitvane-daemon', '--probe'])
     await runtime.sync()
     return runtime.directory('/bundle')
+  }
+
+  @func()
+  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`)
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--target', MUSL_LINT_TARGET, '--test', MUSL_GATED_TEST])
+      .stdout()
   }
 
   @func()
@@ -240,22 +280,47 @@ export class Ci {
       .file(AGENTQ_WEB_LOCKFILE)
   }
 
-  @func()
-  sqlSchema(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
-    return this.rustToolchainContainer(source)
+  private dieselContainer(): Container {
+    return dag.container()
+      .from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'sqlite3', 'libsqlite3-dev'])
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
       .withExec(['cargo', 'install', 'diesel_cli', '--version', DIESEL_CLI_VERSION, '--no-default-features', '--features', 'sqlite', '--locked'])
-      .withExec([
-        'sh',
-        '-ec',
-        `for migration in ${SQL_MIGRATIONS_DIR}/*/up.sql; do sqlite3 ${SQL_SCHEMA_DATABASE} ".read $migration"; done`,
-      ])
-      .withWorkdir('/src/crates/store')
+  }
+
+  private sqlSchemaContainer(source: Directory): Container {
+    return this.dieselContainer()
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: SQL_SCHEMA_SOURCE }))
+      .withWorkdir(SQL_STORE_DIR)
       .withEnvVariable('DATABASE_URL', SQL_SCHEMA_DATABASE)
-      .withExec(['sh', '-ec', `diesel print-schema > ${SQL_SCHEMA_PATH}`])
-      .withExec(['sh', '-ec', `test -s ${SQL_SCHEMA_PATH} || { echo '${SQL_SCHEMA_EMPTY}' >&2; exit 1; }`])
-      .file(SQL_SCHEMA_PATH)
+      .withExec(['sh', '-ec', [
+        `set -- ${SQL_MIGRATIONS_DIR}/*/up.sql`,
+        `test -f "$1" || { echo '${SQL_SCHEMA_NO_MIGRATIONS}' >&2; exit 1; }`,
+        `for migration in "$@"; do sqlite3 ${SQL_SCHEMA_DATABASE} ".read $migration"; done`,
+        `tables=$(sqlite3 ${SQL_SCHEMA_DATABASE} "${SQL_SCHEMA_TABLE_QUERY}")`,
+        `test "$tables" -ge 1 || { echo '${SQL_SCHEMA_NO_TABLES}' >&2; exit 1; }`,
+        `diesel print-schema > ${SQL_SCHEMA_GENERATED}`,
+        `blocks=$(grep -c '^${SQL_SCHEMA_TABLE_BLOCK}$' ${SQL_SCHEMA_GENERATED} || true)`,
+        `test "$blocks" -eq "$tables" || { echo '${SQL_SCHEMA_TABLE_MISMATCH}' "$blocks of $tables" >&2; exit 1; }`,
+        `echo '${SQL_SCHEMA_REGENERATED}' "$blocks"`,
+      ].join('\n')])
+  }
+
+  @func()
+  sqlSchema(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
+    return this.sqlSchemaContainer(source).file(SQL_SCHEMA_GENERATED)
+  }
+
+  @func()
+  async sqlSchemaCheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.sqlSchemaContainer(source)
+      .withExec(['sh', '-ec', [
+        `diff -u ${SQL_SCHEMA_PATH} ${SQL_SCHEMA_GENERATED} || { echo '${SQL_SCHEMA_DRIFT}' >&2; exit 1; }`,
+        `blocks=$(grep -c '^${SQL_SCHEMA_TABLE_BLOCK}$' ${SQL_SCHEMA_PATH} || true)`,
+        `echo '${SQL_SCHEMA_MATCHED}' "$blocks"`,
+      ].join('\n')])
+      .stdout()
   }
 
   @func()
@@ -325,10 +390,14 @@ export class Ci {
       .stdout()
   }
 
+  private withLaneRunId(container: Container, runId: string): Container {
+    return runId.length === 0 ? container : container.withEnvVariable(LANE_RUN_ID_VARIABLE, runId)
+  }
+
   @func()
-  async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'gitvane-daemon', '--bin', 'gitvane-daemon', '--test', 'owned_process', '--test', 'ssh_owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--no-fail-fast'])
+  async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--bin', 'gitvane-daemon', '--test', 'owned_process', '--test', MUSL_GATED_TEST, '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--no-fail-fast'])
       .stdout()
   }
 
@@ -351,12 +420,12 @@ export class Ci {
   }
 
   @func()
-  async runtimeOwnershipTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+  async runtimeOwnershipTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-errors', '--test', 'worker'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'providers-remote', '--lib', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--lib', 'remote_connections::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'worker'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--lib', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', 'remote_connections::'])
       .stdout()
   }
 
@@ -456,6 +525,7 @@ export class Ci {
         { name: 'agentqWeb', run: () => this.agentqWeb(source) },
         { name: 'tauriMcp', run: () => this.tauriMcpTests(source) },
         { name: 'ciTests', run: () => this.ciTests(source) },
+        { name: 'sqlSchema', run: () => this.sqlSchemaCheck(source) },
       )
     }
 

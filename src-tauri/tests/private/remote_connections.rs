@@ -479,11 +479,13 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
     assert_eq!(catalog.repositories().len(), 1);
     assert_eq!(catalog.repositories()[0].label().as_str(), "Remote fixture");
     let operation = RepositoryOperation::Read(ReadOperation::Branches {});
-    let mut refusals = Vec::new();
-    for (unknown, expected) in [
+    let cases = [
         ("/local/repository", "local endpoint cannot use remote routing"),
         ("remote://unknown/repository", "remote endpoint not registered"),
-    ] {
+    ];
+    let expected_refusals = cases.len();
+    let mut refusals = Vec::new();
+    for (unknown, expected) in cases {
         match registry.request(&owner, unknown, operation.clone()).await {
             Err(Error::RemoteTransport { reason }) => {
                 assert_eq!(reason, expected, "{unknown}");
@@ -492,7 +494,7 @@ async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed
             _ => panic!("{unknown} must be refused before routing"),
         }
     }
-    assert_eq!(refusals.len(), 2);
+    assert_eq!(refusals.len(), expected_refusals);
     assert_eq!(handler.0.effects.load(Ordering::SeqCst), 0);
     let result = registry.request(&owner, &endpoint, operation).await.unwrap();
     let RpcResponse::Success(success) = result else { panic!("expected populated branch result") };

@@ -281,8 +281,7 @@ async fn inherited_output_writer_cannot_prevent_bounded_direct_child_cleanup() {
 
 #[tokio::test]
 async fn invalid_launcher_configuration_never_spawns_the_fixture() {
-    let mut refused_fields = Vec::new();
-    for (kind, expected_field) in [
+    let cases = [
         ("host", "host"),
         ("user", "user"),
         ("port", "port"),
@@ -290,7 +289,10 @@ async fn invalid_launcher_configuration_never_spawns_the_fixture() {
         ("missing-hosts", "known_hosts"),
         ("missing-ssh", "ssh_binary"),
         ("mode", "ssh_binary"),
-    ] {
+    ];
+    let expected_refusals = cases.len();
+    let mut refused_fields = Vec::new();
+    for (kind, expected_field) in cases {
         let fixture = Fixture::new("graceful");
         let mut config = fixture.config();
         match kind {
@@ -312,7 +314,7 @@ async fn invalid_launcher_configuration_never_spawns_the_fixture() {
         }
         assert!(!fixture.root.path().join("argv").exists());
     }
-    assert_eq!(refused_fields.len(), 7);
+    assert_eq!(refused_fields.len(), expected_refusals);
 }
 
 #[test]

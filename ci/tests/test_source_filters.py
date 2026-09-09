@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import unittest
 
+import ts_source
 
 ROOT = Path(__file__).resolve().parents[2]
 CI_SOURCE = ROOT / 'ci/src/index.ts'
@@ -55,7 +56,8 @@ class SourceFilters(unittest.TestCase):
 
     def test_ci_regressions_are_in_the_full_gate_and_scoped_command(self):
         source = CI_SOURCE.read_text()
-        lanes = re.findall(r"name: '([^']+)', run: \(\) => this\.(\w+)\(source\)", source)
+        body = ts_source.function_body(source, ts_source.VERIFY_SIGNATURE)
+        lanes = re.findall(r"name: '([^']+)', run: \(\) => this\.(\w+)\(source, runId\)", body)
         self.assertGreater(len(lanes), 0)
         self.assertIn(('ciTests', 'ciTests'), lanes)
         includes = self.ci_array('CI_TEST_SOURCE')

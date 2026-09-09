@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 import unittest
 
+import ts_source
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('lane_population', ROOT / 'tools/ci/lane_population.py')
 population = importlib.util.module_from_spec(SPEC)
@@ -154,26 +156,8 @@ class LaneWiring(unittest.TestCase):
         self.assertGreater(len(lanes), 0)
         self.assertIn(('sqlSchema', 'sqlSchemaCheck'), lanes)
 
-    def function_body(self, signature):
-        start = self.text.index(signature)
-        open_index = start + len(signature)
-        self.assertEqual(self.text[open_index - 1], '{')
-        depth = 1
-        index = open_index
-        while depth > 0:
-            character = self.text[index]
-            if character == '{':
-                depth += 1
-            elif character == '}':
-                depth -= 1
-            index += 1
-        return self.text[open_index:index - 1]
-
     def test_every_verify_lane_is_run_id_threaded(self):
-        body = self.function_body(
-            "async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, "
-            "tests: boolean = true, runId: string = ''): Promise<string> {",
-        )
+        body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
         pushed_lanes = re.findall(r"name: '([^']+)'", body)
         self.assertGreater(len(pushed_lanes), 0)
         self.assertIn(

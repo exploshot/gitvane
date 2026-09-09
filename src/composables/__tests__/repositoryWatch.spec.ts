@@ -15,9 +15,11 @@ const mocks = vi.hoisted(() => ({
   unwatchRepository: vi.fn(),
   getRepositoryChangeToken: vi.fn(),
   native: vi.fn(),
+  windowListen: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: mocks.native }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: mocks.windowListen }) }))
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
     watchRepository: mocks.watchRepository,
@@ -37,6 +39,7 @@ beforeEach(() => {
   subscriptionsByTab.clear()
   mocks.native.mockReturnValue(true)
   mocks.listen.mockImplementation(() => Promise.resolve(vi.fn()))
+  mocks.windowListen.mockImplementation(() => Promise.resolve(vi.fn()))
   mocks.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: TOKEN })
   mocks.watchRepository.mockImplementation((repoPath: string, generation: number, tabId: string) => {
     const id = ++subscriptionId

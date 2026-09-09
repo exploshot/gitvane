@@ -484,3 +484,6 @@ fn refused(reason: &'static str) -> ConnectError {
 #[cfg(test)]
 #[path = "../tests/private/remote_connections.rs"]
 mod tests;
+
+#[path = "remote_connection_service.rs"]
+pub mod service;

@@ -4,6 +4,8 @@ import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
+import { clearGraphPins, graphPinFor, seedGraphPin } from '@/composables/graphPin'
+
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
@@ -99,6 +101,7 @@ const PAUSED_HISTORY_EDIT: RebaseExecution = {
 }
 
 beforeEach(() => {
+  clearGraphPins()
   setActivePinia(createPinia())
   writeText.mockReset().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
@@ -172,6 +175,43 @@ async function submitPrompt(wrapper: VueWrapper, value: string, annotation: stri
 }
 
 describe('GcExplorerRefRow', () => {
+  it('toggles the explorer pin in the shared worktree view state without mutating refs', async () => {
+    seedGraphPin('/other', headBranch.fullName)
+    const { wrapper, items } = await openMenu(localBranch)
+    const pin = itemFor(items, labels.pinToLeft)
+    expect(pin.attributes('disabled')).toBeUndefined()
+    await pin.trigger('click')
+    await nextTick()
+    expect(graphPinFor(REPO_PATH)).toBe(localBranch.fullName)
+    expect(graphPinFor('/other')).toBe(headBranch.fullName)
+    const reopened = await reopenMenu(wrapper)
+    await itemFor(reopened, labels.unpinFromLeft).trigger('click')
+    await nextTick()
+    expect(graphPinFor(REPO_PATH)).toBeNull()
+    expect(graphPinFor('/other')).toBe(headBranch.fullName)
+    expect(commands.resetBranch).not.toHaveBeenCalled()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+    expect(commands.renameBranch).not.toHaveBeenCalled()
+  })
+
+  it('compares the explorer ref target against the working directory through the existing viewer', async () => {
+    const { items } = await openMenu(localBranch)
+    const store = useRepositoryStore()
+    const select = vi.spyOn(store, 'selectUncommitted')
+    const target = vi.spyOn(store, 'setDiffTarget')
+    const load = vi.spyOn(store, 'loadDiff').mockResolvedValue(undefined)
+    const compare = itemFor(items, labels.compareWithWorkingDirectory)
+    expect(items.length).toBeGreaterThan(0)
+    expect(compare.attributes('disabled')).toBeUndefined()
+    await compare.trigger('click')
+    await flushPromises()
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(target).toHaveBeenCalledExactlyOnceWith({ kind: 'treeToWorkdir', sha: localBranch.targetSha })
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(commands.resetBranch).not.toHaveBeenCalled()
+    expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
+  })
+
   it('checks out a remote-tracking ref by its full name', async () => {
     const { wrapper, items } = await openMenu(remoteBranch)
     const checkout = itemFor(items, labels.checkout(remoteBranch.fullName))

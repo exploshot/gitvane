@@ -248,7 +248,7 @@ fn refuse_repository(path: &Path) -> shared_errors::Error {
 
 /// Admission cannot be constructed or deserialized by a caller. It is valid only
 /// for its issuing scope and the exact grant generation observed before queuing.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RepositoryAdmission {
     local: PathBuf,
     canonical: PathBuf,

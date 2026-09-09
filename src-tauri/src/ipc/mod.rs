@@ -1047,11 +1047,7 @@ pub async fn get_commit_index_status(
     let admission = dispatch::admit_history(repo_path.clone()).await?;
     let service = Arc::clone(history.inner());
     dispatch::run_admitted_history_status(admission, move |admission| {
-        let snapshot =
-            git_engine::capture_commit_history_snapshot(&repo_path, seed_filter.as_ref(), || {
-                admission.checkpoint()
-            })?;
-        service.start(repo_path, seed_filter, snapshot, admission, retry_failed)
+        service.start(repo_path, seed_filter, admission, retry_failed)
     })
     .await
 }
@@ -1064,9 +1060,11 @@ pub async fn get_commit_index_progress(
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
 ) -> Result<HistoryIndexStatus, IpcError> {
     let service = Arc::clone(history.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::IndexedRead, move || {
-        service.progress(&repo_path, &snapshot)
-    })
+    dispatch::run_history_query(
+        repo_path.clone(),
+        GitOperationKind::IndexedRead,
+        move |admission| service.progress(&admission, &snapshot),
+    )
     .await
 }
 
@@ -1078,10 +1076,9 @@ pub async fn get_commit_position(
     sha: String,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
 ) -> Result<Option<u64>, IpcError> {
-    let admission = dispatch::admit_history(repo_path.clone()).await?;
     let service = Arc::clone(history.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        service.position(&repo_path, &snapshot, &sha, || admission.checkpoint())
+    dispatch::run_history_query(repo_path.clone(), GitOperationKind::Read, move |admission| {
+        service.position(&admission, &snapshot, &sha, || admission.checkpoint())
     })
     .await
 }
@@ -1096,8 +1093,10 @@ pub async fn get_commit_range(
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
 ) -> Result<CommitRange, IpcError> {
     let service = Arc::clone(history.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::IndexedRead, move || {
-        service.range(&repo_path, &snapshot, start, count)
-    })
+    dispatch::run_history_query(
+        repo_path.clone(),
+        GitOperationKind::IndexedRead,
+        move |admission| service.range(&admission, &snapshot, start, count),
+    )
     .await
 }

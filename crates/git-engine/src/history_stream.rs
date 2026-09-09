@@ -23,6 +23,7 @@ const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload
 #[derive(Debug, Clone)]
 pub struct CommitHistorySnapshot {
     selected: CommitGraphRefSnapshot,
+    all_refs: CommitGraphRefSnapshot,
     identity: String,
 }
 impl CommitHistorySnapshot {
@@ -85,7 +86,89 @@ where
         .map_err(|error| git_err(OPERATION, error))?
         .to_string();
     checkpoint()?;
-    Ok(CommitHistorySnapshot { selected, identity })
+    Ok(CommitHistorySnapshot { selected, all_refs: before, identity })
+}
+
+const FIRST_PARENT_OPERATION: &str = "stream_first_parent_history";
+const MAX_PIN_REF_BYTES: usize = 1024;
+
+impl CommitHistorySnapshot {
+    pub fn bound_pin_tip(&self, full_name: &str, expected_tip: &str) -> Result<Oid, Error> {
+        if full_name.len() > MAX_PIN_REF_BYTES
+            || !full_name.starts_with("refs/")
+            || !git2::Reference::is_valid_name(full_name)
+        {
+            return Err(invalid("invalid pinned reference name"));
+        }
+        let expected =
+            Oid::from_str(expected_tip).map_err(|_| invalid("invalid pinned commit OID"))?;
+        if expected.to_string() != expected_tip {
+            return Err(invalid("pinned commit OID is not canonical"));
+        }
+        let tip = self
+            .all_refs
+            .tips()
+            .iter()
+            .find(|tip| tip.name() == full_name)
+            .ok_or_else(|| invalid("pinned reference is absent from captured history"))?;
+        if tip.target_oid() != expected_tip {
+            return Err(invalid("pinned reference does not match captured commit"));
+        }
+        Ok(expected)
+    }
+}
+
+pub fn stream_first_parent_history<C, E>(
+    snapshot: &CommitHistorySnapshot,
+    full_name: &str,
+    expected_tip: &str,
+    mut checkpoint: C,
+    mut emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    E: FnMut(Oid) -> Result<(), Error>,
+{
+    checkpoint()?;
+    let mut current = snapshot.bound_pin_tip(full_name, expected_tip)?;
+    let shallow = snapshot
+        .all_refs
+        .shallow_boundaries()
+        .map(Oid::from_str)
+        .collect::<Result<HashSet<_>, _>>()
+        .map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
+    checkpoint()?;
+    let repo = Repository::open(snapshot.repository_id())
+        .map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
+    let odb = repo.odb().map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
+    let mut count = 0u64;
+    loop {
+        checkpoint()?;
+        let (bytes, kind) =
+            odb.read_header(current).map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
+        if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
+            return Err(invalid(OVERSIZED_COMMIT));
+        }
+        checkpoint()?;
+        let object = odb.read(current).map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
+        if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
+            return Err(invalid(OVERSIZED_COMMIT));
+        }
+        let parents = parents_from_bytes(object.data())?;
+        checkpoint()?;
+        emit(current)?;
+        count = count.checked_add(1).ok_or_else(|| invalid("first-parent population overflow"))?;
+        checkpoint()?;
+        if shallow.contains(&current) {
+            break;
+        }
+        match parents.first() {
+            Some(parent) => current = *parent,
+            None => break,
+        }
+    }
+    checkpoint()?;
+    Ok(count)
 }
 
 struct Metadata {

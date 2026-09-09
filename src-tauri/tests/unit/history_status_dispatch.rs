@@ -64,9 +64,9 @@ async fn history_status_reuses_admission_and_returns_populated_metadata() {
     let (_root, path, identity, db) = fixture();
     let scheduler = GitScheduler::default();
     let admitted = admission(&scheduler, path.clone()).await;
-    let expected_path = admitted.repository_key().to_path_buf();
+    let expected_path = admitted.runtime_admission().unwrap().repository_key().to_path_buf();
     let result = admitted_history_status_on(&scheduler, admitted, move |owned| {
-        assert_eq!(owned.repository_key(), expected_path);
+        assert_eq!(owned.runtime_admission().unwrap().repository_key(), expected_path);
         owned.checkpoint()?;
         populated_status(&db)
     })

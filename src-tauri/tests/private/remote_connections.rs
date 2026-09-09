@@ -1052,3 +1052,49 @@ impl RemoteConnections {
         .await
     }
 }
+
+pub(super) fn service_window() -> RemoteWindow {
+    window().0
+}
+
+pub(super) struct ServiceFixture {
+    root: tempfile::TempDir,
+    server: JoinHandle<BackendResult<()>>,
+}
+impl ServiceFixture {
+    pub(super) async fn joined(self) {
+        await_closed(self.root.path(), self.server).await;
+    }
+}
+pub(super) async fn service_connector(
+    registry: Arc<RemoteConnections>,
+    count: usize,
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+    launcher_exit: u8,
+) -> (super::service::Connector, Vec<ServiceFixture>) {
+    let mut owners = std::collections::VecDeque::new();
+    let mut fixtures = Vec::new();
+    for _ in 0..count {
+        let Fixture { root, server, owned, .. } =
+            Fixture::configured(false, None, launcher_exit).await;
+        assert_eq!(owned.client.repository_grants().repositories.len(), 1);
+        owners.push_back(owned);
+        fixtures.push(ServiceFixture { root, server });
+    }
+    assert_eq!(fixtures.len(), count);
+    assert!(count > 0);
+    let owners = Mutex::new(owners);
+    let connector: super::service::Connector = Arc::new(move |owner, _intent| {
+        let owned = owners.lock().unwrap().pop_front().unwrap();
+        let registry = Arc::clone(&registry);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        Box::pin(async move {
+            entered.notify_one();
+            tokio::time::timeout(WAIT, release.notified()).await.unwrap();
+            registry.prepare_fixture(&Handle::current(), &owner, owned).await
+        })
+    });
+    (connector, fixtures)
+}

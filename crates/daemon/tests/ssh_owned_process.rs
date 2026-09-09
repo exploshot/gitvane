@@ -606,3 +606,225 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     assert_eq!(commit.id().to_string(), sha);
     assert_eq!(commit.tree().unwrap().len(), 1);
 }
+
+const COORDINATOR_LIMIT: Duration = Duration::from_secs(120);
+const FORWARD_LIMIT: Duration = Duration::from_secs(60);
+const FORWARD_HELPER: &str = "native_coordinator_forwarder";
+
+fn coordinator_quote(path: &Path) -> String {
+    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
+}
+
+#[test]
+#[ignore]
+fn native_coordinator_forwarder() {
+    let forward = std::env::var("NGG_FIXTURE_FORWARD").unwrap();
+    let root = PathBuf::from(std::env::var("NGG_FIXTURE_ROOT").unwrap());
+    let (local, remote) = forward.split_once(':').unwrap();
+    fs::write(root.join("forward-local"), local).unwrap();
+    fs::write(root.join("forward-remote"), remote).unwrap();
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let listener = tokio::net::UnixListener::bind(local).unwrap();
+        fs::set_permissions(local, fs::Permissions::from_mode(0o600)).unwrap();
+        let (mut incoming, _) =
+            tokio::time::timeout(FORWARD_LIMIT, listener.accept()).await.unwrap().unwrap();
+        let mut outgoing = tokio::time::timeout(FORWARD_LIMIT, async {
+            loop {
+                match UnixStream::connect(remote).await {
+                    Ok(stream) => break stream,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                        ) =>
+                    {
+                        tokio::time::sleep(POLL).await
+                    }
+                    Err(error) => panic!("native forwarding failed: {error}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let _transferred = tokio::time::timeout(
+            FORWARD_LIMIT,
+            tokio::io::copy_bidirectional(&mut incoming, &mut outgoing),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        tokio::time::sleep(FORWARD_LIMIT).await;
+        panic!("owning tunnel did not stop its forwarding child");
+    });
+}
+
+#[tokio::test]
+async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cleanup() {
+    use providers_remote::{connect_owned_remote, SshConnectConfig};
+    use shared_types::remote_connect::decode_remote_connect_intent;
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    for name in ["home", "repository", "bundle", "home/.cache"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let home = root.join("home");
+    let sentinels = [home.join("unrelated"), home.join(".cache/preserve")];
+    for path in &sentinels {
+        fs::write(path, ARTIFACT).unwrap();
+    }
+    let original_inodes: Vec<_> =
+        sentinels.iter().map(|path| fs::symlink_metadata(path).unwrap().ino()).collect();
+    assert_eq!(original_inodes.len(), 2);
+    assert!(!home.join(".gitvane").exists());
+    let repository = git2::Repository::init(root.join("repository")).unwrap();
+    fs::write(root.join("repository/tracked"), b"automatic native coordinator fixture").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("tracked")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    assert_eq!(tree.len(), 1);
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let sha = repository
+        .commit(Some("HEAD"), &signature, &signature, "Native coordinator fixture", &tree, &[])
+        .unwrap()
+        .to_string();
+    let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+    assert!(!image.is_empty());
+    assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
+    let digest = format!("{:x}", Sha256::digest(&image));
+    let bundle = root.join("bundle");
+    fs::write(bundle.join("gitvane-daemon"), &image).unwrap();
+    let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon",
+        "binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":REMOTE_PROTOCOL_VERSION,
+        "target":target(),"byteLength":image.len(),"sha256":digest});
+    fs::write(bundle.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_eq!(fs::read_dir(&bundle).unwrap().count(), 2);
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(&bundle, target(), env!("CARGO_PKG_VERSION")).unwrap(),
+    );
+
+    let baseline: BTreeSet<_> =
+        fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(baseline.len(), 2);
+    assert_eq!(
+        baseline,
+        [".cache", "unrelated"].into_iter().map(std::ffi::OsString::from).collect()
+    );
+    let shim = root.join("coordinator-ssh");
+    let hosts = root.join("coordinator-known-hosts");
+    fs::write(&hosts, b"populated fixed SSH fixture trust\n").unwrap();
+    fs::write(&shim, format!("#!/bin/sh\nprevious=; forward=; for argument do if [ \"$previous\" = -L ]; then forward=$argument; fi; previous=$argument; remote=$argument; done\nif [ -n \"$forward\" ]; then NGG_FIXTURE_FORWARD=\"$forward\" NGG_FIXTURE_ROOT={} exec {} --exact '{FORWARD_HELPER}' --ignored --nocapture >/dev/null; fi\nprintf '%s\\n' \"$remote\" >> {}\nHOME={} exec /bin/sh -c \"$remote\"\n", coordinator_quote(&root), coordinator_quote(&std::env::current_exe().unwrap()), coordinator_quote(&root.join("ssh-commands")), coordinator_quote(&home))).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    let intent = decode_remote_connect_intent(
+        &serde_json::to_vec(&serde_json::json!({
+            "schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,
+            "repository":{"label":LABEL,"path":root.join("repository")}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let config = SshConnectConfig {
+        ssh_binary: shim,
+        known_hosts: hosts,
+        artifacts: vec![Arc::clone(&artifact)],
+        client_version: ProtocolText::try_from("native-coordinator-test".to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+    };
+    assert!(!home.join(".gitvane").exists());
+    let owned = tokio::time::timeout(
+        COORDINATOR_LIMIT,
+        connect_owned_remote::<RepositoryOperation, RepositoryResult>(config, intent),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(owned.catalog().repositories().len(), 1);
+    assert_eq!(owned.catalog().repositories()[0].label().as_str(), LABEL);
+    let client = owned.client().unwrap();
+    assert_eq!(client.welcome().daemon_version.as_str(), env!("CARGO_PKG_VERSION"));
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    assert_eq!(
+        owned.catalog().repositories()[0].grant_id(),
+        &client.repository_grants().repositories[0].grant_id
+    );
+    let response = tokio::time::timeout(
+        DEADLINE,
+        client.request(
+            owned.catalog().repositories()[0].grant_id().clone(),
+            ReadOperation::CommitGraph { seed_filter: None }.into(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::Read(ReadResult::CommitGraph(nodes)) => {
+                assert_eq!(nodes.len(), 1);
+                assert_eq!(nodes[0].sha, sha);
+            }
+            other => panic!("unexpected native coordinator result: {other:?}"),
+        },
+        other => panic!("unexpected native coordinator response: {other:?}"),
+    }
+    let socket = PathBuf::from(fs::read_to_string(root.join("forward-remote")).unwrap());
+    let runtime = socket.parent().unwrap().to_path_buf();
+    let runtime_base = PathBuf::from(format!("/tmp/gv-{}", rustix::process::geteuid().as_raw()));
+    assert_eq!(runtime.parent().unwrap(), runtime_base);
+    assert_eq!(socket.file_name().unwrap(), "gitvane.sock");
+    let local = PathBuf::from(fs::read_to_string(root.join("forward-local")).unwrap());
+    assert!(local.exists());
+    assert_eq!(fs::read_dir(&runtime).unwrap().count(), 3);
+    let resources = [
+        (runtime.clone(), 0o700),
+        (runtime.join("token"), 0o600),
+        (runtime.join("config.json"), 0o600),
+        (socket, 0o600),
+    ];
+    let observed: Vec<_> = resources
+        .iter()
+        .map(|(path, mode)| {
+            let metadata = fs::symlink_metadata(path).unwrap();
+            assert_eq!(metadata.uid(), rustix::process::geteuid().as_raw());
+            (metadata.mode() & 0o7777, *mode)
+        })
+        .collect();
+    assert_eq!(observed.len(), 4);
+    for (actual, expected) in observed {
+        assert_eq!(actual, expected);
+    }
+    let token = fs::read(runtime.join("token")).unwrap();
+    assert_eq!(token.len(), TOKEN.len());
+    let token_hex: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
+    let commands = fs::read_to_string(root.join("ssh-commands")).unwrap();
+    assert!(commands.lines().count() >= 4);
+    assert!(!commands.contains(&token_hex));
+    let installed = home.join(".gitvane/bin").join(&digest).join("gitvane-daemon");
+    let installed_inode = fs::symlink_metadata(&installed).unwrap().ino();
+    assert_eq!(fs::read(&installed).unwrap(), image);
+    let expected: BTreeSet<_> =
+        [".cache", "unrelated", ".gitvane"].into_iter().map(std::ffi::OsString::from).collect();
+    let connected: BTreeSet<_> =
+        fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(connected.len(), 3);
+    assert_eq!(connected, expected);
+    tokio::time::timeout(COORDINATOR_LIMIT, owned.shutdown()).await.unwrap().unwrap();
+    assert!(!runtime.exists());
+    assert!(!local.parent().unwrap().exists());
+    assert!(runtime_base.is_dir());
+    assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);
+    assert_eq!(format!("{:x}", Sha256::digest(fs::read(&installed).unwrap())), digest);
+    assert_eq!(fs::read(bundle.join("gitvane-daemon")).unwrap(), image);
+    for (path, inode) in sentinels.iter().zip(original_inodes) {
+        assert_eq!(fs::read(path).unwrap(), ARTIFACT);
+        assert_eq!(fs::symlink_metadata(path).unwrap().ino(), inode);
+    }
+    let remaining: BTreeSet<_> =
+        fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(remaining, expected);
+    let commit = repository.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.id().to_string(), sha);
+    assert_eq!(commit.tree().unwrap().len(), 1);
+}

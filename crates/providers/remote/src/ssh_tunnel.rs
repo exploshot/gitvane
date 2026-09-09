@@ -57,7 +57,34 @@ pub struct SshTunnel {
 impl SshTunnel {
     /// Returns a forwarding-ready socket; callers must still authenticate the RPC connection.
     pub async fn open(config: SshTunnelConfig) -> Result<(Self, UnixStream), SshTunnelError> {
-        validate(&config)?;
+        let mut tunnel = Self::launch(&config).await?;
+        match tunnel.forwarding_stream(config.startup_timeout).await {
+            Ok(stream) => Ok((tunnel, stream)),
+            Err(error) => {
+                tunnel.shutdown().await?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn open_owned(
+        config: SshTunnelConfig,
+    ) -> Result<(Self, UnixStream), shared_errors::RemoteConnectError> {
+        let mut tunnel = Self::launch(&config).await?;
+        match tunnel.forwarding_stream(config.startup_timeout).await {
+            Ok(stream) => Ok((tunnel, stream)),
+            Err(primary) => match tunnel.shutdown().await {
+                Ok(_) => Err(primary.into()),
+                Err(cleanup) => Err(shared_errors::RemoteConnectError::CleanupFailed {
+                    primary: Box::new(primary.into()),
+                    cleanup: Box::new(cleanup.into()),
+                }),
+            },
+        }
+    }
+
+    async fn launch(config: &SshTunnelConfig) -> Result<Self, SshTunnelError> {
+        validate(config)?;
         tokio::runtime::Handle::try_current().map_err(|_| SshTunnelError::NoRuntime)?;
         let directory = tempfile::Builder::new()
             .prefix("gv-")
@@ -184,15 +211,7 @@ impl SshTunnel {
             }
             result
         });
-        let mut tunnel =
-            Self { shutdown: Some(shutdown), supervisor: Some(supervisor), state, socket };
-        match tunnel.forwarding_stream(config.startup_timeout).await {
-            Ok(stream) => Ok((tunnel, stream)),
-            Err(error) => {
-                tunnel.shutdown().await?;
-                Err(error)
-            }
-        }
+        Ok(Self { shutdown: Some(shutdown), supervisor: Some(supervisor), state, socket })
     }
 
     pub fn local_socket(&self) -> &Path {
@@ -340,3 +359,7 @@ fn invalid(field: &'static str) -> SshTunnelError {
 fn io(operation: &'static str, source: std::io::Error) -> SshTunnelError {
     SshTunnelError::Io { operation, source }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/support/ssh_tunnel_owned_private.rs"]
+mod owned_private_tests;

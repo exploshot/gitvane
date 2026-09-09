@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue'
 
+import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
@@ -96,9 +97,9 @@ function contextActions(): ContextMenuAction[] {
     menuItem('copy-sha', labels.copyCommitSha),
     menuSeparator('separator-view'),
     menuItem('hide', seedFilter.value?.hiddenRefs.includes(props.branch.fullName) ? GRAPH_SEED_FILTER.show : labels.hide),
-    disabledItem('pin', labels.pinToLeft, unavailable.graphAction),
+    conditionalItem(repository.repoPath !== null, 'pin', graphPinFor(repository.repoPath) === props.branch.fullName ? labels.unpinFromLeft : labels.pinToLeft, unavailable.graphAction),
     menuItem('solo', seedFilter.value?.soloRef === props.branch.fullName ? GRAPH_SEED_FILTER.unsolo : labels.solo),
-    disabledItem('compare', labels.compareWithWorkingDirectory, unavailable.graphAction),
+    menuItem('compare', labels.compareWithWorkingDirectory),
     menuSeparator('separator-tag'),
     actionItem(mutationReason.value, 'tag', labels.createTag),
     actionItem(mutationReason.value, 'annotated-tag', labels.createAnnotatedTag),
@@ -109,6 +110,12 @@ async function chooseContextAction(action: string): Promise<void> {
   const worktreeBranch = localBranchNameOf(props.branch)
   if (action === 'hide' && repository.repoPath !== null) toggleHiddenGraphRef(repository.repoPath, props.branch.fullName)
   else if (action === 'solo' && repository.repoPath !== null) toggleSoloGraphRef(repository.repoPath, props.branch.fullName)
+  else if (action === 'pin' && repository.repoPath !== null) toggleGraphPin(repository.repoPath, props.branch.fullName)
+  else if (action === 'compare') {
+    repository.selectUncommitted()
+    repository.setDiffTarget({ kind: 'treeToWorkdir', sha: props.branch.targetSha })
+    await repository.loadDiff()
+  }
   else if (action === 'select') emit('select', props.branch.targetSha)
   else if (action === 'create-branch') emit('createBranch', props.branch.targetSha)
   else if (action === 'checkout') emit('checkoutBranch', props.branch.fullName)

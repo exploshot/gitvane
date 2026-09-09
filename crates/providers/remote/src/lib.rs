@@ -33,3 +33,8 @@ pub use ssh_staging::{
 
 mod ssh_bootstrap;
 pub use ssh_bootstrap::{prepare_and_launch, OwnedRemoteDaemon};
+
+mod ssh_connect;
+pub use ssh_connect::{
+    connect_owned_remote, OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig,
+};

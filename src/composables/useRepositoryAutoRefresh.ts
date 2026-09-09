@@ -1,5 +1,9 @@
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import type { WatchStopHandle } from 'vue'
+
+import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_REFRESH_COPY } from '@/composables/remoteRepositoryEvents'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
@@ -9,7 +13,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError } from '@/types/generated/bindings'
+import type { IpcError, RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 interface RepositoryChangeToken {
   repoPath: string
@@ -17,7 +21,7 @@ interface RepositoryChangeToken {
   token: string
 }
 
-type PollReason = 'restart' | 'reconcile' | 'native'
+type PollReason = 'restart' | 'reconcile' | 'native' | 'manual'
 type RepositoryStore = ReturnType<typeof useRepositoryStore>
 
 function refreshError(reason: unknown): IpcError {
@@ -32,25 +36,29 @@ interface TabController {
   wake: () => void
   poll: (trigger: PollReason) => Promise<void>
   destroy: () => void
+  remoteEvent: (event: RemoteRepositoryEvent) => void
+  notificationsUnavailable: () => void
 }
 
 // NGG-240: one controller per open tab, independent of which tab is active —
 // switching the active tab starts and stops nothing, and a background tab's
 // watch survives it becoming inactive.
-function createTabController(store: RepositoryStore, tabId: TabId): TabController {
+function createTabController(store: RepositoryStore, tabId: TabId, closed: Set<string>, listenerFailed: () => boolean): TabController {
   let alive = true
   let generation = 0
   let running: number | null = null
   let pendingInvalidation = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let accepted: RepositoryChangeToken | null = null
+  let remoteOrder: { endpoint: string; epoch: bigint; sequence: bigint } | null = null
+  let boundPath: string | null = null
 
   const repoPath = computed(() => store.resolveTab(tabId)?.state.repoPath ?? null)
   const loadGeneration = computed(() => store.resolveTab(tabId)?.handles.loadGeneration ?? 0)
   const loadState = computed(() => store.resolveTab(tabId)?.state.loadState ?? 'idle')
   const watchKind = computed<RepositoryWatchStatusKind>(() => store.resolveTab(tabId)?.state.watchStatus.kind ?? 'idle')
 
-  const nativeWatch = useRepositoryWatch(tabId, repoPath, loadGeneration, () => {
+  const nativeWatch = useRepositoryWatch(tabId, computed(() => isRemoteRepository(repoPath.value) ? null : repoPath.value), loadGeneration, () => {
     pendingInvalidation = true
     if (running !== generation) void poll('native')
   })
@@ -59,7 +67,7 @@ function createTabController(store: RepositoryStore, tabId: TabId): TabControlle
   function visible(): boolean { return document.visibilityState !== 'hidden' }
   function schedule(): void {
     clearTimer()
-    if (alive && visible() && repoPath.value !== null && loadState.value === 'ready') {
+    if (alive && visible() && repoPath.value !== null && !isRemoteRepository(repoPath.value) && loadState.value === 'ready') {
       const interval = watchKind.value === 'active' ? REPOSITORY_REFRESH.reconciliationMs : REPOSITORY_REFRESH.intervalMs
       timer = setTimeout(() => { void poll('reconcile') }, interval)
     }
@@ -68,18 +76,25 @@ function createTabController(store: RepositoryStore, tabId: TabId): TabControlle
     const current = generation
     const path = repoPath.value
     if (!alive || !visible() || path === null || loadState.value !== 'ready' || running === current) return
+    const remote = isRemoteRepository(path)
+    if (remote && (closed.has(path) || (!pendingInvalidation && trigger !== 'manual'))) return
+    let deferred = false
     const generationAtStart = loadGeneration.value
     const acceptedToken = accepted?.repoPath === path && accepted.loadGeneration === generationAtStart ? accepted.token : null
     running = current
-    const nativeInvalidation = pendingInvalidation && watchKind.value === 'active'
+    const nativeInvalidation = pendingInvalidation && (remote || watchKind.value === 'active')
     pendingInvalidation = false
     clearTimer()
     try {
-      if (nativeInvalidation) {
+      if (nativeInvalidation || (remote && trigger === 'manual')) {
         const refreshed = await store.refreshRepository(tabId)
         if (refreshed && alive && current === generation && path === repoPath.value) {
           accepted = null
-          void nativeWatch.rebuild()
+          if (!remote) void nativeWatch.rebuild()
+        }
+        if (remote && !refreshed && alive && current === generation && path === repoPath.value) {
+          pendingInvalidation = true
+          deferred = true
         }
         return
       }
@@ -98,6 +113,10 @@ function createTabController(store: RepositoryStore, tabId: TabId): TabControlle
         }
       }
     } catch (reason: unknown) {
+      if (remote && alive && current === generation && path === repoPath.value) {
+        pendingInvalidation = true
+        deferred = true
+      }
       if (alive && current === generation && path === repoPath.value) {
         const tab = store.resolveTab(tabId)
         if (tab !== null) {
@@ -108,10 +127,41 @@ function createTabController(store: RepositoryStore, tabId: TabId): TabControlle
     } finally {
       if (running === current) running = null
       if (current === generation) {
-        if (pendingInvalidation && alive && visible()) void poll('native')
+        if (pendingInvalidation && !deferred && alive && visible()) void poll('native')
         else schedule()
       }
     }
+  }
+  function notificationsUnavailable(): void {
+    const tab = store.resolveTab(tabId)
+    if (tab !== null && isRemoteRepository(tab.state.repoPath)) {
+      tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.unavailable }
+      tab.state.refreshState = 'error'
+    }
+  }
+  function remoteEvent(value: RemoteRepositoryEvent): void {
+    const path = repoPath.value
+    if (!alive || path !== value.endpoint) return
+    if (value.event.type === 'disconnected') {
+      pendingInvalidation = false
+      generation += 1
+      store.cancelRepositoryRefresh(tabId)
+      const tab = store.resolveTab(tabId)
+      if (tab !== null) {
+        tab.state.refreshError = { code: 'ipc', message: REMOTE_REFRESH_COPY.disconnected }
+        tab.state.refreshState = 'error'
+      }
+      return
+    }
+    if (closed.has(path)) return
+    const epoch = BigInt(value.event.epoch)
+    const sequence = BigInt(value.event.sequence)
+    if (remoteOrder?.endpoint === path && (epoch < remoteOrder.epoch
+      || (epoch === remoteOrder.epoch && sequence <= remoteOrder.sequence))) return
+    remoteOrder = { endpoint: path, epoch, sequence }
+    pendingInvalidation = true
+    const current = generation
+    queueMicrotask(() => { if (alive && current === generation && path === repoPath.value) void poll('native') })
   }
   function seedAcceptedToken(): void {
     const tab = store.resolveTab(tabId)
@@ -123,7 +173,9 @@ function createTabController(store: RepositoryStore, tabId: TabId): TabControlle
   }
   function restart(): void {
     generation += 1
-    pendingInvalidation = false
+    pendingInvalidation = pendingInvalidation && boundPath === repoPath.value && isRemoteRepository(repoPath.value)
+    boundPath = repoPath.value
+    if (listenerFailed()) notificationsUnavailable()
     seedAcceptedToken()
     clearTimer()
     void poll('restart')
@@ -136,6 +188,11 @@ function createTabController(store: RepositoryStore, tabId: TabId): TabControlle
   const stopWatchers: WatchStopHandle[] = [
     watch([repoPath, loadGeneration, loadState], restart),
     watch(watchKind, schedule),
+    watch(() => {
+      const tab = store.resolveTab(tabId)
+      return tab === null || tab.state.branchCheckoutPending || tab.state.worktreeMutationPending
+        || Object.values(tab.state.stagingPending).some(Boolean)
+    }, blocked => { if (!blocked && pendingInvalidation) void poll('native') }),
   ]
 
   restart()
@@ -149,12 +206,16 @@ function createTabController(store: RepositoryStore, tabId: TabId): TabControlle
     nativeWatch.stop()
   }
 
-  return { wake, poll, destroy }
+  return { wake, poll, destroy, remoteEvent, notificationsUnavailable }
 }
 
 export function useRepositoryAutoRefresh() {
   const store = useRepositoryStore()
   const controllers = new Map<TabId, TabController>()
+  const closed = new Set<string>()
+  let alive = true
+  let remoteListenerFailed = false
+  let unlistenRemote: (() => void) | undefined
 
   function liveTabIds(): TabId[] {
     const ids = new Set<TabId>(Object.keys(store.tabStates))
@@ -170,7 +231,7 @@ export function useRepositoryAutoRefresh() {
       }
     }
     for (const tabId of live) {
-      if (!controllers.has(tabId)) controllers.set(tabId, createTabController(store, tabId))
+      if (!controllers.has(tabId)) controllers.set(tabId, createTabController(store, tabId, closed, () => remoteListenerFailed))
     }
   }
   function wakeAll(): void {
@@ -182,10 +243,27 @@ export function useRepositoryAutoRefresh() {
   const stopTabWatcher = watch(() => [store.activeTabId, ...Object.keys(store.tabStates)].join(','), syncControllers, { immediate: true })
 
   onMounted(() => {
+    if (isTauri()) {
+      void getCurrentWindow().listen<unknown>(REMOTE_EVENT_NAME, event => {
+        if (!alive || !isRemoteRepositoryEvent(event.payload)) return
+        const value = event.payload
+        if (value.event.type === 'disconnected') closed.add(value.endpoint)
+        for (const controller of controllers.values()) controller.remoteEvent(value)
+      }).then(unlisten => {
+        if (!alive) unlisten()
+        else unlistenRemote = unlisten
+      }).catch(() => {
+        if (!alive) return
+        remoteListenerFailed = true
+        for (const controller of controllers.values()) controller.notificationsUnavailable()
+      })
+    }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisibility)
   })
   onBeforeUnmount(() => {
+    alive = false
+    unlistenRemote?.()
     window.removeEventListener('focus', onFocus)
     document.removeEventListener('visibilitychange', onVisibility)
     stopTabWatcher()
@@ -196,7 +274,7 @@ export function useRepositoryAutoRefresh() {
   return {
     refresh: (): Promise<void> => {
       const controller = store.activeTabId !== null ? controllers.get(store.activeTabId) : undefined
-      return controller !== undefined ? controller.poll('reconcile') : Promise.resolve()
+      return controller !== undefined ? controller.poll('manual') : Promise.resolve()
     },
   }
 }

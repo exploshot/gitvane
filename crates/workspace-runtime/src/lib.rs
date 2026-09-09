@@ -10,3 +10,5 @@ pub mod repository_watch;
 pub mod transport;
 
 pub mod repository_operation;
+
+pub mod history_index;

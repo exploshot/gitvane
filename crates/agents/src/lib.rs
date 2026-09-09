@@ -7,3 +7,5 @@ pub use leases::{
 
 mod worker;
 pub use worker::{start_owned_worker, OwnedWorker, WorkerContext, WorkerTiming};
+
+mod advisory;

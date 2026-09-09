@@ -21,19 +21,20 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 5] = [
+const CHOKEPOINTS: [&str; 6] = [
     "run_repository_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_mutation",
     "run_repository_transport",
+    "run_history_query",
 ];
 const VIEW_STATE_COMMAND: &str = "save_worktree_view_state";
 
 const REGISTERED_COMMAND_FLOOR: usize = 68;
 const SCOPED_COMMAND_FLOOR: usize = 59;
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 9] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 10] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
@@ -45,7 +46,11 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 9] = [
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
     ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
     ("../crates/workspace-runtime/src/transport.rs", "dispatch_transport"),
-    ("src/history_index.rs", "HistoryIndexService::start"),
+    (
+        "../crates/workspace-runtime/src/history_index.rs",
+        "HistoryIndexService::start_admitted_history",
+    ),
+    ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {
@@ -557,7 +562,6 @@ fn takes_repository_path(signature: &Signature) -> bool {
 fn engine_helper_names() -> BTreeSet<String> {
     ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT
         .iter()
-        .filter(|(_, function)| *function != "HistoryIndexService::start")
         .filter_map(|(_, function)| function.rsplit(QUALIFIER_SEPARATOR).next())
         .map(str::to_owned)
         .collect()
@@ -783,12 +787,16 @@ fn history_index_keeps_original_admission_through_background_dispatch() {
     let calls = history_call_names(status);
     assert!(calls.contains("run_admitted_history_status"));
     assert!(!calls.contains("run_repository_operation"));
-    for required in ["admit_history", "checkpoint", "capture_commit_history_snapshot", "start"] {
+    for required in ["admit_history", "start"] {
         assert!(calls.contains(required), "history status must call {required}");
     }
     let dispatch = parse("src/ipc/dispatch.rs");
     let mut found = BTreeSet::new();
-    for item in dispatch.items {
+    for item in dispatch
+        .items
+        .into_iter()
+        .chain(parse("../crates/workspace-runtime/src/history_index.rs").items)
+    {
         if let syn::Item::Fn(function) = item {
             let name = function.sig.ident.to_string();
             if name == "admit_history" || name == "run_history_operation" {
@@ -807,8 +815,25 @@ fn history_index_keeps_original_admission_through_background_dispatch() {
         }
     }
     assert_eq!(found.len(), 2, "both original-admission helpers must be audited");
+    let dispatch = parse("src/ipc/dispatch.rs");
+    let query = dispatch
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "run_history_query" => Some(function),
+            _ => None,
+        })
+        .expect("admitted query helper");
+    let mut query_calls = OrderedReadCalls::default();
+    query_calls.visit_block(&query.block);
+    assert_eq!(query_calls.calls.iter().filter(|call| *call == "checkpoint").count(), 4);
+    assert_eq!(query_calls.calls.iter().filter(|call| *call == "identity_on").count(), 1);
+    assert_eq!(query_calls.calls.iter().filter(|call| *call == "run").count(), 1);
+    assert!(query_calls.calls.iter().any(|call| call == "require_read_kind"));
+
     let source =
-        std::fs::read_to_string(crate_file("src/history_index.rs")).expect("history source");
+        std::fs::read_to_string(crate_file("../crates/workspace-runtime/src/history_index.rs"))
+            .expect("history source");
     assert!(source.contains("run_history_operation("));
     assert!(source.contains("admission.checkpoint()?"));
     assert!(!source.contains("admit_history("), "index service cannot refresh a captured grant");
@@ -1297,4 +1322,40 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
 #[test]
 fn typed_transport_keeps_grant_boundary() {
     assert_eq!(verified_transport_registry_commands().len(), 3);
+}
+
+#[test]
+fn admitted_history_capture_is_fenced_before_private_worker_start() {
+    let runtime = parse("../crates/workspace-runtime/src/history_index.rs");
+    let methods: Vec<_> = runtime
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item) => Some(item.items.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) => Some(method),
+            _ => None,
+        })
+        .collect();
+    assert!(methods.len() >= 8);
+    let captures: Vec<_> =
+        methods.iter().filter(|method| method.sig.ident == "start_admitted_history").collect();
+    assert_eq!(captures.len(), 1);
+    let mut calls = OrderedReadCalls::default();
+    calls.visit_block(&captures[0].block);
+    let capture =
+        calls.calls.iter().position(|name| name == "capture_commit_history_snapshot").unwrap();
+    let first_check = calls.calls.iter().position(|name| name == "validate").unwrap();
+    let last_check = calls.calls.iter().rposition(|name| name == "validate").unwrap();
+    let worker = calls.calls.iter().position(|name| name == "start_snapshot").unwrap();
+    assert!(first_check < capture && capture < last_check && last_check < worker);
+    assert!(calls.calls.iter().any(|name| name == "repository_key"));
+    assert!(calls.calls.iter().any(|name| name == "checkpoint"));
+    let workers: Vec<_> =
+        methods.iter().filter(|method| method.sig.ident == "start_snapshot").collect();
+    assert_eq!(workers.len(), 1);
+    assert!(matches!(workers[0].vis, syn::Visibility::Inherited));
 }

@@ -14,7 +14,7 @@ const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitInd
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks() })
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const TOTAL = 1_000_000
 const OLD_POSITION = 500_000
 function commitAt(index: number): CommitNode {
@@ -206,4 +206,88 @@ it('reveals an offscreen provisional SHA with worktree offsets and hands off to 
   const hydrated = wrapper.emitted('hydrate') ?? []
   expect(hydrated.length).toBeGreaterThan(0)
   expect(hydrated.some(([node]) => (node as CommitNode).sha === commitAt(4000).sha)).toBe(true)
+})
+
+it('retains the revealed old tag across diff-pane resize and anchors later deliberate scrolling', async () => {
+  const population = 1_186_094
+  const position = 1_186_060
+  const target = commitAt(position)
+  const observers = new Map<Element, () => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(element: Element) { observers.set(element, () => this.callback([], this as unknown as ResizeObserver)) }
+    disconnect() { observers.clear() }
+    unobserve(element: Element) { observers.delete(element) }
+  })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'large-complete', indexedCount: population, totalCount: population, isComplete: true } })
+  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: position })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, indexedCount: population, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  const worktrees = [{ path: '/repo', headOid: commitAt(0).sha, branchName: 'main', changeCount: 1, isCurrent: true }]
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'resized-tag', seedFilter: null,
+      commits: [commitAt(0)], refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit', 'selected'], template: '<div :data-rendered-sha="commit.sha" :data-selected="selected">{{ commit.summary }}</div>' },
+    } },
+  })
+  await vi.advanceTimersByTimeAsync(120)
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  let height = 560
+  Object.defineProperty(surface.element, 'clientHeight', { configurable: true, get: () => height })
+  const resize = observers.get(surface.element)
+  expect(observers.size).toBeGreaterThan(0)
+  expect(resize).toBeTypeOf('function')
+  if (resize === undefined) throw new Error('Missing history ResizeObserver')
+  resize()
+  await wrapper.setProps({ selectedSha: target.sha, revealTarget: { kind: 'commit', sha: target.sha } })
+  await vi.advanceTimersByTimeAsync(160)
+  const count = population + worktrees.length
+  const anchor = logicalScroll(surface.element.scrollTop, count, height)
+  expect(anchor / INDEX_ROW_HEIGHT).toBeCloseTo(position)
+  expect(wrapper.get(`[data-rendered-sha="${target.sha}"]`).attributes('data-selected')).toBe('true')
+  const before = surface.element.scrollTop
+  height = 231
+  resize()
+  await vi.advanceTimersByTimeAsync(160)
+  expect(surface.element.scrollTop).not.toBe(before)
+  expect(logicalScroll(surface.element.scrollTop, count, height)).toBeCloseTo(anchor)
+  const selected = wrapper.get<HTMLElement>(`[data-index-row="${position + 1}"]`)
+  expect(selected.text()).toContain(target.summary)
+  expect(selected.attributes('data-selected')).toBe('true')
+  const selectedTop = Number.parseFloat(selected.element.style.top) - surface.element.scrollTop
+  expect(selectedTop).toBeGreaterThanOrEqual(0)
+  expect(selectedTop + INDEX_ROW_HEIGHT).toBeLessThanOrEqual(height)
+  height = 0
+  resize()
+  await nextTick()
+  expect(logicalScroll(surface.element.scrollTop, count, 560)).toBeCloseTo(anchor)
+  height = 231
+  resize()
+  await vi.advanceTimersByTimeAsync(160)
+  expect(logicalScroll(surface.element.scrollTop, count, height)).toBeCloseTo(anchor)
+  expect(wrapper.get(`[data-rendered-sha="${target.sha}"]`).attributes('data-selected')).toBe('true')
+  const manual = 500_000 * INDEX_ROW_HEIGHT + 7
+  surface.element.scrollTop = physicalScroll(manual, count, height)
+  await surface.trigger('scroll')
+  await vi.advanceTimersByTimeAsync(160)
+  expect(wrapper.get('[data-index-row="500001"]').text()).toContain(commitAt(500_000).summary)
+  expect(wrapper.find(`[data-index-row="${position + 1}"]`).exists()).toBe(false)
+  height = 430
+  resize()
+  await wrapper.setProps({ commits: [...wrapper.props('commits')], worktrees: [...worktrees] })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(logicalScroll(surface.element.scrollTop, count, height)).toBeCloseTo(manual)
+  expect(wrapper.get('[data-index-row="500001"]').text()).toContain(commitAt(500_000).summary)
+  expect(wrapper.find(`[data-index-row="${position + 1}"]`).exists()).toBe(false)
+  expect(commands.getCommitPosition).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(0)
+  expect(commands.getCommitRange.mock.calls.every(([, , , requested]) => requested <= 1024)).toBe(true)
 })

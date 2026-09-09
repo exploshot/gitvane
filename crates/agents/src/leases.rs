@@ -39,6 +39,9 @@ pub trait WorktreeAuthority: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LeaseId([u8; ID_BYTES]);
 impl LeaseId {
+    pub fn to_hex(self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
     fn create() -> LeaseResult<Self> {
         let mut bytes = [0; ID_BYTES];
         getrandom::fill(&mut bytes).map_err(|_| LeaseError::RandomUnavailable)?;
@@ -469,3 +472,7 @@ impl Drop for RepositoryMutationPermit {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/private/lease_id.rs"]
+mod lease_id_tests;

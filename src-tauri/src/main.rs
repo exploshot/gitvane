@@ -208,10 +208,10 @@ fn main() {
                 }
                 let history =
                     Arc::clone(app.state::<Arc<ngg::history_index::HistoryIndexService>>().inner());
-                if let Err(error) =
-                    tauri::async_runtime::spawn_blocking(move || history.shutdown()).await
-                {
-                    eprintln!("history index shutdown failed: {error}");
+                match tauri::async_runtime::spawn_blocking(move || history.shutdown()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!("history index shutdown failed: {error}"),
+                    Err(error) => eprintln!("history index shutdown worker failed: {error}"),
                 }
                 match ngg::ipc::dispatch::shutdown_jobs_and_drain().await {
                     Ok(()) => {

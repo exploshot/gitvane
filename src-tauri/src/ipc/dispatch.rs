@@ -190,8 +190,13 @@ pub async fn shutdown_jobs_and_drain() -> Result<(), IpcError> {
 
 pub(crate) struct HistoryAdmission(Arc<AdmissionIdentity>);
 impl HistoryAdmission {
-    pub(crate) fn repository_key(&self) -> &Path {
-        &self.0.canonical
+    pub(crate) fn runtime_admission(
+        &self,
+    ) -> shared_errors::Result<workspace_runtime::history_index::HistoryAdmission> {
+        workspace_runtime::history_index::HistoryAdmission::new(
+            repository_scope_handle(),
+            Arc::new(self.0.admission.clone()),
+        )
     }
     pub(crate) fn checkpoint(&self) -> shared_errors::Result<()> {
         let admission = &self.0.admission;
@@ -240,24 +245,27 @@ where
         .await
 }
 
-pub(crate) async fn run_history_operation<F>(
-    admission: HistoryAdmission,
+pub(crate) async fn run_history_query<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
     operation: F,
-) -> Result<(), IpcError>
+) -> Result<T, IpcError>
 where
-    F: FnOnce(&HistoryAdmission, &JobContext) -> shared_errors::Result<()> + Send + 'static,
+    T: Serialize + Send + 'static,
+    F: FnOnce(HistoryAdmission) -> shared_errors::Result<T> + Send + 'static,
 {
+    require_read_kind(kind)?;
+    let admitted = HistoryAdmission(Arc::new(identity_on(scheduler(), repo_path, kind).await?));
+    let retained = HistoryAdmission(Arc::clone(&admitted.0));
     scheduler()
-        .run(
-            GitOperationKind::BackgroundRead,
-            Some(admission.0.common.clone()),
-            None,
-            move |context| {
-                context.checkpoint()?;
-                admission.checkpoint()?;
-                operation(&admission, &context)
-            },
-        )
+        .run(kind, Some(admitted.0.common.clone()), None, move |context| {
+            context.checkpoint()?;
+            retained.checkpoint()?;
+            let result = operation(admitted)?;
+            retained.checkpoint()?;
+            context.checkpoint()?;
+            Ok(result)
+        })
         .await
 }
 
@@ -343,3 +351,7 @@ fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
 #[cfg(test)]
 #[path = "../../tests/unit/desktop_mutations.rs"]
 mod desktop_mutation_tests;
+
+pub(crate) fn history_scheduler() -> workspace_runtime::jobs::GitScheduler {
+    scheduler().runtime_clone()
+}

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 #[tokio::test]
 async fn history_index_worker_leaves_capacity_for_foreground_reads() {
-    use crate::ipc::dispatch::{self, GitOperationKind};
+    use dispatch::GitOperationKind;
 
     let root = tempfile::tempdir().expect("repo directory");
     let path = root.path().canonicalize().expect("canonical repo");
@@ -97,7 +97,7 @@ fn git(path: &Path, arguments: &[&str]) {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
-async fn settled(service: &HistoryIndexService) {
+async fn settled(service: &FixtureService) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let finished = service
@@ -124,10 +124,10 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     for message in ["one", "two", "three"] {
         git(&path, &["commit", "--allow-empty", "-m", message]);
     }
-    crate::ipc::dispatch::grant_repository_identity(
-        crate::ipc::dispatch::repository_identity_from_directory(&path).expect("identity"),
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
         &path,
-        crate::ipc::dispatch::GrantSource::UserDialog,
+        dispatch::GrantSource::UserDialog,
     )
     .expect("grant");
     let repo = path.to_str().expect("repo text").to_owned();
@@ -135,7 +135,7 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     let db = Arc::new(store::open_or_create(&database.path().join("state.redb")).expect("store"));
     let deliveries = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&deliveries);
-    let service = HistoryIndexService::with_progress(
+    let service = FixtureService::with_progress(
         db,
         Arc::new(move |progress| {
             assert_eq!(progress.total_count, Some(3));
@@ -163,7 +163,7 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     )
     .expect("uninterrupted history");
     assert_eq!(population, 3);
-    let admission = crate::ipc::dispatch::admit_history(repo.clone()).await.expect("admission");
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
     service.start(repo.clone(), None, snapshot, admission, false).expect("start");
     settled(&service).await;
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
@@ -172,7 +172,7 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     for _ in 0..3 {
         let snapshot =
             git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
-        let admission = crate::ipc::dispatch::admit_history(repo.clone()).await.expect("admission");
+        let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
         let error = service
             .start(repo.clone(), None, snapshot, admission, false)
             .expect_err("latched failure");
@@ -181,8 +181,7 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
     let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("retry snapshot");
-    let admission =
-        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("retry admission");
+    let admission = dispatch::admit_history(repo.clone()).await.expect("retry admission");
     let partial =
         service.start(repo.clone(), None, snapshot, admission, true).expect("explicit retry");
     assert_eq!(partial.indexed_count, population);
@@ -208,11 +207,10 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     let prefix = store::append_indexed_commits(&prefix_db, &key, &token, 0, &expected[..1])
         .expect("persist one of three");
     assert_eq!(prefix.indexed_count, 1);
-    let prefix_service = HistoryIndexService::with_progress(prefix_db, Arc::new(|_| {}));
+    let prefix_service = FixtureService::with_progress(prefix_db, Arc::new(|_| {}));
     let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("prefix snapshot");
-    let admission =
-        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("prefix admission");
+    let admission = dispatch::admit_history(repo.clone()).await.expect("prefix admission");
     let resumed = prefix_service
         .start(repo.clone(), None, snapshot, admission, false)
         .expect("resume prefix");
@@ -238,11 +236,10 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         .expect("old rows");
     store::finish_commit_index(&pending_db, &key, "old-snapshot").expect("old finish");
     let pending_service =
-        Arc::new(HistoryIndexService::with_progress(Arc::clone(&pending_db), Arc::new(|_| {})));
+        Arc::new(FixtureService::with_progress(Arc::clone(&pending_db), Arc::new(|_| {})));
     let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("pending snapshot");
-    let admission =
-        crate::ipc::dispatch::admit_history(repo.clone()).await.expect("pending admission");
+    let admission = dispatch::admit_history(repo.clone()).await.expect("pending admission");
     let write = pending_db.begin_write().expect("hold writer during initialization");
     let (sent, received) = std::sync::mpsc::channel();
     let starting_service = Arc::clone(&pending_service);
@@ -312,20 +309,29 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         .contains(INDEX_STOPPED));
 }
 
-#[test]
-fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadata() {
+#[tokio::test]
+async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadata() {
     let root = tempfile::tempdir().expect("repo directory");
     let canonical_repo = root.path().canonicalize().expect("canonical repo");
+    git(&canonical_repo, &["init", "-b", "main"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&canonical_repo).unwrap(),
+        &canonical_repo,
+        dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
     let repo = canonical_repo.to_str().expect("repo text").to_owned();
     let database = tempfile::tempdir().expect("store directory");
     let db = Arc::new(store::open_or_create(&database.path().join("state.redb")).expect("store"));
-    let service = HistoryIndexService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
+    let service = FixtureService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
     let token = "cached-snapshot";
     let key = "cached-key";
     let cancel = Arc::new(AtomicBool::new(false));
+    let authority = dispatch::admit_history(repo.clone()).await.unwrap();
     service.entries.lock().expect("entries").insert(
         key.to_owned(),
         Entry {
+            authority,
             canonical_repo,
             repo: repo.clone(),
             snapshot: token.to_owned(),
@@ -390,10 +396,10 @@ async fn full_solo_full_history_indexes_remain_isolated_across_warm_database_reo
     assert!(full_expected.insert(exclusive.clone()));
     assert_eq!(solo_expected.len(), 3);
     assert_eq!(full_expected.len(), 4);
-    crate::ipc::dispatch::grant_repository_identity(
-        crate::ipc::dispatch::repository_identity_from_directory(&path).expect("identity"),
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
         &path,
-        crate::ipc::dispatch::GrantSource::UserDialog,
+        dispatch::GrantSource::UserDialog,
     )
     .expect("grant repository");
     let repo = path.to_str().expect("repository text").to_owned();
@@ -407,7 +413,7 @@ async fn full_solo_full_history_indexes_remain_isolated_across_warm_database_reo
     let mut expected_solo_token: Option<String> = None;
     for reopened in [false, true] {
         let db = Arc::new(store::open_or_create(&database_path).expect("open durable store"));
-        let service = HistoryIndexService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
+        let service = FixtureService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
         if reopened {
             assert_eq!(prior_namespaces.len(), 2);
             for (key, (token, population)) in &prior_namespaces {
@@ -434,8 +440,7 @@ async fn full_solo_full_history_indexes_remain_isolated_across_warm_database_reo
             } else {
                 *retained = Some(token.clone());
             }
-            let admission =
-                crate::ipc::dispatch::admit_history(repo.clone()).await.expect("history admission");
+            let admission = dispatch::admit_history(repo.clone()).await.expect("history admission");
             let initial = service
                 .start(repo.clone(), filter, snapshot, admission, false)
                 .expect("start selected history");
@@ -488,4 +493,273 @@ async fn full_solo_full_history_indexes_remain_isolated_across_warm_database_reo
         drop(service);
         drop(db);
     }
+}
+
+struct FixtureService(HistoryIndexService);
+impl std::ops::Deref for FixtureService {
+    type Target = HistoryIndexService;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl FixtureService {
+    fn with_progress(
+        db: Arc<store::StoreHandle>,
+        progress: Arc<dyn Fn(IndexProgress) + Send + Sync>,
+    ) -> Self {
+        Self(HistoryIndexService::new(
+            db,
+            dispatch::scope(),
+            dispatch::scheduler(),
+            tokio::runtime::Handle::current(),
+            Arc::new(move |value| {
+                progress(value);
+                Ok(())
+            }),
+        ))
+    }
+    fn start(
+        &self,
+        repo: String,
+        filter: Option<GraphSeedFilter>,
+        snapshot: git_engine::CommitHistorySnapshot,
+        admission: HistoryAdmission,
+        retry_failed: bool,
+    ) -> Result<HistoryIndexStatus> {
+        self.0.start_snapshot(repo, filter, snapshot, admission, retry_failed)
+    }
+    fn progress(&self, repo: &str, snapshot: &str) -> Result<HistoryIndexStatus> {
+        let admission = dispatch::admit(repo)?;
+        self.0.progress(&admission, snapshot)
+    }
+    fn range(&self, repo: &str, snapshot: &str, start: u64, count: u32) -> Result<CommitRange> {
+        let admission = dispatch::admit(repo)?;
+        self.0.range(&admission, snapshot, start, count)
+    }
+    fn position<C>(
+        &self,
+        repo: &str,
+        snapshot: &str,
+        sha: &str,
+        checkpoint: C,
+    ) -> Result<Option<u64>>
+    where
+        C: FnMut() -> Result<()>,
+    {
+        self.0.position(&dispatch::admit(repo)?, snapshot, sha, checkpoint)
+    }
+    fn shutdown(&self) {
+        self.0.shutdown().expect("joined service shutdown");
+    }
+}
+mod dispatch {
+    use super::*;
+    pub use crate::jobs::GitOperationKind;
+    pub use crate::repository_scope::{repository_identity_from_directory, GrantSource};
+    pub fn scope() -> Arc<RepositoryScope> {
+        static SCOPE: std::sync::OnceLock<Arc<RepositoryScope>> = std::sync::OnceLock::new();
+        SCOPE.get_or_init(|| Arc::new(RepositoryScope::default())).clone()
+    }
+    pub fn scheduler() -> GitScheduler {
+        static SCHEDULER: std::sync::OnceLock<GitScheduler> = std::sync::OnceLock::new();
+        SCHEDULER.get_or_init(GitScheduler::default).clone()
+    }
+    pub fn grant_repository_identity(
+        identity: shared_types::RepositoryIdentity,
+        path: &Path,
+        grant: GrantSource,
+    ) -> Result<()> {
+        scope().grant_repository_identity(identity, path, grant)
+    }
+    pub fn admit(repo: &str) -> Result<HistoryAdmission> {
+        let scope = scope();
+        let admission = Arc::new(scope.admit(Path::new(repo))?);
+        HistoryAdmission::new(scope, admission)
+    }
+    pub async fn admit_history(repo: String) -> Result<HistoryAdmission> {
+        admit(&repo)
+    }
+    pub async fn run_history_operation<F>(admission: HistoryAdmission, operation: F) -> Result<()>
+    where
+        F: FnOnce(&HistoryAdmission, &JobContext) -> Result<()> + Send + 'static,
+    {
+        super::super::run_history_operation(&scheduler(), admission, operation).await
+    }
+    pub async fn run_git_operation<T, F>(kind: GitOperationKind, operation: F) -> Result<T>
+    where
+        T: serde::Serialize + Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        scheduler().run(kind, None, None, move |_| operation()).await
+    }
+}
+
+#[tokio::test]
+async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    for message in ["one", "two", "three"] {
+        git(&path, &["commit", "--allow-empty", "-m", message]);
+    }
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = crate::repository_scope::repository_identity_from_directory(&path).unwrap();
+    scope
+        .grant_repository_identity(
+            identity.clone(),
+            &path,
+            crate::repository_scope::GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admitted =
+        HistoryAdmission::new(scope.clone(), Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let database = tempfile::tempdir().unwrap();
+    let db = Arc::new(store::open_or_create(&database.path().join("state.redb")).unwrap());
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = Mutex::new(wait);
+    let deliveries = Arc::new(AtomicUsize::new(0));
+    let observed = deliveries.clone();
+    let service = Arc::new(HistoryIndexService::new(
+        db.clone(),
+        scope.clone(),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(move |progress| {
+            assert_eq!(progress.total_count, Some(3));
+            assert_eq!(progress.indexed_count, 0);
+            observed.fetch_add(1, Ordering::SeqCst);
+            if let Some(entered) = entered.lock().unwrap().take() {
+                entered.send(()).unwrap();
+                wait.lock().unwrap().recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+            Ok(())
+        }),
+    ));
+    let repo = path.to_str().unwrap().to_owned();
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || admitted.checkpoint()).unwrap();
+    let token = snapshot.identity().to_owned();
+    service.start_admitted_history(repo, None, admitted.clone(), false).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), started).await.unwrap().unwrap();
+    assert_eq!(deliveries.load(Ordering::SeqCst), 1);
+    let key = {
+        let entries = service.entries.lock().unwrap();
+        assert_eq!(entries.len(), 1);
+        entries.keys().next().unwrap().clone()
+    };
+    assert_eq!(store::get_commit_index_status(&db, &key).unwrap().unwrap().indexed_count, 0);
+    assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
+    let weak = Arc::downgrade(&service);
+    let finishing = service.clone();
+    let mut joined = tokio::task::spawn_blocking(move || finishing.shutdown());
+    drop(service);
+    assert!(tokio::time::timeout(Duration::from_millis(50), &mut joined).await.is_err());
+    assert!(weak.upgrade().is_some());
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), joined).await.unwrap().unwrap().unwrap();
+    assert!(weak.upgrade().is_none());
+    let status = store::get_commit_index_status(&db, &key).unwrap().unwrap();
+    assert_eq!(status.snapshot, token);
+    assert_eq!(status.indexed_count, 0);
+    assert!(!status.is_complete);
+    assert_eq!(deliveries.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn cached_queries_require_the_service_scope_and_current_grant_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    let scope = Arc::new(RepositoryScope::default());
+    let foreign = Arc::new(RepositoryScope::default());
+    let identity = crate::repository_scope::repository_identity_from_directory(&path).unwrap();
+    for authority in [&scope, &foreign] {
+        authority
+            .grant_repository_identity(
+                identity.clone(),
+                &path,
+                crate::repository_scope::GrantSource::UserDialog,
+            )
+            .unwrap();
+    }
+    let admission =
+        HistoryAdmission::new(scope.clone(), Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let foreign_admission =
+        HistoryAdmission::new(foreign.clone(), Arc::new(foreign.admit(&path).unwrap())).unwrap();
+    let database = tempfile::tempdir().unwrap();
+    let db = Arc::new(store::open_or_create(&database.path().join("state.redb")).unwrap());
+    let service = HistoryIndexService::new(
+        db,
+        scope.clone(),
+        GitScheduler::default(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    );
+    let repo = path.to_str().unwrap().to_owned();
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || admission.checkpoint())
+            .unwrap();
+    let token = snapshot.identity().to_owned();
+    service.start_admitted_history(repo, None, admission.clone(), false).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if service.progress(&admission, &token).unwrap().is_complete {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let other = tempfile::tempdir().unwrap();
+    git(other.path(), &["init", "-b", "main"]);
+    git(other.path(), &["config", "user.name", "Fixture"]);
+    git(other.path(), &["config", "user.email", "fixture@example.test"]);
+    git(other.path(), &["commit", "--allow-empty", "-m", "distinct foreign history"]);
+    let other_repository = git2::Repository::open(other.path()).unwrap();
+    let other_sha = other_repository.head().unwrap().target().unwrap().to_string();
+    let other_snapshot = git_engine::capture_commit_history_snapshot(
+        other.path().to_str().unwrap(),
+        None,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_ne!(token, other_snapshot.identity());
+    let range = service.range(&admission, &token, 0, 1).unwrap();
+    assert_eq!(range.nodes.len(), 1);
+    let sha = range.nodes[0].sha.clone();
+    assert_ne!(sha, other_sha);
+    assert_eq!(service.position(&admission, &token, &other_sha, || Ok(())).unwrap(), None);
+    assert_eq!(service.position(&admission, &token, &sha, || Ok(())).unwrap(), Some(0));
+    let mut failures = Vec::new();
+    failures.push(service.progress(&foreign_admission, &token).unwrap_err());
+    failures.push(service.range(&foreign_admission, &token, 0, 1).unwrap_err());
+    failures.push(service.position(&foreign_admission, &token, &sha, || Ok(())).unwrap_err());
+    assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
+    scope
+        .grant_repository_identity(
+            identity,
+            &path,
+            crate::repository_scope::GrantSource::UserDialog,
+        )
+        .unwrap();
+    let fresh =
+        HistoryAdmission::new(scope.clone(), Arc::new(scope.admit(&path).unwrap())).unwrap();
+    for authority in [&admission, &fresh] {
+        failures.push(service.progress(authority, &token).unwrap_err());
+        failures.push(service.range(authority, &token, 0, 1).unwrap_err());
+        failures.push(service.position(authority, &token, &sha, || Ok(())).unwrap_err());
+    }
+    assert_eq!(failures.len(), 9);
+    for error in failures {
+        assert!(matches!(error, Error::RepositoryNotInSession { .. }));
+    }
+    service.shutdown().unwrap();
 }

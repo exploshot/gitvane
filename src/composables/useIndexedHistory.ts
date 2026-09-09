@@ -26,10 +26,10 @@ export function physicalScroll(logical: number, count: number, viewport: number)
   return extent === 0 ? 0 : Math.min(track, Math.max(0, logical) / extent * track)
 }
 export function useIndexedScrollAnchor(count: Ref<number>, viewport: Ref<number>, scroll: Ref<number>, container: Ref<HTMLElement | null>): void {
-  watch(count, (next, previous) => {
-    if (next <= previous || previous === 0) return
-    const anchor = logicalScroll(scroll.value, previous, viewport.value)
-    scroll.value = physicalScroll(anchor, next, viewport.value)
+  watch([count, viewport], ([next, height], [previous, previousHeight]) => {
+    if (previous === 0 || (next <= previous && height === previousHeight)) return
+    const anchor = logicalScroll(scroll.value, previous, previousHeight)
+    scroll.value = physicalScroll(anchor, next, height)
     if (container.value !== null) container.value.scrollTop = scroll.value
   }, { flush: 'sync' })
 }

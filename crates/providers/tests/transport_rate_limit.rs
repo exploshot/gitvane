@@ -112,26 +112,31 @@ fn the_cool_off_never_exceeds_the_retry_after_ceiling() {
         headers(&[("retry-after", "999999999")]),
         headers(&[("x-ratelimit-reset", "99999999999999999")]),
         headers(&[("x-ratelimit-reset", "0")]),
-        headers(&[("x-ratelimit-reset", "not-a-number")]),
         headers(&[("ratelimit-reset", &(NOW_SECONDS + 30).to_string())]),
         HeaderMap::new(),
     ];
-    assert!(probes.len() >= 6, "cool-off probe population is {}", probes.len());
+    assert!(probes.len() >= 5, "cool-off probe population is {}", probes.len());
     let breaches: Vec<usize> = probes
         .iter()
         .enumerate()
-        .filter(|(_, probe)| cool_off_seconds(probe, &now()) > MAX_RETRY_AFTER_SECONDS)
+        .filter(|(_, probe)| cool_off_seconds(probe, &now()).unwrap() > MAX_RETRY_AFTER_SECONDS)
         .map(|(index, _)| index)
         .collect();
     assert!(breaches.is_empty(), "unbounded cool-off at probe {breaches:?}");
-    assert_eq!(cool_off_seconds(&probes[4], &now()), 30);
-    assert_eq!(cool_off_seconds(&probes[5], &now()), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+    assert_eq!(cool_off_seconds(&probes[3], &now()).unwrap(), 30);
+    assert_eq!(cool_off_seconds(&probes[4], &now()).unwrap(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
 }
 
 #[test]
 fn a_reset_header_in_the_past_falls_back_to_the_default_cool_off() {
     let stale = headers(&[("x-ratelimit-reset", &(NOW_SECONDS - 600).to_string())]);
-    assert_eq!(cool_off_seconds(&stale, &now()), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+    assert_eq!(cool_off_seconds(&stale, &now()).unwrap(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+}
+
+#[test]
+fn a_malformed_rate_limit_reset_header_is_a_typed_error_not_no_limit() {
+    let malformed = headers(&[("x-ratelimit-reset", "not-a-number")]);
+    assert!(cool_off_seconds(&malformed, &now()).is_err());
 }
 
 #[test]
@@ -280,5 +285,34 @@ fn an_untracked_account_is_available() {
     assert_eq!(
         ledger.verdict(&scope("unseen"), &now()).unwrap(),
         RateLimitVerdict::Available { remaining: None }
+    );
+}
+
+#[test]
+fn eviction_prefers_an_expired_entry_over_an_in_force_cool_off() {
+    let ledger = RateLimitLedger::new().unwrap();
+    ledger
+        .observe(
+            &scope("0"),
+            StatusCode::TOO_MANY_REQUESTS,
+            &headers(&[("retry-after", "300")]),
+            &now(),
+        )
+        .unwrap();
+    for index in 1..MAX_TRACKED_RATE_LIMIT_ACCOUNTS {
+        ledger
+            .observe(&scope(&index.to_string()), StatusCode::OK, &HeaderMap::new(), &now())
+            .unwrap();
+    }
+    assert_eq!(ledger.tracked().unwrap(), MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
+    ledger.observe(&scope("overflow"), StatusCode::OK, &HeaderMap::new(), &now()).unwrap();
+    assert_eq!(ledger.tracked().unwrap(), MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
+    assert!(
+        ledger.verdict(&scope("0"), &now()).unwrap().is_limited(),
+        "the in-force cool-off was evicted instead of an expired entry"
+    );
+    assert!(
+        ledger.state(&scope("1")).unwrap().is_none(),
+        "the oldest expired entry should have been evicted first"
     );
 }

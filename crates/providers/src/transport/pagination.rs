@@ -1,7 +1,13 @@
 use reqwest::{header::HeaderMap, Url};
 use shared_errors::{Error, Result};
 
-use crate::transport::origin::InstanceOrigin;
+use crate::transport::{
+    headers::{
+        first_numeric_header, numeric_header, RATE_LIMIT_LIMIT_HEADERS,
+        RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS, RETRY_AFTER_HEADER,
+    },
+    origin::InstanceOrigin,
+};
 
 pub const LINK_HEADER: &str = "link";
 pub const NEXT_RELATION: &str = "next";
@@ -52,44 +58,23 @@ pub struct RateLimit {
     pub retry_after_seconds: Option<u64>,
 }
 
-const RATE_LIMIT_HEADERS: [(&str, &str); 2] =
-    [("x-ratelimit-limit", "x-ratelimit-remaining"), ("ratelimit-limit", "ratelimit-remaining")];
-const RESET_HEADERS: [&str; 2] = ["x-ratelimit-reset", "ratelimit-reset"];
-const RETRY_AFTER_HEADER: &str = "retry-after";
-
 impl RateLimit {
     pub fn from_headers(headers: &HeaderMap) -> Result<Self> {
-        let mut limit = None;
-        let mut remaining = None;
-        for (limit_name, remaining_name) in RATE_LIMIT_HEADERS {
-            let supplied_limit = numeric_header(headers, limit_name)?;
-            let supplied_remaining = numeric_header(headers, remaining_name)?;
-            limit = limit.or(supplied_limit);
-            remaining = remaining.or(supplied_remaining);
-        }
-        let mut reset = None;
-        for name in RESET_HEADERS {
-            reset = reset.or(numeric_header(headers, name)?);
-        }
         Ok(Self {
-            limit,
-            remaining,
-            reset_epoch_seconds: reset,
-            retry_after_seconds: numeric_header(headers, RETRY_AFTER_HEADER)?,
+            limit: first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)
+                .map_err(|_| malformed())?,
+            remaining: first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)
+                .map_err(|_| malformed())?,
+            reset_epoch_seconds: first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)
+                .map_err(|_| malformed())?,
+            retry_after_seconds: numeric_header(headers, RETRY_AFTER_HEADER)
+                .map_err(|_| malformed())?,
         })
     }
 
     pub fn exhausted(&self) -> bool {
         self.remaining == Some(0)
     }
-}
-
-fn numeric_header(headers: &HeaderMap, name: &str) -> Result<Option<u64>> {
-    let Some(value) = headers.get(name) else {
-        return Ok(None);
-    };
-    let text = value.to_str().map_err(|_| malformed())?;
-    text.trim().parse().map(Some).map_err(|_| malformed())
 }
 
 fn malformed() -> Error {

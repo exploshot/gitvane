@@ -12,9 +12,14 @@ use super::secret::{OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthCreden
 use crate::contract::auth::ApiToken;
 use crate::contract::identity::{AccountScope, Deployment, ProviderKind};
 use crate::contract::time::{seconds_as_i64, Clock};
-use crate::transport::{origin::InstanceOrigin, HttpTransport};
+use crate::transport::{
+    origin::InstanceOrigin,
+    refresh::{RefreshAdmission, RefreshKey, RefreshLimiter, RefreshRefusal},
+    HttpTransport,
+};
 
 pub const REFRESH_SKEW_SECONDS: i64 = 120;
+const REFRESH_TOPIC: &str = "oauth-refresh";
 const RECONNECT_REQUIRED: &str =
     "the stored provider authorization is no longer valid; reconnect the account";
 const UNSUPPORTED_REFRESH: &str = "this provider grant cannot be refreshed without reconnecting";
@@ -24,6 +29,9 @@ const PERSISTENCE_PENDING: &str =
     "provider OAuth credential persistence is pending; retry to save the retained credential";
 const METADATA_PENDING: &str =
     "provider OAuth profile repair is pending; retry to repair its metadata";
+const REFRESH_TOO_SOON: &str =
+    "the provider refresh limiter enforces a minimum retry interval; retry shortly";
+const REFRESH_SATURATED: &str = "the provider refresh limiter is saturated; retry shortly";
 
 pub type MetadataFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 pub trait OAuthMetadataSink: Send + Sync {
@@ -51,6 +59,7 @@ pub struct OAuthSessionParts {
     pub metadata: Arc<dyn OAuthMetadataSink>,
     pub transport: Arc<dyn HttpTransport>,
     pub clock: Arc<dyn Clock>,
+    pub refresh_limiter: Arc<RefreshLimiter>,
 }
 
 pub struct PreparedSession {
@@ -196,6 +205,13 @@ impl OAuthSession {
                 detail: UNSUPPORTED_REFRESH.to_owned(),
             })?
         };
+        let refresh_key = RefreshKey::new(&self.parts.scope, REFRESH_TOPIC)?;
+        let _refresh_lease = match self.parts.refresh_limiter.admit(&refresh_key).await? {
+            RefreshAdmission::Granted(lease) => lease,
+            RefreshAdmission::Refused(refusal) => {
+                return Err(refresh_refused(self.parts.config.kind().label(), refusal));
+            }
+        };
         let obtained_at = self.parts.clock.unix_seconds()?;
         let granted = match self.parts.config.kind() {
             ProviderKind::GitHub => {
@@ -332,6 +348,13 @@ pub fn reconnect_required(scope: &AccountScope) -> Error {
 }
 pub fn is_reconnect_required(error: &Error) -> bool {
     matches!(error, Error::Provider { detail, .. } if detail == RECONNECT_REQUIRED)
+}
+fn refresh_refused(provider: &str, refusal: RefreshRefusal) -> Error {
+    let detail = match refusal {
+        RefreshRefusal::TooSoon { .. } => REFRESH_TOO_SOON,
+        RefreshRefusal::Saturated { .. } => REFRESH_SATURATED,
+    };
+    Error::Provider { provider: provider.to_owned(), detail: detail.to_owned() }
 }
 fn expiry(obtained_at: i64, lifetime: Option<u64>) -> Option<i64> {
     lifetime.map(|seconds| obtained_at.saturating_add(seconds_as_i64(seconds)))

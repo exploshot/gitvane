@@ -2,6 +2,8 @@ use std::error::Error as StdError;
 
 use reqwest::StatusCode;
 
+use crate::transport::headers::{first_numeric_header, RATE_LIMIT_REMAINING_HEADERS};
+
 pub const MAX_DIAGNOSTIC_CHAIN_BYTES: usize = 4_096;
 
 const TRUST_MARKERS: [&str; 8] = [
@@ -121,17 +123,18 @@ const PROXY_AUTHENTICATION: u16 = 407;
 const CONFLICT: u16 = 409;
 const UNPROCESSABLE: u16 = 422;
 const TOO_MANY_REQUESTS: u16 = 429;
-const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] = ["x-ratelimit-remaining", "ratelimit-remaining"];
-const EXHAUSTED: &str = "0";
+const EXHAUSTED_BUDGET: u64 = 0;
 
 pub fn classify_status(
     status: StatusCode,
     headers: &reqwest::header::HeaderMap,
 ) -> Option<ConnectionFailure> {
     let code = status.as_u16();
-    let exhausted = RATE_LIMIT_REMAINING_HEADERS.iter().any(|name| {
-        headers.get(*name).and_then(|value| value.to_str().ok()).map(str::trim) == Some(EXHAUSTED)
-    });
+    let exhausted = match first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS) {
+        Ok(Some(remaining)) => remaining == EXHAUSTED_BUDGET,
+        Ok(None) => false,
+        Err(_) => true,
+    };
     match code {
         _ if status.is_success() => None,
         _ if status.is_redirection() => Some(ConnectionFailure::Redirect),

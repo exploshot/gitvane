@@ -5,22 +5,23 @@ use shared_errors::{Error, Result};
 
 use crate::{
     contract::{identity::AccountScope, time::Timestamp},
-    transport::bounded::BoundedFifoMap,
+    transport::{
+        bounded::BoundedFifoMap,
+        headers::{
+            decimal, first_numeric_header, MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS,
+            RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS, RATE_LIMIT_RESET_HEADERS,
+            RETRY_AFTER_HEADER,
+        },
+    },
 };
 
 pub const MAX_RETRY_AFTER_SECONDS: u64 = 300;
 pub const DEFAULT_RATE_LIMIT_COOLOFF_SECONDS: u64 = 60;
+pub const MIN_RATE_LIMIT_COOLOFF_SECONDS: u64 = DEFAULT_RATE_LIMIT_COOLOFF_SECONDS;
 pub const MAX_RATE_LIMIT_RESET_HORIZON_SECONDS: u64 = 3_600;
 pub const MAX_TRACKED_RATE_LIMIT_ACCOUNTS: usize = 64;
-pub const MAX_RATE_LIMIT_HEADER_DIGITS: usize = 18;
 
-const RETRY_AFTER_HEADER: &str = "retry-after";
-const RESET_HEADERS: [&str; 2] = ["x-ratelimit-reset", "ratelimit-reset"];
-const LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit-limit"];
-const REMAINING_HEADERS: [&str; 2] = ["x-ratelimit-remaining", "ratelimit-remaining"];
 const NEGATIVE_SIGN: u8 = b'-';
-const ASCII_ZERO: u8 = b'0';
-const DECIMAL_RADIX: u64 = 10;
 const EXHAUSTED_BUDGET: u64 = 0;
 const POISONED_LEDGER: &str = "provider rate limit ledger is unavailable";
 const OVERSIZED_LEDGER: &str = "provider rate limit ledger exceeds its tracked account ceiling";
@@ -89,44 +90,22 @@ pub fn retry_advice(headers: &HeaderMap) -> RetryAdvice {
     RetryAdvice::Wait { seconds, clamped: false }
 }
 
-fn decimal(digits: &[u8]) -> u64 {
-    digits.iter().fold(0, |total, byte| {
-        total
-            .saturating_mul(DECIMAL_RADIX)
-            .saturating_add(u64::from(byte.saturating_sub(ASCII_ZERO)))
-    })
-}
-
-fn header_number(headers: &HeaderMap, names: &[&str]) -> Option<u64> {
-    for name in names {
-        let Some(value) = headers.get(*name) else {
-            continue;
-        };
-        let raw = value.as_bytes().trim_ascii();
-        let numeric = !raw.is_empty()
-            && raw.len() <= MAX_RATE_LIMIT_HEADER_DIGITS
-            && raw.iter().all(u8::is_ascii_digit);
-        if numeric {
-            return Some(decimal(raw));
-        }
-    }
-    None
-}
-
-fn reset_wait(headers: &HeaderMap, now: &Timestamp) -> u64 {
-    let Some(reset) = header_number(headers, &RESET_HEADERS) else {
-        return DEFAULT_RATE_LIMIT_COOLOFF_SECONDS;
+fn reset_wait(headers: &HeaderMap, now: &Timestamp) -> Result<u64> {
+    let Some(reset) = first_numeric_header(headers, &RATE_LIMIT_RESET_HEADERS)? else {
+        return Ok(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
     };
     let wait = reset.saturating_sub(now.seconds_since_epoch());
     if wait == 0 || wait > MAX_RATE_LIMIT_RESET_HORIZON_SECONDS {
-        return DEFAULT_RATE_LIMIT_COOLOFF_SECONDS;
+        return Ok(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
     }
-    wait.min(MAX_RETRY_AFTER_SECONDS)
+    Ok(wait.min(MAX_RETRY_AFTER_SECONDS))
 }
 
-pub fn cool_off_seconds(headers: &HeaderMap, now: &Timestamp) -> u64 {
+pub fn cool_off_seconds(headers: &HeaderMap, now: &Timestamp) -> Result<u64> {
     match retry_advice(headers).seconds() {
-        Some(seconds) => seconds.min(MAX_RETRY_AFTER_SECONDS),
+        Some(seconds) => {
+            Ok(seconds.max(MIN_RATE_LIMIT_COOLOFF_SECONDS).min(MAX_RETRY_AFTER_SECONDS))
+        }
         None => reset_wait(headers, now),
     }
 }
@@ -149,6 +128,13 @@ impl RateLimitState {
 
     pub fn limited_until(&self) -> Option<&Timestamp> {
         self.limited_until.as_ref()
+    }
+
+    fn is_expired(&self, now: &Timestamp) -> bool {
+        match &self.limited_until {
+            Some(until) => until.epoch_seconds() <= now.epoch_seconds(),
+            None => true,
+        }
     }
 }
 
@@ -198,8 +184,8 @@ impl RateLimitLedger {
         headers: &HeaderMap,
         now: &Timestamp,
     ) -> Result<RateLimitVerdict> {
-        let limit = header_number(headers, &LIMIT_HEADERS);
-        let remaining = header_number(headers, &REMAINING_HEADERS);
+        let limit = first_numeric_header(headers, &RATE_LIMIT_LIMIT_HEADERS)?;
+        let remaining = first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)?;
         let exhausted = remaining == Some(EXHAUSTED_BUDGET);
         let limited = status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN && exhausted);
@@ -210,9 +196,9 @@ impl RateLimitLedger {
             .filter(|until| until.epoch_seconds() > now.epoch_seconds());
         let limited_until = match (limited, in_force) {
             (false, retained) => retained,
-            (true, None) => Some(now.plus_seconds(cool_off_seconds(headers, now))?),
+            (true, None) => Some(now.plus_seconds(cool_off_seconds(headers, now)?)?),
             (true, Some(retained)) => {
-                let advised = now.plus_seconds(cool_off_seconds(headers, now))?;
+                let advised = now.plus_seconds(cool_off_seconds(headers, now)?)?;
                 Some(if retained.epoch_seconds() >= advised.epoch_seconds() {
                     retained
                 } else {
@@ -221,7 +207,7 @@ impl RateLimitLedger {
             }
         };
         let state = RateLimitState { limit, remaining, limited_until: limited_until.clone() };
-        accounts.insert(&scope.id(), state);
+        accounts.insert_evicting_expired(&scope.id(), state, |existing| existing.is_expired(now));
         drop(accounts);
         Ok(verdict_for(limited_until, remaining, now))
     }
@@ -252,8 +238,10 @@ fn verdict_for(
 ) -> RateLimitVerdict {
     match limited_until {
         Some(until) => {
-            let retry_in_seconds =
-                until.seconds_since_epoch().saturating_sub(now.seconds_since_epoch());
+            let retry_in_seconds = until
+                .seconds_since_epoch()
+                .saturating_sub(now.seconds_since_epoch())
+                .min(MAX_RETRY_AFTER_SECONDS);
             RateLimitVerdict::Limited { until, retry_in_seconds }
         }
         None => RateLimitVerdict::Available { remaining },

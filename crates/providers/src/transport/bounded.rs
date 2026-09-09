@@ -48,6 +48,31 @@ impl<V> BoundedFifoMap<V> {
         }
     }
 
+    pub fn insert_evicting_expired(
+        &mut self,
+        key: &str,
+        value: V,
+        is_expired: impl Fn(&V) -> bool,
+    ) {
+        if self.entries.insert(key.to_owned(), value).is_none() {
+            self.order.push_back(key.to_owned());
+        }
+        let excess = self.entries.len().saturating_sub(self.capacity);
+        for _ in 0..excess {
+            let expired_index = self
+                .order
+                .iter()
+                .position(|candidate| self.entries.get(candidate).is_some_and(&is_expired));
+            let victim = expired_index.or(if self.order.is_empty() { None } else { Some(0) });
+            let Some(index) = victim else {
+                break;
+            };
+            if let Some(evicted) = self.order.remove(index) {
+                self.entries.remove(&evicted);
+            }
+        }
+    }
+
     pub fn remove(&mut self, key: &str) {
         if self.entries.remove(key).is_some() {
             self.order.retain(|retained| retained != key);

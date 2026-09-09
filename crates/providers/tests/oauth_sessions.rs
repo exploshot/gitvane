@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
@@ -16,7 +17,9 @@ use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
 use providers::transport::{
-    origin::InstanceOrigin, ApiClient, HttpResponse, HttpTransport, ResponseFuture,
+    origin::InstanceOrigin,
+    refresh::{RefreshLimiter, MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS},
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture,
 };
 use reqwest::{header::HeaderMap, Request, StatusCode};
 use serde_json::{json, Value};
@@ -116,6 +119,7 @@ struct Fixture {
     metadata: Arc<Metadata>,
     transport: Arc<Transport>,
     clock: Arc<TestClock>,
+    refresh_limiter: Arc<RefreshLimiter>,
 }
 impl Fixture {
     fn new(kind: ProviderKind) -> Self {
@@ -128,9 +132,18 @@ impl Fixture {
             ),
             AccountId::new("42").unwrap(),
         );
+        let clock = Arc::new(TestClock(AtomicI64::new(START)));
+        let refresh_limiter = Arc::new(
+            RefreshLimiter::new(
+                MAX_REFRESH_CONCURRENCY,
+                Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS),
+                clock.clone(),
+            )
+            .unwrap(),
+        );
         Self { kind, scope, credentials: Arc::new(Credentials::default()), metadata: Arc::new(Metadata::default()),
             transport: Arc::new(Transport { responses: Mutex::new(vec![json!({ "access_token": NEW_ACCESS, "refresh_token": NEW_REFRESH, "expires_in": 7200, "scope": fixture_scope(kind) })].into()), requests: Mutex::new(Vec::new()), gated: AtomicBool::new(false), entered: Notify::new(), release: Notify::new() }),
-            clock: Arc::new(TestClock(AtomicI64::new(START))) }
+            clock, refresh_limiter }
     }
     fn parts(&self) -> OAuthSessionParts {
         OAuthSessionParts {
@@ -145,6 +158,7 @@ impl Fixture {
             metadata: self.metadata.clone(),
             transport: self.transport.clone(),
             clock: self.clock.clone(),
+            refresh_limiter: self.refresh_limiter.clone(),
         }
     }
     fn session(&self) -> Arc<OAuthSession> {
@@ -385,7 +399,10 @@ fn api_client_rejects_a_session_for_another_account_on_the_same_instance() {
         ApiToken::new(OLD_ACCESS).unwrap(),
     )
     .unwrap();
-    assert!(ApiClient::new(credential, fixture.transport.clone()).with_session(session).is_err());
+    assert!(ApiClient::new(credential, fixture.transport.clone())
+        .unwrap()
+        .with_session(session)
+        .is_err());
     assert_eq!(fixture.credentials.saved.lock().unwrap().len(), 1);
     assert!(fixture.requests().is_empty());
 }
@@ -424,6 +441,7 @@ async fn unknown_refresh_errors_never_echo_provider_fields_and_keep_known_reconn
         assert!(!rendered.contains("fixture_refresh_secret_echo"));
         assert!(!rendered.contains(OLD_REFRESH));
         assert!(!providers::oauth::session::is_reconnect_required(&unknown));
+        fixture.clock.0.fetch_add(MIN_REFRESH_INTERVAL_SECONDS as i64, Ordering::SeqCst);
         let revoked = session.refresh_now().await.expect_err("revoked error refused");
         assert!(providers::oauth::session::is_reconnect_required(&revoked));
         assert_eq!(fixture.requests().len(), 2);

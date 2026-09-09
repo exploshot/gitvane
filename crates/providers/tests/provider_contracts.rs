@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -7,13 +8,15 @@ use providers::contract::{
     capability::{Capability, CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
-    time::Timestamp,
+    time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
 use providers::transport::diagnostics::{
     classify_status, classify_transport, ConnectionFailure, ErrorSignature,
 };
+use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{next_page, PageCursor, RateLimit};
+use providers::transport::rate_limit::{RateLimitLedger, MIN_RATE_LIMIT_COOLOFF_SECONDS};
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ReqwestTransport, ResponseFuture, TransportConfig,
     MAX_RESPONSE_BYTES,
@@ -23,7 +26,7 @@ use providers::{
     gitlab::{self, GitlabAdapter},
 };
 use reqwest::{
-    header::{HeaderMap, HeaderValue},
+    header::{HeaderMap, HeaderName, HeaderValue},
     Method, Request, StatusCode, Url,
 };
 use serde_json::{json, Value};
@@ -67,6 +70,52 @@ fn response(value: Value) -> Result<HttpResponse> {
         body: serde_json::to_vec(&value).unwrap(),
     })
 }
+fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> Result<HttpResponse> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in pairs {
+        headers.insert(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(value).unwrap(),
+        );
+    }
+    Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
+}
+const RETRY_NOW_SECONDS: i64 = 1_700_000_000;
+fn retry_now() -> Timestamp {
+    Timestamp::from_epoch_seconds(RETRY_NOW_SECONDS).unwrap()
+}
+struct RetryTestClock(AtomicI64);
+impl RetryTestClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(AtomicI64::new(RETRY_NOW_SECONDS)))
+    }
+}
+impl Clock for RetryTestClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+struct StillSleeper;
+impl Sleeper for StillSleeper {
+    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
+        Box::pin(async {})
+    }
+}
+struct AdvancingSleeper {
+    clock: Arc<RetryTestClock>,
+}
+impl Sleeper for AdvancingSleeper {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
+        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
+        Box::pin(async {})
+    }
+}
+struct ZeroJitter;
+impl Jitter for ZeroJitter {
+    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
+        Ok(0)
+    }
+}
 fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
     let (api, web) = match (kind, deployment) {
         (ProviderKind::GitHub, Deployment::Cloud) => {
@@ -100,7 +149,7 @@ fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
         ApiToken::new(SECRET).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport)
+    ApiClient::new(credential, transport).unwrap()
 }
 fn identity(scope: &AccountScope) -> RepositoryIdentity {
     RepositoryIdentity::new(
@@ -785,4 +834,96 @@ async fn pagination_preserves_filters_and_page_size_when_advancing() {
     assert_eq!(second.items.len(), 1);
     assert_ne!(first.items[0]["id"], second.items[0]["id"]);
     transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_sustained_429_with_retry_after_retries_a_bounded_number_of_times_then_gives_up() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-bounded");
+    let replies: Vec<Result<HttpResponse>> = (0..4)
+        .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "2")]))
+        .collect();
+    assert_eq!(replies.len(), 4);
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = api.get(&["user"]).await;
+    assert!(outcome.is_err(), "a sustained 429 must surface a typed error, not a value");
+    let Err(error) = outcome else { unreachable!() };
+    let detail = error.to_string();
+    assert!(
+        detail.contains("retry attempt ceiling"),
+        "expected an attempts-exhausted detail, got: {detail}"
+    );
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn a_retry_after_of_zero_is_floored_to_the_minimum_cooloff() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-floor");
+    let transport = ScriptedTransport::new(vec![response_with(
+        StatusCode::TOO_MANY_REQUESTS,
+        &[("retry-after", "0")],
+    )]);
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let api = client(scope.clone(), transport.clone()).with_retry_environment(
+        ledger.clone(),
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_err());
+    transport.assert_exhausted(1);
+    let state = ledger.state(&scope).unwrap().unwrap();
+    let limited_until = state.limited_until().unwrap();
+    assert_eq!(
+        limited_until.seconds_since_epoch() - retry_now().seconds_since_epoch(),
+        MIN_RATE_LIMIT_COOLOFF_SECONDS,
+        "a Retry-After: 0 cool-off must be floored, not treated as already expired"
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_remaining_header_is_never_silently_available() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-malformed");
+    let transport = ScriptedTransport::new(vec![response_with(
+        StatusCode::OK,
+        &[("x-ratelimit-remaining", "not-a-number")],
+    )]);
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = api.get(&["user"]).await;
+    assert!(outcome.is_err(), "a malformed remaining header must never resolve as Available");
+    let Err(error) = outcome else { unreachable!() };
+    assert!(matches!(error, Error::Validation { .. }));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_live_cooloff_is_consulted_before_any_request_is_sent() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-preblocked");
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let mut seed_headers = HeaderMap::new();
+    seed_headers.insert("retry-after", HeaderValue::from_static("120"));
+    ledger.observe(&scope, StatusCode::TOO_MANY_REQUESTS, &seed_headers, &retry_now()).unwrap();
+    let transport = ScriptedTransport::new(Vec::new());
+    let api = client(scope, transport.clone()).with_retry_environment(
+        ledger,
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_err());
+    assert!(
+        transport.requests.lock().unwrap().is_empty(),
+        "a pre-existing cool-off must block the send, not merely react to a failed one"
+    );
 }

@@ -1,13 +1,12 @@
 pub mod backoff;
 pub mod bounded;
 pub mod diagnostics;
-pub mod freshness;
+pub mod headers;
 pub mod jitter;
 pub mod origin;
 pub mod pagination;
 pub mod rate_limit;
 pub mod refresh;
-pub mod validators;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -25,9 +24,13 @@ use crate::contract::{
     auth::BoundCredential,
     dto::{WriteOutcome, UNCERTAIN_WRITE},
     identity::{AccountScope, ProviderKind},
+    time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
+use backoff::{BackoffPolicy, RetryDecision, RetrySchedule};
 use diagnostics::{classify_status, classify_transport, ErrorSignature};
+use jitter::{Jitter, SystemJitter};
 use pagination::{next_page, Page, PageCursor, RateLimit};
+use rate_limit::{RateLimitLedger, RateLimitVerdict, RetryAdvice};
 
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -39,6 +42,7 @@ const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
+const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -141,11 +145,37 @@ pub struct ApiClient {
     credential: BoundCredential,
     transport: Arc<dyn HttpTransport>,
     session: Option<Arc<crate::oauth::session::OAuthSession>>,
+    rate_limits: Arc<RateLimitLedger>,
+    clock: Arc<dyn Clock>,
+    sleeper: Arc<dyn Sleeper>,
+    jitter: Arc<dyn Jitter>,
 }
 
 impl ApiClient {
-    pub fn new(credential: BoundCredential, transport: Arc<dyn HttpTransport>) -> Self {
-        Self { credential, transport, session: None }
+    pub fn new(credential: BoundCredential, transport: Arc<dyn HttpTransport>) -> Result<Self> {
+        Ok(Self {
+            credential,
+            transport,
+            session: None,
+            rate_limits: Arc::new(RateLimitLedger::new()?),
+            clock: Arc::new(SystemClock),
+            sleeper: Arc::new(TokioSleeper),
+            jitter: Arc::new(SystemJitter),
+        })
+    }
+
+    pub fn with_retry_environment(
+        mut self,
+        rate_limits: Arc<RateLimitLedger>,
+        clock: Arc<dyn Clock>,
+        sleeper: Arc<dyn Sleeper>,
+        jitter: Arc<dyn Jitter>,
+    ) -> Self {
+        self.rate_limits = rate_limits;
+        self.clock = clock;
+        self.sleeper = sleeper;
+        self.jitter = jitter;
+        self
     }
 
     pub fn with_session(
@@ -281,31 +311,70 @@ impl ApiClient {
         url: Url,
         body: Option<Vec<u8>>,
     ) -> Result<HttpResponse> {
-        let (name, value) = match &self.session {
-            None => self.credential.authorize(&url)?,
-            Some(session) => {
-                let token = session.access_token().await?;
-                self.credential.authorize_with(&url, &token)?
+        let mut schedule =
+            RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
+        loop {
+            let now = self.clock.now()?;
+            if let RateLimitVerdict::Limited { retry_in_seconds, .. } =
+                self.rate_limits.verdict(self.scope(), &now)?
+            {
+                return Err(rate_limited(self.scope().instance().kind().label(), retry_in_seconds));
             }
-        };
-        let mut request = Request::new(method, url);
-        let headers = request.headers_mut();
-        headers.insert(name, value);
-        headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
-        match self.scope().instance().kind() {
-            ProviderKind::GitHub => {
-                headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
-                headers.insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
+            let (name, value) = match &self.session {
+                None => self.credential.authorize(&url)?,
+                Some(session) => {
+                    let token = session.access_token().await?;
+                    self.credential.authorize_with(&url, &token)?
+                }
+            };
+            let mut request = Request::new(method.clone(), url.clone());
+            let headers = request.headers_mut();
+            headers.insert(name, value);
+            headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+            match self.scope().instance().kind() {
+                ProviderKind::GitHub => {
+                    headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
+                    headers
+                        .insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
+                }
+                ProviderKind::GitLab => {
+                    headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
+                }
             }
-            ProviderKind::GitLab => {
-                headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
+            if let Some(body) = &body {
+                headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE));
+                *request.body_mut() = Some(body.clone().into());
+            }
+            let response = self.transport.send(request).await?;
+            let observed_at = self.clock.now()?;
+            let verdict = self.rate_limits.observe(
+                self.scope(),
+                response.status,
+                &response.headers,
+                &observed_at,
+            )?;
+            let Some(failure) = classify_status(response.status, &response.headers) else {
+                return Ok(response);
+            };
+            if !failure.retryable() {
+                return Ok(response);
+            }
+            let advice = match verdict {
+                RateLimitVerdict::Limited { retry_in_seconds, .. } => {
+                    RetryAdvice::Wait { seconds: retry_in_seconds, clamped: false }
+                }
+                RateLimitVerdict::Available { .. } => RetryAdvice::Absent,
+            };
+            match schedule.wait_for_retry(&method, failure, advice).await? {
+                RetryDecision::Retry { .. } => continue,
+                RetryDecision::GiveUp { reason } => {
+                    return Err(Error::Provider {
+                        provider: self.scope().instance().kind().label().to_string(),
+                        detail: reason.detail().to_string(),
+                    });
+                }
             }
         }
-        if let Some(body) = body {
-            headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE));
-            *request.body_mut() = Some(body.into());
-        }
-        self.transport.send(request).await
     }
 
     fn check_status(&self, response: &HttpResponse) -> Result<()> {
@@ -359,4 +428,11 @@ fn transport_error(error: &reqwest::Error) -> Error {
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
+}
+
+fn rate_limited(provider: &str, retry_in_seconds: u64) -> Error {
+    Error::Provider {
+        provider: provider.to_string(),
+        detail: format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds"),
+    }
 }

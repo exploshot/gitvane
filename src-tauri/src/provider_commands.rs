@@ -18,6 +18,7 @@ use providers::oauth::session::{
 use providers::transport::{
     origin::InstanceOrigin,
     pagination::{Page, PageCursor},
+    refresh::{RefreshLimiter, MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS},
     ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
 };
 use shared_errors::Error;
@@ -230,6 +231,15 @@ struct SessionDependencies {
     oauth_credentials: Arc<dyn OAuthCredentialStore>,
     metadata: Arc<dyn OAuthMetadataSink>,
     clock: Arc<dyn Clock>,
+    refresh_limiter: Arc<RefreshLimiter>,
+}
+
+fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter>, Error> {
+    Ok(Arc::new(RefreshLimiter::new(
+        MAX_REFRESH_CONCURRENCY,
+        std::time::Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS),
+        clock,
+    )?))
 }
 
 pub struct ProviderService {
@@ -241,19 +251,21 @@ pub struct ProviderService {
 
 impl ProviderService {
     pub fn new(database: Arc<store::StoreHandle>) -> Result<Self, Error> {
-        Ok(Self::deferred_with_credentials(database, Arc::new(OsApiCredentialStore)))
+        Self::deferred_with_credentials(database, Arc::new(OsApiCredentialStore))
     }
 
     fn deferred_with_credentials(
         database: Arc<store::StoreHandle>,
         credentials: Arc<dyn ApiCredentialStore>,
-    ) -> Self {
+    ) -> Result<Self, Error> {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let sessions = Arc::new(SessionDependencies {
             oauth_credentials: Arc::new(OsOAuthCredentialStore),
             metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
-            clock: Arc::new(SystemClock),
+            refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
+            clock,
         });
-        Self {
+        Ok(Self {
             database,
             credentials,
             sessions,
@@ -261,7 +273,7 @@ impl ProviderService {
                 connections: HashMap::new(),
                 unavailable: Vec::new(),
             }),
-        }
+        })
     }
 
     pub fn with_credentials(
@@ -276,10 +288,12 @@ impl ProviderService {
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
     ) -> Result<Self, Error> {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let sessions = Arc::new(SessionDependencies {
             oauth_credentials,
             metadata: Arc::new(ProfileMetadataSink { database: Arc::clone(&database) }),
-            clock: Arc::new(SystemClock),
+            refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
+            clock,
         });
         let restored = restore_connections(&database, credentials.as_ref(), &sessions)?;
         Ok(Self { database, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
@@ -366,7 +380,7 @@ impl ProviderService {
             ..TransportConfig::default()
         };
         let transport = Arc::new(ReqwestTransport::new(config)?);
-        let (client, login) = ApiClient::new(credential, transport).authenticate().await?;
+        let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
         let adapter = match kind {
             identity::ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
             identity::ProviderKind::GitLab => Adapter::GitLab(GitlabAdapter::new(client)?),
@@ -450,7 +464,7 @@ impl ProviderService {
         let transport: Arc<dyn HttpTransport> =
             Arc::new(ReqwestTransport::new(TransportConfig::default())?);
         let (client, login) =
-            ApiClient::new(credential, Arc::clone(&transport)).authenticate().await?;
+            ApiClient::new(credential, Arc::clone(&transport))?.authenticate().await?;
         let scope = client.scope().clone();
         let prepared = OAuthSession::prepare(
             OAuthSessionParts {
@@ -462,6 +476,7 @@ impl ProviderService {
                 metadata: Arc::clone(&self.sessions.metadata),
                 transport: Arc::clone(&transport),
                 clock: Arc::clone(&self.sessions.clock),
+                refresh_limiter: Arc::clone(&self.sessions.refresh_limiter),
             },
             completion.token,
         )?;
@@ -490,7 +505,7 @@ impl ProviderService {
             AuthScheme::Bearer,
             prepared.token,
         )?;
-        let client = ApiClient::new(credential, transport).with_session(session.clone())?;
+        let client = ApiClient::new(credential, transport)?.with_session(session.clone())?;
         let adapter = match kind {
             identity::ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
             identity::ProviderKind::GitLab => Adapter::GitLab(GitlabAdapter::new(client)?),
@@ -692,7 +707,7 @@ fn restore_connection(
                 scheme,
                 credentials.load(&scope)?,
             )?;
-            ApiClient::new(credential, transport)
+            ApiClient::new(credential, transport)?
         }
         Some(record) => {
             let (session, token) = OAuthSession::restore(OAuthSessionParts {
@@ -704,6 +719,7 @@ fn restore_connection(
                 metadata: Arc::clone(&sessions.metadata),
                 transport: Arc::clone(&transport),
                 clock: Arc::clone(&sessions.clock),
+                refresh_limiter: Arc::clone(&sessions.refresh_limiter),
             })?;
             let credential = BoundCredential::new(
                 scope.clone(),
@@ -713,7 +729,7 @@ fn restore_connection(
             )?;
             let session = Arc::new(session);
             restored_session = Some(Arc::clone(&session));
-            ApiClient::new(credential, transport).with_session(session)?
+            ApiClient::new(credential, transport)?.with_session(session)?
         }
     };
     let adapter = match profile.account.kind {

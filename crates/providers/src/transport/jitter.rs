@@ -1,8 +1,9 @@
 use shared_errors::{Error, Result};
 
-pub const MAX_JITTER_CEILING_MILLIS: u64 = MAX_JITTER_CEILING_SECONDS * MILLIS_PER_SECOND;
+use crate::transport::rate_limit::MAX_RETRY_AFTER_SECONDS;
 
-const MAX_JITTER_CEILING_SECONDS: u64 = 300;
+pub const MAX_JITTER_CEILING_MILLIS: u64 = MAX_RETRY_AFTER_SECONDS * MILLIS_PER_SECOND;
+
 const MILLIS_PER_SECOND: u64 = 1_000;
 const RANDOM_ATTEMPTS: usize = 8;
 const RANDOM_BYTES: usize = 8;

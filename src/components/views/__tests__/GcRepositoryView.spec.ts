@@ -385,12 +385,12 @@ describe('GcRepositoryView', () => {
   it('wraps the toolbar and the explorer/graph/inspector panes in islands on the graph surface', () => {
     const { wrapper } = mountView()
     expect(wrapper.getComponent(GcWorkspaceToolbar).classes()).toContain('gc-island')
-    const panes = wrapper.findAllComponents(GcIsland)
-    expect(panes.length).toBeGreaterThan(0)
+    const islands = wrapper.findAllComponents(GcIsland)
+    expect(islands).toHaveLength(4)
+    const paneHooks = ['explorer-column', 'repo-center', 'repo-inspector']
+    const panes = islands.filter(island => island.classes().some(className => paneHooks.includes(className)))
     expect(panes).toHaveLength(3)
-    expect(panes.map(pane => pane.classes()).flat()).toEqual(
-      expect.arrayContaining(['explorer-column', 'repo-center', 'repo-inspector']),
-    )
+    expect(panes.map(pane => pane.classes()).flat()).toEqual(expect.arrayContaining(paneHooks))
   })
 
 })

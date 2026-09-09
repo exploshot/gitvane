@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { useProvidersStore } from '@/stores/providers'
@@ -67,10 +68,9 @@ describe('GcReviewWorkspaceView', () => {
     expect(filesIslands.length).toBeGreaterThan(0)
     expect(filesIslands).toHaveLength(3)
 
-    const record = reviews.records[id]
-    if (!record) throw new Error('Review record missing')
-    record.section = 'comments'
+    wrapper.getComponent(GcProviderReview).vm.showSection('comments')
     await flushPromises()
+    expect(reviews.records[id]?.section).toBe('comments')
     expect(wrapper.findAllComponents(GcIsland)).toHaveLength(1)
     wrapper.unmount()
   })

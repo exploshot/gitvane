@@ -1,5 +1,6 @@
 #![cfg(unix)]
 mod config;
+mod prepare_bootstrap;
 
 use daemon_binding::DaemonReadBinding;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
@@ -23,7 +24,10 @@ use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
 
+const PREPARE_ARGUMENT: &str = "--prepare-bootstrap";
+const BOOTSTRAP_FAILED: &str = "GitVane daemon refused bootstrap preparation";
 const PROBE_ARGUMENT: &str = "--probe";
+const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
 const MAX_CONNECTIONS: usize = 32;
 const SOCKET_MODE: u32 = 0o600;
@@ -34,10 +38,23 @@ const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|argument| argument == PREPARE_ARGUMENT) {
+        if let Err(error) = run_preparation() {
+            eprintln!("{BOOTSTRAP_FAILED}: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if run().is_err() {
         eprintln!("{FAILED}");
         std::process::exit(1);
     }
+}
+fn run_preparation() -> std::result::Result<(), shared_errors::DaemonBootstrapError> {
+    if std::env::args_os().nth(2).is_some() {
+        return Err(shared_errors::DaemonBootstrapError::InvalidMessage);
+    }
+    prepare_bootstrap::run()
 }
 fn run() -> Result<()> {
     let mut arguments = std::env::args_os().skip(1);
@@ -48,7 +65,13 @@ fn run() -> Result<()> {
     if argument == PROBE_ARGUMENT {
         return write_probe();
     }
+    if argument == VERSION_ARGUMENT {
+        return write_version();
+    }
     serve(PathBuf::from(argument))
+}
+fn write_version() -> Result<()> {
+    writeln!(std::io::stdout().lock(), "{}", env!("CARGO_PKG_VERSION")).map_err(|_| invalid())
 }
 fn write_probe() -> Result<()> {
     let identity = DaemonProbeIdentity {

@@ -19,8 +19,18 @@ Configuration version 1:
 }
 ```
 
-At most 16 repositories can be configured for automatic watching. Every configured repository must exist and be readable. Invalid entries refuse startup. Startup explicitly enrolls these exact roots; authenticated sessions receive fresh opaque IDs and configured labels. Catalogs contain no filesystem paths. Mutations use the same explicitly injected agent lease service and the existing engine preconditions. Credentials and fetch/push are not exposed. A sent mutation without a confirmed reply has an unknown outcome and is never automatically retried. Existing admissions stay tied to their original runtime generation, including after revocation and re-enrollment.
+At most 64 repositories can be configured for automatic watching. Every configured repository must exist and be readable. Invalid entries refuse startup. Startup explicitly enrolls these exact roots; authenticated sessions receive fresh opaque IDs and configured labels. Catalogs contain no filesystem paths. Mutations use the same explicitly injected agent lease service and the existing engine preconditions. Credentials and fetch/push are not exposed. A sent mutation without a confirmed reply has an unknown outcome and is never automatically retried. Existing admissions stay tied to their original runtime generation, including after revocation and re-enrollment.
 
 The daemon prints `GitVane daemon ready` only after binding successfully. `SIGINT` and `SIGTERM` stop admission, cancel sessions, wait for tracked backend workers to finish, then close connections and remove the owned socket. Native watch startup and cleanup also drain before the scheduler stops. Repository data is never deleted during shutdown.
 
 The process tests exercise a real child executable and authenticated transport. The dependency test traverses the resolved normal/build Cargo graph, including external packages and selected features, and rejects desktop/keyring packages. CI must execute these tests before claiming release acceptance. SSH bootstrap, remote deployment and GUI host connection remain separate work.
+
+## Finite bootstrap preparation
+
+Linux musl builds for x86-64 and ARM64 expose `--prepare-bootstrap`; `--version` prints the package version without loading configuration. Preparation installs a verified immutable executable and creates a private session runtime. A successful `prepared` receipt does not mean a daemon is listening or authenticated.
+
+Use a dedicated noninteractive input/output channel. Input is a four-byte big-endian JSON length, the strict schema-1 request JSON, 32 raw token bytes, then EOF. The request and receipt codecs in `shared-types::daemon_bootstrap` enforce field, path and byte limits. Never put the token in arguments or logs. Input and output each have a five-second wall-clock deadline; filesystem operations do not have that deadline.
+
+The staged executable must be an owned regular file with exactly mode `0700` and one hard link. Keep that link until preparation snapshots the running inode. Home and runtime directories must satisfy the validated ownership, mode and no-symlink ancestry rules. Publication requires filesystem support for Linux `renameat2(RENAME_NOREPLACE)`. Unsupported filesystems fail without replacing existing artifacts.
+
+A permanent installation lock refuses concurrent preparation immediately. The eventual coordinator must distinguish its own session lifecycle before retrying; preparation does not retry automatically. Handled failures and TERM/INT/HUP clean only recorded attempt resources while preserving published artifacts. SIGKILL, power loss and stalled filesystem calls are outside that cleanup guarantee; crash recovery and owned serving are separate lifecycle work. Preparation has no production desktop caller yet.

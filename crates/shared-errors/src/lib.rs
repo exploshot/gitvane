@@ -241,3 +241,6 @@ pub use ssh_probe::SshProbeError;
 
 mod daemon_artifact;
 pub use daemon_artifact::DaemonArtifactError;
+
+mod daemon_bootstrap;
+pub use daemon_bootstrap::DaemonBootstrapError;

@@ -106,3 +106,15 @@ therefore does not hold for the maximum range. This is warm, synthetic store
 evidence without a concurrent writer; it excludes IPC encoding and rendering
 and does not establish zero-copy deserialization. Raw samples and provenance are
 in [history-index-range-2026-09-09.json](history-index-range-2026-09-09.json).
+
+## Reused status-admission experiment
+
+A subsequent quiet-engine observation after reusing the original status
+admission showed the first indexed commit at 211 ms, with a maximum sampled
+frame interval of 108 ms. The app had reloaded, the durable index was warm,
+and the same focused viewport and actual recent-repository click were used.
+There were no instrumentation or viewport validation failures. Background
+read-only code review was active, so this is not a controlled comparison with
+178 ms and does not establish either a speedup or regression. It still misses
+100 ms. Raw data is retained as `history-native-status-admission.json` in the
+audit directory; this sample used uncommitted changes on f612910.

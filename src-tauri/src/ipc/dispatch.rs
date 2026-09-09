@@ -179,7 +179,7 @@ pub async fn shutdown_jobs_and_drain() -> Result<(), IpcError> {
     scheduler().shutdown_and_drain().await.map_err(IpcError::from)
 }
 
-pub(crate) struct HistoryAdmission(AdmissionIdentity);
+pub(crate) struct HistoryAdmission(Arc<AdmissionIdentity>);
 impl HistoryAdmission {
     pub(crate) fn repository_key(&self) -> &Path {
         &self.0.canonical
@@ -190,7 +190,42 @@ impl HistoryAdmission {
     }
 }
 pub(crate) async fn admit_history(repo_path: String) -> Result<HistoryAdmission, IpcError> {
-    identity(repo_path).await.map(HistoryAdmission)
+    identity(repo_path).await.map(|identity| HistoryAdmission(Arc::new(identity)))
+}
+
+pub(crate) async fn run_admitted_history_status<F>(
+    admission: HistoryAdmission,
+    operation: F,
+) -> Result<shared_types::HistoryIndexStatus, IpcError>
+where
+    F: FnOnce(HistoryAdmission) -> shared_errors::Result<shared_types::HistoryIndexStatus>
+        + Send
+        + 'static,
+{
+    admitted_history_status_on(scheduler(), admission, operation).await
+}
+
+async fn admitted_history_status_on<F>(
+    scheduler: &GitScheduler,
+    admission: HistoryAdmission,
+    operation: F,
+) -> Result<shared_types::HistoryIndexStatus, IpcError>
+where
+    F: FnOnce(HistoryAdmission) -> shared_errors::Result<shared_types::HistoryIndexStatus>
+        + Send
+        + 'static,
+{
+    let retained = HistoryAdmission(Arc::clone(&admission.0));
+    scheduler
+        .run(GitOperationKind::Read, Some(admission.0.common.clone()), None, move |context| {
+            context.checkpoint()?;
+            retained.checkpoint()?;
+            let status = operation(admission)?;
+            retained.checkpoint()?;
+            context.checkpoint()?;
+            Ok(status)
+        })
+        .await
 }
 
 pub(crate) async fn run_history_operation<F>(
@@ -270,3 +305,7 @@ pub async fn run_repository_transport(
 #[cfg(test)]
 #[path = "../../tests/unit/indexed_read_dispatch.rs"]
 mod indexed_read_dispatch_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/history_status_dispatch.rs"]
+mod history_status_dispatch_tests;

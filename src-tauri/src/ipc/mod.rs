@@ -1046,8 +1046,7 @@ pub async fn get_commit_index_status(
 ) -> Result<HistoryIndexStatus, IpcError> {
     let admission = dispatch::admit_history(repo_path.clone()).await?;
     let service = Arc::clone(history.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        admission.checkpoint()?;
+    dispatch::run_admitted_history_status(admission, move |admission| {
         let snapshot =
             git_engine::capture_commit_history_snapshot(&repo_path, seed_filter.as_ref(), || {
                 admission.checkpoint()

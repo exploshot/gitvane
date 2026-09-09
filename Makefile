@@ -83,6 +83,11 @@ check-tauri-mcp:
 test-history-index:
 	$(DAGGER_RUN) history-index-tests --source=.
 
+.PHONY: test-daemon-bootstrap-contract
+test-daemon-bootstrap-contract: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) daemon-bootstrap-contract --source=.
+
 test-fe:
 	$(DAGGER_RUN) vitest --source=.
 
@@ -164,7 +169,7 @@ export DAEMON_TARGET
 
 .PHONY: daemon-bundle
 daemon-bundle: gate-lock-acquire
-	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	@set -eu; trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	case "$${DAEMON_TARGET:-}" in aarch64-unknown-linux-musl|x86_64-unknown-linux-musl) ;; *) echo 'set DAEMON_TARGET to aarch64-unknown-linux-musl or x86_64-unknown-linux-musl' >&2; exit 1;; esac; \
 	mkdir -p dist/daemon-bundles; \
 	temporary=$$(mktemp -d dist/daemon-bundles/.export.XXXXXX); \

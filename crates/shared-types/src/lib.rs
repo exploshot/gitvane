@@ -1,4 +1,5 @@
 pub mod daemon_artifact;
+pub mod daemon_bootstrap;
 pub mod daemon_probe;
 
 mod commit_index;

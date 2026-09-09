@@ -250,3 +250,44 @@ class DaemonBundleExport(unittest.TestCase):
                     self.assertEqual({path.name for path in destination.parent.iterdir()}, {TARGET})
                 self.assertEqual((restored / 'gitvane-daemon').read_bytes(), old_binary)
                 self.assertEqual((restored / 'manifest.json').read_bytes(), old_manifest)
+
+    def test_first_and_replacement_exports_require_success_and_both_populated_files(self):
+        outcomes = []
+        for existing in (False, True):
+            for mode in ('complete-but-failed', 'empty-binary', 'missing-manifest', 'valid'):
+                with self.subTest(existing=existing, mode=mode), tempfile.TemporaryDirectory() as temporary:
+                    directory = Path(temporary)
+                    destination = directory / 'dist' / 'daemon-bundles' / TARGET
+                    if existing:
+                        destination.mkdir(parents=True)
+                        (destination / 'gitvane-daemon').write_bytes(b'last-good binary')
+                        (destination / 'manifest.json').write_bytes(b'last-good manifest')
+                        self.assertGreater((destination / 'gitvane-daemon').stat().st_size, 0)
+                        self.assertGreater((destination / 'manifest.json').stat().st_size, 0)
+                    overrides = '\ngate-lock-acquire:\n\t@mkdir "$(GATE_LOCK)"\ngate-lock-release:\n\t@rmdir "$(GATE_LOCK)"\n\t@touch gate-released\n'
+                    (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
+                    exporter = directory / 'exporter'
+                    exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\nmode=os.environ['EXPORT_MODE']\n(output/'gitvane-daemon').write_bytes(b'' if mode=='empty-binary' else b'new binary')\nif mode!='missing-manifest': (output/'manifest.json').write_bytes(b'new manifest')\nPath('export-ran').write_text(mode)\nif mode=='complete-but-failed': sys.exit(41)\n")
+                    exporter.chmod(0o700)
+                    lock = directory / 'gate-lock'
+                    result = subprocess.run(['make', 'daemon-bundle', f'DAEMON_TARGET={TARGET}',
+                        f'DAGGER_RUN={exporter}', f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'],
+                        cwd=directory, env={**os.environ, 'EXPORT_MODE': mode},
+                        capture_output=True, text=True, timeout=15)
+                    self.assertEqual((directory / 'export-ran').read_text(), mode)
+                    self.assertEqual(result.returncode == 0, mode == 'valid', result.stderr)
+                    self.assertFalse(lock.exists())
+                    self.assertTrue((directory / 'gate-released').is_file())
+                    if mode == 'valid':
+                        self.assertEqual((destination / 'gitvane-daemon').read_bytes(), b'new binary')
+                        self.assertEqual((destination / 'manifest.json').read_bytes(), b'new manifest')
+                    elif existing:
+                        self.assertEqual((destination / 'gitvane-daemon').read_bytes(), b'last-good binary')
+                        self.assertEqual((destination / 'manifest.json').read_bytes(), b'last-good manifest')
+                    else:
+                        self.assertFalse(destination.exists())
+                    remaining = {path.name for path in destination.parent.iterdir()}
+                    self.assertEqual(remaining, {TARGET} if existing or mode == 'valid' else set())
+                    outcomes.append((existing, mode, result.returncode))
+        self.assertEqual(len(outcomes), 8)
+        self.assertEqual(sum(code == 0 for _, _, code in outcomes), 2)

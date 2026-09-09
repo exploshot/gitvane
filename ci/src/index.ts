@@ -73,7 +73,7 @@ export class Ci {
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
       .withExec(['cargo', 'fetch', '--locked', '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', 'gitvane-daemon', '--bins', '--target', target])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'gitvane-daemon', '--target', target, '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'gitvane-daemon', '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact'])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
@@ -298,6 +298,14 @@ export class Ci {
   }
 
   @func()
+  async daemonBootstrapContract(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'daemon_bootstrap'])
+      .stdout()
+  }
+
+  @func()
   async historyIndexRangeBenchmark(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string, revisionLabel: string): Promise<string> {
     if (runId.length === 0 || revisionLabel.length === 0) throw new Error('Benchmark run ID and revision label are required')
     return this.rustToolchainContainer(source)
@@ -315,6 +323,7 @@ export class Ci {
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'history_index::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'indexed_read_dispatch_tests'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'history_status_dispatch_tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--test', 'repository_scope_coverage'])
       .stdout()
   }

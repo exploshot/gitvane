@@ -96,6 +96,148 @@ fn self_type_name(item: &syn::ItemImpl) -> Option<String> {
     }
 }
 
+fn admitted_status_call(call: &syn::ExprCall) -> bool {
+    let Expr::Path(path) = call.func.as_ref() else { return false };
+    path.path.segments.iter().map(|part| part.ident.to_string()).eq([
+        "dispatch",
+        "run_admitted_history_status",
+    ]
+    .map(str::to_owned))
+}
+
+#[derive(Default)]
+struct AdmissionFences {
+    calls: Vec<(String, String)>,
+}
+impl<'ast> Visit<'ast> for AdmissionFences {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == "checkpoint" {
+            self.calls
+                .push(("checkpoint".into(), called_name(&call.receiver).expect("named guard")));
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if called_name(&call.func).as_deref() == Some("operation") {
+            assert_eq!(call.args.len(), 1);
+            self.calls
+                .push(("operation".into(), called_name(&call.args[0]).expect("owned admission")));
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
+#[test]
+fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
+    let source = parse("src/ipc/dispatch.rs");
+    let functions: BTreeMap<_, _> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect();
+    assert!(functions.len() >= 10, "dispatch functions unexpectedly disappeared");
+    let wrapper = &functions["run_admitted_history_status"];
+    let wrapper_calls = history_call_names(&wrapper.block);
+    assert!(wrapper_calls.contains("admitted_history_status_on"));
+    for forbidden in ["identity", "admit_history"] {
+        assert!(!wrapper_calls.contains(forbidden));
+    }
+    let helper = &functions["admitted_history_status_on"];
+    assert!(matches!(helper.vis, syn::Visibility::Inherited));
+    let calls = history_call_names(&helper.block);
+    assert!(calls.len() >= 4);
+    for forbidden in ["identity", "admit_history"] {
+        assert!(!calls.contains(forbidden));
+    }
+    let mut scheduled = ScheduledReadClosures::default();
+    scheduled.visit_block(&helper.block);
+    assert_eq!(scheduled.bodies.len(), 1);
+    let mut fences = AdmissionFences::default();
+    fences.visit_expr(&scheduled.bodies[0]);
+    assert_eq!(
+        fences.calls,
+        [
+            ("checkpoint", "context"),
+            ("checkpoint", "retained"),
+            ("operation", "admission"),
+            ("checkpoint", "retained"),
+            ("checkpoint", "context"),
+        ]
+        .map(|(call, owner)| (call.to_owned(), owner.to_owned()))
+    );
+    struct SchedulerLane(Vec<String>);
+    impl<'ast> Visit<'ast> for SchedulerLane {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "run" {
+                let Expr::Path(lane) = &call.args[0] else { panic!("explicit lane required") };
+                self.0.push(
+                    lane.path
+                        .segments
+                        .iter()
+                        .map(|p| p.ident.to_string())
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                );
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let mut lanes = SchedulerLane(Vec::new());
+    lanes.visit_block(&helper.block);
+    assert_eq!(lanes.0, ["GitOperationKind::Read"]);
+    let retained: Vec<_> = helper.block.stmts.iter().filter_map(|statement| match statement {
+        syn::Stmt::Local(local) if matches!(&local.pat, syn::Pat::Ident(name) if name.ident == "retained") => Some(local),
+        _ => None,
+    }).collect();
+    assert_eq!(retained.len(), 1);
+    let Expr::Call(constructor) = retained[0].init.as_ref().unwrap().expr.as_ref() else {
+        panic!("retained capability must wrap original admission")
+    };
+    assert_eq!(called_name(&constructor.func).as_deref(), Some("HistoryAdmission"));
+    assert_eq!(constructor.args.len(), 1);
+    let Expr::Call(clone) = &constructor.args[0] else {
+        panic!("shared capability clone required")
+    };
+    let Expr::Path(path) = clone.func.as_ref() else { panic!("qualified Arc clone required") };
+    assert!(path
+        .path
+        .segments
+        .iter()
+        .map(|part| part.ident.to_string())
+        .eq(["Arc", "clone"].map(str::to_owned)));
+    assert_eq!(clone.args.len(), 1);
+    let Expr::Reference(reference) = &clone.args[0] else { panic!("borrow original capability") };
+    let Expr::Field(field) = reference.expr.as_ref() else { panic!("original capability field") };
+    assert_eq!(called_name(&field.base).as_deref(), Some("admission"));
+    assert!(matches!(&field.member, syn::Member::Unnamed(index) if index.index == 0));
+    let checkpoints: Vec<_> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item)
+                if self_type_name(item).as_deref() == Some("HistoryAdmission") =>
+            {
+                Some(item)
+            }
+            _ => None,
+        })
+        .flat_map(|item| item.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) if method.sig.ident == "checkpoint" => Some(method),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(checkpoints.len(), 1);
+    let checkpoint_calls = history_call_names(&checkpoints[0].block);
+    for required in ["repository_scope", "validate", "local", "log_scope_result"] {
+        assert!(checkpoint_calls.contains(required));
+    }
+    assert!(!checkpoint_calls.contains("admit"));
+}
+
 #[derive(Default)]
 struct EngineScan {
     engine_sites: usize,
@@ -137,7 +279,8 @@ impl<'ast> Visit<'ast> for EngineScan {
         if let Some(name) = &callee {
             self.calls.insert(name.clone());
         }
-        let chokepoint = callee.as_deref().is_some_and(|name| CHOKEPOINTS.contains(&name));
+        let chokepoint = callee.as_deref().is_some_and(|name| CHOKEPOINTS.contains(&name))
+            || admitted_status_call(call);
         if chokepoint {
             self.dispatches = true;
         }
@@ -633,6 +776,8 @@ fn history_index_keeps_original_admission_through_background_dispatch() {
     }
     let (_, status) = &universe.commands["get_commit_index_status"];
     let calls = history_call_names(status);
+    assert!(calls.contains("run_admitted_history_status"));
+    assert!(!calls.contains("run_repository_operation"));
     for required in ["admit_history", "checkpoint", "capture_commit_history_snapshot", "start"] {
         assert!(calls.contains(required), "history status must call {required}");
     }

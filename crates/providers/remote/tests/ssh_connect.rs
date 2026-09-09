@@ -19,7 +19,7 @@ mod bootstrap;
 const HELPER: &str = "connect_process_helper";
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
-const GRANT: &str = "fixture-grant";
+const GRANT: &str = "coordinator-fixture-grant";
 #[derive(Clone, Serialize, Deserialize)]
 struct Operation {
     value: u32,

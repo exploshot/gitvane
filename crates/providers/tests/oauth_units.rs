@@ -414,7 +414,8 @@ fn gitlab_has_no_compiled_in_default_and_stays_unconfigured_without_registration
         Err(Error::Provider { detail, .. }) => {
             assert_eq!(detail, not_configured_detail(ProviderKind::GitLab))
         }
-        other => panic!("expected NOT_CONFIGURED_GITLAB provider error, got {other:?}"),
+        Ok(_) => panic!("expected NOT_CONFIGURED_GITLAB provider error, got a configured client"),
+        Err(other) => panic!("expected NOT_CONFIGURED_GITLAB provider error, got {other:?}"),
     }
 }
 

@@ -388,14 +388,28 @@ struct AdmittedRepository {
     admission: Arc<RepositoryAdmission>,
 }
 
-/// Retains the fenced authority pieces so only indexed-history operations pay
-/// for a second grant validation.
-struct HistoryAuthority {
+/// The fenced authority a read executes under. Held whole so only indexed
+/// history pays for a second grant validation, and so the owner travels with
+/// the admission instead of widening every executor signature.
+pub struct ReadAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
     owner: HistoryOwner,
 }
-impl HistoryAuthority {
+impl ReadAuthority {
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        owner: HistoryOwner,
+    ) -> Self {
+        Self { scope, admission, owner }
+    }
+    fn canonical_path(&self) -> Result<&str, Error> {
+        self.admission
+            .canonical()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })
+    }
     fn history_admission(&self) -> Result<HistoryAdmission, Error> {
         HistoryAdmission::new(
             Arc::clone(&self.scope),
@@ -437,19 +451,13 @@ pub async fn execute_read(
         })
         .await?;
     let common = admitted.admission.common().to_path_buf();
+    let authority =
+        ReadAuthority::new(scope, Arc::clone(&admitted.admission), HistoryOwner::in_process());
     scheduler
         .run(operation.kind(), Some(common), job, move |context| {
-            scope.validate_repository_admission(&admitted.admission)?;
+            authority.scope.validate_repository_admission(&authority.admission)?;
             context.checkpoint()?;
-            let authority = HistoryAuthority {
-                scope,
-                admission: Arc::clone(&admitted.admission),
-                owner: HistoryOwner::in_process(),
-            };
-            let path = admitted
-                .canonical
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
+            let path = authority.canonical_path()?;
             dispatch_read(path, operation, &services, &authority, &|| context.checkpoint())
         })
         .await
@@ -457,11 +465,9 @@ pub async fn execute_read(
 
 /// Execute only the original backend admission; never refresh a revoked grant by path.
 pub async fn execute_admitted_read<F>(
-    scope: Arc<RepositoryScope>,
+    authority: ReadAuthority,
     scheduler: &GitScheduler,
     services: ReadServices,
-    admission: Arc<RepositoryAdmission>,
-    owner: HistoryOwner,
     operation: ReadOperation,
     job: Option<JobId>,
     checkpoint: F,
@@ -470,17 +476,13 @@ where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
     operation.validate_indexed_history()?;
-    let common = admission.common().to_path_buf();
+    let common = authority.admission.common().to_path_buf();
     scheduler
         .run(operation.kind(), Some(common), job, move |context| {
-            scope.validate_repository_admission(&admission)?;
+            authority.scope.validate_repository_admission(&authority.admission)?;
             checkpoint()?;
             context.checkpoint()?;
-            let authority = HistoryAuthority { scope, admission: Arc::clone(&admission), owner };
-            let path = admission
-                .canonical()
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
+            let path = authority.canonical_path()?;
             let result = dispatch_read(path, operation, &services, &authority, &|| {
                 checkpoint()?;
                 context.checkpoint()
@@ -508,7 +510,7 @@ fn dispatch_read(
     path: &str,
     operation: ReadOperation,
     services: &ReadServices,
-    authority: &HistoryAuthority,
+    authority: &ReadAuthority,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {

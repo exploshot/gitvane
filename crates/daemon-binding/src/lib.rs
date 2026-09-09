@@ -33,7 +33,7 @@ use shared_types::{JobCancelRequest, JobCancellationReason, JobId};
 use tokio::sync::Notify;
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::reads::{execute_admitted_read, ReadServices};
+use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadServices};
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const MAX_SESSIONS: usize = 32;
@@ -579,11 +579,9 @@ impl ReadHandler for DaemonReadBinding {
         let future = async {
             match request.params {
                 RepositoryOperation::Read(operation) => execute_admitted_read(
-                    scope,
+                    ReadAuthority::new(scope, admission, owner),
                     &self.scheduler,
                     self.services.clone(),
-                    admission,
-                    owner,
                     operation,
                     Some(job.clone()),
                     checkpoint,

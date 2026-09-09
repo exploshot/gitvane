@@ -53,7 +53,8 @@ describe('remote invalidation in the existing tab controller', () => {
     emit(event())
     emit(event('9007199254740994'))
     await flushPromises()
-    expect(refresh).toHaveBeenCalledExactlyOnceWith('remote-tab')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledWith('remote-tab')
     emit(event())
     await flushPromises()
     expect(refresh).toHaveBeenCalledTimes(1)
@@ -97,7 +98,8 @@ describe('remote invalidation in the existing tab controller', () => {
     store.loadState = 'ready'
     await nextTick()
     await flushPromises()
-    expect(refresh).toHaveBeenCalledExactlyOnceWith('remote-tab')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledWith('remote-tab')
     expect(mocks.token).not.toHaveBeenCalled()
   })
   it('reports a failed listener when a later tab becomes remote without polling', async () => {

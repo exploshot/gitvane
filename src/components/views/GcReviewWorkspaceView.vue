@@ -28,7 +28,7 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 </script>
 <template>
   <div class="review-workspace" v-if="tab && record">
-    <GcWorkspaceToolbar><h1>{{ tab.label }}</h1><div class="actions"><GcButton @click="panel?.showSection('checks')">{{ PROVIDER_COPY.checks }}</GcButton><GcButton @click="panel?.showSection('comments')">{{ PROVIDER_COPY.comments }}</GcButton><GcButton @click="panel?.focusReview()">{{ PROVIDER_COPY.review }}</GcButton></div></GcWorkspaceToolbar>
+    <GcWorkspaceToolbar><h1>{{ tab.label }}</h1><span v-if="record.detail" class="branches">{{ record.detail.request.sourceBranch }} → {{ record.detail.request.targetBranch }}</span><div class="actions"><GcButton @click="panel?.showSection('checks')">{{ PROVIDER_COPY.checks }}</GcButton><GcButton @click="panel?.showSection('comments')">{{ PROVIDER_COPY.comments }}</GcButton><GcButton @click="panel?.focusReview()">{{ PROVIDER_COPY.review }}</GcButton></div></GcWorkspaceToolbar>
     <div class="review-content">
       <p class="draft-notice" role="note">{{ REVIEW_TAB_COPY.runtimeDraft }}</p>
       <GcCard v-if="!account || record.error" class="recovery" role="alert">
@@ -51,6 +51,7 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 .review-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: var(--gc-island-gap); }
 .review-content { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--gc-island-gap); }
 h1 { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branches { color: var(--gc-tx2); font-size: var(--gc-size-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .actions { display: flex; gap: 8px; margin-left: auto; }
 .draft-notice { padding: 8px 12px; color: var(--gc-tx3); font-size: 12px; }
 .recovery { padding: 16px; }

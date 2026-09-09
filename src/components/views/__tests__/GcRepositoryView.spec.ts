@@ -16,6 +16,8 @@ import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
+import GcIsland from '@/components/atoms/GcIsland.vue'
+import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -378,6 +380,17 @@ describe('GcRepositoryView', () => {
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('after.ts')
     expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('credential')
+  })
+
+  it('wraps the toolbar and the explorer/graph/inspector panes in islands on the graph surface', () => {
+    const { wrapper } = mountView()
+    expect(wrapper.getComponent(GcWorkspaceToolbar).classes()).toContain('gc-island')
+    const panes = wrapper.findAllComponents(GcIsland)
+    expect(panes.length).toBeGreaterThan(0)
+    expect(panes).toHaveLength(3)
+    expect(panes.map(pane => pane.classes()).flat()).toEqual(
+      expect.arrayContaining(['explorer-column', 'repo-center', 'repo-inspector']),
+    )
   })
 
 })

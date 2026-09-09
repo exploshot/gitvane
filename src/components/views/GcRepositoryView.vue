@@ -630,7 +630,7 @@ button:disabled { opacity: .4; cursor: default; }
 .working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }
 .repo-diff-slot.focused { flex: 1; max-height: none; }
-.repo-inspector { display: flex; flex-direction: column; background: var(--gc-island-background); }
+.repo-inspector { display: flex; flex-direction: column; }
 .repo-inspector>header { display: flex; align-items: center; gap: var(--gc-size-10); height: var(--gc-size-36); border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-4); color: var(--gc-tx2); flex: none; }
 .inspector-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-content :deep(aside) { width: 100%; border: 0; background: transparent; }

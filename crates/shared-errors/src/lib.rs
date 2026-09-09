@@ -250,3 +250,6 @@ pub use remote_connect::{RemoteConnectError, RemoteConnectPhase};
 
 mod worker;
 pub use worker::{WorkerError, WorkerResult};
+
+mod agent_lease;
+pub use agent_lease::AgentLeaseAdvisoryError;

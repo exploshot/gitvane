@@ -120,7 +120,7 @@ async fn closing_one_session_keeps_other_session_authority_and_global_enrollment
         binding.execute(request(&second, second_grant, 1), Cancellation::default()).await.unwrap(),
         RepositoryResult::Read(ReadResult::Branches(_))
     ));
-    scope.validate(&scope.admit(root.path()).unwrap()).unwrap();
+    scope.validate_repository_admission(&scope.admit(root.path()).unwrap()).unwrap();
 }
 
 #[tokio::test]

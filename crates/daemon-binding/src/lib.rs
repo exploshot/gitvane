@@ -1,9 +1,8 @@
 #![cfg(unix)]
-pub mod lease_gate;
 pub mod watch_binding;
 use agents::LeaseService;
-use lease_gate::LeaseMutationAdmission;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -180,7 +179,7 @@ impl DaemonReadBinding {
             return Err(refusal(CAPACITY));
         }
         for (_, admission) in &repositories {
-            scope.validate(admission)?;
+            scope.validate_repository_admission(admission)?;
         }
         let mut binding = Self::new(scope, scheduler, services, leases);
         binding.repositories = Arc::new(repositories);

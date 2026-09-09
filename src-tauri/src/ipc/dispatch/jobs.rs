@@ -52,10 +52,13 @@ impl GitScheduler {
         path: PathBuf,
         operation: workspace_runtime::mutations::MutationOperation,
         job: Option<JobId>,
+        gate: std::sync::Arc<dyn workspace_runtime::mutations::MutationAdmission>,
     ) -> Result<workspace_runtime::mutations::MutationResult, IpcError> {
-        workspace_runtime::mutations::execute_mutation(scope, &self.0, path, operation, job)
-            .await
-            .map_err(IpcError::from)
+        workspace_runtime::mutations::execute_guarded_mutation(
+            scope, &self.0, path, operation, job, gate,
+        )
+        .await
+        .map_err(IpcError::from)
     }
 
     pub async fn run_transport(
@@ -65,14 +68,16 @@ impl GitScheduler {
         operation: workspace_runtime::transport::TransportOperation,
         credentials: std::sync::Arc<dyn git_engine::CredentialSource>,
         job: Option<JobId>,
+        gate: std::sync::Arc<dyn workspace_runtime::mutations::MutationAdmission>,
     ) -> Result<workspace_runtime::transport::TransportResult, IpcError> {
-        workspace_runtime::transport::execute_transport(
+        workspace_runtime::transport::execute_guarded_transport(
             scope,
             &self.0,
             path,
             operation,
             credentials,
             job,
+            gate,
         )
         .await
         .map_err(IpcError::from)

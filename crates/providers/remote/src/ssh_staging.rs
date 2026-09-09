@@ -1,6 +1,10 @@
-use crate::{Cancellation, VerifiedDaemonArtifact};
+use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
+use shared_types::daemon_bootstrap::{
+    decode_bootstrap_request, DaemonBootstrapFrame, DaemonBootstrapRequest,
+    DAEMON_BOOTSTRAP_SCHEMA_VERSION,
+};
 use shared_types::daemon_probe::DaemonProbeIdentity;
 use shared_types::remote_connect::RemoteConnectIntent;
 use std::os::unix::fs::PermissionsExt;
@@ -24,6 +28,8 @@ const POLICY: &str = include_str!("staging_policy.sh");
 const DISCOVER: &str = include_str!("staging_discover.sh");
 const UPLOAD: &str = include_str!("staging_upload.sh");
 const CLEANUP: &str = include_str!("staging_cleanup.sh");
+const PREPARE: &str = include_str!("staging_prepare.sh");
+const OWNER_GRACE: Duration = Duration::from_secs(5);
 const HOST_HEADER: &str = "GITVANE_HOST_V1";
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
 const COLLISION_EXIT: i32 = 124;
@@ -113,7 +119,7 @@ pub async fn discover_ssh_host(config: &SshStagingConfig) -> Result<SshHostCapab
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let task = tokio::spawn(async move {
-        let capture = execute(&trust, DISCOVER, &[], None, stop, Phase::Capability).await?;
+        let capture = execute(&trust, DISCOVER, &[], Input::Empty, stop, Phase::Capability).await?;
         capture.status?;
         decode_capabilities(&capture.stdout, trust)
     });
@@ -168,7 +174,7 @@ async fn upload(
         &capabilities.trust,
         UPLOAD,
         &arguments,
-        Some(Arc::clone(&artifact)),
+        Input::Artifact(Arc::clone(&artifact)),
         stop,
         Phase::Upload,
     )
@@ -226,7 +232,7 @@ async fn cleanup_lease(lease: Lease) -> Result<()> {
         &lease.capabilities.trust,
         CLEANUP,
         &arguments,
-        None,
+        Input::Empty,
         Cancellation::default(),
         Phase::Shutdown,
     )
@@ -321,7 +327,7 @@ async fn execute(
     trust: &Trust,
     script: &str,
     arguments: &[String],
-    artifact: Option<Arc<VerifiedDaemonArtifact>>,
+    payload: Input,
     stop: Cancellation,
     phase: Phase,
 ) -> Result<Capture> {
@@ -340,8 +346,19 @@ async fn execute(
     let stdout = tokio::spawn(drain(stdout, Arc::clone(&retained_stdout)));
     let stderr = tokio::spawn(drain(stderr, Arc::clone(&retained_stderr)));
     let mut writer = tokio::spawn(async move {
-        if let Some(artifact) = artifact {
-            input.write_all(artifact.bytes()).await?;
+        let mut payload = payload;
+        match &mut payload {
+            Input::Empty => {}
+            Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
+            Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
+            #[cfg(test)]
+            Input::BootstrapPrefix { frame, release } => {
+                let end =
+                    frame.as_bytes().len() - shared_types::daemon_bootstrap::BOOTSTRAP_TOKEN_BYTES;
+                input.write_all(&frame.as_bytes()[..end]).await?;
+                release.await.map_err(|_| std::io::Error::from(std::io::ErrorKind::Interrupted))?;
+                input.write_all(&frame.as_bytes()[end..]).await?;
+            }
         }
         input.shutdown().await
     });
@@ -390,7 +407,14 @@ async fn execute(
         match writer.await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => status = Err(append_error(status, io(phase, "upload_stdin", error))),
-            Err(error) if error.is_cancelled() => {}
+            Err(error) if error.is_cancelled() => {
+                if matches!(phase, Phase::Preparation) {
+                    status = Err(append_error(
+                        status,
+                        io(phase, "frame_incomplete", std::io::ErrorKind::UnexpectedEof.into()),
+                    ));
+                }
+            }
             Err(_) => status = Err(append_error(status, Error::SupervisorStopped)),
         }
     }
@@ -558,4 +582,71 @@ fn invalid_probe() -> Error {
         "staging_probe",
         std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid daemon probe identity"),
     )
+}
+
+pub(crate) enum Input {
+    Empty,
+    Artifact(Arc<VerifiedDaemonArtifact>),
+    Bootstrap(DaemonBootstrapFrame),
+    #[cfg(test)]
+    BootstrapPrefix {
+        frame: DaemonBootstrapFrame,
+        release: oneshot::Receiver<()>,
+    },
+}
+impl StagedDaemon {
+    pub(crate) fn bootstrap_request(
+        &self,
+        intent: &RemoteConnectIntent,
+        session: &str,
+    ) -> Result<DaemonBootstrapRequest> {
+        let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
+        let trust = &lease.capabilities.trust;
+        if intent.host() != trust.host
+            || intent.user() != trust.user.as_deref()
+            || intent.port() != trust.port
+        {
+            return Err(invalid("preparation_destination"));
+        }
+        let manifest = lease.artifact.manifest();
+        let manifest_json = serde_json::to_string(manifest)
+            .map_err(|_| shared_errors::DaemonBootstrapError::InvalidMessage)?;
+        let wire = serde_json::json!({"schemaVersion":DAEMON_BOOTSTRAP_SCHEMA_VERSION,"managedHome":lease.capabilities.home,
+            "runtimeBase":lease.capabilities.runtime,"sessionId":session,"artifactManifestJson":manifest_json,
+            "repositories":[{"label":intent.repository().label(),"path":intent.repository().path()}]});
+        let bytes = serde_json::to_vec(&wire)
+            .map_err(|_| shared_errors::DaemonBootstrapError::InvalidMessage)?;
+        Ok(decode_bootstrap_request(&bytes, manifest.binary_version())?)
+    }
+    pub(crate) fn launch_config(&self) -> Result<SshLauncherConfig> {
+        let trust = &self.lease.as_ref().ok_or(Error::SupervisorStopped)?.capabilities.trust;
+        Ok(SshLauncherConfig {
+            ssh_binary: trust.executable.clone(),
+            known_hosts: trust.known_hosts.clone(),
+            host: trust.host.clone(),
+            user: trust.user.clone(),
+            port: trust.port,
+            graceful_timeout: OWNER_GRACE,
+        })
+    }
+    pub(crate) async fn prepare(&self, payload: Input, stop: Cancellation) -> Result<Vec<u8>> {
+        let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
+        let mut arguments = lease.capabilities.arguments();
+        arguments.extend([
+            lease.directory.clone(),
+            lease.directory_identity.clone(),
+            lease.file_identity.clone(),
+        ]);
+        let capture = execute(
+            &lease.capabilities.trust,
+            PREPARE,
+            &arguments,
+            payload,
+            stop,
+            Phase::Preparation,
+        )
+        .await?;
+        capture.status?;
+        Ok(capture.stdout)
+    }
 }

@@ -308,6 +308,24 @@ export class Ci {
   }
 
   @func()
+  async desktopLeases(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--lib', 'desktop_'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--test', 'desktop_workers_uninitialized', '--test', 'desktop_transport', '--test', 'core_commands', '--test', 'context_menu_commands', '--test', 'checkout', '--test', 'ipc_dispatch', '--test', 'jobs', '--test', 'repository_scope', '--test', 'repository_scope_coverage'])
+      .stdout()
+  }
+
+  @func()
+  async leaseContracts(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'agent_lease_advisory'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'lease_gate', '--test', 'mutations', '--test', 'guarded_transport', '--test', 'dependency_boundary'])
+      .stdout()
+  }
+
+  @func()
   async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'gitvane-daemon', '--bin', 'gitvane-daemon', '--test', 'owned_process', '--test', 'ssh_owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary'])
@@ -323,11 +341,22 @@ export class Ci {
   }
 
   @func()
+  async ownedWorkerTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'agents', '--lib', '--test', 'worker', '--test', 'leases'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'daemon-binding', '--test', 'lease_gate'])
+      .stdout()
+  }
+
+  @func()
   async runtimeOwnershipTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-errors', '--test', 'worker'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'providers-remote', '--lib', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'transport'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'providers-remote', '--lib', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'transport'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--lib', 'remote_connections::tests'])
       .stdout()
   }
 

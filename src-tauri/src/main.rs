@@ -100,6 +100,7 @@ fn main() {
         .manage(std::sync::Arc::new(providers::OsCredentialSource)
             as std::sync::Arc<dyn git_engine::CredentialSource>)
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
+            app.manage(ngg::desktop_workers::initialize()?);
             let app_data_dir = app
                 .path()
                 .app_data_dir()

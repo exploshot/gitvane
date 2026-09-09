@@ -1,57 +1,139 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::Duration;
 
-use providers_remote::{Cancellation, RemoteClient};
-use shared_errors::{Error, Result};
-use shared_types::remote_events::RepositoryInvalidation;
-use shared_types::remote_protocol::{RemoteGrantId, RpcResponse};
+use providers_remote::{
+    Cancellation, ClientInvalidations, OwnedRemoteDaemon, RemoteClient, SshTunnel,
+};
+use shared_errors::{Error, RemoteConnectError as ConnectError, RemoteConnectPhase};
+use shared_types::remote_connect::{
+    RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent, REMOTE_REPOSITORY_EVENT,
+};
+use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
+use tauri::Emitter;
+use tokio::runtime::Handle;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const MAX_CONNECTIONS: usize = 16;
-const MAX_ENDPOINTS: usize = 1024;
-const REMOTE_PREFIX: &str = "remote://";
-
+const CLIENT_GRACE: Duration = Duration::from_secs(5);
+type Result<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
-type EmitInvalidation = Arc<dyn Fn(RepositoryInvalidation) -> Result<()> + Send + Sync>;
+type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> Result<()> + Send + Sync>;
+#[cfg(not(test))]
+type DaemonOwner = OwnedRemoteDaemon;
+#[cfg(test)]
+type DaemonOwner = tests::DaemonOwner;
 
 #[derive(Clone)]
-pub struct RemoteRepository {
-    pub endpoint: String,
-    pub label: String,
+pub struct RemoteWindow {
+    identity: Arc<()>,
+    closed: Arc<AtomicBool>,
+    emit: Emit,
+}
+impl RemoteWindow {
+    pub fn new(window: tauri::Window) -> Self {
+        Self {
+            identity: Arc::new(()),
+            closed: Arc::new(AtomicBool::new(false)),
+            emit: Arc::new(move |event| {
+                window.emit(REMOTE_REPOSITORY_EVENT, event).map_err(|source| ConnectError::Io {
+                    phase: RemoteConnectPhase::Shutdown,
+                    operation: "emit_remote_repository_event",
+                    source: std::io::Error::other(source),
+                })
+            }),
+        }
+    }
 }
 
+pub struct OwnedConnection {
+    pub client: Client,
+    pub tunnel: SshTunnel,
+    pub daemon: OwnedRemoteDaemon,
+}
 struct Session {
     client: Arc<Client>,
+    catalog: RemoteConnectionCatalog,
+    owner: RemoteWindow,
     active: AtomicBool,
+    published: AtomicBool,
+    alive: AtomicBool,
     stop: Cancellation,
-    worker: Mutex<Option<JoinHandle<Result<()>>>>,
+    activation: Notify,
+    worker: AsyncMutex<Option<JoinHandle<Result<()>>>>,
 }
-
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop.request();
     }
 }
-
+impl Session {
+    fn request_stop(&self) {
+        self.active.store(false, Ordering::Release);
+        self.stop.request();
+    }
+    async fn observe(&self) -> Result<()> {
+        let mut retained = self.worker.lock().await;
+        let worker = retained.as_mut().ok_or_else(|| refused("remote cleanup already observed"))?;
+        let result = worker.await;
+        *retained = None;
+        result.map_err(|_| ConnectError::SupervisorStopped)?
+    }
+}
 #[derive(Clone)]
 struct Binding {
     session: Arc<Session>,
     grant: RemoteGrantId,
 }
-
 #[derive(Default)]
 struct Connections {
-    sessions: HashMap<String, Arc<Session>>,
+    sessions: HashMap<(String, String), Arc<Session>>,
     endpoints: HashMap<String, Binding>,
     closed: bool,
 }
-
 #[derive(Default)]
 pub struct RemoteConnections {
-    state: Mutex<Connections>,
+    state: Arc<Mutex<Connections>>,
+    observer: AsyncMutex<Option<JoinHandle<Result<()>>>>,
+}
+
+pub struct RemotePublication {
+    state: Weak<Mutex<Connections>>,
+    session: Arc<Session>,
+    committed: bool,
+}
+impl RemotePublication {
+    pub fn commit(mut self) -> Result<RemoteConnectionCatalog> {
+        let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
+        let state = lock(&state)?;
+        let key = session_key(&self.session.catalog);
+        let current =
+            state.sessions.get(&key).ok_or_else(|| refused("remote candidate retired"))?;
+        if state.closed
+            || self.session.owner.closed.load(Ordering::Acquire)
+            || !Arc::ptr_eq(current, &self.session)
+            || !self.session.alive.load(Ordering::Acquire)
+            || self.session.stop.requested()
+        {
+            return Err(refused("remote candidate retired"));
+        }
+        self.session.published.store(true, Ordering::Release);
+        self.session.active.store(true, Ordering::Release);
+        self.session.activation.notify_one();
+        self.committed = true;
+        Ok(self.session.catalog.clone())
+    }
+}
+impl Drop for RemotePublication {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.session.request_stop();
+        }
+    }
 }
 
 pub fn remote_connections() -> &'static RemoteConnections {
@@ -60,151 +142,345 @@ pub fn remote_connections() -> &'static RemoteConnections {
 }
 
 impl RemoteConnections {
-    pub fn register(
+    pub async fn prepare(
         &self,
+        runtime: &Handle,
+        owner: &RemoteWindow,
+        owned: OwnedConnection,
+    ) -> Result<RemotePublication> {
+        let OwnedConnection { client, tunnel, daemon } = owned;
+        #[cfg(test)]
+        let daemon = DaemonOwner::Prepared(daemon);
+        self.prepare_owned(runtime, owner, client, tunnel, daemon).await
+    }
+
+    async fn prepare_owned(
+        &self,
+        runtime: &Handle,
+        owner: &RemoteWindow,
         mut client: Client,
-        emit: impl Fn(RepositoryInvalidation) -> Result<()> + Send + Sync + 'static,
-    ) -> Result<Vec<RemoteRepository>> {
-        let runtime = tokio::runtime::Handle::try_current()
-            .map_err(|_| refused("remote registration requires an active runtime"))?;
-        let catalog = client.repository_grants().clone();
-        catalog.validate()?;
-        if catalog.session_id != client.welcome().session_id
-            || catalog.incarnation != client.welcome().incarnation
-        {
-            return Err(refused("remote catalog session mismatch"));
-        }
-        let mut invalidations = client
-            .take_invalidations()
-            .ok_or_else(|| refused("remote invalidations already claimed"))?;
-        let key = format!(
-            "{}-{}-{}",
-            catalog.session_id.as_str().len(),
-            catalog.session_id.as_str(),
-            catalog.incarnation.as_str()
-        );
-        let mut state = lock(&self.state)?;
-        if state.closed
-            || state.sessions.len() >= MAX_CONNECTIONS
-            || state.endpoints.len() + catalog.repositories.len() > MAX_ENDPOINTS
-        {
-            return Err(refused("remote connection registry is closed or full"));
-        }
-        if state.sessions.contains_key(&key) {
-            return Err(refused("remote session is already registered"));
-        }
+        tunnel: SshTunnel,
+        daemon: DaemonOwner,
+    ) -> Result<RemotePublication> {
+        let catalog = ProtocolText::try_from(daemon.expected_version().to_owned())
+            .map_err(ConnectError::Protocol)
+            .and_then(|version| {
+                RemoteConnectionCatalog::from_authenticated(
+                    client.welcome(),
+                    client.repository_grants(),
+                    &version,
+                )
+            });
+        let invalidations = client.take_invalidations();
+        let client = Arc::new(client);
+        let (catalog, invalidations) = match (catalog, invalidations) {
+            (Ok(catalog), Some(invalidations)) => (catalog, invalidations),
+            (catalog, _) => {
+                let primary = match catalog {
+                    Err(error) => error,
+                    Ok(_) => ConnectError::InvalidCatalog,
+                };
+                return runtime
+                    .spawn(async move { cleanup(client, tunnel, daemon, Err(primary)).await })
+                    .await
+                    .map_err(|_| ConnectError::SupervisorStopped)?
+                    .and_then(|()| Err(ConnectError::InvalidCatalog));
+            }
+        };
         let session = Arc::new(Session {
-            client: Arc::new(client),
-            active: AtomicBool::new(true),
+            client,
+            catalog,
+            owner: owner.clone(),
+            active: AtomicBool::new(false),
+            published: AtomicBool::new(false),
+            alive: AtomicBool::new(true),
             stop: Cancellation::default(),
-            worker: Mutex::new(None),
+            activation: Notify::new(),
+            worker: AsyncMutex::new(None),
         });
-        let mut repositories = Vec::with_capacity(catalog.repositories.len());
-        for repository in catalog.repositories {
-            let endpoint = format!("{REMOTE_PREFIX}{key}/{}", repository.grant_id.as_str());
-            parse_repository_endpoint(&endpoint)?;
-            state.endpoints.insert(
-                endpoint.clone(),
-                Binding { session: Arc::clone(&session), grant: repository.grant_id },
-            );
-            repositories
-                .push(RemoteRepository { endpoint, label: repository.label.as_str().to_owned() });
-        }
-        let stop = session.stop.clone();
-        let weak = Arc::downgrade(&session);
-        let client = Arc::clone(&session.client);
-        let emit: EmitInvalidation = Arc::new(emit);
+        let worker_session = Arc::clone(&session);
+        let state = Arc::downgrade(&self.state);
         let worker = runtime.spawn(async move {
-            let result = async {
-                loop {
-                    tokio::select! {
-                        biased;
-                        _ = stop.cancelled() => return Ok(()),
-                        event = invalidations.next() => emit(event?)?,
-                    }
-                }
-            }
-            .await;
-            if let Some(session) = weak.upgrade() {
-                session.active.store(false, Ordering::Release);
-            }
-            let close = client.close().await;
-            result.and(close)
+            supervise(state, worker_session, invalidations, tunnel, daemon).await
         });
-        *lock(&session.worker)? = Some(worker);
-        state.sessions.insert(key, session);
-        Ok(repositories)
+        let mut guard = RemotePublication {
+            state: Arc::downgrade(&self.state),
+            session: Arc::clone(&session),
+            committed: false,
+        };
+        *session.worker.lock().await = Some(worker);
+        let inserted = self.reap_finished().await.and_then(|()| {
+            let mut state = lock(&self.state)?;
+            if state.closed
+                || session.owner.closed.load(Ordering::Acquire)
+                || state.sessions.len() >= MAX_CONNECTIONS
+                || !session.alive.load(Ordering::Acquire)
+            {
+                return Err(refused("remote registry closed or full"));
+            }
+            let key = session_key(&session.catalog);
+            if state.sessions.contains_key(&key)
+                || session
+                    .catalog
+                    .repositories()
+                    .iter()
+                    .any(|binding| state.endpoints.contains_key(binding.endpoint()))
+            {
+                return Err(refused("remote session already registered"));
+            }
+            for repository in session.catalog.repositories() {
+                state.endpoints.insert(
+                    repository.endpoint().to_owned(),
+                    Binding { session: Arc::clone(&session), grant: repository.grant_id().clone() },
+                );
+            }
+            state.sessions.insert(key, Arc::clone(&session));
+            Ok(())
+        });
+        if let Err(primary) = inserted {
+            guard.session.request_stop();
+            let worker = runtime.spawn(async move { merge(Err(primary), session.observe().await) });
+            guard.committed = true;
+            return worker
+                .await
+                .map_err(|_| ConnectError::SupervisorStopped)?
+                .and_then(|()| Err(ConnectError::SupervisorStopped));
+        }
+        Ok(guard)
     }
 
     pub async fn request(
         &self,
+        owner: &RemoteWindow,
         endpoint: &str,
         operation: RepositoryOperation,
-    ) -> Result<RpcResponse<RepositoryResult>> {
-        match parse_repository_endpoint(endpoint)? {
-            RepositoryEndpoint::Remote { .. } => {}
-            RepositoryEndpoint::Local { .. } => {
-                return Err(refused("local endpoint cannot use remote routing"))
-            }
+    ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+        if !matches!(parse_repository_endpoint(endpoint)?, RepositoryEndpoint::Remote { .. }) {
+            return Err(transport("local endpoint cannot use remote routing"));
         }
         let binding = {
-            let state = lock(&self.state)?;
-            if state.closed {
-                return Err(refused("remote registry is closed"));
+            let state = self.state.lock().map_err(|_| transport("remote state unavailable"))?;
+            if state.closed || owner.closed.load(Ordering::Acquire) {
+                return Err(transport("remote registry closed"));
             }
-            state
+            let binding = state
                 .endpoints
                 .get(endpoint)
-                .cloned()
-                .ok_or_else(|| refused("remote endpoint is not registered"))?
+                .ok_or_else(|| transport("remote endpoint not registered"))?;
+            if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
+                return Err(transport("remote endpoint belongs to another window"));
+            }
+            if !binding.session.active.load(Ordering::Acquire) {
+                return Err(transport("remote session retired"));
+            }
+            binding.clone()
         };
-        if !binding.session.active.load(Ordering::Acquire) {
-            return Err(refused("remote session ended; reconnect explicitly"));
-        }
         let response = binding.session.client.request(binding.grant, operation.clone()).await?;
         if let RpcResponse::Success(success) = &response {
             if !success.result.matches(&operation) {
-                return Err(refused("remote result operation mismatch"));
+                return Err(transport("remote result mismatch"));
             }
         }
         Ok(response)
     }
 
+    async fn reap_finished(&self) -> Result<()> {
+        let sessions: Vec<_> = lock(&self.state)?
+            .sessions
+            .values()
+            .filter(|session| !session.alive.load(Ordering::Acquire))
+            .cloned()
+            .collect();
+        self.observe_sessions(sessions).await
+    }
+
+    async fn observe_sessions(&self, sessions: Vec<Arc<Session>>) -> Result<()> {
+        let mut retained = self.observer.lock().await;
+        if let Some(worker) = retained.as_mut() {
+            let result = worker.await;
+            *retained = None;
+            result.map_err(|_| ConnectError::SupervisorStopped)??;
+        }
+        let sessions = {
+            let state = lock(&self.state)?;
+            sessions
+                .into_iter()
+                .filter(|session| {
+                    state.sessions.values().any(|current| Arc::ptr_eq(current, session))
+                })
+                .collect::<Vec<_>>()
+        };
+        if sessions.is_empty() {
+            return Ok(());
+        }
+        let state = Arc::downgrade(&self.state);
+        let worker =
+            retained.insert(tokio::spawn(async move { observe_all(state, sessions).await }));
+        let result = worker.await;
+        *retained = None;
+        result.map_err(|_| ConnectError::SupervisorStopped)?
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
+        self.stop_sessions(None).await
+    }
+    pub async fn close_window(&self, owner: &RemoteWindow) -> Result<()> {
+        owner.closed.store(true, Ordering::Release);
+        self.stop_sessions(Some(owner)).await
+    }
+    async fn stop_sessions(&self, owner: Option<&RemoteWindow>) -> Result<()> {
         let sessions = {
             let mut state = lock(&self.state)?;
-            state.closed = true;
-            state.endpoints.clear();
-            std::mem::take(&mut state.sessions)
-        };
-        for session in sessions.values() {
-            session.active.store(false, Ordering::Release);
-            session.stop.request();
-        }
-        let mut failure = None;
-        for session in sessions.into_values() {
-            let worker = lock(&session.worker)?.take();
-            if let Some(worker) = worker {
-                let result = worker
-                    .await
-                    .map_err(|_| refused("remote event worker did not complete"))
-                    .and_then(|result| result);
-                if failure.is_none() {
-                    failure = result.err();
-                }
+            if owner.is_none() {
+                state.closed = true;
             }
-        }
-        match failure {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+            let sessions: Vec<_> = state
+                .sessions
+                .values()
+                .filter(|session| {
+                    owner.is_none_or(|owner| Arc::ptr_eq(&owner.identity, &session.owner.identity))
+                })
+                .cloned()
+                .collect();
+            for session in &sessions {
+                session.request_stop();
+            }
+            state.endpoints.retain(|_, binding| {
+                !sessions.iter().any(|session| Arc::ptr_eq(session, &binding.session))
+            });
+            sessions
+        };
+        self.observe_sessions(sessions).await
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
-    mutex.lock().map_err(|_| refused("remote connection state lock poisoned"))
+async fn observe_all(state: Weak<Mutex<Connections>>, sessions: Vec<Arc<Session>>) -> Result<()> {
+    let mut outcome = Ok(());
+    for session in sessions {
+        outcome = merge(outcome, session.observe().await);
+        let removed = match state.upgrade() {
+            Some(state) => lock(&state).map(|mut state| {
+                state.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, &session));
+                state.sessions.retain(|_, current| !Arc::ptr_eq(current, &session));
+            }),
+            None => Ok(()),
+        };
+        outcome = merge(outcome, removed);
+    }
+    outcome
 }
 
-fn refused(reason: &'static str) -> Error {
+struct RetireOnDrop(Arc<Session>);
+impl Drop for RetireOnDrop {
+    fn drop(&mut self) {
+        self.0.active.store(false, Ordering::Release);
+        self.0.alive.store(false, Ordering::Release);
+    }
+}
+impl Drop for Connections {
+    fn drop(&mut self) {
+        for session in self.sessions.values() {
+            session.request_stop();
+        }
+    }
+}
+fn session_key(catalog: &RemoteConnectionCatalog) -> (String, String) {
+    (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned())
+}
+fn retire(state: &Weak<Mutex<Connections>>, session: &Arc<Session>) -> Result<()> {
+    session.active.store(false, Ordering::Release);
+    session.alive.store(false, Ordering::Release);
+    let Some(state) = state.upgrade() else {
+        return Ok(());
+    };
+    lock(&state)?.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, session));
+    Ok(())
+}
+async fn supervise(
+    state: Weak<Mutex<Connections>>,
+    session: Arc<Session>,
+    mut events: ClientInvalidations,
+    tunnel: SshTunnel,
+    mut daemon: DaemonOwner,
+) -> Result<()> {
+    let _retire = RetireOnDrop(Arc::clone(&session));
+    let activation = tokio::select! {
+        biased;
+        _ = session.stop.cancelled() => Ok(false),
+        exited = daemon.wait_for_exit() => exited.and_then(|_| Err(refused("remote launcher exited before publication"))),
+        _ = session.activation.notified() => Ok(true),
+    };
+    let (activated, mut result, mut reason) = match activation {
+        Ok(activated) => (activated, Ok(()), RemoteDisconnectReason::Requested),
+        Err(error) => (false, Err(error), RemoteDisconnectReason::TransportLost),
+    };
+    if activated {
+        result = loop {
+            tokio::select! {
+                biased;
+                _ = session.stop.cancelled() => break Ok(()),
+                exited = daemon.wait_for_exit() => {
+                    reason = RemoteDisconnectReason::TransportLost;
+                    break exited.and_then(|_| Err(refused("remote launcher exited")));
+                },
+                event = events.next() => {
+                    let next = event.map_err(ConnectError::Protocol).and_then(|event| session.catalog.invalidation(&event))
+                        .and_then(|event| (session.owner.emit)(event));
+                    if let Err(error) = next { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
+                }
+            }
+        };
+    }
+    result = merge(result, retire(&state, &session));
+    if session.published.load(Ordering::Acquire) {
+        for event in session.catalog.disconnected(reason) {
+            result = merge(result, (session.owner.emit)(event));
+        }
+    }
+    cleanup(Arc::clone(&session.client), tunnel, daemon, result).await
+}
+async fn cleanup(
+    client: Arc<Client>,
+    tunnel: SshTunnel,
+    daemon: DaemonOwner,
+    mut outcome: Result<()>,
+) -> Result<()> {
+    let joined = tokio::time::timeout(CLIENT_GRACE, client.shutdown()).await;
+    let retry = joined.is_err();
+    outcome = merge(
+        outcome,
+        match joined {
+            Ok(result) => result.map_err(ConnectError::Protocol),
+            Err(_) => Err(ConnectError::Timeout { phase: RemoteConnectPhase::Shutdown }),
+        },
+    );
+    outcome = merge(outcome, tunnel.shutdown().await.map(|_| ()).map_err(ConnectError::Tunnel));
+    outcome = merge(outcome, daemon.shutdown().await.map(|_| ()));
+    if retry {
+        outcome = merge(outcome, client.shutdown().await.map_err(ConnectError::Protocol));
+    }
+    outcome
+}
+fn lock<T>(state: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+    state.lock().map_err(|_| ConnectError::SupervisorStopped)
+}
+fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {
+    match (primary, next) {
+        (Ok(()), next) => next,
+        (Err(primary), Ok(())) => Err(primary),
+        (Err(primary), Err(cleanup)) => Err(ConnectError::CleanupFailed {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+    }
+}
+fn transport(reason: &'static str) -> Error {
     Error::RemoteTransport { reason }
 }
+fn refused(reason: &'static str) -> ConnectError {
+    ConnectError::Protocol(transport(reason))
+}
+
+#[cfg(test)]
+#[path = "../tests/private/remote_connections.rs"]
+mod tests;

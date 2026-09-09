@@ -1,11 +1,11 @@
+use crate::mutations::{MutationAdmission, MutationGuard};
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
     LeaseError, LeaseService, RepositoryMutationPermit, WorktreeAuthority, WorktreeHandle,
 };
 use shared_errors::Error;
 use std::path::Path;
 use std::sync::Arc;
-use workspace_runtime::mutations::{MutationAdmission, MutationGuard};
-use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
@@ -16,7 +16,7 @@ impl LeaseMutationAdmission {
         Self { scope, leases }
     }
     pub fn register(&self, admission: Arc<RepositoryAdmission>) -> Result<WorktreeHandle, Error> {
-        self.scope.validate(&admission)?;
+        self.scope.validate_repository_admission(&admission)?;
         self.leases
             .register_worktree(Arc::new(PinnedAuthority {
                 scope: Arc::clone(&self.scope),
@@ -37,7 +37,9 @@ impl WorktreeAuthority for PinnedAuthority {
         self.admission.common()
     }
     fn validate(&self) -> Result<(), LeaseError> {
-        self.scope.validate(&self.admission).map_err(|_| LeaseError::AuthorityRefused)
+        self.scope
+            .validate_repository_admission(&self.admission)
+            .map_err(|_| LeaseError::AuthorityRefused)
     }
 }
 struct Guard(RepositoryMutationPermit);

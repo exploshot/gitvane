@@ -15,6 +15,7 @@ serde_json = { workspace = true }
 shared-errors = { workspace = true }
 
 [dependencies]
+agents = { workspace = true }
 notify = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-deep-link = { workspace = true }

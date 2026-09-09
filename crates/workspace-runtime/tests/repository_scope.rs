@@ -26,9 +26,12 @@ fn admissions_are_bound_to_the_issuing_scope_not_just_inode_and_generation() {
     assert!(matches!(first.admit(root.path()), Err(Error::RepositoryNotInSession { .. })));
     assert_eq!(enroll(&first, root.path()), enroll(&other, root.path()));
     let admission = first.admit(root.path()).unwrap();
-    first.validate(&admission).unwrap();
-    assert!(matches!(other.validate(&admission), Err(Error::RepositoryNotInSession { .. })));
-    other.validate(&other.admit(root.path()).unwrap()).unwrap();
+    first.validate_repository_admission(&admission).unwrap();
+    assert!(matches!(
+        other.validate_repository_admission(&admission),
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    other.validate_repository_admission(&other.admit(root.path()).unwrap()).unwrap();
 }
 
 #[test]
@@ -54,7 +57,7 @@ fn restoration_requires_exact_identity_and_is_scoped_to_the_receiving_instance()
         RestoredGrant::Granted
     );
     assert_eq!(scope.list().unwrap().len(), 1);
-    scope.validate(&scope.admit(&original).unwrap()).unwrap();
+    scope.validate_repository_admission(&scope.admit(&original).unwrap()).unwrap();
     assert!(matches!(
         RepositoryScope::default().admit(&original),
         Err(Error::RepositoryNotInSession { .. })
@@ -100,7 +103,7 @@ async fn queued_change(change: Change) {
     let queued = tokio::spawn(async move {
         queued_scheduler
             .run(GitOperationKind::Mutation, Some(common.clone()), Some(queued_job), move |_| {
-                queued_scope.validate(&admission)?;
+                queued_scope.validate_repository_admission(&admission)?;
                 std::fs::write(queued_marker, "effect").unwrap();
                 Ok(())
             })
@@ -140,7 +143,7 @@ async fn queued_change(change: Change) {
     assert!(!marker.exists(), "stale admission must never execute its operation");
     assert!(matches!(scheduler.poll(&job).unwrap().phase, JobPhase::Failed { .. }));
     if !matches!(change, Change::Revoke) {
-        scope.validate(&scope.admit(&path).unwrap()).unwrap();
+        scope.validate_repository_admission(&scope.admit(&path).unwrap()).unwrap();
     }
 }
 

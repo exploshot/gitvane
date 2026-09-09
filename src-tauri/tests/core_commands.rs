@@ -1,3 +1,4 @@
+mod common;
 use std::process::Command;
 
 use ngg::ipc::{
@@ -12,6 +13,7 @@ fn git(path: &std::path::Path, args: &[&str]) -> String {
 }
 
 fn enroll(path: &std::path::Path) {
+    common::initialize_desktop_workers();
     let identity = ngg::ipc::dispatch::repository_identity_from_directory(path).unwrap();
     ngg::ipc::dispatch::grant_repository_identity(
         identity,

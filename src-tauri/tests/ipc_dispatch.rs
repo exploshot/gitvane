@@ -89,43 +89,6 @@ async fn abandoning_a_heavy_read_does_not_release_its_slot_before_work_finishes(
     assert!(matches!(second_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn mutations_are_serialized_without_excluding_ordinary_reads() {
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let first = tokio::spawn(run_git_operation(GitOperationKind::Mutation, move || {
-        started_tx.send(()).expect("report first mutation start");
-        release_rx.recv_timeout(WORKER_DEADLINE).expect("release first mutation");
-        Ok(())
-    }));
-    tokio::time::timeout(TEST_DEADLINE, started_rx)
-        .await
-        .expect("first mutation starts")
-        .expect("first mutation reports start");
-    let (second_tx, second_rx) = mpsc::channel();
-    let mut second = Box::pin(run_git_operation(GitOperationKind::Mutation, move || {
-        second_tx.send(()).expect("report second mutation start");
-        Ok(())
-    }));
-    poll_fn(|context| {
-        assert!(second.as_mut().poll(context).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-    assert!(matches!(second_rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    tokio::time::timeout(TEST_DEADLINE, run_git_operation(GitOperationKind::Read, || Ok(())))
-        .await
-        .expect("reads are independent of the mutation slot")
-        .expect("read completes");
-    release_tx.send(()).expect("first mutation still awaiting release");
-    first.await.expect("first dispatcher task").expect("first mutation completes");
-    tokio::time::timeout(TEST_DEADLINE, second)
-        .await
-        .expect("second mutation obtains the slot")
-        .expect("second mutation completes");
-    second_rx.try_recv().expect("second mutation started");
-}
-
 #[tokio::test]
 async fn worker_errors_keep_their_typed_code_and_message() {
     let message = "invalid repository request";

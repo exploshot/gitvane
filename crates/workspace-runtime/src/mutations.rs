@@ -363,14 +363,14 @@ pub async fn execute_mutation(
     let common = admitted.admission.common().to_path_buf();
     scheduler
         .run(GitOperationKind::Mutation, Some(common), job, move |context| {
-            scope.validate(&admitted.admission)?;
+            scope.validate_repository_admission(&admitted.admission)?;
             context.checkpoint()?;
             let path = admitted
                 .canonical
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
             dispatch_mutation(path, operation, &|| {
-                scope.validate(&admitted.admission)?;
+                scope.validate_repository_admission(&admitted.admission)?;
                 context.checkpoint()
             })
         })
@@ -428,12 +428,12 @@ where
     let common = admission.common().to_path_buf();
     scheduler
         .run(GitOperationKind::Mutation, Some(common), job, move |context| {
-            scope.validate(&admission)?;
+            scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             external_checkpoint()?;
             let guard = gate.acquire(Arc::clone(&admission))?;
             let checkpoint = || {
-                scope.validate(&admission)?;
+                scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
                 external_checkpoint()?;
                 guard.checkpoint()

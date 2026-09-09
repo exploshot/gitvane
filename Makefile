@@ -83,6 +83,16 @@ check-tauri-mcp:
 test-history-index:
 	$(DAGGER_RUN) history-index-tests --source=.
 
+.PHONY: test-desktop-leases
+test-desktop-leases: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) desktop-leases --source=.
+
+.PHONY: test-lease-contracts
+test-lease-contracts: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) lease-contracts --source=.
+
 .PHONY: test-daemon-lifecycle
 test-daemon-lifecycle: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
@@ -97,6 +107,11 @@ test-daemon-bootstrap-contract: gate-lock-acquire
 test-runtime-ownership: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) runtime-ownership-tests --source=.
+
+.PHONY: test-owned-worker
+test-owned-worker: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) owned-worker-tests --source=.
 
 test-fe:
 	$(DAGGER_RUN) vitest --source=.

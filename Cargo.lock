@@ -32,6 +32,7 @@ dependencies = [
  "getrandom 0.3.4",
  "shared-errors",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -2840,6 +2841,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "ngg"
 version = "0.1.0"
 dependencies = [
+ "agents",
  "git-engine",
  "gtk",
  "notify",
@@ -6665,6 +6667,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "workspace-runtime"
 version = "0.1.0"
 dependencies = [
+ "agents",
  "git-engine",
  "git2",
  "notify",

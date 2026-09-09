@@ -290,7 +290,10 @@ impl RepositoryScope {
         })
     }
 
-    pub fn validate(&self, admission: &RepositoryAdmission) -> shared_errors::Result<()> {
+    pub fn validate_repository_admission(
+        &self,
+        admission: &RepositoryAdmission,
+    ) -> shared_errors::Result<()> {
         if !std::sync::Arc::ptr_eq(&self.authority, &admission.authority) {
             return Err(refuse_repository(&admission.local));
         }

@@ -1,17 +1,7 @@
-use std::{sync::mpsc, time::Duration};
-
-use ngg::{
-    error::IpcErrorCode,
-    ipc::{
-        checkout_branch,
-        dispatch::{run_git_operation, GitOperationKind},
-    },
-};
+mod common;
+use ngg::{error::IpcErrorCode, ipc::checkout_branch};
 use shared_types::CheckoutRequest;
 use specta_typescript::{BigIntExportBehavior, Typescript};
-
-const TEST_DEADLINE: Duration = Duration::from_secs(10);
-const WORKER_DEADLINE: Duration = Duration::from_secs(20);
 
 #[test]
 fn checkout_is_registered_with_typed_request_outcome_and_error() {
@@ -34,33 +24,9 @@ fn checkout_is_registered_with_typed_request_outcome_and_error() {
     assert!(bindings.contains("TAURI_INVOKE(\"checkout_branch\", { repoPath, request })"));
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn invalid_checkout_returns_a_typed_refusal_without_waiting_for_an_unrelated_mutation() {
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let active = tokio::spawn(run_git_operation(GitOperationKind::Mutation, move || {
-        started_tx.send(()).expect("mutation starts");
-        release_rx.recv_timeout(WORKER_DEADLINE).expect("release mutation");
-        Ok(())
-    }));
-    tokio::time::timeout(TEST_DEADLINE, started_rx)
-        .await
-        .expect("mutation worker starts")
-        .expect("mutation reports start");
-    let error = tokio::time::timeout(
-        TEST_DEADLINE,
-        checkout_branch(String::new(), CheckoutRequest { target: "refs/heads/main".into() }),
-    )
-    .await
-    .expect("invalid checkout must not wait for an unrelated mutation")
-    .expect_err("empty repository path must fail");
-    release_tx.send(()).expect("release held mutation");
-    active.await.expect("mutation task joins").expect("mutation finishes");
-    assert!(matches!(error.code, IpcErrorCode::RepositoryUriInvalid));
-}
-
 #[tokio::test]
 async fn checkout_rejects_a_file_without_discovering_its_parent_repository() {
+    common::initialize_desktop_workers();
     let file = tempfile::NamedTempFile::new().expect("temporary file");
     assert!(file.path().is_file());
     let error = checkout_branch(

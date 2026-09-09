@@ -51,7 +51,7 @@ impl RemoteWatchQueue {
         admission: Arc<RepositoryAdmission>,
         owner: RemoteWatchOwner,
     ) -> Result<Self> {
-        scope.validate(&admission)?;
+        scope.validate_repository_admission(&admission)?;
         let previous = NEXT_EPOCH
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| value.checked_add(1))
             .map_err(|_| invalid("remote watch epochs exhausted"))?;
@@ -101,9 +101,11 @@ impl RemoteWatchQueue {
             {
                 let scope = Arc::clone(&self.scope);
                 let admission = Arc::clone(&self.admission);
-                let validation = tokio::task::spawn_blocking(move || scope.validate(&admission))
-                    .await
-                    .map_err(|_| invalid("remote watch grant validation worker failed"))?;
+                let validation = tokio::task::spawn_blocking(move || {
+                    scope.validate_repository_admission(&admission)
+                })
+                .await
+                .map_err(|_| invalid("remote watch grant validation worker failed"))?;
                 if validation.is_err() {
                     self.close(binding)?;
                     return Err(invalid("remote watch repository grant is no longer valid"));
@@ -138,7 +140,7 @@ impl RemoteWatchQueue {
     }
 
     fn validate_admission(&self, state: &mut QueueState) -> Result<()> {
-        if self.scope.validate(&self.admission).is_err() {
+        if self.scope.validate_repository_admission(&self.admission).is_err() {
             state.closed = true;
             state.events.clear();
             self.changed.notify_waiters();

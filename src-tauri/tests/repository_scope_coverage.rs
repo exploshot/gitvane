@@ -35,7 +35,10 @@ const SCOPED_COMMAND_FLOOR: usize = 59;
 
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 9] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
-    ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::validate"),
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::validate_repository_admission",
+    ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
     ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
@@ -232,7 +235,9 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
         .collect();
     assert_eq!(checkpoints.len(), 1);
     let checkpoint_calls = history_call_names(&checkpoints[0].block);
-    for required in ["repository_scope", "validate", "local", "log_scope_result"] {
+    for required in
+        ["repository_scope", "validate_repository_admission", "local", "log_scope_result"]
+    {
         assert!(checkpoint_calls.contains(required));
     }
     assert!(!checkpoint_calls.contains("admit"));
@@ -946,13 +951,13 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     let mut execution = OrderedReadCalls::default();
     execution.visit_expr(&scheduled.bodies[1]);
     assert!(
-        execution.calls.iter().position(|call| call == "validate").unwrap()
+        execution.calls.iter().position(|call| call == "validate_repository_admission").unwrap()
             < execution.calls.iter().position(|call| call == "dispatch_read").unwrap()
     );
     let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
     assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
-    assert!(position("admit") < position("validate"));
-    assert!(position("validate") < position("dispatch_read"));
+    assert!(position("admit") < position("validate_repository_admission"));
+    assert!(position("validate_repository_admission") < position("dispatch_read"));
     assert!(position("checkpoint") < position("dispatch_read"));
     for (name, function) in &functions {
         let mut calls = OrderedReadCalls::default();
@@ -974,7 +979,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     assert_eq!(scheduled_admitted.bodies.len(), 1);
     let mut fenced = OrderedReadCalls::default();
     fenced.visit_expr(&scheduled_admitted.bodies[0]);
-    for guard in ["validate", "checkpoint"] {
+    for guard in ["validate_repository_admission", "checkpoint"] {
         assert!(
             fenced.calls.iter().position(|call| call == guard).unwrap()
                 < fenced.calls.iter().position(|call| call == "dispatch_read").unwrap()
@@ -1060,13 +1065,13 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     let mut execution = OrderedReadCalls::default();
     execution.visit_expr(&scheduled.bodies[1]);
     assert!(
-        execution.calls.iter().position(|call| call == "validate").unwrap()
+        execution.calls.iter().position(|call| call == "validate_repository_admission").unwrap()
             < execution.calls.iter().position(|call| call == "dispatch_mutation").unwrap()
     );
     let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
     assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
-    assert!(position("admit") < position("validate"));
-    assert!(position("validate") < position("dispatch_mutation"));
+    assert!(position("admit") < position("validate_repository_admission"));
+    assert!(position("validate_repository_admission") < position("dispatch_mutation"));
     assert!(position("checkpoint") < position("dispatch_mutation"));
     for (name, function) in &functions {
         let mut calls = OrderedReadCalls::default();
@@ -1084,7 +1089,7 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     let mut guarded_calls = OrderedReadCalls::default();
     guarded_calls.visit_expr(&guarded.bodies[0]);
     let guarded_position = |name| guarded_calls.calls.iter().position(|call| call == name).unwrap();
-    assert!(guarded_position("validate") < guarded_position("acquire"));
+    assert!(guarded_position("validate_repository_admission") < guarded_position("acquire"));
     assert!(guarded_position("acquire") < guarded_position("dispatch_mutation"));
     assert!(guarded_position("checkpoint") < guarded_position("dispatch_mutation"));
     assert!(guarded_position("external_checkpoint") < guarded_position("acquire"));
@@ -1134,7 +1139,7 @@ fn typed_mutations_preserve_admission_and_mutation_queue() {
         .items
         .iter()
         .find_map(|item| match item {
-            syn::Item::Fn(f) if f.sig.ident == "execute_mutation" => Some(f),
+            syn::Item::Fn(f) if f.sig.ident == "execute_guarded_mutation" => Some(f),
             _ => None,
         })
         .unwrap();
@@ -1154,6 +1159,22 @@ fn typed_mutations_preserve_admission_and_mutation_queue() {
     }
     let mut queue = MutationQueue::default();
     queue.visit_block(&execute.block);
+    let admitted = file
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function)
+                if function.sig.ident == "execute_admitted_guarded_mutation" =>
+            {
+                Some(function)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut delegation = OrderedReadCalls::default();
+    delegation.visit_block(&execute.block);
+    assert!(delegation.calls.iter().any(|call| call == "execute_admitted_guarded_mutation"));
+    queue.visit_block(&admitted.block);
     assert_eq!(queue.kinds, ["Read", "Mutation"]);
     let dispatch = parse("src/ipc/dispatch.rs");
     let function = dispatch
@@ -1170,7 +1191,10 @@ fn typed_mutations_preserve_admission_and_mutation_queue() {
     assert!(calls.calls.iter().any(|call| call == "run_mutation"));
     let mut adapter = OrderedReadCalls::default();
     adapter.visit_file(&parse("src/ipc/dispatch/jobs.rs"));
-    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_mutation").count(), 1);
+    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_guarded_mutation").count(), 1);
+    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_mutation").count(), 0);
+    assert!(calls.calls.iter().any(|call| call == "current"));
+    assert!(calls.calls.iter().any(|call| call == "gate"));
 }
 
 fn verified_transport_registry_commands() -> BTreeSet<String> {
@@ -1197,9 +1221,9 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     assert_eq!(variants.len(), 3, "transport registry must contain the reviewed transport family");
     assert!(matches!(functions["dispatch_transport"].vis, syn::Visibility::Inherited));
     let mut execute = OrderedReadCalls::default();
-    execute.visit_block(&functions["execute_transport"].block);
+    execute.visit_block(&functions["execute_guarded_transport"].block);
     let mut scheduled = ScheduledReadClosures::default();
-    scheduled.visit_block(&functions["execute_transport"].block);
+    scheduled.visit_block(&functions["execute_guarded_transport"].block);
     assert_eq!(scheduled.bodies.len(), 2);
     let mut admission = OrderedReadCalls::default();
     admission.visit_expr(&scheduled.bodies[0]);
@@ -1208,21 +1232,44 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     let mut execution = OrderedReadCalls::default();
     execution.visit_expr(&scheduled.bodies[1]);
     assert!(
-        execution.calls.iter().position(|call| call == "validate").unwrap()
+        execution.calls.iter().position(|call| call == "validate_repository_admission").unwrap()
             < execution.calls.iter().position(|call| call == "dispatch_transport").unwrap()
     );
     let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
     assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
-    assert!(position("admit") < position("validate"));
-    assert!(position("validate") < position("dispatch_transport"));
+    assert!(position("admit") < position("validate_repository_admission"));
+    assert!(position("validate_repository_admission") < position("dispatch_transport"));
     assert!(position("checkpoint") < position("dispatch_transport"));
     for (name, function) in &functions {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&function.block);
         if calls.calls.iter().any(|call| call == "dispatch_transport") {
-            assert_eq!(name, "execute_transport");
+            assert!(matches!(name.as_str(), "execute_transport" | "execute_guarded_transport"));
         }
     }
+    assert!(execution.calls.iter().any(|call| call == "acquire"));
+    assert!(
+        execution.calls.iter().position(|call| call == "acquire").unwrap()
+            < execution.calls.iter().position(|call| call == "dispatch_transport").unwrap()
+    );
+    let dispatch = parse("src/ipc/dispatch.rs");
+    let function = dispatch
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == "run_repository_transport" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let mut calls = OrderedReadCalls::default();
+    calls.visit_block(&function.block);
+    for required in ["current", "gate", "repository_scope_handle", "run_transport"] {
+        assert!(calls.calls.iter().any(|call| call == required));
+    }
+    let mut adapter = OrderedReadCalls::default();
+    adapter.visit_file(&parse("src/ipc/dispatch/jobs.rs"));
+    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_guarded_transport").count(), 1);
+    assert_eq!(adapter.calls.iter().filter(|call| *call == "execute_transport").count(), 0);
     let command_names = registry_command_names(&file, "TransportOperation");
     assert_eq!(command_names.keys().cloned().collect::<BTreeSet<_>>(), variants);
     let mut covered = BTreeSet::new();

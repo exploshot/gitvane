@@ -1,10 +1,10 @@
 #![cfg(unix)]
 use agents::{LeaseError, LeaseService, SystemLeaseClock};
-use daemon_binding::lease_gate::LeaseMutationAdmission;
 use shared_errors::Error;
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
     execute_guarded_mutation, MutationAdmission, MutationOperation,
 };

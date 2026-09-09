@@ -1,3 +1,4 @@
+mod common;
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 struct RegisteredCommand {
@@ -249,6 +250,7 @@ async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::Ipc
 
 #[tokio::test]
 async fn every_context_command_preserves_scope_refusals_and_typed_engine_errors() {
+    common::initialize_desktop_workers();
     use ngg::ipc::dispatch::{
         grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
         GrantSource,

@@ -66,6 +66,7 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
+    require_read_kind(kind)?;
     scheduler().run(kind, None, None, move |_| operation()).await
 }
 
@@ -131,6 +132,7 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
+    require_read_kind(kind)?;
     let admission_kind = if kind == GitOperationKind::IndexedRead {
         GitOperationKind::IndexedRead
     } else {
@@ -140,7 +142,10 @@ where
         identity_on(scheduler, repo_path, admission_kind).await?;
     scheduler
         .run(kind, Some(identity.clone()), None, move |_| {
-            log_scope_result(admission.local(), repository_scope().validate(&admission))?;
+            log_scope_result(
+                admission.local(),
+                repository_scope().validate_repository_admission(&admission),
+            )?;
             operation()
         })
         .await
@@ -156,10 +161,14 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(JobContext) -> shared_errors::Result<T> + Send + 'static,
 {
+    require_read_kind(kind)?;
     let AdmissionIdentity { common: identity, admission, .. } = identity(repo_path).await?;
     scheduler()
         .run(kind, Some(identity.clone()), Some(job), move |context| {
-            log_scope_result(admission.local(), repository_scope().validate(&admission))?;
+            log_scope_result(
+                admission.local(),
+                repository_scope().validate_repository_admission(&admission),
+            )?;
             operation(context)
         })
         .await
@@ -186,7 +195,10 @@ impl HistoryAdmission {
     }
     pub(crate) fn checkpoint(&self) -> shared_errors::Result<()> {
         let admission = &self.0.admission;
-        log_scope_result(admission.local(), repository_scope().validate(admission))
+        log_scope_result(
+            admission.local(),
+            repository_scope().validate_repository_admission(admission),
+        )
     }
 }
 pub(crate) async fn admit_history(repo_path: String) -> Result<HistoryAdmission, IpcError> {
@@ -281,7 +293,8 @@ pub async fn run_repository_mutation(
             .into())
         }
     };
-    scheduler().run_mutation(repository_scope_handle(), path, operation, job).await
+    let owner = crate::desktop_workers::current()?;
+    scheduler().run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
 }
 
 pub async fn run_repository_transport(
@@ -299,7 +312,10 @@ pub async fn run_repository_transport(
             .into())
         }
     };
-    scheduler().run_transport(repository_scope_handle(), path, operation, credentials, job).await
+    let owner = crate::desktop_workers::current()?;
+    scheduler()
+        .run_transport(repository_scope_handle(), path, operation, credentials, job, owner.gate())
+        .await
 }
 
 #[cfg(test)]
@@ -309,3 +325,21 @@ mod indexed_read_dispatch_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/history_status_dispatch.rs"]
 mod history_status_dispatch_tests;
+
+const LEGACY_READ_ONLY: &str = "legacy repository dispatch accepts only read operations";
+fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
+    match kind {
+        GitOperationKind::Read
+        | GitOperationKind::IndexedRead
+        | GitOperationKind::Refresh
+        | GitOperationKind::HeavyRead
+        | GitOperationKind::BackgroundRead => Ok(()),
+        GitOperationKind::Mutation | GitOperationKind::TransportMutation => {
+            Err(shared_errors::Error::Validation { reason: LEGACY_READ_ONLY.to_owned() })
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/desktop_mutations.rs"]
+mod desktop_mutation_tests;

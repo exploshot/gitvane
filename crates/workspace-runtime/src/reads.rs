@@ -358,7 +358,7 @@ pub async fn execute_read(
     let common = admitted.admission.common().to_path_buf();
     scheduler
         .run(operation.kind(), Some(common), job, move |context| {
-            scope.validate(&admitted.admission)?;
+            scope.validate_repository_admission(&admitted.admission)?;
             context.checkpoint()?;
             let path = admitted
                 .canonical
@@ -385,7 +385,7 @@ where
     let common = admission.common().to_path_buf();
     scheduler
         .run(operation.kind(), Some(common), job, move |context| {
-            scope.validate(&admission)?;
+            scope.validate_repository_admission(&admission)?;
             checkpoint()?;
             context.checkpoint()?;
             let path = admission

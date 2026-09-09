@@ -1,3 +1,4 @@
+pub mod desktop_workers;
 pub mod error;
 pub mod graph_cache;
 pub mod history_index;

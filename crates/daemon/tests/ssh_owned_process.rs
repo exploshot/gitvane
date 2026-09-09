@@ -420,3 +420,189 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     assert_eq!(commit.id().to_string(), fixture.sha);
     assert_eq!(commit.tree().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans_runtime() {
+    use providers_remote::prepare_and_launch;
+    use shared_types::remote_connect::decode_remote_connect_intent;
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    for name in ["home", "repository", "bundle", "home/.cache"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let home = root.join("home");
+    let sentinels = [home.join("unrelated"), home.join(".cache/preserve")];
+    for path in &sentinels {
+        fs::write(path, ARTIFACT).unwrap();
+    }
+    let original_inodes: Vec<_> =
+        sentinels.iter().map(|path| fs::symlink_metadata(path).unwrap().ino()).collect();
+    assert_eq!(original_inodes.len(), 2);
+    assert!(!home.join(".gitvane").exists());
+    let repository = git2::Repository::init(root.join("repository")).unwrap();
+    fs::write(root.join("repository/tracked"), b"automatic native preparation fixture").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("tracked")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    assert_eq!(tree.len(), 1);
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let sha = repository
+        .commit(Some("HEAD"), &signature, &signature, "Native preparation fixture", &tree, &[])
+        .unwrap()
+        .to_string();
+    let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+    assert!(!image.is_empty());
+    assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
+    let digest = format!("{:x}", Sha256::digest(&image));
+    let bundle = root.join("bundle");
+    fs::write(bundle.join("gitvane-daemon"), &image).unwrap();
+    let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon",
+        "binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":REMOTE_PROTOCOL_VERSION,
+        "target":target(),"byteLength":image.len(),"sha256":digest});
+    fs::write(bundle.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_eq!(fs::read_dir(&bundle).unwrap().count(), 2);
+    let artifact = Arc::new(
+        verify_daemon_artifact_bundle(&bundle, target(), env!("CARGO_PKG_VERSION")).unwrap(),
+    );
+    let shim = root.join("automatic-ssh");
+    let hosts = root.join("known-hosts");
+    fs::write(&hosts, b"populated fixture host-key file\n").unwrap();
+    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nHOME='{}' exec /bin/sh -c \"$remote\"\n", home.to_str().unwrap())).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    let intent = decode_remote_connect_intent(
+        &serde_json::to_vec(&serde_json::json!({
+        "schemaVersion":1,"host":"fixture.example.test","user":"fixture-user","port":2222,
+        "repository":{"label":LABEL,"path":root.join("repository")}}))
+        .unwrap(),
+    )
+    .unwrap();
+    let config = SshStagingConfig { ssh_binary: shim, known_hosts: hosts, intent: intent.clone() };
+    let capabilities = discover_ssh_host(&config).await.unwrap();
+    let runtime_base = PathBuf::from(capabilities.runtime_base());
+    assert_eq!(
+        runtime_base,
+        PathBuf::from(format!("/tmp/gv-{}", rustix::process::geteuid().as_raw()))
+    );
+    assert_eq!(capabilities.managed_home(), home.to_str().unwrap());
+    assert_eq!(capabilities.target(), target());
+    let staged = stage_daemon(config, capabilities, Arc::clone(&artifact)).await.unwrap();
+    let staged_path = PathBuf::from(staged.executable_path().unwrap());
+    assert_eq!(fs::read(&staged_path).unwrap(), image);
+    assert!(!home.join(".gitvane").exists(), "no pre-preparation installation fixture");
+    let owned = prepare_and_launch(staged, intent).await.unwrap();
+    let socket = PathBuf::from(owned.socket_path());
+    let runtime = socket.parent().unwrap().to_path_buf();
+    assert_eq!(runtime.parent().unwrap(), runtime_base);
+    assert!(!staged_path.parent().unwrap().exists());
+    let installed = home.join(".gitvane/bin").join(&digest).join("gitvane-daemon");
+    let installed_inode = fs::symlink_metadata(&installed).unwrap().ino();
+    assert_eq!(fs::read(&installed).unwrap(), image);
+    let stream = tokio::time::timeout(DEADLINE, async {
+        loop {
+            match UnixStream::connect(&socket).await {
+                Ok(stream) => break stream,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    ()
+                }
+                Err(error) => panic!("native fixture socket failed: {error}"),
+            }
+            assert!(owned.is_running());
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    let client = tokio::time::timeout(
+        DEADLINE,
+        Client::connect_private_stream(
+            stream,
+            owned.secret(),
+            ClientHello {
+                protocol_version: REMOTE_PROTOCOL_VERSION,
+                client_nonce: HandshakeNonce::try_from(
+                    "automatic-native-fixture-nonce-1234".to_owned(),
+                )
+                .unwrap(),
+                client_version: ProtocolText::try_from("native-preparation-test".to_owned())
+                    .unwrap(),
+            },
+            TransportLimits::default(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(owned.expected_version(), env!("CARGO_PKG_VERSION"));
+    assert_eq!(client.welcome().daemon_version.as_str(), owned.expected_version());
+    assert_eq!(client.repository_grants().repositories.len(), 1);
+    assert_eq!(client.repository_grants().repositories[0].label.as_str(), LABEL);
+    let response = tokio::time::timeout(
+        DEADLINE,
+        client.request(
+            client.repository_grants().repositories[0].grant_id.clone(),
+            ReadOperation::CommitGraph { seed_filter: None }.into(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::Read(ReadResult::CommitGraph(nodes)) => {
+                assert_eq!(nodes.len(), 1);
+                assert_eq!(nodes[0].sha, sha);
+            }
+            other => panic!("unexpected native result: {other:?}"),
+        },
+        other => panic!("unexpected native response: {other:?}"),
+    }
+    let resources = [
+        (runtime.clone(), 0o700),
+        (runtime.join("token"), 0o600),
+        (runtime.join("config.json"), 0o600),
+        (socket, 0o600),
+    ];
+    let observed: Vec<_> = resources
+        .iter()
+        .map(|(path, mode)| {
+            let metadata = fs::symlink_metadata(path).unwrap();
+            assert_eq!(metadata.uid(), rustix::process::geteuid().as_raw());
+            (metadata.mode() & 0o7777, *mode)
+        })
+        .collect();
+    assert_eq!(observed.len(), 4);
+    for (actual, expected) in observed {
+        assert_eq!(actual, expected);
+    }
+    tokio::time::timeout(DEADLINE, client.shutdown()).await.unwrap().unwrap();
+    assert!(owned.is_running());
+    assert!(runtime.is_dir(), "joined client does not send owner EOF");
+    let output = tokio::time::timeout(DEADLINE, owned.shutdown()).await.unwrap().unwrap();
+    assert_eq!(output.code, Some(0));
+    let streams = [output.stdout, output.stderr];
+    assert_eq!(streams.len(), 2);
+    for stream in streams {
+        assert!(!stream.truncated);
+        assert!(stream.bytes.is_empty());
+    }
+    assert!(!runtime.exists());
+    assert!(runtime_base.is_dir());
+    assert_eq!(fs::symlink_metadata(&installed).unwrap().ino(), installed_inode);
+    assert_eq!(format!("{:x}", Sha256::digest(fs::read(&installed).unwrap())), digest);
+    assert_eq!(fs::read(bundle.join("gitvane-daemon")).unwrap(), image);
+    for (path, inode) in sentinels.iter().zip(original_inodes) {
+        assert_eq!(fs::read(path).unwrap(), ARTIFACT);
+        assert_eq!(fs::symlink_metadata(path).unwrap().ino(), inode);
+    }
+    let commit = repository.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.id().to_string(), sha);
+    assert_eq!(commit.tree().unwrap().len(), 1);
+}

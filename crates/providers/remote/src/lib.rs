@@ -30,3 +30,6 @@ mod ssh_staging;
 pub use ssh_staging::{
     discover_ssh_host, stage_daemon, SshHostCapabilities, SshStagingConfig, StagedDaemon,
 };
+
+mod ssh_bootstrap;
+pub use ssh_bootstrap::{prepare_and_launch, OwnedRemoteDaemon};

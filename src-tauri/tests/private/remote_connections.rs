@@ -1,0 +1,1054 @@
+use super::*;
+use providers_remote::{
+    invalidation_channel, AuthSecret, InvalidationReceiver, InvalidationSink, PendingInvalidation,
+    ReadHandler, RemoteServer, SshDaemonLauncher, SshLauncherConfig, SshLauncherExit,
+    SshTunnelConfig, TransportLimits,
+};
+use shared_errors::Result as BackendResult;
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_events::InvalidationKind;
+use shared_types::remote_protocol::*;
+use shared_types::{BranchRef, RefKind};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::atomic::AtomicUsize;
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const WAIT: Duration = Duration::from_secs(15);
+type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
+fn window() -> (RemoteWindow, Collected) {
+    let collected = Arc::new(Mutex::new(Vec::new()));
+    let output = collected.clone();
+    (
+        RemoteWindow {
+            identity: Arc::new(()),
+            closed: Arc::new(AtomicBool::new(false)),
+            emit: Arc::new(move |event| {
+                output.lock().unwrap().push(serde_json::to_value(event).unwrap());
+                Ok(())
+            }),
+        },
+        collected,
+    )
+}
+fn quote(path: &Path) -> String {
+    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
+}
+struct Handler {
+    effects: AtomicUsize,
+    sha: Mutex<String>,
+    receiver: Mutex<Option<InvalidationReceiver>>,
+    sink: InvalidationSink,
+    welcome: Mutex<Option<ServerWelcome>>,
+}
+impl Default for Handler {
+    fn default() -> Self {
+        let (sink, receiver) = invalidation_channel();
+        Self {
+            effects: AtomicUsize::new(0),
+            sha: Mutex::new("a".repeat(40)),
+            receiver: Mutex::new(Some(receiver)),
+            sink,
+            welcome: Mutex::new(None),
+        }
+    }
+}
+impl Handler {
+    fn publish(&self, sequence: u64, kind: InvalidationKind) {
+        use shared_types::remote_events::{InvalidationMethod, RepositoryInvalidation};
+        let welcome = self.welcome.lock().unwrap().clone().unwrap();
+        let event = RepositoryInvalidation {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: InvalidationMethod::RepositoryInvalidated,
+            session_id: welcome.session_id,
+            incarnation: welcome.incarnation,
+            grant_id: RemoteGrantId::try_from("fixture-grant-one".to_owned()).unwrap(),
+            epoch: RequestId::new(1).unwrap(),
+            sequence: RequestId::new(sequence).unwrap(),
+            generation: RequestId::new(sequence).unwrap(),
+            kind,
+            head_oid: Some(self.sha.lock().unwrap().clone()),
+            updated_refs: vec!["refs/heads/main".to_owned()],
+            dirty_worktrees: Vec::new(),
+            timestamp: RequestId::new(1).unwrap(),
+        };
+        self.sink
+            .publish(PendingInvalidation::new(event, async { Ok(()) }, || Ok(())).unwrap())
+            .unwrap();
+    }
+}
+impl ReadHandler for Handler {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+    fn session_opened(&self, welcome: &ServerWelcome) -> BackendResult<()> {
+        *self.welcome.lock().unwrap() = Some(welcome.clone());
+        Ok(())
+    }
+    fn session_closed(&self, _: &RemoteSessionId) {}
+    fn take_invalidations(&self, _: &ServerWelcome) -> BackendResult<Option<InvalidationReceiver>> {
+        Ok(self.receiver.lock().unwrap().take())
+    }
+    fn repository_grants(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> BackendResult<Option<RepositoryGrants>> {
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            repositories: vec![GrantedRepository {
+                grant_id: RemoteGrantId::try_from("fixture-grant-one".to_owned())?,
+                label: ProtocolText::try_from("Remote fixture".to_owned())?,
+            }],
+        }))
+    }
+    fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> BackendResult<RemoteGrantId> {
+        if request.grant_id.as_str() != "fixture-grant-one" {
+            return Err(Error::RemoteTransport { reason: "unregistered fixture grant" });
+        }
+        Ok(request.grant_id.clone())
+    }
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
+        result.matches(operation)
+    }
+    async fn execute(
+        &self,
+        _: RpcRequest<Self::Operation>,
+        _: Cancellation,
+    ) -> BackendResult<Self::Output> {
+        self.effects.fetch_add(1, Ordering::SeqCst);
+        Err(Error::RemoteTransport { reason: "fixture operation outcome cannot be confirmed" })
+    }
+}
+
+#[derive(Clone, Default)]
+struct ReadFixture(Arc<Handler>);
+impl ReadHandler for ReadFixture {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+    fn session_opened(&self, welcome: &ServerWelcome) -> BackendResult<()> {
+        self.0.session_opened(welcome)
+    }
+    fn session_closed(&self, session: &RemoteSessionId) {
+        self.0.session_closed(session);
+    }
+    fn take_invalidations(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> BackendResult<Option<InvalidationReceiver>> {
+        self.0.take_invalidations(welcome)
+    }
+    fn repository_grants(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> BackendResult<Option<RepositoryGrants>> {
+        self.0.repository_grants(welcome)
+    }
+    fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> BackendResult<RemoteGrantId> {
+        self.0.resolve_grant(request)
+    }
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
+        result.matches(operation)
+    }
+    async fn execute(
+        &self,
+        request: RpcRequest<Self::Operation>,
+        cancellation: Cancellation,
+    ) -> BackendResult<Self::Output> {
+        if matches!(request.params, RepositoryOperation::Read(ReadOperation::Branches {})) {
+            self.0.effects.fetch_add(1, Ordering::SeqCst);
+            return Ok(RepositoryResult::Read(ReadResult::Branches(vec![BranchRef {
+                name: "main".into(),
+                full_name: "refs/heads/main".into(),
+                kind: RefKind::LocalBranch,
+                target_sha: self.0.sha.lock().unwrap().clone(),
+                is_head: true,
+                upstream: None,
+                ahead: 0,
+                behind: 0,
+            }])));
+        }
+        self.0.execute(request, cancellation).await
+    }
+}
+
+struct Fixture {
+    root: tempfile::TempDir,
+    handler: ReadFixture,
+    server: JoinHandle<BackendResult<()>>,
+    owned: FixtureOwnedConnection,
+}
+impl Fixture {
+    async fn new() -> Self {
+        Self::with_held_cleanup(false).await
+    }
+    async fn with_held_cleanup(held: bool) -> Self {
+        Self::configured(held, None, 0).await
+    }
+    async fn configured(held: bool, stderr_holder: Option<&Path>, launcher_exit: u8) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let handler = ReadFixture::default();
+        let server = RemoteServer::new(
+            handler.clone(),
+            AuthSecret::from_bytes([9; 32]),
+            RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+            ProtocolText::try_from("fixture".to_owned()).unwrap(),
+            TransportLimits::default(),
+        )
+        .unwrap();
+        let (left, right) = tokio::net::UnixStream::pair().unwrap();
+        let serving = tokio::spawn(async move { server.serve_private_stream(left).await });
+        let client = Client::connect_private_stream(
+            right,
+            &AuthSecret::from_bytes([9; 32]),
+            ClientHello {
+                protocol_version: REMOTE_PROTOCOL_VERSION,
+                client_nonce: HandshakeNonce::try_from("fixture-client-nonce".to_owned()).unwrap(),
+                client_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
+            },
+            TransportLimits::default(),
+        )
+        .await
+        .unwrap();
+        let hosts = root.path().join("known_hosts");
+        std::fs::write(&hosts, "populated fixture trust\n").unwrap();
+        let helper = root.path().join("tunnel.py");
+        let handoff = stderr_holder.map(|path| format!(
+            "h=socket.socket(socket.AF_UNIX); h.settimeout(15); h.connect({})\nh.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[2]))]); assert h.recv(1)==b'R'; h.close()\n",
+            serde_json::to_string(path.to_str().unwrap()).unwrap())).unwrap_or_default();
+        std::fs::write(&helper, format!("import array,os,socket,sys,time\n{handoff}a=sys.argv[1:]; p=a[a.index('-L')+1].split(':')[0]\ns=socket.socket(socket.AF_UNIX); s.bind(p); os.chmod(p,0o600); s.listen(1); s.settimeout(15)\nc,_=s.accept(); time.sleep(30)\n")).unwrap();
+        let tunnel_binary = root.path().join("tunnel");
+        std::fs::write(
+            &tunnel_binary,
+            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", quote(&helper)),
+        )
+        .unwrap();
+        std::fs::set_permissions(&tunnel_binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (tunnel, stream) = SshTunnel::open(SshTunnelConfig {
+            ssh_binary: tunnel_binary,
+            known_hosts: hosts.clone(),
+            host: "fixture.example.test".into(),
+            user: None,
+            port: 22,
+            remote_socket: "/run/fixture.sock".into(),
+            startup_timeout: WAIT,
+        })
+        .await
+        .unwrap();
+        drop(stream);
+        let launcher_binary = root.path().join("launcher");
+        let wait = if held {
+            format!("printf stopping > {}\nattempt=0; while [ ! -f {} ] && [ \"$attempt\" -lt 500 ]; do sleep 0.01; attempt=$((attempt + 1)); done\n",
+            quote(&root.path().join("launcher-stopping")), quote(&root.path().join("launcher-release")))
+        } else {
+            String::new()
+        };
+        std::fs::write(
+            &launcher_binary,
+            format!(
+                "#!/bin/sh\ncat > /dev/null\n{wait}printf done > {}\nexit {launcher_exit}\n",
+                quote(&root.path().join("launcher-done"))
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&launcher_binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        use shared_types::daemon_bootstrap::{
+            decode_bootstrap_request, BootstrapInstallDisposition, DaemonBootstrapReceipt,
+        };
+        let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon","binaryVersion":"fixture",
+            "protocolVersion":REMOTE_PROTOCOL_VERSION,"target":"x86_64-unknown-linux-musl","byteLength":1,"sha256":"a".repeat(64)});
+        let request = decode_bootstrap_request(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,
+            "managedHome":"/home/fixture","runtimeBase":"/tmp/gv-fixture","sessionId":"1".repeat(32),
+            "artifactManifestJson":manifest.to_string(),"repositories":[{"label":"Fixture","path":"/repo"}]})).unwrap(), "fixture").unwrap();
+        let receipt =
+            DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
+        let launcher = SshDaemonLauncher::start(
+            SshLauncherConfig {
+                ssh_binary: launcher_binary,
+                known_hosts: hosts,
+                host: "fixture.example.test".into(),
+                user: None,
+                port: 22,
+                graceful_timeout: Duration::from_secs(3),
+            },
+            &receipt,
+        )
+        .unwrap();
+        Self {
+            root,
+            handler,
+            server: serving,
+            owned: FixtureOwnedConnection {
+                client,
+                tunnel,
+                launcher,
+                expected_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
+            },
+        }
+    }
+}
+async fn duplicate_identity(
+    fixture: Fixture,
+    welcome: ServerWelcome,
+    catalog: RepositoryGrants,
+) -> Fixture {
+    let Fixture { root, handler, server, mut owned } = fixture;
+    owned.client.shutdown().await.unwrap();
+    tokio::time::timeout(WAIT, server).await.unwrap().unwrap().unwrap();
+    let (left, right) = std::os::unix::net::UnixStream::pair().unwrap();
+    left.set_read_timeout(Some(WAIT)).unwrap();
+    left.set_write_timeout(Some(WAIT)).unwrap();
+    right.set_nonblocking(true).unwrap();
+    let serving = tokio::task::spawn_blocking(move || {
+        use tokio_tungstenite::tungstenite::{
+            accept_hdr,
+            handshake::server::{Callback, ErrorResponse, Request, Response},
+            Message,
+        };
+        struct FixtureAuthorization;
+        impl Callback for FixtureAuthorization {
+            fn on_request(
+                self,
+                request: &Request,
+                response: Response,
+            ) -> std::result::Result<Response, ErrorResponse> {
+                assert!(request
+                    .headers()
+                    .get("authorization")
+                    .is_some_and(|value| value.as_bytes()
+                        == format!("Bearer {}", "09".repeat(32)).as_bytes()));
+                Ok(response)
+            }
+        }
+        let mut socket = accept_hdr(left, FixtureAuthorization).unwrap();
+        let hello = socket.read().unwrap().into_text().unwrap();
+        let hello = shared_types::remote_codec::decode_hello(hello.as_bytes()).unwrap();
+        let mut welcome = welcome;
+        welcome.client_nonce = hello.client_nonce.clone();
+        let welcome = shared_types::remote_codec::encode_welcome(&welcome, &hello).unwrap();
+        socket.send(Message::Text(String::from_utf8(welcome).unwrap().into())).unwrap();
+        socket.send(Message::Text(serde_json::to_string(&catalog).unwrap().into())).unwrap();
+        loop {
+            match socket.read().unwrap() {
+                Message::Close(_) => break,
+                Message::Ping(_) | Message::Pong(_) => {}
+                _ => panic!("rejected duplicate must not receive repository operations"),
+            }
+        }
+        Ok(())
+    });
+    owned.client = Client::connect_private_stream(
+        tokio::net::UnixStream::from_std(right).unwrap(),
+        &AuthSecret::from_bytes([9; 32]),
+        ClientHello {
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            client_nonce: HandshakeNonce::try_from("fixture-client-nonce".to_owned()).unwrap(),
+            client_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
+        },
+        TransportLimits::default(),
+    )
+    .await
+    .unwrap();
+    Fixture { root, handler, server: serving, owned }
+}
+
+type SessionKey = (String, String);
+type EndpointIdentity = (SessionKey, String);
+#[derive(Debug, PartialEq, Eq)]
+struct RegistrySnapshot {
+    sessions: std::collections::BTreeSet<SessionKey>,
+    endpoints: std::collections::BTreeMap<String, EndpointIdentity>,
+}
+fn snapshot(registry: &RemoteConnections) -> RegistrySnapshot {
+    let state = lock(&registry.state).unwrap();
+    RegistrySnapshot {
+        sessions: state.sessions.keys().cloned().collect(),
+        endpoints: state
+            .endpoints
+            .iter()
+            .map(|(endpoint, binding)| {
+                (
+                    endpoint.clone(),
+                    (session_key(&binding.session.catalog), binding.grant.as_str().to_owned()),
+                )
+            })
+            .collect(),
+    }
+}
+async fn assert_branch(
+    registry: &RemoteConnections,
+    owner: &RemoteWindow,
+    endpoint: &str,
+    sha: &str,
+) {
+    let response = registry
+        .request(owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .unwrap();
+    let RpcResponse::Success(success) = response else { panic!("live fixture read required") };
+    let RepositoryResult::Read(ReadResult::Branches(branches)) = success.result else {
+        panic!("branches required")
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].target_sha, sha);
+}
+
+struct StderrHolder {
+    root: tempfile::TempDir,
+    child: tokio::process::Child,
+}
+impl StderrHolder {
+    async fn start() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("holder.py");
+        std::fs::write(
+            &script,
+            r#"import array,os,select,socket,sys
+root=sys.argv[1]
+s=socket.socket(socket.AF_UNIX); s.bind(root+'/control.sock'); s.listen(1); s.settimeout(30)
+c,_=s.accept(); c.settimeout(30)
+message,ancillary,_,_=c.recvmsg(1,socket.CMSG_SPACE(array.array('i').itemsize))
+assert message==b'F' and len(ancillary)==1
+level,kind,data=ancillary[0]; assert level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS
+fds=array.array('i'); fds.frombytes(data); assert len(fds)==1
+with open(root+'/retained','wb') as output: output.write(b'retained')
+c.sendall(b'R'); c.close(); s.close()
+try:
+    ready,_,_=select.select([sys.stdin.buffer],[],[],30)
+    assert ready and sys.stdin.buffer.read(1)==b''
+finally:
+    os.close(fds[0])
+with open(root+'/released','wb') as output: output.write(b'released')
+"#,
+        )
+        .unwrap();
+        let child = tokio::process::Command::new("python3")
+            .arg(&script)
+            .arg(root.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        tokio::time::timeout(WAIT, async {
+            while !root.path().join("control.sock").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        Self { root, child }
+    }
+    async fn finish(mut self) {
+        assert_eq!(std::fs::read(self.root.path().join("retained")).unwrap(), b"retained");
+        drop(self.child.stdin.take());
+        let status = tokio::time::timeout(WAIT, self.child.wait()).await.unwrap().unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read(self.root.path().join("released")).unwrap(), b"released");
+    }
+}
+
+async fn await_closed(root: &Path, server: JoinHandle<BackendResult<()>>) {
+    tokio::time::timeout(WAIT, async {
+        while !root.join("launcher-done").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(root.join("launcher-done")).unwrap(), b"done");
+    let _closed = tokio::time::timeout(WAIT, server).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn only_catalog_endpoints_route_and_unknown_mutation_outcomes_remain_typed() {
+    let Fixture { root, handler, server, owned } = Fixture::new().await;
+    let registry = RemoteConnections::default();
+    let (owner, emitted) = window();
+    let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
+    let endpoint = publication.session.catalog.repositories()[0].endpoint().to_owned();
+    assert!(registry
+        .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .is_err());
+    let catalog = publication.commit().unwrap();
+    assert_eq!(catalog.repositories().len(), 1);
+    assert_eq!(catalog.repositories()[0].label().as_str(), "Remote fixture");
+    let operation = RepositoryOperation::Read(ReadOperation::Branches {});
+    for unknown in ["/local/repository", "remote://unknown/repository"] {
+        assert!(registry.request(&owner, unknown, operation.clone()).await.is_err());
+    }
+    assert_eq!(handler.0.effects.load(Ordering::SeqCst), 0);
+    let result = registry.request(&owner, &endpoint, operation).await.unwrap();
+    let RpcResponse::Success(success) = result else { panic!("expected populated branch result") };
+    let RepositoryResult::Read(ReadResult::Branches(branches)) = success.result else {
+        panic!("wrong result")
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].name, "main");
+    assert_eq!(branches[0].target_sha, "a".repeat(40));
+    let result = registry
+        .request(
+            &owner,
+            &endpoint,
+            RepositoryOperation::Mutation(MutationOperation::StageFile { path: "file.txt".into() }),
+        )
+        .await
+        .unwrap();
+    let RpcResponse::Failure(failure) = result else { panic!("mutation uncertainty was lost") };
+    assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
+    assert_eq!(failure.grant_id.as_str(), "fixture-grant-one");
+    assert!(failure.id.value() > success.id.value());
+    assert_eq!(handler.0.effects.load(Ordering::SeqCst), 2);
+    registry.shutdown().await.unwrap();
+    assert!(registry
+        .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .is_err());
+    assert_eq!(handler.0.effects.load(Ordering::SeqCst), 2);
+    {
+        let events = emitted.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["endpoint"], endpoint);
+        assert_eq!(events[0]["event"]["reason"], "requested");
+    }
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn dropping_uncommitted_publication_retires_routes_and_keeps_cleanup_owned() {
+    let Fixture { root, server, owned, .. } = Fixture::new().await;
+    let registry = RemoteConnections::default();
+    let (owner, events) = window();
+    let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
+    let session = Arc::clone(&publication.session);
+    let endpoint = session.catalog.repositories()[0].endpoint().to_owned();
+    assert_eq!(lock(&registry.state).unwrap().endpoints.len(), 1);
+    drop(publication);
+    assert!(registry
+        .request(&owner, &endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .is_err());
+    tokio::time::timeout(WAIT, session.observe()).await.unwrap().unwrap();
+    assert!(lock(&registry.state).unwrap().endpoints.is_empty());
+    assert!(events.lock().unwrap().is_empty());
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn closed_registry_rejection_publishes_nothing_and_joins_actual_resources() {
+    let registry = RemoteConnections::default();
+    registry.shutdown().await.unwrap();
+    let Fixture { root, server, owned, .. } = Fixture::new().await;
+    let (owner, events) = window();
+    assert!(registry.prepare_fixture(&Handle::current(), &owner, owned).await.is_err());
+    {
+        let state = lock(&registry.state).unwrap();
+        assert!(state.sessions.is_empty());
+        assert!(state.endpoints.is_empty());
+    }
+    assert!(events.lock().unwrap().is_empty());
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn closing_one_window_preserves_other_populated_route_and_bound_disconnect() {
+    let registry = RemoteConnections::default();
+    let (owner_a, events_a) = window();
+    let (owner_b, events_b) = window();
+    let Fixture { root: root_a, server: server_a, owned: owned_a, handler: handler_a } =
+        Fixture::new().await;
+    let Fixture { root: root_b, server: server_b, owned: owned_b, handler: handler_b } =
+        Fixture::new().await;
+    let a = registry
+        .prepare_fixture(&Handle::current(), &owner_a, owned_a)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    let b = registry
+        .prepare_fixture(&Handle::current(), &owner_b, owned_b)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    assert_ne!(a.repositories()[0].endpoint(), b.repositories()[0].endpoint());
+    assert_eq!(lock(&registry.state).unwrap().endpoints.len(), 2);
+    assert!(registry
+        .request(
+            &owner_b,
+            a.repositories()[0].endpoint(),
+            RepositoryOperation::Read(ReadOperation::Branches {})
+        )
+        .await
+        .is_err());
+    assert_eq!(handler_a.0.effects.load(Ordering::SeqCst), 0);
+    *handler_b.0.sha.lock().unwrap() = "b".repeat(40);
+    handler_a.0.publish(9_007_199_254_740_993, InvalidationKind::ResyncRequired);
+    handler_b.0.publish(u64::MAX, InvalidationKind::ResyncRequired);
+    tokio::time::timeout(WAIT, async {
+        while events_a.lock().unwrap().len() != 1 || events_b.lock().unwrap().len() != 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(events_a.lock().unwrap()[0]["endpoint"], a.repositories()[0].endpoint());
+    assert_eq!(events_b.lock().unwrap()[0]["endpoint"], b.repositories()[0].endpoint());
+    for events in [&events_a, &events_b] {
+        let observed = events.lock().unwrap();
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[0]["event"]["type"], "invalidated");
+        assert_eq!(observed[0]["event"]["kind"], "resyncRequired");
+    }
+    assert_eq!(events_a.lock().unwrap()[0]["event"]["sequence"], "9007199254740993");
+    assert_eq!(events_b.lock().unwrap()[0]["event"]["sequence"], u64::MAX.to_string());
+    registry.close_window(&owner_a).await.unwrap();
+    assert!(registry
+        .request(
+            &owner_a,
+            a.repositories()[0].endpoint(),
+            RepositoryOperation::Read(ReadOperation::Branches {})
+        )
+        .await
+        .is_err());
+    let response = registry
+        .request(
+            &owner_b,
+            b.repositories()[0].endpoint(),
+            RepositoryOperation::Read(ReadOperation::Branches {}),
+        )
+        .await
+        .unwrap();
+    let RpcResponse::Success(success) = response else { panic!("live B response required") };
+    let RepositoryResult::Read(ReadResult::Branches(branches)) = success.result else {
+        panic!("B branches required")
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].target_sha, "b".repeat(40));
+    assert_eq!(events_a.lock().unwrap().len(), 2);
+    assert_eq!(events_b.lock().unwrap().len(), 1);
+    registry.close_window(&owner_b).await.unwrap();
+    assert_eq!(events_b.lock().unwrap().len(), 2);
+    assert_eq!(events_a.lock().unwrap()[0]["endpoint"], a.repositories()[0].endpoint());
+    assert_eq!(events_b.lock().unwrap()[0]["endpoint"], b.repositories()[0].endpoint());
+    await_closed(root_a.path(), server_a).await;
+    await_closed(root_b.path(), server_b).await;
+}
+
+#[tokio::test]
+async fn cancelled_shutdown_observer_retains_actual_owned_cleanup_for_retry() {
+    let Fixture { root, server, owned, .. } = Fixture::with_held_cleanup(true).await;
+    let registry = Arc::new(RemoteConnections::default());
+    let (owner, _) = window();
+    let catalog = registry
+        .prepare_fixture(&Handle::current(), &owner, owned)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    let stopping = registry.clone();
+    let first = tokio::spawn(async move { stopping.shutdown().await });
+    tokio::time::timeout(WAIT, async {
+        while !root.path().join("launcher-stopping").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    assert_eq!(lock(&registry.state).unwrap().sessions.len(), 1);
+    assert!(registry
+        .request(
+            &owner,
+            catalog.repositories()[0].endpoint(),
+            RepositoryOperation::Read(ReadOperation::Branches {})
+        )
+        .await
+        .is_err());
+    let pending = tokio::time::timeout(Duration::from_millis(20), registry.shutdown()).await;
+    std::fs::write(root.path().join("launcher-release"), "release").unwrap();
+    assert!(pending.is_err());
+    tokio::time::timeout(WAIT, registry.shutdown()).await.unwrap().unwrap();
+    assert!(lock(&registry.state).unwrap().sessions.is_empty());
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn emission_failure_still_joins_all_actual_cleanup_phases() {
+    let Fixture { root, server, owned, .. } = Fixture::new().await;
+    let socket_directory = owned.tunnel.local_socket().parent().unwrap().to_path_buf();
+    assert!(socket_directory.is_dir());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let owner = RemoteWindow {
+        identity: Arc::new(()),
+        closed: Arc::new(AtomicBool::new(false)),
+        emit: Arc::new(move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            Err(refused("fixture emitter refusal"))
+        }),
+    };
+    let registry = RemoteConnections::default();
+    registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap().commit().unwrap();
+    let result = registry.shutdown().await;
+    assert!(matches!(
+        result,
+        Err(ConnectError::Protocol(Error::RemoteTransport { reason: "fixture emitter refusal" }))
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!socket_directory.exists());
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn abandoned_candidates_are_observed_before_capacity_is_reused() {
+    let registry = RemoteConnections::default();
+    let (owner, _) = window();
+    let mut cleaned = Vec::new();
+    for _ in 0..=MAX_CONNECTIONS {
+        let Fixture { root, server, owned, .. } = Fixture::new().await;
+        let publication =
+            registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
+        let session = publication.session.clone();
+        assert_eq!(lock(&registry.state).unwrap().sessions.len(), 1);
+        drop(publication);
+        await_closed(root.path(), server).await;
+        tokio::time::timeout(WAIT, async {
+            while session.alive.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        cleaned.push(root.path().join("launcher-done").is_file());
+    }
+    registry.reap_finished().await.unwrap();
+    assert_eq!(cleaned.len(), MAX_CONNECTIONS + 1);
+    assert!(cleaned.into_iter().all(|done| done));
+    assert!(lock(&registry.state).unwrap().sessions.is_empty());
+    assert!(lock(&registry.state).unwrap().endpoints.is_empty());
+}
+
+#[tokio::test]
+async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
+    let Fixture { root, server, owned, handler } = Fixture::new().await;
+    let registry = RemoteConnections::default();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let owner = RemoteWindow {
+        identity: Arc::new(()),
+        closed: Arc::new(AtomicBool::new(false)),
+        emit: Arc::new(move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            panic!("fixture emitter panic");
+        }),
+    };
+    let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
+    let session = publication.session.clone();
+    let catalog = publication.commit().unwrap();
+    let endpoint = catalog.repositories()[0].endpoint();
+    assert_eq!(lock(&registry.state).unwrap().endpoints.len(), 1);
+    let response = registry
+        .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .unwrap();
+    let RpcResponse::Success(success) = response else { panic!("populated response required") };
+    let RepositoryResult::Read(ReadResult::Branches(branches)) = success.result else {
+        panic!("branches required")
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].target_sha, "a".repeat(40));
+    handler.0.publish(1, InvalidationKind::Changed);
+    tokio::time::timeout(WAIT, async {
+        while session.alive.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(registry
+        .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .is_err());
+    assert!(matches!(registry.reap_finished().await, Err(ConnectError::SupervisorStopped)));
+    assert!(lock(&registry.state).unwrap().sessions.is_empty());
+    assert!(lock(&registry.state).unwrap().endpoints.is_empty());
+    drop(session);
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn cancelled_aggregate_observer_preserves_prior_failure_while_later_cleanup_is_held() {
+    let registry = Arc::new(RemoteConnections::default());
+    let Fixture { root: root_a, server: server_a, owned: owned_a, .. } = Fixture::new().await;
+    let Fixture { root: root_b, server: server_b, owned: owned_b, .. } =
+        Fixture::with_held_cleanup(true).await;
+    let owner_a = RemoteWindow {
+        identity: Arc::new(()),
+        closed: Arc::new(AtomicBool::new(false)),
+        emit: Arc::new(|_| Err(refused("first cleanup failure retained"))),
+    };
+    let (owner_b, _) = window();
+    let a = registry.prepare_fixture(&Handle::current(), &owner_a, owned_a).await.unwrap();
+    let session_a = a.session.clone();
+    a.commit().unwrap();
+    let b = registry.prepare_fixture(&Handle::current(), &owner_b, owned_b).await.unwrap();
+    let session_b = b.session.clone();
+    b.commit().unwrap();
+    assert_eq!(lock(&registry.state).unwrap().sessions.len(), 2);
+    session_a.request_stop();
+    session_b.request_stop();
+    let observing = registry.clone();
+    let first =
+        tokio::spawn(async move { observing.observe_sessions(vec![session_a, session_b]).await });
+    tokio::time::timeout(WAIT, async {
+        while lock(&registry.state).unwrap().sessions.len() != 1
+            || !root_b.path().join("launcher-stopping").exists()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    assert!(tokio::time::timeout(Duration::from_millis(20), registry.shutdown()).await.is_err());
+    std::fs::write(root_b.path().join("launcher-release"), "release").unwrap();
+    let result = tokio::time::timeout(WAIT, registry.shutdown()).await.unwrap();
+    assert!(matches!(
+        result,
+        Err(ConnectError::Protocol(Error::RemoteTransport {
+            reason: "first cleanup failure retained"
+        }))
+    ));
+    assert!(lock(&registry.state).unwrap().sessions.is_empty());
+    assert!(lock(&registry.state).unwrap().endpoints.is_empty());
+    await_closed(root_a.path(), server_a).await;
+    await_closed(root_b.path(), server_b).await;
+}
+
+#[tokio::test]
+async fn tunnel_timeout_and_launcher_exit_both_survive_observed_cleanup() {
+    let mut holder = StderrHolder::start().await;
+    let Fixture { root, server, owned, handler } =
+        Fixture::configured(false, Some(&holder.root.path().join("control.sock")), 125).await;
+    let socket_directory = owned.tunnel.local_socket().parent().unwrap().to_path_buf();
+    assert_eq!(std::fs::read(holder.root.path().join("retained")).unwrap(), b"retained");
+    let registry = RemoteConnections::default();
+    let (owner, events) = window();
+    let catalog = registry
+        .prepare_fixture(&Handle::current(), &owner, owned)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    let response = registry
+        .request(
+            &owner,
+            catalog.repositories()[0].endpoint(),
+            RepositoryOperation::Read(ReadOperation::Branches {}),
+        )
+        .await
+        .unwrap();
+    let RpcResponse::Success(success) = response else { panic!("live fixture read required") };
+    let RepositoryResult::Read(ReadResult::Branches(branches)) = success.result else {
+        panic!("branches required")
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].target_sha, "a".repeat(40));
+    assert_eq!(handler.0.effects.load(Ordering::SeqCst), 1);
+    let result = tokio::time::timeout(WAIT, registry.shutdown()).await.unwrap();
+    let Err(ConnectError::CleanupFailed { primary, cleanup }) = result else {
+        panic!("both concrete cleanup failures required")
+    };
+    assert!(matches!(
+        *primary,
+        ConnectError::Tunnel(shared_errors::SshTunnelError::CleanupTimeout)
+    ));
+    assert!(matches!(
+        *cleanup,
+        ConnectError::Exited { phase: RemoteConnectPhase::Launch, code: Some(125) }
+    ));
+    assert_eq!(std::fs::read(root.path().join("launcher-done")).unwrap(), b"done");
+    assert!(holder.child.try_wait().unwrap().is_none());
+    holder.finish().await;
+    tokio::time::timeout(WAIT, async {
+        while socket_directory.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(events.lock().unwrap().len(), 1);
+    assert!(lock(&registry.state).unwrap().sessions.is_empty());
+    assert!(lock(&registry.state).unwrap().endpoints.is_empty());
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn duplicate_authenticated_session_refuses_atomically_and_joins_rejected_resources() {
+    let registry = RemoteConnections::default();
+    let (owner, events) = window();
+    let Fixture { root, server, owned, handler } = Fixture::new().await;
+    let welcome = owned.client.welcome().clone();
+    let grants = owned.client.repository_grants().clone();
+    let catalog = registry
+        .prepare_fixture(&Handle::current(), &owner, owned)
+        .await
+        .unwrap()
+        .commit()
+        .unwrap();
+    let endpoint = catalog.repositories()[0].endpoint();
+    assert_branch(&registry, &owner, endpoint, &"a".repeat(40)).await;
+    let before = snapshot(&registry);
+    assert_eq!(before.sessions.len(), 1);
+    assert_eq!(before.endpoints.len(), 1);
+    let Fixture {
+        root: rejected_root,
+        server: rejected_server,
+        owned: rejected_owned,
+        handler: rejected_handler,
+    } = duplicate_identity(Fixture::new().await, welcome, grants).await;
+    let rejected_socket = rejected_owned.tunnel.local_socket().parent().unwrap().to_path_buf();
+    let rejected = registry.prepare_fixture(&Handle::current(), &owner, rejected_owned).await;
+    assert!(matches!(
+        rejected,
+        Err(ConnectError::Protocol(Error::RemoteTransport {
+            reason: "remote session already registered"
+        }))
+    ));
+    assert_eq!(snapshot(&registry), before);
+    assert!(!rejected_socket.exists());
+    assert_eq!(rejected_handler.0.effects.load(Ordering::SeqCst), 0);
+    await_closed(rejected_root.path(), rejected_server).await;
+    assert_branch(&registry, &owner, endpoint, &"a".repeat(40)).await;
+    assert_eq!(handler.0.effects.load(Ordering::SeqCst), 2);
+    assert!(events.lock().unwrap().is_empty());
+    registry.shutdown().await.unwrap();
+    assert_eq!(events.lock().unwrap().len(), 1);
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn full_registry_refuses_without_partial_bindings_or_disturbing_populated_routes() {
+    let registry = RemoteConnections::default();
+    let (owner, events) = window();
+    let mut registered = Vec::new();
+    for index in 0..MAX_CONNECTIONS {
+        let Fixture { root, server, owned, handler } = Fixture::new().await;
+        let sha = format!("{:040x}", index + 1);
+        *handler.0.sha.lock().unwrap() = sha.clone();
+        let catalog = registry
+            .prepare_fixture(&Handle::current(), &owner, owned)
+            .await
+            .unwrap()
+            .commit()
+            .unwrap();
+        registered.push((
+            root,
+            server,
+            handler,
+            catalog.repositories()[0].endpoint().to_owned(),
+            sha,
+        ));
+    }
+    let before = snapshot(&registry);
+    assert_eq!(before.sessions.len(), MAX_CONNECTIONS);
+    assert_eq!(before.endpoints.len(), MAX_CONNECTIONS);
+    let Fixture { root, server, owned, handler } = Fixture::new().await;
+    let rejected_catalog = RemoteConnectionCatalog::from_authenticated(
+        owned.client.welcome(),
+        owned.client.repository_grants(),
+        &owned.expected_version,
+    )
+    .unwrap();
+    assert_eq!(rejected_catalog.repositories().len(), 1);
+    let rejected_endpoint = rejected_catalog.repositories()[0].endpoint();
+    assert!(!before.endpoints.contains_key(rejected_endpoint));
+    let rejected_socket = owned.tunnel.local_socket().parent().unwrap().to_path_buf();
+    let rejected = registry.prepare_fixture(&Handle::current(), &owner, owned).await;
+    assert!(matches!(
+        rejected,
+        Err(ConnectError::Protocol(Error::RemoteTransport {
+            reason: "remote registry closed or full"
+        }))
+    ));
+    assert_eq!(snapshot(&registry), before);
+    assert!(registry
+        .request(&owner, rejected_endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
+        .await
+        .is_err());
+    assert!(!rejected_socket.exists());
+    assert_eq!(handler.0.effects.load(Ordering::SeqCst), 0);
+    await_closed(root.path(), server).await;
+    assert_eq!(registered.len(), MAX_CONNECTIONS);
+    for (_, _, handler, endpoint, sha) in &registered {
+        assert_branch(&registry, &owner, endpoint, sha).await;
+        assert_eq!(handler.0.effects.load(Ordering::SeqCst), 1);
+    }
+    registry.shutdown().await.unwrap();
+    assert_eq!(events.lock().unwrap().len(), MAX_CONNECTIONS);
+    assert!(snapshot(&registry).sessions.is_empty());
+    assert!(snapshot(&registry).endpoints.is_empty());
+    for (root, server, _, _, _) in registered {
+        await_closed(root.path(), server).await;
+    }
+}
+
+struct FixtureOwnedConnection {
+    client: Client,
+    tunnel: SshTunnel,
+    launcher: SshDaemonLauncher,
+    expected_version: ProtocolText,
+}
+pub(super) enum DaemonOwner {
+    Prepared(OwnedRemoteDaemon),
+    Fixture { launcher: SshDaemonLauncher, expected_version: ProtocolText },
+}
+impl DaemonOwner {
+    pub(super) fn expected_version(&self) -> &str {
+        match self {
+            Self::Prepared(daemon) => daemon.expected_version(),
+            Self::Fixture { expected_version, .. } => expected_version.as_str(),
+        }
+    }
+    pub(super) async fn wait_for_exit(&mut self) -> Result<Option<i32>> {
+        match self {
+            Self::Prepared(daemon) => daemon.wait_for_exit().await,
+            Self::Fixture { launcher, .. } => launcher.wait_for_exit().await,
+        }
+    }
+    pub(super) async fn shutdown(self) -> Result<SshLauncherExit> {
+        match self {
+            Self::Prepared(daemon) => daemon.shutdown().await,
+            Self::Fixture { launcher, .. } => launcher.shutdown().await,
+        }
+    }
+}
+impl RemoteConnections {
+    async fn prepare_fixture(
+        &self,
+        runtime: &Handle,
+        owner: &RemoteWindow,
+        owned: FixtureOwnedConnection,
+    ) -> Result<RemotePublication> {
+        let FixtureOwnedConnection { client, tunnel, launcher, expected_version } = owned;
+        self.prepare_owned(
+            runtime,
+            owner,
+            client,
+            tunnel,
+            DaemonOwner::Fixture { launcher, expected_version },
+        )
+        .await
+    }
+}

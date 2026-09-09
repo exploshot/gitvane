@@ -164,7 +164,7 @@ impl DaemonWatchHub {
             let native_cancelled = Arc::clone(&cancelled);
             tokio::task::spawn_blocking(move || {
                 check_active(&authority, &native_cancelled)?;
-                scope.validate(&admission)?;
+                scope.validate_repository_admission(&admission)?;
                 native.reset_owner(&native_owner, &native_owner)?;
                 let request = native
                     .begin_subscription(&native_owner)?
@@ -252,9 +252,11 @@ impl DaemonWatchHub {
                 let authority = repository.clone();
                 let final_stop = stop.clone();
                 let validate = async move {
-                    tokio::task::spawn_blocking(move || scope.validate(&admission))
-                        .await
-                        .map_err(|_| invalid("remote event admission worker failed"))?
+                    tokio::task::spawn_blocking(move || {
+                        scope.validate_repository_admission(&admission)
+                    })
+                    .await
+                    .map_err(|_| invalid("remote event admission worker failed"))?
                 };
                 let event_cancelled = Arc::new(AtomicBool::new(false));
                 let enqueue_cancelled = Arc::clone(&event_cancelled);
@@ -318,7 +320,7 @@ impl DaemonWatchHub {
             .run(GitOperationKind::Read, None, None, move |job| {
                 job.checkpoint()?;
                 check_active(&authority, &cancelled)?;
-                scope.validate(&admission)?;
+                scope.validate_repository_admission(&admission)?;
                 let path = admission
                     .local()
                     .to_str()

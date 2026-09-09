@@ -247,10 +247,13 @@ pub async fn ignore_file(repo_path: String, path: String) -> Result<(), IpcError
 #[specta::specta]
 pub async fn open_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        let target = git_engine::resolve_workdir_file_for_open(&repo_path, &path)?;
-        tauri_plugin_opener::open_path(target, None::<&str>).map_err(|error| {
+        let verified = git_engine::resolve_workdir_file_for_open(&repo_path, &path)?;
+        let target = verified.reverified_path()?.to_path_buf();
+        let handoff = tauri_plugin_opener::open_path(target, None::<&str>).map_err(|error| {
             shared_errors::Error::Ipc { detail: format!("{OPEN_WORKDIR_FILE_FAILED}: {error}") }
-        })
+        });
+        drop(verified);
+        handoff
     })
     .await
 }
@@ -259,10 +262,13 @@ pub async fn open_workdir_file(repo_path: String, path: String) -> Result<(), Ip
 #[specta::specta]
 pub async fn reveal_workdir_file(repo_path: String, path: String) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        let target = git_engine::resolve_workdir_file(&repo_path, &path)?;
-        tauri_plugin_opener::reveal_item_in_dir(target).map_err(|error| shared_errors::Error::Ipc {
-            detail: format!("{REVEAL_WORKDIR_FILE_FAILED}: {error}"),
-        })
+        let verified = git_engine::resolve_workdir_file(&repo_path, &path)?;
+        let target = verified.reverified_path()?.to_path_buf();
+        let handoff = tauri_plugin_opener::reveal_item_in_dir(target).map_err(|error| {
+            shared_errors::Error::Ipc { detail: format!("{REVEAL_WORKDIR_FILE_FAILED}: {error}") }
+        });
+        drop(verified);
+        handoff
     })
     .await
 }

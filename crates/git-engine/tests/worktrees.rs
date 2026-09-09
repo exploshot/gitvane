@@ -18,6 +18,9 @@ const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
 const ESCAPE_LINK: &str = "escape-link";
 const ESCAPE_TARGET: &str = "escape-target";
+const DANGLING_LINK: &str = "dangling-link";
+const DANGLING_TARGET: &str = "dangling-target";
+const UNRESOLVABLE_ANCESTOR_FRAGMENT: &str = "ancestor cannot be canonicalized";
 const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
 const MINIMUM_LINKED_WORKTREE_POPULATION: usize = 1;
 
@@ -390,6 +393,51 @@ fn worktree_paths_reject_symlink_escapes() {
     assert!(!escape_target.join("child").exists(), "escape target must remain unchanged");
 
     std::fs::remove_dir_all(&escape_target).expect("escape target must be removable");
+}
+
+#[test]
+fn worktree_paths_reject_a_dangling_symlink() {
+    let fixture = build_fixture("dangling-symlink");
+    let dangling_target = std::env::temp_dir()
+        .join(format!("ngg-git-engine-test-worktrees-{DANGLING_TARGET}-{}", process::id()));
+    let _ = std::fs::remove_dir_all(&dangling_target);
+    let link_path = worktree_path(&fixture, DANGLING_LINK);
+    create_directory_symlink(&dangling_target, &link_path);
+
+    assert!(
+        std::fs::symlink_metadata(&link_path)
+            .expect("the fixture link must be present")
+            .file_type()
+            .is_symlink(),
+        "the fixture must be a symbolic link for this test to mean anything"
+    );
+    assert!(
+        !dangling_target.exists(),
+        "the fixture link must dangle for this test to mean anything"
+    );
+
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        DANGLING_LINK,
+        FEATURE_BRANCH,
+    )
+    .expect_err("a dangling symlink must be refused by path validation");
+    match added {
+        Error::Worktree { operation: "add", detail } => assert!(
+            detail.contains(UNRESOLVABLE_ANCESTOR_FRAGMENT),
+            "expected the ancestor check to refuse the path, got: {detail}"
+        ),
+        other => panic!("expected an add refusal, got {other:?}"),
+    }
+    assert!(!dangling_target.exists(), "no directory may be created at the dangling target");
+
+    let state = git_engine::get_worktree_state(repo_path(&fixture), DANGLING_LINK)
+        .expect_err("a dangling symlink must be refused before the path is canonicalized");
+    assert!(
+        matches!(state, Error::Worktree { operation: "state", .. }),
+        "expected the state operation itself to refuse the path, got {state:?}"
+    );
 }
 
 #[test]

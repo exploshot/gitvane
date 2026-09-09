@@ -1,6 +1,6 @@
 pub mod common;
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use common::{commit_all, scratch_repo_path, write_file};
@@ -85,7 +85,7 @@ fn a_plain_tracked_file_resolves() {
         .expect("a plain tracked file must resolve");
 
     let expected = fixture.repo_dir.join(TRACKED_FILE).canonicalize().unwrap();
-    assert_eq!(resolved, expected);
+    assert_eq!(resolved.path(), expected);
 }
 
 #[test]
@@ -161,7 +161,8 @@ fn a_non_executable_regular_file_still_resolves_on_the_open_path() {
     let resolved = git_engine::resolve_workdir_file_for_open(fixture.repo_path(), TRACKED_FILE)
         .expect("a non-executable regular file must still open");
 
-    assert_eq!(resolved, expected);
+    assert_eq!(resolved.path(), expected);
+    assert_eq!(resolved.reverified_path().expect("an unchanged entry must reverify"), expected);
 }
 
 #[test]
@@ -182,5 +183,72 @@ fn the_reveal_path_still_accepts_an_executable_file() {
     let resolved = git_engine::resolve_workdir_file(fixture.repo_path(), EXECUTABLE_FILE)
         .expect("revealing an executable file must remain allowed");
 
-    assert_eq!(resolved, expected);
+    assert_eq!(resolved.path(), expected);
+}
+
+#[test]
+fn an_entry_replaced_after_validation_is_refused_at_the_handoff() {
+    let fixture = Fixture::new("workdir-paths-swap-race");
+
+    let verified = git_engine::resolve_workdir_file_for_open(fixture.repo_path(), TRACKED_FILE)
+        .expect("a plain tracked file must resolve");
+    let validated = verified.path().to_path_buf();
+    let validated_inode = std::fs::symlink_metadata(&validated).unwrap().ino();
+
+    std::fs::remove_file(&validated).unwrap();
+    std::os::unix::fs::symlink(SYMLINK_TARGET, &validated).unwrap();
+
+    let swapped = std::fs::symlink_metadata(&validated).unwrap();
+    assert!(
+        swapped.file_type().is_symlink(),
+        "the swap must replace the entry for this test to mean anything"
+    );
+    assert_ne!(
+        swapped.ino(),
+        validated_inode,
+        "the swap must change the entry identity for this test to mean anything"
+    );
+    assert_eq!(
+        std::fs::canonicalize(&validated).unwrap(),
+        PathBuf::from(SYMLINK_TARGET),
+        "the path the handoff would hand over must now resolve to the swapped-in target"
+    );
+
+    let error = verified
+        .reverified_path()
+        .expect_err("an entry replaced after validation must not reach the OS handler");
+
+    assert!(matches!(error, Error::WorkdirFileReplaced { .. }), "unexpected error: {error}");
+}
+
+#[test]
+fn an_entry_replaced_by_a_dangling_symlink_is_refused_at_the_handoff() {
+    let fixture = Fixture::new("workdir-paths-dangling-swap");
+    let absent = fixture.root.join("never-created.txt");
+
+    let verified = git_engine::resolve_workdir_file(fixture.repo_path(), TRACKED_FILE)
+        .expect("a plain tracked file must resolve");
+    let validated = verified.path().to_path_buf();
+    let validated_inode = std::fs::symlink_metadata(&validated).unwrap().ino();
+
+    std::fs::remove_file(&validated).unwrap();
+    std::os::unix::fs::symlink(&absent, &validated).unwrap();
+
+    let swapped = std::fs::symlink_metadata(&validated).unwrap();
+    assert!(
+        swapped.file_type().is_symlink(),
+        "the swap must replace the entry for this test to mean anything"
+    );
+    assert!(!absent.exists(), "the swapped-in link must dangle for this test to mean anything");
+    assert_ne!(
+        swapped.ino(),
+        validated_inode,
+        "the swap must change the entry identity for this test to mean anything"
+    );
+
+    let error = verified
+        .reverified_path()
+        .expect_err("a dangling replacement must not reach the OS handler");
+
+    assert!(matches!(error, Error::WorkdirFileReplaced { .. }), "unexpected error: {error}");
 }

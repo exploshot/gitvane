@@ -155,6 +155,9 @@ pub enum Error {
     #[error("opening '{path}' refused: the file is executable")]
     ExecutableFileAccessRefused { path: String },
 
+    #[error("access to '{path}' refused: the working tree entry changed after it was validated")]
+    WorkdirFileReplaced { path: String },
+
     #[error("graph page cursor for snapshot '{snapshot_id}' is invalid or expired: {detail}")]
     GraphCursorRejected { snapshot_id: String, detail: String },
 

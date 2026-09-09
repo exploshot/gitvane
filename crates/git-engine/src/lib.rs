@@ -72,7 +72,7 @@ pub use status::get_repository_status;
 pub use submodules::{inspect_submodule, list_submodules};
 pub use tags::create_tag;
 pub use watch_paths::repository_watch_paths;
-pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open};
+pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open, VerifiedWorkdirFile};
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{
     add_worktree, get_worktree_state, list_worktrees, preview_worktree_removal_with_branch,

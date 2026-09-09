@@ -27,6 +27,12 @@ const CONTEXT_ORIGINS: [char; 3] = ['+', '-', ' '];
 const TRAVERSAL_TARGET: &str = "../ngg-patch-traversal-probe.txt";
 const GIT_HOOK_TARGET: &str = ".git/hooks/pre-commit";
 const SYMLINK_TARGET: &str = "escape-link";
+#[cfg(unix)]
+const DANGLING_LINK: &str = "dangling-link";
+#[cfg(unix)]
+const DANGLING_PROBE: &str = "ngg-patch-dangling-probe.txt";
+#[cfg(unix)]
+const PARENT_COMPONENT: &str = "..";
 
 const MALFORMED_PATCH: &str = "this text is not a unified diff\nnor is this line\n";
 
@@ -51,6 +57,14 @@ new file mode 120000\n\
 +++ b/escape-link\n\
 @@ -0,0 +1 @@\n\
 +../ngg-patch-traversal-probe.txt\n";
+
+#[cfg(unix)]
+const DANGLING_LINK_PATCH: &str = "diff --git a/dangling-link b/dangling-link\n\
+new file mode 100644\n\
+--- /dev/null\n\
++++ b/dangling-link\n\
+@@ -0,0 +1 @@\n\
++injected\n";
 
 struct Scratch {
     path: PathBuf,
@@ -243,6 +257,41 @@ fn symbolic_link_patch_is_refused() {
         other => panic!("expected a refused patch path, got {other:?}"),
     }
     assert!(!link.exists(), "no symbolic link may be planted by a patch");
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_symbolic_link_patch_is_refused() {
+    let scratch = scratch("patch-dangling-symlink", &[(ALPHA, ALPHA_BASE)]);
+    assert!(delta_header_count(DANGLING_LINK_PATCH) > 0);
+    let link = scratch.path.join(DANGLING_LINK);
+    let probe = scratch.path.join(PARENT_COMPONENT).join(DANGLING_PROBE);
+    let _ = std::fs::remove_file(&probe);
+    std::os::unix::fs::symlink(Path::new(PARENT_COMPONENT).join(DANGLING_PROBE), &link)
+        .expect("the dangling link must be creatable");
+
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .expect("the fixture link must be present")
+            .file_type()
+            .is_symlink(),
+        "the fixture must be a symbolic link for this test to mean anything"
+    );
+    assert!(
+        !link.exists(),
+        "the fixture link must dangle for this test to mean anything, because a dangling \
+         link is exactly what the ancestor walk used to step over"
+    );
+
+    let failure = apply_patch(repo_argument(&scratch), request(DANGLING_LINK_PATCH))
+        .expect_err("a patch targeting a dangling symbolic link must be refused");
+
+    match failure {
+        Error::PatchPathRefused { path, .. } => assert_eq!(path, DANGLING_LINK),
+        other => panic!("expected a refused patch path, got {other:?}"),
+    }
+    assert!(!probe.exists(), "no file may be written through a dangling symbolic link");
+    assert_eq!(read_file(&scratch, ALPHA), ALPHA_BASE);
 }
 
 #[test]

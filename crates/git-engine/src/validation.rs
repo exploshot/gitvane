@@ -113,41 +113,6 @@ fn reject_non_regular_file(path: &str, canonical_target: &Path) -> Result<(), Er
     Ok(())
 }
 
-pub(crate) fn reject_executable_file(path: &str, canonical_target: &Path) -> Result<(), Error> {
-    if is_executable_file(path, canonical_target)? {
-        return Err(Error::ExecutableFileAccessRefused { path: path.to_string() });
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-const EXECUTE_PERMISSION_MASK: u32 = 0o111;
-
-#[cfg(unix)]
-fn is_executable_file(path: &str, canonical_target: &Path) -> Result<bool, Error> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let metadata = std::fs::metadata(canonical_target).map_err(|err| Error::Validation {
-        reason: format!("path '{path}' metadata cannot be read: {err}"),
-    })?;
-    Ok(metadata.permissions().mode() & EXECUTE_PERMISSION_MASK != 0)
-}
-
-#[cfg(not(unix))]
-const EXECUTABLE_FILE_EXTENSIONS: &[&str] = &[
-    "bat", "cmd", "com", "cpl", "exe", "hta", "js", "jse", "lnk", "msc", "msi", "msp", "pif",
-    "ps1", "reg", "scr", "vbe", "vbs", "wsf", "wsh",
-];
-
-#[cfg(not(unix))]
-fn is_executable_file(_path: &str, canonical_target: &Path) -> Result<bool, Error> {
-    let Some(extension) = canonical_target.extension() else {
-        return Ok(false);
-    };
-    let extension = extension.to_string_lossy();
-    Ok(EXECUTABLE_FILE_EXTENSIONS.iter().any(|candidate| extension.eq_ignore_ascii_case(candidate)))
-}
-
 pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {
     if path.is_empty() || path.as_bytes().contains(&0) {
         return Err(Error::Validation {
@@ -173,7 +138,7 @@ pub(crate) fn validated_oid(value: &str) -> Result<Oid, Error> {
 pub(crate) fn nearest_existing_ancestor(path: &Path) -> Result<PathBuf, Error> {
     let mut candidate = path.to_path_buf();
     loop {
-        if candidate.exists() {
+        if candidate.symlink_metadata().is_ok() {
             return Ok(candidate);
         }
         let parent = candidate.parent().ok_or_else(|| Error::Validation {

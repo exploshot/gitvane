@@ -1,6 +1,13 @@
+pub mod backoff;
+pub mod bounded;
 pub mod diagnostics;
+pub mod freshness;
+pub mod jitter;
 pub mod origin;
 pub mod pagination;
+pub mod rate_limit;
+pub mod refresh;
+pub mod validators;
 
 use std::future::Future;
 use std::pin::Pin;

@@ -19,6 +19,7 @@ use super::grant::GrantedToken;
 use super::pkce::{random_hex, ATTEMPT_ID_BYTES};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
+use crate::contract::time::{seconds_as_i64, seconds_as_u32, Clock, Sleeper};
 use crate::transport::HttpTransport;
 
 pub const MAX_ACTIVE_ATTEMPTS: usize = 4;
@@ -42,48 +43,8 @@ const MESSAGE_DENIED: &str = "the sign-in request was denied";
 const MESSAGE_LIMIT: &str = "too many sign-in attempts are already running";
 const MESSAGE_UNKNOWN: &str = "the sign-in could not be completed";
 const MESSAGE_SCOPES: &str = "the provider granted fewer permissions than GitVane requires";
-const UNAVAILABLE_CLOCK: &str = "the system clock is before the unix epoch";
 
-pub type SleepFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 pub type ConnectFuture<'a> = Pin<Box<dyn Future<Output = Result<ProviderAccount>> + Send + 'a>>;
-
-pub trait Sleeper: Send + Sync {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_>;
-}
-
-pub struct TokioSleeper;
-
-impl Sleeper for TokioSleeper {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
-        Box::pin(tokio::time::sleep(duration))
-    }
-}
-
-pub trait Clock: Send + Sync {
-    fn unix_seconds(&self) -> Result<i64>;
-}
-
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        let elapsed = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .map_err(|_| Error::Ipc { detail: UNAVAILABLE_CLOCK.to_owned() })?;
-        Ok(seconds_as_i64(elapsed.as_secs()))
-    }
-}
-
-const MAX_EPOCH_SECONDS: u64 = i64::MAX as u64;
-const MAX_REPORTED_SECONDS: i64 = u32::MAX as i64;
-
-pub fn seconds_as_i64(value: u64) -> i64 {
-    value.min(MAX_EPOCH_SECONDS) as i64
-}
-
-pub fn seconds_as_u32(value: i64) -> u32 {
-    value.clamp(0, MAX_REPORTED_SECONDS) as u32
-}
 
 pub trait BrowserOpener: Send + Sync {
     fn open(&self, url: &str) -> Result<()>;

@@ -6,12 +6,12 @@ use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderOAuthGrant, ProviderOAuthGrantRecord};
 use tokio::sync::Mutex;
 
-use super::attempt::{seconds_as_i64, Clock};
 use super::config::{api_origin, web_origin, OAuthClientConfig};
 use super::grant::GrantedToken;
 use super::secret::{OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthCredentialStore};
 use crate::contract::auth::ApiToken;
 use crate::contract::identity::{AccountScope, Deployment, ProviderKind};
+use crate::contract::time::{seconds_as_i64, Clock};
 use crate::transport::{origin::InstanceOrigin, HttpTransport};
 
 pub const REFRESH_SKEW_SECONDS: i64 = 120;

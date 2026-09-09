@@ -6,7 +6,7 @@ use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
-use providers::oauth::attempt::Clock;
+use providers::contract::time::Clock;
 use providers::oauth::config::{
     api_origin, web_origin, OAuthClientConfig, GITHUB_TOKEN_URL, GITLAB_TOKEN_URL,
 };

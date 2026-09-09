@@ -5,10 +5,11 @@ use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
     capability::CapabilityOutcome,
     dto as domain, identity,
+    time::{Clock, SystemClock},
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
-use providers::oauth::attempt::{Clock, SignInCompletion, SystemClock};
+use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::config::{api_origin, scopes_for, web_origin, wire_kind, OAuthClientConfig};
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::{

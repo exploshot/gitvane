@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use providers::contract::identity::ProviderKind;
+use providers::contract::time::{Clock, SleepFuture, Sleeper};
 use providers::oauth::attempt::{
-    BrowserOpener, Clock, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink, SleepFuture,
-    Sleeper, ATTEMPT_ID_CHARACTERS, MAX_ACTIVE_ATTEMPTS, MAX_ATTEMPT_LIFETIME_SECONDS,
+    BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
+    ATTEMPT_ID_CHARACTERS, MAX_ACTIVE_ATTEMPTS, MAX_ATTEMPT_LIFETIME_SECONDS,
 };
 use providers::oauth::config::{GITHUB_CLIENT_ID_VARIABLE, GITLAB_CLIENT_ID_VARIABLE};
 use providers::oauth::pkce::base64url;

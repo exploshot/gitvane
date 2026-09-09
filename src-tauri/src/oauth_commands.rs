@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
+use providers::contract::time::{SystemClock, TokioSleeper};
 use providers::oauth::attempt::{
-    BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink, SystemClock,
-    TokioSleeper,
+    BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
 };
 use providers::oauth::config::{availability, domain_kind};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};

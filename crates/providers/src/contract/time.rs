@@ -1,5 +1,9 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use crate::wire::{present, rejected, MAX_TIMESTAMP_BYTES};
 
@@ -34,6 +38,19 @@ const MAX_SECOND: i64 = 60;
 const MAX_OFFSET_HOURS: i64 = 23;
 const MIN_YEAR: i64 = 1_970;
 const MAX_YEAR: i64 = 9_999;
+const DAYS_PER_LEAP_PERIOD: i64 = 1_460;
+const DAYS_PER_CENTURY: i64 = 36_524;
+const LAST_DAY_OF_ERA: i64 = 146_096;
+const LEAP_YEAR_PERIOD: i64 = 4;
+const CENTURY_YEARS: i64 = 100;
+const MONTH_ROLLOVER: i64 = 10;
+const MAX_CLOCK_SECONDS: u64 = i64::MAX as u64;
+const MAX_REPORTED_SECONDS: i64 = u32::MAX as i64;
+const EPOCH_FIELD: &str = "epoch seconds";
+const UNAVAILABLE_CLOCK: &str = "the system clock is before the unix epoch";
+
+pub const MIN_EPOCH_SECONDS: i64 = 0;
+pub const MAX_EPOCH_SECONDS: i64 = 253_402_300_799;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Timestamp {
@@ -74,8 +91,36 @@ impl Timestamp {
         }
     }
 
+    pub fn from_epoch_seconds(epoch_seconds: i64) -> Result<Self> {
+        if !(MIN_EPOCH_SECONDS..=MAX_EPOCH_SECONDS).contains(&epoch_seconds) {
+            return Err(rejected(EPOCH_FIELD));
+        }
+        let (year, month, day) = civil_from_days(epoch_seconds.div_euclid(SECONDS_PER_DAY));
+        let clock = epoch_seconds.rem_euclid(SECONDS_PER_DAY);
+        let hour = clock / SECONDS_PER_HOUR;
+        let minute = (clock % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE;
+        let second = clock % SECONDS_PER_MINUTE;
+        let raw = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z");
+        Ok(Self { epoch_seconds, raw })
+    }
+
+    pub fn plus_seconds(&self, seconds: u64) -> Result<Self> {
+        let offset = i64::try_from(seconds).map_err(|_| rejected(EPOCH_FIELD))?;
+        let shifted =
+            self.epoch_seconds.checked_add(offset).ok_or_else(|| rejected(EPOCH_FIELD))?;
+        Self::from_epoch_seconds(shifted)
+    }
+
     pub fn epoch_seconds(&self) -> i64 {
         self.epoch_seconds
+    }
+
+    pub fn seconds_since_epoch(&self) -> u64 {
+        self.epoch_seconds.max(MIN_EPOCH_SECONDS).unsigned_abs()
+    }
+
+    pub fn seconds_since(&self, earlier: &Self) -> i64 {
+        self.epoch_seconds.saturating_sub(earlier.epoch_seconds)
     }
 
     pub fn as_str(&self) -> &str {
@@ -174,4 +219,67 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let day_of_era =
         year_of_era * DAYS_PER_YEAR + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * DAYS_PER_ERA + day_of_era - UNIX_EPOCH_DAY_OFFSET
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let shifted = days + UNIX_EPOCH_DAY_OFFSET;
+    let era = if shifted >= 0 { shifted } else { shifted - LAST_DAY_OF_ERA } / DAYS_PER_ERA;
+    let day_of_era = shifted - era * DAYS_PER_ERA;
+    let year_of_era = (day_of_era - day_of_era / DAYS_PER_LEAP_PERIOD
+        + day_of_era / DAYS_PER_CENTURY
+        - day_of_era / LAST_DAY_OF_ERA)
+        / DAYS_PER_YEAR;
+    let day_of_year = day_of_era
+        - (DAYS_PER_YEAR * year_of_era + year_of_era / LEAP_YEAR_PERIOD
+            - year_of_era / CENTURY_YEARS);
+    let shifted_month = (MONTH_DENOMINATOR * day_of_year + MONTH_BIAS) / MONTH_NUMERATOR;
+    let day = day_of_year - (MONTH_NUMERATOR * shifted_month + MONTH_BIAS) / MONTH_DENOMINATOR + 1;
+    let month = if shifted_month < MONTH_ROLLOVER {
+        shifted_month + MARCH_SHIFT
+    } else {
+        shifted_month - MONTH_WRAP
+    };
+    let year = year_of_era + era * YEARS_PER_ERA;
+    (if month <= MONTH_BIAS { year + 1 } else { year }, month, day)
+}
+
+pub fn seconds_as_i64(value: u64) -> i64 {
+    value.min(MAX_CLOCK_SECONDS) as i64
+}
+
+pub fn seconds_as_u32(value: i64) -> u32 {
+    value.clamp(0, MAX_REPORTED_SECONDS) as u32
+}
+
+pub trait Clock: Send + Sync {
+    fn unix_seconds(&self) -> Result<i64>;
+
+    fn now(&self) -> Result<Timestamp> {
+        Timestamp::from_epoch_seconds(self.unix_seconds()?)
+    }
+}
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        let elapsed = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .map_err(|_| Error::Ipc { detail: UNAVAILABLE_CLOCK.to_owned() })?;
+        Ok(seconds_as_i64(elapsed.as_secs()))
+    }
+}
+
+pub type SleepFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
+pub trait Sleeper: Send + Sync {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_>;
+}
+
+pub struct TokioSleeper;
+
+impl Sleeper for TokioSleeper {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
+        Box::pin(tokio::time::sleep(duration))
+    }
 }

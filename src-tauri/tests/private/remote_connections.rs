@@ -783,6 +783,13 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
     .await
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    tokio::time::timeout(WAIT, async {
+        while !lock(&registry.state).unwrap().endpoints.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
     assert!(matches!(
         registry
             .request(&owner, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))

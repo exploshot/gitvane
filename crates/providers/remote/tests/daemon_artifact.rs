@@ -171,11 +171,20 @@ fn artifact_verification_refuses_relative_parent_and_symlink_directory_component
     let parent = tempfile::tempdir().unwrap();
     let parent = parent.path().canonicalize().unwrap();
     symlink(&fixture.path, parent.join("linked")).unwrap();
-    assert!(matches!(
-        verify_daemon_artifact_bundle(&parent.join("linked"), TARGET, VERSION),
-        Err(DaemonArtifactError::Io { operation: "open_directory", source })
-            if source.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
-    ));
+    let linked = verify_daemon_artifact_bundle(&parent.join("linked"), TARGET, VERSION);
+    let error = match linked {
+        Err(error) => error,
+        Ok(_) => panic!("a symlinked bundle directory cannot verify"),
+    };
+    let DaemonArtifactError::Io { operation, source } = &error else {
+        panic!("expected an io refusal, got {error:?}")
+    };
+    assert_eq!(*operation, "open_directory");
+    assert_eq!(
+        source.raw_os_error(),
+        Some(rustix::io::Errno::LOOP.raw_os_error()),
+        "actual errno for a symlinked directory component: {source:?}"
+    );
     assert!(matches!(
         verify_daemon_artifact_bundle(&parent.join("linked/child"), TARGET, VERSION),
         Err(DaemonArtifactError::Io { operation: "open_directory", source })

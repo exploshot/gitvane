@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
-import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS } from '@/constants/providers'
+import { PROVIDER_COPY as copy, PROVIDER_ENDPOINTS, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile, ProviderTokenKind } from '@/types/generated/bindings'
 
@@ -37,9 +37,55 @@ const stateCopy = computed(() => {
   }
 })
 const browserFailed = computed(() => status.value?.failure?.code === 'browserLaunchFailed')
+const expired = computed(() => status.value?.state === 'expired')
+
+const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+let copiedForCode: string | null = null
+
+const now = ref(Date.now())
+const deadlineAt = ref<number | null>(null)
+let countdownTimer: ReturnType<typeof setInterval> | undefined
+const remainingSeconds = computed(() => (
+  deadlineAt.value === null ? null : Math.max(0, Math.ceil((deadlineAt.value - now.value) / 1000))
+))
+
+function stopCountdown(): void {
+  if (countdownTimer !== undefined) { clearInterval(countdownTimer); countdownTimer = undefined }
+  deadlineAt.value = null
+}
+
+function startCountdown(seconds: number): void {
+  now.value = Date.now()
+  deadlineAt.value = now.value + seconds * 1000
+  if (countdownTimer === undefined) {
+    countdownTimer = setInterval(() => { now.value = Date.now() }, PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS)
+  }
+}
+
+async function copyUserCode(code: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(code)
+    if (copiedForCode === code) copyState.value = 'copied'
+  } catch {
+    if (copiedForCode === code) copyState.value = 'failed'
+  }
+}
+
+watch(() => status.value?.userCode ?? null, (code) => {
+  if (code === null) { copyState.value = 'idle'; copiedForCode = null; return }
+  if (code === copiedForCode) return
+  copiedForCode = code
+  copyState.value = 'idle'
+  void copyUserCode(code)
+})
+
+watch(() => status.value?.expiresInSeconds ?? null, (seconds) => {
+  if (seconds === null) { stopCountdown(); return }
+  startCountdown(seconds)
+})
 
 onMounted(() => { void providers.loadOAuthAvailability() })
-onUnmounted(() => { void providers.cancelSignIn() })
+onUnmounted(() => { void providers.cancelSignIn(); stopCountdown() })
 
 watch([kind, deployment], () => {
   apiOrigin.value = deployment.value === 'cloud' ? PROVIDER_ENDPOINTS[kind.value].api : ''
@@ -49,6 +95,12 @@ watch([kind, deployment], () => {
 async function signIn(provider: ProviderKind): Promise<void> {
   if (signingIn.value) await providers.cancelSignIn()
   await providers.startSignIn(provider, provider === 'gitLab' ? scopeProfile.value : 'full')
+}
+
+function retrySignIn(): void {
+  const current = status.value
+  if (current === null) return
+  void signIn(current.kind)
 }
 
 function connect(): void {
@@ -84,12 +136,16 @@ function connect(): void {
       <template v-if="status.userCode">
         <p class="provider-code-help">{{ copy.signInCode }}</p>
         <p class="provider-code">{{ status.userCode }}</p>
-        <p class="provider-help">{{ copy.signInCodeHelp }}</p>
+        <p class="provider-help provider-code-status" role="status">
+          {{ copyState === 'copied' ? copy.signInCopied : copyState === 'failed' ? copy.signInCopyFailed : copy.signInCodeHelp }}
+        </p>
       </template>
       <p v-if="status.verificationUrl" class="provider-verification">{{ copy.signInLink }}: <code>{{ status.verificationUrl }}</code></p>
       <p v-if="browserFailed" class="provider-help">{{ copy.signInBrowserFailed }}</p>
-      <p v-if="status.expiresInSeconds !== null" class="provider-help">{{ copy.signInExpires }} {{ status.expiresInSeconds }}{{ copy.signInSeconds }}</p>
-      <GcButton v-if="signingIn" :disabled="busy || providers.signInCancelling" @click="providers.cancelSignIn()">{{ copy.signInCancel }}</GcButton>
+      <p v-if="expired" class="provider-help provider-expired">{{ copy.signInExpired }}</p>
+      <p v-else-if="remainingSeconds !== null" class="provider-help provider-expires">{{ copy.signInExpires }} {{ remainingSeconds }}{{ copy.signInSeconds }}</p>
+      <GcButton v-if="expired" :disabled="busy || signingIn" @click="retrySignIn">{{ copy.signInRetry }}</GcButton>
+      <GcButton v-else-if="signingIn" :disabled="busy || providers.signInCancelling" @click="providers.cancelSignIn()">{{ copy.signInCancel }}</GcButton>
     </div>
     <details class="provider-advanced">
       <summary>{{ copy.advanced }}</summary>

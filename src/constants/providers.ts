@@ -44,6 +44,9 @@ export const PROVIDER_COPY = {
   signInScopes: 'Requested permissions', signInReadOnly: 'Read-only (no review comments or approvals)',
   signInFull: 'Full review access', signInScopeLabel: 'GitLab access level',
   signInExpires: 'Expires in', signInSeconds: 's',
+  signInCopied: 'Copied — paste it in the browser.',
+  signInCopyFailed: 'Could not copy the code automatically. Copy it manually.',
+  signInExpired: 'This code expired.', signInRetry: 'Get a new code',
   advanced: 'Advanced: connect with a token',
 } as const
 
@@ -61,3 +64,5 @@ export const PROVIDER_SIGN_IN_POLL = {
 } as const
 
 export const PROVIDER_SIGN_IN_ACTIVE = ['idle', 'opening', 'waiting', 'exchanging'] as const
+
+export const PROVIDER_SIGN_IN_COUNTDOWN_TICK_MS = 1000

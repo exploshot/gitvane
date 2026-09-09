@@ -21,3 +21,5 @@ src-tauri/gen
 
 .pnpm-store/
 .DS_Store
+
+.claude/worktrees/

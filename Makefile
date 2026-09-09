@@ -156,7 +156,7 @@ gate-lock-release:
 
 verify-fast: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	$(DAGGER_RUN) verify --source=. --tests=false
+	$(DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)"
 
 verify: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
@@ -165,7 +165,7 @@ verify: gate-lock-acquire
 		exit 1; \
 	fi; \
 	rm -f .gate.log .gate.sha; \
-	if $(DAGGER_RUN) verify --source=. > "$(GATE_RAW_LOG)" 2>&1; then \
+	if $(DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" > "$(GATE_RAW_LOG)" 2>&1; then \
 		{ echo "GATE GREEN"; echo "failing tests: none"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		git rev-parse HEAD > .gate.sha; \

@@ -150,9 +150,45 @@ class LaneWiring(unittest.TestCase):
         self.assertIn(f"const MUSL_LINT_TARGET = '{MUSL_LINT_TARGET}'", self.text)
 
     def test_the_full_gate_runs_the_schema_drift_lane(self):
-        lanes = re.findall(r"name: '([^']+)', run: \(\) => this\.(\w+)\(source\)", self.text)
+        lanes = re.findall(r"name: '([^']+)', run: \(\) => this\.(\w+)\(source, runId\)", self.text)
         self.assertGreater(len(lanes), 0)
         self.assertIn(('sqlSchema', 'sqlSchemaCheck'), lanes)
+
+    def function_body(self, signature):
+        start = self.text.index(signature)
+        open_index = start + len(signature)
+        self.assertEqual(self.text[open_index - 1], '{')
+        depth = 1
+        index = open_index
+        while depth > 0:
+            character = self.text[index]
+            if character == '{':
+                depth += 1
+            elif character == '}':
+                depth -= 1
+            index += 1
+        return self.text[open_index:index - 1]
+
+    def test_every_verify_lane_is_run_id_threaded(self):
+        body = self.function_body(
+            "async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, "
+            "tests: boolean = true, runId: string = ''): Promise<string> {",
+        )
+        pushed_lanes = re.findall(r"name: '([^']+)'", body)
+        self.assertGreater(len(pushed_lanes), 0)
+        self.assertIn(
+            'let rust = this.withLaneRunId(this.rustToolchainContainer(source), runId)',
+            body,
+        )
+        threaded_lanes = re.findall(
+            r"name: '([^']+)', run: \(\) => this\.\w+\(source, runId\)", body,
+        )
+        threaded_lanes.append('rust')
+        self.assertGreater(len(threaded_lanes), 0)
+        self.assertGreaterEqual(len(pushed_lanes), len(threaded_lanes))
+        for lane in pushed_lanes:
+            with self.subTest(lane=lane):
+                self.assertIn(lane, threaded_lanes)
 
     def test_make_lint_runs_the_musl_clippy_lane(self):
         makefile = (ROOT / 'Makefile').read_text()

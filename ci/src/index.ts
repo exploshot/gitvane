@@ -119,8 +119,8 @@ export class Ci {
   }
 
   @func()
-  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`)
+  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--target', MUSL_LINT_TARGET, '--test', MUSL_GATED_TEST])
       .stdout()
@@ -144,10 +144,13 @@ export class Ci {
   }
 
   @func()
-  async tauriMcpTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.nodeContainer(source.directory('tools/tauri-mcp'))
-      .withEnvVariable('CI', 'true')
-      .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'])
+  async tauriMcpTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(
+      this.nodeContainer(source.directory('tools/tauri-mcp'))
+        .withEnvVariable('CI', 'true')
+        .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts']),
+      runId,
+    )
       .withExec(['node', '--test', 'tests/runtime.test.mjs'])
       .stdout()
   }
@@ -164,18 +167,21 @@ export class Ci {
   }
 
   @func()
-  async agentqWeb(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+  async agentqWeb(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     const web = source.directory(AGENTQ_WEB_SOURCE)
-    return dag.container()
-      .from(AGENTQ_WEB_IMAGE)
-      .withDirectory('/app', dag.directory().withFile('package.json', web.file('package.json')).withFile('pnpm-lock.yaml', web.file('pnpm-lock.yaml')).withFile('pnpm-workspace.yaml', web.file('pnpm-workspace.yaml')))
-      .withWorkdir('/app')
-      .withEnvVariable('CI', 'true')
-      .withExec(['corepack', 'enable'])
-      .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
-      .withEnvVariable(PNPM_STORE_SETTING, PNPM_CACHE_PATH)
-      .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withDirectory('/app', web)
+    return this.withLaneRunId(
+      dag.container()
+        .from(AGENTQ_WEB_IMAGE)
+        .withDirectory('/app', dag.directory().withFile('package.json', web.file('package.json')).withFile('pnpm-lock.yaml', web.file('pnpm-lock.yaml')).withFile('pnpm-workspace.yaml', web.file('pnpm-workspace.yaml')))
+        .withWorkdir('/app')
+        .withEnvVariable('CI', 'true')
+        .withExec(['corepack', 'enable'])
+        .withMountedCache(PNPM_CACHE_PATH, dag.cacheVolume(PNPM_CACHE_VOLUME))
+        .withEnvVariable(PNPM_STORE_SETTING, PNPM_CACHE_PATH)
+        .withExec(['pnpm', 'install', '--frozen-lockfile'])
+        .withDirectory('/app', web),
+      runId,
+    )
       .withExec(['pnpm', 'run', 'build'])
       .withExec(['pnpm', 'exec', 'tsc', '--noEmit', '--incremental', 'false'])
       .withExec(['pnpm', 'exec', 'eslint', 'app/page.tsx', 'components/organisms/AgentWorkspace.tsx', 'components/organisms/WorkPackageIntake.tsx', 'components/organisms/GlobalCanvas.tsx', 'lib/request.ts', 'components/molecules/PanelDivider.tsx', 'components/organisms/AgentGraph.tsx', 'components/atoms/WorkspaceIcon.tsx', 'lib/workspace.ts', 'lib/flows.ts', 'lib/flow-library.ts', 'lib/flow-navigation.ts', 'components/organisms/FlowsLibrary.tsx', 'components/organisms/FlowsWorkspace.tsx', 'components/organisms/FlowCanvas.tsx', 'components/molecules/AgentsNavigation.tsx', 'components/templates/MetricsTemplate.tsx', 'components/organisms/MetricsOverview.tsx', 'server/flow-store.ts', 'server/live-flow-proxy.ts', 'components/organisms/LiveFlowPanel.tsx'])
@@ -313,8 +319,8 @@ export class Ci {
   }
 
   @func()
-  async sqlSchemaCheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.sqlSchemaContainer(source)
+  async sqlSchemaCheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.sqlSchemaContainer(source), runId)
       .withExec(['sh', '-ec', [
         `diff -u ${SQL_SCHEMA_PATH} ${SQL_SCHEMA_GENERATED} || { echo '${SQL_SCHEMA_DRIFT}' >&2; exit 1; }`,
         `blocks=$(grep -c '^${SQL_SCHEMA_TABLE_BLOCK}$' ${SQL_SCHEMA_PATH} || true)`,
@@ -453,62 +459,72 @@ export class Ci {
   }
 
   @func()
-  async agentqTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return dag.container()
-      .from(YOUTRACK_IMAGE)
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git', 'make'])
-      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: AGENTQ_SOURCE, exclude: AGENTQ_SOURCE_IGNORE }))
-      .withWorkdir('/src')
+  async agentqTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(
+      dag.container()
+        .from(YOUTRACK_IMAGE)
+        .withExec(['apt-get', 'update'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git', 'make'])
+        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: AGENTQ_SOURCE, exclude: AGENTQ_SOURCE_IGNORE }))
+        .withWorkdir('/src'),
+      runId,
+    )
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/agent-queue/tests'); assert suite.countTestCases() > 0, 'no AgentQ tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .stdout()
   }
 
   @func()
-  async youtrackTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return dag.container()
-      .from(YOUTRACK_IMAGE)
-      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: YOUTRACK_SOURCE }))
-      .withWorkdir('/src')
-      .withEnvVariable('LC_ALL', 'C')
+  async youtrackTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(
+      dag.container()
+        .from(YOUTRACK_IMAGE)
+        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: YOUTRACK_SOURCE }))
+        .withWorkdir('/src')
+        .withEnvVariable('LC_ALL', 'C'),
+      runId,
+    )
       .withExec(['python3', '-c', `import unittest; suite = unittest.defaultTestLoader.discover('${YOUTRACK_TESTS}'); assert suite.countTestCases() > 0, 'no YouTrack tests discovered'`])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', YOUTRACK_TESTS])
       .stdout()
   }
 
   @func()
-  async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+  async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     let probe = dag.directory()
     for (const path of SOURCE_FILTER_PATHS) {
       probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')
     }
-    return dag.container()
-      .from(NODE_IMAGE)
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'make', 'python3'])
-      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
-      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
-      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))
-      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/eslint`, dag.directory().withDirectory('/', probe, { include: ESLINT_SOURCE, exclude: ESLINT_SOURCE_IGNORE }))
-      .withMountedDirectory(`${SOURCE_FILTER_PROBE}/youtrack`, dag.directory().withDirectory('/', probe, { include: YOUTRACK_SOURCE }))
-      .withEnvVariable('NGG_SOURCE_FILTER_PROBE', SOURCE_FILTER_PROBE)
-      .withWorkdir('/src')
+    return this.withLaneRunId(
+      dag.container()
+        .from(NODE_IMAGE)
+        .withExec(['apt-get', 'update'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'make', 'python3'])
+        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
+        .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
+        .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))
+        .withMountedDirectory(`${SOURCE_FILTER_PROBE}/eslint`, dag.directory().withDirectory('/', probe, { include: ESLINT_SOURCE, exclude: ESLINT_SOURCE_IGNORE }))
+        .withMountedDirectory(`${SOURCE_FILTER_PROBE}/youtrack`, dag.directory().withDirectory('/', probe, { include: YOUTRACK_SOURCE }))
+        .withEnvVariable('NGG_SOURCE_FILTER_PROBE', SOURCE_FILTER_PROBE)
+        .withWorkdir('/src'),
+      runId,
+    )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .stdout()
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true): Promise<string> {
-    let rust = this.rustToolchainContainer(source)
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = ''): Promise<string> {
+    let rust = this.withLaneRunId(this.rustToolchainContainer(source), runId)
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
 
     if (tests) {
       await this.generatedTypes(source).sync()
+      const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
       rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
-        .withEnvVariable('NGG_CARGO_REAL_RUN_ID', 'full-verify')
+        .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
         .withExec([...CARGO_SNAPSHOT, 'test', '--workspace', '--no-fail-fast'])
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
@@ -517,16 +533,16 @@ export class Ci {
     const lanes = [{ name: 'rust', run: () => rust.stdout() }]
     if (tests) {
       lanes.push(
-        { name: 'typecheck', run: () => this.typecheck(source) },
-        { name: 'eslint', run: () => this.eslint(source) },
-        { name: 'vitest', run: () => this.vitest(source) },
-        { name: 'agentqTests', run: () => this.agentqTests(source) },
-        { name: 'youtrackTests', run: () => this.youtrackTests(source) },
-        { name: 'agentqWeb', run: () => this.agentqWeb(source) },
-        { name: 'tauriMcp', run: () => this.tauriMcpTests(source) },
-        { name: 'ciTests', run: () => this.ciTests(source) },
-        { name: 'sqlSchema', run: () => this.sqlSchemaCheck(source) },
-        { name: 'muslClippy', run: () => this.muslClippy(source) },
+        { name: 'typecheck', run: () => this.typecheck(source, runId) },
+        { name: 'eslint', run: () => this.eslint(source, runId) },
+        { name: 'vitest', run: () => this.vitest(source, runId) },
+        { name: 'agentqTests', run: () => this.agentqTests(source, runId) },
+        { name: 'youtrackTests', run: () => this.youtrackTests(source, runId) },
+        { name: 'agentqWeb', run: () => this.agentqWeb(source, runId) },
+        { name: 'tauriMcp', run: () => this.tauriMcpTests(source, runId) },
+        { name: 'ciTests', run: () => this.ciTests(source, runId) },
+        { name: 'sqlSchema', run: () => this.sqlSchemaCheck(source, runId) },
+        { name: 'muslClippy', run: () => this.muslClippy(source, runId) },
       )
     }
 
@@ -534,8 +550,8 @@ export class Ci {
   }
 
   @func()
-  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.frontendContainer(source)
+  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.frontendContainer(source), runId)
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: FRONTEND_TEST_SOURCE }))
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'test'])
@@ -543,16 +559,16 @@ export class Ci {
   }
 
   @func()
-  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.frontendContainer(source)
+  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.frontendContainer(source), runId)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'typecheck'])
       .stdout()
   }
 
   @func()
-  async eslint(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.nodeContainer(dag.directory().withDirectory('/', source, { include: ESLINT_INSTALL_SOURCE }))
+  async eslint(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.nodeContainer(dag.directory().withDirectory('/', source, { include: ESLINT_INSTALL_SOURCE })), runId)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: ESLINT_SOURCE, exclude: ESLINT_SOURCE_IGNORE }))
       .withExec(['pnpm', 'lint'])

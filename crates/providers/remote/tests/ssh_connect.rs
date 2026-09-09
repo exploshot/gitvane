@@ -5,7 +5,7 @@ use providers_remote::{
     StagedDaemon, TransportLimits, VerifiedDaemonArtifact,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_protocol::*;
 use std::fs;
@@ -21,6 +21,7 @@ const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 const GRANT: &str = "coordinator-fixture-grant";
 const CATALOG_HELD: &str = "catalog-held";
+const SUB_FLOOR_GRANT: &str = "short-grant";
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -87,7 +88,11 @@ impl ReadHandler for Handler {
     }
 }
 fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
-    assert_eq!(grant().unwrap().as_str(), GRANT);
+    assert!(matches!(
+        RemoteGrantId::try_from(SUB_FLOOR_GRANT.to_owned()),
+        Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidIdentifier })
+    ));
+    grant().unwrap();
     let target = match std::env::consts::ARCH {
         "aarch64" => shared_types::daemon_artifact::DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
         "x86_64" => shared_types::daemon_artifact::DaemonArtifactTarget::X86_64UnknownLinuxMusl,
@@ -134,6 +139,16 @@ fn tunnel() {
     fs::write(root.join("forward-target"), remote).unwrap();
     fs::write(root.join("local-socket"), local).unwrap();
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        use rustix::fs::Mode;
+        rustix::process::umask(
+            Mode::XUSR
+                | Mode::RGRP
+                | Mode::WGRP
+                | Mode::XGRP
+                | Mode::ROTH
+                | Mode::WOTH
+                | Mode::XOTH,
+        );
         let listener = tokio::net::UnixListener::bind(local).unwrap();
         fs::set_permissions(local, fs::Permissions::from_mode(0o600)).unwrap();
         let (mut incoming, _) = listener.accept().await.unwrap();

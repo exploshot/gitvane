@@ -74,7 +74,7 @@ export class Ci {
       .withExec(['cargo', 'fetch', '--locked', '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', 'gitvane-daemon', '--bins', '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'gitvane-daemon', '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process', '--test', 'ssh_owned_process', '--no-fail-fast'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact', '--no-fail-fast'])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
       .withExec(['python3', '/src/tools/ci/daemon_bundle.py', '/bundle', target, '/src/Cargo.toml', `${release}/verify_daemon_bundle`])
@@ -312,7 +312,7 @@ export class Ci {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--lib', 'desktop_'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--test', 'desktop_workers_uninitialized', '--test', 'desktop_transport', '--test', 'core_commands', '--test', 'context_menu_commands', '--test', 'checkout', '--test', 'ipc_dispatch', '--test', 'jobs', '--test', 'repository_scope', '--test', 'repository_scope_coverage'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--test', 'desktop_workers_uninitialized', '--test', 'desktop_transport', '--test', 'core_commands', '--test', 'context_menu_commands', '--test', 'checkout', '--test', 'ipc_dispatch', '--test', 'jobs', '--test', 'repository_scope', '--test', 'repository_scope_coverage', '--no-fail-fast'])
       .stdout()
   }
 
@@ -321,7 +321,7 @@ export class Ci {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'agent_lease_advisory'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'lease_gate', '--test', 'mutations', '--test', 'guarded_transport', '--test', 'dependency_boundary'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'lease_gate', '--test', 'mutations', '--test', 'guarded_transport', '--test', 'dependency_boundary', '--no-fail-fast'])
       .stdout()
   }
 
@@ -336,7 +336,7 @@ export class Ci {
   async daemonBootstrapContract(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'daemon_bootstrap', '--test', 'remote_connect'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'daemon_bootstrap', '--test', 'remote_connect', '--no-fail-fast'])
       .stdout()
   }
 
@@ -345,7 +345,7 @@ export class Ci {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--', '-D', 'warnings'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'agents', '--lib', '--test', 'worker', '--test', 'leases'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'agents', '--lib', '--test', 'worker', '--test', 'leases', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'daemon-binding', '--test', 'lease_gate'])
       .stdout()
   }
@@ -374,7 +374,7 @@ export class Ci {
   async historyIndexTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--lib', 'history_index::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'indexed_read_dispatch_tests'])

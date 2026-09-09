@@ -13,6 +13,9 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const REAP_DEADLINE: Duration = Duration::from_secs(3);
 const OUTPUT_LIMIT: u64 = 4097;
 const POLL: Duration = Duration::from_millis(10);
+const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
+const COPY_COMMAND: &str = "cp";
+const EXECUTABLE_MODE: u32 = 0o700;
 
 struct Running(Child);
 impl Drop for Running {
@@ -75,6 +78,21 @@ fn finish(mut child: Running) -> Output {
     assert!(stdout.len() < OUTPUT_LIMIT as usize);
     assert!(stderr.len() < OUTPUT_LIMIT as usize);
     Output { status, stdout, stderr }
+}
+fn stage_executable(destination: &Path, image: &[u8]) {
+    let status = Command::new(COPY_COMMAND)
+        .arg("--")
+        .arg(DAEMON_BINARY)
+        .arg(destination)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::metadata(destination).unwrap().len(), image.len() as u64);
+    assert_eq!(fs::symlink_metadata(destination).unwrap().nlink(), 1);
+    fs::set_permissions(destination, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
 }
 fn invoke(binary: &Path, arguments: &[&str], frame: &[u8]) -> Output {
     let mut child = spawn(binary, arguments);
@@ -143,12 +161,11 @@ impl Fixture {
             .commit(Some("HEAD"), &signature, &signature, "Composed fixture", &tree, &[])
             .unwrap()
             .to_string();
-        let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+        let image = fs::read(DAEMON_BINARY).unwrap();
         assert!(!image.is_empty());
         assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
         let staging = root.join("staging-daemon");
-        fs::write(&staging, &image).unwrap();
-        fs::set_permissions(&staging, fs::Permissions::from_mode(0o700)).unwrap();
+        stage_executable(&staging, &image);
         let image_digest = format!("{:x}", Sha256::digest(&image));
         let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon",
             "binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":REMOTE_PROTOCOL_VERSION,
@@ -333,7 +350,7 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     assert_eq!(original_entries.len(), 3);
     assert_eq!(original_entries, expected_original);
     let installed_inode = fs::symlink_metadata(fixture.receipt.executable_path()).unwrap().ino();
-    let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+    let image = fs::read(DAEMON_BINARY).unwrap();
     assert!(!image.is_empty());
     assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
     assert_eq!(format!("{:x}", Sha256::digest(&image)), fixture.image_digest);
@@ -445,7 +462,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
         .commit(Some("HEAD"), &signature, &signature, "Native preparation fixture", &tree, &[])
         .unwrap()
         .to_string();
-    let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+    let image = fs::read(DAEMON_BINARY).unwrap();
     assert!(!image.is_empty());
     assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
     let digest = format!("{:x}", Sha256::digest(&image));
@@ -692,7 +709,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
         .commit(Some("HEAD"), &signature, &signature, "Native coordinator fixture", &tree, &[])
         .unwrap()
         .to_string();
-    let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+    let image = fs::read(DAEMON_BINARY).unwrap();
     assert!(!image.is_empty());
     assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
     let digest = format!("{:x}", Sha256::digest(&image));

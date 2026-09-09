@@ -16,6 +16,7 @@ const ROOT_ENV: &str = "GITVANE_FIXTURE_ROOT";
 const MODE_ENV: &str = "GITVANE_FIXTURE_MODE";
 const HELPER: &str = "ssh_probe_helper";
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+const FIXTURES_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 const DAEMON_PROBE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/daemon-probe.sh");
 const NOT_EXECUTABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/not-executable");
 const ABSENT_INTERPRETER: &str =
@@ -210,10 +211,11 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
     assert_eq!(args[args.len() - 2], "fixture.example.test");
     let remote = args.last().unwrap();
     assert!(remote.starts_with("sh -c '"));
+    assert_eq!(fixture.remote_binary, Path::new(DAEMON_PROBE));
     assert!(remote.ends_with(&format!(
         " sh {} {}",
-        quote(&fixture.remote_binary),
-        quote(fixture.remote_binary.parent().unwrap())
+        quote(Path::new(DAEMON_PROBE)),
+        quote(Path::new(FIXTURES_DIRECTORY))
     )));
     assert!(!fixture.root.path().join("gitvane.sock").exists());
 }

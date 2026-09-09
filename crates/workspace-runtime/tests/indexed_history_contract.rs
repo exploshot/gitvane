@@ -209,7 +209,7 @@ fn indexed_request_limits_and_unknown_or_duplicate_fields_are_refused() {
 #[test]
 fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_completion() {
     let requests = cases();
-    let bad = vec![
+    let bad = [
         (
             requests[0].0.clone(),
             ReadResult::CommitIndexStatus(HistoryIndexStatus {

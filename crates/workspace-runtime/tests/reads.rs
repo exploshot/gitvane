@@ -91,7 +91,11 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::Submodules(_)
             | ReadResult::SubmoduleInspection(_)
             | ReadResult::CommitIdentity(_)
-            | ReadResult::DestructivePreview(_) => panic!("unexpected operation"),
+            | ReadResult::DestructivePreview(_)
+            | ReadResult::CommitIndexStatus(_)
+            | ReadResult::CommitIndexProgress(_)
+            | ReadResult::CommitRange(_)
+            | ReadResult::CommitPosition(_) => panic!("unexpected operation"),
             ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
             ReadResult::Branches(branches) => assert!(!branches.is_empty()),
             ReadResult::Status(status) => assert_eq!(status.entries.len(), 1),

@@ -196,7 +196,15 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         serde_json::to_value(&expected).expect("expected")
     );
     assert_eq!(deliveries.load(Ordering::SeqCst), 2);
-    let key = service.entries.lock().expect("entries").keys().next().expect("index key").clone();
+    let key = service
+        .entries
+        .lock()
+        .expect("entries")
+        .values()
+        .next()
+        .expect("index entry")
+        .store_key
+        .clone();
     service.shutdown();
 
     let prefix_directory = tempfile::tempdir().expect("prefix store directory");
@@ -271,7 +279,8 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         .entries
         .lock()
         .expect("entries")
-        .get(&key)
+        .values()
+        .find(|entry| entry.store_key == key)
         .expect("pending entry")
         .cancel
         .load(Ordering::Acquire));
@@ -329,12 +338,13 @@ async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadat
     let cancel = Arc::new(AtomicBool::new(false));
     let authority = dispatch::admit_history(repo.clone()).await.unwrap();
     service.entries.lock().expect("entries").insert(
-        key.to_owned(),
+        (HistoryOwner::in_process().key().to_owned(), key.to_owned()),
         Entry {
             authority,
             canonical_repo,
             repo: repo.clone(),
             snapshot: token.to_owned(),
+            store_key: key.to_owned(),
             cancel: Arc::clone(&cancel),
             worker: None,
             total: Arc::new(AtomicU64::new(7)),
@@ -473,14 +483,14 @@ async fn full_solo_full_history_indexes_remain_isolated_across_warm_database_reo
             let entries = service.entries.lock().expect("retained entries");
             assert_eq!(entries.len(), 2);
             entries
-                .iter()
-                .map(|(key, entry)| {
-                    let status = store::get_commit_index_status(&db, key)
+                .values()
+                .map(|entry| {
+                    let status = store::get_commit_index_status(&db, &entry.store_key)
                         .expect("namespace status")
                         .expect("namespace metadata");
                     assert_eq!(status.snapshot, entry.snapshot);
                     assert!(status.is_complete);
-                    (key.clone(), (entry.snapshot.clone(), status.indexed_count))
+                    (entry.store_key.clone(), (entry.snapshot.clone(), status.indexed_count))
                 })
                 .collect()
         };
@@ -653,7 +663,7 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
     let key = {
         let entries = service.entries.lock().unwrap();
         assert_eq!(entries.len(), 1);
-        entries.keys().next().unwrap().clone()
+        entries.values().next().unwrap().store_key.clone()
     };
     assert_eq!(store::get_commit_index_status(&db, &key).unwrap().unwrap().indexed_count, 0);
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());

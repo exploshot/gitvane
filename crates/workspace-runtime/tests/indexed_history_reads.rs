@@ -8,7 +8,9 @@ use shared_errors::{Error, Result};
 use shared_types::HistoryIndexStatus;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::reads::{execute_admitted_read, execute_read, ReadOperation, ReadServices};
+use workspace_runtime::reads::{
+    execute_admitted_read, execute_read, ReadAuthority, ReadOperation, ReadServices,
+};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
 };
@@ -107,11 +109,13 @@ impl Fixture {
         operation: ReadOperation,
     ) -> Result<workspace_runtime::reads::ReadResult> {
         execute_admitted_read(
-            Arc::clone(&self.scope),
+            ReadAuthority::new(
+                Arc::clone(&self.scope),
+                self.admission(),
+                HistoryOwner::new(owner.to_owned()).unwrap(),
+            ),
             &self.scheduler,
             self.services.clone(),
-            self.admission(),
-            HistoryOwner::new(owner.to_owned()).unwrap(),
             operation,
             None,
             || Ok(()),
@@ -253,26 +257,15 @@ async fn a_second_session_owner_cannot_reach_another_owners_indexed_worker() {
         .unwrap();
     assert_eq!(owner_progress.snapshot, snapshot, "the owning session must keep reading its index");
 
-    let foreign = vec![
-        fixture
-            .owned_read(OWNER_B, ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() })
-            .await,
-        fixture
-            .owned_read(
-                OWNER_B,
-                ReadOperation::CommitRange { snapshot: snapshot.clone(), start: 0, count: 1 },
-            )
-            .await,
-        fixture
-            .owned_read(
-                OWNER_B,
-                ReadOperation::CommitPosition {
-                    snapshot: snapshot.clone(),
-                    sha: ABSENT_SHA.to_owned(),
-                },
-            )
-            .await,
+    let borrowed = [
+        ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() },
+        ReadOperation::CommitRange { snapshot: snapshot.clone(), start: 0, count: 1 },
+        ReadOperation::CommitPosition { snapshot: snapshot.clone(), sha: ABSENT_SHA.to_owned() },
     ];
+    let mut foreign = Vec::new();
+    for operation in borrowed {
+        foreign.push(fixture.owned_read(OWNER_B, operation).await);
+    }
     assert_eq!(foreign.len(), 3, "every borrowed-snapshot operation must be attempted");
     assert!(
         foreign.iter().all(Result::is_err),

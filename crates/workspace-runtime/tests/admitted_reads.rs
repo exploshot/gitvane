@@ -3,7 +3,7 @@ use std::sync::Arc;
 use shared_errors::Error;
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::reads::{execute_admitted_read, ReadOperation, ReadServices};
+use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadOperation, ReadServices};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
@@ -20,11 +20,9 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
     let original = Arc::new(scope.admit(root.path()).unwrap());
     let scheduler = GitScheduler::default();
     let result = execute_admitted_read(
-        scope.clone(),
+        ReadAuthority::new(scope.clone(), original.clone(), HistoryOwner::in_process()),
         &scheduler,
         ReadServices::default(),
-        original.clone(),
-        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(()),
@@ -35,11 +33,9 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
     scope.grant_repository_identity(identity, root.path(), GrantSource::UserDialog).unwrap();
     let refused = execute_admitted_read(
-        scope.clone(),
+        ReadAuthority::new(scope.clone(), original, HistoryOwner::in_process()),
         &scheduler,
         ReadServices::default(),
-        original,
-        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(()),
@@ -48,11 +44,9 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
     assert!(matches!(refused, Err(Error::RepositoryNotInSession { .. })));
     let fresh = Arc::new(scope.admit(root.path()).unwrap());
     assert!(execute_admitted_read(
-        scope,
+        ReadAuthority::new(scope, fresh, HistoryOwner::in_process()),
         &scheduler,
         ReadServices::default(),
-        fresh,
-        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(())
@@ -76,11 +70,9 @@ async fn session_checkpoint_refuses_before_reading_a_file() {
     let admission = Arc::new(scope.admit(root.path()).unwrap());
     let scheduler = GitScheduler::default();
     let result = execute_admitted_read(
-        scope,
+        ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
         &scheduler,
         ReadServices::default(),
-        admission,
-        HistoryOwner::in_process(),
         ReadOperation::WorkingFile { path: "absent.txt".into() },
         None,
         || Err(Error::RepositoryNotInSession { path: None }),
@@ -103,11 +95,9 @@ async fn admission_from_another_runtime_cannot_authorize_a_read() {
     }
     let admission = Arc::new(first.admit(root.path()).unwrap());
     let result = execute_admitted_read(
-        second,
+        ReadAuthority::new(second, admission, HistoryOwner::in_process()),
         &GitScheduler::default(),
         ReadServices::default(),
-        admission,
-        HistoryOwner::in_process(),
         ReadOperation::Status {},
         None,
         || Ok(()),
@@ -151,11 +141,9 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
         request: GraphPageRequest { seed_filter: None, cursor: None, limit: 10 },
     };
     let baseline = execute_admitted_read(
-        scope.clone(),
+        ReadAuthority::new(scope.clone(), admission.clone(), HistoryOwner::in_process()),
         &scheduler,
         services.clone(),
-        admission.clone(),
-        HistoryOwner::in_process(),
         operation.clone(),
         None,
         || Ok(()),
@@ -179,11 +167,9 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         execute_admitted_read(
-            scope,
+            ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
             &scheduler,
             services,
-            admission,
-            HistoryOwner::in_process(),
             operation,
             None,
             move || {

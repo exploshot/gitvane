@@ -4,12 +4,13 @@ use shared_errors::Error;
 
 use crate::{repository::open_repository, validation::canonical_existing_repo_path};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ExecutablePolicy {
     Allowed,
     Refused,
 }
 
+#[derive(Debug)]
 pub struct VerifiedWorkdirFile {
     requested: String,
     path: PathBuf,
@@ -72,6 +73,7 @@ mod platform {
 
     const EXECUTE_PERMISSION_MASK: u32 = 0o111;
 
+    #[derive(Debug)]
     pub(super) struct Handle {
         file: File,
         device: u64,
@@ -152,6 +154,7 @@ mod platform {
         "ps1", "reg", "scr", "vbe", "vbs", "wsf", "wsh",
     ];
 
+    #[derive(Debug)]
     pub(super) struct Handle {
         file: File,
     }

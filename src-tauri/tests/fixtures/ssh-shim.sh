@@ -40,7 +40,6 @@ if [ -f "$root/shim-launcher-hold" ]; then
 		attempt=$((attempt + 1))
 	done
 fi
-printf done >"$root/launcher-done"
 if [ ! -f "$root/shim-launcher-exit" ]; then
 	printf 'shim-launcher-exit' >"$root/shim-missing-data"
 	exit "$missing_data_exit"
@@ -52,4 +51,5 @@ case "$launcher_exit" in
 	exit "$missing_data_exit"
 	;;
 esac
+printf done >"$root/launcher-done"
 exit "$launcher_exit"

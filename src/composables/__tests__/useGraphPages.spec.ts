@@ -189,20 +189,13 @@ it.each(['refresh', 'dispose'])('sends an accepted cancellation when %s interrup
   expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
 })
 
-it('creates different job query identities after the module is reloaded', async () => {
-  const { pages } = setup()
+it('assigns a different job query identity to each composable instance', async () => {
+  const { pages: first } = setup()
   getCommitGraphPage.mockResolvedValue(respond(page([node(1)], null)))
-  await pages.loadMore()
+  await first.loadMore()
   const previous = getCommitGraphPage.mock.calls[0]?.[2].queryKey
-  vi.resetModules()
-  const [reloaded, stores, pinia, vue] = await Promise.all([
-    import('@/composables/useGraphPages'), import('@/stores/repository'), import('pinia'), import('vue'),
-  ])
-  pinia.setActivePinia(pinia.createPinia())
-  stores.useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready', commitGraph: [] })
-  const scope = vue.effectScope(); scopes.push(scope)
-  const fresh = scope.run(reloaded.useGraphPages)!
-  await fresh.loadMore()
+  const { pages: second } = setup()
+  await second.loadMore()
   const next = getCommitGraphPage.mock.calls[1]?.[2].queryKey
   expect(previous).toMatch(/^history-pages-[0-9a-f-]{36}$/)
   expect(next).toMatch(/^history-pages-[0-9a-f-]{36}$/)

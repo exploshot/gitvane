@@ -22,6 +22,9 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
 const GRANT: &str = "fixture-grant-one";
+fn grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(GRANT.to_owned())
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", deny_unknown_fields)]
@@ -62,7 +65,7 @@ impl ReadHandler for Handler {
         self.0.sessions.fetch_sub(1, Ordering::SeqCst);
     }
     fn resolve_grant(&self, request: &RpcRequest<Operation>) -> Result<RemoteGrantId> {
-        let grant = RemoteGrantId::try_from(GRANT.to_owned())?;
+        let grant = grant()?;
         if request.grant_id != grant {
             return Err(Error::RemoteTransport { reason: "fixture grant absent" });
         }
@@ -205,20 +208,13 @@ async fn multiplexed_reads_complete_out_of_order() -> TestResult {
     let (client, task) = connect(server(Arc::clone(&state), limits())?).await?;
     let client = Arc::new(client);
     let held_client = Arc::clone(&client);
-    let held = tokio::spawn(async move {
-        held_client
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 41 })
-            .await
-    });
+    let held =
+        tokio::spawn(
+            async move { held_client.request(grant()?, Operation::Held { value: 41 }).await },
+        );
     count(&state.started, 1).await?;
-    let fast = timeout(
-        WAIT,
-        client.request(
-            RemoteGrantId::try_from(GRANT.to_owned())?,
-            Operation::Immediate { value: 42 },
-        ),
-    )
-    .await??;
+    let fast =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 42 })).await??;
     assert_eq!(value(fast)?, 42);
     assert!(!held.is_finished());
     state.release.notify_waiters();
@@ -238,11 +234,10 @@ async fn dropped_request_signals_cancellation_without_freeing_server_capacity() 
     let (client, task) = connect(Arc::clone(&server)).await?;
     let client = Arc::new(client);
     let held_client = Arc::clone(&client);
-    let held = tokio::spawn(async move {
-        held_client
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 1 })
-            .await
-    });
+    let held =
+        tokio::spawn(
+            async move { held_client.request(grant()?, Operation::Held { value: 1 }).await },
+        );
     count(&state.started, 1).await?;
     held.abort();
     assert!(held.await.is_err());
@@ -251,9 +246,7 @@ async fn dropped_request_signals_cancellation_without_freeing_server_capacity() 
     client.close().await?;
     timeout(WAIT, task).await???;
     let (next, next_task) = connect(Arc::clone(&server)).await?;
-    let refused = next
-        .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 3 })
-        .await?;
+    let refused = next.request(grant()?, Operation::Immediate { value: 3 }).await?;
     assert!(
         matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
     );
@@ -274,9 +267,7 @@ async fn disconnect_and_server_task_abort_cancel_reads_and_close_sessions() -> T
         let client = Arc::new(client);
         let held_client = Arc::clone(&client);
         let held = tokio::spawn(async move {
-            held_client
-                .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 1 })
-                .await
+            held_client.request(grant()?, Operation::Held { value: 1 }).await
         });
         count(&state.started, 1).await?;
         if abort {
@@ -328,7 +319,7 @@ fn request(welcome: &ServerWelcome) -> Result<RpcRequest<Operation>> {
         session_id: welcome.session_id.clone(),
         incarnation: welcome.incarnation.clone(),
         id: RequestId::new(1)?,
-        grant_id: RemoteGrantId::try_from(GRANT.to_owned())?,
+        grant_id: grant()?,
         method: RpcMethod::RepositoryRead,
         params: Operation::Immediate { value: 1 },
     })
@@ -428,28 +419,19 @@ async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessi
     let (client, task) = connect(Arc::clone(&server)).await?;
     let client = Arc::new(client);
     let held_client = Arc::clone(&client);
-    let held = tokio::spawn(async move {
-        held_client
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 1 })
-            .await
-    });
+    let held =
+        tokio::spawn(
+            async move { held_client.request(grant()?, Operation::Held { value: 1 }).await },
+        );
     count(&state.started, 1).await?;
     let (bystander, bystander_task) = connect(server).await?;
-    let refused = timeout(
-        WAIT,
-        bystander
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 2 }),
-    )
-    .await??;
+    let refused =
+        timeout(WAIT, bystander.request(grant()?, Operation::Immediate { value: 2 })).await??;
     assert!(
         matches!(refused, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
     );
-    let refused_mutation = timeout(
-        WAIT,
-        bystander
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Mutation { value: 4 }),
-    )
-    .await??;
+    let refused_mutation =
+        timeout(WAIT, bystander.request(grant()?, Operation::Mutation { value: 4 })).await??;
     assert!(
         matches!(refused_mutation, RpcResponse::Failure(failure) if failure.error.code == RpcFailureCode::ExecutionFailed)
     );
@@ -460,12 +442,8 @@ async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessi
     assert!(!bystander_task.is_finished());
     state.release.notify_waiters();
     assert_eq!(value(timeout(WAIT, held).await???)?, 1);
-    let later = timeout(
-        WAIT,
-        bystander
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 3 }),
-    )
-    .await??;
+    let later =
+        timeout(WAIT, bystander.request(grant()?, Operation::Immediate { value: 3 })).await??;
     assert_eq!(value(later)?, 3);
     assert_eq!(state.started.load(Ordering::SeqCst), 2);
     client.close().await?;
@@ -497,7 +475,7 @@ impl ReadHandler for EventHandler {
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
             repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from(GRANT.to_owned())?,
+                grant_id: grant()?,
                 label: ProtocolText::try_from("Fixture repository".to_owned())?,
             }],
         }))
@@ -540,14 +518,14 @@ fn notification(
         method: InvalidationMethod::RepositoryInvalidated,
         session_id: welcome.session_id.clone(),
         incarnation: welcome.incarnation.clone(),
-        grant_id: RemoteGrantId::try_from(GRANT.to_owned())?,
+        grant_id: grant()?,
         epoch: RequestId::new(1)?,
         sequence: RequestId::new(sequence)?,
         generation: RequestId::new(sequence)?,
         kind: InvalidationKind::Changed,
         head_oid: Some("a".repeat(40)),
         updated_refs: vec!["refs/heads/main".to_owned()],
-        dirty_worktrees: vec![RemoteGrantId::try_from(GRANT.to_owned())?],
+        dirty_worktrees: vec![grant()?],
         timestamp: RequestId::new(1)?,
     })
 }
@@ -580,9 +558,7 @@ async fn invalidations_and_reads_share_a_connection_without_blocking_each_other(
         async { Ok(()) },
         || Ok(()),
     )?)?;
-    let read = client
-        .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Immediate { value: 18 })
-        .await?;
+    let read = client.request(grant()?, Operation::Immediate { value: 18 }).await?;
     assert_eq!(value(read)?, 18);
     let event = timeout(WAIT, received.next()).await??;
     assert_eq!(event.sequence.value(), 1);
@@ -627,16 +603,7 @@ async fn slow_grant_validation_keeps_reads_responsive_and_overflow_requires_resy
     )?)?;
     count(&started, 1).await?;
     assert_eq!(
-        value(
-            timeout(
-                WAIT,
-                client.request(
-                    RemoteGrantId::try_from(GRANT.to_owned())?,
-                    Operation::Immediate { value: 19 }
-                )
-            )
-            .await??
-        )?,
+        value(timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 19 })).await??)?,
         19
     );
     let mut overflow = false;
@@ -666,8 +633,7 @@ async fn mutation_and_read_use_their_registered_methods_and_complete_once() -> T
     for (operation, expected) in
         [(Operation::Mutation { value: 7 }, 7), (Operation::Immediate { value: 8 }, 8)]
     {
-        let response =
-            client.request(RemoteGrantId::try_from(GRANT.to_owned())?, operation).await?;
+        let response = client.request(grant()?, operation).await?;
         assert_eq!(value(response)?, expected);
     }
     assert_eq!(state.started.load(Ordering::SeqCst), 2);
@@ -711,12 +677,7 @@ async fn disconnect_after_mutation_admission_reports_unknown_and_retains_worker(
     let client = Arc::new(client);
     let caller = Arc::clone(&client);
     let request = tokio::spawn(async move {
-        caller
-            .request(
-                RemoteGrantId::try_from(GRANT.to_owned())?,
-                Operation::HeldMutation { value: 21 },
-            )
-            .await
+        caller.request(grant()?, Operation::HeldMutation { value: 21 }).await
     });
     count(&state.started, 1).await?;
     client.close().await?;
@@ -737,12 +698,7 @@ async fn mutation_timeout_reports_unknown_without_replaying_or_freeing_worker() 
     let client = Arc::new(client);
     let caller = Arc::clone(&client);
     let request = tokio::spawn(async move {
-        caller
-            .request(
-                RemoteGrantId::try_from(GRANT.to_owned())?,
-                Operation::HeldMutation { value: 31 },
-            )
-            .await
+        caller.request(grant()?, Operation::HeldMutation { value: 31 }).await
     });
     count(&state.started, 1).await?;
     for _ in 0..31 {
@@ -778,15 +734,10 @@ async fn mutation_rejected_before_send_is_known_not_submitted() -> TestResult {
         .await?,
     );
     let caller = Arc::clone(&client);
-    let held = tokio::spawn(async move {
-        caller
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 1 })
-            .await
-    });
+    let held =
+        tokio::spawn(async move { caller.request(grant()?, Operation::Held { value: 1 }).await });
     count(&state.started, 1).await?;
-    let refused = client
-        .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Mutation { value: 2 })
-        .await;
+    let refused = client.request(grant()?, Operation::Mutation { value: 2 }).await;
     assert!(matches!(
         refused,
         Err(Error::RemoteTransport { reason: "client request capacity exhausted" })
@@ -806,11 +757,8 @@ async fn shutdown_joins_driver_and_settles_admitted_read() -> TestResult {
     let mut invalidations = client.take_invalidations().ok_or("missing invalidations")?;
     let client = Arc::new(client);
     let caller = Arc::clone(&client);
-    let request = tokio::spawn(async move {
-        caller
-            .request(RemoteGrantId::try_from(GRANT.to_owned())?, Operation::Held { value: 41 })
-            .await
-    });
+    let request =
+        tokio::spawn(async move { caller.request(grant()?, Operation::Held { value: 41 }).await });
     count(&state.started, 1).await?;
     let shutdown = timeout(WAIT, client.shutdown()).await;
     let response = timeout(WAIT, request).await;
@@ -833,12 +781,7 @@ async fn shutdown_preserves_attempted_mutation_outcome_unknown() -> TestResult {
     let client = Arc::new(client);
     let caller = Arc::clone(&client);
     let request = tokio::spawn(async move {
-        caller
-            .request(
-                RemoteGrantId::try_from(GRANT.to_owned())?,
-                Operation::HeldMutation { value: 42 },
-            )
-            .await
+        caller.request(grant()?, Operation::HeldMutation { value: 42 }).await
     });
     count(&state.started, 1).await?;
     let shutdown = timeout(WAIT, client.shutdown()).await;
@@ -858,17 +801,7 @@ async fn shutdown_preserves_attempted_mutation_outcome_unknown() -> TestResult {
 async fn close_remains_enqueue_only_and_shutdown_observes_it() -> TestResult {
     let state = Arc::new(State::default());
     let (client, server_task) = connect(server(Arc::clone(&state), limits())?).await?;
-    assert_eq!(
-        value(
-            client
-                .request(
-                    RemoteGrantId::try_from(GRANT.to_owned())?,
-                    Operation::Immediate { value: 43 }
-                )
-                .await?
-        )?,
-        43
-    );
+    assert_eq!(value(client.request(grant()?, Operation::Immediate { value: 43 }).await?)?, 43);
     client.close().await?;
     timeout(WAIT, client.shutdown()).await??;
     timeout(WAIT, server_task).await???;
@@ -913,7 +846,7 @@ async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult 
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
             repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from(GRANT.to_owned()).expect("grant"),
+                grant_id: grant().expect("grant"),
                 label: ProtocolText::try_from("Populated fixture".to_owned()).expect("label"),
             }],
         };

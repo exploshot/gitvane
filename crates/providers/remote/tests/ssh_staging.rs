@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
+const POLICY_REFUSAL_EXIT: i32 = 125;
 struct Fixture {
     root: tempfile::TempDir,
     config: SshStagingConfig,
@@ -160,7 +161,11 @@ async fn capabilities_are_bound_to_the_exact_ssh_destination() {
         .unwrap(),
     )
     .unwrap();
-    assert!(stage_daemon(config, caps, Arc::clone(&fixture.artifact)).await.is_err());
+    let refused = stage_daemon(config, caps, Arc::clone(&fixture.artifact)).await;
+    assert!(matches!(
+        refused,
+        Err(shared_errors::RemoteConnectError::InvalidIntent { field: "capability_destination" })
+    ));
     assert!(fixture.stages().is_empty());
     assert_eq!(fs::read_to_string(fixture.root.path().join("calls")).unwrap().lines().count(), 1);
 }
@@ -174,8 +179,24 @@ async fn upload_revalidates_changed_home_permissions_before_creation() {
     let result = stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await;
     fs::set_permissions(fixture.root.path().join("home"), fs::Permissions::from_mode(0o700))
         .unwrap();
-    assert!(result.is_err());
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => panic!("relaxed home permissions cannot hand off"),
+    };
+    assert!(has_upload_refusal(&error));
+    assert_eq!(fs::read_to_string(fixture.root.path().join("calls")).unwrap().lines().count(), 2);
     assert!(fixture.stages().is_empty());
+}
+fn has_upload_refusal(error: &shared_errors::RemoteConnectError) -> bool {
+    use shared_errors::RemoteConnectError as Error;
+    use shared_errors::RemoteConnectPhase as Phase;
+    match error {
+        Error::Exited { phase: Phase::Upload, code: Some(POLICY_REFUSAL_EXIT) } => true,
+        Error::CleanupFailed { primary, cleanup } => {
+            has_upload_refusal(primary) || has_upload_refusal(cleanup)
+        }
+        _ => false,
+    }
 }
 
 #[tokio::test]
@@ -188,8 +209,16 @@ async fn cleanup_refuses_unknown_children_and_preserves_them() {
     assert_eq!(stages.len(), 1);
     let unrelated = stages[0].join("unrelated");
     fs::write(&unrelated, b"must survive").unwrap();
-    assert!(staged.cleanup().await.is_err());
+    let refusal = staged.cleanup().await;
+    assert!(matches!(
+        refusal,
+        Err(shared_errors::RemoteConnectError::Exited {
+            phase: shared_errors::RemoteConnectPhase::Shutdown,
+            code: Some(POLICY_REFUSAL_EXIT)
+        })
+    ));
     assert_eq!(fs::read(&unrelated).unwrap(), b"must survive");
+    assert_eq!(fs::read_to_string(fixture.root.path().join("calls")).unwrap().lines().count(), 3);
 }
 
 #[tokio::test]

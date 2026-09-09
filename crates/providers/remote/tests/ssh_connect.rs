@@ -20,6 +20,10 @@ const HELPER: &str = "connect_process_helper";
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 const GRANT: &str = "coordinator-fixture-grant";
+const CATALOG_HELD: &str = "catalog-held";
+fn grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(GRANT.to_owned())
+}
 #[derive(Clone, Serialize, Deserialize)]
 struct Operation {
     value: u32,
@@ -61,6 +65,8 @@ impl ReadHandler for Handler {
             }
             assert!(self.root.join("release").exists());
         }
+        let grant_id = grant()?;
+        fs::write(self.root.join(CATALOG_HELD), grant_id.as_str()).unwrap();
         Ok(Some(RepositoryGrants {
             jsonrpc: JsonRpcVersion::V2,
             protocol_version: REMOTE_PROTOCOL_VERSION,
@@ -68,7 +74,7 @@ impl ReadHandler for Handler {
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
             repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from(GRANT.to_owned())?,
+                grant_id,
                 label: ProtocolText::try_from(
                     if self.mode == "labelbad" { "wrong" } else { "Fixture" }.to_owned(),
                 )?,
@@ -84,6 +90,7 @@ fn quote(path: &std::path::Path) -> String {
     format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
 }
 fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
+    assert_eq!(grant().unwrap().as_str(), GRANT);
     let target = match std::env::consts::ARCH {
         "aarch64" => shared_types::daemon_artifact::DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
         "x86_64" => shared_types::daemon_artifact::DaemonArtifactTarget::X86_64UnknownLinuxMusl,
@@ -269,6 +276,8 @@ async fn cancellation_while_actual_catalog_is_held_keeps_cleanup_owned() {
     task.abort();
     assert!(task.await.err().unwrap().is_cancelled());
     fs::write(fixture.root.path().join("release"), b"release").unwrap();
+    fixture.marker(CATALOG_HELD).await;
+    assert_eq!(fs::read_to_string(fixture.root.path().join(CATALOG_HELD)).unwrap(), GRANT);
     fixture.marker("stopped").await;
     assert!(!fixture.runtime().exists());
     assert!(fixture.stages().is_empty());

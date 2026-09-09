@@ -37,7 +37,10 @@ fn complete_inode_records_remain_available_when_probe_output_is_invalid() {
     let (directory, file, probe) =
         decode_stage(b"GITVANE_STAGE_V1\n1:2\n1:3\ninvalid probe").unwrap();
     assert_eq!([directory, file], ["1:2", "1:3"]);
-    assert!(probe.is_err());
+    assert!(matches!(
+        probe,
+        Err(Error::Io { phase: Phase::Upload, operation: "staging_probe", .. })
+    ));
     let candidates: [&[u8]; 4] = [
         b"",
         b"GITVANE_STAGE_V1\n1:2\n",
@@ -182,7 +185,7 @@ fn binary_or_truncated_utf8_probe_tail_keeps_complete_ascii_identity_records() {
             bytes.extend_from_slice(tail);
             let (directory, file, probe) = decode_stage(&bytes).unwrap();
             assert_eq!([directory, file], ["1:2", "1:3"]);
-            probe.is_err()
+            matches!(probe, Err(Error::Io { phase: Phase::Upload, operation: "staging_probe", .. }))
         })
         .collect();
     assert_eq!(outcomes.len(), 2);

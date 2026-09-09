@@ -26,6 +26,7 @@ const { useRepositoryStore } = await import('@/stores/repository')
 
 enableAutoUnmount(afterEach)
 
+const INDEXED_NAME = 'GcIndexedCommitGraph'
 const LIST_NAME = 'GcCommitGraphList'
 const REPO_PATH = '/tmp/next-git-gui'
 const entry: StatusEntry = {
@@ -48,7 +49,7 @@ function mountPanel() {
   const store = useRepositoryStore(pinia)
   const wrapper = mount(GcCommitGraphPanel, {
     props: { now: FIXTURE_NOW_MS },
-    global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
+    global: { plugins: [pinia], stubs: { GcIndexedCommitGraph: true, GcCommitGraphList: true } },
   })
   return { store, wrapper }
 }
@@ -57,24 +58,25 @@ describe('GcCommitGraphPanel', () => {
   it('passes real WIP snapshots into the virtualized list only when ready', async () => {
     const { store, wrapper } = mountPanel()
     expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)
-    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
-    store.$patch({ loadState: 'loading' })
+    expect(wrapper.findComponent({ name: INDEXED_NAME }).exists()).toBe(false)
+    store.$patch({ repoPath: REPO_PATH, loadState: 'loading', status })
     await nextTick()
     expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
+    expect(wrapper.getComponent({ name: INDEXED_NAME }).props('worktrees')).toEqual([])
     store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit, rootCommit], loadState: 'ready', status })
     await nextTick()
     expect(status.entries.length).toBeGreaterThan(0)
-    const rows = wrapper.getComponent({ name: LIST_NAME }).props('worktrees')
+    const rows = wrapper.getComponent({ name: INDEXED_NAME }).props('worktrees')
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ path: REPO_PATH, headOid: childCommit.sha, changeCount: status.entries.length, isCurrent: true })
   })
 
   it('feeds the virtualized list the graph, its refs and the selection', async () => {
     const { store, wrapper } = mountPanel()
-    store.$patch({ commitGraph: [childCommit, rootCommit], branches: [branch], selectedSha: childCommit.sha, loadState: 'ready' })
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit, rootCommit], branches: [branch], selectedSha: childCommit.sha, loadState: 'ready' })
     await nextTick()
 
-    const list = wrapper.getComponent({ name: LIST_NAME })
+    const list = wrapper.getComponent({ name: INDEXED_NAME })
     expect(list.props('commits')).toEqual([childCommit, rootCommit])
     expect(list.props('selectedSha')).toBe(childCommit.sha)
     expect(list.props('now')).toBe(FIXTURE_NOW_MS)
@@ -89,7 +91,7 @@ describe('GcCommitGraphPanel', () => {
     await nextTick()
     expect(store.selectedSha).toBeNull()
 
-    wrapper.getComponent({ name: LIST_NAME }).vm.$emit('select', childCommit.sha)
+    wrapper.getComponent({ name: INDEXED_NAME }).vm.$emit('select', childCommit.sha)
     await flushPromises()
 
     expect(store.selectedSha).toBe(childCommit.sha)
@@ -97,7 +99,7 @@ describe('GcCommitGraphPanel', () => {
     expect(commands.listDiffFiles).toHaveBeenCalledWith(REPO_PATH, {
       kind: 'treeToTree', oldSha: rootCommit.sha, newSha: childCommit.sha,
     })
-    expect(wrapper.getComponent({ name: LIST_NAME }).props('selectedSha')).toBe(childCommit.sha)
+    expect(wrapper.getComponent({ name: INDEXED_NAME }).props('selectedSha')).toBe(childCommit.sha)
   })
 
   it('inspects worktree WIP without loading a different repository or clearing commit context', async () => {
@@ -105,7 +107,7 @@ describe('GcCommitGraphPanel', () => {
     store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready', status, selectedSha: childCommit.sha, selectedPath: 'src/main.ts' })
     const load = vi.spyOn(store, 'loadRepository')
     await nextTick()
-    wrapper.getComponent({ name: LIST_NAME }).vm.$emit('inspectWorktree', '/work/another')
+    wrapper.getComponent({ name: INDEXED_NAME }).vm.$emit('inspectWorktree', '/work/another')
     expect(wrapper.emitted('inspectWorktree')).toEqual([['/work/another']])
     expect(store.repoPath).toBe(REPO_PATH)
     expect(store.selectedSha).toBe(childCommit.sha)
@@ -114,18 +116,30 @@ describe('GcCommitGraphPanel', () => {
     expect(commands.listDiffFiles).not.toHaveBeenCalled()
   })
 
-  it('forwards search and worktree selection into the same graph list', async () => {
+  it('routes search to the graph list and restores indexed history with worktree selection', async () => {
     const { store, wrapper } = mountPanel()
-    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready' })
+    await nextTick()
+    expect(wrapper.findComponent({ name: INDEXED_NAME }).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
     await wrapper.setProps({ query: 'feature', selectedWorktree: '/work/feature' })
+    expect(wrapper.findComponent({ name: INDEXED_NAME }).exists()).toBe(false)
     const list = wrapper.getComponent({ name: LIST_NAME })
     expect(list.props('query')).toBe('feature')
     expect(list.props('selectedWorktree')).toBe('/work/feature')
+    expect(list.props('repositoryKey')).toBe(REPO_PATH)
+    list.vm.$emit('inspectWorktree', '/work/feature')
+    expect(wrapper.emitted('inspectWorktree')).toEqual([['/work/feature']])
+    await wrapper.setProps({ query: '  ' })
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
+    const indexed = wrapper.getComponent({ name: INDEXED_NAME })
+    expect(indexed.props('selectedWorktree')).toBe('/work/feature')
+    expect(indexed.props('commits')).toEqual([childCommit])
   })
 
   it('has no manual history-loading toolbar', async () => {
     const { store, wrapper } = mountPanel()
-    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready' })
     await nextTick()
     expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)
     expect(wrapper.text()).not.toMatch(/Load more history|Locate commit|Restart history|Cancel loading/)
@@ -134,7 +148,7 @@ describe('GcCommitGraphPanel', () => {
 
   it('keeps header and virtualized rows aligned after resizing a column', async () => {
     const { store, wrapper } = mountPanel()
-    store.$patch({ commitGraph: [childCommit], loadState: 'ready' })
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready' })
     await nextTick()
     const header = wrapper.getComponent(GcCommitGraphHeader)
     header.vm.$emit('resize', 'refs', 240)
@@ -143,7 +157,7 @@ describe('GcCommitGraphPanel', () => {
     expect(widths).toBeDefined()
     if (widths === undefined) throw new Error('The graph header must receive shared widths')
     expect(widths.refs).toBe(240)
-    expect(wrapper.getComponent({ name: LIST_NAME }).props('widths')).toEqual(widths)
+    expect(wrapper.getComponent({ name: INDEXED_NAME }).props('widths')).toEqual(widths)
   })
 })
 
@@ -153,7 +167,7 @@ describe('graph ref actions', () => {
     const candidate = makeBranch('candidate', childCommit.sha)
     store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], branches: [candidate], loadState: 'ready', worktreeLoadState: 'ready', status })
     await nextTick()
-    const list = wrapper.getComponent({ name: LIST_NAME })
+    const list = wrapper.getComponent({ name: INDEXED_NAME })
     const request = { repositoryKey: REPO_PATH, contextKey: list.props('contextKey'), sha: childCommit.sha, fullName: candidate.fullName, worktreePath: null }
     return { store, wrapper, list, request, candidate }
   }
@@ -256,7 +270,7 @@ describe('graph commit actions', () => {
     const { store, wrapper } = mountPanel()
     store.$patch({ repoPath: REPO_PATH, commitGraph, branches: [headBranch], loadState: 'ready', worktreeLoadState: 'ready', status })
     await nextTick()
-    const list = wrapper.getComponent({ name: LIST_NAME })
+    const list = wrapper.getComponent({ name: INDEXED_NAME })
     function act(action: EmittedCommitAction, sha = childCommit.sha, fullName: string | null = headBranch.fullName): void {
       list.vm.$emit('commitAction', { repositoryKey: REPO_PATH, contextKey: list.props('contextKey'), sha, fullName, action })
     }

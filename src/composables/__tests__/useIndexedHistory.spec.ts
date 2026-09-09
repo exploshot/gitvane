@@ -1,7 +1,7 @@
 import { useHistoryProgressStore } from '@/stores/historyProgress'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref } from 'vue'
+import { computed, effectScope, nextTick, ref } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { INDEX_CACHE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory, useIndexedScrollAnchor } from '@/composables/useIndexedHistory'
@@ -35,7 +35,7 @@ it('evicts distant cached rows and preserves the visible prefetch neighborhood',
 
 describe('indexed requests', () => {
   it('coalesces a full-track scrub and prioritizes visible rows before bounded prefetch', async () => {
-    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'one', indexedCount: 1_000_000, isComplete: true } })
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'one', indexedCount: 1_000_000, totalCount: null, isComplete: true } })
     commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 1_000_000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
     const scope = effectScope()
     const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab-one'), ref<GraphSeedFilter | null>(null)))!
@@ -54,7 +54,7 @@ describe('indexed requests', () => {
   it('drops a prior tab range response after context changes', async () => {
     let resolveOld: (value: unknown) => void = () => { throw new Error('range did not start') }
     const old = new Promise(resolve => { resolveOld = resolve })
-    commands.getCommitIndexStatus.mockImplementation(async (path) => ({ status: 'ok', data: { snapshot: path, indexedCount: 100, isComplete: true } }))
+    commands.getCommitIndexStatus.mockImplementation(async (path) => ({ status: 'ok', data: { snapshot: path, indexedCount: 100, totalCount: null, isComplete: true } }))
     commands.getCommitRange.mockImplementation((path, snapshot, start, count) => path === '/old' ? old : Promise.resolve({ status: 'ok', data: { snapshot, start, indexedCount: 100, isComplete: true, nodes: Array.from({ length: count }, () => ({ ...childCommit, summary: 'new context' })) } }))
     const scope = effectScope()
     const path = ref('/old')
@@ -86,7 +86,7 @@ it('evicts an old viewport even before the hard cache limit is reached', () => {
 
 it('automatically recovers a transient index refusal with nonempty range data', async () => {
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'previous history index is stopping; retry shortly' } })
-    .mockResolvedValue({ status: 'ok', data: { snapshot: 'recovered', indexedCount: 1, isComplete: true } })
+    .mockResolvedValue({ status: 'ok', data: { snapshot: 'recovered', indexedCount: 1, totalCount: null, isComplete: true } })
   commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'recovered', start: 0, indexedCount: 1, isComplete: true, nodes: [childCommit] } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
@@ -129,8 +129,8 @@ it('only explicitly retries a failed backend index after automatic polling and c
   for (const call of commands.getCommitIndexStatus.mock.calls) expect(call).toEqual(['/repo', null, false])
   expect(history.error.value).toBe('Index failed')
   commands.getCommitIndexStatus
-    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, isComplete: false } })
-  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, isComplete: true } })
+    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, totalCount: null, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', indexedCount: 1, totalCount: null, isComplete: true } })
   commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'retried', start: 0, indexedCount: 1, isComplete: true, nodes: [childCommit] } })
   history.retry()
   await vi.advanceTimersByTimeAsync(350)
@@ -147,9 +147,9 @@ it('only explicitly retries a failed backend index after automatic polling and c
 
 it('preserves the visible logical position through live indexing batches without changing thumb scrubs', async () => {
   commands.getCommitIndexStatus
-    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 200000, isComplete: false } })
-  commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 210000, isComplete: false } })
-    .mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount: 220000, isComplete: true } })
+    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 200000, totalCount: null, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'growing', indexedCount: 210000, totalCount: null, isComplete: false } })
+    .mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount: 220000, totalCount: null, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 220000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
   const scope = effectScope()
   const scroll = ref(0)
@@ -186,7 +186,7 @@ it('preserves the visible logical position through live indexing batches without
 })
 
 it('fills visible rows from partial chunks before prefetch without requesting fulfilled prefixes', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'partial', indexedCount: 50, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'partial', indexedCount: 50, totalCount: null, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 50, isComplete: true, nodes: Array.from({ length: Math.min(2, count) }, () => childCommit) } }))
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
@@ -208,7 +208,7 @@ it('fills visible rows from partial chunks before prefetch without requesting fu
 it('prioritizes a new viewport after an older partial response completes', async () => {
   let resolveOld: (value: unknown) => void = () => { throw new Error('old range not started') }
   const old = new Promise(resolve => { resolveOld = resolve })
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'same', indexedCount: 10000, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'same', indexedCount: 10000, totalCount: null, isComplete: true } })
   commands.getCommitRange.mockImplementationOnce(() => old)
     .mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 10000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit) } }))
   const scope = effectScope()
@@ -228,7 +228,7 @@ it('prioritizes a new viewport after an older partial response completes', async
 })
 
 it('refuses an empty partial response without spinning requestAnimationFrame retries', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'empty', indexedCount: 10, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'empty', indexedCount: 10, totalCount: null, isComplete: true } })
   commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'empty', start: 0, nodes: [] } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
@@ -265,8 +265,8 @@ it('publishes existing poll progress and releases only its own repository contex
 })
 
 it('does not replace its snapshot from a mismatched progress response', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'original', indexedCount: 0, isComplete: false } })
-  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'other', indexedCount: 100, isComplete: true } })
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'original', indexedCount: 0, totalCount: null, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'other', indexedCount: 100, totalCount: null, isComplete: true } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(350)
@@ -275,5 +275,108 @@ it('does not replace its snapshot from a mismatched progress response', async ()
   expect(history.snapshot.value).toBe('original')
   expect(history.indexedCount.value).toBe(0)
   expect(history.error.value).toBe('Invalid history index status')
+  scope.stop()
+})
+
+it('retains an unindexed viewport and hydrates it automatically as ingestion reaches it', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount: 10, totalCount: 10000, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount: 5010, totalCount: 10000, isComplete: false } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => ({ ...childCommit, sha: (start + offset).toString(16).padStart(40, '0') })),
+  } }))
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(80)
+  expect(history.nodes.value.size).toBe(10)
+  expect(history.totalCount.value).toBe(10000)
+  history.request(5000, 60)
+  await vi.advanceTimersByTimeAsync(80)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+  expect(history.nodes.value.has(5000)).toBe(false)
+  expect(history.error.value).toBeNull()
+  await vi.advanceTimersByTimeAsync(220)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledWith('/repo', 'growing')
+  expect(commands.getCommitRange).toHaveBeenNthCalledWith(2, '/repo', 'growing', 5000, 10)
+  expect(history.nodes.value.get(5000)?.sha).toBe((5000).toString(16).padStart(40, '0'))
+  expect(history.nodes.value.size).toBeGreaterThan(0)
+  expect(history.nodes.value.size).toBeLessThanOrEqual(INDEX_CACHE_LIMIT)
+  expect(history.error.value).toBeNull()
+  const calls = commands.getCommitRange.mock.calls
+  expect(calls.length).toBeGreaterThan(1)
+  expect(calls.every(([, , start, count]) => count > 0 && count <= 1024 && start + count <= 5010)).toBe(true)
+  scope.stop()
+})
+
+it.each([undefined, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '100', 9])('rejects invalid declared total %s without exposing a false extent', async totalCount => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'bad-total', indexedCount: 10, totalCount, isComplete: false } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(80)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(history.error.value).toBe('Invalid history index status')
+  expect(history.totalCount.value).toBeNull()
+  expect(history.indexedCount.value).toBe(0)
+  expect(commands.getCommitRange).not.toHaveBeenCalled()
+  scope.stop()
+})
+
+it('rejects a completed population mismatch and resets the prior total on context change', async () => {
+  commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'first', indexedCount: 0, totalCount: 10000, isComplete: false } })
+    .mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'second', indexedCount: 10, totalCount: 20, isComplete: true } })
+  const scope = effectScope()
+  const context = ref('first')
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), context, ref<GraphSeedFilter | null>(null)))!
+  await nextTick()
+  expect(history.totalCount.value).toBe(10000)
+  context.value = 'second'
+  await nextTick(); await nextTick()
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
+  expect(history.totalCount.value).toBeNull()
+  expect(history.snapshot.value).toBeNull()
+  expect(history.error.value).toBe('Invalid history index status')
+  scope.stop()
+})
+
+it('accepts an exact empty population without inventing history rows', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'empty', indexedCount: 0, totalCount: 0, isComplete: true } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(80)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(history.totalCount.value).toBe(0)
+  expect(history.isComplete.value).toBe(true)
+  expect(history.error.value).toBeNull()
+  expect(commands.getCommitRange).not.toHaveBeenCalled()
+  scope.stop()
+})
+
+it('preserves a logical anchor when the exact total becomes known and ingestion continues', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'discovered', indexedCount: 200000, totalCount: null, isComplete: false } })
+  commands.getCommitIndexProgress.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'discovered', indexedCount: 210000, totalCount: 1000000, isComplete: false } })
+    .mockResolvedValue({ status: 'ok', data: { snapshot: 'discovered', indexedCount: 220000, totalCount: 1000000, isComplete: false } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, nodes: Array.from({ length: count }, () => childCommit) } }))
+  const scope = effectScope()
+  const scroll = ref(0), viewport = ref(560)
+  const element = document.createElement('div')
+  const state = scope.run(() => {
+    const history = useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null))
+    const count = computed(() => (history.totalCount.value ?? history.indexedCount.value) + 2)
+    useIndexedScrollAnchor(count, viewport, scroll, ref<HTMLElement | null>(element))
+    return { history, count }
+  })!
+  await vi.advanceTimersByTimeAsync(80)
+  expect(state.history.nodes.value.size).toBeGreaterThan(0)
+  const anchor = 150000 * INDEX_ROW_HEIGHT + 7
+  scroll.value = physicalScroll(anchor, state.count.value, viewport.value)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(state.history.totalCount.value).toBe(1000000)
+  expect(state.count.value).toBe(1000002)
+  expect(logicalScroll(scroll.value, state.count.value, viewport.value)).toBeCloseTo(anchor)
+  const stable = scroll.value
+  await vi.advanceTimersByTimeAsync(300)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(2)
+  expect(state.history.indexedCount.value).toBe(220000)
+  expect(scroll.value).toBe(stable)
+  expect(element.scrollTop).toBe(stable)
   scope.stop()
 })

@@ -14,6 +14,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitOperationKind {
     Read,
+    IndexedRead,
     Refresh,
     HeavyRead,
     BackgroundRead,
@@ -22,6 +23,7 @@ pub enum GitOperationKind {
 }
 
 const READ_CAPACITY: usize = 2;
+const INDEXED_READ_CAPACITY: usize = 1;
 const HEAVY_READ_CAPACITY: usize = 1;
 const BACKGROUND_READ_CAPACITY: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
@@ -62,6 +64,7 @@ struct Inner {
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
     reads: Arc<Semaphore>,
+    indexed: Arc<Semaphore>,
     heavy: Arc<Semaphore>,
     background: Arc<Semaphore>,
     mutations: Arc<Semaphore>,
@@ -177,6 +180,7 @@ impl GitScheduler {
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
                 reads: Arc::new(Semaphore::new(READ_CAPACITY)),
+                indexed: Arc::new(Semaphore::new(INDEXED_READ_CAPACITY)),
                 heavy: Arc::new(Semaphore::new(HEAVY_READ_CAPACITY)),
                 background: Arc::new(Semaphore::new(BACKGROUND_READ_CAPACITY)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
@@ -286,6 +290,7 @@ impl GitScheduler {
         };
         let slots = match kind {
             GitOperationKind::Read | GitOperationKind::Refresh => &self.inner.reads,
+            GitOperationKind::IndexedRead => &self.inner.indexed,
             GitOperationKind::HeavyRead => &self.inner.heavy,
             GitOperationKind::BackgroundRead => &self.inner.background,
             GitOperationKind::Mutation | GitOperationKind::TransportMutation => {

@@ -298,12 +298,23 @@ export class Ci {
   }
 
   @func()
+  async historyIndexRangeBenchmark(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string, revisionLabel: string): Promise<string> {
+    if (runId.length === 0 || revisionLabel.length === 0) throw new Error('Benchmark run ID and revision label are required')
+    return this.rustToolchainContainer(source)
+      .withEnvVariable('HISTORY_BENCH_RUN_ID', runId)
+      .withEnvVariable('HISTORY_BENCH_REVISION', revisionLabel)
+      .withExec([...CARGO_SNAPSHOT, 'bench', '--locked', '-p', 'store', '--bench', 'commit_index_range'])
+      .stdout()
+  }
+
+  @func()
   async historyIndexTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'history_index::tests'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--lib', 'indexed_read_dispatch_tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'ngg', '--test', 'repository_scope_coverage'])
       .stdout()
   }

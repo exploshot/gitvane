@@ -80,24 +80,33 @@ struct AdmissionIdentity {
 }
 
 async fn identity(repo_path: String) -> Result<AdmissionIdentity, IpcError> {
-    run_git_operation(GitOperationKind::Read, move || {
-        let local = match parse_repository_endpoint(&repo_path)? {
-            RepositoryEndpoint::Local { path } => path,
-            RepositoryEndpoint::Remote { .. } => {
-                return Err(shared_errors::Error::RepositoryEndpointUnsupported {
-                    scheme: REMOTE_SCHEME,
-                })
-            }
-        };
-        let admission = log_scope_result(&local, repository_scope().admit(&local))?;
-        Ok(AdmissionIdentity {
-            local: admission.local().to_path_buf(),
-            canonical: admission.canonical().to_path_buf(),
-            common: admission.common().to_path_buf(),
-            admission,
+    identity_on(scheduler(), repo_path, GitOperationKind::Read).await
+}
+
+async fn identity_on(
+    scheduler: &GitScheduler,
+    repo_path: String,
+    kind: GitOperationKind,
+) -> Result<AdmissionIdentity, IpcError> {
+    scheduler
+        .run(kind, None, None, move |_| {
+            let local = match parse_repository_endpoint(&repo_path)? {
+                RepositoryEndpoint::Local { path } => path,
+                RepositoryEndpoint::Remote { .. } => {
+                    return Err(shared_errors::Error::RepositoryEndpointUnsupported {
+                        scheme: REMOTE_SCHEME,
+                    })
+                }
+            };
+            let admission = log_scope_result(&local, repository_scope().admit(&local))?;
+            Ok(AdmissionIdentity {
+                local: admission.local().to_path_buf(),
+                canonical: admission.canonical().to_path_buf(),
+                common: admission.common().to_path_buf(),
+                admission,
+            })
         })
-    })
-    .await
+        .await
 }
 
 pub async fn run_repository_operation<T, F>(
@@ -109,8 +118,27 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
-    let AdmissionIdentity { common: identity, admission, .. } = identity(repo_path).await?;
-    scheduler()
+    repository_operation_on(scheduler(), repo_path, kind, operation).await
+}
+
+async fn repository_operation_on<T, F>(
+    scheduler: &GitScheduler,
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
+{
+    let admission_kind = if kind == GitOperationKind::IndexedRead {
+        GitOperationKind::IndexedRead
+    } else {
+        GitOperationKind::Read
+    };
+    let AdmissionIdentity { common: identity, admission, .. } =
+        identity_on(scheduler, repo_path, admission_kind).await?;
+    scheduler
         .run(kind, Some(identity.clone()), None, move |_| {
             log_scope_result(admission.local(), repository_scope().validate(&admission))?;
             operation()
@@ -238,3 +266,7 @@ pub async fn run_repository_transport(
     };
     scheduler().run_transport(repository_scope_handle(), path, operation, credentials, job).await
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/indexed_read_dispatch.rs"]
+mod indexed_read_dispatch_tests;

@@ -1,3 +1,5 @@
+import * as graphLayout from '@/composables/useCommitGraphLayout'
+import { nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -5,14 +7,14 @@ import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vu
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
-import { INDEX_ROW_HEIGHT, logicalScroll } from '@/composables/useIndexedHistory'
+import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
 import type { CommitNode } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
+const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks() })
-afterEach(() => vi.useRealTimers())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 const TOTAL = 1_000_000
 const OLD_POSITION = 500_000
 function commitAt(index: number): CommitNode {
@@ -41,6 +43,11 @@ it('automatically reveals and hydrates an old branch target through its indexed 
       GcCommitGraphRow: { props: ['commit', 'selected'], template: '<div :data-rendered-sha="commit.sha" :data-selected="selected">{{ commit.summary }}</div>' },
     } },
   })
+  expect(wrapper.findComponent(GcCommitGraphList).exists()).toBe(false)
+  expect(wrapper.get('[data-index-row="0"]').text()).toContain(commitAt(0).summary)
+  const provisionalRows = wrapper.findAll('[data-index-row]')
+  expect(provisionalRows.length).toBeGreaterThan(0)
+  expect(provisionalRows.length).toBeLessThanOrEqual(38)
   await vi.advanceTimersByTimeAsync(120)
   expect(wrapper.findComponent(GcCommitGraphList).exists()).toBe(false)
   expect(commands.getCommitPosition).not.toHaveBeenCalled()
@@ -59,4 +66,144 @@ it('automatically reveals and hydrates an old branch target through its indexed 
   expect(hydrated.some(([node]) => (node as CommitNode).sha === target.sha)).toBe(true)
   expect(commands.getCommitRange.mock.calls.some(([, , start, count]) => start <= OLD_POSITION && start + count > OLD_POSITION)).toBe(true)
   expect(commands.getCommitRange.mock.calls.every(([, , , count]) => count <= 1024)).toBe(true)
+})
+
+it('shows the known full track before ingestion and hydrates a scrubbed skeleton without another scroll', async () => {
+  let indexedCount = 0
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } })
+  commands.getCommitIndexProgress.mockImplementation(async () => ({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } }))
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'tab-growing', seedFilter: null,
+      commits: [commitAt(0)], refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true, GcCommitGraphList: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+  expect(wrapper.findComponent(GcCommitGraphList).exists()).toBe(false)
+  expect(wrapper.get('[data-index-row="0"]').text()).toContain(commitAt(0).summary)
+  expect(wrapper.findAll('[data-index-row]')).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(80)
+  expect(wrapper.findComponent(GcCommitGraphList).exists()).toBe(false)
+  expect(wrapper.get('[data-index-row="0"]').text()).toContain(commitAt(0).summary)
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  surface.element.scrollTop = physicalScroll(OLD_POSITION * INDEX_ROW_HEIGHT, TOTAL, 560)
+  await surface.trigger('scroll')
+  await vi.advanceTimersByTimeAsync(80)
+  const priorScroll = surface.element.scrollTop
+  expect(wrapper.get(`[data-index-row="${OLD_POSITION}"]`).attributes('aria-label')).toBe('Loading commit')
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitRange).not.toHaveBeenCalled()
+  indexedCount = OLD_POSITION + 100
+  await vi.advanceTimersByTimeAsync(220)
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(1)
+  expect(wrapper.get(`[data-index-row="${OLD_POSITION}"]`).text()).toContain(commitAt(OLD_POSITION).summary)
+  expect(surface.element.scrollTop).toBe(priorScroll)
+  expect(logicalScroll(surface.element.scrollTop, TOTAL, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(OLD_POSITION)
+  const calls = commands.getCommitRange.mock.calls
+  expect(calls.length).toBeGreaterThan(0)
+  expect(calls.every(([, , start, count]) => start + count <= indexedCount && count <= 1024)).toBe(true)
+})
+
+it('lays out only provisional viewport rows while the durable index status is pending', async () => {
+  let resolveStatus: (value: unknown) => void = () => { throw new Error('status request did not start') }
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  const layout = vi.spyOn(graphLayout, 'computeCommitGraphLayout')
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'provisional', seedFilter: null,
+      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)),
+      refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], emits: ['select'], template: '<button :data-rendered-sha="commit.sha" @click="$emit(\'select\')">{{ commit.summary }}</button>' },
+    } },
+  })
+  await nextTick()
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(wrapper.findComponent(GcCommitGraphList).exists()).toBe(false)
+  expect(wrapper.get('[data-index-row="0"]').text()).toContain(commitAt(0).summary)
+  const mounted = wrapper.findAll('[data-index-row]')
+  expect(mounted.length).toBeGreaterThan(0)
+  expect(mounted.length).toBeLessThanOrEqual(38)
+  expect(layout.mock.calls.length).toBeGreaterThan(0)
+  expect(layout.mock.calls.every(([commits]) => commits.length <= 38)).toBe(true)
+  await wrapper.get('[data-index-row="0"]').trigger('click')
+  expect(wrapper.emitted('select')).toEqual([[commitAt(0).sha]])
+  expect(wrapper.emitted('hydrate')).toEqual([[commitAt(0)]])
+  resolveStatus({ status: 'ok', data: { snapshot: 'ready', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  await vi.advanceTimersByTimeAsync(120)
+  expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(0)
+  expect(wrapper.get('[data-index-row="0"]').text()).toContain(commitAt(0).summary)
+  expect(wrapper.findAll('[data-index-row]')).toHaveLength(mounted.length)
+  expect(layout.mock.calls.every(([commits]) => commits.length <= 38)).toBe(true)
+})
+
+it('reveals an offscreen provisional SHA with worktree offsets and hands off to durable position lookup', async () => {
+  let resolveStatus: (value: unknown) => void = () => { throw new Error('status did not start') }
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
+  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: 4000 })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  const worktrees = [
+    { path: '/repo', headOid: commitAt(0).sha, branchName: 'main', changeCount: 1, isCurrent: true },
+    { path: '/worker', headOid: commitAt(3).sha, branchName: 'topic', changeCount: 2, isCurrent: false },
+  ]
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'provisional-worktrees', seedFilter: null,
+      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)),
+      refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+  await nextTick()
+  const worktreeRows = wrapper.findAll('[data-uncommitted-row]')
+  expect(worktreeRows).toHaveLength(worktrees.length)
+  expect(worktreeRows.length).toBeGreaterThan(0)
+  expect(wrapper.get('[data-index-row="2"]').text()).toContain(commitAt(0).summary)
+  await wrapper.get('[data-index-row="1"]').trigger('click')
+  expect(wrapper.emitted('inspectWorktree')).toEqual([['/worker']])
+  await wrapper.setProps({ selectedSha: commitAt(4000).sha, revealTarget: { kind: 'commit', sha: commitAt(4000).sha } })
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitPosition).not.toHaveBeenCalled()
+  expect(wrapper.get('[data-index-row="4002"]').text()).toContain(commitAt(4000).summary)
+  expect(wrapper.findComponent(GcCommitGraphList).exists()).toBe(false)
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  expect(logicalScroll(surface.element.scrollTop, 5002, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(4001)
+  surface.element.scrollTop = physicalScroll(500 * INDEX_ROW_HEIGHT, 5002, 560)
+  await surface.trigger('scroll')
+  const manualScroll = surface.element.scrollTop
+  expect(wrapper.get('[data-index-row="502"]').text()).toContain(commitAt(500).summary)
+  await wrapper.setProps({ commits: [...wrapper.props('commits')], worktrees: [...worktrees] })
+  expect(surface.element.scrollTop).toBe(manualScroll)
+  expect(wrapper.get('[data-index-row="502"]').text()).toContain(commitAt(500).summary)
+  expect(wrapper.find('[data-index-row="4002"]').exists()).toBe(false)
+  resolveStatus({ status: 'ok', data: { snapshot: 'durable', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'durable', commitAt(4000).sha)
+  expect(wrapper.get('[data-index-row="4002"]').text()).toContain(commitAt(4000).summary)
+  expect(logicalScroll(surface.element.scrollTop, TOTAL + worktrees.length, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(4001)
+  const hydrated = wrapper.emitted('hydrate') ?? []
+  expect(hydrated.length).toBeGreaterThan(0)
+  expect(hydrated.some(([node]) => (node as CommitNode).sha === commitAt(4000).sha)).toBe(true)
 })

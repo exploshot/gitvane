@@ -48,6 +48,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let progressPath: string | null = null
   const nodes = shallowRef(new Map<number, CommitNode>())
   const indexedCount = ref(0)
+  const totalCount = ref<number | null>(null)
   const isComplete = ref(false)
   const snapshot = ref<string | null>(null)
   const statusError = ref<string | null>(null)
@@ -143,7 +144,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (owned !== generation || disposed) return
       if (result.status === 'error') { statusError.value = result.error.message; retryStatus(owned); return }
       const value = result.data
-      if (token !== null && value.snapshot !== token || !Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean') {
+      if (token !== null && value.snapshot !== token || !Number.isSafeInteger(value.indexedCount) || value.indexedCount < 0 || typeof value.snapshot !== 'string' || typeof value.isComplete !== 'boolean'
+        || (value.totalCount !== null && (!Number.isSafeInteger(value.totalCount) || value.totalCount < value.indexedCount
+          || (value.isComplete && value.totalCount !== value.indexedCount)))) {
         statusError.value = INDEX_COPY.invalidStatus
         if (progressPath !== null) progress.fail(progressPath, progressOwner)
         return
@@ -152,10 +155,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       statusError.value = null
       if (snapshot.value !== value.snapshot) nodes.value = new Map()
       snapshot.value = value.snapshot
+      totalCount.value = value.totalCount
       indexedCount.value = value.indexedCount
       isComplete.value = value.isComplete
-      const total = typeof value.totalCount === 'number' && Number.isSafeInteger(value.totalCount) && value.totalCount > 0 ? value.totalCount : null
-      progress.update(repo, progressOwner, value.indexedCount, total, value.isComplete)
+      progress.update(repo, progressOwner, value.indexedCount, value.totalCount, value.isComplete)
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
@@ -172,7 +175,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
-    nodes.value = new Map(); snapshot.value = null; indexedCount.value = 0; isComplete.value = false; statusError.value = null; rangeError.value = null; statusFailures = 0
+    nodes.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusFailures = 0
     desired = { first: 0, count: 60 }
     void status(generation, retryFailed)
   }
@@ -187,5 +190,5 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, indexedCount, isComplete, snapshot, error, request, restart, retry }
+  return { nodes, indexedCount, totalCount, isComplete, snapshot, error, request, restart, retry }
 }

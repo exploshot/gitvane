@@ -1065,7 +1065,7 @@ pub async fn get_commit_index_progress(
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
 ) -> Result<HistoryIndexStatus, IpcError> {
     let service = Arc::clone(history.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+    run_repository_operation(repo_path.clone(), GitOperationKind::IndexedRead, move || {
         service.progress(&repo_path, &snapshot)
     })
     .await
@@ -1097,7 +1097,7 @@ pub async fn get_commit_range(
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
 ) -> Result<CommitRange, IpcError> {
     let service = Arc::clone(history.inner());
-    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+    run_repository_operation(repo_path.clone(), GitOperationKind::IndexedRead, move || {
         service.range(&repo_path, &snapshot, start, count)
     })
     .await

@@ -354,3 +354,138 @@ fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadata() {
         .contains(INDEX_STOPPED));
     service.shutdown();
 }
+
+#[tokio::test]
+async fn full_solo_full_history_indexes_remain_isolated_across_warm_database_reopen() {
+    let root = tempfile::tempdir().expect("repository directory");
+    let path = root.path().canonicalize().expect("canonical repository");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Filter fixture"]);
+    git(&path, &["config", "user.email", "filter@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "shared root"]);
+    git(&path, &["branch", "side"]);
+    git(&path, &["commit", "--allow-empty", "-m", "main one"]);
+    git(&path, &["commit", "--allow-empty", "-m", "main two"]);
+    git(&path, &["checkout", "side"]);
+    git(&path, &["commit", "--allow-empty", "-m", "side exclusive"]);
+    git(&path, &["checkout", "main"]);
+    let oid = |revision: &str| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&path)
+            .args(["rev-parse", "--verify", revision])
+            .output()
+            .expect("fixture commit");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let sha = String::from_utf8(output.stdout).expect("fixture SHA text").trim().to_owned();
+        assert_eq!(sha.len(), 40);
+        assert!(sha.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        sha
+    };
+    let shared = oid("main~2");
+    let exclusive = oid("side");
+    let solo_expected =
+        std::collections::BTreeSet::from([shared.clone(), oid("main~1"), oid("main")]);
+    let mut full_expected = solo_expected.clone();
+    assert!(full_expected.insert(exclusive.clone()));
+    assert_eq!(solo_expected.len(), 3);
+    assert_eq!(full_expected.len(), 4);
+    crate::ipc::dispatch::grant_repository_identity(
+        crate::ipc::dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        crate::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant repository");
+    let repo = path.to_str().expect("repository text").to_owned();
+    let solo =
+        GraphSeedFilter { hidden_refs: vec![], solo_ref: Some("refs/heads/main".to_owned()) };
+    let database = tempfile::tempdir().expect("store directory");
+    let database_path = database.path().join("state.redb");
+    let mut prior_namespaces: std::collections::BTreeMap<String, (String, u64)> =
+        std::collections::BTreeMap::new();
+    let mut expected_full_token: Option<String> = None;
+    let mut expected_solo_token: Option<String> = None;
+    for reopened in [false, true] {
+        let db = Arc::new(store::open_or_create(&database_path).expect("open durable store"));
+        let service = HistoryIndexService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
+        if reopened {
+            assert_eq!(prior_namespaces.len(), 2);
+            for (key, (token, population)) in &prior_namespaces {
+                let durable = store::get_commit_index_status(&db, key)
+                    .expect("read retained namespace")
+                    .expect("retained metadata");
+                assert_eq!(&durable.snapshot, token);
+                assert_eq!(&durable.indexed_count, population);
+                assert!(durable.is_complete);
+                assert!(service.range(&repo, token, 0, 10).is_err());
+            }
+        }
+        for (step, filter) in [None, Some(solo.clone()), None].into_iter().enumerate() {
+            let is_solo = filter.is_some();
+            let expected = if is_solo { &solo_expected } else { &full_expected };
+            let snapshot =
+                git_engine::capture_commit_history_snapshot(&repo, filter.as_ref(), || Ok(()))
+                    .expect("filtered snapshot");
+            let token = snapshot.identity().to_owned();
+            let retained =
+                if is_solo { &mut expected_solo_token } else { &mut expected_full_token };
+            if let Some(previous) = retained.as_ref() {
+                assert_eq!(&token, previous);
+            } else {
+                *retained = Some(token.clone());
+            }
+            let admission =
+                crate::ipc::dispatch::admit_history(repo.clone()).await.expect("history admission");
+            let initial = service
+                .start(repo.clone(), filter, snapshot, admission, false)
+                .expect("start selected history");
+            assert_eq!(initial.snapshot, token);
+            if reopened || step == 2 {
+                assert!(initial.is_complete, "warm rows must be immediately reusable");
+                assert_eq!(initial.indexed_count, expected.len() as u64);
+            }
+            assert!(!service.entries.lock().expect("entries").is_empty());
+            settled(&service).await;
+            let progress = service.progress(&repo, &token).expect("selected progress");
+            assert!(progress.is_complete);
+            assert_eq!(progress.indexed_count, expected.len() as u64);
+            let range = service.range(&repo, &token, 0, 10).expect("selected range");
+            assert_eq!(range.snapshot, token);
+            assert!(range.is_complete);
+            assert_eq!(range.nodes.len(), expected.len());
+            let actual: std::collections::BTreeSet<_> =
+                range.nodes.iter().map(|node| node.sha.clone()).collect();
+            assert_eq!(&actual, expected);
+            assert!(actual.contains(&shared));
+            assert_eq!(actual.contains(&exclusive), !is_solo);
+            let position = service
+                .position(&repo, &token, &exclusive, || Ok(()))
+                .expect("snapshot scoped position");
+            assert_eq!(position.is_some(), !is_solo);
+        }
+        assert_ne!(expected_full_token, expected_solo_token);
+        let namespaces: std::collections::BTreeMap<_, _> = {
+            let entries = service.entries.lock().expect("retained entries");
+            assert_eq!(entries.len(), 2);
+            entries
+                .iter()
+                .map(|(key, entry)| {
+                    let status = store::get_commit_index_status(&db, key)
+                        .expect("namespace status")
+                        .expect("namespace metadata");
+                    assert_eq!(status.snapshot, entry.snapshot);
+                    assert!(status.is_complete);
+                    (key.clone(), (entry.snapshot.clone(), status.indexed_count))
+                })
+                .collect()
+        };
+        assert_eq!(namespaces.len(), 2);
+        if reopened {
+            assert_eq!(namespaces, prior_namespaces);
+        }
+        prior_namespaces = namespaces;
+        service.shutdown();
+        drop(service);
+        drop(db);
+    }
+}

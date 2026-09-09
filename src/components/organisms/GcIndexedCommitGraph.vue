@@ -4,7 +4,6 @@ import { computed, nextTick, ref, toRef, watch } from 'vue'
 import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { INDEX_COPY } from '@/constants/indexedHistory'
-import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
@@ -39,7 +38,7 @@ const scroll = ref(0)
 const viewport = ref(560)
 const focused = ref(0)
 const activeRefSha = ref<string | null>(null)
-const count = computed(() => (history.indexedCount.value || props.commits.length) + props.worktrees.length)
+const count = computed(() => (history.totalCount.value ?? (history.indexedCount.value || props.commits.length)) + props.worktrees.length)
 useIndexedScrollAnchor(count, viewport, scroll, container)
 const track = computed(() => Math.min(count.value * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT))
 const logical = computed(() => logicalScroll(scroll.value, count.value, viewport.value))
@@ -89,6 +88,16 @@ function revealRow(index: number): void {
   if (container.value !== null) container.value.scrollTop = scroll.value
   history.request(Math.max(0, index - props.worktrees.length - 1), visibleCount.value)
 }
+let provisionalReveal: { target: GraphRevealTarget; context: string; repository: string | null } | null = null
+watch([revealSha, () => props.commits, () => props.worktrees, history.indexedCount, container, () => props.contextKey, () => props.repositoryKey], ([target]) => {
+  if (provisionalReveal !== null && (provisionalReveal.target !== target
+    || provisionalReveal.context !== props.contextKey || provisionalReveal.repository !== props.repositoryKey)) provisionalReveal = null
+  if (target === null || history.indexedCount.value !== 0 || container.value === null || provisionalReveal !== null) return
+  const index = props.commits.findIndex(node => node.sha === target.sha)
+  if (index < 0) return
+  revealRow(index + props.worktrees.length)
+  provisionalReveal = { target, context: props.contextKey, repository: props.repositoryKey }
+}, { immediate: true })
 useIndexedCommitReveal(toRef(props, 'repositoryKey'), history.snapshot, history.indexedCount, history.isComplete, revealSha,
   index => revealRow(index + props.worktrees.length), message => {
     const key = `history-reveal:${props.repositoryKey}`
@@ -141,8 +150,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <GcCommitGraphList v-if="history.indexedCount.value === 0 && commits.length > 0" suppress-reveal-notice :reveal-target="revealTarget" :commits="commits" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktrees="worktrees" :selected-worktree="selectedWorktree" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @select="emit('select', $event)" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)" @scrollbar-width="emit('scrollbarWidth', $event)" />
-    <div v-else ref="container" data-ui="indexed-history-scroll" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" @scroll="scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus">
+    <div ref="container" data-ui="indexed-history-scroll" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" @scroll="scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus">
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
         <GcCommitGraphCanvas v-for="segment in graphSegments" :key="segment.start" class="absolute z-[1] pointer-events-none" :rows="segment.rows" :edge-rows="segment.rows" :row-offset="segment.start" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + segment.start * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />
         <template v-for="row in rows" :key="`${history.snapshot.value}:${row.index}`">

@@ -182,3 +182,10 @@ daemon-bundle: gate-lock-acquire
 	test -s "$$temporary/bundle/manifest.json"; \
 	if [ -e "dist/daemon-bundles/$$DAEMON_TARGET" ]; then mv "dist/daemon-bundles/$$DAEMON_TARGET" "$$temporary/previous"; fi; \
 	mv "$$temporary/bundle" "dist/daemon-bundles/$$DAEMON_TARGET"
+
+export HISTORY_BENCH_RUN_ID HISTORY_BENCH_REVISION
+.PHONY: bench-history-index-range
+bench-history-index-range: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	test -n "$$HISTORY_BENCH_RUN_ID" && test -n "$$HISTORY_BENCH_REVISION" || exit 2; \
+	$(DAGGER_RUN) history-index-range-benchmark --source=. --run-id="$$HISTORY_BENCH_RUN_ID" --revision-label="$$HISTORY_BENCH_REVISION"

@@ -67,6 +67,7 @@ fn missing_runtime_returns_a_typed_error_before_executing() {
 async fn queued_headless_job_cancellation_keeps_the_closure_unexecuted() {
     assert_queued_cancellation(GitOperationKind::HeavyRead).await;
     assert_queued_cancellation(GitOperationKind::BackgroundRead).await;
+    assert_queued_cancellation(GitOperationKind::IndexedRead).await;
 }
 
 async fn assert_queued_cancellation(kind: GitOperationKind) {
@@ -173,4 +174,71 @@ async fn worker_failure_is_typed_and_retains_a_terminal_job_record() {
         .await;
     assert!(matches!(result, Err(Error::Ipc { .. })));
     assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Failed { .. }));
+}
+
+#[tokio::test]
+async fn indexed_read_keeps_ordinary_reads_available_and_observes_shutdown() {
+    let scheduler = GitScheduler::default();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::IndexedRead, None, Some(job("indexed-held")), move |context| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                context.checkpoint()
+            })
+            .await
+    });
+    let started = tokio::time::timeout(DEADLINE, started).await;
+    let ordinary = tokio::time::timeout(
+        DEADLINE,
+        scheduler.run(GitOperationKind::Read, None, None, |_| Ok(17_u32)),
+    )
+    .await;
+    let shutdown = scheduler.shutdown();
+    let _ = release.send(());
+    let result = held.await;
+    started.unwrap().unwrap();
+    assert_eq!(ordinary.expect("ordinary read must not wait for indexed worker").unwrap(), 17);
+    shutdown.unwrap();
+    assert!(matches!(result.unwrap(), Err(Error::JobCancelled { .. })));
+}
+
+#[tokio::test]
+async fn indexed_reads_preserve_global_admission_limits() {
+    let scheduler = GitScheduler::new(workspace_runtime::jobs::SchedulerLimits {
+        admitted: 1,
+        records: 8,
+        result_bytes: 1024,
+    })
+    .unwrap();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(GitOperationKind::Read, None, None, move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE * 3).unwrap();
+                Ok(())
+            })
+            .await
+    });
+    let started = tokio::time::timeout(DEADLINE, started).await;
+    let called = Arc::new(AtomicBool::new(false));
+    let executed = Arc::clone(&called);
+    let indexed = scheduler
+        .run(GitOperationKind::IndexedRead, None, None, move |_| {
+            executed.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+    let _ = release.send(());
+    let result = held.await;
+    started.unwrap().unwrap();
+    result.unwrap().unwrap();
+    assert!(matches!(indexed, Err(Error::SchedulerSaturated { queued: 1, capacity: 1 })));
+    assert!(!called.load(Ordering::SeqCst));
 }

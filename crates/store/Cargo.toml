@@ -34,3 +34,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros"] }
 diesel = { workspace = true }
 diesel_migrations = { workspace = true }
+
+[[bench]]
+name = "commit_index_range"
+harness = false

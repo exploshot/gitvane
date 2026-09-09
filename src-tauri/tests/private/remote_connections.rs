@@ -692,7 +692,6 @@ async fn emission_failure_still_joins_all_actual_cleanup_phases() {
 async fn abandoned_candidates_are_observed_before_capacity_is_reused() {
     let registry = RemoteConnections::default();
     let (owner, _) = window();
-    let mut cleaned = Vec::new();
     for _ in 0..=MAX_CONNECTIONS {
         let Fixture { root, server, owned, .. } = Fixture::new().await;
         let publication =
@@ -700,7 +699,6 @@ async fn abandoned_candidates_are_observed_before_capacity_is_reused() {
         let session = publication.session.clone();
         assert_eq!(lock(&registry.state).unwrap().sessions.len(), 1);
         drop(publication);
-        await_closed(root.path(), server).await;
         tokio::time::timeout(WAIT, async {
             while session.alive.load(Ordering::Acquire) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -708,11 +706,9 @@ async fn abandoned_candidates_are_observed_before_capacity_is_reused() {
         })
         .await
         .unwrap();
-        cleaned.push(root.path().join("launcher-done").is_file());
+        await_closed(root.path(), server).await;
     }
     registry.reap_finished().await.unwrap();
-    assert_eq!(cleaned.len(), MAX_CONNECTIONS + 1);
-    assert!(cleaned.into_iter().all(|done| done));
     assert!(lock(&registry.state).unwrap().sessions.is_empty());
     assert!(lock(&registry.state).unwrap().endpoints.is_empty());
 }

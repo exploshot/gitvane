@@ -326,9 +326,19 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     let home = fixture.root.join("home");
     let neighbor = home.join("unrelated-stage-neighbor");
     fs::write(&neighbor, ARTIFACT).unwrap();
+    let cache = home.join(".cache");
+    fs::create_dir(&cache).unwrap();
+    let cache_sentinel = cache.join("unrelated-cache-entry");
+    fs::write(&cache_sentinel, ARTIFACT).unwrap();
+    let cache_inode = fs::symlink_metadata(&cache_sentinel).unwrap().ino();
     let original_entries: BTreeSet<_> =
         fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(original_entries.len(), 2);
+    let expected_original: BTreeSet<_> = [".gitvane", ".cache", "unrelated-stage-neighbor"]
+        .into_iter()
+        .map(std::ffi::OsString::from)
+        .collect();
+    assert_eq!(original_entries.len(), 3);
+    assert_eq!(original_entries, expected_original);
     let installed_inode = fs::symlink_metadata(fixture.receipt.executable_path()).unwrap().ino();
     let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
     assert!(!image.is_empty());
@@ -348,9 +358,7 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     let shim = fixture.root.join("staging-ssh");
     let hosts = fixture.root.join("staging-known-hosts");
     fs::write(&hosts, b"fixture host-key population\n").unwrap();
-    let execution_cache = fixture.root.join("execution-cache");
-    fs::create_dir(&execution_cache).unwrap();
-    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nXDG_CACHE_HOME='{}' HOME='{}' exec /bin/sh -c \"$remote\"\n", execution_cache.to_str().unwrap(), home.to_str().unwrap())).unwrap();
+    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nHOME='{}' exec /bin/sh -c \"$remote\"\n", home.to_str().unwrap())).unwrap();
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
     let intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
@@ -394,6 +402,8 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     let remaining: BTreeSet<_> =
         fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(remaining, original_entries);
+    assert_eq!(fs::read(&cache_sentinel).unwrap(), ARTIFACT);
+    assert_eq!(fs::symlink_metadata(&cache_sentinel).unwrap().ino(), cache_inode);
     assert_eq!(fs::read(&neighbor).unwrap(), ARTIFACT);
     assert_eq!(fs::read(fixture.root.join("unrelated-artifact")).unwrap(), ARTIFACT);
     assert_eq!(fs::read(bundle.join("gitvane-daemon")).unwrap(), artifact.bytes());

@@ -105,10 +105,7 @@ async fn cancelled_before_complete_receipt_never_deletes_unconfirmed_runtime() {
 async fn cancelled_after_confirmed_launch_joins_owned_eof_rollback() {
     let fixture = Fixture::new("normal", HELPER);
     let staged = fixture.staged().await;
-    let original = fs::read_to_string(&fixture.config.ssh_binary).unwrap();
-    let gate = format!("case \"$remote\" in *'rmdir -- '* ) printf ready > '{0}/cleanup-ready'; n=0; while [ ! -f '{0}/release' ] && [ \"$n\" -lt 1500 ]; do sleep 0.01; n=$((n+1)); done;; esac\n",fixture.root.path().display());
-    fs::write(&fixture.config.ssh_binary, original.replace("HOME=", &format!("{gate}HOME=")))
-        .unwrap();
+    fs::write(fixture.root.path().join("shim-cleanup-gate"), b"armed").unwrap();
     let intent = fixture.config.intent.clone();
     let task = tokio::spawn(prepare_and_launch(staged, intent));
     fixture.marker("cleanup-ready").await;

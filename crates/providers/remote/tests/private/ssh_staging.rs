@@ -86,11 +86,14 @@ async fn closed_result_receiver_joins_actual_staged_owner_cleanup() {
     let artifact = Arc::new(
         crate::verify_daemon_artifact_bundle(&bundle, target, env!("CARGO_PKG_VERSION")).unwrap(),
     );
-    let shim = root.path().join("fake-ssh");
-    fs::write(&shim, format!("#!/bin/sh\nfor argument do remote=$argument; done\nHOME={} exec /bin/sh -c \"$remote\"\n",quote(home.to_str().unwrap()))).unwrap();
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    let known_hosts = root.path().join("known_hosts");
+    fs::write(&known_hosts, b"populated fixture host key\n").unwrap();
     let mut trust = trust();
-    trust.executable = shim;
+    trust.executable = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/ssh-shim.sh"
+    ));
+    trust.known_hosts = known_hosts;
     let uid = rustix::process::geteuid().as_raw();
     let capabilities = SshHostCapabilities {
         trust,

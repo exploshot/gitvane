@@ -1,7 +1,6 @@
 use super::{SshTunnel, SshTunnelConfig};
 use shared_errors::{RemoteConnectError, SshTunnelError};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -9,14 +8,11 @@ use std::time::Duration;
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 const HELPER_LIMIT_SECONDS: u64 = 30;
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 
 struct StderrHolder {
     root: tempfile::TempDir,
     child: tokio::process::Child,
-}
-
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
 }
 
 async fn exists(path: &Path) {
@@ -102,9 +98,8 @@ time.sleep({HELPER_LIMIT_SECONDS})
         ),
     )
     .unwrap();
-    let binary = root.path().join("ssh");
-    fs::write(&binary, format!("#!/bin/sh\nexec python3 {} \"$@\"\n", quote(&helper))).unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(root.path().join("shim-python"), helper.to_str().unwrap()).unwrap();
+    let binary = PathBuf::from(SSH_SHIM);
     let result = tokio::time::timeout(
         WAIT,
         SshTunnel::open_owned(SshTunnelConfig {

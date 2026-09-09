@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 pub struct Fixture {
     pub root: tempfile::TempDir,
     pub config: SshStagingConfig,
@@ -50,9 +51,7 @@ impl Fixture {
         let artifact = Arc::new(
             verify_daemon_artifact_bundle(&bundle, target, env!("CARGO_PKG_VERSION")).unwrap(),
         );
-        let ssh_binary = root.path().join("ssh");
-        fs::write(&ssh_binary, format!("#!/bin/sh\nfor argument do remote=$argument; done\nprintf '%s\\n' \"$remote\" >> {}\nHOME={} exec /bin/sh -c \"$remote\"\n", quote(&root.path().join("commands")), quote(&home))).unwrap();
-        fs::set_permissions(&ssh_binary, fs::Permissions::from_mode(0o700)).unwrap();
+        let ssh_binary = PathBuf::from(SSH_SHIM);
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"populated fixture host\n").unwrap();
         let intent = decode_remote_connect_intent(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"Fixture","path":repo}})).unwrap()).unwrap();

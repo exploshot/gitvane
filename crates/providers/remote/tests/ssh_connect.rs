@@ -86,9 +86,6 @@ impl ReadHandler for Handler {
         Ok(request.params.value)
     }
 }
-fn quote(path: &std::path::Path) -> String {
-    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
-}
 fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
     assert_eq!(grant().unwrap().as_str(), GRANT);
     let target = match std::env::consts::ARCH {
@@ -104,13 +101,12 @@ fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
         )
         .unwrap(),
     );
-    let original = fs::read_to_string(&fixture.config.ssh_binary).unwrap();
-    let injection=format!("previous=; forward=; for argument do if [ \"$previous\" = -L ]; then forward=$argument; fi; previous=$argument; done\nif [ -n \"$forward\" ]; then FIXTURE_ACTION=tunnel FIXTURE_FORWARD=\"$forward\" FIXTURE_ROOT={} exec {} --exact '{}' --ignored --nocapture >/dev/null; fi\n",quote(fixture.root.path()),quote(&std::env::current_exe().unwrap()),HELPER);
     fs::write(
-        &fixture.config.ssh_binary,
-        original.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{injection}"), 1),
+        fixture.root.path().join("shim-executable"),
+        std::env::current_exe().unwrap().to_str().unwrap(),
     )
     .unwrap();
+    fs::write(fixture.root.path().join("shim-forward-helper"), HELPER).unwrap();
     SshConnectConfig {
         ssh_binary: fixture.config.ssh_binary.clone(),
         known_hosts: fixture.config.known_hosts.clone(),

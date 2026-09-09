@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use providers_remote::{SshTunnel, SshTunnelConfig};
@@ -10,8 +10,10 @@ use shared_errors::SshTunnelError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const DEADLINE: Duration = Duration::from_secs(5);
-const FIXTURE_ROOT: &str = "GITVANE_SSH_FIXTURE_ROOT";
-const FIXTURE_MODE: &str = "GITVANE_SSH_FIXTURE_MODE";
+const FIXTURE_ROOT: &str = "GITVANE_FIXTURE_ROOT";
+const FIXTURE_MODE: &str = "GITVANE_FIXTURE_MODE";
+const HELPER: &str = "ssh_process_helper";
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -22,16 +24,16 @@ struct Fixture {
 impl Fixture {
     fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let binary = root.path().join("fake-ssh");
+        let binary = PathBuf::from(SSH_SHIM);
         let known_hosts = root.path().join("known_hosts");
         std::fs::write(&known_hosts, "fixture-host-key\n").unwrap();
-        let executable = std::env::current_exe().unwrap();
-        let script = format!(
-            "#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\n{FIXTURE_ROOT}={} {FIXTURE_MODE}={} exec {} --exact ssh_process_helper --ignored --nocapture\n",
-            quote(&root.path().join("argv")), quote(root.path()), quote(Path::new(mode)), quote(&executable)
-        );
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(
+            root.path().join("shim-executable"),
+            std::env::current_exe().unwrap().to_str().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(root.path().join("shim-helper"), HELPER).unwrap();
+        std::fs::write(root.path().join("shim-mode"), mode).unwrap();
         Self { root, binary, known_hosts }
     }
 
@@ -63,10 +65,6 @@ impl Fixture {
         let forwarding = args.windows(2).find(|pair| pair[0] == "-L").unwrap();
         PathBuf::from(forwarding[1].split_once(':').unwrap().0)
     }
-}
-
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
 }
 
 #[test]

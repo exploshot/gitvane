@@ -2,7 +2,6 @@
 
 use std::io::Write;
 use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,8 +12,14 @@ use shared_types::daemon_probe::{
     DaemonProbeIdentity, DAEMON_PROBE_PRODUCT, DAEMON_PROBE_SCHEMA_VERSION, MAX_DAEMON_PROBE_BYTES,
 };
 
-const ROOT_ENV: &str = "GITVANE_SSH_PROBE_ROOT";
-const MODE_ENV: &str = "GITVANE_SSH_PROBE_MODE";
+const ROOT_ENV: &str = "GITVANE_FIXTURE_ROOT";
+const MODE_ENV: &str = "GITVANE_FIXTURE_MODE";
+const HELPER: &str = "ssh_probe_helper";
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+const DAEMON_PROBE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/daemon-probe.sh");
+const NOT_EXECUTABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/not-executable");
+const ABSENT_INTERPRETER: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/absent-interpreter.sh");
 const DEADLINE: Duration = Duration::from_secs(15);
 const SHORT_DEADLINE: Duration = Duration::from_secs(2);
 const STDERR_LIMIT: usize = 16 * 1024;
@@ -52,18 +57,20 @@ impl Drop for Fixture {
 impl Fixture {
     fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let binary = root.path().join("fake-ssh");
+        let binary = PathBuf::from(SSH_SHIM);
         let known_hosts = root.path().join("known_hosts");
         let remote_binary = root.path().join("daemon");
         std::fs::write(&known_hosts, "fixture key\n").unwrap();
         std::fs::write(root.path().join("identity"), serde_json::to_vec(&identity()).unwrap())
             .unwrap();
-        let script = format!(
-            "#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\n{ROOT_ENV}={} {MODE_ENV}={} exec {} --exact ssh_probe_helper --ignored --nocapture 3>&1 1>/dev/null\n",
-            quote(&root.path().join("argv")), quote(root.path()), quote(Path::new(mode)), quote(&std::env::current_exe().unwrap()),
-        );
-        std::fs::write(&binary, script).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(
+            root.path().join("shim-executable"),
+            std::env::current_exe().unwrap().to_str().unwrap(),
+        )
+        .unwrap();
+        std::fs::write(root.path().join("shim-helper"), HELPER).unwrap();
+        std::fs::write(root.path().join("shim-mode"), mode).unwrap();
+        std::fs::write(root.path().join("shim-descriptor"), b"armed").unwrap();
         Self { root, binary, known_hosts, remote_binary }
     }
 
@@ -90,10 +97,14 @@ impl Fixture {
         arguments
     }
 
-    fn daemon(&self, contents: &str, mode: u32) {
-        std::fs::write(&self.remote_binary, contents).unwrap();
-        std::fs::set_permissions(&self.remote_binary, std::fs::Permissions::from_mode(mode))
-            .unwrap();
+    fn daemon_output(&mut self, contents: &str) {
+        std::fs::write(self.root.path().join("daemon-output"), contents).unwrap();
+        self.remote_binary = PathBuf::from(DAEMON_PROBE);
+    }
+
+    fn daemon_exit(&mut self, code: i32) {
+        std::fs::write(self.root.path().join("daemon-exit"), code.to_string()).unwrap();
+        self.remote_binary = PathBuf::from(DAEMON_PROBE);
     }
 }
 
@@ -171,9 +182,9 @@ fn ssh_probe_helper() {
 
 #[tokio::test]
 async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
-    let fixture = Fixture::new("shell");
+    let mut fixture = Fixture::new("shell");
     let json = serde_json::to_string(&identity()).unwrap();
-    fixture.daemon(&format!("#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --probe ] || exit 2\nprintf '%s\\n' '{json}'\n"), 0o700);
+    fixture.daemon_output(&format!("{json}\n"));
     let result = probe_daemon(fixture.config(), identity()).await.unwrap();
     assert_eq!(result.state, DaemonProbeState::Compatible { identity: identity() });
     let args = fixture.arguments();
@@ -202,31 +213,31 @@ async fn compatible_probe_uses_fixed_command_and_strict_ssh_options() {
     assert!(remote.ends_with(&format!(
         " sh {} {}",
         quote(&fixture.remote_binary),
-        quote(fixture.root.path())
+        quote(fixture.remote_binary.parent().unwrap())
     )));
     assert!(!fixture.root.path().join("gitvane.sock").exists());
 }
 
 #[tokio::test]
 async fn fixed_shell_distinguishes_absence_permissions_symlinks_and_exec_errors() {
-    let fixture = Fixture::new("shell");
+    let mut fixture = Fixture::new("shell");
     assert_eq!(
         probe_daemon(fixture.config(), identity()).await.unwrap().state,
         DaemonProbeState::Missing
     );
-    fixture.daemon("#!/bin/sh\nexit 127\n", 0o600);
+    fixture.remote_binary = PathBuf::from(NOT_EXECUTABLE);
     assert!(matches!(
         probe_daemon(fixture.config(), identity()).await,
         Err(SshProbeError::Exited { code: Some(126), .. })
     ));
-    std::fs::set_permissions(&fixture.remote_binary, std::fs::Permissions::from_mode(0o700))
-        .unwrap();
+    fixture.daemon_exit(127);
     assert!(matches!(
         probe_daemon(fixture.config(), identity()).await,
         Err(SshProbeError::Exited { code: Some(127), .. })
     ));
-    std::fs::remove_file(&fixture.remote_binary).unwrap();
-    std::os::unix::fs::symlink(fixture.root.path().join("absent"), &fixture.remote_binary).unwrap();
+    let dangling = fixture.root.path().join("daemon-link");
+    std::os::unix::fs::symlink(fixture.root.path().join("absent"), &dangling).unwrap();
+    fixture.remote_binary = dangling;
     assert!(matches!(
         probe_daemon(fixture.config(), identity()).await,
         Err(SshProbeError::Exited { code: Some(126), .. })
@@ -417,8 +428,8 @@ async fn unsafe_configuration_and_invalid_expectations_refuse_before_spawn() {
 
 #[tokio::test]
 async fn executable_with_missing_interpreter_is_a_typed_spawn_failure() {
-    let fixture = Fixture::new("ready");
-    std::fs::write(&fixture.binary, "#!/gitvane-fixture-absent/interpreter\n").unwrap();
+    let mut fixture = Fixture::new("ready");
+    fixture.binary = PathBuf::from(ABSENT_INTERPRETER);
     assert!(matches!(
         probe_daemon(fixture.config(), identity()).await,
         Err(SshProbeError::Io { operation: "spawn_ssh_probe", .. })

@@ -6,32 +6,35 @@ use shared_types::daemon_bootstrap::{
 };
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
-const ROOT: &str = "GITVANE_LAUNCHER_FIXTURE_ROOT";
-const MODE: &str = "GITVANE_LAUNCHER_FIXTURE_MODE";
+const ROOT: &str = "GITVANE_FIXTURE_ROOT";
+const MODE: &str = "GITVANE_FIXTURE_MODE";
+const HELPER: &str = "ssh_launcher_process_helper";
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+const NOT_EXECUTABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/not-executable");
 struct Fixture {
     root: tempfile::TempDir,
     executable: PathBuf,
     known_hosts: PathBuf,
     holder_listener: Option<std::os::unix::net::UnixListener>,
 }
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
-}
 impl Fixture {
     fn new(mode: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let executable = root.path().join("fake-ssh");
+        let executable = PathBuf::from(SSH_SHIM);
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"fixture host-key population\n").unwrap();
-        let script = format!("#!/bin/sh\nprintf '%s\\0' \"$@\" > {}\n{ROOT}={} {MODE}={} exec {} --exact ssh_launcher_process_helper --ignored --nocapture\n", quote(&root.path().join("argv")), quote(root.path()), quote(Path::new(mode)), quote(&std::env::current_exe().unwrap()));
-        fs::write(&executable, script).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(
+            root.path().join("shim-executable"),
+            std::env::current_exe().unwrap().to_str().unwrap(),
+        )
+        .unwrap();
+        fs::write(root.path().join("shim-helper"), HELPER).unwrap();
+        fs::write(root.path().join("shim-mode"), mode).unwrap();
         let holder_listener = if mode == "inherited" {
             let listener =
                 std::os::unix::net::UnixListener::bind(root.path().join("release.sock")).unwrap();
@@ -289,9 +292,7 @@ async fn invalid_launcher_configuration_never_spawns_the_fixture() {
             "grace" => config.graceful_timeout = Duration::ZERO,
             "missing-hosts" => config.known_hosts = fixture.root.path().join("missing"),
             "missing-ssh" => config.ssh_binary = fixture.root.path().join("missing"),
-            "mode" => {
-                fs::set_permissions(&config.ssh_binary, fs::Permissions::from_mode(0o600)).unwrap()
-            }
+            "mode" => config.ssh_binary = PathBuf::from(NOT_EXECUTABLE),
             _ => unreachable!(),
         }
         outcomes.push(SshDaemonLauncher::start(config, &receipt()).is_err());
@@ -321,7 +322,7 @@ fn ssh_launcher_process_helper() {
             reason = "NGG-241: bounded descendant must outlive the direct SSH fixture"
         )]
         let holder = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "ssh_launcher_process_helper", "--ignored", "--nocapture"])
+            .args(["--exact", HELPER, "--ignored", "--nocapture"])
             .env(ROOT, &root)
             .env(MODE, "holder")
             .stdin(std::process::Stdio::null())

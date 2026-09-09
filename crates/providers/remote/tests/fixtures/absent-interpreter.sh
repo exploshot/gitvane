@@ -1,0 +1,1 @@
+#!/gitvane-fixture-absent/interpreter

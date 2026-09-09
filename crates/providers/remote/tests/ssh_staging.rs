@@ -15,6 +15,7 @@ use std::time::Duration;
 const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const POLICY_REFUSAL_EXIT: i32 = 125;
+const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 struct Fixture {
     root: tempfile::TempDir,
     config: SshStagingConfig,
@@ -77,13 +78,9 @@ impl Fixture {
         let artifact = Arc::new(
             verify_daemon_artifact_bundle(&bundle, target(), env!("CARGO_PKG_VERSION")).unwrap(),
         );
-        let shim = root.path().join("fake-ssh");
+        let shim = PathBuf::from(SSH_SHIM);
         let hosts = root.path().join("known_hosts");
         fs::write(&hosts, b"populated fixture host key\n").unwrap();
-        let script = format!("#!/bin/sh\nprintf 'call\\n' >> {}\nfor argument do remote=$argument; done\nHOME={} exec /bin/sh -c \"$remote\"\n",
-            quote(&root.path().join("calls")), quote(&home));
-        fs::write(&shim, script).unwrap();
-        fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
         let intent = decode_remote_connect_intent(
             &serde_json::to_vec(&serde_json::json!({
             "schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,
@@ -267,11 +264,7 @@ async fn actual_short_upload_and_excess_probe_output_never_handoff() {
         let fixture = Fixture::new(&version, "normal");
         let caps = discover_ssh_host(&fixture.config).await.unwrap();
         if !overflow {
-            let script = fs::read_to_string(&fixture.config.ssh_binary).unwrap();
-            let corrupted = script
-                .replace("HOME=", "cat > /dev/null\nprintf partial | HOME=")
-                .replace(" exec /bin/sh", " /bin/sh");
-            fs::write(&fixture.config.ssh_binary, corrupted).unwrap();
+            fs::write(fixture.root.path().join("shim-short-upload"), b"armed").unwrap();
         }
         let result =
             stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await;

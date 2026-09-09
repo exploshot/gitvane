@@ -31,6 +31,7 @@ use shared_types::remote_protocol::{
 };
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId};
 use tokio::sync::Notify;
+use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{execute_admitted_read, ReadServices};
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
@@ -47,6 +48,24 @@ const CAPACITY: &str = "remote session authority capacity reached";
 const RANDOM_FAILED: &str = "remote authority identifier generation failed";
 const DUPLICATE_JOB: &str = "remote request is already executing";
 const CANCELLED: &str = "remote request was cancelled";
+const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
+
+const OWNER_SEPARATOR: char = ':';
+
+/// Live index workers belong to one session incarnation and grant, so a
+/// second session cannot attach to a revocable worker. Protocol identifiers
+/// exclude the separator, so a session scope is exact.
+fn history_owner(
+    session: &RemoteSessionId,
+    incarnation: &RemoteIncarnationId,
+    grant: &RemoteGrantId,
+) -> Result<HistoryOwner> {
+    HistoryOwner::new(format!("{}{}", session_owner_scope(session, incarnation), grant.as_str()))
+}
+
+fn session_owner_scope(session: &RemoteSessionId, incarnation: &RemoteIncarnationId) -> String {
+    format!("{}{OWNER_SEPARATOR}{}{OWNER_SEPARATOR}", session.as_str(), incarnation.as_str())
+}
 
 struct Grant {
     admission: Arc<RepositoryAdmission>,
@@ -243,11 +262,37 @@ impl DaemonReadBinding {
         Ok(())
     }
 
+    /// Fence publication for a closing session without releasing occupancy; the
+    /// actual worker join happens in `join_history_owners`.
+    fn fence_history_owners(&self, scope: &str) {
+        if let Some(history) = &self.services.history_index {
+            history.cancel_owner_scope(scope);
+        }
+    }
+
+    async fn join_history_owners(&self, scope: String) -> Result<()> {
+        let Some(history) = self.services.history_index.clone() else { return Ok(()) };
+        match tokio::task::spawn_blocking(move || history.stop_owner_scope(&scope)).await {
+            Ok(result) => result,
+            Err(_) => Err(refusal(INDEX_JOIN_FAILED)),
+        }
+    }
+
     pub async fn shutdown_and_drain(&self) -> Result<()> {
         self.lifecycle.closed.store(true, Ordering::Release);
-        let sessions: Vec<_> = lock(&self.sessions)?.keys().cloned().collect();
-        for session in sessions {
-            self.session_closed(&session);
+        let sessions: Vec<_> = lock(&self.sessions)?
+            .iter()
+            .map(|(id, session)| (id.clone(), session_owner_scope(id, &session.incarnation)))
+            .collect();
+        for (id, _) in &sessions {
+            self.session_closed(id);
+        }
+        let mut index_stopped = Ok(());
+        for (_, scope) in sessions {
+            let outcome = self.join_history_owners(scope).await;
+            if index_stopped.is_ok() {
+                index_stopped = outcome;
+            }
         }
         loop {
             let notified = self.lifecycle.watches_drained.notified();
@@ -267,7 +312,7 @@ impl DaemonReadBinding {
                 if self.lifecycle.watch_failed.load(Ordering::Acquire) {
                     return Err(refusal("remote watcher failed"));
                 }
-                return Ok(());
+                return index_stopped;
             }
             notified.await;
         }
@@ -333,6 +378,8 @@ impl DaemonReadBinding {
         let Some(grant) = grants.remove(grant_id) else { return Ok(false) };
         grant.active.store(false, Ordering::Release);
         grant.revoked.request();
+        let owner = history_owner(session_id, &session.incarnation, grant_id)?;
+        self.fence_history_owners(owner.key());
         Ok(true)
     }
 
@@ -436,6 +483,7 @@ impl ReadHandler for DaemonReadBinding {
             session.active.store(false, Ordering::Release);
             session.closed.request();
             session.invalidations.close();
+            let owned = session_owner_scope(id, &session.incarnation);
             let mut grants = cleanup_lock(&session.grants);
             for grant in grants.values() {
                 grant.active.store(false, Ordering::Release);
@@ -446,6 +494,7 @@ impl ReadHandler for DaemonReadBinding {
             for cancellation in jobs.values() {
                 cancellation.request();
             }
+            self.fence_history_owners(&owned);
         }
     }
 
@@ -516,6 +565,7 @@ impl ReadHandler for DaemonReadBinding {
         let job = job_id(&session, &key);
         let scope = Arc::clone(&self.scope);
         let admission = Arc::clone(&grant.admission);
+        let owner = history_owner(&request.session_id, &request.incarnation, &request.grant_id)?;
         let checkpoint = move || {
             ensure_active(&session)?;
             if !grant.active.load(Ordering::Acquire) {
@@ -533,6 +583,7 @@ impl ReadHandler for DaemonReadBinding {
                     &self.scheduler,
                     self.services.clone(),
                     admission,
+                    owner,
                     operation,
                     Some(job.clone()),
                     checkpoint,

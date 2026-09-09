@@ -9,7 +9,7 @@ pub struct CommitIndexStatus {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommitRange {
     pub snapshot: String,
     pub start: u64,
@@ -19,7 +19,7 @@ pub struct CommitRange {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryIndexStatus {
     pub snapshot: String,
     pub indexed_count: u64,

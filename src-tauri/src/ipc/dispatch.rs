@@ -196,6 +196,7 @@ impl HistoryAdmission {
         workspace_runtime::history_index::HistoryAdmission::new(
             repository_scope_handle(),
             Arc::new(self.0.admission.clone()),
+            workspace_runtime::history_index::HistoryOwner::in_process(),
         )
     }
     pub(crate) fn checkpoint(&self) -> shared_errors::Result<()> {

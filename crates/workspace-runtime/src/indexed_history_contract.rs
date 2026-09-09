@@ -1,0 +1,144 @@
+use super::{ReadOperation, ReadResult};
+use shared_errors::{Error, Result};
+use shared_types::HistoryIndexStatus;
+
+const SNAPSHOT_BYTES: usize = 1024;
+const RANGE_COUNT: u32 = 5000;
+const FILTER_REFS: usize = 10_000;
+const REF_BYTES: usize = 4096;
+const SHA_LENGTHS: [usize; 2] = [40, 64];
+const REF_PREFIX: &str = "refs/";
+const INVALID_REQUEST: &str = "indexed history request is invalid";
+const INVALID_RESPONSE: &str = "indexed history response is invalid";
+
+fn invalid(reason: &'static str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+fn snapshot(value: &str) -> bool {
+    !value.is_empty() && value.len() <= SNAPSHOT_BYTES
+}
+fn sha(value: &str) -> bool {
+    SHA_LENGTHS.contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+fn status(value: &HistoryIndexStatus) -> bool {
+    snapshot(&value.snapshot)
+        && value.total_count.is_none_or(|total| total >= value.indexed_count)
+        && (!value.is_complete || value.total_count == Some(value.indexed_count))
+}
+impl ReadOperation {
+    pub fn validate_indexed_history(&self) -> Result<()> {
+        let valid = match self {
+            Self::CommitIndexStatus { seed_filter, .. } => {
+                seed_filter.as_ref().is_none_or(|filter| {
+                    filter.hidden_refs.len() <= FILTER_REFS
+                        && filter.hidden_refs.iter().chain(filter.solo_ref.iter()).all(|name| {
+                            name.len() <= REF_BYTES
+                                && name.starts_with(REF_PREFIX)
+                                && !name.chars().any(char::is_control)
+                        })
+                })
+            }
+            Self::CommitIndexProgress { snapshot: value } => snapshot(value),
+            Self::CommitRange { snapshot: value, start, count } => {
+                snapshot(value)
+                    && (1..=RANGE_COUNT).contains(count)
+                    && start.checked_add(u64::from(*count)).is_some()
+            }
+            Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
+            Self::Remotes { .. }
+            | Self::BuildRebase { .. }
+            | Self::ParseRebase { .. }
+            | Self::MergeConflicts { .. }
+            | Self::RebaseRecoveries { .. }
+            | Self::Worktrees { .. }
+            | Self::WorktreeState { .. }
+            | Self::Submodules { .. }
+            | Self::SubmoduleInspection { .. }
+            | Self::CommitIdentity { .. }
+            | Self::DestructivePreview { .. }
+            | Self::CommitGraph { .. }
+            | Self::Branches { .. }
+            | Self::Status { .. }
+            | Self::ChangeToken { .. }
+            | Self::Diff { .. }
+            | Self::DiffFiles { .. }
+            | Self::DiffStats { .. }
+            | Self::DiffFile { .. }
+            | Self::DiffContext { .. }
+            | Self::WorkingFile { .. }
+            | Self::GraphPage { .. } => true,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(invalid(INVALID_REQUEST))
+        }
+    }
+}
+impl ReadResult {
+    pub fn validate_indexed_history(&self, request: &ReadOperation) -> Result<()> {
+        request.validate_indexed_history()?;
+        if !self.matches(request) {
+            return Err(invalid(INVALID_RESPONSE));
+        }
+        let valid = match (self, request) {
+            (Self::CommitIndexStatus(value), ReadOperation::CommitIndexStatus { .. }) => {
+                status(value)
+            }
+            (Self::CommitIndexProgress(value), ReadOperation::CommitIndexProgress { snapshot }) => {
+                status(value) && value.snapshot == *snapshot
+            }
+            (Self::CommitRange(value), ReadOperation::CommitRange { snapshot, start, count }) => {
+                let expected = value.indexed_count.saturating_sub(*start).min(u64::from(*count));
+                value.snapshot == *snapshot
+                    && value.start == *start
+                    && value.nodes.len() as u64 <= expected
+                    && (expected == 0) == value.nodes.is_empty()
+                    && value
+                        .nodes
+                        .iter()
+                        .all(|node| sha(&node.sha) && node.parents.iter().all(|parent| sha(parent)))
+                    && value
+                        .nodes
+                        .iter()
+                        .map(|node| &node.sha)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        == value.nodes.len()
+            }
+            (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
+            (
+                Self::Remotes(_)
+                | Self::BuildRebase(_)
+                | Self::ParseRebase(_)
+                | Self::MergeConflicts(_)
+                | Self::RebaseRecoveries(_)
+                | Self::Worktrees(_)
+                | Self::WorktreeState(_)
+                | Self::Submodules(_)
+                | Self::SubmoduleInspection(_)
+                | Self::CommitIdentity(_)
+                | Self::DestructivePreview(_)
+                | Self::CommitGraph(_)
+                | Self::Branches(_)
+                | Self::Status(_)
+                | Self::ChangeToken(_)
+                | Self::Diff(_)
+                | Self::DiffFiles(_)
+                | Self::DiffStats(_)
+                | Self::DiffFile(_)
+                | Self::DiffContext(_)
+                | Self::WorkingFile(_)
+                | Self::GraphPage(_),
+                _,
+            ) => true,
+            _ => false,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(invalid(INVALID_RESPONSE))
+        }
+    }
+}

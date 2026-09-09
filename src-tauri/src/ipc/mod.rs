@@ -57,7 +57,11 @@ pub async fn get_commit_graph(
     run_repository_read(
         repo_path,
         ReadOperation::CommitGraph { seed_filter },
-        ReadServices { graph_cache: Some(Arc::clone(graph_cache.inner())), graph_pages: None },
+        ReadServices {
+            graph_cache: Some(Arc::clone(graph_cache.inner())),
+            graph_pages: None,
+            history_index: None,
+        },
         None,
     )
     .await?
@@ -786,7 +790,11 @@ pub async fn get_commit_graph_page(
     run_repository_read(
         repo_path,
         ReadOperation::GraphPage { request },
-        ReadServices { graph_cache: None, graph_pages: Some(Arc::clone(pages.inner())) },
+        ReadServices {
+            graph_cache: None,
+            graph_pages: Some(Arc::clone(pages.inner())),
+            history_index: None,
+        },
         Some(job),
     )
     .await?

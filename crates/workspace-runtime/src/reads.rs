@@ -1,5 +1,5 @@
-use shared_types::RemoteEntry;
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
+use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
 use shared_types::{MergeConflict, RebasePlan, RebaseRecoveryListing};
 use shared_types::{SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState};
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ use shared_types::{
 };
 
 use crate::graph_cache::GraphCacheService;
+use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use crate::jobs::{GitOperationKind, GitScheduler};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
@@ -21,6 +22,7 @@ const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
+const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +34,10 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
     deny_unknown_fields
 )]
 pub enum ReadOperation {
+    CommitIndexStatus { seed_filter: Option<GraphSeedFilter>, retry_failed: bool },
+    CommitIndexProgress { snapshot: String },
+    CommitRange { snapshot: String, start: u64, count: u32 },
+    CommitPosition { snapshot: String, sha: String },
     Remotes {},
     BuildRebase { upstream_oid: String, head_oid: String },
     ParseRebase { plan: RebasePlan },
@@ -62,6 +68,10 @@ pub enum ReadOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
+    CommitIndexStatus(HistoryIndexStatus),
+    CommitIndexProgress(HistoryIndexStatus),
+    CommitRange(CommitRange),
+    CommitPosition(Option<u64>),
     Remotes(Vec<RemoteEntry>),
     BuildRebase(RebasePlan),
     ParseRebase(RebasePlan),
@@ -98,6 +108,10 @@ impl shared_types::remote_protocol::RpcOperation for ReadOperation {
 impl ReadOperation {
     pub fn command_name(&self) -> &'static str {
         match self {
+            Self::CommitIndexStatus { .. } => "get_commit_index_status",
+            Self::CommitIndexProgress { .. } => "get_commit_index_progress",
+            Self::CommitRange { .. } => "get_commit_range",
+            Self::CommitPosition { .. } => "get_commit_position",
             Self::Remotes { .. } => "list_remotes",
             Self::BuildRebase { .. } => "build_rebase_plan",
             Self::ParseRebase { .. } => "parse_rebase_plan",
@@ -125,6 +139,10 @@ impl ReadOperation {
 
     fn kind(&self) -> GitOperationKind {
         match self {
+            Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
+            Self::CommitIndexProgress { .. } | Self::CommitRange { .. } => {
+                GitOperationKind::IndexedRead
+            }
             Self::Remotes { .. } => GitOperationKind::Read,
             Self::BuildRebase { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
@@ -152,6 +170,31 @@ impl ReadOperation {
 }
 
 impl ReadResult {
+    pub fn into_commit_index_status(self) -> Result<HistoryIndexStatus, Error> {
+        match self {
+            Self::CommitIndexStatus(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_commit_index_progress(self) -> Result<HistoryIndexStatus, Error> {
+        match self {
+            Self::CommitIndexProgress(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_commit_range(self) -> Result<CommitRange, Error> {
+        match self {
+            Self::CommitRange(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_commit_position(self) -> Result<Option<u64>, Error> {
+        match self {
+            Self::CommitPosition(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+
     pub fn into_list_remotes(self) -> Result<Vec<RemoteEntry>, Error> {
         match self {
             Self::Remotes(value) => Ok(value),
@@ -224,7 +267,11 @@ impl ReadResult {
     pub fn matches(&self, operation: &ReadOperation) -> bool {
         matches!(
             (self, operation),
-            (Self::Remotes(_), ReadOperation::Remotes {})
+            (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
+                | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
+                | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
+                | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
+                | (Self::Remotes(_), ReadOperation::Remotes {})
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeConflicts(_), ReadOperation::MergeConflicts { .. })
@@ -331,13 +378,43 @@ impl ReadResult {
 pub struct ReadServices {
     pub graph_cache: Option<Arc<GraphCacheService>>,
     pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
+    pub history_index: Option<Arc<HistoryIndexService>>,
 }
 
 #[derive(Serialize)]
 struct AdmittedRepository {
     canonical: PathBuf,
     #[serde(skip)]
-    admission: RepositoryAdmission,
+    admission: Arc<RepositoryAdmission>,
+}
+
+/// Retains the fenced authority pieces so only indexed-history operations pay
+/// for a second grant validation.
+struct HistoryAuthority {
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    owner: HistoryOwner,
+}
+impl HistoryAuthority {
+    fn history_admission(&self) -> Result<HistoryAdmission, Error> {
+        HistoryAdmission::new(
+            Arc::clone(&self.scope),
+            Arc::clone(&self.admission),
+            self.owner.clone(),
+        )
+    }
+}
+
+fn admission_kind(kind: GitOperationKind) -> GitOperationKind {
+    match kind {
+        GitOperationKind::IndexedRead => GitOperationKind::IndexedRead,
+        GitOperationKind::Read
+        | GitOperationKind::Refresh
+        | GitOperationKind::HeavyRead
+        | GitOperationKind::BackgroundRead
+        | GitOperationKind::Mutation
+        | GitOperationKind::TransportMutation => GitOperationKind::Read,
+    }
 }
 
 pub async fn execute_read(
@@ -348,11 +425,15 @@ pub async fn execute_read(
     operation: ReadOperation,
     job: Option<JobId>,
 ) -> Result<ReadResult, Error> {
+    operation.validate_indexed_history()?;
     let admission_scope = Arc::clone(&scope);
     let admitted = scheduler
-        .run(GitOperationKind::Read, None, None, move |_| {
+        .run(admission_kind(operation.kind()), None, None, move |_| {
             let admission = admission_scope.admit(&path)?;
-            Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
+            Ok(AdmittedRepository {
+                canonical: admission.canonical().to_path_buf(),
+                admission: Arc::new(admission),
+            })
         })
         .await?;
     let common = admitted.admission.common().to_path_buf();
@@ -360,11 +441,16 @@ pub async fn execute_read(
         .run(operation.kind(), Some(common), job, move |context| {
             scope.validate_repository_admission(&admitted.admission)?;
             context.checkpoint()?;
+            let authority = HistoryAuthority {
+                scope,
+                admission: Arc::clone(&admitted.admission),
+                owner: HistoryOwner::in_process(),
+            };
             let path = admitted
                 .canonical
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
-            dispatch_read(path, operation, &services, &|| context.checkpoint())
+            dispatch_read(path, operation, &services, &authority, &|| context.checkpoint())
         })
         .await
 }
@@ -375,6 +461,7 @@ pub async fn execute_admitted_read<F>(
     scheduler: &GitScheduler,
     services: ReadServices,
     admission: Arc<RepositoryAdmission>,
+    owner: HistoryOwner,
     operation: ReadOperation,
     job: Option<JobId>,
     checkpoint: F,
@@ -382,17 +469,19 @@ pub async fn execute_admitted_read<F>(
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
+    operation.validate_indexed_history()?;
     let common = admission.common().to_path_buf();
     scheduler
         .run(operation.kind(), Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             checkpoint()?;
             context.checkpoint()?;
+            let authority = HistoryAuthority { scope, admission: Arc::clone(&admission), owner };
             let path = admission
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
-            let result = dispatch_read(path, operation, &services, &|| {
+            let result = dispatch_read(path, operation, &services, &authority, &|| {
                 checkpoint()?;
                 context.checkpoint()
             })?;
@@ -403,13 +492,64 @@ where
         .await
 }
 
+fn history_index(services: &ReadServices) -> Result<&Arc<HistoryIndexService>, Error> {
+    services
+        .history_index
+        .as_ref()
+        .ok_or_else(|| Error::Ipc { detail: HISTORY_INDEX_UNAVAILABLE.to_string() })
+}
+
+fn validated(result: ReadResult, request: &ReadOperation) -> Result<ReadResult, Error> {
+    result.validate_indexed_history(request)?;
+    Ok(result)
+}
+
 fn dispatch_read(
     path: &str,
     operation: ReadOperation,
     services: &ReadServices,
+    authority: &HistoryAuthority,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     match operation {
+        ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
+            let request =
+                ReadOperation::CommitIndexStatus { seed_filter: seed_filter.clone(), retry_failed };
+            let status = history_index(services)?.start_admitted_history(
+                path.to_owned(),
+                seed_filter,
+                authority.history_admission()?,
+                retry_failed,
+            )?;
+            validated(ReadResult::CommitIndexStatus(status), &request)
+        }
+        ReadOperation::CommitIndexProgress { snapshot } => {
+            let request = ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() };
+            let status =
+                history_index(services)?.progress(&authority.history_admission()?, &snapshot)?;
+            validated(ReadResult::CommitIndexProgress(status), &request)
+        }
+        ReadOperation::CommitRange { snapshot, start, count } => {
+            let request = ReadOperation::CommitRange { snapshot: snapshot.clone(), start, count };
+            let range = history_index(services)?.range(
+                &authority.history_admission()?,
+                &snapshot,
+                start,
+                count,
+            )?;
+            validated(ReadResult::CommitRange(range), &request)
+        }
+        ReadOperation::CommitPosition { snapshot, sha } => {
+            let request =
+                ReadOperation::CommitPosition { snapshot: snapshot.clone(), sha: sha.clone() };
+            let position = history_index(services)?.position(
+                &authority.history_admission()?,
+                &snapshot,
+                &sha,
+                checkpoint,
+            )?;
+            validated(ReadResult::CommitPosition(position), &request)
+        }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)
@@ -512,3 +652,6 @@ fn graph_page(
         pages.page(path, request)
     }
 }
+
+#[path = "indexed_history_contract.rs"]
+mod indexed_history_contract;

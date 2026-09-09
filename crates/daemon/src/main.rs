@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
 use workspace_runtime::graph_cache::GraphCacheService;
+use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::{
@@ -155,11 +156,19 @@ async fn serve_claimed(
         }
         let scheduler = GitScheduler::default();
         let graph_cache = Arc::new(GraphCacheService::new(Arc::new(store::open_in_memory()?))?);
+        let history_index = Arc::new(HistoryIndexService::new(
+            Arc::new(store::open_in_memory()?),
+            Arc::clone(&scope),
+            scheduler.clone(),
+            tokio::runtime::Handle::try_current().map_err(|_| invalid())?,
+            Arc::new(discard_index_progress),
+        ));
         let services = ReadServices {
             graph_cache: Some(Arc::clone(&graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
                 git_engine::GraphPageLimits::default(),
             )?))),
+            history_index: Some(Arc::clone(&history_index)),
         };
         let leases = Arc::new(
             agents::LeaseService::new(
@@ -168,10 +177,10 @@ async fn serve_claimed(
             )
             .map_err(|_| invalid())?,
         );
-        Ok((scope, scheduler, services, leases, repositories, graph_cache))
+        Ok((scope, scheduler, services, leases, repositories, graph_cache, history_index))
     })()
     .map_err(owned_runtime::lifecycle)?;
-    let (scope, scheduler, services, leases, repositories, graph_cache) = setup;
+    let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
     let binding = match DaemonReadBinding::with_repositories_and_watches(
         scope,
         scheduler,
@@ -181,23 +190,44 @@ async fn serve_claimed(
     ) {
         Ok(binding) => binding,
         Err(primary) => {
+            let stopped = join_history_index(&history_index).await;
             return owned_runtime::combine(
                 Err(owned_runtime::lifecycle(primary)),
-                graph_cache.shutdown().map_err(owned_runtime::lifecycle),
-            )
+                owned_runtime::combine(
+                    stopped,
+                    graph_cache.shutdown().map_err(owned_runtime::lifecycle),
+                ),
+            );
         }
     };
     runtime.work_started();
     let mut connections = JoinSet::new();
     let outcome = serve_listener(runtime, &binding, &mut connections, stop, owned).await;
+    let index_joined = join_history_index(&history_index).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
     let cache_drained = graph_cache.shutdown().map_err(owned_runtime::lifecycle);
     connections.abort_all();
     while connections.join_next().await.is_some() {}
-    if drained.is_ok() && cache_drained.is_ok() {
+    if index_joined.is_ok() && drained.is_ok() && cache_drained.is_ok() {
         runtime.work_drained();
     }
-    owned_runtime::combine(outcome, owned_runtime::combine(drained, cache_drained))
+    owned_runtime::combine(
+        outcome,
+        owned_runtime::combine(index_joined, owned_runtime::combine(drained, cache_drained)),
+    )
+}
+
+// Remote push progress is NGG-241 step 5; sessions poll CommitIndexProgress.
+fn discard_index_progress(_: IndexProgress) -> Result<()> {
+    Ok(())
+}
+
+async fn join_history_index(service: &Arc<HistoryIndexService>) -> owned_runtime::Result<()> {
+    let service = Arc::clone(service);
+    match tokio::task::spawn_blocking(move || service.shutdown()).await {
+        Ok(result) => result.map_err(owned_runtime::lifecycle),
+        Err(_) => Err(owned_runtime::lifecycle(invalid())),
+    }
 }
 async fn serve_listener(
     runtime: &mut owned_runtime::Runtime,

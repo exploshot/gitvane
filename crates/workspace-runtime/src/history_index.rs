@@ -16,6 +16,9 @@ const MAX_ENTRIES: usize = 16;
 const BATCH_SIZE: usize = 10_000;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
+const OWNER_BYTES: usize = 512;
+const LOCAL_OWNER: &str = "gitvane:in-process";
+const OWNER_INVALID: &str = "history index owner is invalid";
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,15 +30,39 @@ pub struct IndexProgress {
     pub total_count: Option<u64>,
 }
 
+/// Live worker ownership. Two remote sessions granting one repository must
+/// never share a revocable worker, so the owner keys the live entry.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HistoryOwner(Arc<str>);
+impl HistoryOwner {
+    pub fn new(key: String) -> Result<Self> {
+        if key.is_empty() || key.len() > OWNER_BYTES || key.chars().any(char::is_control) {
+            return Err(invalid(OWNER_INVALID));
+        }
+        Ok(Self(Arc::from(key.as_str())))
+    }
+    pub fn in_process() -> Self {
+        Self(Arc::from(LOCAL_OWNER))
+    }
+    pub fn key(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone)]
 pub struct HistoryAdmission {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
+    owner: HistoryOwner,
 }
 impl HistoryAdmission {
-    pub fn new(scope: Arc<RepositoryScope>, admission: Arc<RepositoryAdmission>) -> Result<Self> {
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        owner: HistoryOwner,
+    ) -> Result<Self> {
         scope.validate_repository_admission(&admission)?;
-        Ok(Self { scope, admission })
+        Ok(Self { scope, admission, owner })
     }
     pub fn repository_key(&self) -> &std::path::Path {
         self.admission.canonical()
@@ -73,16 +100,19 @@ struct Entry {
     authority: HistoryAdmission,
     repo: String,
     snapshot: String,
+    store_key: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     total: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
 }
 
+type LiveKey = (String, String);
+
 pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
-    entries: Mutex<HashMap<String, Entry>>,
+    entries: Mutex<HashMap<LiveKey, Entry>>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -108,6 +138,22 @@ fn live_status(status: CommitIndexStatus, total: &AtomicU64) -> HistoryIndexStat
             None
         },
     }
+}
+
+fn owned_entry<'entries>(
+    entries: &'entries HashMap<LiveKey, Entry>,
+    admission: &HistoryAdmission,
+    canonical_repo: &std::path::Path,
+    snapshot: &str,
+) -> Result<&'entries Entry> {
+    entries
+        .values()
+        .find(|entry| {
+            entry.authority.owner == admission.owner
+                && entry.canonical_repo == canonical_repo
+                && entry.snapshot == snapshot
+        })
+        .ok_or_else(|| invalid("history snapshot expired; reload history"))
 }
 
 fn reclaim_history_tail(
@@ -203,14 +249,15 @@ impl HistoryIndexService {
         let identity =
             serde_json::to_vec(&(&canonical_repo, snapshot.repository_id(), normalized_filter))
                 .map_err(|error| invalid(error.to_string()))?;
-        let key = store::commit_index_identity(&identity);
+        let store_key = store::commit_index_identity(&identity);
+        let live: LiveKey = (admission.owner.key().to_owned(), store_key.clone());
         let token = snapshot.identity().to_owned();
         let mut entries =
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
         }
-        if let Some(entry) = entries.get(&key) {
+        if let Some(entry) = entries.get(&live) {
             let finished = entry.worker.as_ref().is_none_or(JoinHandle::is_finished);
             let failure =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?;
@@ -226,7 +273,7 @@ impl HistoryIndexService {
                 && !failed
                 && !entry.cancel.load(Ordering::Acquire)
             {
-                if let Some(status) = store::get_commit_index_status(&self.db, &key)? {
+                if let Some(status) = store::get_commit_index_status(&self.db, &store_key)? {
                     if status.snapshot == token {
                         self.validate(&admission)?;
                         return Ok(live_status(status, &entry.total));
@@ -245,7 +292,7 @@ impl HistoryIndexService {
                 return Err(invalid("previous history index is stopping; retry shortly"));
             }
         }
-        if let Some(mut old) = entries.remove(&key) {
+        if let Some(mut old) = entries.remove(&live) {
             if let Some(worker) = old.worker.take() {
                 worker.join().map_err(|_| invalid("previous history worker panicked"))?;
             }
@@ -272,7 +319,7 @@ impl HistoryIndexService {
                 return Err(invalid("history index capacity is full; retry shortly"));
             }
         }
-        let status = match store::get_commit_index_status(&self.db, &key)? {
+        let status = match store::get_commit_index_status(&self.db, &store_key)? {
             Some(status) if status.snapshot == token => status,
             _ => {
                 CommitIndexStatus { snapshot: token.clone(), indexed_count: 0, is_complete: false }
@@ -287,6 +334,7 @@ impl HistoryIndexService {
             authority: admission.clone(),
             repo,
             snapshot: token.clone(),
+            store_key: store_key.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
             total: Arc::clone(&total),
@@ -298,7 +346,7 @@ impl HistoryIndexService {
             let db = Arc::clone(&self.db);
             let progress = Arc::clone(&self.progress);
             let event_repo = entry.repo.clone();
-            let worker_key = key.clone();
+            let worker_key = store_key;
             let worker = std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
@@ -453,7 +501,7 @@ impl HistoryIndexService {
                 .map_err(|error| invalid(error.to_string()))?;
             entry.worker = Some(worker);
         }
-        entries.insert(key, entry);
+        entries.insert(live, entry);
         self.validate(&retained_admission)?;
         Ok(initial_status)
     }
@@ -469,10 +517,7 @@ impl HistoryIndexService {
         self.validate(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        let (key, entry) = entries
-            .iter()
-            .find(|(_, entry)| entry.canonical_repo == canonical_repo && entry.snapshot == snapshot)
-            .ok_or_else(|| invalid("history snapshot expired; reload history"))?;
+        let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
         entry.authority.checkpoint()?;
         if let Some(message) =
             entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
@@ -483,7 +528,7 @@ impl HistoryIndexService {
             return Err(invalid(INDEX_STOPPED));
         }
         let running = entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
-        let status = match store::get_commit_index_status(&self.db, key)? {
+        let status = match store::get_commit_index_status(&self.db, &entry.store_key)? {
             Some(status) if status.snapshot == snapshot => status,
             _ if running => CommitIndexStatus {
                 snapshot: snapshot.to_owned(),
@@ -507,10 +552,7 @@ impl HistoryIndexService {
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         self.validate(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
-        let (key, entry) = entries
-            .iter()
-            .find(|(_, entry)| entry.canonical_repo == canonical_repo && entry.snapshot == snapshot)
-            .ok_or_else(|| invalid("history snapshot expired; reload history"))?;
+        let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
         entry.authority.checkpoint()?;
         if let Some(message) =
             entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
@@ -521,7 +563,7 @@ impl HistoryIndexService {
             return Err(invalid(INDEX_STOPPED));
         }
         entry.authority.checkpoint()?;
-        let range = store::get_commit_range(&self.db, key, snapshot, start, count)?;
+        let range = store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?;
         self.validate(admission)?;
         entry.authority.checkpoint()?;
         Ok(range)
@@ -542,12 +584,7 @@ impl HistoryIndexService {
         let (key, cancel, authority) = {
             let entries =
                 self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-            let (key, entry) = entries
-                .iter()
-                .find(|(_, entry)| {
-                    entry.canonical_repo == canonical_repo && entry.snapshot == snapshot
-                })
-                .ok_or_else(|| invalid("history snapshot expired; reload history"))?;
+            let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
             entry.authority.checkpoint()?;
             if let Some(message) =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
@@ -555,7 +592,7 @@ impl HistoryIndexService {
                 return Err(invalid(message.clone()));
             }
             entry.authority.checkpoint()?;
-            (key.clone(), Arc::clone(&entry.cancel), entry.authority.clone())
+            (entry.store_key.clone(), Arc::clone(&entry.cancel), entry.authority.clone())
         };
         let mut checks = 0usize;
         let position = store::get_commit_position(&self.db, &key, snapshot, sha, || {
@@ -575,6 +612,56 @@ impl HistoryIndexService {
         authority.checkpoint()?;
         checkpoint()?;
         Ok(position)
+    }
+
+    /// Fence every worker whose owner key starts with `scope` immediately.
+    /// Occupancy stays held until `stop_owner_scope` or `shutdown` observes an
+    /// actual worker join, never on a timeout.
+    pub fn cancel_owner_scope(&self, scope: &str) {
+        let entries = match self.entries.lock() {
+            Ok(entries) => entries,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        for entry in entries.values() {
+            if entry.authority.owner.key().starts_with(scope) {
+                entry.cancel.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn stop_owner_scope(&self, scope: &str) -> Result<()> {
+        self.cancel_owner_scope(scope);
+        let stopped: Vec<Entry> = {
+            let mut entries =
+                self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+            let owned: Vec<LiveKey> = entries
+                .iter()
+                .filter(|(_, entry)| entry.authority.owner.key().starts_with(scope))
+                .map(|(key, _)| key.clone())
+                .collect();
+            let mut removed = Vec::with_capacity(owned.len());
+            for key in owned {
+                removed.push(
+                    entries
+                        .remove(&key)
+                        .ok_or_else(|| invalid("history index registry is inconsistent"))?,
+                );
+            }
+            removed
+        };
+        let mut failures = Vec::new();
+        for mut entry in stopped {
+            if let Some(worker) = entry.worker.take() {
+                if worker.join().is_err() {
+                    failures.push("history worker panicked during owner shutdown");
+                }
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid(failures.join("; ")))
+        }
     }
 
     pub fn shutdown(&self) -> Result<()> {

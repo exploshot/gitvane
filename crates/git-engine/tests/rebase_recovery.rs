@@ -10,6 +10,7 @@ use shared_types::{RebaseAction, RebasePause, RebasePlan, RebaseRecoveryPhase};
 const FILE: &str = "file.txt";
 const SESSION: &str = ".git/ngg-rebase-session.json";
 const JOURNAL: &str = "ngg-rebase-recoveries";
+const OPERATION_LOCK: &str = ".git/ngg-rebase-operation.lock";
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -242,22 +243,46 @@ fn legacy_session_migrates_on_abort_and_unknown_versions_are_rejected() {
     assert_eq!(unavailable_recoveries(fixture.path()).len(), 1);
 }
 
+fn open_operation_lock(pause: &RebasePause) -> fs::File {
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(Path::new(&pause.sequencer_path).join(OPERATION_LOCK))
+        .unwrap()
+}
+
 #[test]
 fn concurrent_session_lock_rejects_abort_and_preserves_evidence() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(Path::new(&pause.sequencer_path).join(".git/ngg-rebase-operation.lock"))
-        .unwrap();
+    let file = open_operation_lock(&pause);
     file.lock().unwrap();
     assert!(git_engine::abort_rebase(fixture.path(), pause.clone()).is_err());
+    file.unlock().unwrap();
     drop(file);
     assert_eq!(
         git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
         RebaseRecoveryPhase::Aborted
     );
+}
+
+// NGG-259: a sibling fork duplicates the open file description.
+#[test]
+fn released_session_lock_permits_abort_while_a_duplicated_descriptor_stays_open() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let file = open_operation_lock(&pause);
+    file.lock().unwrap();
+    let inherited = file.try_clone().unwrap();
+    assert!(git_engine::abort_rebase(fixture.path(), pause.clone()).is_err());
+    file.unlock().unwrap();
+    drop(file);
+    assert!(inherited.metadata().unwrap().is_file());
+    assert_eq!(
+        git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+    drop(inherited);
 }
 
 #[cfg(unix)]

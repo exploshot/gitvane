@@ -444,6 +444,7 @@ mod supported {
         assert!(!refused.status.success());
         assert!(refused.stdout.is_empty());
         assert!(!Path::new(&fixture.request().runtime_directory()).exists());
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).unwrap();
         drop(lock);
         fixture.success();
         assert_eq!(

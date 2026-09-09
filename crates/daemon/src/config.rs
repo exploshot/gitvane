@@ -32,6 +32,8 @@ struct Config {
 }
 pub struct PrivateConfig {
     pub directory: File,
+    pub config_file: File,
+    pub token_file: File,
     pub path: PathBuf,
     pub repositories: Vec<Repository>,
     pub token: [u8; TOKEN_BYTES],
@@ -73,6 +75,8 @@ pub fn load(path: &Path) -> Result<PrivateConfig> {
     }
     Ok(PrivateConfig {
         directory,
+        config_file,
+        token_file,
         path: path.to_path_buf(),
         repositories: config.repositories,
         token,
@@ -98,7 +102,7 @@ fn private_file(directory: &File, name: &str) -> Result<File> {
     }
     Ok(file)
 }
-fn open_directory(path: &Path) -> Result<File> {
+pub(crate) fn open_directory(path: &Path) -> Result<File> {
     if !path.is_absolute() {
         return Err(invalid());
     }

@@ -1,5 +1,7 @@
 #![cfg(unix)]
 mod config;
+mod owned_runtime;
+mod owner_channel;
 mod prepare_bootstrap;
 
 use daemon_binding::DaemonReadBinding;
@@ -11,11 +13,10 @@ use shared_types::daemon_probe::{
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId, REMOTE_PROTOCOL_VERSION};
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
-use tokio::signal::unix::{signal, SignalKind};
 use tokio::task::JoinSet;
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::jobs::GitScheduler;
@@ -24,6 +25,7 @@ use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
 
+const OWNED_ARGUMENT: &str = "--serve-owned";
 const PREPARE_ARGUMENT: &str = "--prepare-bootstrap";
 const BOOTSTRAP_FAILED: &str = "GitVane daemon refused bootstrap preparation";
 const PROBE_ARGUMENT: &str = "--probe";
@@ -45,8 +47,8 @@ fn main() {
         }
         return;
     }
-    if run().is_err() {
-        eprintln!("{FAILED}");
+    if let Err(error) = run() {
+        eprintln!("{FAILED}: {error}");
         std::process::exit(1);
     }
 }
@@ -56,19 +58,26 @@ fn run_preparation() -> std::result::Result<(), shared_errors::DaemonBootstrapEr
     }
     prepare_bootstrap::run()
 }
-fn run() -> Result<()> {
+fn run() -> owned_runtime::Result<()> {
     let mut arguments = std::env::args_os().skip(1);
-    let argument = arguments.next().ok_or_else(invalid)?;
+    let argument = arguments.next().ok_or(shared_errors::DaemonBootstrapError::InvalidMessage)?;
+    if argument == OWNED_ARGUMENT {
+        let path = arguments.next().ok_or(shared_errors::DaemonBootstrapError::InvalidMessage)?;
+        if arguments.next().is_some() {
+            return Err(shared_errors::DaemonBootstrapError::InvalidMessage);
+        }
+        return serve(PathBuf::from(path), true);
+    }
     if arguments.next().is_some() {
-        return Err(invalid());
+        return Err(shared_errors::DaemonBootstrapError::InvalidMessage);
     }
     if argument == PROBE_ARGUMENT {
-        return write_probe();
+        return write_probe().map_err(owned_runtime::lifecycle);
     }
     if argument == VERSION_ARGUMENT {
-        return write_version();
+        return write_version().map_err(owned_runtime::lifecycle);
     }
-    serve(PathBuf::from(argument))
+    serve(PathBuf::from(argument), false)
 }
 fn write_version() -> Result<()> {
     writeln!(std::io::stdout().lock(), "{}", env!("CARGO_PKG_VERSION")).map_err(|_| invalid())
@@ -92,73 +101,140 @@ fn write_probe() -> Result<()> {
     }
     std::io::stdout().lock().write_all(&encoded).map_err(|_| invalid())
 }
-#[tokio::main]
-async fn serve(path: PathBuf) -> Result<()> {
-    let config = config::load(&path)?;
-    let scope = Arc::new(RepositoryScope::default());
-    let mut repositories = Vec::new();
-    let mut unique = BTreeSet::new();
-    for repository in &config.repositories {
-        let label = ProtocolText::try_from(repository.label.clone())?;
-        if !repository.path.is_absolute() {
-            return Err(invalid());
-        }
-        let canonical = std::fs::canonicalize(&repository.path).map_err(|_| invalid())?;
-        if !unique.insert(canonical.clone()) {
-            return Err(invalid());
-        }
-        scope.grant_repository_identity(
-            repository_identity_from_directory(&canonical)?,
-            &canonical,
-            GrantSource::HostConfiguration,
-        )?;
-        repositories.push((label, Arc::new(scope.admit(&canonical)?)));
-    }
-    let scheduler = GitScheduler::default();
-    let graph_cache = Arc::new(GraphCacheService::new(Arc::new(store::open_in_memory()?))?);
-    let services = ReadServices {
-        graph_cache: Some(Arc::clone(&graph_cache)),
-        graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
-            git_engine::GraphPageLimits::default(),
-        )?))),
+fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
+    let input = if owned { Some(owner_channel::OwnerChannel::retain()?) } else { None };
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| owned_runtime::io("server_executor", error))?;
+    let mut stop = {
+        let _entered = executor.enter();
+        owner_channel::Stop::open(input)?
     };
-    let leases = Arc::new(
-        agents::LeaseService::new(MAX_AGENT_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
+    let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
+    let outcome = executor.block_on(serve_claimed(&mut runtime, &mut stop, owned));
+    drop(stop);
+    finish_serving(runtime, executor, outcome)
+}
+fn finish_serving(
+    runtime: owned_runtime::Runtime,
+    executor: tokio::runtime::Runtime,
+    outcome: owned_runtime::Result<()>,
+) -> owned_runtime::Result<()> {
+    drop(executor);
+    runtime.finish(outcome)
+}
+async fn serve_claimed(
+    runtime: &mut owned_runtime::Runtime,
+    stop: &mut owner_channel::Stop,
+    owned: bool,
+) -> owned_runtime::Result<()> {
+    if stop.checkpoint().await? {
+        return Ok(());
+    }
+    let config = &runtime.config;
+    let setup = (|| -> Result<_> {
+        let scope = Arc::new(RepositoryScope::default());
+        let mut repositories = Vec::new();
+        let mut unique = BTreeSet::new();
+        for repository in &config.repositories {
+            let label = ProtocolText::try_from(repository.label.clone())?;
+            if !repository.path.is_absolute() {
+                return Err(invalid());
+            }
+            let canonical = std::fs::canonicalize(&repository.path).map_err(|_| invalid())?;
+            if !unique.insert(canonical.clone()) {
+                return Err(invalid());
+            }
+            scope.grant_repository_identity(
+                repository_identity_from_directory(&canonical)?,
+                &canonical,
+                GrantSource::HostConfiguration,
+            )?;
+            repositories.push((label, Arc::new(scope.admit(&canonical)?)));
+        }
+        let scheduler = GitScheduler::default();
+        let graph_cache = Arc::new(GraphCacheService::new(Arc::new(store::open_in_memory()?))?);
+        let services = ReadServices {
+            graph_cache: Some(Arc::clone(&graph_cache)),
+            graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
+                git_engine::GraphPageLimits::default(),
+            )?))),
+        };
+        let leases = Arc::new(
+            agents::LeaseService::new(
+                MAX_AGENT_WORKERS,
+                Arc::new(agents::SystemLeaseClock::default()),
+            )
             .map_err(|_| invalid())?,
-    );
-    let binding = DaemonReadBinding::with_repositories_and_watches(
+        );
+        Ok((scope, scheduler, services, leases, repositories, graph_cache))
+    })()
+    .map_err(owned_runtime::lifecycle)?;
+    let (scope, scheduler, services, leases, repositories, graph_cache) = setup;
+    let binding = match DaemonReadBinding::with_repositories_and_watches(
         scope,
         scheduler,
         services,
         leases,
         repositories,
-    )?;
-    let server = Arc::new(RemoteServer::new(
-        binding.clone(),
-        AuthSecret::from_bytes(config.token),
-        incarnation()?,
-        ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-        TransportLimits::default(),
-    )?);
-    let mut terminate = signal(SignalKind::terminate()).map_err(|_| invalid())?;
-    let mut interrupt = signal(SignalKind::interrupt()).map_err(|_| invalid())?;
-    let socket = config.path.join(config::SOCKET_NAME);
-    let listener = UnixListener::bind(&socket).map_err(|_| invalid())?;
-    let metadata = std::fs::symlink_metadata(&socket).map_err(|_| invalid())?;
-    let prepared = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(SOCKET_MODE))
-        .map_err(|_| invalid())
-        .and_then(|()| config::verify_directory(&config));
-    if let Err(error) = prepared {
-        drop(listener);
-        remove_socket(&socket, &metadata)?;
-        return Err(error);
-    }
-    println!("{READY}");
+    ) {
+        Ok(binding) => binding,
+        Err(primary) => {
+            return owned_runtime::combine(
+                Err(owned_runtime::lifecycle(primary)),
+                graph_cache.shutdown().map_err(owned_runtime::lifecycle),
+            )
+        }
+    };
+    runtime.work_started();
     let mut connections = JoinSet::new();
+    let outcome = serve_listener(runtime, &binding, &mut connections, stop, owned).await;
+    let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
+    let cache_drained = graph_cache.shutdown().map_err(owned_runtime::lifecycle);
+    connections.abort_all();
+    while connections.join_next().await.is_some() {}
+    if drained.is_ok() && cache_drained.is_ok() {
+        runtime.work_drained();
+    }
+    owned_runtime::combine(outcome, owned_runtime::combine(drained, cache_drained))
+}
+async fn serve_listener(
+    runtime: &mut owned_runtime::Runtime,
+    binding: &DaemonReadBinding,
+    connections: &mut JoinSet<Result<()>>,
+    stop: &mut owner_channel::Stop,
+    owned: bool,
+) -> owned_runtime::Result<()> {
+    if stop.checkpoint().await? {
+        return Ok(());
+    }
+    let server = Arc::new(
+        RemoteServer::new(
+            binding.clone(),
+            AuthSecret::from_bytes(runtime.config.token),
+            incarnation().map_err(owned_runtime::lifecycle)?,
+            ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())
+                .map_err(owned_runtime::lifecycle)?,
+            TransportLimits::default(),
+        )
+        .map_err(owned_runtime::lifecycle)?,
+    );
+    config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
+    let socket = runtime.config.path.join(config::SOCKET_NAME);
+    let listener =
+        UnixListener::bind(&socket).map_err(|error| owned_runtime::io("bind_socket", error))?;
+    runtime.socket_created()?;
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(SOCKET_MODE))
+        .map_err(|error| owned_runtime::io("socket_mode", error))?;
+    config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
+    if !owned {
+        writeln!(std::io::stdout().lock(), "{READY}")
+            .map_err(|error| owned_runtime::io("ready", error))?;
+    }
     let outcome = loop {
         tokio::select! {
-            _ = terminate.recv() => break Ok(()),
-            _ = interrupt.recv() => break Ok(()),
+            result = stop.ended() => break result,
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _)) => {
@@ -167,30 +243,16 @@ async fn serve(path: PathBuf) -> Result<()> {
                             connections.spawn(async move { server.serve_private_stream(stream).await });
                         }
                     },
-                    Err(_) => break Err(invalid()),
+                    Err(error) => break Err(owned_runtime::io("accept", error)),
                 }
             },
             completed = connections.join_next(), if !connections.is_empty() => {
-                if completed.is_some_and(|result| result.is_err()) { break Err(invalid()); }
+                if completed.is_some_and(|result| result.is_err()) { break Err(owned_runtime::lifecycle(invalid())); }
             },
         }
     };
     drop(listener);
-    let drained = binding.shutdown_and_drain().await;
-    let cache_drained = graph_cache.shutdown();
-    connections.abort_all();
-    while connections.join_next().await.is_some() {}
-    remove_socket(&socket, &metadata)?;
-    drained?;
-    cache_drained?;
     outcome
-}
-fn remove_socket(socket: &std::path::Path, metadata: &std::fs::Metadata) -> Result<()> {
-    let current = std::fs::symlink_metadata(socket).map_err(|_| invalid())?;
-    if current.dev() != metadata.dev() || current.ino() != metadata.ino() {
-        return Err(invalid());
-    }
-    std::fs::remove_file(socket).map_err(|_| invalid())
 }
 fn incarnation() -> Result<RemoteIncarnationId> {
     let mut bytes = [0; ID_BYTES];
@@ -205,3 +267,7 @@ fn incarnation() -> Result<RemoteIncarnationId> {
 fn invalid() -> Error {
     Error::Validation { reason: INVALID.to_owned() }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/owned_runtime.rs"]
+mod owned_runtime_tests;

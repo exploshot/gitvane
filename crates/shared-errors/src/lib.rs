@@ -244,3 +244,6 @@ pub use daemon_artifact::DaemonArtifactError;
 
 mod daemon_bootstrap;
 pub use daemon_bootstrap::DaemonBootstrapError;
+
+mod remote_connect;
+pub use remote_connect::{RemoteConnectError, RemoteConnectPhase};

@@ -118,3 +118,26 @@ read-only code review was active, so this is not a controlled comparison with
 178 ms and does not establish either a speedup or regression. It still misses
 100 ms. Raw data is retained as `history-native-status-admission.json` in the
 audit directory; this sample used uncommitted changes on f612910.
+
+## Warm command-timing diagnostic
+
+A quiet native reopen on 785970d plus the uncommitted owned-serving and remote
+connection contract changes showed the first indexed commit at 90 ms. The
+1,186,094-record durable index was complete; there was no existing matching
+graph at the click. The focused webview remained visible, with no instrumentation
+or viewport validation errors. Independent read-only reviews were active; no
+Make/Dagger pipeline ran during this observation.
+
+The first index-status command started at 8 ms and settled at 72 ms; the first
+range started at 74 ms and settled at 79 ms. The observed 2 ms status-to-range
+gap does not justify attributing this sample's startup delay to frame scheduling.
+Later branch and provisional-graph responses settled at 559 ms and 571 ms,
+followed by another index-status/range sequence. Command timings include IPC,
+queueing and JavaScript delivery; they are not Rust execution timings.
+
+The instrument observed 31 calls through the single loaded bindings generation,
+dropped no records and restored all 88 wrapped command descriptors. Its namespaces
+were removed afterward. The 328 frame intervals included an 84 ms maximum and
+200 intervals above 16.67 ms. This one sub-100-ms startup does not supersede the
+earlier 178/211-ms samples or establish consistent startup or 60-FPS acceptance.
+Raw evidence is `history-startup-command-timing-result.json` in the audit directory.

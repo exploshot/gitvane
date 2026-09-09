@@ -1,0 +1,238 @@
+use crate::config::{self, PrivateConfig};
+use rustix::fs::{
+    flock, fstat, open, openat, statat, unlinkat, AtFlags, Dir, FileType, FlockOperation, Mode,
+    OFlags, Stat,
+};
+use shared_errors::DaemonBootstrapError as Error;
+use std::fs::File;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path};
+
+const ROOT_UID: u32 = 0;
+const MODE_BITS: u32 = 0o7777;
+const OWNER_MODE: u32 = 0o700;
+const UNTRUSTED_WRITE: u32 = 0o022;
+const STICKY_BIT: u32 = 0o1000;
+const CONFIG_NAME: &str = "config.json";
+const TOKEN_NAME: &str = "token";
+const OWNED_FILE_NAMES: [&str; 2] = [CONFIG_NAME, TOKEN_NAME];
+const PRIVATE_FILE: Mode = Mode::from_raw_mode(0o600);
+const PRIVATE_DIRECTORY: Mode = Mode::RWXU;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub struct Runtime {
+    pub config: PrivateConfig,
+    parent: File,
+    name: std::ffi::OsString,
+    socket: Option<Stat>,
+    owned: bool,
+    drained: bool,
+}
+impl Runtime {
+    pub fn claim(path: &Path, owned: bool) -> Result<Self> {
+        let config = config::load(path).map_err(lifecycle)?;
+        match flock(&config.token_file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(error) if error == rustix::io::Errno::WOULDBLOCK => return Err(Error::Conflict),
+            Err(error) => return Err(io("claim_runtime", error.into())),
+        }
+        config::verify_directory(&config).map_err(lifecycle)?;
+        verify_file(&config.directory, CONFIG_NAME, &config.config_file)?;
+        verify_file(&config.directory, TOKEN_NAME, &config.token_file)?;
+        let parent_path = path.parent().ok_or(Error::InvalidPath)?;
+        let parent = if owned {
+            private_parent(parent_path)?
+        } else {
+            config::open_directory(parent_path).map_err(lifecycle)?
+        };
+        let name = path.file_name().ok_or(Error::InvalidPath)?.to_owned();
+        verify_directory(&parent, &name, &config.directory)?;
+        match statat(&config.directory, config::SOCKET_NAME, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => return Err(Error::Conflict),
+            Err(error) if error == rustix::io::Errno::NOENT => {}
+            Err(error) => return Err(io("inspect_socket", error.into())),
+        }
+        if owned {
+            verify_population(&config.directory, false)?;
+        }
+        Ok(Self { config, parent, name, socket: None, owned, drained: true })
+    }
+    pub fn work_started(&mut self) {
+        self.drained = false;
+    }
+    pub fn work_drained(&mut self) {
+        self.drained = true;
+    }
+    pub fn socket_created(&mut self) -> Result<()> {
+        let metadata =
+            statat(&self.config.directory, config::SOCKET_NAME, AtFlags::SYMLINK_NOFOLLOW)
+                .map_err(|error| io("capture_socket", error.into()))?;
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::Socket
+            || metadata.st_uid != rustix::process::geteuid().as_raw()
+            || metadata.st_nlink != 1
+        {
+            return Err(Error::UnsafeResource);
+        }
+        self.socket = Some(metadata);
+        Ok(())
+    }
+    pub fn finish(self, primary: Result<()>) -> Result<()> {
+        if !self.drained {
+            return combine(
+                primary,
+                Err(io("runtime_not_drained", std::io::ErrorKind::Interrupted.into())),
+            );
+        }
+        combine(primary, self.cleanup())
+    }
+    fn cleanup(&self) -> Result<()> {
+        config::verify_directory(&self.config).map_err(lifecycle)?;
+        verify_directory(&self.parent, &self.name, &self.config.directory)?;
+        if self.owned {
+            verify_file(&self.config.directory, CONFIG_NAME, &self.config.config_file)?;
+            verify_file(&self.config.directory, TOKEN_NAME, &self.config.token_file)?;
+            verify_population(&self.config.directory, self.socket.is_some())?;
+        }
+        if let Some(expected) = &self.socket {
+            let current =
+                statat(&self.config.directory, config::SOCKET_NAME, AtFlags::SYMLINK_NOFOLLOW)
+                    .map_err(|error| io("verify_socket", error.into()))?;
+            if !same_inode(&current, expected)
+                || FileType::from_raw_mode(current.st_mode) != FileType::Socket
+                || current.st_uid != rustix::process::geteuid().as_raw()
+                || current.st_nlink != 1
+            {
+                return Err(Error::UnsafeResource);
+            }
+            unlinkat(&self.config.directory, config::SOCKET_NAME, AtFlags::empty())
+                .map_err(|error| io("remove_socket", error.into()))?;
+            sync(&self.config.directory)?;
+        }
+        if self.owned {
+            for name in OWNED_FILE_NAMES {
+                unlinkat(&self.config.directory, name, AtFlags::empty())
+                    .map_err(|error| io("remove_owned_file", error.into()))?;
+                sync(&self.config.directory)?;
+            }
+            unlinkat(&self.parent, &self.name, AtFlags::REMOVEDIR)
+                .map_err(|error| io("remove_owned_runtime", error.into()))?;
+            sync(&self.parent)?;
+        }
+        Ok(())
+    }
+}
+fn private_parent(path: &Path) -> Result<File> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut directory = File::from(
+        open("/", flags, Mode::empty()).map_err(|error| io("open_owner_root", error.into()))?,
+    );
+    let root = directory.metadata().map_err(|error| io("owner_root", error))?;
+    if root.uid() != ROOT_UID || root.mode() & UNTRUSTED_WRITE != 0 {
+        return Err(Error::UnsafeResource);
+    }
+    let mut private_child = false;
+    for part in path.components() {
+        match part {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                directory = File::from(
+                    openat(&directory, name, flags, Mode::empty())
+                        .map_err(|error| io("open_owner_parent", error.into()))?,
+                );
+                let metadata = directory.metadata().map_err(|error| io("owner_ancestry", error))?;
+                if (metadata.uid() != ROOT_UID
+                    && metadata.uid() != rustix::process::geteuid().as_raw())
+                    || (private_child
+                        && (metadata.uid() != rustix::process::geteuid().as_raw()
+                            || metadata.mode() & MODE_BITS != OWNER_MODE))
+                {
+                    return Err(Error::UnsafeResource);
+                }
+                private_child = metadata.mode() & UNTRUSTED_WRITE != 0;
+                if private_child
+                    && (metadata.uid() != ROOT_UID || metadata.mode() & STICKY_BIT == 0)
+                {
+                    return Err(Error::UnsafeResource);
+                }
+            }
+            _ => return Err(Error::InvalidPath),
+        }
+    }
+    let metadata = directory.metadata().map_err(|error| io("owner_parent", error))?;
+    if private_child
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & MODE_BITS != OWNER_MODE
+    {
+        return Err(Error::UnsafeResource);
+    }
+    Ok(directory)
+}
+fn verify_population(directory: &File, socket: bool) -> Result<()> {
+    let entries = Dir::read_from(directory).map_err(|error| io("read_runtime", error.into()))?;
+    let mut count = 0;
+    for entry in entries {
+        let entry = entry.map_err(|error| io("read_runtime_entry", error.into()))?;
+        match entry.file_name().to_bytes() {
+            b"." | b".." => {}
+            name if OWNED_FILE_NAMES.iter().any(|expected| name == expected.as_bytes()) => {
+                count += 1
+            }
+            name if socket && name == config::SOCKET_NAME.as_bytes() => count += 1,
+            _ => return Err(Error::UnsafeResource),
+        }
+    }
+    let expected = OWNED_FILE_NAMES.len() + usize::from(socket);
+    if count != expected {
+        return Err(Error::UnsafeResource);
+    }
+    Ok(())
+}
+fn verify_directory(parent: &File, name: &std::ffi::OsStr, expected: &File) -> Result<()> {
+    let current = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|error| io("verify_runtime", error.into()))?;
+    if !same_inode(&current, &identity(expected)?)
+        || current.st_uid != rustix::process::geteuid().as_raw()
+        || FileType::from_raw_mode(current.st_mode) != FileType::Directory
+        || Mode::from_raw_mode(current.st_mode) != PRIVATE_DIRECTORY
+    {
+        return Err(Error::UnsafeResource);
+    }
+    Ok(())
+}
+fn verify_file(parent: &File, name: &str, expected: &File) -> Result<()> {
+    let current = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|error| io("verify_owned_file", error.into()))?;
+    if !same_inode(&current, &identity(expected)?)
+        || current.st_uid != rustix::process::geteuid().as_raw()
+        || current.st_nlink != 1
+        || FileType::from_raw_mode(current.st_mode) != FileType::RegularFile
+        || Mode::from_raw_mode(current.st_mode) != PRIVATE_FILE
+    {
+        return Err(Error::UnsafeResource);
+    }
+    Ok(())
+}
+fn identity(file: &File) -> Result<Stat> {
+    fstat(file).map_err(|error| io("retained_identity", error.into()))
+}
+fn same_inode(left: &Stat, right: &Stat) -> bool {
+    left.st_dev == right.st_dev && left.st_ino == right.st_ino
+}
+fn sync(file: &File) -> Result<()> {
+    file.sync_all().map_err(|error| io("sync_runtime", error))
+}
+pub fn lifecycle(source: shared_errors::Error) -> Error {
+    io("serve", std::io::Error::other(source))
+}
+pub fn io(operation: &'static str, source: std::io::Error) -> Error {
+    Error::Io { operation, source }
+}
+pub fn combine(primary: Result<()>, cleanup: Result<()>) -> Result<()> {
+    match (primary, cleanup) {
+        (Ok(()), result) | (result, Ok(())) => result,
+        (Err(primary), Err(cleanup)) => {
+            Err(Error::CleanupFailed { primary: Box::new(primary), cleanup: Box::new(cleanup) })
+        }
+    }
+}

@@ -11,6 +11,22 @@ FAKE_CARGO = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 root = pathlib.Path.cwd()
 args = sys.argv[1:]
+options = args[1:args.index('--')] if '--' in args else args[1:]
+def option(name, default=None):
+    if name in options:
+        return options[options.index(name) + 1]
+    for argument in options:
+        if argument.startswith(name + '='):
+            return argument.split('=', 1)[1]
+    return default
+profile = option('--profile', 'release' if '--release' in options or '-r' in options or args[0] == 'bench' else 'dev')
+triple = option('--target', os.environ.get('CARGO_BUILD_TARGET'))
+artifact = root / 'target'
+if triple:
+    artifact = artifact / triple
+if profile != 'dev':
+    artifact = artifact / profile
+artifact = artifact / 'artifact'
 with (root / 'calls.jsonl').open('a') as log:
     log.write(json.dumps(args) + '\\n')
 if args[0] == 'metadata':
@@ -26,9 +42,11 @@ elif args[0] == 'clean':
     tag = root / 'target' / 'CACHEDIR.TAG'
     if not tag.is_file() or not tag.read_bytes().startswith(b'Signature: 8a477f597d28d172789f06886806bc55'):
         sys.exit(101)
-    (root / 'target' / 'artifact').unlink(missing_ok=True)
+    artifact.unlink(missing_ok=True)
 else:
-    (root / 'target' / 'artifact').write_text((root / 'crates' / 'shared-types' / 'lib.rs').read_text())
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    if not artifact.exists():
+        artifact.write_text((root / 'crates' / 'shared-types' / 'lib.rs').read_text())
     if os.environ.get('FAIL_BUILD'):
         sys.exit(3)
 '''
@@ -59,10 +77,14 @@ class CargoSnapshotTests(unittest.TestCase):
         cargo.chmod(0o755)
         self.env = dict(os.environ, PATH=str(binary) + os.pathsep + os.environ['PATH'])
         self.env.pop('CARGO_TARGET_DIR', None)
+        self.env.pop('CARGO_BUILD_TARGET', None)
+        self.env['CARGO_HOME'] = str(self.root / 'cargo-home')
         self.env['NGG_CARGO_CACHE_TARGET'] = str(self.root / 'target')
 
-    def run_cargo(self, succeeds=True, **environment):
-        result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'], cwd=self.root,
+    def run_cargo(self, succeeds=True, arguments=None, **environment):
+        if arguments is None:
+            arguments = ['check', '--workspace']
+        result = subprocess.run([sys.executable, str(SCRIPT), *arguments], cwd=self.root,
                                 env=dict(self.env, **environment), capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, succeeds, result.stderr)
         return self.calls()
@@ -101,7 +123,7 @@ class CargoSnapshotTests(unittest.TestCase):
         self.run_cargo()
         self.source.write_text('version B')
         self.run_cargo(succeeds=False, FAIL_BUILD='1')
-        self.assertFalse((self.root / 'target' / '.gitvane-source-v1').exists())
+        self.assertFalse((self.root / 'target' / '.gitvane-source-v2').exists())
         self.run_cargo()
         self.assertEqual(self.clean_count(), 3)
 
@@ -117,7 +139,7 @@ class CargoSnapshotTests(unittest.TestCase):
     def test_metadata_failure_does_not_compile_or_mark_success(self):
         calls = self.run_cargo(succeeds=False, FAIL_METADATA='1')
         self.assertEqual([call[0] for call in calls], ['metadata'])
-        self.assertFalse((self.root / 'target' / '.gitvane-source-v1').exists())
+        self.assertFalse((self.root / 'target' / '.gitvane-source-v2').exists())
 
     def test_every_dagger_rust_compilation_uses_the_same_exec_wrapper(self):
         index = SCRIPT.parents[2] / 'ci' / 'src' / 'index.ts'
@@ -180,3 +202,145 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(protected.read_text(), 'unrelated file')
         self.assertFalse((self.root / 'calls.jsonl').exists())
+
+
+    def test_clean_forwards_target_and_profile_selection_before_package_specs(self):
+        cases = [
+            (['build', '--target', 'aarch64-unknown-linux-musl', '--release'],
+             ['--profile', 'release', '--target', 'aarch64-unknown-linux-musl']),
+            (['test', '--target=x86_64-unknown-linux-musl', '-r'],
+             ['--profile', 'release', '--target', 'x86_64-unknown-linux-musl']),
+            (['build', '--profile=fast', '--target', 'aarch64-unknown-linux-musl'],
+             ['--profile', 'fast', '--target', 'aarch64-unknown-linux-musl']),
+            (['check', '--profile', 'custom'], ['--profile', 'custom']),
+            (['bench'], ['--profile', 'release']),
+            (['test', '--', '--target', 'not-a-build-target', '--release'], ['--profile', 'dev']),
+        ]
+        self.assertEqual(len(cases), 6)
+        for index, (arguments, selectors) in enumerate(cases):
+            self.source.write_text(f'case {index}')
+            calls = self.run_cargo(arguments=arguments)
+            clean = [call for call in calls if call[0] == 'clean'][-1]
+            self.assertEqual(clean[:3], ['clean', '--target-dir', str(self.root / 'target')])
+            self.assertEqual(clean[3:3 + len(selectors)], selectors)
+            self.assertIn('shared-types@1.0.0', clean)
+            self.assertNotIn('registry-dependency@1.0.0', clean)
+            self.assertEqual(calls[-1], arguments)
+        self.assertEqual(self.clean_count(), 6)
+
+    def test_source_changes_invalidate_each_populated_target_profile_scope(self):
+        release = ['build', '--target', 'aarch64-unknown-linux-musl', '--release']
+        debug = ['check', '--workspace']
+        self.run_cargo(arguments=release)
+        self.run_cargo(arguments=debug)
+        release_artifact = self.root / 'target/aarch64-unknown-linux-musl/release/artifact'
+        debug_artifact = self.root / 'target/artifact'
+        self.assertEqual(release_artifact.read_text(), 'version A')
+        self.assertEqual(debug_artifact.read_text(), 'version A')
+        self.source.write_text('version B')
+        os.utime(self.source, (1, 1))
+        self.run_cargo(arguments=debug)
+        self.assertEqual(debug_artifact.read_text(), 'version B')
+        self.assertEqual(release_artifact.read_text(), 'version A')
+        self.run_cargo(arguments=release)
+        self.assertEqual(release_artifact.read_text(), 'version B')
+        self.assertEqual(self.clean_count(), 4)
+        self.run_cargo(arguments=release)
+        self.run_cargo(arguments=debug)
+        self.assertEqual(self.clean_count(), 4)
+
+    def test_repeated_targets_and_environment_target_get_distinct_scopes(self):
+        arguments = ['build', '--release', '--target', 'aarch64-unknown-linux-musl',
+                     '--target=x86_64-unknown-linux-musl']
+        calls = self.run_cargo(arguments=arguments)
+        clean = [call for call in calls if call[0] == 'clean'][-1]
+        self.assertEqual(clean.count('--target'), 2)
+        self.assertIn('aarch64-unknown-linux-musl', clean)
+        self.assertIn('x86_64-unknown-linux-musl', clean)
+        for triple in ['aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl']:
+            self.run_cargo(CARGO_BUILD_TARGET=triple)
+            self.assertEqual((self.root / 'target' / triple / 'artifact').read_text(), 'version A')
+        self.assertEqual(self.clean_count(), 3)
+
+    def test_legacy_global_marker_cannot_authorize_target_profile_cache(self):
+        artifact = self.root / 'target/aarch64-unknown-linux-musl/release/artifact'
+        artifact.parent.mkdir(parents=True)
+        artifact.write_text('stale normalized timestamp artifact')
+        (self.root / 'target/.gitvane-source-v1').write_text(json.dumps({'source': 'legacy', 'packages': {}}))
+        self.run_cargo(arguments=['build', '--release', '--target=aarch64-unknown-linux-musl'])
+        self.assertEqual(artifact.read_text(), 'version A')
+        self.assertEqual(self.clean_count(), 1)
+        self.assertTrue((self.root / 'target/.gitvane-source-v2').is_file())
+        self.assertFalse((self.root / 'target/.gitvane-source-v1').exists())
+
+    def test_invalid_selector_or_target_override_runs_no_cargo(self):
+        cases = [['build', '--target'], ['test', '--profile='],
+                 ['build', '--release', '--profile', 'fast'],
+                 ['build', '--target-dir', '/outside-owned-cache'],
+                 ['build', '--config', 'build.target="x86_64-unknown-linux-musl"'],
+                 ['+stable', 'build']]
+        self.assertEqual(len(cases), 6)
+        for arguments in cases:
+            result = subprocess.run([sys.executable, str(SCRIPT), *arguments], cwd=self.root,
+                                    env=self.env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.root / 'calls.jsonl').exists())
+
+
+    def test_changed_cargo_target_configuration_invalidates_the_scope(self):
+        configuration = self.root / '.cargo'
+        configuration.mkdir()
+        path = configuration / 'config.toml'
+        for triple in ['aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl']:
+            path.write_text(f'[build]\ntarget = "{triple}"\n')
+            self.run_cargo()
+        self.assertEqual(self.clean_count(), 2)
+        self.run_cargo()
+        self.assertEqual(self.clean_count(), 2)
+
+    def test_cargo_configuration_cannot_redirect_the_owned_target_directory(self):
+        configuration = self.root / '.cargo'
+        configuration.mkdir()
+        (configuration / 'config.toml').write_text('[build]\ntarget-dir = "/unowned"\n')
+        result = subprocess.run([sys.executable, str(SCRIPT), 'build'], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / 'calls.jsonl').exists())
+
+
+    def test_equivalent_target_profile_spellings_reuse_the_same_scope(self):
+        cases = [
+            ['build', '--target', 'aarch64-unknown-linux-musl', '--release'],
+            ['test', '--target=aarch64-unknown-linux-musl', '-r'],
+            ['build', '--profile=release', '--target', 'aarch64-unknown-linux-musl'],
+        ]
+        self.assertEqual(len(cases), 3)
+        for arguments in cases:
+            self.run_cargo(arguments=arguments)
+        self.assertEqual(self.clean_count(), 1)
+
+    def test_environment_cannot_redirect_intermediate_or_target_directories(self):
+        variables = ['CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CARGO_BUILD_DIR']
+        self.assertEqual(len(variables), 3)
+        for variable in variables:
+            result = subprocess.run([sys.executable, str(SCRIPT), 'build'], cwd=self.root,
+                                    env=dict(self.env, **{variable: '/unowned'}), capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.root / 'calls.jsonl').exists())
+
+
+    def test_reverting_after_an_overlapping_selection_cannot_reuse_its_old_marker(self):
+        single = ['build', '--release', '--target', 'aarch64-unknown-linux-musl']
+        overlap = [*single, '--target', 'x86_64-unknown-linux-musl']
+        self.run_cargo(arguments=single)
+        artifact = self.root / 'target/aarch64-unknown-linux-musl/release/artifact'
+        self.assertEqual(artifact.read_text(), 'version A')
+        self.source.write_text('version B')
+        os.utime(self.source, (1, 1))
+        self.run_cargo(arguments=overlap)
+        self.assertEqual(artifact.read_text(), 'version B')
+        self.source.write_text('version A')
+        os.utime(self.source, (1, 1))
+        self.run_cargo(arguments=single)
+        self.assertEqual(artifact.read_text(), 'version A')
+        self.assertEqual(self.clean_count(), 3)

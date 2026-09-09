@@ -83,6 +83,11 @@ check-tauri-mcp:
 test-history-index:
 	$(DAGGER_RUN) history-index-tests --source=.
 
+.PHONY: test-daemon-lifecycle
+test-daemon-lifecycle: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) daemon-lifecycle-tests --source=.
+
 .PHONY: test-daemon-bootstrap-contract
 test-daemon-bootstrap-contract: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
@@ -90,6 +95,11 @@ test-daemon-bootstrap-contract: gate-lock-acquire
 
 test-fe:
 	$(DAGGER_RUN) vitest --source=.
+
+.PHONY: test-cargo-snapshot
+test-cargo-snapshot: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) cargo-snapshot-tests --source=. --run-id="$$(python3 -c 'import uuid; print(uuid.uuid4())')"
 
 .PHONY: test-ci
 test-ci:

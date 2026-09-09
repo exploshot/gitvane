@@ -17,7 +17,7 @@ pub enum InvalidationMethod {
     RepositoryInvalidated,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum InvalidationKind {
     Changed,

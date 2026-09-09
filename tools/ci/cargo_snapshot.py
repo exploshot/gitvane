@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
@@ -13,7 +14,8 @@ SOURCE_ROOTS = (
 )
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__'}
 # NGG-204
-MARKER = '.gitvane-source-v1'
+MARKER = '.gitvane-source-v2'
+LEGACY_MARKER = '.gitvane-source-v1'
 LOCK = '.gitvane-source.lock'
 OWNED_TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 CACHE_TAG = 'CACHEDIR.TAG'
@@ -64,9 +66,80 @@ def initialize_cache_tag(target):
         output.write(CACHE_SIGNATURE + b'\n')
 
 
+
+def cargo_configuration():
+    root = Path.cwd()
+    directories = [root, *root.parents]
+    homes = [directory / '.cargo' for directory in directories]
+    homes.append(Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo')))
+    fingerprints = {}
+    for home in homes:
+        for name in ('config', 'config.toml'):
+            path = home / name
+            if not path.is_file():
+                continue
+            content = path.read_bytes()
+            configuration = tomllib.loads(content.decode())
+            if 'include' in configuration:
+                raise ValueError('Cargo configuration includes are not supported')
+            build = configuration.get('build', {})
+            if 'target-dir' in build or 'build-dir' in build:
+                raise ValueError('Cargo configuration cannot override the owned cache directories')
+            fingerprints[str(path)] = hashlib.sha256(content).hexdigest()
+    return fingerprints
+
+
+def clean_selection(arguments):
+    if arguments[0] not in ('build', 'check', 'test', 'bench', 'run', 'clippy'):
+        raise ValueError('Cargo snapshot requires a supported compilation command')
+    for name in ('CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CARGO_BUILD_DIR'):
+        if name in os.environ:
+            raise ValueError('Cargo environment cannot override the owned cache directories')
+    targets = []
+    profile = None
+    index = 1
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == '--':
+            break
+        if argument in ('--target', '--profile'):
+            index += 1
+            if index == len(arguments) or not arguments[index] or arguments[index].startswith('-'):
+                raise ValueError(f'{argument} requires a value')
+            value = arguments[index]
+            if argument == '--target':
+                targets.append(value)
+            elif profile is None:
+                profile = value
+            else:
+                raise ValueError('Cargo profile was selected more than once')
+        elif argument.startswith('--target='):
+            value = argument.removeprefix('--target=')
+            if not value:
+                raise ValueError('--target requires a value')
+            targets.append(value)
+        elif argument.startswith('--profile=') or argument in ('--release', '-r'):
+            value = argument.removeprefix('--profile=') if argument.startswith('--profile=') else 'release'
+            if not value or profile is not None:
+                raise ValueError('Cargo profile is empty or selected more than once')
+            profile = value
+        elif argument == '--config' or argument.startswith('--config='):
+            raise ValueError('Cargo command-line configuration overrides are not supported')
+        elif argument == '--target-dir' or argument.startswith('--target-dir='):
+            raise ValueError('Cargo target directory must use the explicitly owned cache mount')
+        index += 1
+    if profile is None:
+        profile = 'release' if arguments[0] == 'bench' else 'dev'
+    selectors = ['--profile', profile]
+    for target in sorted(set(targets)):
+        selectors.extend(['--target', target])
+    scope = json.dumps({'selectors': selectors, 'environment_target': os.environ.get('CARGO_BUILD_TARGET'), 'configuration': cargo_configuration()}, sort_keys=True)
+    return selectors, scope
+
 def compile_snapshot(arguments):
     if not arguments:
         raise ValueError('cargo snapshot requires a Cargo command')
+    selectors, scope = clean_selection(arguments)
     root = Path.cwd()
     requested = Path(os.environ.get('CARGO_TARGET_DIR', root / 'target'))
     if requested.is_symlink():
@@ -77,9 +150,12 @@ def compile_snapshot(arguments):
     with (target / LOCK).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         initialize_cache_tag(target)
+        (target / LEGACY_MARKER).unlink(missing_ok=True)
         current = source_digest(root)
         marker = target / MARKER
-        previous = json.loads(marker.read_text()) if marker.exists() else {}
+        recorded = json.loads(marker.read_text()) if marker.exists() else {}
+        scopes = recorded.get('scopes', {})
+        previous = scopes.get(scope, {})
         marker.unlink(missing_ok=True)
         package_digests = previous.get('packages', {})
         if previous.get('source') != current:
@@ -100,12 +176,14 @@ def compile_snapshot(arguments):
             packages.sort()
             if not packages:
                 raise ValueError('cargo metadata contains no local packages to invalidate')
-            clean = ['cargo', 'clean', '--target-dir', str(target)]
+            clean = ['cargo', 'clean', '--target-dir', str(target), *selectors]
             for package in packages:
                 clean.extend(['-p', package])
             subprocess.run(clean, check=True)
         subprocess.run(['cargo', *arguments], check=True)
-        marker.write_text(json.dumps({'source': current, 'packages': package_digests}))
+        scopes = {key: value for key, value in scopes.items() if value.get('source') == current}
+        scopes[scope] = {'source': current, 'packages': package_digests}
+        marker.write_text(json.dumps({'scopes': scopes}))
 
 
 if __name__ == '__main__':

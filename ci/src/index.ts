@@ -73,7 +73,7 @@ export class Ci {
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
       .withExec(['cargo', 'fetch', '--locked', '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', 'gitvane-daemon', '--bins', '--target', target])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'gitvane-daemon', '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'gitvane-daemon', '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact'])
       .withExec(['mkdir', '/bundle'])
       .withExec(['cp', `${release}/gitvane-daemon`, '/bundle/gitvane-daemon'])
@@ -298,10 +298,27 @@ export class Ci {
   }
 
   @func()
+  async cargoSnapshotTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string): Promise<string> {
+    if (runId.length === 0) throw new Error('Cargo snapshot acceptance run ID is required')
+    return this.rustToolchainContainer(source)
+      .withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
+      .withEnvVariable('NGG_CARGO_REAL_RUN_ID', runId)
+      .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
+      .stdout()
+  }
+
+  @func()
+  async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'gitvane-daemon', '--bin', 'gitvane-daemon', '--test', 'owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary'])
+      .stdout()
+  }
+
+  @func()
   async daemonBootstrapContract(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'daemon_bootstrap'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'daemon_bootstrap', '--test', 'remote_connect'])
       .stdout()
   }
 
@@ -383,7 +400,10 @@ export class Ci {
 
     if (tests) {
       await this.generatedTypes(source).sync()
-      rust = rust.withExec([...CARGO_SNAPSHOT, 'test', '--workspace', '--no-fail-fast'])
+      rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
+        .withEnvVariable('NGG_CARGO_REAL_RUN_ID', 'full-verify')
+        .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
+        .withExec([...CARGO_SNAPSHOT, 'test', '--workspace', '--no-fail-fast'])
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }
 

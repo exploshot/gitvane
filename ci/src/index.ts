@@ -46,7 +46,7 @@ const SQL_SCHEMA_PATH = '/src/crates/store/src/sql/schema.rs'
 const SQL_SCHEMA_GENERATED = '/tmp/schema-generated.rs'
 const SQL_SCHEMA_RUSTFMT_CONFIG = '/src/rustfmt.toml'
 const SQL_SCHEMA_RUSTFMT_EDITION = '2021'
-const SQL_SCHEMA_SOURCE = ['crates/store/migrations/**', 'crates/store/diesel.toml', 'crates/store/schema.patch', 'crates/store/src/sql/schema.rs', 'rustfmt.toml']
+const SQL_SCHEMA_SOURCE = ['crates/store/migrations/**', 'crates/store/diesel.toml', 'crates/store/schema.patch', 'crates/store/src/sql/schema.rs', 'rustfmt.toml', 'rust-toolchain.toml']
 const SQL_SCHEMA_TABLE_BLOCK = 'diesel::table! {'
 const SQL_SCHEMA_TABLE_QUERY = "select count(*) from sqlite_master where type = 'table' and name not like 'sqlite_%'"
 const SQL_SCHEMA_NO_MIGRATIONS = 'crates/store/migrations: no up.sql migration to apply'

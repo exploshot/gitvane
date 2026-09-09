@@ -1,5 +1,6 @@
 #!/bin/sh
 missing_root_exit=90
+missing_data_exit=91
 gate_poll_seconds=0.01
 gate_attempts=500
 known_hosts_prefix='UserKnownHostsFile='
@@ -23,6 +24,10 @@ if [ -z "$root" ] || [ ! -d "$root" ]; then
 fi
 
 if [ -n "$forward" ]; then
+	if [ ! -f "$root/shim-python" ]; then
+		printf 'shim-python' >"$root/shim-missing-data"
+		exit "$missing_data_exit"
+	fi
 	exec python3 "$(cat "$root/shim-python")" "$@"
 fi
 
@@ -36,4 +41,15 @@ if [ -f "$root/shim-launcher-hold" ]; then
 	done
 fi
 printf done >"$root/launcher-done"
-exit "$(cat "$root/shim-launcher-exit")"
+if [ ! -f "$root/shim-launcher-exit" ]; then
+	printf 'shim-launcher-exit' >"$root/shim-missing-data"
+	exit "$missing_data_exit"
+fi
+launcher_exit=$(cat "$root/shim-launcher-exit")
+case "$launcher_exit" in
+'' | *[!0-9]*)
+	printf 'shim-launcher-exit=%s' "$launcher_exit" >"$root/shim-missing-data"
+	exit "$missing_data_exit"
+	;;
+esac
+exit "$launcher_exit"

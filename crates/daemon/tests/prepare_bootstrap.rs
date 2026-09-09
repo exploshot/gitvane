@@ -9,6 +9,7 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const REAP_DEADLINE: Duration = Duration::from_secs(3);
 const OUTPUT_LIMIT: u64 = 4097;
 const POLL: Duration = Duration::from_millis(10);
+const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
 
 struct Running(Child);
 impl Drop for Running {
@@ -91,10 +92,8 @@ fn preparation_flag_is_exclusive_with_probe_and_configuration_paths() {
         ["--prepare-bootstrap", "missing-config"],
         ["missing-config", "--prepare-bootstrap"],
     ];
-    let outcomes: Vec<_> = cases
-        .iter()
-        .map(|arguments| invoke(Path::new(env!("CARGO_BIN_EXE_gitvane-daemon")), arguments, &[]))
-        .collect();
+    let outcomes: Vec<_> =
+        cases.iter().map(|arguments| invoke(Path::new(DAEMON_BINARY), arguments, &[])).collect();
     assert_eq!(outcomes.len(), 5);
     for output in outcomes {
         assert!(!output.status.success());
@@ -110,8 +109,7 @@ fn preparation_flag_is_exclusive_with_probe_and_configuration_paths() {
 )))]
 #[test]
 fn unsupported_build_refuses_preparation_without_reading_a_frame() {
-    let mut child =
-        spawn(Path::new(env!("CARGO_BIN_EXE_gitvane-daemon")), &["--prepare-bootstrap"]);
+    let mut child = spawn(Path::new(DAEMON_BINARY), &["--prepare-bootstrap"]);
     let held_input = child.0.stdin.take().unwrap();
     let output = finish(child);
     drop(held_input);
@@ -138,6 +136,25 @@ mod supported {
     use std::fs::{self, File};
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
     use std::path::PathBuf;
+
+    const COPY_COMMAND: &str = "cp";
+    const EXECUTABLE_MODE: u32 = 0o700;
+
+    fn stage_executable(destination: &Path, image: &[u8]) {
+        let status = Command::new(COPY_COMMAND)
+            .arg("--")
+            .arg(DAEMON_BINARY)
+            .arg(destination)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(fs::metadata(destination).unwrap().len(), image.len() as u64);
+        assert_eq!(fs::symlink_metadata(destination).unwrap().nlink(), 1);
+        fs::set_permissions(destination, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    }
 
     struct Fixture {
         _root: tempfile::TempDir,
@@ -166,12 +183,11 @@ mod supported {
             repo.commit(Some("HEAD"), &signature, &signature, "prepared repository", &tree, &[])
                 .unwrap();
             assert_eq!(tree.len(), 1);
-            let image = fs::read(env!("CARGO_BIN_EXE_gitvane-daemon")).unwrap();
+            let image = fs::read(DAEMON_BINARY).unwrap();
             assert!(!image.is_empty());
             assert!(image.len() as u64 <= MAX_DAEMON_ARTIFACT_BYTES);
             let executable = root.join("staging-daemon");
-            fs::write(&executable, &image).unwrap();
-            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            stage_executable(&executable, &image);
             let artifact = serde_json::json!({
                 "schemaVersion": 1, "product": "gitvane-daemon", "binaryVersion": env!("CARGO_PKG_VERSION"),
                 "protocolVersion": REMOTE_PROTOCOL_VERSION, "target": target(),

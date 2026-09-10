@@ -8,7 +8,9 @@ import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderSignInStatus } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getProviderOauthAvailability: vi.fn(), cancelProviderSignIn: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  getProviderOauthAvailability: vi.fn(), cancelProviderSignIn: vi.fn(), openProviderSignInVerification: vi.fn(),
+}))
 const clipboard = vi.hoisted(() => ({ writeText: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: clipboard.writeText }))
@@ -164,6 +166,37 @@ describe('provider browser connection form', () => {
       }
     },
   )
+
+  it('offers a keyboard-reachable control that reopens the verification page for the attempt', async () => {
+    mockClipboard()
+    commands.openProviderSignInVerification.mockResolvedValue({ status: 'ok', data: null })
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    const openButton = wrapper.findAll('button').find((button) => button.text() === copy.signInOpenVerification)
+    expect(openButton).toBeDefined()
+    expect(openButton!.attributes('type')).toBe('button')
+    await openButton!.trigger('click')
+    await flushPromises()
+    expect(commands.openProviderSignInVerification).toHaveBeenCalledWith('fixture')
+    expect(wrapper.find('.provider-verification-failed').exists()).toBe(false)
+  })
+
+  it('shows the failure text honestly when reopening the verification page is refused', async () => {
+    mockClipboard()
+    commands.openProviderSignInVerification.mockResolvedValue({
+      status: 'error', error: { code: 'validation', message: 'the system browser could not be opened' },
+    })
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    const openButton = wrapper.findAll('button').find((button) => button.text() === copy.signInOpenVerification)
+    await openButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.provider-verification-failed').text()).toBe('the system browser could not be opened')
+  })
 
   it('offers a retry once the code expires and starts a fresh device authorization', async () => {
     const { wrapper, store, start } = setup()

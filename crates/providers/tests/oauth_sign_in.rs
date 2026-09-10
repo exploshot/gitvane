@@ -951,6 +951,67 @@ async fn cancellation_after_publication_begins_reports_connected_instead_of_fals
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_attempt_refuses_a_manual_verification_reopen() {
+    let clock = FakeClock::new();
+    let harness = harness(
+        ScriptedTransport::new(Vec::new()),
+        RecordingOpener::new(false),
+        FakeSleeper::new(&clock, false),
+        RecordingSink::new(),
+    );
+    let unknown = "0".repeat(ATTEMPT_ID_CHARACTERS);
+    assert!(harness.registry.reopen_verification(&unknown).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_non_device_code_attempt_refuses_a_manual_verification_reopen() {
+    let clock = FakeClock::new();
+    let harness = harness(
+        ScriptedTransport::new(Vec::new()),
+        RecordingOpener::new(false),
+        FakeSleeper::new(&clock, false),
+        RecordingSink::new(),
+    );
+    let started =
+        harness.registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
+    settle(&harness.registry, &started.attempt_id, |status| {
+        status.state == ProviderSignInState::Waiting
+    })
+    .await;
+    assert!(harness.registry.reopen_verification(&started.attempt_id).await.is_err());
+    assert_eq!(harness.opener.urls().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_terminal_device_code_attempt_refuses_a_manual_verification_reopen() {
+    let harness =
+        device_harness(vec![device_authorization(900, 5), json!({ "error": "access_denied" })]);
+    let started =
+        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+    let status = settle(&harness.registry, &started.attempt_id, terminal).await;
+    assert_eq!(status.state, ProviderSignInState::Denied);
+    assert!(harness.registry.reopen_verification(&started.attempt_id).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_manual_verification_reopen_calls_the_opener_again_with_the_stored_url() {
+    let harness = device_harness(vec![
+        device_authorization(900, 5),
+        json!({ "error": "authorization_pending" }),
+    ]);
+    let started =
+        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+    settle(&harness.registry, &started.attempt_id, |status| status.user_code.is_some()).await;
+    assert_eq!(harness.opener.urls(), vec![VERIFICATION_URL.to_owned()]);
+    harness.registry.reopen_verification(&started.attempt_id).await.unwrap();
+    assert_eq!(
+        harness.opener.urls(),
+        vec![VERIFICATION_URL.to_owned(), VERIFICATION_URL.to_owned()]
+    );
+    harness.registry.cancel(&started.attempt_id).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn provider_intervals_and_repeated_slow_down_are_never_capped_to_sixty_seconds() {
     let harness = device_harness(vec![
         device_authorization(900, 70),

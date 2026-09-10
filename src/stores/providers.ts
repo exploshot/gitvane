@@ -36,6 +36,7 @@ interface ProviderState {
   signInGeneration: number
   signInStarting: number | null
   signInCancelling: boolean
+  verificationOpenError: string | null
 }
 
 function message(reason: unknown): string {
@@ -66,6 +67,7 @@ export const useProvidersStore = defineStore('providers', {
     busy: false, connecting: false, submitting: false, generation: 0, pages: 0,
     drafts: {}, action: 'comment', receipt: null,
     availability: null, signIn: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
+    verificationOpenError: null,
   }),
   getters: {
     account(state): ProviderAccount | null {
@@ -151,6 +153,7 @@ export const useProvidersStore = defineStore('providers', {
       this.signInStarting = generation
       this.error = null
       this.signIn = null
+      this.verificationOpenError = null
       try {
         const result = await commands.beginProviderSignIn({ kind, scopeProfile })
         if (generation !== this.signInGeneration) {
@@ -222,6 +225,17 @@ export const useProvidersStore = defineStore('providers', {
       this.signInGeneration++
       if (current === null || !active(current.state)) return
       await this.cancelAttempt(current)
+    },
+    async openVerificationPage(): Promise<void> {
+      const current = this.signIn
+      if (current === null) return
+      this.verificationOpenError = null
+      try {
+        const result = await commands.openProviderSignInVerification(current.attemptId)
+        if (result.status === 'error') { this.verificationOpenError = result.error.message; return }
+      } catch (reason: unknown) {
+        this.verificationOpenError = message(reason)
+      }
     },
     async selectAccount(id: string): Promise<void> {
       if (this.submitting) return

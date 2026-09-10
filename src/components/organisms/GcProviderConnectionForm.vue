@@ -159,7 +159,11 @@ function connect(): void {
           {{ copyState === 'copied' ? copy.signInCopied : copyState === 'failed' ? copy.signInCopyFailed : copy.signInCodeHelp }}
         </p>
       </template>
-      <p v-if="status.verificationUrl" class="provider-verification">{{ copy.signInLink }}: <code>{{ status.verificationUrl }}</code></p>
+      <div v-if="status.verificationUrl" class="provider-verification-row">
+        <p class="provider-verification">{{ copy.signInLink }}: <code>{{ status.verificationUrl }}</code></p>
+        <GcButton size="row" @click="providers.openVerificationPage()">{{ copy.signInOpenVerification }}</GcButton>
+      </div>
+      <p v-if="providers.verificationOpenError" class="provider-help provider-verification-failed" role="status">{{ providers.verificationOpenError }}</p>
       <p v-if="browserFailed" class="provider-help">{{ copy.signInBrowserFailed }}</p>
       <p v-if="expired" class="provider-help provider-expired">{{ copy.signInExpired }}</p>
       <p v-else-if="remainingSeconds !== null" class="provider-help provider-expires">{{ copy.signInExpires }} {{ remainingSeconds }}{{ copy.signInSeconds }}</p>
@@ -211,6 +215,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--gc-ac); out
 .provider-code { font-family: var(--gc-mono, monospace); font-size: 22px; letter-spacing: 3px; user-select: all; }
 .provider-code-help { color: var(--gc-tx3); font-size: 12px; }
 .provider-verification code { overflow-wrap: anywhere; font-size: 12px; }
+.provider-verification-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .provider-advanced, details { display: grid; gap: 12px; font-size: 12px; }
 .provider-token { display: grid; gap: 16px; }
 details label { margin-top: 12px; }

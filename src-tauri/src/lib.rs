@@ -31,6 +31,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,
             oauth_commands::cancel_provider_sign_in,
+            oauth_commands::open_provider_sign_in_verification,
             ipc::feedback::get_feedback_kinds,
             ipc::feedback::submit_feedback,
             ipc::get_commit_graph,

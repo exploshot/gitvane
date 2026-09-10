@@ -93,3 +93,12 @@ pub async fn cancel_provider_sign_in(
 ) -> Result<ProviderSignInStatus, IpcError> {
     state.cancel(&attempt_id).await.map_err(IpcError::from)
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_provider_sign_in_verification(
+    state: State<'_, Arc<SignInRegistry>>,
+    attempt_id: String,
+) -> Result<(), IpcError> {
+    state.reopen_verification(&attempt_id).await.map_err(IpcError::from)
+}

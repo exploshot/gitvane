@@ -30,6 +30,9 @@ pub const ATTEMPT_ID_CHARACTERS: usize = ATTEMPT_ID_BYTES * 2;
 const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
 const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
 const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
+const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
+const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
+const ATTEMPT_NO_VERIFICATION_URL: &str = "provider sign-in attempt has no verification page yet";
 
 const MESSAGE_NOT_CONFIGURED: &str =
     "this build has no public OAuth client identifier for the provider";
@@ -154,6 +157,10 @@ pub fn is_terminal(state: ProviderSignInState) -> bool {
             | ProviderSignInState::Denied
             | ProviderSignInState::Failed
     )
+}
+
+fn is_device_code_kind(kind: ProviderKind) -> bool {
+    matches!(kind, ProviderKind::GitHub)
 }
 
 struct AttemptRecord {
@@ -341,6 +348,20 @@ impl SignInRegistry {
             )
             .await;
         attempt.snapshot(self.clock.as_ref()).await
+    }
+
+    pub async fn reopen_verification(&self, raw: &str) -> Result<()> {
+        let attempt = self.lookup(raw).await?;
+        if !is_device_code_kind(attempt.kind) {
+            return Err(Error::Validation { reason: ATTEMPT_NOT_DEVICE_CODE.to_owned() });
+        }
+        if attempt.is_finished().await {
+            return Err(Error::Validation { reason: ATTEMPT_ALREADY_TERMINAL.to_owned() });
+        }
+        let verification_url = attempt.record.lock().await.verification_url.clone();
+        let verification_url = verification_url
+            .ok_or_else(|| Error::Validation { reason: ATTEMPT_NO_VERIFICATION_URL.to_owned() })?;
+        self.opener.open(&verification_url)
     }
 
     pub async fn deliver_callback(&self, raw: &str) -> Result<()> {

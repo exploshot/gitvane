@@ -47,7 +47,10 @@ malformed)
 	printf 'NOT_THE_HEADER\000/tmp\000'
 	;;
 overflow)
-	printf 'GITVANE_DIR_V1@/tmp@e@f@' | tr '@' '\000'
+	eval "set -- $remote"
+	shift 4
+	target=$1
+	printf 'GITVANE_DIR_V1\000%s\000e\000f\000' "$target"
 	yes ffffffffffffffffffffffffffffffffffffffffffffffffff | tr -d '\n' | head -c "$overflow_bytes"
 	;;
 exit*)

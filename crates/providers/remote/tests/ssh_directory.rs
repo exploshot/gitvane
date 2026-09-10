@@ -427,7 +427,7 @@ async fn an_unbounded_remote_stream_is_capped_and_reported_as_truncated() {
     };
     assert!(listing.truncated, "a capped read must report truncation");
     assert!(listing.entries.is_empty(), "a cut record must not become an entry");
-    assert_eq!(listing.path, "/tmp", "the framed prefix still parses");
+    assert_eq!(listing.path, text(&base), "the framed prefix still parses");
 }
 
 #[tokio::test]

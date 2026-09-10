@@ -519,10 +519,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
                     if matches!(
                         error.kind(),
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                    ) =>
-                {
-                    ()
-                }
+                    ) => {}
                 Err(error) => panic!("native fixture socket failed: {error}"),
             }
             assert!(owned.is_running());

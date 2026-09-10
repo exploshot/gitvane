@@ -46,6 +46,9 @@ fn migration_from_v6_preserves_existing_rows_and_adds_empty_grant_table() {
     let grants = read.open_table(store::AUTHORIZED_REPOSITORY_TABLE).unwrap();
     assert_eq!(grants.len().unwrap(), 0);
 
+    let consents = read.open_table(store::REMOTE_DEPLOYMENT_CONSENT_TABLE).unwrap();
+    assert_eq!(consents.len().unwrap(), 0);
+
     assert_eq!(
         read.open_table(store::META_TABLE)
             .unwrap()
@@ -53,7 +56,7 @@ fn migration_from_v6_preserves_existing_rows_and_adds_empty_grant_table() {
             .unwrap()
             .unwrap()
             .value(),
-        7
+        store::SCHEMA_VERSION
     );
     assert_eq!(store::AUTHORIZED_REPOSITORY_TABLE.name(), "authorized_repositories_v1");
 

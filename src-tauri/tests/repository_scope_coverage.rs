@@ -47,8 +47,12 @@ const READ_REGISTRY_COMMANDS: usize = 26;
 const TYPED_READ_COMMANDS: usize = 22;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 10] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 12] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    // see NGG-243
+    ("../crates/workspace-runtime/src/agent_leases.rs", "break_lease"),
+    // see NGG-243
+    ("../crates/workspace-runtime/src/agent_leases.rs", "list_active_leases"),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
         "RepositoryScope::validate_repository_admission",

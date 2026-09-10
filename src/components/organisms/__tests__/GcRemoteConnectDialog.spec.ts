@@ -507,7 +507,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     await flushPromises()
     expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
     expect(commands.connect).toHaveBeenCalledTimes(1)
-    expect(wrapper.get('[data-ui="remote-connect.form"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
     expect(wrapper.get('[data-ui="remote-connect.error"]').text()).toBe(REMOTE_CONNECT_FAILURE_COPY.consentMissing)
   })
 

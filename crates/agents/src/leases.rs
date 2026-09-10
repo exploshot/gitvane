@@ -47,6 +47,18 @@ impl LeaseId {
         getrandom::fill(&mut bytes).map_err(|_| LeaseError::RandomUnavailable)?;
         Ok(Self(bytes))
     }
+    /// Reconstructs an id from wire hex; never grants authority on its own.
+    pub fn from_hex(hex: &str) -> LeaseResult<Self> {
+        if hex.len() != ID_BYTES * 2 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(LeaseError::InvalidInput);
+        }
+        let mut bytes = [0u8; ID_BYTES];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            let chunk = hex.get(index * 2..index * 2 + 2).ok_or(LeaseError::InvalidInput)?;
+            *byte = u8::from_str_radix(chunk, 16).map_err(|_| LeaseError::InvalidInput)?;
+        }
+        Ok(Self(bytes))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +73,8 @@ pub enum LeaseStatus {
 pub struct LeaseSnapshot {
     pub lease_id: LeaseId,
     pub worktree_path: PathBuf,
+    /// Shared `.git` common directory; scopes a lease to a repo. NGG-243.
+    pub common: PathBuf,
     pub owner: String,
     pub task_id: String,
     pub fence: u64,
@@ -270,6 +284,7 @@ impl LeaseService {
             .map(|(path, entry)| LeaseSnapshot {
                 lease_id: entry.id,
                 worktree_path: path.clone(),
+                common: entry.common.clone(),
                 owner: entry.owner.label.clone(),
                 task_id: entry.task.clone(),
                 fence: entry.fence,

@@ -93,6 +93,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::remove_worktree_with_branch,
             ipc::set_worktree_lock,
             ipc::prune_worktrees,
+            ipc::list_agent_worktree_leases,
+            ipc::break_agent_worktree_lease,
             ipc::get_worktree_state,
             ipc::get_worktree_view_state,
             ipc::save_worktree_view_state,
@@ -118,4 +120,5 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_connect::SshConfigHosts>()
         .typ::<shared_types::remote_connect::RemoteDirectoryRequest>()
         .typ::<shared_types::remote_connect::RemoteDirectoryListing>()
+        .typ::<shared_types::AgentWorktreeLease>()
 }

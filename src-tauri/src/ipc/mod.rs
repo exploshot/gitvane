@@ -10,8 +10,8 @@ use dispatch::{
     run_repository_transport, GitOperationKind, GrantSource,
 };
 use shared_types::{
-    AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest, BranchRef,
-    BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
+    AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
+    BranchRef, BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
     CommitOutcome, CommitRange, CommitRequest, ConflictResolution, DestructiveOperation,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget,
     FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
@@ -466,6 +466,33 @@ pub async fn prune_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcErro
         .await?
         .into_prune_worktrees()
         .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_agent_worktree_leases(
+    repo_path: String,
+) -> Result<Vec<AgentWorktreeLease>, IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        let leases = crate::desktop_workers::current()?.leases();
+        workspace_runtime::agent_leases::list_active_leases(&repo_path, leases.as_ref())
+    })
+    .await
+}
+
+// Not routed through run_repository_mutation: that gate refuses a worktree
+// OccupiedByAgent, which would make the override unreachable. See NGG-243.
+#[tauri::command]
+#[specta::specta]
+pub async fn break_agent_worktree_lease(
+    repo_path: String,
+    lease_id: String,
+) -> Result<(), IpcError> {
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        let leases = crate::desktop_workers::current()?.leases();
+        workspace_runtime::agent_leases::break_lease(&repo_path, &lease_id, leases.as_ref())
+    })
+    .await
 }
 
 #[tauri::command]

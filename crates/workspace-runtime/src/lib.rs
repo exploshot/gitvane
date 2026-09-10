@@ -1,3 +1,4 @@
+pub mod agent_leases;
 pub mod graph_cache;
 pub mod jobs;
 pub mod lease_gate;

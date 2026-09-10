@@ -13,6 +13,7 @@ pub enum IpcErrorCode {
     Worktree,
     WorktreeOccupiedByAgent,
     WorktreeLockedByAgent,
+    AgentLeaseNotFound,
     Store,
     Migration,
     Provider,
@@ -97,6 +98,7 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::WorktreeOccupiedByAgent { .. } => {
                 IpcErrorCode::WorktreeOccupiedByAgent
             }
+            shared_errors::Error::AgentLeaseNotFound { .. } => IpcErrorCode::AgentLeaseNotFound,
             shared_errors::Error::RepositoryNotInSession { .. } => IpcErrorCode::Repo,
             shared_errors::Error::GitDirectoryAccessRefused { .. } => {
                 IpcErrorCode::GitDirectoryAccessRefused

@@ -41,6 +41,8 @@ fn repository_absent_detail() -> String {
 pub enum Error {
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
+    #[error("agent lease '{lease_id}' was not found in this repository session")]
+    AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]
     RemoteTransport { reason: &'static str },
     #[error("remote protocol refused: {reason}")]

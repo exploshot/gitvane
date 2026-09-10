@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+
 import { BUTTON_SIZES, BUTTON_VARIANTS } from '@/constants/shell'
 
 withDefaults(defineProps<{
@@ -6,10 +8,15 @@ withDefaults(defineProps<{
   size?: keyof typeof BUTTON_SIZES
   disabled?: boolean
 }>(), { variant: 'secondary', size: 'default', disabled: false })
+
+const button = ref<HTMLButtonElement | null>(null)
+
+defineExpose({ focus: () => button.value?.focus() })
 </script>
 
 <template>
   <button
+    ref="button"
     type="button"
     :disabled="disabled"
     :class="[BUTTON_VARIANTS[variant], BUTTON_SIZES[size]]"

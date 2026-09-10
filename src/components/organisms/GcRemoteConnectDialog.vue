@@ -11,6 +11,8 @@ import type { RemoteConnectDraft } from '@/stores/remoteConnections'
 
 defineOptions({ inheritAttrs: false })
 
+withDefaults(defineProps<{ showTrigger?: boolean }>(), { showTrigger: true })
+
 const open = ref(false)
 const host = ref('')
 const user = ref('')
@@ -54,10 +56,12 @@ async function submit(): Promise<void> {
   open.value = false
   await navigation.openPath(binding.endpoint)
 }
+
+defineExpose({ show, close })
 </script>
 
 <template>
-  <GcButton v-bind="$attrs" data-ui="remote-connect.trigger" :title="copy.triggerLabel" :aria-label="copy.triggerLabel" @click="show">
+  <GcButton v-if="showTrigger" v-bind="$attrs" data-ui="remote-connect.trigger" :title="copy.triggerLabel" :aria-label="copy.triggerLabel" @click="show">
     <GcIcon name="remote" size="control" />
     {{ copy.trigger }}
   </GcButton>

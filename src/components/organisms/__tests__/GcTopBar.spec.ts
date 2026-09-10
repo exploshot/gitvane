@@ -46,8 +46,12 @@ const CONTROLS_PER_TAB = 2
 const REPO_SOURCE_OPEN_SELECTOR = '[data-ui="repo-source.open"]'
 const REPO_SOURCE_MENU_TRIGGER_SELECTOR = '[data-ui="menu-button.trigger"]'
 const REPO_SOURCE_MENU_PANEL_SELECTOR = '[data-ui="menu-button.panel"]'
-const REMOTE_CONNECT_TRIGGER_SELECTOR = '[data-ui="remote-connect.trigger"]'
+const REPO_SOURCE_REMOTE_SELECTOR = '[data-ui="repo-source.remote"]'
 const REPO_SOURCE_CLONE_SELECTOR = '[data-ui="repo-source.clone"]'
+// see NGG-244: the dialog itself is teleported to document.body by GcModal,
+// outside the wrapper's own tree - query the live document, not `wrapper`,
+// matching the established convention in GcModal.spec.ts.
+const REMOTE_CONNECT_FORM_SELECTOR = '[data-ui="remote-connect.form"]'
 
 const ROOT = process.cwd()
 const SRC_DIR = resolve(ROOT, 'src')
@@ -72,6 +76,7 @@ type TauriConfig = { app: { windows: WindowConfig[] } }
 
 enableAutoUnmount(afterEach)
 beforeEach(() => { openRepositoryMock.mockReset() })
+afterEach(() => { document.body.innerHTML = '' })
 
 function setup() {
   const pinia = createPinia()
@@ -203,14 +208,14 @@ describe('repository source control', () => {
     expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   })
 
-  it('reveals the remote-connect trigger and a disabled Clone entry from the dropdown', async () => {
+  it('reveals the remote entry and a disabled Clone entry from the dropdown', async () => {
     const { wrapper } = setup()
     expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
     await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
     await nextTick()
     const panel = wrapper.get(REPO_SOURCE_MENU_PANEL_SELECTOR)
     expect(panel.attributes('role')).toBe('menu')
-    const remote = wrapper.get(REMOTE_CONNECT_TRIGGER_SELECTOR)
+    const remote = wrapper.get(REPO_SOURCE_REMOTE_SELECTOR)
     expect(remote.attributes('role')).toBe('menuitem')
     const clone = wrapper.get(REPO_SOURCE_CLONE_SELECTOR)
     expect(clone.attributes('role')).toBe('menuitem')
@@ -228,7 +233,7 @@ describe('repository source control', () => {
     await trigger.trigger('keydown', { key: 'ArrowDown' })
     await nextTick()
     expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
-    expect(document.activeElement).toBe(wrapper.get(REMOTE_CONNECT_TRIGGER_SELECTOR).element)
+    expect(document.activeElement).toBe(wrapper.get(REPO_SOURCE_REMOTE_SELECTOR).element)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()
     expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
@@ -241,6 +246,30 @@ describe('repository source control', () => {
     await nextTick()
     expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+  })
+
+  // see NGG-244: regression coverage for the bug marc hit live - the dialog
+  // used to be mounted INSIDE the menu panel, so the same click that
+  // activated it also tore it down via the panel's own auto-close-on-click.
+  it('activating the remote entry opens the remote-connect dialog, which stays mounted after the menu closes', async () => {
+    const { wrapper } = setup()
+    expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).toBeNull()
+    await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    await wrapper.get(REPO_SOURCE_REMOTE_SELECTOR).trigger('click')
+    await nextTick()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).not.toBeNull()
+  })
+
+  it('closes the dropdown menu when the remote entry is activated', async () => {
+    const { wrapper } = setup()
+    await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
+    await wrapper.get(REPO_SOURCE_REMOTE_SELECTOR).trigger('click')
     await nextTick()
     expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   })

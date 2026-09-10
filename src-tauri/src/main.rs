@@ -63,6 +63,11 @@ const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
 const DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED: &str =
     "remote deployment consent service state is already managed";
 const REMOTE_KNOWN_HOSTS_FILE_NAME: &str = "remote_known_hosts";
+// see NGG-269: the artifact verifier refuses a `..` component.
+#[cfg(debug_assertions)]
+const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root has no parent";
+#[cfg(debug_assertions)]
+const DAEMON_ARTIFACT_DEV_SUBDIR: &str = "dist/daemon-bundles";
 const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
 #[cfg(not(debug_assertions))]
 const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
@@ -186,10 +191,12 @@ fn main() {
             // output). Packaged: NGG-38/264 must stage the same layout under
             // the Tauri resource dir (see NGG-269 evidence for the exact path).
             #[cfg(debug_assertions)]
-            let daemon_artifact_base = std::path::PathBuf::from(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../dist/daemon-bundles"
-            ));
+            let daemon_artifact_base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .ok_or(shared_errors::Error::Validation {
+                    reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
+                })?
+                .join(DAEMON_ARTIFACT_DEV_SUBDIR);
             #[cfg(not(debug_assertions))]
             let daemon_artifact_base = app
                 .path()

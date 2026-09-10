@@ -27,6 +27,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             provider_commands::get_provider_review,
             provider_commands::load_provider_review_page,
             provider_commands::submit_provider_review,
+            provider_commands::get_provider_job_log,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,

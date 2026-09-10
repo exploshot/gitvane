@@ -215,6 +215,15 @@ fn note() -> Value {
     json!({"id":1,"author":{"username":"reviewer"},"body":"note","created_at":CREATED,"resolvable":true,"resolved":false,
     "position":{"position_type":"text","head_sha":HEAD,"base_sha":BASE,"start_sha":BASE,"new_path":"src/main.rs","old_path":"src/main.rs","new_line":7,"old_line":null}})
 }
+fn text_response(status: StatusCode, body: &str) -> TransportResult {
+    Ok(HttpResponse { status, headers: HeaderMap::new(), body: body.as_bytes().to_vec() })
+}
+fn oversized_job_log_body() -> String {
+    "log line filler\n".repeat(MAX_JOB_LOG_BODY_BYTES / 8)
+}
+fn needle_heavy_job_log_body(lines: usize) -> String {
+    (0..lines).map(|index| format!("needle occurs on line {index}\n")).collect()
+}
 
 #[test]
 fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
@@ -1377,4 +1386,151 @@ fn a_response_status_classifies_whether_the_provider_could_have_processed_the_wr
     for (status, expected) in &cases {
         assert_eq!(status_delivery(*status), *expected, "status {status}");
     }
+}
+
+#[tokio::test]
+async fn github_job_log_success_follows_redirect_and_strips_ansi_escapes() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let signed = "https://productionresultssa.blob.core.windows.net/logs/42.txt?sig=abc";
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        response_with(StatusCode::FOUND, &[("location", signed)]),
+        text_response(StatusCode::OK, "\x1b[31mline one\x1b[0m\nline two\n"),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert_eq!(log.lines.len(), 2);
+    assert_eq!(log.lines[0].text, "line one");
+    assert_eq!(log.lines[1].text, "line two");
+    assert!(log.ansi_stripped);
+    assert!(!log.truncated);
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[2].url().as_str(), signed);
+    assert!(requests[2].headers().get(reqwest::header::AUTHORIZATION).is_none());
+}
+
+#[tokio::test]
+async fn github_job_log_over_cap_body_is_truncated() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let oversized = oversized_job_log_body();
+    assert!(oversized.len() > MAX_JOB_LOG_BODY_BYTES);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        text_response(StatusCode::OK, &oversized),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert!(log.truncated);
+    assert_eq!(log.byte_length, oversized.len() as u64);
+    let rebuilt_bytes: usize = log.lines.iter().map(|line| line.text.len() + 1).sum();
+    assert!(rebuilt_bytes <= MAX_JOB_LOG_BODY_BYTES);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_job_log_auth_rejected_surfaces_provider_error() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        response_with(StatusCode::UNAUTHORIZED, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await;
+    assert!(outcome.is_err());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_job_log_search_hits_are_bounded() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let instance = scope.instance();
+    let body = needle_heavy_job_log_body(MAX_JOB_LOG_SEARCH_HITS + 50);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(instance)),
+        text_response(StatusCode::OK, &body),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", Some("needle")).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.search_hits.is_empty());
+    assert_eq!(log.search_hits.len(), MAX_JOB_LOG_SEARCH_HITS);
+    assert!(log.search_hits_truncated);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_success_reads_trace_and_strips_ansi_escapes() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![text_response(
+        StatusCode::OK,
+        "\x1b[31mline one\x1b[0m\nline two\n",
+    )]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert_eq!(log.lines.len(), 2);
+    assert_eq!(log.lines[0].text, "line one");
+    assert!(log.ansi_stripped);
+    assert!(!log.truncated);
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_over_cap_body_is_truncated() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let oversized = oversized_job_log_body();
+    assert!(oversized.len() > MAX_JOB_LOG_BODY_BYTES);
+    let transport = ScriptedTransport::new(vec![text_response(StatusCode::OK, &oversized)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.lines.is_empty());
+    assert!(log.truncated);
+    assert_eq!(log.byte_length, oversized.len() as u64);
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_auth_rejected_surfaces_provider_error() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![response_with(StatusCode::UNAUTHORIZED, &[])]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await;
+    assert!(outcome.is_err());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn gitlab_job_log_search_hits_are_bounded() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let body = needle_heavy_job_log_body(MAX_JOB_LOG_SEARCH_HITS + 50);
+    let transport = ScriptedTransport::new(vec![text_response(StatusCode::OK, &body)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", Some("needle")).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(!log.search_hits.is_empty());
+    assert_eq!(log.search_hits.len(), MAX_JOB_LOG_SEARCH_HITS);
+    assert!(log.search_hits_truncated);
+    transport.assert_exhausted(1);
 }

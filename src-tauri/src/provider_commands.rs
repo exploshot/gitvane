@@ -172,6 +172,18 @@ impl Adapter {
             next_cursor: page.next.map(|url| url.to_string()),
         })
     }
+    async fn job_log(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        check_id: &str,
+        search_query: Option<&str>,
+    ) -> Result<domain::JobLog, Error> {
+        let outcome = match self {
+            Self::GitHub(adapter) => adapter.job_log(repository, check_id, search_query).await?,
+            Self::GitLab(adapter) => adapter.job_log(repository, check_id, search_query).await?,
+        };
+        outcome.into_available()
+    }
 }
 
 struct Connection {
@@ -1035,6 +1047,21 @@ pub async fn submit_provider_review(
     Ok(receipt)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn get_provider_job_log(
+    state: State<'_, Arc<ProviderService>>,
+    request: ProviderJobLogRequest,
+) -> Result<ProviderJobLog, IpcError> {
+    let connection = state.connection(&request.repository.connection_id).await?;
+    let repository = repository_identity(&connection.adapter, &request.repository)?;
+    let log = connection
+        .adapter
+        .job_log(&repository, &request.check_id, request.search_query.as_deref())
+        .await?;
+    Ok(job_log_dto(log))
+}
+
 fn repository_identity(
     adapter: &Adapter,
     repository: &ProviderRepository,
@@ -1152,6 +1179,25 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
             .map(|conclusion| format!("{conclusion:?}").to_ascii_lowercase()),
         head_oid: value.head_oid,
         web_url: value.web_url,
+    }
+}
+fn job_log_dto(value: domain::JobLog) -> ProviderJobLog {
+    ProviderJobLog {
+        check_id: value.check_id,
+        lines: value
+            .lines
+            .into_iter()
+            .map(|line| ProviderJobLogLine { number: line.number, text: line.text })
+            .collect(),
+        truncated: value.truncated,
+        byte_length: value.byte_length,
+        ansi_stripped: value.ansi_stripped,
+        search_hits: value
+            .search_hits
+            .into_iter()
+            .map(|hit| ProviderJobLogSearchHit { line: hit.line, column: hit.column })
+            .collect(),
+        search_hits_truncated: value.search_hits_truncated,
     }
 }
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";

@@ -19,6 +19,7 @@ pub enum Capability {
     CommitStatuses,
     Pipelines,
     ServerVersionReport,
+    JobLogs,
 }
 
 impl Capability {
@@ -39,6 +40,7 @@ impl Capability {
             Self::CommitStatuses => "commit statuses",
             Self::Pipelines => "pipelines",
             Self::ServerVersionReport => "server version report",
+            Self::JobLogs => "job logs",
         }
     }
 }

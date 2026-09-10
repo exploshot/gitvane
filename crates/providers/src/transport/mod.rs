@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::{
-    header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT},
+    header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, LOCATION, USER_AGENT},
     Method, Request, StatusCode, Url,
 };
 use serde_json::Value;
@@ -59,6 +59,8 @@ const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
 const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
+const MALFORMED_REDIRECT_LOCATION: &str =
+    "provider job log redirect location is missing or malformed";
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -289,6 +291,45 @@ impl ApiClient {
         Ok(crate::contract::capability::CapabilityOutcome::Available(decode_response(&response)?))
     }
 
+    pub async fn job_log(
+        &self,
+        segments: &[&str],
+        capability: crate::contract::capability::Capability,
+    ) -> Result<crate::contract::capability::CapabilityOutcome<Vec<u8>>> {
+        use crate::contract::capability::CapabilityOutcome;
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url, None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+        ) {
+            return Ok(CapabilityOutcome::unavailable(capability));
+        }
+        let provider = self.scope().instance().kind().label();
+        // see NGG-202: GitHub job logs 302 to a signed, non-origin-fixed URL.
+        if classify_status(response.status, &response.headers) == Some(ConnectionFailure::Redirect)
+        {
+            let target = redirect_target(&response.headers)?;
+            let redirected = self
+                .transport
+                .send(unauthenticated_get(&target))
+                .await
+                .map_err(|fault| fault.error)?;
+            if matches!(
+                redirected.status,
+                StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED
+            ) {
+                return Ok(CapabilityOutcome::unavailable(capability));
+            }
+            status_error(provider, &redirected)?;
+            return Ok(CapabilityOutcome::Available(redirected.body));
+        }
+        status_error(provider, &response)?;
+        Ok(CapabilityOutcome::Available(response.body))
+    }
+
     pub async fn page(
         &self,
         segments: &[&str],
@@ -499,14 +540,43 @@ impl ApiClient {
     }
 
     fn check_status(&self, response: &HttpResponse) -> Result<()> {
-        match classify_status(response.status, &response.headers) {
-            Some(failure) => Err(Error::Provider {
-                provider: self.scope().instance().kind().label().to_string(),
-                detail: failure.detail().to_string(),
-            }),
-            None => Ok(()),
-        }
+        status_error(self.scope().instance().kind().label(), response)
     }
+}
+
+fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
+    match classify_status(response.status, &response.headers) {
+        Some(failure) => Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: failure.detail().to_string(),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn redirect_target(headers: &HeaderMap) -> Result<Url> {
+    let location = headers
+        .get(LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    if location.is_empty() || location.len() > origin::MAX_REQUEST_URL_BYTES {
+        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+    }
+    let url = Url::parse(location).map_err(|_| invalid(MALFORMED_REDIRECT_LOCATION))?;
+    if url.scheme() != origin::HTTPS_SCHEME
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+    }
+    Ok(url)
+}
+
+fn unauthenticated_get(url: &Url) -> Request {
+    let mut request = Request::new(Method::GET, url.clone());
+    request.headers_mut().insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+    request
 }
 
 fn validate_page_url(endpoint: &Url, candidate: &Url) -> Result<()> {

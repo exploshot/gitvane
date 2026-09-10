@@ -55,6 +55,7 @@ impl GitlabAdapter {
             Capability::Pipelines,
             Capability::CommitStatuses,
             Capability::ServerVersionReport,
+            Capability::JobLogs,
         ])
     }
     pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
@@ -223,6 +224,25 @@ impl GitlabAdapter {
         map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
             parse_commit_status(value, expected_head)
         })
+    }
+
+    pub async fn job_log(
+        &self,
+        repository: &RepositoryIdentity,
+        job_id: &str,
+        search_query: Option<&str>,
+    ) -> Result<CapabilityOutcome<JobLog>> {
+        let job_id = wire::positive_number_field(job_id, "job_id")?;
+        let mut path = self.repository_path(repository)?;
+        path.extend(["jobs".into(), job_id.clone(), "trace".into()]);
+        match self.client.job_log(&borrow_path(&path), Capability::JobLogs).await? {
+            CapabilityOutcome::Available(body) => {
+                Ok(CapabilityOutcome::Available(JobLog::build(job_id, body, search_query)?))
+            }
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+        }
     }
 
     pub async fn approvals(

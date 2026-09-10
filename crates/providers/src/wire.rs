@@ -137,6 +137,14 @@ pub fn optional_flag(value: &Value, field: &str) -> Result<Option<bool>> {
     }
 }
 
+pub fn positive_number_field(raw: &str, field: &str) -> Result<String> {
+    let parsed: u64 = raw.parse().map_err(|_| rejected(field))?;
+    if parsed == 0 {
+        return Err(rejected(field));
+    }
+    Ok(parsed.to_string())
+}
+
 pub fn commit_oid(raw: &str, field: &str) -> Result<String> {
     let accepted_length = raw.len() == SHORT_OID_LENGTH || raw.len() == LONG_OID_LENGTH;
     let hexadecimal =

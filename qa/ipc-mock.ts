@@ -27,6 +27,7 @@ import type {
   ProviderChangedFile,
   ProviderChangeRequest,
   ProviderCheck,
+  ProviderJobLog,
   ProviderOAuthAvailability,
   ProviderRepository,
   ProviderReviewComment,
@@ -182,6 +183,10 @@ export const fixtures: Record<string, () => unknown> = {
   }),
   load_provider_review_page: (): ProviderReviewPage => ({ kind: 'files', page: emptyPage<ProviderChangedFile>() }),
   submit_provider_review: (): ProviderReviewReceipt => ({ confirmed: false, receiptId: null, detail: '' }),
+  get_provider_job_log: (): ProviderJobLog => ({
+    checkId: '', lines: [], truncated: false, byteLength: 0, ansiStripped: false,
+    searchHits: [], searchHitsTruncated: false,
+  }),
   get_provider_oauth_availability: (): ProviderOAuthAvailability => ({ providers: [] }),
   begin_provider_sign_in: providerSignInStatus,
   poll_provider_sign_in: providerSignInStatus,

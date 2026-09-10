@@ -156,6 +156,40 @@ pub struct ProviderCheckPage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderJobLogLine {
+    pub number: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderJobLogSearchHit {
+    pub line: u64,
+    pub column: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderJobLog {
+    pub check_id: String,
+    pub lines: Vec<ProviderJobLogLine>,
+    pub truncated: bool,
+    pub byte_length: u64,
+    pub ansi_stripped: bool,
+    pub search_hits: Vec<ProviderJobLogSearchHit>,
+    pub search_hits_truncated: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderJobLogRequest {
+    pub repository: ProviderRepository,
+    pub check_id: String,
+    pub search_query: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderReviewAction {

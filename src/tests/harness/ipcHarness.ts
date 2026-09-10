@@ -43,6 +43,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getProviderReview: notFixtured('getProviderReview'),
   loadProviderReviewPage: notFixtured('loadProviderReviewPage'),
   submitProviderReview: notFixtured('submitProviderReview'),
+  getProviderJobLog: notFixtured('getProviderJobLog'),
   getProviderOauthAvailability: notFixtured('getProviderOauthAvailability'),
   beginProviderSignIn: notFixtured('beginProviderSignIn'),
   pollProviderSignIn: notFixtured('pollProviderSignIn'),

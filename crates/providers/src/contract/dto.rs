@@ -246,6 +246,150 @@ impl ReviewDraft {
     }
 }
 
+pub const MAX_JOB_LOG_BODY_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_JOB_LOG_SEARCH_QUERY_BYTES: usize = 256;
+pub const MAX_JOB_LOG_SEARCH_HITS: usize = 200;
+
+const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size limit";
+const ANSI_ESCAPE: char = '\u{1b}';
+const CSI_FINAL_LOW: u8 = 0x40;
+const CSI_FINAL_HIGH: u8 = 0x7e;
+const OSC_TERMINATOR: char = '\u{7}';
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobLogLine {
+    pub number: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobLogSearchHit {
+    pub line: u64,
+    pub column: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobLog {
+    pub check_id: String,
+    pub lines: Vec<JobLogLine>,
+    pub truncated: bool,
+    pub byte_length: u64,
+    pub ansi_stripped: bool,
+    pub search_hits: Vec<JobLogSearchHit>,
+    pub search_hits_truncated: bool,
+}
+
+fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
+    if bytes.len() <= cap {
+        return (bytes, false);
+    }
+    let mut truncated = bytes;
+    truncated.truncate(cap);
+    while !truncated.is_empty() && std::str::from_utf8(&truncated).is_err() {
+        truncated.pop();
+    }
+    (truncated, true)
+}
+
+fn strip_ansi_escapes(raw: &str) -> (String, bool) {
+    let mut stripped = String::with_capacity(raw.len());
+    let mut present = false;
+    let mut characters = raw.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character != ANSI_ESCAPE {
+            stripped.push(character);
+            continue;
+        }
+        present = true;
+        match characters.peek() {
+            Some('[') => {
+                characters.next();
+                for next in characters.by_ref() {
+                    let byte = next as u32;
+                    if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&byte) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                characters.next();
+                for next in characters.by_ref() {
+                    if next == OSC_TERMINATOR {
+                        break;
+                    }
+                }
+            }
+            Some(_) => {
+                characters.next();
+            }
+            None => {}
+        }
+    }
+    (stripped, present)
+}
+
+fn split_lines(text: &str) -> Vec<JobLogLine> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| JobLogLine { number: index as u64 + 1, text: line.to_owned() })
+        .collect()
+}
+
+fn search_bounded(
+    lines: &[JobLogLine],
+    query: &str,
+    max_hits: usize,
+) -> (Vec<JobLogSearchHit>, bool) {
+    let needle = query.to_ascii_lowercase();
+    let mut hits = Vec::new();
+    let mut truncated = false;
+    'lines: for line in lines {
+        let haystack = line.text.to_ascii_lowercase();
+        let mut start = 0usize;
+        while let Some(offset) = haystack[start..].find(&needle) {
+            let column = start + offset;
+            if hits.len() >= max_hits {
+                truncated = true;
+                break 'lines;
+            }
+            hits.push(JobLogSearchHit { line: line.number, column: column as u64 + 1 });
+            start = column + needle.len().max(1);
+            if start >= haystack.len() {
+                break;
+            }
+        }
+    }
+    (hits, truncated)
+}
+
+impl JobLog {
+    pub fn build(check_id: String, raw_bytes: Vec<u8>, query: Option<&str>) -> Result<Self> {
+        if let Some(query) = query {
+            if query.is_empty() || query.len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES {
+                return Err(Error::Validation { reason: OVERSIZED_SEARCH_QUERY.to_owned() });
+            }
+        }
+        let byte_length = raw_bytes.len() as u64;
+        let (bounded, truncated) = truncate_to_cap(raw_bytes, MAX_JOB_LOG_BODY_BYTES);
+        let text = String::from_utf8_lossy(&bounded).into_owned();
+        let (stripped, ansi_stripped) = strip_ansi_escapes(&text);
+        let lines = split_lines(&stripped);
+        let (search_hits, search_hits_truncated) = match query {
+            Some(query) => search_bounded(&lines, query, MAX_JOB_LOG_SEARCH_HITS),
+            None => (Vec::new(), false),
+        };
+        Ok(Self {
+            check_id,
+            lines,
+            truncated,
+            byte_length,
+            ansi_stripped,
+            search_hits,
+            search_hits_truncated,
+        })
+    }
+}
+
 pub fn web_url_within(raw: &str, origin: &InstanceOrigin, field: &str) -> Result<String> {
     let url = reqwest::Url::parse(raw).map_err(|_| crate::wire::rejected(field))?;
     if !origin.contains(&url) {

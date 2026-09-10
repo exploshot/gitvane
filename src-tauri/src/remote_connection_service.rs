@@ -286,6 +286,19 @@ impl RemoteConnectionService {
         merge(result, removed)
     }
 
+    pub async fn release_window(&self, label: &str) -> Result<()> {
+        let scope = lock(&self.0.windows)?.iter().find(|scope| scope.label == label).cloned();
+        let Some(scope) = scope else {
+            return Ok(());
+        };
+        scope.retire();
+        begin_close(&self.0.runtime, Arc::clone(&self.0.registry), &scope).await;
+        let result = observe_close(&scope).await;
+        let removed = lock(&self.0.windows)
+            .map(|mut windows| windows.retain(|current| !Arc::ptr_eq(current, &scope)));
+        merge(result, removed)
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         self.0.closed.store(true, Ordering::Release);
         let windows = lock(&self.0.windows)?.clone();

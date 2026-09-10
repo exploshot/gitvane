@@ -54,13 +54,16 @@ pub enum IpcErrorCode {
     HistoryEditRefused,
     WorktreeRemovalPartiallySucceeded,
     RemoteProtocol,
+    RemoteConnect,
     Unknown,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct IpcError {
     pub code: IpcErrorCode,
     pub message: String,
+    pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
 }
 
 impl From<shared_errors::Error> for IpcError {
@@ -140,6 +143,6 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::RemoteProtocol { .. } => IpcErrorCode::RemoteProtocol,
             _ => IpcErrorCode::Unknown,
         };
-        Self { code, message }
+        Self { code, message, remote_connect: None }
     }
 }

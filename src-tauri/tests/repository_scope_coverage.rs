@@ -36,7 +36,8 @@ const LOCAL_ENDPOINT_VARIANT: &str = "Local";
 const REMOTE_ENDPOINT_VARIANT: &str = "Remote";
 const PARSE_REPOSITORY_ENDPOINT: &str = "parse_repository_endpoint";
 const REMOTE_UNSUPPORTED_ERROR_CONSTRUCTOR: &str = "Err";
-const REMOTE_ENDPOINT_DISPATCH_SITE_FLOOR: usize = 4;
+const REMOTE_UNSUPPORTED_ERROR_VARIANT: &str = "RepositoryEndpointUnsupported";
+const LOCAL_PATH_METHOD: &str = "local_path";
 const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] =
     ["identity_on", "run_repository_read", "run_repository_mutation", "run_repository_transport"];
 
@@ -755,22 +756,67 @@ fn tail_return_call(expr: &Expr) -> Option<&syn::ExprCall> {
     }
 }
 
+fn error_variant_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::MethodCall(call) => error_variant_name(&call.receiver),
+        Expr::Struct(structure) => structure.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    }
+}
+
 fn arm_returns_remote_unsupported_error(arm: &syn::Arm) -> bool {
     tail_return_call(&arm.body).is_some_and(|call| {
         called_name(&call.func).as_deref() == Some(REMOTE_UNSUPPORTED_ERROR_CONSTRUCTOR)
+            && call.args.first().and_then(error_variant_name).as_deref()
+                == Some(REMOTE_UNSUPPORTED_ERROR_VARIANT)
     })
+}
+
+fn bound_variable_name(pattern: &syn::Pat) -> Option<String> {
+    match pattern {
+        syn::Pat::Ident(pattern) => Some(pattern.ident.to_string()),
+        _ => None,
+    }
+}
+
+fn bound_identifier_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Path(path) => path.path.get_ident().map(std::string::ToString::to_string),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
 struct EndpointMatchSites {
     matches: Vec<syn::ExprMatch>,
+    bound: BTreeSet<String>,
+    local_path_calls: usize,
 }
 impl<'ast> Visit<'ast> for EndpointMatchSites {
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        if let Some(init) = &node.init {
+            if match_scrutinee_call_name(&init.expr).as_deref() == Some(PARSE_REPOSITORY_ENDPOINT) {
+                if let Some(name) = bound_variable_name(&node.pat) {
+                    self.bound.insert(name);
+                }
+            }
+        }
+        syn::visit::visit_local(self, node);
+    }
     fn visit_expr_match(&mut self, node: &'ast syn::ExprMatch) {
-        if match_scrutinee_call_name(&node.expr).as_deref() == Some(PARSE_REPOSITORY_ENDPOINT) {
+        let scrutinee_is_endpoint = match_scrutinee_call_name(&node.expr).as_deref()
+            == Some(PARSE_REPOSITORY_ENDPOINT)
+            || bound_identifier_name(&node.expr).is_some_and(|name| self.bound.contains(&name));
+        if scrutinee_is_endpoint {
             self.matches.push(node.clone());
         }
         syn::visit::visit_expr_match(self, node);
+    }
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if node.method == LOCAL_PATH_METHOD {
+            self.local_path_calls += 1;
+        }
+        syn::visit::visit_expr_method_call(self, node);
     }
 }
 
@@ -788,9 +834,11 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
     assert!(functions.len() >= 10, "dispatch functions unexpectedly disappeared");
 
     let mut sites: BTreeSet<String> = BTreeSet::new();
+    let mut local_path_calls = 0usize;
     for (name, function) in &functions {
         let mut scan = EndpointMatchSites::default();
         scan.visit_block(&function.block);
+        local_path_calls += scan.local_path_calls;
         for endpoint_match in &scan.matches {
             assert_eq!(
                 endpoint_match.arms.len(),
@@ -830,18 +878,17 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
             sites.insert(name.clone());
         }
     }
-    assert!(
-        sites.len() >= REMOTE_ENDPOINT_DISPATCH_SITE_FLOOR,
-        "only {} dispatch functions branch explicitly on {REPOSITORY_ENDPOINT_TYPE}; expected at \
-         least {REMOTE_ENDPOINT_DISPATCH_SITE_FLOOR} named in REMOTE_ENDPOINT_DISPATCH_SITES so a \
-         local repository path cannot silently gain remote daemon routing",
-        sites.len()
-    );
     assert_eq!(
         sites,
         REMOTE_ENDPOINT_DISPATCH_SITES.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>(),
         "the set of dispatch functions that branch explicitly on {REPOSITORY_ENDPOINT_TYPE} moved; \
          update REMOTE_ENDPOINT_DISPATCH_SITES deliberately rather than letting this drift"
+    );
+    assert_eq!(
+        local_path_calls, 0,
+        "{ENDPOINT_DISPATCH_MODULE} calls {REPOSITORY_ENDPOINT_TYPE}::{LOCAL_PATH_METHOD}(), a \
+         dispatch shape this guard does not recognise; extend EndpointMatchSites before trusting \
+         a {LOCAL_PATH_METHOD}()-based dispatch site to refuse remote endpoints"
     );
 }
 

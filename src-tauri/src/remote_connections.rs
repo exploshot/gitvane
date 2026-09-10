@@ -8,8 +8,8 @@ use providers_remote::{
 };
 use shared_errors::{Error, RemoteConnectError as ConnectError, RemoteConnectPhase};
 use shared_types::remote_connect::{
-    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
-    REMOTE_REPOSITORY_EVENT,
+    RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason,
+    RemoteRepositoryEvent, REMOTE_REPOSITORY_EVENT,
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
@@ -19,7 +19,7 @@ use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
-use crate::error::IpcError;
+use crate::error::{IpcError, IpcErrorCode};
 
 const MAX_CONNECTIONS: usize = 16;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
@@ -504,7 +504,14 @@ fn refused(reason: &'static str) -> ConnectError {
 }
 
 fn ipc_error(error: ConnectError) -> IpcError {
-    IpcError::from(Error::Ipc { detail: error.to_string() })
+    match error {
+        ConnectError::Protocol(source) => IpcError::from(source),
+        other => {
+            let message = other.to_string();
+            let failure = RemoteConnectFailure::from_error(&other);
+            IpcError { code: IpcErrorCode::RemoteConnect, message, remote_connect: Some(failure) }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -520,6 +527,19 @@ impl RemoteWindowRegistry {
     fn remove(&self, label: &str) -> Result<service::RegisteredRemoteWindow> {
         lock(&self.0)?.remove(label).ok_or_else(|| refused("remote window not registered"))
     }
+    fn release(&self, label: &str) -> Result<()> {
+        lock(&self.0)?.remove(label);
+        Ok(())
+    }
+}
+
+pub async fn release_window(
+    service: &service::RemoteConnectionService,
+    registry: &RemoteWindowRegistry,
+    label: &str,
+) -> Result<()> {
+    let result = service.release_window(label).await;
+    merge(result, registry.release(label))
 }
 
 #[tauri::command]
@@ -553,8 +573,9 @@ pub async fn close_window(
     service: State<'_, service::RemoteConnectionService>,
     registry: State<'_, RemoteWindowRegistry>,
 ) -> std::result::Result<(), IpcError> {
-    let registered = registry.inner().remove(window.label()).map_err(ipc_error)?;
-    service.inner().close_window(&registered).await.map_err(ipc_error)
+    let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
+    service.inner().close_window(&registered).await.map_err(ipc_error)?;
+    registry.inner().remove(window.label()).map_err(ipc_error).map(|_| ())
 }
 
 #[cfg(test)]

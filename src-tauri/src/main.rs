@@ -3,9 +3,12 @@
 #[cfg(all(feature = "mcp-bridge", not(debug_assertions)))]
 compile_error!("The mcp-bridge feature is restricted to debug builds.");
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use providers_remote::{SshConnectConfig, TransportLimits};
+use shared_types::remote_protocol::ProtocolText;
 use tauri::{Emitter, Manager};
 
 #[cfg(all(feature = "mcp-bridge", debug_assertions))]
@@ -54,6 +57,24 @@ mod mcp {
 const NORMAL_EXIT_CODE: i32 = 0;
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
+const REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED: &str =
+    "remote connection service state is already managed";
+const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
+    "remote window registry state is already managed";
+const REMOTE_KNOWN_HOSTS_FILE_NAME: &str = "remote_known_hosts";
+const SSH_BINARY_NAME: &str = "ssh";
+
+fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
+    let path_var = std::env::var_os("PATH").ok_or_else(|| shared_errors::Error::Validation {
+        reason: "PATH is not set; cannot locate the ssh binary".to_owned(),
+    })?;
+    std::env::split_paths(&path_var)
+        .map(|directory| directory.join(SSH_BINARY_NAME))
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| shared_errors::Error::Validation {
+            reason: "ssh binary not found on PATH".to_owned(),
+        })
+}
 
 fn main() {
     #[cfg(target_os = "linux")]
@@ -87,14 +108,34 @@ fn main() {
         .invoke_handler(specta_builder.invoke_handler())
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                let label = webview.window().label().to_owned();
                 if let Some(service) = webview
                     .app_handle()
                     .try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
                 {
-                    if let Err(error) = service.release_window(webview.window().label()) {
+                    if let Err(error) = service.release_window(&label) {
                         eprintln!("repository watcher reload cleanup failed: {error}");
                     }
                 }
+                let app_handle = webview.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let service = app_handle
+                        .try_state::<ngg::remote_connections::service::RemoteConnectionService>(
+                    );
+                    let registry =
+                        app_handle.try_state::<ngg::remote_connections::RemoteWindowRegistry>();
+                    if let (Some(service), Some(registry)) = (service, registry) {
+                        if let Err(error) = ngg::remote_connections::release_window(
+                            service.inner(),
+                            registry.inner(),
+                            &label,
+                        )
+                        .await
+                        {
+                            eprintln!("remote connection reload cleanup failed: {error}");
+                        }
+                    }
+                });
             }
         })
         .manage(runtime)
@@ -152,6 +193,31 @@ fn main() {
                 Arc::clone(&store_handle),
                 app.handle().clone(),
             )));
+            let remote_config = SshConnectConfig {
+                ssh_binary: discover_ssh_binary()?,
+                known_hosts: app_data_dir.join(REMOTE_KNOWN_HOSTS_FILE_NAME),
+                artifacts: Vec::new(),
+                client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
+                limits: TransportLimits::default(),
+            };
+            let remote_service = ngg::remote_connections::service::RemoteConnectionService::new(
+                tauri::async_runtime::handle().inner().clone(),
+                Arc::new(ngg::remote_connections::RemoteConnections::default()),
+                remote_config,
+            );
+            let remote_service_managed = app.manage(remote_service);
+            if !remote_service_managed {
+                return Err(Box::new(shared_errors::Error::Ipc {
+                    detail: REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED.to_string(),
+                }));
+            }
+            let remote_window_registry_managed =
+                app.manage(ngg::remote_connections::RemoteWindowRegistry::default());
+            if !remote_window_registry_managed {
+                return Err(Box::new(shared_errors::Error::Ipc {
+                    detail: REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED.to_string(),
+                }));
+            }
             let store_managed = app.manage(store_handle);
             if !store_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {

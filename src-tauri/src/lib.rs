@@ -7,7 +7,6 @@ pub mod ipc;
 pub mod linux_display;
 pub mod oauth_commands;
 pub mod provider_commands;
-#[cfg(unix)]
 pub mod remote_connections;
 pub mod repository_watch;
 
@@ -109,4 +108,5 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
+        .typ::<shared_types::remote_connect::RemoteConnectFailure>()
 }

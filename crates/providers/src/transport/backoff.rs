@@ -88,10 +88,6 @@ impl BackoffState {
         Self::default()
     }
 
-    pub fn retries(&self) -> u32 {
-        self.retries
-    }
-
     pub fn record(&mut self, waited: Duration) {
         self.retries = self.retries.saturating_add(1);
         self.waited = self.waited.saturating_add(waited);

@@ -36,7 +36,9 @@ use diagnostics::{
 };
 use jitter::{Jitter, SystemJitter};
 use pagination::{next_page, Page, PageCursor, RateLimit};
-use rate_limit::{retry_advice, RateLimitLedger, RateLimitStatus, RetryAdvice};
+use rate_limit::{
+    retry_advice, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RetryAdvice,
+};
 
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -315,7 +317,7 @@ impl ApiClient {
             Ok(response) => response,
             Err(refused) => return write_outcome_for(refused),
         };
-        if status_delivery(response.status, &response.headers) == WriteDelivery::Unconfirmed {
+        if status_delivery(response.status) == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
         self.check_status(&response)?;
@@ -347,9 +349,12 @@ impl ApiClient {
         let provider = self.scope().instance().kind().label().to_string();
         let mut delivery = WriteDelivery::NeverSent;
         let call_started = self.clock.now().map_err(|error| refused(error, delivery))?;
+        let mut elapsed_watermark: u64 = 0;
         loop {
             let now = self.clock.now().map_err(|error| refused(error, delivery))?;
-            let elapsed = now.seconds_since(&call_started).max(0).unsigned_abs();
+            let sample = now.seconds_since(&call_started).max(0).unsigned_abs();
+            elapsed_watermark = elapsed_watermark.max(sample);
+            let elapsed = elapsed_watermark;
             if elapsed >= MAX_CALL_DEADLINE_SECONDS {
                 let detail = RetryStop::DeadlineExhausted.detail().to_string();
                 let error = Error::Provider { provider: provider.clone(), detail };
@@ -361,7 +366,7 @@ impl ApiClient {
                 .verdict(self.scope(), &now)
                 .map_err(|error| refused(error, delivery))?;
             if let RateLimitStatus::Limited { retry_in_seconds, .. } = pre_flight.status {
-                let error = rate_limited(&provider, retry_in_seconds);
+                let error = rate_limited(&provider, retry_in_seconds, &pre_flight.header_faults);
                 return Err(refused(error, WriteDelivery::NeverSent));
             }
             let request = self
@@ -388,7 +393,7 @@ impl ApiClient {
                     }
                 }
             };
-            delivery = status_delivery(response.status, &response.headers);
+            delivery = status_delivery(response.status);
             let observed_at = self.clock.now().map_err(|error| refused(error, delivery))?;
             let verdict = self
                 .rate_limits
@@ -547,9 +552,11 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
 
-fn rate_limited(provider: &str, retry_in_seconds: u64) -> Error {
-    Error::Provider {
-        provider: provider.to_string(),
-        detail: format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds"),
+fn rate_limited(provider: &str, retry_in_seconds: u64, faults: &[RateLimitHeaderFault]) -> Error {
+    let mut detail = format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds");
+    if !faults.is_empty() {
+        let labels: Vec<&str> = faults.iter().map(|fault| fault.label()).collect();
+        detail.push_str(&format!("; header diagnostics: {}", labels.join(", ")));
     }
+    Error::Provider { provider: provider.to_string(), detail }
 }

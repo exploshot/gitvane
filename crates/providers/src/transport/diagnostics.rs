@@ -2,9 +2,8 @@ use std::error::Error as StdError;
 
 use reqwest::{header::HeaderMap, StatusCode};
 
-use crate::transport::{
-    headers::{read_first_numeric_header, HeaderReading, RATE_LIMIT_REMAINING_HEADERS},
-    rate_limit::retry_advice,
+use crate::transport::headers::{
+    read_first_numeric_header, HeaderReading, RATE_LIMIT_REMAINING_HEADERS,
 };
 
 pub const MAX_DIAGNOSTIC_CHAIN_BYTES: usize = 4_096;
@@ -37,6 +36,7 @@ pub enum ConnectionFailure {
     UnsupportedVersion,
     ServerUnavailable,
     Protocol,
+    Unclassified,
 }
 
 impl ConnectionFailure {
@@ -54,17 +54,29 @@ impl ConnectionFailure {
             Self::UnsupportedVersion => "the provider version does not support this endpoint",
             Self::ServerUnavailable => "the provider reported a server-side failure",
             Self::Protocol => "the provider response did not match the expected contract",
+            Self::Unclassified => {
+                "the provider transport failure could not be classified; its delivery is unknown"
+            }
         }
     }
 
     pub fn retryable(self) -> bool {
-        matches!(self, Self::Timeout | Self::RateLimited | Self::ServerUnavailable | Self::Routing)
+        matches!(
+            self,
+            Self::Timeout
+                | Self::RateLimited
+                | Self::ServerUnavailable
+                | Self::Routing
+                | Self::Unclassified
+        )
     }
 
     pub fn delivery(self) -> WriteDelivery {
         match self {
             Self::Dns | Self::Trust | Self::Proxy | Self::Routing => WriteDelivery::NeverSent,
-            Self::Timeout | Self::Protocol | Self::ServerUnavailable => WriteDelivery::Unconfirmed,
+            Self::Timeout | Self::Protocol | Self::ServerUnavailable | Self::Unclassified => {
+                WriteDelivery::Unconfirmed
+            }
             Self::Redirect
             | Self::Authentication
             | Self::Authorization
@@ -90,18 +102,39 @@ pub struct ErrorSignature {
     pub chain: String,
 }
 
+fn truncate_to_char_boundary(value: &str, max_bytes: usize) -> &str {
+    let mut end = max_bytes.min(value.len());
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+pub fn build_diagnostic_chain<'a>(segments: impl Iterator<Item = &'a str>) -> String {
+    let mut chain = String::new();
+    for segment in segments {
+        let remaining = MAX_DIAGNOSTIC_CHAIN_BYTES.saturating_sub(chain.len());
+        if remaining == 0 {
+            break;
+        }
+        let rendered = segment.to_ascii_lowercase();
+        chain.push_str(truncate_to_char_boundary(&rendered, remaining));
+        if chain.len() < MAX_DIAGNOSTIC_CHAIN_BYTES {
+            chain.push(' ');
+        }
+    }
+    chain
+}
+
 impl ErrorSignature {
     pub fn from_transport_error(error: &reqwest::Error) -> Self {
-        let mut chain = String::new();
+        let mut rendered = Vec::new();
         let mut source: Option<&dyn StdError> = Some(error);
         while let Some(current) = source {
-            let rendered = current.to_string().to_ascii_lowercase();
-            if chain.len() + rendered.len() <= MAX_DIAGNOSTIC_CHAIN_BYTES {
-                chain.push_str(&rendered);
-                chain.push(' ');
-            }
+            rendered.push(current.to_string());
             source = current.source();
         }
+        let chain = build_diagnostic_chain(rendered.iter().map(String::as_str));
         Self {
             timeout: error.is_timeout(),
             connect: error.is_connect(),
@@ -135,7 +168,7 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
     if signature.decode {
         return ConnectionFailure::Protocol;
     }
-    ConnectionFailure::Routing
+    ConnectionFailure::Unclassified
 }
 
 const UNAUTHORIZED: u16 = 401;
@@ -145,7 +178,6 @@ const PROXY_AUTHENTICATION: u16 = 407;
 const CONFLICT: u16 = 409;
 const UNPROCESSABLE: u16 = 422;
 const TOO_MANY_REQUESTS: u16 = 429;
-const SERVICE_UNAVAILABLE: u16 = 503;
 const EXHAUSTED_BUDGET: u64 = 0;
 
 pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<ConnectionFailure> {
@@ -169,12 +201,9 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
     }
 }
 
-pub fn status_delivery(status: StatusCode, headers: &HeaderMap) -> WriteDelivery {
+pub fn status_delivery(status: StatusCode) -> WriteDelivery {
     let code = status.as_u16();
     if code == TOO_MANY_REQUESTS {
-        return WriteDelivery::NeverSent;
-    }
-    if code == SERVICE_UNAVAILABLE && retry_advice(headers).seconds().is_some() {
         return WriteDelivery::NeverSent;
     }
     if status.is_server_error() {

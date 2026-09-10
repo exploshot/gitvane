@@ -14,7 +14,7 @@ use providers::transport::rate_limit::{RetryAdvice, MAX_RETRY_AFTER_SECONDS};
 use reqwest::Method;
 use shared_errors::Result;
 
-const ALL_FAILURES: [ConnectionFailure; 12] = [
+const ALL_FAILURES: [ConnectionFailure; 13] = [
     ConnectionFailure::Dns,
     ConnectionFailure::Timeout,
     ConnectionFailure::Trust,
@@ -27,6 +27,7 @@ const ALL_FAILURES: [ConnectionFailure; 12] = [
     ConnectionFailure::UnsupportedVersion,
     ConnectionFailure::ServerUnavailable,
     ConnectionFailure::Protocol,
+    ConnectionFailure::Unclassified,
 ];
 
 const ALL_DELIVERIES: [WriteDelivery; 3] =
@@ -46,6 +47,7 @@ fn failure_index(failure: ConnectionFailure) -> usize {
         ConnectionFailure::UnsupportedVersion => 9,
         ConnectionFailure::ServerUnavailable => 10,
         ConnectionFailure::Protocol => 11,
+        ConnectionFailure::Unclassified => 12,
     }
 }
 
@@ -193,6 +195,7 @@ fn a_connection_failure_states_whether_the_request_left_the_client() {
         (ConnectionFailure::Authorization, WriteDelivery::Answered),
         (ConnectionFailure::RateLimited, WriteDelivery::Answered),
         (ConnectionFailure::UnsupportedVersion, WriteDelivery::Answered),
+        (ConnectionFailure::Unclassified, WriteDelivery::Unconfirmed),
     ];
     let mut listed: Vec<usize> =
         expectations.iter().map(|(failure, _)| failure_index(*failure)).collect();
@@ -334,7 +337,7 @@ fn full_jitter_never_exceeds_the_exponential_ceiling() {
     let policy = BackoffPolicy::bounded();
     let mut state = BackoffState::new();
     let mut observed = Vec::new();
-    while let RetryDecision::Retry { after, .. } = policy
+    while let RetryDecision::Retry { after, retry } = policy
         .decide(
             &state,
             context(&Method::GET, ConnectionFailure::Timeout, RetryAdvice::Absent),
@@ -342,7 +345,7 @@ fn full_jitter_never_exceeds_the_exponential_ceiling() {
         )
         .unwrap()
     {
-        observed.push((state.retries(), after));
+        observed.push((retry - 1, after));
         state.record(after);
     }
     assert_eq!(

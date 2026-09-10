@@ -69,6 +69,16 @@ pub enum RateLimitHeaderFault {
     Reset,
 }
 
+impl RateLimitHeaderFault {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Limit => "limit header malformed",
+            Self::Remaining => "remaining header malformed",
+            Self::Reset => "reset header malformed",
+        }
+    }
+}
+
 fn numeric_or_fault(
     headers: &HeaderMap,
     names: &[&str],

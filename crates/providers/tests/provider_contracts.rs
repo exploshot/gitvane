@@ -12,8 +12,8 @@ use providers::contract::{
 };
 use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS};
 use providers::transport::diagnostics::{
-    classify_status, classify_transport, status_delivery, ConnectionFailure, ErrorSignature,
-    WriteDelivery,
+    build_diagnostic_chain, classify_status, classify_transport, status_delivery,
+    ConnectionFailure, ErrorSignature, WriteDelivery, MAX_DIAGNOSTIC_CHAIN_BYTES,
 };
 use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
@@ -118,6 +118,37 @@ struct ZeroJitter;
 impl Jitter for ZeroJitter {
     fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
         Ok(0)
+    }
+}
+const STEPPING_CLOCK_EXHAUSTED: &str = "stepping clock has no more scripted readings";
+struct SteppingClock(Mutex<VecDeque<i64>>);
+impl SteppingClock {
+    fn new(steps: Vec<i64>) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(steps.into())))
+    }
+}
+impl Clock for SteppingClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        self.0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| Error::Validation { reason: STEPPING_CLOCK_EXHAUSTED.to_owned() })
+    }
+}
+struct RecordingSleeper(Mutex<Vec<Duration>>);
+impl RecordingSleeper {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Vec::new())))
+    }
+    fn waits(&self) -> Vec<Duration> {
+        self.0.lock().unwrap().clone()
+    }
+}
+impl Sleeper for RecordingSleeper {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
+        self.0.lock().unwrap().push(duration);
+        Box::pin(async {})
     }
 }
 fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderInstance {
@@ -313,6 +344,7 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
         ("dns lookup failed", ConnectionFailure::Dns),
         ("proxy tunnel refused", ConnectionFailure::Proxy),
         ("timeout", ConnectionFailure::Timeout),
+        ("connection closed before message completed", ConnectionFailure::Unclassified),
     ];
     assert!(cases.len() > 1);
     for (chain, expected) in cases {
@@ -321,6 +353,28 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
             expected
         );
     }
+}
+
+#[test]
+fn an_oversized_diagnostic_segment_is_truncated_not_dropped() {
+    const MARKER: &str = "connect_proxy tunnel refused";
+    let filler = "x".repeat(MAX_DIAGNOSTIC_CHAIN_BYTES);
+    let oversized = format!("{MARKER} {filler}");
+    let chain = build_diagnostic_chain(std::iter::once(oversized.as_str()));
+    assert!(
+        chain.len() <= MAX_DIAGNOSTIC_CHAIN_BYTES,
+        "a truncated chain must still respect the byte cap, got {} bytes",
+        chain.len()
+    );
+    assert!(
+        chain.starts_with(MARKER),
+        "an oversized segment must be truncated, not dropped: {chain}"
+    );
+    assert_eq!(
+        classify_transport(&ErrorSignature { chain: chain.clone(), ..Default::default() }),
+        ConnectionFailure::Proxy,
+        "the surviving prefix must still carry its classification marker"
+    );
 }
 
 #[test]
@@ -585,6 +639,14 @@ async fn a_write_that_was_sent_without_a_conclusive_answer_is_uncertain_and_neve
             Err(TransportFault::new(ConnectionFailure::Timeout)),
         ),
         ("answered with an inconclusive server error", response_with(StatusCode::BAD_GATEWAY, &[])),
+        (
+            "failed with an unclassified transport error",
+            Err(TransportFault::new(ConnectionFailure::Unclassified)),
+        ),
+        (
+            "was answered 503 with a Retry-After the caller cannot safely repeat",
+            response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "30")]),
+        ),
     ];
     let mut labels: Vec<&str> = cases.iter().map(|(label, _)| *label).collect();
     labels.sort_unstable();
@@ -1130,34 +1192,81 @@ async fn a_live_cooloff_is_consulted_before_any_request_is_sent() {
     );
 }
 
+#[tokio::test]
+async fn a_rate_limit_cooloff_reports_which_header_was_malformed() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "malformed-limit-header");
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let mut seed_headers = HeaderMap::new();
+    seed_headers.insert("retry-after", HeaderValue::from_static("30"));
+    seed_headers.insert("x-ratelimit-limit", HeaderValue::from_static("not-a-number"));
+    let seeded =
+        ledger.observe(&scope, StatusCode::TOO_MANY_REQUESTS, &seed_headers, &retry_now()).unwrap();
+    assert_eq!(seeded.header_faults, vec![RateLimitHeaderFault::Limit]);
+    let transport = ScriptedTransport::new(Vec::new());
+    let api = client(scope, transport.clone()).with_retry_environment(
+        ledger,
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    let Err(error) = api.get(&["user"]).await else {
+        panic!("an active cool-off must refuse the call before it is sent");
+    };
+    assert!(
+        error.to_string().contains(RateLimitHeaderFault::Limit.label()),
+        "the refusal must surface which rate-limit header was malformed, got: {error}"
+    );
+    assert!(transport.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_backward_clock_step_never_extends_the_retry_budget() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "clock-step");
+    let transport = ScriptedTransport::new(vec![
+        response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "250")]),
+        response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "250")]),
+        response(json!({"id": 1})),
+    ]);
+    let clock = SteppingClock::new(vec![0, 170, 170, 20, 20, 20, 20]);
+    let sleeper = RecordingSleeper::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock,
+        sleeper.clone(),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_ok());
+    let waits = sleeper.waits();
+    assert_eq!(waits.len(), 2, "expected exactly two retry waits, got {waits:?}");
+    assert_eq!(waits[0], Duration::from_secs(10));
+    assert_eq!(
+        waits[1],
+        Duration::from_secs(10),
+        "a backward clock step must not restore retry budget the elapsed watermark already spent"
+    );
+    transport.assert_exhausted(3);
+}
+
 #[test]
 fn a_response_status_classifies_whether_the_provider_could_have_processed_the_write() {
-    let cases: Vec<(StatusCode, Vec<(&str, &str)>, WriteDelivery)> = vec![
-        (StatusCode::TOO_MANY_REQUESTS, Vec::new(), WriteDelivery::NeverSent),
-        (StatusCode::SERVICE_UNAVAILABLE, vec![("retry-after", "30")], WriteDelivery::NeverSent),
-        (StatusCode::SERVICE_UNAVAILABLE, Vec::new(), WriteDelivery::Unconfirmed),
-        (StatusCode::INTERNAL_SERVER_ERROR, Vec::new(), WriteDelivery::Unconfirmed),
-        (StatusCode::BAD_GATEWAY, Vec::new(), WriteDelivery::Unconfirmed),
-        (StatusCode::CREATED, Vec::new(), WriteDelivery::Answered),
-        (StatusCode::CONFLICT, Vec::new(), WriteDelivery::Answered),
-        (StatusCode::UNAUTHORIZED, Vec::new(), WriteDelivery::Answered),
+    let cases: Vec<(StatusCode, WriteDelivery)> = vec![
+        (StatusCode::TOO_MANY_REQUESTS, WriteDelivery::NeverSent),
+        (StatusCode::SERVICE_UNAVAILABLE, WriteDelivery::Unconfirmed),
+        (StatusCode::INTERNAL_SERVER_ERROR, WriteDelivery::Unconfirmed),
+        (StatusCode::BAD_GATEWAY, WriteDelivery::Unconfirmed),
+        (StatusCode::CREATED, WriteDelivery::Answered),
+        (StatusCode::CONFLICT, WriteDelivery::Answered),
+        (StatusCode::UNAUTHORIZED, WriteDelivery::Answered),
     ];
     for class in [WriteDelivery::NeverSent, WriteDelivery::Unconfirmed, WriteDelivery::Answered] {
         assert!(
-            cases.iter().any(|(_, _, delivery)| *delivery == class),
+            cases.iter().any(|(_, delivery)| *delivery == class),
             "the status delivery table never exercises {class:?}"
         );
     }
     let mut checked = 0;
-    for (status, pairs, expected) in &cases {
-        let mut headers = HeaderMap::new();
-        for (name, value) in pairs {
-            headers.insert(
-                HeaderName::from_bytes(name.as_bytes()).unwrap(),
-                HeaderValue::from_str(value).unwrap(),
-            );
-        }
-        assert_eq!(status_delivery(*status, &headers), *expected, "status {status}");
+    for (status, expected) in &cases {
+        assert_eq!(status_delivery(*status), *expected, "status {status}");
         checked += 1;
     }
     assert_eq!(checked, cases.len());

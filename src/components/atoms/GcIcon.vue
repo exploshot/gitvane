@@ -28,6 +28,7 @@ const paths: Record<IconName, string> = {
   copy: 'M8 8h12v12H8Z M16 8V4H4v12h4',
   chevron: 'm6 9 6 6 6-6',
   close: 'M6 6l12 12M18 6l-12 12',
+  spinner: 'M12 3a9 9 0 1 0 9 9',
 }
 </script>
 

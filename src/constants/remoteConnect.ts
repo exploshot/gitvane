@@ -208,8 +208,20 @@ export function remoteDirectoryCurrentPathLabel(path: string | null): string {
 export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {
   invalidIntent: 'The connection details were rejected by the host.',
   inputTooLarge: 'The connection request was too large.',
-  unsupportedHost: 'This host is not supported for remote connections.',
+  unsupportedHost: "This remote host's processor architecture isn't supported yet — GitVane currently connects only to 64-bit Linux (x86_64) hosts.",
+  // see NGG-277: consent is scoped per host+artifact sha256 - keep these
+  // three distinct. No consent-granting UI exists yet (a later pass), so
+  // none names an action the user cannot take from this dialog today.
+  consentMissing: 'This host needs your approval before GitVane can deploy its remote daemon to it.',
+  consentArtifactUnapproved: 'Your earlier approval for this host was for a different GitVane daemon build, so it no longer covers this one.',
+  consentUnreadable: 'The recorded approval for this host could not be read.',
   artifactRejected: 'The remote daemon artifact was rejected.',
+  // see NGG-269: dist/daemon-bundles/<target>/ is what a packaged build
+  // ships and what src-tauri/src/main.rs:189-193 looks for; a dev server
+  // only has it after `make daemon-bundle` writes it locally.
+  artifactUnavailable: import.meta.env.DEV
+    ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make daemon-bundle` to build one for local development."
+    : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
   preparationFailed: 'Preparing the remote daemon failed.',
   tunnelFailed: 'Could not open a tunnel to the host.',
   protocolFailed: 'The remote protocol handshake failed.',
@@ -223,6 +235,16 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   cancelled: 'The connection attempt was cancelled.',
   supervisorStopped: 'The connection supervisor stopped unexpectedly.',
   cleanupFailed: 'Disconnecting did not clean up completely.',
+}
+
+// see NGG-62: an UNMAPPED failure code (a backend variant this bundle's
+// generated bindings predate) must never render blank - fall back to a
+// message that still names the code, never silence.
+export const REMOTE_CONNECT_FAILURE_FALLBACK_COPY = (code: string): string => `Connecting failed (${code}).`
+
+export function remoteConnectFailureMessage(code: string): string {
+  const known = (REMOTE_CONNECT_FAILURE_COPY as Record<string, string | undefined>)[code]
+  return known ?? REMOTE_CONNECT_FAILURE_FALLBACK_COPY(code)
 }
 
 // see NGG-244/NGG-264: RemoteRepositoryEventKind only carries Invalidated and

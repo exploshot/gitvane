@@ -1,9 +1,10 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
-import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT } from '@/constants/remoteConnect'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { expectNoClippingAncestor } from '@/tests/harness/invariants'
 
 const commands = vi.hoisted(() => ({
@@ -122,6 +123,57 @@ describe('GcRemoteConnectDialog manual entry', () => {
     expect(wrapper.get('[data-ui="remote-connect.error"]').text()).toBe(REMOTE_CONNECT_FAILURE_COPY.tunnelFailed)
     expect(wrapper.find('[data-ui="remote-connect.form"]').exists()).toBe(true)
   })
+
+  // see NGG-62: marc reported no visual feedback while connecting - the
+  // submit control must go busy in flight and clear on every outcome.
+  it('marks the submit control busy while connecting and clears it on success', async () => {
+    const pinia = createPinia()
+    const connections = useRemoteConnectionsStore(pinia)
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect: (value: unknown) => void = () => {}
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const wrapper = mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+    await openAndFill(wrapper)
+    const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(connections.connecting).toBe(true)
+    const submit = wrapper.get('[data-ui="remote-connect.submit"]')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(true)
+    expect(submit.attributes('aria-busy')).toBe('true')
+    resolveConnect({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+      },
+    })
+    await submitted
+    await flushPromises()
+    expect(connections.connecting).toBe(false)
+  })
+
+  it('clears the busy submit control after a failed connect attempt', async () => {
+    const pinia = createPinia()
+    const connections = useRemoteConnectionsStore(pinia)
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    let resolveConnect: (value: unknown) => void = () => {}
+    commands.connect.mockReturnValue(new Promise((resolve) => { resolveConnect = resolve }))
+    const wrapper = mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+    await openAndFill(wrapper)
+    const submitted = wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(connections.connecting).toBe(true)
+    resolveConnect({
+      status: 'error',
+      error: { code: 'remote_connect', message: 'raw transport detail', remoteConnect: { schemaVersion: 1, code: 'tunnelFailed', phase: 'launch' } },
+    })
+    await submitted
+    await flushPromises()
+    expect(connections.connecting).toBe(false)
+    const submit = wrapper.get('[data-ui="remote-connect.submit"]')
+    expect((submit.element as HTMLButtonElement).disabled).toBe(false)
+    expect(submit.attributes('aria-busy')).toBe('false')
+  })
 })
 
 describe('GcRemoteConnectDialog host list states', () => {
@@ -221,6 +273,35 @@ describe('GcRemoteConnectDialog host list states', () => {
     }))
   })
 
+  // see NGG-62: a config host with no explicit Port line arrives with
+  // port: null, but the wire DTO's port is non-optional - this must
+  // default, never validation-reject, a host that never declared one.
+  it('defaults a selected host with no configured port instead of rejecting it', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+      },
+    })
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'build-host', hostname: 'internal-host.example', user: null, port: null }] },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/srv/project')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('gitvane')
+    await wrapper.get('[data-ui="remote-connect.form"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-ui="remote-connect.error"]').exists()).toBe(false)
+    expect(commands.connect).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'internal-host.example', port: REMOTE_CONNECT_PORT.default,
+    }))
+  })
+
   it('rejects an over-cap value carried in by a prefilled host and never dispatches connect', async () => {
     commands.listSshConfigHosts.mockResolvedValue({
       status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'oversized', hostname: 'a'.repeat(300), user: null, port: null }] },
@@ -269,18 +350,36 @@ describe('GcRemoteConnectDialog label auto-fill', () => {
   })
 })
 
+// see NGG-273: stubbed teleport was observed remounting the path field
+// (losing its open picker) mid-click - mount with real Teleport instead
+// and query the live document, matching GcTopBar.spec.ts's convention.
 describe('GcRemoteConnectDialog directory picker wiring', () => {
+  function mountDialogTeleported() {
+    const pinia = createPinia()
+    return mount(GcRemoteConnectDialog, { attachTo: document.body, global: { plugins: [pinia] } })
+  }
+
+  function teleported<T extends Element = Element>(selector: string): DOMWrapper<T> {
+    return new DOMWrapper<T>(document.querySelector<T>(selector))
+  }
+
+  async function openManualEntryTeleported(wrapper: ReturnType<typeof mountDialogTeleported>): Promise<void> {
+    await wrapper.get('[data-ui="remote-connect.trigger"]').trigger('click')
+    await flushPromises()
+    await teleported('[data-ui="remote-connect.manual-entry"]').trigger('click')
+  }
+
   it('reaches the browse picker from the manual path step, disabled until a host is typed', async () => {
-    const wrapper = mountDialog()
-    await openManualEntry(wrapper)
-    const browse = wrapper.get('[data-ui="remote-connect.directory-browse"]')
-    expect((browse.element as HTMLButtonElement).disabled).toBe(true)
-    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
-    expect((browse.element as HTMLButtonElement).disabled).toBe(false)
+    const wrapper = mountDialogTeleported()
+    await openManualEntryTeleported(wrapper)
+    expect(teleported<HTMLButtonElement>('[data-ui="remote-connect.directory-browse"]').element.disabled).toBe(true)
+    await teleported('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await flushPromises()
+    expect(teleported<HTMLButtonElement>('[data-ui="remote-connect.directory-browse"]').element.disabled).toBe(false)
     commands.listRemoteDirectory.mockResolvedValueOnce({
       status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
     })
-    await browse.trigger('click')
+    await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
     expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box-96core', path: '~' }))
   })
@@ -289,27 +388,31 @@ describe('GcRemoteConnectDialog directory picker wiring', () => {
     commands.listSshConfigHosts.mockResolvedValue({
       status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'box', hostname: 'box.example.com', user: 'ada', port: 2222 }] },
     })
-    const wrapper = mountDialog()
-    await openDialog(wrapper)
-    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    const wrapper = mountDialogTeleported()
+    await wrapper.get('[data-ui="remote-connect.trigger"]').trigger('click')
+    await flushPromises()
+    await teleported('[data-ui="remote-connect.host-option"]').trigger('click')
     await flushPromises()
     commands.listRemoteDirectory.mockResolvedValueOnce({
       status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
     })
-    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
     expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box.example.com', user: 'ada', port: 2222, path: '~' }))
   })
 
   it('opens the picker inside the real modal chrome without any overflow-hidden ancestor clipping it', async () => {
-    const wrapper = mountDialog()
-    await openManualEntry(wrapper)
-    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    const wrapper = mountDialogTeleported()
+    await openManualEntryTeleported(wrapper)
+    await teleported('[data-ui="remote-connect.host"]').setValue('box-96core')
+    await flushPromises()
     commands.listRemoteDirectory.mockResolvedValueOnce({
       status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
     })
-    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await teleported('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    expectNoClippingAncestor(wrapper.get('[data-ui="remote-connect.directory-picker"]').element, document.body)
+    const picker = document.querySelector('[data-ui="remote-connect.directory-picker"]')
+    if (picker === null) throw new Error('picker is not rendered')
+    expectNoClippingAncestor(picker, document.body)
   })
 })

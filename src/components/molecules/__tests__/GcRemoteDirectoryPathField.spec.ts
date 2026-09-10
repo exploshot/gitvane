@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, ref } from 'vue'
 
 import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
@@ -15,6 +15,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 enableAutoUnmount(afterEach)
+beforeEach(() => { mockCommands.listRemoteDirectory.mockReset() })
 afterEach(() => { vi.useRealTimers() })
 
 const COORDS: RemoteHostCoordinates = { host: 'box-96core', user: null, port: 22 }

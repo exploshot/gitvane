@@ -18,7 +18,10 @@ const commands = vi.hoisted(() => ({
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
-const LIST_NAME = 'GcCommitGraphList'
+// see NGG-244/NGG-21: a non-null, non-searched repoPath renders through
+// GcIndexedCommitGraph (GcCommitGraphPanel.vue's v-if branch), not
+// GcCommitGraphList - that branch is only for an active search query.
+const LIST_NAME = 'GcIndexedCommitGraph'
 const BANNER_SELECTOR = '[data-ui="remote-connection.banner"]'
 
 enableAutoUnmount(afterEach)

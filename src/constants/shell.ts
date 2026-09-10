@@ -1,5 +1,5 @@
 export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'agents' | 'settings'
-export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close'
+export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
 export type AgentTone = 'feature' | 'reviewer' | 'conflict'
 

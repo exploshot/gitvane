@@ -34,12 +34,22 @@ async function open(wrapper: ReturnType<typeof mountMenu>) {
   return trigger.element
 }
 
-function items(wrapper: ReturnType<typeof mountMenu>) {
-  return wrapper.findAll(`${ITEM_SELECTOR}:not(:disabled)`)
+// see NGG-244: the panel is teleported to document.body, outside VTU's
+// find/get/findAll subtree - query and drive it through the real document.
+function panelElement(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(PANEL_SELECTOR)
+}
+
+function items(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(`${ITEM_SELECTOR}:not(:disabled)`)]
 }
 
 function press(key: string): void {
   document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+}
+
+function click(element: HTMLElement): void {
+  element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 }
 
 describe('GcMenuButton', () => {
@@ -51,30 +61,31 @@ describe('GcMenuButton', () => {
     expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(false)
     const invoker = await open(wrapper)
     expect(trigger.attributes('aria-expanded')).toBe('true')
-    const panel = wrapper.get(PANEL_SELECTOR)
-    expect(panel.attributes('role')).toBe('menu')
-    expect(panel.attributes('aria-label')).toBe(LABEL)
-    const enabled = items(wrapper)
+    const panel = panelElement()
+    if (panel === null) throw new Error('panel is not rendered')
+    expect(panel.getAttribute('role')).toBe('menu')
+    expect(panel.getAttribute('aria-label')).toBe(LABEL)
+    const enabled = items()
     expect(enabled.length).toBeGreaterThan(1)
-    expect(document.activeElement).toBe(enabled[0].element)
+    expect(document.activeElement).toBe(enabled[0])
     expect(document.activeElement).not.toBe(invoker)
   })
 
   it('moves roving focus with arrow, Home and End keys, skips disabled items and wraps at both ends', async () => {
     const wrapper = mountMenu()
     await open(wrapper)
-    const enabled = items(wrapper)
+    const enabled = items()
     expect(enabled).toHaveLength(2)
     press(CONTEXT_MENU_KEYS.next)
-    expect(document.activeElement).toBe(enabled[1].element)
+    expect(document.activeElement).toBe(enabled[1])
     press(CONTEXT_MENU_KEYS.next)
-    expect(document.activeElement).toBe(enabled[0].element)
+    expect(document.activeElement).toBe(enabled[0])
     press(CONTEXT_MENU_KEYS.previous)
-    expect(document.activeElement).toBe(enabled[1].element)
+    expect(document.activeElement).toBe(enabled[1])
     press(CONTEXT_MENU_KEYS.first)
-    expect(document.activeElement).toBe(enabled[0].element)
+    expect(document.activeElement).toBe(enabled[0])
     press(CONTEXT_MENU_KEYS.last)
-    expect(document.activeElement).toBe(enabled[1].element)
+    expect(document.activeElement).toBe(enabled[1])
   })
 
   it('closes on Escape and returns focus to the trigger', async () => {
@@ -107,18 +118,21 @@ describe('GcMenuButton', () => {
     const trigger = wrapper.get(TRIGGER_SELECTOR)
     await trigger.trigger('keydown', { key: CONTEXT_MENU_KEYS.next })
     await nextTick()
-    expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(true)
-    expect(document.activeElement).toBe(items(wrapper)[0].element)
+    expect(panelElement()).not.toBeNull()
+    expect(document.activeElement).toBe(items()[0])
   })
 
   it('closes when an enabled item is clicked but leaves disabled items inert', async () => {
     const wrapper = mountMenu()
     await open(wrapper)
-    const disabled = wrapper.get(`${ITEM_SELECTOR}[disabled]`)
-    await disabled.trigger('click')
-    expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(true)
-    const enabled = items(wrapper)
-    await enabled[0].trigger('click')
+    const disabled = document.querySelector<HTMLElement>(`${ITEM_SELECTOR}[disabled]`)
+    if (disabled === null) throw new Error('disabled item is not rendered')
+    click(disabled)
+    await nextTick()
+    expect(panelElement()).not.toBeNull()
+    const enabled = items()
+    click(enabled[0])
+    await nextTick()
     expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(false)
   })
 

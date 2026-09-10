@@ -26,7 +26,9 @@ export function useSshConfigHosts() {
       state.value = 'loaded'
     } catch (reason: unknown) {
       hosts.value = []
-      error.value = reason instanceof Error ? reason.message : REMOTE_CONNECT_COPY.hostsReadFailed
+      error.value = reason instanceof Error && reason.message.length > 0
+        ? reason.message
+        : REMOTE_CONNECT_COPY.hostsReadFailed
       state.value = 'error'
     }
   }

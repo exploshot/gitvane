@@ -10,7 +10,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useSshConfigHosts } from '@/composables/useSshConfigHosts'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
-  REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT, resolvedSshConfigHost, SSH_HOST_FILTER_MIN_COUNT,
+  REMOTE_CONNECT_PORT, remoteConnectFailureMessage, resolvedSshConfigHost, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
@@ -84,7 +84,7 @@ const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
 
 const errorMessage = computed(() => {
   if (connections.validationFailure !== null) return connections.validationFailure.message
-  if (connections.connectFailure !== null) return REMOTE_CONNECT_FAILURE_COPY[connections.connectFailure.code]
+  if (connections.connectFailure !== null) return remoteConnectFailureMessage(connections.connectFailure.code)
   return connections.connectError
 })
 
@@ -278,7 +278,14 @@ defineExpose({ show, close })
           <p v-if="errorMessage !== null" :id="errorId" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>
-            <button type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting" class="rounded-gc-6 bg-ac p-gc-8 text-tx disabled:opacity-50">{{ connections.connecting ? copy.connecting : copy.connect }}</button>
+            <button
+              type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
+              :aria-busy="connections.connecting"
+              class="inline-flex items-center gap-gc-6 rounded-gc-6 bg-ac p-gc-8 text-tx disabled:opacity-50"
+            >
+              <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
+              {{ connections.connecting ? copy.connecting : copy.connect }}
+            </button>
           </div>
         </form>
       </section>
@@ -329,7 +336,14 @@ defineExpose({ show, close })
           <p v-if="errorMessage !== null" :id="errorId" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>
-            <button type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting" class="rounded-gc-6 bg-ac p-gc-8 text-tx disabled:opacity-50">{{ connections.connecting ? copy.connecting : copy.connect }}</button>
+            <button
+              type="submit" data-ui="remote-connect.submit" :disabled="connections.connecting"
+              :aria-busy="connections.connecting"
+              class="inline-flex items-center gap-gc-6 rounded-gc-6 bg-ac p-gc-8 text-tx disabled:opacity-50"
+            >
+              <GcIcon v-if="connections.connecting" name="spinner" size="control" class="animate-spin" />
+              {{ connections.connecting ? copy.connecting : copy.connect }}
+            </button>
           </div>
         </form>
       </section>

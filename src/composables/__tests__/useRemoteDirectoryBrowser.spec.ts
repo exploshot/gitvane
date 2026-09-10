@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRemoteDirectoryBrowser } from '@/composables/useRemoteDirectoryBrowser'
 
@@ -8,6 +8,8 @@ vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands({ listRemoteDirectory: mockCommands.listRemoteDirectory }) }
 })
+
+beforeEach(() => { mockCommands.listRemoteDirectory.mockReset() })
 
 function listingOf(path: string, names: string[] = []) {
   return {

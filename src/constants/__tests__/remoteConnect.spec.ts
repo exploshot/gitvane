@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, isBrowsableRemotePath, isRemotePort, isRemoteProtocolText,
   isRemoteRepositoryPath, isRemoteSshLabel, joinRemoteDirectoryChild, parentOfRemoteDirectoryPath,
-  REMOTE_CONNECT_LIMITS, resolvedSshConfigHost, splitRemoteDirectoryPath,
+  REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_LIMITS, remoteConnectFailureMessage, resolvedSshConfigHost,
+  splitRemoteDirectoryPath,
 } from '@/constants/remoteConnect'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
@@ -175,5 +176,23 @@ describe('isRemotePort', () => {
     expect(invalid.length).toBeGreaterThan(0)
     for (const port of valid) expect(isRemotePort(port)).toBe(true)
     for (const port of invalid) expect(isRemotePort(port)).toBe(false)
+  })
+})
+
+// see NGG-62: marc hit an unmapped RemoteConnectFailureCode rendering an
+// empty status - a lookup that misses must degrade, never fall silent.
+describe('remoteConnectFailureMessage', () => {
+  it('returns the mapped copy for every known code', () => {
+    const knownCodes = Object.keys(REMOTE_CONNECT_FAILURE_COPY)
+    expect(knownCodes.length).toBeGreaterThan(0)
+    for (const code of knownCodes) expect(remoteConnectFailureMessage(code)).toBe(REMOTE_CONNECT_FAILURE_COPY[code as keyof typeof REMOTE_CONNECT_FAILURE_COPY])
+  })
+
+  it('never renders empty for a code this bundle does not know yet', () => {
+    const unknown = 'quantumEntanglementFailed'
+    expect(Object.keys(REMOTE_CONNECT_FAILURE_COPY)).not.toContain(unknown)
+    const message = remoteConnectFailureMessage(unknown)
+    expect(message.length).toBeGreaterThan(0)
+    expect(message).toContain(unknown)
   })
 })

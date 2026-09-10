@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
@@ -52,6 +52,12 @@ const REPO_SOURCE_CLONE_SELECTOR = '[data-ui="repo-source.clone"]'
 // outside the wrapper's own tree - query the live document, not `wrapper`,
 // matching the established convention in GcModal.spec.ts.
 const REMOTE_CONNECT_FORM_SELECTOR = '[data-ui="remote-connect.body"]'
+
+// see NGG-244: the dropdown panel (GcMenuButton.vue) is teleported to
+// document.body too, outside the wrapper's own tree - same convention.
+function teleported<T extends Element = Element>(selector: string): DOMWrapper<T> {
+  return new DOMWrapper<T>(document.querySelector<T>(selector))
+}
 
 const ROOT = process.cwd()
 const SRC_DIR = resolve(ROOT, 'src')
@@ -122,7 +128,7 @@ function controlPopulation(wrapper: VueWrapper, tabCount: number): number {
   expect(wrapper.findAll(NEW_TAB_SELECTOR)).toHaveLength(NEW_TAB_CONTROLS)
   expect(wrapper.findAll(REPO_SOURCE_OPEN_SELECTOR)).toHaveLength(1)
   expect(wrapper.findAll(REPO_SOURCE_MENU_TRIGGER_SELECTOR)).toHaveLength(1)
-  expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+  expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + CONTROLS_PER_TAB * tabCount
 }
 
@@ -205,19 +211,19 @@ describe('repository source control', () => {
     const { wrapper } = setup()
     await wrapper.get(REPO_SOURCE_OPEN_SELECTOR).trigger('click')
     expect(openRepositoryMock).toHaveBeenCalledTimes(1)
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   })
 
   it('reveals the remote entry and a disabled Clone entry from the dropdown', async () => {
     const { wrapper } = setup()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
     await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
     await nextTick()
-    const panel = wrapper.get(REPO_SOURCE_MENU_PANEL_SELECTOR)
+    const panel = teleported(REPO_SOURCE_MENU_PANEL_SELECTOR)
     expect(panel.attributes('role')).toBe('menu')
-    const remote = wrapper.get(REPO_SOURCE_REMOTE_SELECTOR)
+    const remote = teleported(REPO_SOURCE_REMOTE_SELECTOR)
     expect(remote.attributes('role')).toBe('menuitem')
-    const clone = wrapper.get(REPO_SOURCE_CLONE_SELECTOR)
+    const clone = teleported(REPO_SOURCE_CLONE_SELECTOR)
     expect(clone.attributes('role')).toBe('menuitem')
     expect(clone.attributes('disabled')).toBeDefined()
     expect(clone.attributes('title')).toBe(SHELL_COPY.cloneUnavailable)
@@ -232,11 +238,11 @@ describe('repository source control', () => {
     trigger.element.focus()
     await trigger.trigger('keydown', { key: 'ArrowDown' })
     await nextTick()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
-    expect(document.activeElement).toBe(wrapper.get(REPO_SOURCE_REMOTE_SELECTOR).element)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
+    expect(document.activeElement).toBe(teleported(REPO_SOURCE_REMOTE_SELECTOR).element)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
     expect(document.activeElement).toBe(trigger.element)
   })
 
@@ -244,10 +250,10 @@ describe('repository source control', () => {
     const { wrapper } = setup()
     await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
     await nextTick()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     await nextTick()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   })
 
   // see NGG-244: regression coverage for the bug marc hit live - the dialog
@@ -258,9 +264,9 @@ describe('repository source control', () => {
     expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).toBeNull()
     await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
     await nextTick()
-    await wrapper.get(REPO_SOURCE_REMOTE_SELECTOR).trigger('click')
+    await teleported(REPO_SOURCE_REMOTE_SELECTOR).trigger('click')
     await nextTick()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
     expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).not.toBeNull()
   })
 
@@ -285,9 +291,9 @@ describe('repository source control', () => {
     const { wrapper } = setup()
     await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
     await nextTick()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
-    await wrapper.get(REPO_SOURCE_REMOTE_SELECTOR).trigger('click')
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
+    await teleported(REPO_SOURCE_REMOTE_SELECTOR).trigger('click')
     await nextTick()
-    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   })
 })

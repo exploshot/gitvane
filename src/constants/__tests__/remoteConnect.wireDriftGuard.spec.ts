@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PORT, REMOTE_CONNECT_SCHEMA_VERSION } from '@/constants/remoteConnect'
+import {
+  REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PORT, REMOTE_CONNECT_SCHEMA_VERSION, remoteConnectFailureMessage,
+} from '@/constants/remoteConnect'
 
 // see NGG-244: no IPC exposes these Rust consts as DATA (specta emits
 // field TYPES only), so this reads the two source files as the only
@@ -21,6 +23,19 @@ function rustIntegerConst(source: string, name: string): number {
   return Number(value)
 }
 
+function rustEnumVariants(source: string, enumName: string): string[] {
+  const pattern = new RegExp(`pub enum ${enumName} \\{([\\s\\S]*?)\\n\\}`)
+  const match = source.match(pattern)
+  expect(match, `expected exactly one enum named ${enumName}`).not.toBeNull()
+  const body = match?.[1]
+  if (body === undefined) throw new Error(`unreachable: ${enumName} matched without a captured body`)
+  return [...body.matchAll(/^\s*([A-Z][A-Za-z0-9]*),?\s*$/gm)].map(entry => entry[1] as string)
+}
+
+function pascalToCamel(name: string): string {
+  return name.charAt(0).toLowerCase() + name.slice(1)
+}
+
 describe('NGG-244 remote-connect wire contract drift guard', () => {
   it('matches every hand-mirrored byte/character limit and the schema version', () => {
     const connect = read(REMOTE_CONNECT_RS)
@@ -33,13 +48,27 @@ describe('NGG-244 remote-connect wire contract drift guard', () => {
     expect(rustIntegerConst(protocol, 'MAX_DETAIL_CHARACTERS')).toBe(REMOTE_CONNECT_LIMITS.labelCharacters)
   })
 
-  // see NGG-244: port.max=65535 is structural (Rust's `port: u16` field),
-  // not a literal to diff - not covered here. Only the min=1 floor (a
-  // zero-port rejection) has a literal Rust check to mirror.
+  // see NGG-244/NGG-273: port.max=65535 is structural, not covered here.
+  // min=1 backs a zero-port rejection duplicated per port-bearing wire
+  // struct (WireConnectIntent, WireDirectoryRequest) - both must reject it.
   it('matches the zero-port rejection backing REMOTE_CONNECT_PORT.min', () => {
     const connect = read(REMOTE_CONNECT_RS)
     const matches = [...connect.matchAll(/if wire\.port == 0 \{/g)]
-    expect(matches, 'expected exactly one zero-port rejection').toHaveLength(1)
+    expect(matches, 'expected a zero-port rejection per port-bearing wire struct').toHaveLength(2)
     expect(REMOTE_CONNECT_PORT.min).toBe(1)
+  })
+
+  // see NGG-62: a backend failure code the generated bindings predate
+  // must not render blank - read the Rust enum directly so a NEW variant
+  // is covered before a types regen ever runs, not only after.
+  it('never lets a real backend RemoteConnectFailureCode variant render blank', () => {
+    const connect = read(REMOTE_CONNECT_RS)
+    const variants = rustEnumVariants(connect, 'RemoteConnectFailureCode')
+    expect(variants.length).toBeGreaterThanOrEqual(15)
+    for (const variant of variants) {
+      const code = pascalToCamel(variant)
+      const message = remoteConnectFailureMessage(code)
+      expect(message.length, `expected a non-empty message for ${code}`).toBeGreaterThan(0)
+    }
   })
 })

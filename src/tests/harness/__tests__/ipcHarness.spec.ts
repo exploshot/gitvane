@@ -42,7 +42,7 @@ describe('ipcHarness fixture coverage', () => {
       getFeedbackKinds: async () => ({ status: 'ok', data: [] }),
     })
     await expect(built.getFeedbackKinds()).resolves.toEqual({ status: 'ok', data: [] })
-    const stillMissing = await built.submitFeedback({ email: '', summary: '', description: '', kindId: '' })
+    const stillMissing = await built.submitFeedback({ reporter: { kind: 'anonymous' }, summary: '', description: '', kindId: '' })
     expect(stillMissing.status).toBe('error')
   })
 })

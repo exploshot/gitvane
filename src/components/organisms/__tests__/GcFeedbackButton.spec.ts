@@ -13,22 +13,67 @@ beforeEach(() => {
 afterEach(() => { document.body.innerHTML = '' })
 
 describe('native feedback form', () => {
-  it('loads the server form choices and sends only explicitly entered values', async () => {
+  it('defaults to anonymous, hides the email field and sends the anonymous reporter', async () => {
     const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
     await wrapper.get('[data-ui="feedback.open"]').trigger('click')
     await flushPromises()
-    const inputs = wrapper.findAll('input')
-    expect(inputs).toHaveLength(2)
-    await inputs[0]!.setValue('qa@example.test')
-    await inputs[1]!.setValue('The selected row moved')
+    const checkbox = wrapper.get<HTMLInputElement>('[data-ui="feedback.anonymous"]')
+    expect(checkbox.element.checked).toBe(true)
+    expect(wrapper.find('[data-ui="feedback.email"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="feedback.summary"]').setValue('The selected row moved')
     await wrapper.get('textarea').setValue('Steps entered by the user.')
     submitFeedback.mockResolvedValue({ status: 'ok', data: { issueId: 'QA-1' } })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(submitFeedback).toHaveBeenCalledTimes(1)
-    expect(submitFeedback).toHaveBeenCalledWith({ email: 'qa@example.test', summary: 'The selected row moved', description: 'Steps entered by the user.', kindId: 'kind-1' })
+    expect(submitFeedback).toHaveBeenCalledWith({
+      reporter: { kind: 'anonymous' },
+      summary: 'The selected row moved',
+      description: 'Steps entered by the user.',
+      kindId: 'kind-1',
+    })
     expect(wrapper.get('[role="status"]').text()).toContain('QA-1')
     expect(wrapper.find('form').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('reveals a required email field when anonymous is turned off, and blocks submission until it is valid', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.anonymous"]').setValue(false)
+    const emailInput = wrapper.get<HTMLInputElement>('[data-ui="feedback.email"]')
+    expect(emailInput.element.required).toBe(true)
+    await wrapper.get('[data-ui="feedback.summary"]').setValue('The selected row moved')
+    await wrapper.get('textarea').setValue('Steps entered by the user.')
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await emailInput.setValue('not-an-email')
+    expect(wrapper.get('[role="alert"]').text()).toContain('valid email')
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    expect(submitFeedback).not.toHaveBeenCalled()
+    await emailInput.setValue('qa@example.test')
+    submitFeedback.mockResolvedValue({ status: 'ok', data: { issueId: 'QA-2' } })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(submitFeedback).toHaveBeenCalledWith({
+      reporter: { kind: 'named', email: 'qa@example.test' },
+      summary: 'The selected row moved',
+      description: 'Steps entered by the user.',
+      kindId: 'kind-1',
+    })
+    wrapper.unmount()
+  })
+
+  it('clears the email field and drops it from the draft when anonymous is turned back on', async () => {
+    const wrapper = mount(GcFeedbackButton, { attachTo: document.body, global: { stubs: { teleport: true } } })
+    await wrapper.get('[data-ui="feedback.open"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="feedback.anonymous"]').setValue(false)
+    await wrapper.get('[data-ui="feedback.email"]').setValue('qa@example.test')
+    await wrapper.get('[data-ui="feedback.anonymous"]').setValue(true)
+    expect(wrapper.find('[data-ui="feedback.email"]').exists()).toBe(false)
+    await wrapper.get('[data-ui="feedback.anonymous"]').setValue(false)
+    expect(wrapper.get<HTMLInputElement>('[data-ui="feedback.email"]').element.value).toBe('')
     wrapper.unmount()
   })
 

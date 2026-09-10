@@ -3,11 +3,13 @@ use std::time::Duration;
 use reqwest::{multipart, redirect::Policy, Client, Response};
 use serde_json::{json, Value};
 use shared_errors::{Error, Result};
-use shared_types::{FeedbackDraft, FeedbackKind, FeedbackReceipt};
+use shared_types::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporter};
 use tokio::sync::Semaphore;
 
 pub const FEEDBACK_ORIGIN: &str = "https://aethercrystal.youtrack.cloud";
 pub const FEEDBACK_FORM_UUID: &str = "fdd71457-992d-4f27-9644-85d2f2dd0766";
+// see NGG-286
+pub const FEEDBACK_ANONYMOUS_EMAIL: &str = "feedback@gitvane.dev";
 pub const FEEDBACK_MAX_EMAIL_BYTES: usize = 254;
 pub const FEEDBACK_MAX_SUMMARY_BYTES: usize = 255;
 pub const FEEDBACK_MAX_DESCRIPTION_BYTES: usize = 32_768;
@@ -54,14 +56,22 @@ async fn read_json(mut response: Response, uncertain: bool) -> Result<Value> {
     serde_json::from_slice(&bytes).map_err(|_| failure(detail))
 }
 
+fn valid_reporter_email(email: &str) -> bool {
+    !email.is_empty()
+        && email.len() <= FEEDBACK_MAX_EMAIL_BYTES
+        && !email.chars().any(char::is_whitespace)
+        && !email.chars().any(char::is_control)
+        && email.split('@').count() == 2
+        && !email.starts_with('@')
+        && !email.ends_with('@')
+}
+
 pub fn validate_draft(draft: &FeedbackDraft) -> Result<()> {
-    if draft.email.is_empty()
-        || draft.email.len() > FEEDBACK_MAX_EMAIL_BYTES
-        || draft.email.chars().any(char::is_whitespace)
-        || draft.email.chars().any(char::is_control)
-        || draft.email.split('@').count() != 2
-        || draft.email.starts_with('@')
-        || draft.email.ends_with('@')
+    let reporter_valid = match &draft.reporter {
+        FeedbackReporter::Anonymous => true,
+        FeedbackReporter::Named { email } => valid_reporter_email(email),
+    };
+    if !reporter_valid
         || draft.summary.trim().is_empty()
         || draft.summary.len() > FEEDBACK_MAX_SUMMARY_BYTES
         || draft.summary.chars().any(char::is_control)
@@ -175,7 +185,11 @@ pub fn submission_payload(
     if !valid_id(field_id) || !kinds.iter().any(|kind| kind.id == draft.kind_id) {
         return Err(failure(CONTRACT_CHANGED));
     }
-    Ok(json!({"email":draft.email,"summary":draft.summary,"description":draft.description,
+    let email = match &draft.reporter {
+        FeedbackReporter::Anonymous => FEEDBACK_ANONYMOUS_EMAIL,
+        FeedbackReporter::Named { email } => email.as_str(),
+    };
+    Ok(json!({"email":email,"summary":draft.summary,"description":draft.description,
         "articleViews":[],"fields":[{"$type":"SingleEnumIssueCustomField","id":field_id,"value":{"id":draft.kind_id}}]}))
 }
 

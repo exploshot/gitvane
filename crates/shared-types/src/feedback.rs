@@ -1,7 +1,14 @@
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum FeedbackReporter {
+    Anonymous,
+    Named { email: String },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FeedbackDraft {
-    pub email: String,
+    pub reporter: FeedbackReporter,
     pub summary: String,
     pub description: String,
     pub kind_id: String,

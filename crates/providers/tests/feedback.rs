@@ -1,10 +1,10 @@
 use providers::feedback::{
-    form_field, submission_payload, validate_draft, FEEDBACK_FORM_UUID,
+    form_field, submission_payload, validate_draft, FEEDBACK_ANONYMOUS_EMAIL, FEEDBACK_FORM_UUID,
     FEEDBACK_MAX_DESCRIPTION_BYTES,
 };
 use serde_json::{json, Value};
 use shared_errors::Error;
-use shared_types::{FeedbackDraft, FeedbackKind};
+use shared_types::{FeedbackDraft, FeedbackKind, FeedbackReporter};
 
 fn form() -> Value {
     json!({"form":{"uuid":FEEDBACK_FORM_UUID,"useCaptcha":false,"disabled":false,"allowedOrigins":null,
@@ -15,11 +15,15 @@ fn form() -> Value {
 
 fn draft() -> FeedbackDraft {
     FeedbackDraft {
-        email: "qa@example.test".into(),
+        reporter: FeedbackReporter::Named { email: "qa@example.test".into() },
         summary: "A reproducible problem".into(),
         description: "Steps entered by the user".into(),
         kind_id: "157-44".into(),
     }
+}
+
+fn anonymous_draft() -> FeedbackDraft {
+    FeedbackDraft { reporter: FeedbackReporter::Anonymous, ..draft() }
 }
 
 #[test]
@@ -62,10 +66,26 @@ fn changed_form_contract_fails_visibly_before_submission() {
 #[test]
 fn rejects_invalid_or_oversized_feedback_and_unknown_kind() {
     let mut invalid = draft();
-    invalid.email = "invalid".into();
+    invalid.reporter = FeedbackReporter::Named { email: "invalid".into() };
     assert!(matches!(validate_draft(&invalid), Err(Error::Validation { .. })));
     invalid = draft();
     invalid.description = "x".repeat(FEEDBACK_MAX_DESCRIPTION_BYTES + 1);
     assert!(matches!(validate_draft(&invalid), Err(Error::Validation { .. })));
     assert!(matches!(submission_payload(&draft(), "180-27", &[]), Err(Error::Provider { .. })));
+}
+
+#[test]
+fn anonymous_reporter_substitutes_the_gitvane_owned_address() {
+    let kinds = vec![FeedbackKind { id: "157-44".into(), name: "Question".into() }];
+    assert!(validate_draft(&anonymous_draft()).is_ok());
+    let payload = submission_payload(&anonymous_draft(), "180-27", &kinds).unwrap();
+    assert_eq!(payload["email"], json!(FEEDBACK_ANONYMOUS_EMAIL));
+    assert_ne!(FEEDBACK_ANONYMOUS_EMAIL, "qa@example.test");
+}
+
+#[test]
+fn named_reporter_email_passes_through_unchanged() {
+    let kinds = vec![FeedbackKind { id: "157-44".into(), name: "Question".into() }];
+    let payload = submission_payload(&draft(), "180-27", &kinds).unwrap();
+    assert_eq!(payload["email"], json!("qa@example.test"));
 }

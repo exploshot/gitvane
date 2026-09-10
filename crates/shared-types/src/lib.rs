@@ -833,7 +833,7 @@ pub struct OperationConsequence {
 }
 
 mod feedback;
-pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt};
+pub use feedback::{FeedbackDraft, FeedbackKind, FeedbackReceipt, FeedbackReporter};
 
 mod youtrack;
 pub use youtrack::IssuePreviewDto;

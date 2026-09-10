@@ -1,13 +1,22 @@
 use std::path::Path;
 use std::process::Command;
 
-use ngg::error::IpcError;
+use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
     grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
     GrantSource,
 };
-use ngg::ipc::{list_branches, revoke_repository_scope, seed_repository_scope};
-use shared_types::{WorkspaceSession, WorkspaceTab};
+use ngg::ipc::{
+    apply_history_edit, apply_patch, get_repository_status, list_branches, list_remotes,
+    list_worktrees, prune_worktrees, remove_worktree_with_branch, reset_branch,
+    revoke_repository_scope, seed_repository_scope,
+};
+use shared_types::{
+    HistoryEdit, PatchApplyRequest, ResetMode, ResetRequest, WorkspaceSession, WorkspaceTab,
+    WorktreeRemoveWithBranchRequest,
+};
+
+mod common;
 
 const TAB_SURFACE: &str = "history";
 
@@ -219,4 +228,253 @@ async fn a_corrupt_grant_row_does_not_stop_the_remaining_grants_from_seeding() {
     assert_eq!(preserved.recoveries.len(), load.recoveries.len());
     assert_eq!(preserved.grants.len(), load.grants.len());
     assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
+}
+
+const MAIN_BRANCH: &str = "main";
+const ABSENT_OID: &str = "0000000000000000000000000000000000000000";
+const EMPTY_PATCH: &str = "";
+const COMMAND_BINDING_PREFIX: &str = "async ";
+
+type Refusal = std::pin::Pin<Box<dyn std::future::Future<Output = Option<IpcError>> + Send>>;
+type ScopedCall = fn(String) -> Refusal;
+
+fn destructive_calls() -> Vec<(&'static str, ScopedCall)> {
+    vec![
+        ("reset_branch", |repo| {
+            Box::pin(async move {
+                reset_branch(
+                    repo,
+                    ResetRequest {
+                        branch_name: MAIN_BRANCH.to_owned(),
+                        target_oid: ABSENT_OID.to_owned(),
+                        mode: ResetMode::Hard,
+                    },
+                )
+                .await
+                .err()
+            })
+        }),
+        ("remove_worktree_with_branch", |repo| {
+            Box::pin(async move {
+                remove_worktree_with_branch(
+                    repo.clone(),
+                    WorktreeRemoveWithBranchRequest {
+                        worktree_path: repo,
+                        branch_name: MAIN_BRANCH.to_owned(),
+                    },
+                )
+                .await
+                .err()
+            })
+        }),
+        ("apply_patch", |repo| {
+            Box::pin(async move {
+                apply_patch(repo, PatchApplyRequest { patch_text: EMPTY_PATCH.to_owned() })
+                    .await
+                    .err()
+            })
+        }),
+        ("apply_history_edit", |repo| {
+            Box::pin(async move {
+                apply_history_edit(repo, HistoryEdit::Drop { commit_oid: ABSENT_OID.to_owned() })
+                    .await
+                    .err()
+            })
+        }),
+        ("prune_worktrees", |repo| Box::pin(async move { prune_worktrees(repo).await.err() })),
+    ]
+}
+
+fn read_calls() -> Vec<(&'static str, ScopedCall)> {
+    vec![
+        ("list_branches", |repo| Box::pin(async move { list_branches(repo).await.err() })),
+        ("list_worktrees", |repo| Box::pin(async move { list_worktrees(repo).await.err() })),
+        ("get_repository_status", |repo| {
+            Box::pin(async move { get_repository_status(repo).await.err() })
+        }),
+        ("list_remotes", |repo| Box::pin(async move { list_remotes(repo).await.err() })),
+    ]
+}
+
+fn scoped_calls() -> Vec<(&'static str, ScopedCall)> {
+    let mut calls = destructive_calls();
+    calls.extend(read_calls());
+    calls
+}
+
+fn camel(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut upper = false;
+    for character in name.chars() {
+        if character == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(character.to_uppercase());
+            upper = false;
+        } else {
+            out.push(character);
+        }
+    }
+    out
+}
+
+async fn assert_refused(candidate: &str, reason: &str) {
+    for (name, call) in scoped_calls() {
+        let refused = call(candidate.to_owned())
+            .await
+            .unwrap_or_else(|| panic!("`{name}` accepted {reason} `{candidate}`"));
+        assert_eq!(
+            refused,
+            opaque_refusal(),
+            "`{name}` must refuse {reason} `{candidate}` with the opaque grant refusal"
+        );
+    }
+}
+
+#[test]
+fn every_scope_tested_command_is_a_registered_ipc_command() {
+    let exported =
+        ngg::specta_builder().export_str(ngg::specta_typescript_config()).unwrap_or_else(|error| {
+            panic!("specta export of the registered IPC surface failed: {error}")
+        });
+    let bindings = exported.matches(COMMAND_BINDING_PREFIX).count();
+    let calls = scoped_calls();
+
+    assert!(
+        bindings >= calls.len(),
+        "the registered IPC surface exports {bindings} bindings but this file drives {} commands; \
+         the population under test cannot exceed the surface it is drawn from",
+        calls.len()
+    );
+    for (name, _) in &calls {
+        assert!(
+            exported.contains(&format!("{COMMAND_BINDING_PREFIX}{}(", camel(name))),
+            "`{name}` is driven by the repository-scope tests but is no longer a registered IPC \
+             command; a renamed or deleted command must fail this file, not silently stop being \
+             covered"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_enrolled_repository_passes_the_grant_check_on_every_scoped_command() {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().unwrap();
+    let repo = repository(root.path(), "enrolled-surface");
+    enroll(&repo);
+
+    for (name, call) in read_calls() {
+        assert!(
+            call(text(&repo)).await.is_none(),
+            "`{name}` must succeed against an enrolled repository"
+        );
+    }
+    for (name, call) in destructive_calls() {
+        if let Some(error) = call(text(&repo)).await {
+            assert_ne!(
+                error,
+                opaque_refusal(),
+                "`{name}` reached an enrolled repository yet still reported the grant refusal"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_repository_outside_the_enrolled_set_is_refused_by_every_scoped_command() {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().unwrap();
+    let enrolled = repository(root.path(), "inside");
+    let outside = repository(root.path(), "outside");
+    enroll(&enrolled);
+    assert!(!list_branches(text(&enrolled)).await.unwrap().is_empty());
+    assert!(outside.join(".git").is_dir(), "the fixture must be a real repository");
+
+    assert_refused(&text(&outside), "an unenrolled repository").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlink_pointing_outside_the_enrolled_set_cannot_smuggle_a_path_in() {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().unwrap();
+    let enrolled = repository(root.path(), "smuggle-inside");
+    let outside = repository(root.path(), "smuggle-outside");
+    let alias = root.path().join("smuggle-alias");
+    std::os::unix::fs::symlink(&outside, &alias).unwrap();
+    enroll(&enrolled);
+    assert_eq!(alias.canonicalize().unwrap(), outside.canonicalize().unwrap());
+
+    assert_refused(&text(&alias), "a symlink to an unenrolled repository").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dangling_symlink_is_refused_rather_than_resolved_to_an_ancestor() {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().unwrap();
+    let enrolled = repository(root.path(), "dangling-inside");
+    enroll(&enrolled);
+    let dangling = enrolled.join("dangling-alias");
+    std::os::unix::fs::symlink(enrolled.join("no-such-target"), &dangling).unwrap();
+    assert!(dangling.symlink_metadata().is_ok(), "the fixture must be a live symlink");
+    assert!(!dangling.exists(), "the fixture symlink must dangle");
+
+    assert_refused(&text(&dangling), "a dangling symlink").await;
+}
+
+#[tokio::test]
+async fn a_relative_path_cannot_reach_an_enrolled_repository() {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().unwrap();
+    let repo = repository(root.path(), "relative-inside");
+    enroll(&repo);
+    let working = std::env::current_dir().unwrap();
+    assert!(
+        !repo.starts_with(&working),
+        "the fixture must sit outside {} for a relative path to be a real escape attempt",
+        working.display()
+    );
+
+    for candidate in [".", "relative-inside", "./relative-inside"] {
+        assert_refused(candidate, "a relative path").await;
+    }
+}
+
+#[tokio::test]
+async fn a_parent_segment_is_refused_by_the_endpoint_parser_before_any_grant_lookup() {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().unwrap();
+    let repo = repository(root.path(), "parent-inside");
+    enroll(&repo);
+    let traversal = format!("{}/../{}", text(&repo), "parent-inside");
+
+    for candidate in ["..", "../parent-inside", traversal.as_str()] {
+        for (name, call) in scoped_calls() {
+            let refused = call(candidate.to_owned())
+                .await
+                .unwrap_or_else(|| panic!("`{name}` accepted the parent segment `{candidate}`"));
+            assert_eq!(
+                refused.code,
+                IpcErrorCode::RepositoryUriInvalid,
+                "`{name}` must refuse `{candidate}` at the endpoint parser, before any grant lookup"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_regular_file_and_a_subdirectory_of_an_enrolled_repository_are_refused() {
+    common::initialize_desktop_workers();
+    let root = tempfile::tempdir().unwrap();
+    let repo = repository(root.path(), "granularity");
+    enroll(&repo);
+    let file = repo.join("tracked.txt");
+    std::fs::write(&file, "contents\n").unwrap();
+    let child = repo.join("nested");
+    std::fs::create_dir(&child).unwrap();
+    assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
+
+    assert_refused(&text(&file), "a regular file").await;
+    assert_refused(&text(&child), "a subdirectory of an enrolled repository").await;
 }

@@ -41,8 +41,8 @@ const LOCAL_PATH_METHOD: &str = "local_path";
 const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] =
     ["identity_on", "run_repository_read", "run_repository_mutation", "run_repository_transport"];
 
-const REGISTERED_COMMAND_FLOOR: usize = 68;
-const SCOPED_COMMAND_FLOOR: usize = 59;
+const REGISTERED_COMMAND_FLOOR: usize = 91;
+const SCOPED_COMMAND_FLOOR: usize = 61;
 const READ_REGISTRY_COMMANDS: usize = 26;
 const TYPED_READ_COMMANDS: usize = 22;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
@@ -586,9 +586,9 @@ fn every_registered_command_resolves_to_the_module_that_defines_it() {
 
     assert!(
         universe.registered.len() >= REGISTERED_COMMAND_FLOOR,
-        "{} registered IPC commands is below the floor of {REGISTERED_COMMAND_FLOOR} recorded in \
-         docs/plans/ngg-240-remote-workspace.md §3.3; either the registration list shrank or this \
-         test stopped seeing part of it",
+        "{} registered IPC commands is below the floor of {REGISTERED_COMMAND_FLOOR} measured from \
+         the registration macro on NGG-248; either the registration list shrank or this test \
+         stopped seeing part of it",
         universe.registered.len()
     );
     assert_eq!(
@@ -637,9 +637,9 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
 
     assert!(
         scoped.len() >= SCOPED_COMMAND_FLOOR,
-        "{} commands take a repository path; the floor is {SCOPED_COMMAND_FLOOR}, enumerated in \
-         docs/plans/ngg-240-remote-workspace.md §1.6. This count comes from the command signatures, \
-         not from the dispatch analysis it guards",
+        "{} commands take a repository path; the floor is {SCOPED_COMMAND_FLOOR}, enumerated from \
+         the registration macro on NGG-248. This count comes from the command signatures, not \
+         from the dispatch analysis it guards",
         scoped.len()
     );
     assert!(

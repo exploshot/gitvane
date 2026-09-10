@@ -1,25 +1,39 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { verifyLanes } from '../src/verify-lanes.ts'
+import { MAX_CONCURRENT_LANES, verifyLanes } from '../src/verify-lanes.ts'
+import { VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
 const stuck = () => new Promise(() => {})
 
-test('default scheduling starts each lane only after its predecessor settles', async () => {
-  const events = []
+test('the production lane list runs the two longest lanes first', () => {
+  assert.ok(VERIFY_LANE_NAMES.length > 0)
+  assert.equal(VERIFY_LANE_NAMES.length, 11)
+  assert.equal(VERIFY_LANE_NAMES[0], 'rust')
+  assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
+})
+
+test('default scheduling caps at two concurrent lanes and fills released slots', async () => {
+  assert.equal(MAX_CONCURRENT_LANES, 2)
+  const started = []
+  const releases = new Map()
   const names = ['first', 'second', 'third']
-  const report = await verifyLanes(names.map(name => ({
+  const report = verifyLanes(names.map(name => ({
     name,
-    run: async () => {
-      events.push(`start ${name}`)
-      await new Promise(resolve => setImmediate(resolve))
-      events.push(`end ${name}`)
-      return name
+    run: () => {
+      started.push(name)
+      return new Promise(resolve => releases.set(name, resolve))
     },
   })))
-  assert.deepEqual(events, names.flatMap(name => [`start ${name}`, `end ${name}`]))
-  assert.equal(report, names.map(name => `[${name}]\n${name}`).join('\n\n'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, ['first', 'second'])
+  releases.get('first')('first')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(started, names)
+  releases.get('second')('second')
+  releases.get('third')('third')
+  assert.equal(await report, names.map(name => `[${name}]\n${name}`).join('\n\n'))
 })
 
 test('bounded scheduling fills released slots and preserves report order', async () => {
@@ -46,13 +60,15 @@ test('bounded scheduling fills released slots and preserves report order', async
   assert.equal(await report, names.map(name => `[${name}]\n${name}`).join('\n\n'))
 })
 
-test('a synchronous failure leaves queued lanes incomplete without starting them', async () => {
+test('a synchronous failure among two default-concurrency lanes rejects within the bounded drain, leaving a queued third lane incomplete without starting it', { timeout: DEADLINE_MS }, async () => {
   const started = []
   await assert.rejects(verifyLanes([
     { name: 'failed', run: () => { started.push('failed'); throw new Error('refusal') } },
+    { name: 'running', run: stuck },
     { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
-  ]), error => {
+  ], { failureDrainMs: 20, timeoutMs: DEADLINE_MS }), error => {
     assert.match(error.message, /\[failed\] FAILED/)
+    assert.match(error.message, /\[running\] INCOMPLETE/)
     assert.match(error.message, /\[queued\] INCOMPLETE/)
     return true
   })
@@ -131,15 +147,17 @@ test('success waits for every lane and retains declaration order', async () => {
   assert.equal(await result, '[slow]\nfirst\n\n[fast]\nsecond')
 })
 
-test('a wholly hung gate times out and names unfinished lanes', { timeout: DEADLINE_MS }, async () => {
+test('a wholly hung gate times out and names every unfinished lane despite the concurrency cap', { timeout: DEADLINE_MS }, async () => {
   const started = []
   await assert.rejects(verifyLanes([
     { name: 'blocked', run: stuck },
+    { name: 'alsoBlocked', run: stuck },
     { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
   ], {
     failureDrainMs: 10, timeoutMs: 30,
   }), error => {
     assert.match(error.message, /\[blocked\] TIMED OUT/)
+    assert.match(error.message, /\[alsoBlocked\] TIMED OUT/)
     assert.match(error.message, /\[queued\] TIMED OUT/)
     return true
   })

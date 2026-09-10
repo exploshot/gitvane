@@ -1,6 +1,6 @@
 export const FAILURE_DRAIN_MS = 250
-export const VERIFY_TIMEOUT_MS = 30 * 60 * 1000
-export const MAX_CONCURRENT_LANES = 1
+export const VERIFY_TIMEOUT_MS = 45 * 60 * 1000
+export const MAX_CONCURRENT_LANES = 2
 
 const OUTPUT_SEPARATOR = '\n\n'
 

@@ -1,5 +1,6 @@
 import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
+import { VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
@@ -26,7 +27,7 @@ const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh']
-const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js']
+const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -533,21 +534,23 @@ export class Ci {
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }
 
-    const lanes = [{ name: 'rust', run: () => rust.stdout() }]
-    if (tests) {
-      lanes.push(
-        { name: 'typecheck', run: () => this.typecheck(source, runId) },
-        { name: 'eslint', run: () => this.eslint(source, runId) },
-        { name: 'vitest', run: () => this.vitest(source, runId) },
-        { name: 'agentqTests', run: () => this.agentqTests(source, runId) },
-        { name: 'youtrackTests', run: () => this.youtrackTests(source, runId) },
-        { name: 'agentqWeb', run: () => this.agentqWeb(source, runId) },
-        { name: 'tauriMcp', run: () => this.tauriMcpTests(source, runId) },
-        { name: 'ciTests', run: () => this.ciTests(source, runId) },
-        { name: 'sqlSchema', run: () => this.sqlSchemaCheck(source, runId) },
-        { name: 'muslClippy', run: () => this.muslClippy(source, runId) },
-      )
+    const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
+      rust: () => rust.stdout(),
+      muslClippy: () => this.muslClippy(source, runId),
+      typecheck: () => this.typecheck(source, runId),
+      eslint: () => this.eslint(source, runId),
+      vitest: () => this.vitest(source, runId),
+      agentqTests: () => this.agentqTests(source, runId),
+      youtrackTests: () => this.youtrackTests(source, runId),
+      agentqWeb: () => this.agentqWeb(source, runId),
+      tauriMcp: () => this.tauriMcpTests(source, runId),
+      ciTests: () => this.ciTests(source, runId),
+      sqlSchema: () => this.sqlSchemaCheck(source, runId),
     }
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
+      ? VERIFY_LANE_NAMES
+      : VERIFY_LANE_NAMES.slice(0, 1)
+    const lanes = laneNames.map(name => ({ name, run: laneRunners[name] }))
 
     return verifyLanes(lanes)
   }

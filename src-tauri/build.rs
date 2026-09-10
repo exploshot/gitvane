@@ -3,6 +3,10 @@ const CONFIG_ENV: &str = "TAURI_CONFIG";
 const PROFILE_ENV: &str = "PROFILE";
 const DEBUG_PROFILE: &str = "debug";
 const BRIDGE_PERMISSION_PREFIX: &str = "mcp-bridge:";
+const MCP_OVERLAY_PATH: &str = "tauri.mcp.conf.json";
+const OUT_DIR_ENV: &str = "OUT_DIR";
+const CAPABILITIES_FILE_NAME: &str = "capabilities.json";
+const EMBEDDED_CAPABILITIES_ENV: &str = "NGG_EMBEDDED_CAPABILITIES_JSON";
 
 fn contains_bridge_permission(value: &serde_json::Value) -> bool {
     match value {
@@ -48,7 +52,16 @@ fn main() -> shared_errors::Result<()> {
     println!("cargo:rerun-if-env-changed={CONFIG_ENV}");
     println!("cargo:rerun-if-env-changed={MCP_FEATURE_ENV}");
     println!("cargo:rerun-if-env-changed={PROFILE_ENV}");
+    // TAURI_CONFIG carries the overlay inline (see NGG-270); this path watch
+    // is a fresh-invocation safety net, not the delivery mechanism itself.
+    if std::path::Path::new(MCP_OVERLAY_PATH).exists() {
+        println!("cargo:rerun-if-changed={MCP_OVERLAY_PATH}");
+    }
     validate_overlay()?;
     tauri_build::build();
+    let out_dir = std::env::var(OUT_DIR_ENV).map_err(|_| shared_errors::Error::Validation {
+        reason: "Cargo must provide OUT_DIR".into(),
+    })?;
+    println!("cargo:rustc-env={EMBEDDED_CAPABILITIES_ENV}={out_dir}/{CAPABILITIES_FILE_NAME}");
     Ok(())
 }

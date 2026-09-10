@@ -28,7 +28,7 @@ endif
 
 DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
 LANE_CACHE_BUST ?=
-LANE_RUN_ID = $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
+LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0

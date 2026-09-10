@@ -80,8 +80,8 @@ impl ConnectionFailure {
             Self::Redirect
             | Self::Authentication
             | Self::Authorization
-            | Self::RateLimited
             | Self::UnsupportedVersion => WriteDelivery::Answered,
+            Self::RateLimited => WriteDelivery::Rejected,
         }
     }
 }
@@ -91,6 +91,7 @@ pub enum WriteDelivery {
     NeverSent,
     Unconfirmed,
     Answered,
+    Rejected,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -150,23 +151,26 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
     if signature.redirect {
         return ConnectionFailure::Redirect;
     }
+    if signature.timeout {
+        return ConnectionFailure::Timeout;
+    }
+    if signature.decode {
+        return ConnectionFailure::Protocol;
+    }
+    if signature.connect {
+        return ConnectionFailure::Routing;
+    }
     if contains(&TRUST_MARKERS) {
         return ConnectionFailure::Trust;
     }
     if contains(&PROXY_MARKERS) {
         return ConnectionFailure::Proxy;
     }
-    if signature.timeout || contains(&TIMEOUT_MARKERS) {
+    if contains(&TIMEOUT_MARKERS) {
         return ConnectionFailure::Timeout;
     }
     if contains(&DNS_MARKERS) {
         return ConnectionFailure::Dns;
-    }
-    if signature.connect {
-        return ConnectionFailure::Routing;
-    }
-    if signature.decode {
-        return ConnectionFailure::Protocol;
     }
     ConnectionFailure::Unclassified
 }
@@ -204,7 +208,7 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
 pub fn status_delivery(status: StatusCode) -> WriteDelivery {
     let code = status.as_u16();
     if code == TOO_MANY_REQUESTS {
-        return WriteDelivery::NeverSent;
+        return WriteDelivery::Rejected;
     }
     if status.is_server_error() {
         return WriteDelivery::Unconfirmed;

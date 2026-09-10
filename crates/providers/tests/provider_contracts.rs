@@ -356,6 +356,22 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
 }
 
 #[test]
+fn a_structural_timeout_outranks_a_text_marker_carried_by_the_request_url() {
+    let signature = ErrorSignature {
+        timeout: true,
+        chain: "error sending request for url (https://tls-host.example.com/repos/42)"
+            .to_ascii_lowercase(),
+        ..Default::default()
+    };
+    assert_eq!(
+        classify_transport(&signature),
+        ConnectionFailure::Timeout,
+        "a timed-out send must classify as Timeout even when the URL contains a trust marker"
+    );
+    assert_eq!(ConnectionFailure::Timeout.delivery(), WriteDelivery::Unconfirmed);
+}
+
+#[test]
 fn an_oversized_diagnostic_segment_is_truncated_not_dropped() {
     const MARKER: &str = "connect_proxy tunnel refused";
     let filler = "x".repeat(MAX_DIAGNOSTIC_CHAIN_BYTES);
@@ -1250,7 +1266,7 @@ async fn a_backward_clock_step_never_extends_the_retry_budget() {
 #[test]
 fn a_response_status_classifies_whether_the_provider_could_have_processed_the_write() {
     let cases: Vec<(StatusCode, WriteDelivery)> = vec![
-        (StatusCode::TOO_MANY_REQUESTS, WriteDelivery::NeverSent),
+        (StatusCode::TOO_MANY_REQUESTS, WriteDelivery::Rejected),
         (StatusCode::SERVICE_UNAVAILABLE, WriteDelivery::Unconfirmed),
         (StatusCode::INTERNAL_SERVER_ERROR, WriteDelivery::Unconfirmed),
         (StatusCode::BAD_GATEWAY, WriteDelivery::Unconfirmed),
@@ -1258,16 +1274,13 @@ fn a_response_status_classifies_whether_the_provider_could_have_processed_the_wr
         (StatusCode::CONFLICT, WriteDelivery::Answered),
         (StatusCode::UNAUTHORIZED, WriteDelivery::Answered),
     ];
-    for class in [WriteDelivery::NeverSent, WriteDelivery::Unconfirmed, WriteDelivery::Answered] {
+    for class in [WriteDelivery::Unconfirmed, WriteDelivery::Answered, WriteDelivery::Rejected] {
         assert!(
             cases.iter().any(|(_, delivery)| *delivery == class),
             "the status delivery table never exercises {class:?}"
         );
     }
-    let mut checked = 0;
     for (status, expected) in &cases {
         assert_eq!(status_delivery(*status), *expected, "status {status}");
-        checked += 1;
     }
-    assert_eq!(checked, cases.len());
 }

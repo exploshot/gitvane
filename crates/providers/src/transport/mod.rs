@@ -10,6 +10,7 @@ pub mod refresh;
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,7 +38,8 @@ use diagnostics::{
 use jitter::{Jitter, SystemJitter};
 use pagination::{next_page, Page, PageCursor, RateLimit};
 use rate_limit::{
-    retry_advice, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RetryAdvice,
+    retry_advice, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict,
+    RetryAdvice,
 };
 
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -53,6 +55,8 @@ const GITHUB_VERSION: &str = "2022-11-28";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
+const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
+const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -177,6 +181,7 @@ pub struct ApiClient {
     clock: Arc<dyn Clock>,
     sleeper: Arc<dyn Sleeper>,
     jitter: Arc<dyn Jitter>,
+    post_commit_ledger_faults: AtomicU64,
 }
 
 impl ApiClient {
@@ -189,7 +194,12 @@ impl ApiClient {
             clock: Arc::new(SystemClock),
             sleeper: Arc::new(TokioSleeper),
             jitter: Arc::new(SystemJitter),
+            post_commit_ledger_faults: AtomicU64::new(0),
         })
+    }
+
+    pub fn post_commit_ledger_fault_count(&self) -> u64 {
+        self.post_commit_ledger_faults.load(Ordering::Relaxed)
     }
 
     pub fn with_retry_environment(
@@ -354,13 +364,12 @@ impl ApiClient {
             let now = self.clock.now().map_err(|error| refused(error, delivery))?;
             let sample = now.seconds_since(&call_started).max(0).unsigned_abs();
             elapsed_watermark = elapsed_watermark.max(sample);
-            let elapsed = elapsed_watermark;
-            if elapsed >= MAX_CALL_DEADLINE_SECONDS {
+            if elapsed_watermark >= MAX_CALL_DEADLINE_SECONDS {
                 let detail = RetryStop::DeadlineExhausted.detail().to_string();
                 let error = Error::Provider { provider: provider.clone(), detail };
                 return Err(refused(error, delivery));
             }
-            let budget = MAX_CALL_DEADLINE.saturating_sub(Duration::from_secs(elapsed));
+            let budget = MAX_CALL_DEADLINE.saturating_sub(Duration::from_secs(elapsed_watermark));
             let pre_flight = self
                 .rate_limits
                 .verdict(self.scope(), &now)
@@ -394,10 +403,17 @@ impl ApiClient {
                 }
             };
             delivery = status_delivery(response.status);
-            let observed_at = self.clock.now().map_err(|error| refused(error, delivery))?;
+            if response.status.is_success() {
+                match self.observe_delivery(response.status, &response.headers) {
+                    Ok(_) => {}
+                    Err(_) => {
+                        self.post_commit_ledger_faults.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                return Ok(response);
+            }
             let verdict = self
-                .rate_limits
-                .observe(self.scope(), response.status, &response.headers, &observed_at)
+                .observe_delivery(response.status, &response.headers)
                 .map_err(|error| refused(error, delivery))?;
             let Some(failure) = classify_status(response.status, &response.headers) else {
                 return Ok(response);
@@ -424,14 +440,22 @@ impl ApiClient {
                     return Ok(response);
                 }
                 Ok(RetryDecision::GiveUp { reason }) => {
-                    let error = Error::Provider {
-                        provider: provider.clone(),
-                        detail: reason.detail().to_string(),
-                    };
+                    let mut detail = reason.detail().to_string();
+                    append_header_faults(&mut detail, &verdict.header_faults);
+                    let error = Error::Provider { provider: provider.clone(), detail };
                     return Err(refused(error, delivery));
                 }
             }
         }
+    }
+
+    fn observe_delivery(
+        &self,
+        status: StatusCode,
+        headers: &HeaderMap,
+    ) -> Result<RateLimitVerdict> {
+        let observed_at = self.clock.now()?;
+        self.rate_limits.observe(self.scope(), status, headers, &observed_at)
     }
 
     async fn signed_request(
@@ -525,7 +549,9 @@ fn write_outcome_for(refused: RefusedCall) -> Result<WriteOutcome<Value>> {
         WriteDelivery::Unconfirmed => {
             Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {}", refused.error) })
         }
-        WriteDelivery::NeverSent | WriteDelivery::Answered => Err(refused.error),
+        WriteDelivery::NeverSent | WriteDelivery::Rejected | WriteDelivery::Answered => {
+            Err(refused.error)
+        }
     }
 }
 
@@ -554,9 +580,19 @@ fn invalid(reason: &str) -> Error {
 
 fn rate_limited(provider: &str, retry_in_seconds: u64, faults: &[RateLimitHeaderFault]) -> Error {
     let mut detail = format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds");
-    if !faults.is_empty() {
-        let labels: Vec<&str> = faults.iter().map(|fault| fault.label()).collect();
-        detail.push_str(&format!("; header diagnostics: {}", labels.join(", ")));
-    }
+    append_header_faults(&mut detail, faults);
     Error::Provider { provider: provider.to_string(), detail }
+}
+
+fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {
+    if faults.is_empty() {
+        return;
+    }
+    detail.push_str(HEADER_DIAGNOSTICS_PREFIX);
+    for (index, fault) in faults.iter().enumerate() {
+        if index > 0 {
+            detail.push_str(HEADER_DIAGNOSTICS_JOIN);
+        }
+        detail.push_str(fault.label());
+    }
 }

@@ -65,7 +65,8 @@ pub fn idempotent_method(method: &Method) -> bool {
 }
 
 pub fn safe_to_repeat(method: &Method, delivery: WriteDelivery) -> bool {
-    idempotent_method(method) || delivery == WriteDelivery::NeverSent
+    idempotent_method(method)
+        || matches!(delivery, WriteDelivery::NeverSent | WriteDelivery::Rejected)
 }
 
 #[derive(Debug, Clone, Copy)]

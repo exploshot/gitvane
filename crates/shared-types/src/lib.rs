@@ -40,6 +40,13 @@ pub use review_anchor::{
     DiffSide, HeadTransition, ReviewAnchor, ANCHOR_CONTEXT_LINES,
 };
 
+pub mod stack;
+
+pub use stack::{
+    ObservedStackTip, StackDefinition, StackEntry, StackEntryOutcome, StackNodeStatus,
+    StackReconciliation,
+};
+
 pub mod submodule;
 
 pub use submodule::{

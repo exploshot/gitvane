@@ -1,8 +1,10 @@
 pub mod remote_protocol;
 pub mod review_anchor;
+pub mod stack;
 
 pub use remote_protocol::RemoteProtocolRefusal;
 pub use review_anchor::ReviewAnchorRejection;
+pub use stack::StackRejection;
 
 use std::path::PathBuf;
 
@@ -238,6 +240,9 @@ pub enum Error {
 
     #[error("review anchor rejected: {reason}")]
     ReviewAnchor { reason: ReviewAnchorRejection },
+
+    #[error("stack rejected: {reason}")]
+    Stack { reason: StackRejection },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

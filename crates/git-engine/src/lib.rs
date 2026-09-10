@@ -100,3 +100,8 @@ pub use review_anchor::{
     build_anchor, reconcile_anchor, AnchorReconciliationRequest, AnchorRequest, RevisionText,
     MAX_ANCHOR_SPAN_LINES, MAX_REVISION_LINES,
 };
+
+mod stack_graph;
+pub use stack_graph::{
+    reconcile_stack, validate_stack, CommitAncestry, ValidatedStack, STACK_MAX_ENTRIES,
+};

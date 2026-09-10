@@ -32,12 +32,18 @@ with (root / 'calls.jsonl').open('a') as log:
 if args[0] == 'metadata':
     if os.environ.get('FAIL_METADATA'):
         sys.exit(2)
-    print(json.dumps({'workspace_members': ['app', 'shared-types'], 'packages': [
+    workspace_members = ['app', 'shared-types']
+    packages = [
         {'id': 'app', 'name': 'app', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'src-tauri' / 'Cargo.toml')},
         {'id': 'shared-types', 'name': 'shared-types', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'crates' / 'shared-types' / 'Cargo.toml')} ,
         {'id': 'vendor', 'name': 'vendor', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'vendor' / 'fixture' / 'Cargo.toml')},
         {'name': 'registry-dependency', 'version': '1.0.0', 'source': 'registry+fixture'},
-    ]}))
+    ]
+    dropped = os.environ.get('DROP_PACKAGE')
+    if dropped:
+        workspace_members = [member for member in workspace_members if member != dropped]
+        packages = [package for package in packages if package.get('id') != dropped]
+    print(json.dumps({'workspace_members': workspace_members, 'packages': packages}))
 elif args[0] == 'clean':
     tag = root / 'target' / 'CACHEDIR.TAG'
     if not tag.is_file() or not tag.read_bytes().startswith(b'Signature: 8a477f597d28d172789f06886806bc55'):
@@ -165,6 +171,32 @@ class CargoSnapshotTests(unittest.TestCase):
         clean = [call for call in calls if call[0] == 'clean']
         self.assertEqual(len(clean), 3)
         self.assertIn('vendor@1.0.0', clean[2])
+
+    def test_unchanged_workspace_member_is_not_cleaned_when_a_sibling_changes(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        calls = self.run_cargo()
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        self.assertGreaterEqual(len(clean_calls), 1)
+        clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', clean)
+        self.assertNotIn('app@1.0.0', clean)
+
+    def test_package_removed_from_the_workspace_drops_its_recorded_digest(self):
+        self.run_cargo()
+        marker = json.loads((self.root / 'target' / '.gitvane-source-v2').read_text())
+        scope = next(iter(marker['scopes']))
+        self.assertIn('app@1.0.0', marker['scopes'][scope]['packages'])
+        self.source.write_text('version B')
+        calls = self.run_cargo(DROP_PACKAGE='app')
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        self.assertGreaterEqual(len(clean_calls), 1)
+        clean = clean_calls[-1]
+        self.assertNotIn('app@1.0.0', clean)
+        self.assertIn('shared-types@1.0.0', clean)
+        marker = json.loads((self.root / 'target' / '.gitvane-source-v2').read_text())
+        self.assertNotIn('app@1.0.0', marker['scopes'][scope]['packages'])
+        self.assertIn('shared-types@1.0.0', marker['scopes'][scope]['packages'])
 
     def test_missing_tag_is_initialized_only_for_the_owned_workspace_mount(self):
         self.run_cargo()

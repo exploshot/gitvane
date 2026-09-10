@@ -162,7 +162,6 @@ def compile_snapshot(arguments):
             metadata = json.loads(subprocess.check_output([
                 'cargo', 'metadata', '--locked', '--format-version', '1',
             ], text=True))
-            workspace = set(metadata['workspace_members'])
             local = [package for package in metadata['packages'] if package['source'] is None]
             package_digests = {}
             packages = []
@@ -171,7 +170,7 @@ def compile_snapshot(arguments):
                 directory = Path(package['manifest_path']).parent
                 content = source_digest(root, [directory.relative_to(root).as_posix()])
                 package_digests[spec] = content
-                if package['id'] in workspace or previous.get('packages', {}).get(spec) != content:
+                if previous.get('packages', {}).get(spec) != content:
                     packages.append(spec)
             packages.sort()
             if not packages:

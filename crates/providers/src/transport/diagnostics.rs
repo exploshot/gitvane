@@ -1,6 +1,7 @@
 use std::error::Error as StdError;
 
 use reqwest::StatusCode;
+use shared_errors::Result;
 
 use crate::transport::headers::{first_numeric_header, RATE_LIMIT_REMAINING_HEADERS};
 
@@ -56,6 +57,24 @@ impl ConnectionFailure {
 
     pub fn retryable(self) -> bool {
         matches!(self, Self::Timeout | Self::RateLimited | Self::ServerUnavailable | Self::Routing)
+    }
+
+    pub fn from_transport_detail(detail: &str) -> Option<Self> {
+        const ALL: [ConnectionFailure; 12] = [
+            ConnectionFailure::Dns,
+            ConnectionFailure::Timeout,
+            ConnectionFailure::Trust,
+            ConnectionFailure::Proxy,
+            ConnectionFailure::Routing,
+            ConnectionFailure::Redirect,
+            ConnectionFailure::Authentication,
+            ConnectionFailure::Authorization,
+            ConnectionFailure::RateLimited,
+            ConnectionFailure::UnsupportedVersion,
+            ConnectionFailure::ServerUnavailable,
+            ConnectionFailure::Protocol,
+        ];
+        ALL.into_iter().find(|failure| failure.detail() == detail)
     }
 }
 
@@ -128,15 +147,20 @@ const EXHAUSTED_BUDGET: u64 = 0;
 pub fn classify_status(
     status: StatusCode,
     headers: &reqwest::header::HeaderMap,
-) -> Option<ConnectionFailure> {
+) -> Result<Option<ConnectionFailure>> {
     let code = status.as_u16();
-    let exhausted = match first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS) {
-        Ok(Some(remaining)) => remaining == EXHAUSTED_BUDGET,
-        Ok(None) => false,
-        Err(_) => true,
+    if status.is_success() {
+        return Ok(None);
+    }
+    let exhausted = if code == FORBIDDEN {
+        match first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)? {
+            Some(remaining) => remaining == EXHAUSTED_BUDGET,
+            None => false,
+        }
+    } else {
+        false
     };
-    match code {
-        _ if status.is_success() => None,
+    Ok(match code {
         _ if status.is_redirection() => Some(ConnectionFailure::Redirect),
         TOO_MANY_REQUESTS => Some(ConnectionFailure::RateLimited),
         FORBIDDEN if exhausted => Some(ConnectionFailure::RateLimited),
@@ -146,5 +170,5 @@ pub fn classify_status(
         NOT_FOUND | CONFLICT | UNPROCESSABLE => Some(ConnectionFailure::Protocol),
         _ if status.is_server_error() => Some(ConnectionFailure::ServerUnavailable),
         _ => Some(ConnectionFailure::Protocol),
-    }
+    })
 }

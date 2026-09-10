@@ -28,6 +28,41 @@ const ALL_FAILURES: [ConnectionFailure; 12] = [
     ConnectionFailure::Protocol,
 ];
 
+fn diagnostics_source() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/transport/diagnostics.rs"))
+        .unwrap()
+}
+
+fn backoff_source() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/transport/backoff.rs"))
+        .unwrap()
+}
+
+fn connection_failure_population() -> usize {
+    let text = diagnostics_source();
+    let needle = "pub enum ConnectionFailure {";
+    let block = text.split("\n\n").find(|block| block.contains(needle)).unwrap();
+    block.lines().filter(|line| line.starts_with("    ") && line.ends_with(',')).count()
+}
+
+fn retryable_method_population() -> usize {
+    let text = backoff_source();
+    let needle = "pub fn retryable_method(method: &Method) -> bool {";
+    let block = text.split("\n\n").find(|block| block.contains(needle)).unwrap();
+    block.lines().filter(|line| line.contains("Method::")).count()
+}
+
+fn retryable_failure_population() -> usize {
+    let text = diagnostics_source();
+    let needle = "pub fn retryable(self) -> bool {";
+    let block = text.split("\n\n").find(|block| block.contains(needle)).unwrap();
+    block
+        .lines()
+        .filter(|line| line.trim_start().starts_with("matches!"))
+        .flat_map(|line| line.matches("Self::"))
+        .count()
+}
+
 struct FixedJitter(u64);
 
 impl Jitter for FixedJitter {
@@ -78,8 +113,11 @@ fn unsafe_methods() -> Vec<Method> {
 fn every_safe_method_is_retryable_and_every_other_method_is_not() {
     let safe = safe_methods();
     let unsafe_set = unsafe_methods();
-    assert!(safe.len() >= 4, "safe method population is {}", safe.len());
-    assert!(unsafe_set.len() >= 5, "unsafe method population is {}", unsafe_set.len());
+    assert_eq!(safe.len(), retryable_method_population(), "safe method population drifted");
+    assert!(
+        unsafe_set.iter().all(|method| !safe.contains(method)),
+        "unsafe methods overlap the safe set: {unsafe_set:?}"
+    );
     let refused: Vec<&Method> = safe.iter().filter(|method| !retryable_method(method)).collect();
     assert!(refused.is_empty(), "safe methods refused: {refused:?}");
     let admitted: Vec<&Method> =
@@ -92,8 +130,11 @@ fn a_mutating_method_is_never_retried_whatever_the_failure() {
     let policy = BackoffPolicy::bounded();
     let state = BackoffState::new();
     let methods = unsafe_methods();
-    assert!(methods.len() >= 5, "unsafe method population is {}", methods.len());
-    assert!(ALL_FAILURES.len() >= 12, "failure population is {}", ALL_FAILURES.len());
+    assert!(
+        methods.iter().all(|method| !retryable_method(method)),
+        "unsafe method population contains a retryable method: {methods:?}"
+    );
+    assert_eq!(ALL_FAILURES.len(), connection_failure_population(), "failure population drifted");
     let mut decisions = 0;
     for method in &methods {
         for failure in ALL_FAILURES {
@@ -119,8 +160,12 @@ fn only_retryable_failures_are_retried() {
         ALL_FAILURES.into_iter().filter(|failure| failure.retryable()).collect();
     let terminal: Vec<ConnectionFailure> =
         ALL_FAILURES.into_iter().filter(|failure| !failure.retryable()).collect();
-    assert!(retryable.len() >= 4, "retryable population is {}", retryable.len());
-    assert!(terminal.len() >= 8, "terminal population is {}", terminal.len());
+    assert_eq!(retryable.len(), retryable_failure_population(), "retryable population drifted");
+    assert_eq!(
+        terminal.len(),
+        connection_failure_population() - retryable_failure_population(),
+        "terminal population drifted"
+    );
     for failure in &terminal {
         let decision = policy
             .decide(&state, &Method::GET, *failure, RetryAdvice::Absent, &CeilingJitter)
@@ -135,7 +180,7 @@ fn only_retryable_failures_are_retried() {
         let decision = policy
             .decide(&state, &Method::GET, *failure, RetryAdvice::Absent, &CeilingJitter)
             .unwrap();
-        assert!(decision.after().is_some(), "{failure:?} was not retried");
+        assert!(matches!(decision, RetryDecision::Retry { .. }), "{failure:?} was not retried");
     }
 }
 
@@ -241,7 +286,10 @@ fn a_hostile_retry_after_cannot_exceed_the_single_wait_ceiling() {
         let decision = policy
             .decide(&state, &Method::GET, ConnectionFailure::RateLimited, advice, &CeilingJitter)
             .unwrap();
-        let after = decision.after().expect("a rate-limited GET must retry");
+        let after = match decision {
+            RetryDecision::Retry { after, .. } => after,
+            RetryDecision::GiveUp { reason } => panic!("{advice:?} was not retried: {reason:?}"),
+        };
         assert!(after <= MAX_SINGLE_WAIT, "{advice:?} produced {after:?}");
         assert_eq!(after, MAX_SINGLE_WAIT);
     }
@@ -262,7 +310,11 @@ fn a_rejected_retry_after_cannot_shorten_the_jittered_wait() {
         let decision = policy
             .decide(&state, &Method::GET, ConnectionFailure::RateLimited, advice, &CeilingJitter)
             .unwrap();
-        assert_eq!(decision.after(), Some(policy.ceiling_for(0)), "{advice:?} shortened the wait");
+        let after = match decision {
+            RetryDecision::Retry { after, .. } => after,
+            RetryDecision::GiveUp { reason } => panic!("{advice:?} was not retried: {reason:?}"),
+        };
+        assert_eq!(after, policy.ceiling_for(0), "{advice:?} shortened the wait");
     }
 }
 
@@ -279,20 +331,19 @@ fn a_server_retry_after_raises_the_wait_above_the_jittered_draw() {
             &FixedJitter(0),
         )
         .unwrap();
-    assert_eq!(decision.after(), Some(Duration::from_secs(120)));
+    let after = match decision {
+        RetryDecision::Retry { after, .. } => after,
+        RetryDecision::GiveUp { reason } => panic!("expected a retry: {reason:?}"),
+    };
+    assert_eq!(after, Duration::from_secs(120));
 }
 
 #[test]
 fn the_total_wait_ceiling_stops_the_schedule() {
-    let policy = BackoffPolicy::new(
-        MAX_RETRY_ATTEMPTS,
-        Duration::from_millis(100),
-        Duration::from_millis(100),
-        Duration::from_millis(150),
-    )
-    .unwrap();
+    let policy = BackoffPolicy::bounded();
     let mut state = BackoffState::new();
-    let first = policy
+    state.record(MAX_TOTAL_BACKOFF);
+    let decision = policy
         .decide(
             &state,
             &Method::GET,
@@ -301,17 +352,7 @@ fn the_total_wait_ceiling_stops_the_schedule() {
             &CeilingJitter,
         )
         .unwrap();
-    state.record(first.after().expect("the first retry must be granted"));
-    let second = policy
-        .decide(
-            &state,
-            &Method::GET,
-            ConnectionFailure::Timeout,
-            RetryAdvice::Absent,
-            &CeilingJitter,
-        )
-        .unwrap();
-    assert_eq!(second, RetryDecision::GiveUp { reason: RetryStop::TotalWaitExhausted });
+    assert_eq!(decision, RetryDecision::GiveUp { reason: RetryStop::TotalWaitExhausted });
 }
 
 #[test]
@@ -326,49 +367,6 @@ fn a_jitter_source_above_the_ceiling_is_refused() {
         &OverrunJitter,
     );
     assert!(outcome.is_err(), "an overrunning jitter source was accepted");
-}
-
-#[test]
-fn policy_bounds_are_validated() {
-    let refused = [
-        BackoffPolicy::new(0, BASE_BACKOFF, MAX_EXPONENTIAL_BACKOFF, MAX_TOTAL_BACKOFF),
-        BackoffPolicy::new(
-            MAX_RETRY_ATTEMPTS + 1,
-            BASE_BACKOFF,
-            MAX_EXPONENTIAL_BACKOFF,
-            MAX_TOTAL_BACKOFF,
-        ),
-        BackoffPolicy::new(1, Duration::ZERO, MAX_EXPONENTIAL_BACKOFF, MAX_TOTAL_BACKOFF),
-        BackoffPolicy::new(1, BASE_BACKOFF, Duration::from_millis(1), MAX_TOTAL_BACKOFF),
-        BackoffPolicy::new(
-            1,
-            BASE_BACKOFF,
-            MAX_EXPONENTIAL_BACKOFF + Duration::from_secs(1),
-            MAX_TOTAL_BACKOFF,
-        ),
-        BackoffPolicy::new(
-            1,
-            BASE_BACKOFF,
-            MAX_EXPONENTIAL_BACKOFF,
-            MAX_TOTAL_BACKOFF + Duration::from_secs(1),
-        ),
-        BackoffPolicy::new(1, BASE_BACKOFF, MAX_EXPONENTIAL_BACKOFF, Duration::ZERO),
-    ];
-    assert!(refused.len() >= 7, "policy rejection population is {}", refused.len());
-    let accepted: Vec<usize> = refused
-        .iter()
-        .enumerate()
-        .filter(|(_, outcome)| outcome.is_ok())
-        .map(|(index, _)| index)
-        .collect();
-    assert!(accepted.is_empty(), "out-of-range policies accepted at {accepted:?}");
-    assert!(BackoffPolicy::new(
-        MAX_RETRY_ATTEMPTS,
-        BASE_BACKOFF,
-        MAX_EXPONENTIAL_BACKOFF,
-        MAX_TOTAL_BACKOFF
-    )
-    .is_ok());
 }
 
 #[tokio::test]
@@ -416,7 +414,11 @@ async fn the_schedule_never_sleeps_for_a_mutating_request() {
             .wait_for_retry(method, ConnectionFailure::ServerUnavailable, RetryAdvice::Absent)
             .await
             .unwrap();
-        assert_eq!(decision.stop(), Some(RetryStop::MutatingRequest), "{method} was retried");
+        assert_eq!(
+            decision,
+            RetryDecision::GiveUp { reason: RetryStop::MutatingRequest },
+            "{method} was retried"
+        );
     }
     assert_eq!(sleeper.calls.load(Ordering::SeqCst), 0);
     assert!(sleeper.slept.lock().unwrap().is_empty());

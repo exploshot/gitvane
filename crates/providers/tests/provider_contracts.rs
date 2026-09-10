@@ -10,13 +10,16 @@ use providers::contract::{
     identity::*,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
+use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS};
 use providers::transport::diagnostics::{
     classify_status, classify_transport, ConnectionFailure, ErrorSignature,
 };
 use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{next_page, PageCursor, RateLimit};
-use providers::transport::rate_limit::{RateLimitLedger, MIN_RATE_LIMIT_COOLOFF_SECONDS};
+use providers::transport::rate_limit::{
+    RateLimitHeaderFault, RateLimitLedger, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+};
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ReqwestTransport, ResponseFuture, TransportConfig,
     MAX_RESPONSE_BYTES,
@@ -281,7 +284,7 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     assert!(cases.len() > 1);
     for (status, expected) in cases {
         assert_eq!(
-            classify_status(StatusCode::from_u16(status).unwrap(), &HeaderMap::new()),
+            classify_status(StatusCode::from_u16(status).unwrap(), &HeaderMap::new()).unwrap(),
             Some(expected)
         );
     }
@@ -289,7 +292,7 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
     headers.insert("retry-after", HeaderValue::from_static("30"));
     assert_eq!(
-        classify_status(StatusCode::FORBIDDEN, &headers),
+        classify_status(StatusCode::FORBIDDEN, &headers).unwrap(),
         Some(ConnectionFailure::RateLimited)
     );
     let rate = RateLimit::from_headers(&headers).unwrap();
@@ -297,6 +300,9 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     assert_eq!(rate.retry_after_seconds, Some(30));
     headers.insert("retry-after", HeaderValue::from_static("invalid"));
     assert!(RateLimit::from_headers(&headers).is_err());
+    let mut malformed = HeaderMap::new();
+    malformed.insert("x-ratelimit-remaining", HeaderValue::from_static("not-a-number"));
+    assert!(classify_status(StatusCode::FORBIDDEN, &malformed).is_err());
     let cases = [
         ("certificate has expired", ConnectionFailure::Trust),
         ("dns lookup failed", ConnectionFailure::Dns),
@@ -507,20 +513,32 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
 }
 
 #[tokio::test]
-async fn uncertain_writes_are_never_retried_or_claimed_confirmed() {
+async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
     let transport = ScriptedTransport::new(vec![Err(Error::Provider {
         provider: "transport".into(),
-        detail: "timeout".into(),
+        detail: "connection refused before any bytes were sent".into(),
     })]);
     let client =
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
-    assert!(matches!(
-        client
-            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
-            .await
-            .unwrap(),
-        WriteOutcome::Uncertain { .. }
-    ));
+    assert!(client
+        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+        .await
+        .is_err());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_rate_limited_write_is_a_definite_error_not_uncertain() {
+    let transport = ScriptedTransport::new(vec![response_with(
+        StatusCode::TOO_MANY_REQUESTS,
+        &[("retry-after", "5")],
+    )]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+    assert!(client
+        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+        .await
+        .is_err());
     transport.assert_exhausted(1);
 }
 
@@ -882,29 +900,100 @@ async fn a_retry_after_of_zero_is_floored_to_the_minimum_cooloff() {
     let limited_until = state.limited_until().unwrap();
     assert_eq!(
         limited_until.seconds_since_epoch() - retry_now().seconds_since_epoch(),
-        MIN_RATE_LIMIT_COOLOFF_SECONDS,
+        DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
         "a Retry-After: 0 cool-off must be floored, not treated as already expired"
     );
 }
 
 #[tokio::test]
-async fn a_malformed_remaining_header_is_never_silently_available() {
+async fn a_malformed_remaining_header_records_a_diagnostic_without_failing_the_response() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-malformed");
     let transport = ScriptedTransport::new(vec![response_with(
         StatusCode::OK,
         &[("x-ratelimit-remaining", "not-a-number")],
     )]);
-    let api = client(scope, transport.clone()).with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let api = client(scope.clone(), transport.clone()).with_retry_environment(
+        ledger.clone(),
         RetryTestClock::new(),
         Arc::new(StillSleeper),
         Arc::new(ZeroJitter),
     );
-    let outcome = api.get(&["user"]).await;
-    assert!(outcome.is_err(), "a malformed remaining header must never resolve as Available");
-    let Err(error) = outcome else { unreachable!() };
-    assert!(matches!(error, Error::Validation { .. }));
+    assert!(
+        api.get(&["user"]).await.is_ok(),
+        "a malformed remaining header must be a diagnostic, not a failed response"
+    );
     transport.assert_exhausted(1);
+    let state = ledger.state(&scope).unwrap().unwrap();
+    assert_eq!(state.header_faults(), &[RateLimitHeaderFault::Remaining]);
+    assert_eq!(state.remaining(), None);
+}
+
+#[tokio::test]
+async fn a_transport_level_timeout_is_retried_on_a_safe_method() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "transport-timeout");
+    let transport = ScriptedTransport::new(vec![
+        Err(Error::Provider {
+            provider: "transport".into(),
+            detail: ConnectionFailure::Timeout.detail().to_string(),
+        }),
+        response(json!({"id":1})),
+    ]);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_ok());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_call_exceeding_its_total_deadline_gives_up_before_the_wait_ceiling() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "call-deadline");
+    let wait_seconds = MAX_CALL_DEADLINE_SECONDS / 2 + 10;
+    let replies: Vec<Result<HttpResponse>> = (0..2)
+        .map(|_| {
+            response_with(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &[("retry-after", &wait_seconds.to_string())],
+            )
+        })
+        .collect();
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = api.get(&["user"]).await;
+    assert!(outcome.is_err(), "a call exceeding its deadline must give up, not keep waiting");
+    let Err(error) = outcome else { unreachable!() };
+    assert!(error.to_string().contains(RetryStop::DeadlineExhausted.detail()));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_service_unavailable_retry_after_is_honoured_like_a_rate_limit() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "service-unavailable");
+    let transport = ScriptedTransport::new(vec![
+        response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "45")]),
+        response(json!({"id":1})),
+    ]);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    assert!(api.get(&["user"]).await.is_ok());
+    transport.assert_exhausted(2);
+    assert_eq!(clock.unix_seconds().unwrap(), RETRY_NOW_SECONDS + 45);
 }
 
 #[tokio::test]

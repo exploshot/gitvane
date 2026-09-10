@@ -4,7 +4,7 @@ use std::{
 };
 
 use shared_errors::{Error, Result};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     contract::{
@@ -48,13 +48,6 @@ impl RefreshKey {
 
 pub struct RefreshLease {
     _permit: OwnedSemaphorePermit,
-    key: RefreshKey,
-}
-
-impl RefreshLease {
-    pub fn key(&self) -> &RefreshKey {
-        &self.key
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,22 +59,6 @@ pub enum RefreshRefusal {
 pub enum RefreshAdmission {
     Granted(RefreshLease),
     Refused(RefreshRefusal),
-}
-
-impl RefreshAdmission {
-    pub fn granted(&self) -> Option<&RefreshLease> {
-        match self {
-            Self::Granted(lease) => Some(lease),
-            Self::Refused(_) => None,
-        }
-    }
-
-    pub fn refusal(&self) -> Option<RefreshRefusal> {
-        match self {
-            Self::Granted(_) => None,
-            Self::Refused(refusal) => Some(*refusal),
-        }
-    }
 }
 
 pub struct RefreshLimiter {
@@ -112,14 +89,6 @@ impl RefreshLimiter {
         })
     }
 
-    pub fn concurrency(&self) -> usize {
-        self.concurrency
-    }
-
-    pub fn interval_seconds(&self) -> i64 {
-        self.interval_seconds
-    }
-
     pub fn in_flight(&self) -> usize {
         self.concurrency.saturating_sub(self.permits.available_permits())
     }
@@ -138,22 +107,7 @@ impl RefreshLimiter {
         }
         started.insert(key.as_str(), now);
         drop(started);
-        Ok(RefreshAdmission::Granted(RefreshLease { _permit: permit, key: key.clone() }))
-    }
-
-    pub fn try_admit(&self, key: &RefreshKey) -> Result<RefreshAdmission> {
-        let permit = match Arc::clone(&self.permits).try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(TryAcquireError::NoPermits) => {
-                return Ok(RefreshAdmission::Refused(RefreshRefusal::Saturated {
-                    in_flight: self.in_flight(),
-                }))
-            }
-            Err(TryAcquireError::Closed) => {
-                return Err(Error::Validation { reason: CLOSED_LIMITER.to_owned() })
-            }
-        };
-        self.claim(key, permit)
+        Ok(RefreshAdmission::Granted(RefreshLease { _permit: permit }))
     }
 
     pub async fn admit(&self, key: &RefreshKey) -> Result<RefreshAdmission> {

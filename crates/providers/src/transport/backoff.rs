@@ -18,6 +18,7 @@ pub const BASE_BACKOFF: Duration = Duration::from_millis(250);
 pub const MAX_EXPONENTIAL_BACKOFF: Duration = Duration::from_secs(30);
 pub const MAX_SINGLE_WAIT: Duration = Duration::from_secs(MAX_RETRY_AFTER_SECONDS);
 pub const MAX_TOTAL_BACKOFF: Duration = Duration::from_secs(600);
+pub const MAX_CALL_DEADLINE_SECONDS: u64 = 180;
 
 const BACKOFF_MULTIPLIER: u32 = 2;
 const MAX_BACKOFF_EXPONENT: u32 = 16;
@@ -30,6 +31,7 @@ pub enum RetryStop {
     MutatingRequest,
     AttemptsExhausted,
     TotalWaitExhausted,
+    DeadlineExhausted,
 }
 
 impl RetryStop {
@@ -39,6 +41,7 @@ impl RetryStop {
             Self::MutatingRequest => "a mutating provider request is never retried",
             Self::AttemptsExhausted => "the provider retry attempt ceiling was reached",
             Self::TotalWaitExhausted => "the provider retry wait ceiling was reached",
+            Self::DeadlineExhausted => "the provider call exceeded its total deadline",
         }
     }
 }
@@ -47,22 +50,6 @@ impl RetryStop {
 pub enum RetryDecision {
     Retry { after: Duration, retry: u32 },
     GiveUp { reason: RetryStop },
-}
-
-impl RetryDecision {
-    pub fn after(self) -> Option<Duration> {
-        match self {
-            Self::Retry { after, .. } => Some(after),
-            Self::GiveUp { .. } => None,
-        }
-    }
-
-    pub fn stop(self) -> Option<RetryStop> {
-        match self {
-            Self::GiveUp { reason } => Some(reason),
-            Self::Retry { .. } => None,
-        }
-    }
 }
 
 pub fn retryable_method(method: &Method) -> bool {
@@ -115,38 +102,8 @@ impl BackoffPolicy {
         }
     }
 
-    pub fn new(
-        max_attempts: u32,
-        base: Duration,
-        exponential_ceiling: Duration,
-        total_ceiling: Duration,
-    ) -> Result<Self> {
-        let supported = (1..=MAX_RETRY_ATTEMPTS).contains(&max_attempts)
-            && !base.is_zero()
-            && base <= exponential_ceiling
-            && exponential_ceiling <= MAX_EXPONENTIAL_BACKOFF
-            && !total_ceiling.is_zero()
-            && total_ceiling <= MAX_TOTAL_BACKOFF;
-        if !supported {
-            return Err(Error::Validation { reason: UNSUPPORTED_POLICY.to_owned() });
-        }
-        Ok(Self { max_attempts, base, exponential_ceiling, total_ceiling })
-    }
-
-    pub fn max_attempts(&self) -> u32 {
-        self.max_attempts
-    }
-
     pub fn max_retries(&self) -> u32 {
         self.max_attempts.saturating_sub(1)
-    }
-
-    pub fn exponential_ceiling(&self) -> Duration {
-        self.exponential_ceiling
-    }
-
-    pub fn total_ceiling(&self) -> Duration {
-        self.total_ceiling
     }
 
     pub fn ceiling_for(&self, retries: u32) -> Duration {
@@ -196,10 +153,6 @@ pub struct RetrySchedule {
 impl RetrySchedule {
     pub fn new(policy: BackoffPolicy, sleeper: Arc<dyn Sleeper>, jitter: Arc<dyn Jitter>) -> Self {
         Self { policy, state: BackoffState::new(), sleeper, jitter }
-    }
-
-    pub fn policy(&self) -> &BackoffPolicy {
-        &self.policy
     }
 
     pub fn retries(&self) -> u32 {

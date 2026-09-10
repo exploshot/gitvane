@@ -26,11 +26,11 @@ use crate::contract::{
     identity::{AccountScope, ProviderKind},
     time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
-use backoff::{BackoffPolicy, RetryDecision, RetrySchedule};
-use diagnostics::{classify_status, classify_transport, ErrorSignature};
+use backoff::{BackoffPolicy, RetryDecision, RetrySchedule, RetryStop, MAX_CALL_DEADLINE_SECONDS};
+use diagnostics::{classify_status, classify_transport, ConnectionFailure, ErrorSignature};
 use jitter::{Jitter, SystemJitter};
 use pagination::{next_page, Page, PageCursor, RateLimit};
-use rate_limit::{RateLimitLedger, RateLimitVerdict, RetryAdvice};
+use rate_limit::{retry_advice, RateLimitLedger, RateLimitVerdict, RetryAdvice};
 
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -285,14 +285,7 @@ impl ApiClient {
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
         }
-        let response = match self.request(Method::POST, url, Some(bytes)).await {
-            Ok(response) => response,
-            Err(error) => {
-                return Ok(WriteOutcome::Uncertain {
-                    detail: format!("{UNCERTAIN_WRITE}: {error}"),
-                })
-            }
-        };
+        let response = self.request(Method::POST, url, Some(bytes)).await?;
         if response.status.is_server_error() {
             return Ok(WriteOutcome::uncertain());
         }
@@ -313,8 +306,15 @@ impl ApiClient {
     ) -> Result<HttpResponse> {
         let mut schedule =
             RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
+        let call_started = self.clock.now()?;
         loop {
             let now = self.clock.now()?;
+            if now.seconds_since(&call_started) >= MAX_CALL_DEADLINE_SECONDS as i64 {
+                return Err(Error::Provider {
+                    provider: self.scope().instance().kind().label().to_string(),
+                    detail: RetryStop::DeadlineExhausted.detail().to_string(),
+                });
+            }
             if let RateLimitVerdict::Limited { retry_in_seconds, .. } =
                 self.rate_limits.verdict(self.scope(), &now)?
             {
@@ -345,7 +345,22 @@ impl ApiClient {
                 headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE));
                 *request.body_mut() = Some(body.clone().into());
             }
-            let response = self.transport.send(request).await?;
+            let response = match self.transport.send(request).await {
+                Ok(response) => response,
+                Err(error) => {
+                    let failure = match &error {
+                        Error::Provider { detail, .. } => {
+                            ConnectionFailure::from_transport_detail(detail)
+                        }
+                        _ => None,
+                    };
+                    let Some(failure) = failure else { return Err(error) };
+                    match schedule.wait_for_retry(&method, failure, RetryAdvice::Absent).await? {
+                        RetryDecision::Retry { .. } => continue,
+                        RetryDecision::GiveUp { .. } => return Err(error),
+                    }
+                }
+            };
             let observed_at = self.clock.now()?;
             let verdict = self.rate_limits.observe(
                 self.scope(),
@@ -353,20 +368,28 @@ impl ApiClient {
                 &response.headers,
                 &observed_at,
             )?;
-            let Some(failure) = classify_status(response.status, &response.headers) else {
+            let Some(failure) = classify_status(response.status, &response.headers)? else {
                 return Ok(response);
             };
             if !failure.retryable() {
                 return Ok(response);
             }
             let advice = match verdict {
-                RateLimitVerdict::Limited { retry_in_seconds, .. } => {
-                    RetryAdvice::Wait { seconds: retry_in_seconds, clamped: false }
+                RateLimitVerdict::Limited { retry_in_seconds, clamped, .. } => {
+                    RetryAdvice::Wait { seconds: retry_in_seconds, clamped }
+                }
+                RateLimitVerdict::Available { .. }
+                    if failure == ConnectionFailure::ServerUnavailable =>
+                {
+                    retry_advice(&response.headers)
                 }
                 RateLimitVerdict::Available { .. } => RetryAdvice::Absent,
             };
             match schedule.wait_for_retry(&method, failure, advice).await? {
                 RetryDecision::Retry { .. } => continue,
+                RetryDecision::GiveUp { reason: RetryStop::MutatingRequest } => {
+                    return Ok(response);
+                }
                 RetryDecision::GiveUp { reason } => {
                     return Err(Error::Provider {
                         provider: self.scope().instance().kind().label().to_string(),
@@ -378,7 +401,7 @@ impl ApiClient {
     }
 
     fn check_status(&self, response: &HttpResponse) -> Result<()> {
-        match classify_status(response.status, &response.headers) {
+        match classify_status(response.status, &response.headers)? {
             Some(failure) => Err(Error::Provider {
                 provider: self.scope().instance().kind().label().to_string(),
                 detail: failure.detail().to_string(),

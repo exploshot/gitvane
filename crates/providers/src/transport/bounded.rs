@@ -18,20 +18,8 @@ impl<V> BoundedFifoMap<V> {
         Ok(Self { capacity, order: VecDeque::new(), entries: HashMap::new() })
     }
 
-    pub fn capacity(&self) -> usize {
-        self.capacity
-    }
-
     pub fn len(&self) -> usize {
         self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn contains(&self, key: &str) -> bool {
-        self.entries.contains_key(key)
     }
 
     pub fn get(&self, key: &str) -> Option<&V> {
@@ -70,12 +58,6 @@ impl<V> BoundedFifoMap<V> {
             if let Some(evicted) = self.order.remove(index) {
                 self.entries.remove(&evicted);
             }
-        }
-    }
-
-    pub fn remove(&mut self, key: &str) {
-        if self.entries.remove(key).is_some() {
-            self.order.retain(|retained| retained != key);
         }
     }
 }

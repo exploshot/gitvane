@@ -4,7 +4,6 @@ use reqwest::Url;
 use shared_errors::{Error, Result};
 
 pub const HTTPS_SCHEME: &str = "https";
-pub const HTTPS_DEFAULT_PORT: u16 = 443;
 pub const MAX_ORIGIN_BYTES: usize = 512;
 pub const MAX_REQUEST_URL_BYTES: usize = 8_192;
 pub const MAX_BASE_PATH_SEGMENTS: usize = 8;
@@ -69,10 +68,6 @@ impl InstanceOrigin {
 
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    pub fn base_path(&self) -> &str {
-        &self.base_path
     }
 
     pub fn canonical(&self) -> String {

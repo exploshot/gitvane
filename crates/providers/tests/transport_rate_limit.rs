@@ -89,7 +89,7 @@ fn a_well_formed_retry_after_header_is_honoured_verbatim() {
         let advice = retry_advice(&headers(&[("retry-after", raw)]));
         assert_eq!(advice, RetryAdvice::Wait { seconds: want, clamped: false }, "{raw:?}");
         assert_eq!(advice.seconds(), Some(want));
-        assert!(advice.rejection().is_none());
+        assert!(!matches!(advice, RetryAdvice::Rejected { .. }));
     }
 }
 
@@ -123,7 +123,7 @@ fn the_cool_off_never_exceeds_the_retry_after_ceiling() {
         .map(|(index, _)| index)
         .collect();
     assert!(breaches.is_empty(), "unbounded cool-off at probe {breaches:?}");
-    assert_eq!(cool_off_seconds(&probes[3], &now()).unwrap(), 30);
+    assert_eq!(cool_off_seconds(&probes[3], &now()).unwrap(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
     assert_eq!(cool_off_seconds(&probes[4], &now()).unwrap(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
 }
 
@@ -153,11 +153,17 @@ fn a_rate_limited_response_records_a_bounded_cool_off() {
         .unwrap();
     assert_eq!(
         verdict,
-        RateLimitVerdict::Limited { until: at(120), retry_in_seconds: 120 },
+        RateLimitVerdict::Limited { until: at(120), retry_in_seconds: 120, clamped: false },
         "the cool-off was not recorded"
     );
-    assert!(ledger.verdict(&account, &at(119)).unwrap().is_limited());
-    assert!(!ledger.verdict(&account, &at(120)).unwrap().is_limited());
+    assert!(matches!(
+        ledger.verdict(&account, &at(119)).unwrap(),
+        RateLimitVerdict::Limited { .. }
+    ));
+    assert!(matches!(
+        ledger.verdict(&account, &at(120)).unwrap(),
+        RateLimitVerdict::Available { .. }
+    ));
     assert_eq!(ledger.tracked().unwrap(), 1);
 }
 
@@ -181,8 +187,11 @@ fn a_successful_response_cannot_clear_an_in_force_cool_off() {
             &at(10),
         )
         .unwrap();
-    assert!(after_success.is_limited(), "a 200 wiped the in-force cool-off");
-    assert_eq!(after_success.retry_in_seconds(), 190);
+    assert_eq!(
+        after_success,
+        RateLimitVerdict::Limited { until: at(200), retry_in_seconds: 190, clamped: false },
+        "a 200 wiped the in-force cool-off"
+    );
     let state = ledger.state(&account).unwrap().expect("the account must be tracked");
     assert_eq!(state.limit(), Some(5000));
     assert_eq!(state.remaining(), Some(4999));
@@ -209,7 +218,10 @@ fn a_later_rate_limit_cannot_shorten_an_in_force_cool_off() {
             &at(10),
         )
         .unwrap();
-    assert_eq!(shortened, RateLimitVerdict::Limited { until: at(300), retry_in_seconds: 290 });
+    assert_eq!(
+        shortened,
+        RateLimitVerdict::Limited { until: at(300), retry_in_seconds: 290, clamped: false }
+    );
 }
 
 #[test]
@@ -228,7 +240,10 @@ fn an_expired_cool_off_stops_limiting() {
         .observe(&account, StatusCode::OK, &headers(&[("x-ratelimit-remaining", "10")]), &at(31))
         .unwrap();
     assert_eq!(recovered, RateLimitVerdict::Available { remaining: Some(10) });
-    assert!(!ledger.verdict(&account, &at(31)).unwrap().is_limited());
+    assert!(matches!(
+        ledger.verdict(&account, &at(31)).unwrap(),
+        RateLimitVerdict::Available { .. }
+    ));
 }
 
 #[test]
@@ -253,8 +268,14 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
             &now(),
         )
         .unwrap();
-    assert!(budgeted.is_limited());
-    assert_eq!(budgeted.retry_in_seconds(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+    assert_eq!(
+        budgeted,
+        RateLimitVerdict::Limited {
+            until: now().plus_seconds(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS).unwrap(),
+            retry_in_seconds: DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+            clamped: false,
+        }
+    );
 }
 
 #[test]
@@ -308,7 +329,7 @@ fn eviction_prefers_an_expired_entry_over_an_in_force_cool_off() {
     ledger.observe(&scope("overflow"), StatusCode::OK, &HeaderMap::new(), &now()).unwrap();
     assert_eq!(ledger.tracked().unwrap(), MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
     assert!(
-        ledger.verdict(&scope("0"), &now()).unwrap().is_limited(),
+        matches!(ledger.verdict(&scope("0"), &now()).unwrap(), RateLimitVerdict::Limited { .. }),
         "the in-force cool-off was evicted instead of an expired entry"
     );
     assert!(

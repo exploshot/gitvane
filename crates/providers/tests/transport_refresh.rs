@@ -80,86 +80,91 @@ fn a_hostile_refresh_topic_is_refused() {
     assert!(RefreshKey::new(&account, &"a".repeat(MAX_REFRESH_TOPIC_BYTES)).is_ok());
 }
 
-#[test]
-fn a_second_refresh_inside_the_interval_is_refused() {
+#[tokio::test]
+async fn a_second_refresh_inside_the_interval_is_refused() {
     let clock = TestClock::new();
     let limiter = limiter(MAX_REFRESH_CONCURRENCY, Arc::clone(&clock));
     let key = topic_key("pull-requests");
-    let first = limiter.try_admit(&key).unwrap();
-    assert!(first.granted().is_some(), "the first refresh must be admitted");
+    let first = limiter.admit(&key).await.unwrap();
+    assert!(matches!(first, RefreshAdmission::Granted(_)), "the first refresh must be admitted");
     drop(first);
     clock.set(NOW_SECONDS + 1);
-    let refusal = limiter.try_admit(&key).unwrap().refusal();
-    assert_eq!(refusal, Some(RefreshRefusal::TooSoon { retry_in_seconds: INTERVAL_SECONDS - 1 }));
+    let second = limiter.admit(&key).await.unwrap();
+    let RefreshAdmission::Refused(reason) = second else {
+        panic!("expected a refusal inside the interval");
+    };
+    assert_eq!(reason, RefreshRefusal::TooSoon { retry_in_seconds: INTERVAL_SECONDS - 1 });
     clock.set(NOW_SECONDS + INTERVAL_SECONDS as i64);
-    let admitted = limiter.try_admit(&key).unwrap();
-    assert!(admitted.granted().is_some(), "the interval elapsed but the refresh was refused");
-    assert_eq!(admitted.granted().map(|lease| lease.key().as_str()), Some(key.as_str()));
+    let admitted = limiter.admit(&key).await.unwrap();
+    assert!(
+        matches!(admitted, RefreshAdmission::Granted(_)),
+        "the interval elapsed but the refresh was refused"
+    );
 }
 
-#[test]
-fn a_backwards_clock_cannot_extend_the_refusal_beyond_the_interval() {
+#[tokio::test]
+async fn a_backwards_clock_cannot_extend_the_refusal_beyond_the_interval() {
     let clock = TestClock::new();
     let limiter = limiter(MAX_REFRESH_CONCURRENCY, Arc::clone(&clock));
     let key = topic_key("pull-requests");
-    drop(limiter.try_admit(&key).unwrap());
+    drop(limiter.admit(&key).await.unwrap());
     let skews = [-1_i64, -60, -3_600, -86_400];
     assert!(skews.len() >= 4, "backwards skew population is {}", skews.len());
-    let unbounded: Vec<i64> = skews
-        .into_iter()
-        .filter(|skew| {
-            clock.set(NOW_SECONDS + skew);
-            match limiter.try_admit(&key).unwrap().refusal() {
-                Some(RefreshRefusal::TooSoon { retry_in_seconds }) => {
-                    retry_in_seconds > INTERVAL_SECONDS
-                }
-                Some(RefreshRefusal::Saturated { .. }) | None => true,
+    let mut unbounded = Vec::new();
+    for skew in skews {
+        clock.set(NOW_SECONDS + skew);
+        let breached = match limiter.admit(&key).await.unwrap() {
+            RefreshAdmission::Refused(RefreshRefusal::TooSoon { retry_in_seconds }) => {
+                retry_in_seconds > INTERVAL_SECONDS
             }
-        })
-        .collect();
+            RefreshAdmission::Refused(RefreshRefusal::Saturated { .. })
+            | RefreshAdmission::Granted(_) => true,
+        };
+        if breached {
+            unbounded.push(skew);
+        }
+    }
     assert!(unbounded.is_empty(), "unbounded refusal at skews {unbounded:?}");
 }
 
-#[test]
-fn refreshes_beyond_the_concurrency_ceiling_are_refused() {
+#[tokio::test]
+async fn refreshes_beyond_the_concurrency_ceiling_are_refused() {
     let clock = TestClock::new();
     let limiter = limiter(1, Arc::clone(&clock));
-    let held = limiter.try_admit(&topic_key("pull-requests")).unwrap();
-    assert!(held.granted().is_some(), "the first refresh must be admitted");
+    let held = limiter.admit(&topic_key("pull-requests")).await.unwrap();
+    assert!(matches!(held, RefreshAdmission::Granted(_)), "the first refresh must be admitted");
     assert_eq!(limiter.in_flight(), 1);
-    assert_eq!(limiter.concurrency(), 1);
-    let blocked = limiter.try_admit(&topic_key("check-runs")).unwrap().refusal();
-    assert_eq!(blocked, Some(RefreshRefusal::Saturated { in_flight: 1 }));
+    let blocked = limiter.admit(&topic_key("check-runs")).await.unwrap();
+    let RefreshAdmission::Refused(reason) = blocked else {
+        panic!("expected the concurrency ceiling to refuse a second refresh");
+    };
+    assert_eq!(reason, RefreshRefusal::Saturated { in_flight: 1 });
     drop(held);
     assert_eq!(limiter.in_flight(), 0);
-    let admitted = limiter.try_admit(&topic_key("check-runs")).unwrap();
-    assert!(admitted.granted().is_some(), "the released permit was not reused");
+    let admitted = limiter.admit(&topic_key("check-runs")).await.unwrap();
+    assert!(matches!(admitted, RefreshAdmission::Granted(_)), "the released permit was not reused");
 }
 
-#[test]
-fn distinct_topics_hold_independent_intervals() {
+#[tokio::test]
+async fn distinct_topics_hold_independent_intervals() {
     let clock = TestClock::new();
     let limiter = limiter(MAX_REFRESH_CONCURRENCY, Arc::clone(&clock));
     let topics = ["pull-requests", "check-runs", "reviews", "issues"];
     assert!(topics.len() >= 4, "topic population is {}", topics.len());
-    let refused: Vec<&str> = topics
-        .into_iter()
-        .filter(|topic| {
-            let admission = limiter.try_admit(&topic_key(topic));
-            match admission {
-                Ok(RefreshAdmission::Granted(lease)) => {
-                    drop(lease);
-                    false
-                }
-                Ok(RefreshAdmission::Refused(_)) | Err(_) => true,
-            }
-        })
-        .collect();
+    let mut refused = Vec::new();
+    for topic in topics {
+        match limiter.admit(&topic_key(topic)).await.unwrap() {
+            RefreshAdmission::Granted(lease) => drop(lease),
+            RefreshAdmission::Refused(_) => refused.push(topic),
+        }
+    }
     assert!(refused.is_empty(), "independent topics refused: {refused:?}");
-    let repeats: Vec<&str> = topics
-        .into_iter()
-        .filter(|topic| limiter.try_admit(&topic_key(topic)).unwrap().refusal().is_none())
-        .collect();
+    let mut repeats = Vec::new();
+    for topic in topics {
+        if matches!(limiter.admit(&topic_key(topic)).await.unwrap(), RefreshAdmission::Granted(_)) {
+            repeats.push(topic);
+        }
+    }
     assert!(repeats.is_empty(), "topics admitted twice inside the interval: {repeats:?}");
 }
 
@@ -193,14 +198,12 @@ fn limiter_bounds_are_validated() {
         .map(|(index, _)| index)
         .collect();
     assert!(accepted.is_empty(), "out-of-range limiters accepted at {accepted:?}");
-    let bounded = RefreshLimiter::new(
+    assert!(RefreshLimiter::new(
         MAX_REFRESH_CONCURRENCY,
         Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS),
         Arc::clone(&clock),
     )
-    .unwrap();
-    assert_eq!(bounded.interval_seconds(), MIN_REFRESH_INTERVAL_SECONDS as i64);
-    assert_eq!(bounded.concurrency(), MAX_REFRESH_CONCURRENCY);
+    .is_ok());
 }
 
 #[tokio::test]
@@ -209,9 +212,12 @@ async fn an_awaited_admission_still_honours_the_interval() {
     let limiter = limiter(1, Arc::clone(&clock));
     let key = topic_key("pull-requests");
     let first = limiter.admit(&key).await.unwrap();
-    assert!(first.granted().is_some(), "the first refresh must be admitted");
+    assert!(matches!(first, RefreshAdmission::Granted(_)), "the first refresh must be admitted");
     drop(first);
-    let refusal = limiter.admit(&key).await.unwrap().refusal();
-    assert_eq!(refusal, Some(RefreshRefusal::TooSoon { retry_in_seconds: INTERVAL_SECONDS }));
+    let second = limiter.admit(&key).await.unwrap();
+    let RefreshAdmission::Refused(reason) = second else {
+        panic!("expected a refusal inside the interval");
+    };
+    assert_eq!(reason, RefreshRefusal::TooSoon { retry_in_seconds: INTERVAL_SECONDS });
     assert_eq!(limiter.in_flight(), 0);
 }

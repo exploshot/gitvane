@@ -14,10 +14,24 @@ export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
 
 const SSH_LABEL_PATTERN = /^[A-Za-z0-9._-]+$/
 const SAFE_PATH_PATTERN = /^[A-Za-z0-9/._-]+$/
-// C0/C1 control characters, mirroring Rust's char::is_control().
-const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f-\u009f]/
-// Bidi override/isolate characters, rejected alongside ProtocolText.
-const BIDI_CONTROL_PATTERN = /[\u202a-\u202e\u2066-\u2069]/
+// see NGG-244/remote_protocol.rs:113-128: C0/C1 control range and the
+// bidi override/isolate range, mirroring char::is_control() plus the
+// explicit bidi match arm. Numeric, not a literal-control-char regex.
+const C0_CONTROL_MAX = 0x1f
+const DELETE_CHARACTER = 0x7f
+const C1_CONTROL_MIN = 0x80
+const C1_CONTROL_MAX = 0x9f
+const BIDI_OVERRIDE_MIN = 0x202a
+const BIDI_OVERRIDE_MAX = 0x202e
+const BIDI_ISOLATE_MIN = 0x2066
+const BIDI_ISOLATE_MAX = 0x2069
+
+function isControlOrBidiCodePoint(codePoint: number): boolean {
+  if (codePoint <= C0_CONTROL_MAX || codePoint === DELETE_CHARACTER) return true
+  if (codePoint >= C1_CONTROL_MIN && codePoint <= C1_CONTROL_MAX) return true
+  if (codePoint >= BIDI_OVERRIDE_MIN && codePoint <= BIDI_OVERRIDE_MAX) return true
+  return codePoint >= BIDI_ISOLATE_MIN && codePoint <= BIDI_ISOLATE_MAX
+}
 
 function byteLength(value: string): number {
   return new TextEncoder().encode(value).length
@@ -36,8 +50,12 @@ export function isRemoteRepositoryPath(value: string): boolean {
 }
 
 export function isRemoteProtocolText(value: string): boolean {
-  if (value.length === 0 || [...value].length > REMOTE_CONNECT_LIMITS.labelCharacters) return false
-  return !CONTROL_CHARACTER_PATTERN.test(value) && !BIDI_CONTROL_PATTERN.test(value)
+  const codePoints = [...value]
+  if (codePoints.length === 0 || codePoints.length > REMOTE_CONNECT_LIMITS.labelCharacters) return false
+  return codePoints.every((character) => {
+    const codePoint = character.codePointAt(0)
+    return typeof codePoint === 'number' && !isControlOrBidiCodePoint(codePoint)
+  })
 }
 
 export function isRemotePort(value: number): boolean {

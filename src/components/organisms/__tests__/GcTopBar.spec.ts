@@ -3,13 +3,19 @@ import { join, resolve } from 'node:path'
 
 import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, ref } from 'vue'
 
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { SHELL_COPY } from '@/constants/copy'
 import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 import { CLASS_SEPARATOR, WORKSPACE_TABS_LAYOUT_CLASSES } from '@/constants/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
+
+const openRepositoryMock = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useOpenRepository', () => ({
+  useOpenRepository: () => ({ openRepository: openRepositoryMock, opening: ref(false), error: ref<string | null>(null) }),
+}))
 
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
@@ -31,10 +37,17 @@ const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
 
 const NAVIGATION_HISTORY_CONTROLS = 2
 const DASHBOARD_CONTROLS = 1
+// see NGG-244: repo-source.open + the source menu trigger are the only
+// always-rendered action controls - the dropdown's own contents (the
+// remote-connect trigger, Clone) only mount once the menu is opened.
 const TOPBAR_ACTION_CONTROLS = 2
 const NEW_TAB_CONTROLS = 1
 const CONTROLS_PER_TAB = 2
-const TOPBAR_ACTION_LABELS = [SHELL_COPY.open, SHELL_COPY.clone]
+const REPO_SOURCE_OPEN_SELECTOR = '[data-ui="repo-source.open"]'
+const REPO_SOURCE_MENU_TRIGGER_SELECTOR = '[data-ui="menu-button.trigger"]'
+const REPO_SOURCE_MENU_PANEL_SELECTOR = '[data-ui="menu-button.panel"]'
+const REMOTE_CONNECT_TRIGGER_SELECTOR = '[data-ui="remote-connect.trigger"]'
+const REPO_SOURCE_CLONE_SELECTOR = '[data-ui="repo-source.clone"]'
 
 const ROOT = process.cwd()
 const SRC_DIR = resolve(ROOT, 'src')
@@ -58,6 +71,7 @@ type WindowConfig = {
 type TauriConfig = { app: { windows: WindowConfig[] } }
 
 enableAutoUnmount(afterEach)
+beforeEach(() => { openRepositoryMock.mockReset() })
 
 function setup() {
   const pinia = createPinia()
@@ -101,8 +115,9 @@ function controlPopulation(wrapper: VueWrapper, tabCount: number): number {
   expect(wrapper.findAll(TAB_MEMBER_SELECTOR)).toHaveLength(tabCount)
   expect(wrapper.findAll(TAB_CLOSE_SELECTOR)).toHaveLength(tabCount)
   expect(wrapper.findAll(NEW_TAB_SELECTOR)).toHaveLength(NEW_TAB_CONTROLS)
-  const actions = wrapper.findAll('button').filter((control) => TOPBAR_ACTION_LABELS.some((label) => control.text().includes(label)))
-  expect(actions).toHaveLength(TOPBAR_ACTION_CONTROLS)
+  expect(wrapper.findAll(REPO_SOURCE_OPEN_SELECTOR)).toHaveLength(1)
+  expect(wrapper.findAll(REPO_SOURCE_MENU_TRIGGER_SELECTOR)).toHaveLength(1)
+  expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + CONTROLS_PER_TAB * tabCount
 }
 
@@ -175,5 +190,58 @@ describe('macOS overlay title bar', () => {
     expect(window.hiddenTitle).toBe(true)
     expect(window.decorations).toBeUndefined()
     expect(window.trafficLightPosition).toBeDefined()
+  })
+})
+
+// see NGG-244: Open/Remote/Clone unified into one split control - a
+// primary Open button plus a dropdown for the alternatives.
+describe('repository source control', () => {
+  it('keeps the default click on the primary button wired to openRepository, without opening the dropdown', async () => {
+    const { wrapper } = setup()
+    await wrapper.get(REPO_SOURCE_OPEN_SELECTOR).trigger('click')
+    expect(openRepositoryMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+  })
+
+  it('reveals the remote-connect trigger and a disabled Clone entry from the dropdown', async () => {
+    const { wrapper } = setup()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    const panel = wrapper.get(REPO_SOURCE_MENU_PANEL_SELECTOR)
+    expect(panel.attributes('role')).toBe('menu')
+    const remote = wrapper.get(REMOTE_CONNECT_TRIGGER_SELECTOR)
+    expect(remote.attributes('role')).toBe('menuitem')
+    const clone = wrapper.get(REPO_SOURCE_CLONE_SELECTOR)
+    expect(clone.attributes('role')).toBe('menuitem')
+    expect(clone.attributes('disabled')).toBeDefined()
+    expect(clone.attributes('title')).toBe(SHELL_COPY.cloneUnavailable)
+    expect(clone.text()).toContain(SHELL_COPY.clone)
+    expect(openRepositoryMock).not.toHaveBeenCalled()
+  })
+
+  it('opens on ArrowDown from the trigger, focuses the first entry, and closes on Escape returning focus', async () => {
+    const { wrapper } = setup()
+    const trigger = wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR)
+    if (!(trigger.element instanceof HTMLElement)) throw new Error('Expected the trigger to be an HTMLElement')
+    trigger.element.focus()
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    await nextTick()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get(REMOTE_CONNECT_TRIGGER_SELECTOR).element)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+  })
+
+  it('closes the dropdown on an outside click', async () => {
+    const { wrapper } = setup()
+    await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(true)
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.find(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   })
 })

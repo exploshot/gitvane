@@ -50,6 +50,25 @@ describe('isRemoteProtocolText', () => {
     expect(invalid.length).toBeGreaterThan(0)
     for (const label of invalid) expect(isRemoteProtocolText(label)).toBe(false)
   })
+
+  // see NGG-244/remote_protocol.rs:113-128: pins the exact boundary code
+  // points of char::is_control() (C0/C1) and the bidi match arm, so a
+  // future range slip on either side fails loudly instead of silently.
+  it('rejects every C0 control, DEL, C1 control and bidi boundary code point', () => {
+    const rejected = [0x00, 0x1f, 0x7f, 0x80, 0x9f, 0x202a, 0x202e, 0x2066, 0x2069]
+    expect(rejected.length).toBeGreaterThan(0)
+    for (const codePoint of rejected) {
+      expect(isRemoteProtocolText(`a${String.fromCodePoint(codePoint)}a`)).toBe(false)
+    }
+  })
+
+  it('accepts the printable code points immediately outside every rejected range', () => {
+    const accepted = [0x20, 0x7e, 0xa0, 0x2029, 0x2065, 0x206a]
+    expect(accepted.length).toBeGreaterThan(0)
+    for (const codePoint of accepted) {
+      expect(isRemoteProtocolText(`a${String.fromCodePoint(codePoint)}a`)).toBe(true)
+    }
+  })
 })
 
 describe('isRemotePort', () => {

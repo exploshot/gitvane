@@ -18,11 +18,11 @@ use shared_types::{
     HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
     OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
     PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint, RepositoryStatus, ResetRequest,
-    RevertRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, TagCreateOutcome,
-    TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession,
-    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
-    WorktreeViewState,
+    RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration, RepositoryEndpoint,
+    RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection,
+    SubmoduleListing, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -754,6 +754,58 @@ pub async fn save_worktree_view_state(
         store::put_worktree_view_state(store.as_ref(), &view)
     })
     .await
+}
+
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryConfigurationRead {
+    pub layers: Vec<RepositoryConfiguration>,
+    pub unreadable_count: usize,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_repository_configuration(
+    repo_path: String,
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<RepositoryConfigurationRead, IpcError> {
+    let store = Arc::clone(store_handle.inner());
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        read_repository_configuration(&repo_path, store.as_ref())
+    })
+    .await
+}
+
+fn read_repository_configuration(
+    repo_path: &str,
+    store: &store::StoreHandle,
+) -> shared_errors::Result<RepositoryConfigurationRead> {
+    let identity = store::repository_configuration_identity(std::path::Path::new(repo_path))?;
+    let load = store::list_repository_configurations(store, &identity)?;
+    Ok(RepositoryConfigurationRead { layers: load.layers, unreadable_count: load.recoveries.len() })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn put_repository_configuration(
+    repo_path: String,
+    configuration: RepositoryConfiguration,
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<(), IpcError> {
+    let store = Arc::clone(store_handle.inner());
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        write_repository_configuration(&repo_path, store.as_ref(), &configuration)
+    })
+    .await
+}
+
+fn write_repository_configuration(
+    repo_path: &str,
+    store: &store::StoreHandle,
+    configuration: &RepositoryConfiguration,
+) -> shared_errors::Result<()> {
+    let identity = store::repository_configuration_identity(std::path::Path::new(repo_path))?;
+    store::put_repository_configuration(store, &identity, configuration)
 }
 
 #[tauri::command]

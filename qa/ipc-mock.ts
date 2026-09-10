@@ -46,6 +46,7 @@ import type {
   RemoteDeploymentConsentRequest,
   RemoteDirectoryListing,
   RemoteEntry,
+  RepositoryConfigurationRead,
   RepositoryGrantList,
   RepositoryStatus,
   RepositoryWatchSubscription,
@@ -286,6 +287,10 @@ export const fixtures: Record<string, () => unknown> = {
   get_worktree_state: worktreeState,
   get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
   save_worktree_view_state: (): null => null,
+  get_repository_configuration: (): RepositoryConfigurationRead => ({
+    layers: [], unreadableCount: 0,
+  }),
+  put_repository_configuration: (): null => null,
   get_app_settings: (): AppSettings => ({
     general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
   }),

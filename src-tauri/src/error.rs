@@ -59,6 +59,7 @@ pub enum IpcErrorCode {
     RemoteDaemonArtifactUnavailable,
     SshConfig,
     RemoteDirectory,
+    RepositoryConfiguration,
     Unknown,
 }
 
@@ -149,6 +150,9 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::RemoteProtocol { .. } => IpcErrorCode::RemoteProtocol,
             shared_errors::Error::RemoteDaemonArtifactUnavailable => {
                 IpcErrorCode::RemoteDaemonArtifactUnavailable
+            }
+            shared_errors::Error::RepositoryConfiguration { .. } => {
+                IpcErrorCode::RepositoryConfiguration
             }
             _ => IpcErrorCode::Unknown,
         };

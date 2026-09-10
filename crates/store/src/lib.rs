@@ -15,6 +15,7 @@ mod durable;
 mod provider_profiles;
 mod recovery;
 mod remote_consent;
+mod repository_configuration;
 mod schema;
 mod secure_fs;
 mod sql;
@@ -68,6 +69,14 @@ pub use remote_consent::{
     REMOTE_DEPLOYMENT_CONSENT_LIMIT, REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
 };
 pub use schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
+
+pub use repository_configuration::{
+    get_repository_configuration, list_repository_configurations, put_repository_configuration,
+    RepositoryConfigurationLoad, MAX_REPOSITORY_IDENTITY_BYTES,
+    REPOSITORY_CONFIGURATION_ENCODING_VERSION, REPOSITORY_CONFIGURATION_LAYER_LIMIT,
+    REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES, REPOSITORY_CONFIGURATION_TABLE_LIMIT,
+};
+pub use schema::{repository_configuration_identity, REPOSITORY_CONFIGURATION_TABLE};
 
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::schema as sql_schema;

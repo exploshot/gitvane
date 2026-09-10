@@ -100,6 +100,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::get_worktree_state,
             ipc::get_worktree_view_state,
             ipc::save_worktree_view_state,
+            ipc::get_repository_configuration,
+            ipc::put_repository_configuration,
             ipc::get_app_settings,
             ipc::save_app_settings,
             ipc::get_workspace_session,
@@ -131,4 +133,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_connect::RemoteDirectoryRequest>()
         .typ::<shared_types::remote_connect::RemoteDirectoryListing>()
         .typ::<shared_types::AgentWorktreeLease>()
+        .typ::<shared_types::repository_configuration::EffectiveConfiguration>()
+        .typ::<shared_types::repository_configuration::ResolutionContext>()
 }

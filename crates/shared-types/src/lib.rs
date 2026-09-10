@@ -28,6 +28,14 @@ mod pull;
 pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
 pub mod recovery;
 
+pub mod repository_configuration;
+
+pub use repository_configuration::{
+    resolve_configuration, ConfigurationRule, ConfigurationScope, EffectiveConfiguration,
+    McpDecision, McpPolicy, McpPolicyEntry, RepositoryConfiguration, ResolutionContext,
+    SkillReference, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+};
+
 pub use recovery::{
     RebaseRecoveryEntry, RebaseRecoveryListing, RebaseRecoveryUnavailable,
     RebaseRecoveryUnavailableReason,

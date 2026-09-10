@@ -7,8 +7,8 @@ use shared_errors::Error;
 use crate::schema::{
     APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE, COMMIT_GRAPH_CACHE_TABLE,
     COMMIT_NODE_CACHE_TABLE, META_TABLE, PROVIDER_PROFILES_TABLE, REMOTE_DEPLOYMENT_CONSENT_TABLE,
-    SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_TABLE,
-    WORKTREE_VIEW_STATE_TABLE,
+    REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME,
+    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 
 pub type StoreHandle = Database;
@@ -21,6 +21,7 @@ const SCHEMA_VERSION_IMMUTABLE_NODES: u32 = 5;
 const SCHEMA_VERSION_PROVIDER_PROFILES: u32 = 6;
 const SCHEMA_VERSION_AUTHORIZED_REPOSITORIES: u32 = 7;
 const SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT: u32 = 8;
+const SCHEMA_VERSION_REPOSITORY_CONFIGURATION: u32 = 9;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -106,6 +107,9 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
         .map_err(store_err("open_table", REMOTE_DEPLOYMENT_CONSENT_TABLE.name()))?;
+    write_txn
+        .open_table(REPOSITORY_CONFIGURATION_TABLE)
+        .map_err(store_err("open_table", REPOSITORY_CONFIGURATION_TABLE.name()))?;
     crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())
@@ -123,6 +127,9 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
             SCHEMA_VERSION_PROVIDER_PROFILES => migrate_to_authorized_repositories(write_txn)?,
             SCHEMA_VERSION_AUTHORIZED_REPOSITORIES => {
                 migrate_to_remote_deployment_consent(write_txn)?
+            }
+            SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT => {
+                migrate_to_repository_configuration(write_txn)?
             }
             _ => return Err(Error::Migration { version_found: from, version_expected: to }),
         };
@@ -193,6 +200,13 @@ fn migrate_to_remote_deployment_consent(write_txn: &WriteTransaction) -> Result<
         .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
         .map_err(store_err("open_table", REMOTE_DEPLOYMENT_CONSENT_TABLE.name()))?;
     Ok(SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT)
+}
+
+fn migrate_to_repository_configuration(write_txn: &WriteTransaction) -> Result<u32, Error> {
+    write_txn
+        .open_table(REPOSITORY_CONFIGURATION_TABLE)
+        .map_err(store_err("open_table", REPOSITORY_CONFIGURATION_TABLE.name()))?;
+    Ok(SCHEMA_VERSION_REPOSITORY_CONFIGURATION)
 }
 
 fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), Error> {

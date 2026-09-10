@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -37,36 +37,63 @@ pub const APP_SETTINGS_CURRENT_KEY: &str = "current";
 pub const WORKSPACE_SESSION_CURRENT_SLOT: &str = "current";
 
 const WORKTREE_VIEW_STATE_KEY_OPERATION: &str = "worktree_view_state_key";
+const REPOSITORY_CONFIGURATION_KEY_OPERATION: &str = "repository_configuration_identity";
+const DIRECTORY_IDENTITY_REQUIRES_DIRECTORY: &str =
+    "store identity must refer to an existing directory";
 
 pub fn worktree_view_state_key(worktree_path: &Path) -> Result<String, shared_errors::Error> {
+    directory_identity(
+        worktree_path,
+        WORKTREE_VIEW_STATE_KEY_OPERATION,
+        WORKTREE_VIEW_STATE_TABLE.name(),
+    )
+}
+
+pub fn repository_configuration_identity(
+    repository_path: &Path,
+) -> Result<String, shared_errors::Error> {
+    directory_identity(
+        repository_path,
+        REPOSITORY_CONFIGURATION_KEY_OPERATION,
+        REPOSITORY_CONFIGURATION_TABLE.name(),
+    )
+}
+
+fn directory_identity(
+    directory: &Path,
+    operation: &'static str,
+    table: &str,
+) -> Result<String, shared_errors::Error> {
     let canonical =
-        std::fs::canonicalize(worktree_path).map_err(|error| shared_errors::Error::Store {
-            operation: WORKTREE_VIEW_STATE_KEY_OPERATION,
-            table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
-            detail: format!("{}: {error}", worktree_path.display()),
+        std::fs::canonicalize(directory).map_err(|error| shared_errors::Error::Store {
+            operation,
+            table: table.to_string(),
+            detail: format!("{}: {error}", directory.display()),
         })?;
     if !canonical.is_dir() {
         return Err(shared_errors::Error::Validation {
-            reason: "worktree view identity must refer to an existing directory".to_string(),
+            reason: DIRECTORY_IDENTITY_REQUIRES_DIRECTORY.to_string(),
         });
     }
     canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
-        reason: format!("worktree path {} is not valid UTF-8", canonical.display()),
+        reason: format!("path {} is not valid UTF-8", canonical.display()),
     })?;
     RepositoryIdentity::from_directory(&canonical)
         .map(|identity| identity.as_str().to_string())
-        .map_err(directory_identity_error)
+        .map_err(|error| directory_identity_error(error, operation, table))
 }
 
-fn directory_identity_error(error: RepositoryIdentityError) -> shared_errors::Error {
+fn directory_identity_error(
+    error: RepositoryIdentityError,
+    operation: &'static str,
+    table: &str,
+) -> shared_errors::Error {
     match error {
-        RepositoryIdentityError::Metadata { detail, .. } => shared_errors::Error::Store {
-            operation: WORKTREE_VIEW_STATE_KEY_OPERATION,
-            table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
-            detail,
-        },
+        RepositoryIdentityError::Metadata { detail, .. } => {
+            shared_errors::Error::Store { operation, table: table.to_string(), detail }
+        }
         RepositoryIdentityError::NotUtf8 { path } => shared_errors::Error::Validation {
-            reason: format!("worktree path {} is not valid UTF-8", path.display()),
+            reason: format!("path {} is not valid UTF-8", path.display()),
         },
     }
 }
@@ -127,8 +154,11 @@ pub const AUTHORIZED_REPOSITORY_TABLE: TableDefinition<&str, &[u8]> =
 pub const REMOTE_DEPLOYMENT_CONSENT_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("remote_deployment_consent_v1");
 
+pub const REPOSITORY_CONFIGURATION_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("repository_configuration_v1");
+
 // Tables ensure_schema_version (db.rs) unconditionally opens. See NGG-277.
-pub fn durable_table_registry() -> [&'static str; 11] {
+pub fn durable_table_registry() -> [&'static str; 12] {
     [
         META_TABLE.name(),
         COMMIT_GRAPH_CACHE_TABLE.name(),
@@ -141,6 +171,7 @@ pub fn durable_table_registry() -> [&'static str; 11] {
         PROVIDER_PROFILES_TABLE.name(),
         AUTHORIZED_REPOSITORY_TABLE.name(),
         REMOTE_DEPLOYMENT_CONSENT_TABLE.name(),
+        REPOSITORY_CONFIGURATION_TABLE.name(),
     ]
 }
 

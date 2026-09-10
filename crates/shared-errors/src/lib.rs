@@ -1,8 +1,10 @@
 pub mod remote_protocol;
+pub mod repository_configuration;
 pub mod review_anchor;
 pub mod stack;
 
 pub use remote_protocol::RemoteProtocolRefusal;
+pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
 pub use stack::StackRejection;
 
@@ -243,6 +245,9 @@ pub enum Error {
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
+
+    #[error("repository configuration rejected: {reason}")]
+    RepositoryConfiguration { reason: RepositoryConfigurationRejection },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

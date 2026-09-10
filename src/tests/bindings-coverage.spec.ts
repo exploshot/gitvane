@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -6,8 +6,6 @@ import { describe, expect, it } from 'vitest'
 const BASELINE_COMMAND_COUNT = 47
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
-const IPC_PATH = 'src-tauri/src/ipc/mod.rs'
-const IPC_MODULE_PATHS = [IPC_PATH, 'src-tauri/src/ipc/feedback.rs', 'src-tauri/src/provider_commands.rs', 'src-tauri/src/oauth_commands.rs']
 const BINDINGS_PATH = 'src/types/generated/bindings.ts'
 const IDENTIFIER = /^[A-Za-z_][A-Za-z_0-9]*$/
 const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
@@ -115,7 +113,9 @@ function splitArguments(tokens: Token[]): Token[][] {
   return parts
 }
 
-function registeredCommands(source: string): string[] {
+type CommandPath = { module: string[]; name: string }
+
+function registeredCommandPaths(source: string): CommandPath[] {
   const invocations: Token[][] = []
   function visit(tokens: Token[]) {
     tokens.forEach((token, index) => {
@@ -136,8 +136,24 @@ function registeredCommands(source: string): string[] {
       }
     })
     if (path.length % 2 !== 1) throw new Error('Incomplete command path')
-    return String(path[path.length - 1])
+    const identifiers = path.filter((_, index) => index % 2 === 0).map(String)
+    return { module: identifiers.slice(0, -1), name: identifiers[identifiers.length - 1] }
   })
+}
+
+function registeredCommands(source: string): string[] {
+  return registeredCommandPaths(source).map(({ name }) => name)
+}
+
+function commandModuleFile(module: string[]): string {
+  if (module.length === 0) throw new Error('Command path missing module')
+  const [head, ...rest] = module
+  if (rest.length === 0) {
+    const directoryModule = resolve(ROOT, 'src-tauri/src', head, 'mod.rs')
+    return existsSync(directoryModule) ? `src-tauri/src/${head}/mod.rs` : `src-tauri/src/${head}.rs`
+  }
+  if (rest.length === 1) return `src-tauri/src/${head}/${rest[0]}.rs`
+  throw new Error(`Unsupported command module path ${module.join('::')}`)
 }
 
 function camelCase(name: string): string {
@@ -272,8 +288,10 @@ function assertPopulation(registered: string[], rust: Signature[], generated: Si
 const read = (path: string) => readFileSync(resolve(ROOT, path), 'utf8')
 
 function liveSurface() {
-  const rust = IPC_MODULE_PATHS.flatMap((path) => rustCommands(read(path)))
-  const registered = registeredCommands(read(REGISTRY_PATH))
+  const registeredPaths = registeredCommandPaths(read(REGISTRY_PATH))
+  const modulePaths = [...new Set(registeredPaths.map(({ module }) => commandModuleFile(module)))]
+  const rust = modulePaths.flatMap((path) => rustCommands(read(path)))
+  const registered = registeredPaths.map(({ name }) => name)
   const generated = generatedCommands(read(BINDINGS_PATH))
   assertPopulation(registered, rust, generated)
   return { registered, rust, generated }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
@@ -137,11 +137,6 @@ impl Drop for RemotePublication {
             self.session.request_stop();
         }
     }
-}
-
-pub fn remote_connections() -> &'static RemoteConnections {
-    static CONNECTIONS: OnceLock<RemoteConnections> = OnceLock::new();
-    CONNECTIONS.get_or_init(RemoteConnections::default)
 }
 
 impl RemoteConnections {
@@ -504,13 +499,14 @@ fn refused(reason: &'static str) -> ConnectError {
 }
 
 fn ipc_error(error: ConnectError) -> IpcError {
+    let remote_connect = Some(RemoteConnectFailure::from_error(&error));
     match error {
-        ConnectError::Protocol(source) => IpcError::from(source),
-        other => {
-            let message = other.to_string();
-            let failure = RemoteConnectFailure::from_error(&other);
-            IpcError { code: IpcErrorCode::RemoteConnect, message, remote_connect: Some(failure) }
-        }
+        ConnectError::Protocol(source) => IpcError { remote_connect, ..IpcError::from(source) },
+        other => IpcError {
+            code: IpcErrorCode::RemoteConnect,
+            message: other.to_string(),
+            remote_connect,
+        },
     }
 }
 
@@ -540,6 +536,16 @@ pub async fn release_window(
 ) -> Result<()> {
     let result = service.release_window(label).await;
     merge(result, registry.release(label))
+}
+
+async fn close_registered_window(
+    service: &service::RemoteConnectionService,
+    registry: &RemoteWindowRegistry,
+    label: &str,
+) -> Result<()> {
+    let registered = registry.get(label)?;
+    service.close_window(&registered).await?;
+    registry.remove(label).map(|_| ())
 }
 
 #[tauri::command]
@@ -573,9 +579,9 @@ pub async fn close_window(
     service: State<'_, service::RemoteConnectionService>,
     registry: State<'_, RemoteWindowRegistry>,
 ) -> std::result::Result<(), IpcError> {
-    let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
-    service.inner().close_window(&registered).await.map_err(ipc_error)?;
-    registry.inner().remove(window.label()).map_err(ipc_error).map(|_| ())
+    close_registered_window(service.inner(), registry.inner(), window.label())
+        .await
+        .map_err(ipc_error)
 }
 
 #[cfg(test)]

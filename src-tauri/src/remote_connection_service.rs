@@ -2,10 +2,15 @@ use super::{
     lock, merge, refused, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow,
     Result,
 };
-use providers_remote::{connect_owned_remote, Cancellation, SshConnectConfig};
+use providers_remote::{
+    connect_owned_remote, Cancellation, SshConnectConfig, TransportLimits, VerifiedDaemonArtifact,
+};
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
+use shared_types::remote_protocol::ProtocolText;
 use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,6 +21,10 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 
 const MAX_WINDOWS: usize = 16;
 const MAX_PENDING: usize = 16;
+const SSH_BINARY_NAME: &str = "ssh";
+const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
+const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
+const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 type PublicationFuture = Pin<Box<dyn Future<Output = Result<RemotePublication>> + Send>>;
 pub(super) type Connector =
     Arc<dyn Fn(RemoteWindow, RemoteConnectIntent) -> PublicationFuture + Send + Sync>;
@@ -75,28 +84,62 @@ impl Drop for CancelOnDrop {
     }
 }
 
+pub struct RemoteTransportConfig {
+    pub known_hosts: PathBuf,
+    pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
+    pub client_version: ProtocolText,
+    pub limits: TransportLimits,
+}
+impl RemoteTransportConfig {
+    fn resolve(&self) -> Result<SshConnectConfig> {
+        if self.artifacts.is_empty() {
+            return Err(shared_errors::Error::RemoteDaemonArtifactUnavailable.into());
+        }
+        Ok(SshConnectConfig {
+            ssh_binary: discover_ssh_binary()?,
+            known_hosts: self.known_hosts.clone(),
+            artifacts: self.artifacts.clone(),
+            client_version: self.client_version.clone(),
+            limits: self.limits.clone(),
+        })
+    }
+}
+
+fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
+    let search_path = std::env::var_os("PATH").ok_or_else(|| shared_errors::Error::Validation {
+        reason: SSH_SEARCH_PATH_UNSET.to_owned(),
+    })?;
+    std::env::split_paths(&search_path)
+        .map(|directory| directory.join(SSH_BINARY_NAME))
+        .find(|candidate| is_executable_file(candidate))
+        .ok_or_else(|| shared_errors::Error::Validation { reason: SSH_BINARY_MISSING.to_owned() })
+}
+
+fn is_executable_file(candidate: &Path) -> bool {
+    candidate.metadata().is_ok_and(|metadata| {
+        metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_BITS != 0
+    })
+}
+
 impl RemoteConnectionService {
     pub fn new(
         runtime: Handle,
         registry: Arc<RemoteConnections>,
-        config: SshConnectConfig,
+        config: RemoteTransportConfig,
     ) -> Self {
         let owned_registry = Arc::clone(&registry);
         let owned_runtime = runtime.clone();
+        let owned_config = Arc::new(config);
         let connector: Connector = Arc::new(move |owner, intent| {
-            let config = SshConnectConfig {
-                ssh_binary: config.ssh_binary.clone(),
-                known_hosts: config.known_hosts.clone(),
-                artifacts: config.artifacts.clone(),
-                client_version: config.client_version.clone(),
-                limits: config.limits.clone(),
-            };
+            let config = Arc::clone(&owned_config);
             let registry = Arc::clone(&owned_registry);
             let runtime = owned_runtime.clone();
             Box::pin(async move {
-                let owned =
-                    connect_owned_remote::<RepositoryOperation, RepositoryResult>(config, intent)
-                        .await?;
+                let owned = connect_owned_remote::<RepositoryOperation, RepositoryResult>(
+                    config.resolve()?,
+                    intent,
+                )
+                .await?;
                 let parts = owned.into_parts()?;
                 registry
                     .prepare(
@@ -131,7 +174,9 @@ impl RemoteConnectionService {
     }
 
     pub async fn register_window(&self, window: tauri::Window) -> Result<RegisteredRemoteWindow> {
-        let registered = self.scope(window.label().to_owned(), RemoteWindow::new(window.clone()));
+        let label = window.label().to_owned();
+        self.release_window(&label).await?;
+        let registered = self.scope(label, RemoteWindow::new(window.clone()));
         let weak_service = Arc::downgrade(&self.0);
         let weak_scope = Arc::downgrade(&registered.0);
         window.on_window_event(move |event| {

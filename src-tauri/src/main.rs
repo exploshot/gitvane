@@ -3,11 +3,10 @@
 #[cfg(all(feature = "mcp-bridge", not(debug_assertions)))]
 compile_error!("The mcp-bridge feature is restricted to debug builds.");
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use providers_remote::{SshConnectConfig, TransportLimits};
+use providers_remote::TransportLimits;
 use shared_types::remote_protocol::ProtocolText;
 use tauri::{Emitter, Manager};
 
@@ -62,18 +61,20 @@ const REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED: &str =
 const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
     "remote window registry state is already managed";
 const REMOTE_KNOWN_HOSTS_FILE_NAME: &str = "remote_known_hosts";
-const SSH_BINARY_NAME: &str = "ssh";
+const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
+const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
+const REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED: &str = "repository watcher window cleanup failed";
 
-fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
-    let path_var = std::env::var_os("PATH").ok_or_else(|| shared_errors::Error::Validation {
-        reason: "PATH is not set; cannot locate the ssh binary".to_owned(),
-    })?;
-    std::env::split_paths(&path_var)
-        .map(|directory| directory.join(SSH_BINARY_NAME))
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| shared_errors::Error::Validation {
-            reason: "ssh binary not found on PATH".to_owned(),
-        })
+async fn release_remote_window(app: tauri::AppHandle, label: String) {
+    let service = app.try_state::<ngg::remote_connections::service::RemoteConnectionService>();
+    let registry = app.try_state::<ngg::remote_connections::RemoteWindowRegistry>();
+    if let (Some(service), Some(registry)) = (service, registry) {
+        if let Err(error) =
+            ngg::remote_connections::release_window(service.inner(), registry.inner(), &label).await
+        {
+            eprintln!("{REMOTE_WINDOW_RELEASE_FAILED}: {error}");
+        }
+    }
 }
 
 fn main() {
@@ -118,24 +119,7 @@ fn main() {
                     }
                 }
                 let app_handle = webview.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let service = app_handle
-                        .try_state::<ngg::remote_connections::service::RemoteConnectionService>(
-                    );
-                    let registry =
-                        app_handle.try_state::<ngg::remote_connections::RemoteWindowRegistry>();
-                    if let (Some(service), Some(registry)) = (service, registry) {
-                        if let Err(error) = ngg::remote_connections::release_window(
-                            service.inner(),
-                            registry.inner(),
-                            &label,
-                        )
-                        .await
-                        {
-                            eprintln!("remote connection reload cleanup failed: {error}");
-                        }
-                    }
-                });
+                tauri::async_runtime::spawn(release_remote_window(app_handle, label));
             }
         })
         .manage(runtime)
@@ -193,9 +177,9 @@ fn main() {
                 Arc::clone(&store_handle),
                 app.handle().clone(),
             )));
-            let remote_config = SshConnectConfig {
-                ssh_binary: discover_ssh_binary()?,
+            let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
                 known_hosts: app_data_dir.join(REMOTE_KNOWN_HOSTS_FILE_NAME),
+                // daemon artifact packaging: see NGG-264
                 artifacts: Vec::new(),
                 client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
                 limits: TransportLimits::default(),
@@ -315,15 +299,24 @@ fn main() {
                 app.try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
             {
                 if let Err(error) = service.release_window(&label) {
-                    eprintln!("repository watcher window cleanup failed: {error}");
+                    eprintln!("{REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED}: {error}");
                 }
             }
+            tauri::async_runtime::spawn(release_remote_window(app.clone(), label));
         }
         tauri::RunEvent::Exit => {
             if let Err(error) =
                 app.state::<Arc<ngg::repository_watch::RepositoryWatchService>>().shutdown()
             {
                 eprintln!("repository watcher shutdown failed: {error}");
+            }
+            if let Some(service) =
+                app.try_state::<ngg::remote_connections::service::RemoteConnectionService>()
+            {
+                let service = service.inner().clone();
+                if let Err(error) = tauri::async_runtime::block_on(service.shutdown()) {
+                    eprintln!("{REMOTE_CONNECTION_SHUTDOWN_FAILED}: {error}");
+                }
             }
         }
         _ => {}

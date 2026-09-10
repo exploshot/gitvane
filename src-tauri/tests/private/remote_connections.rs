@@ -1158,3 +1158,122 @@ pub(super) async fn service_connector(
     });
     (connector, fixtures)
 }
+
+fn connect_error_variant(error: &ConnectError) -> &'static str {
+    match error {
+        ConnectError::InvalidIntent { .. } => "InvalidIntent",
+        ConnectError::InputTooLarge => "InputTooLarge",
+        ConnectError::UnsupportedHost => "UnsupportedHost",
+        ConnectError::Artifact(_) => "Artifact",
+        ConnectError::Preparation(_) => "Preparation",
+        ConnectError::Tunnel(_) => "Tunnel",
+        ConnectError::Protocol(_) => "Protocol",
+        ConnectError::VersionMismatch => "VersionMismatch",
+        ConnectError::InvalidCatalog => "InvalidCatalog",
+        ConnectError::InvalidEvent => "InvalidEvent",
+        ConnectError::Io { .. } => "Io",
+        ConnectError::Timeout { .. } => "Timeout",
+        ConnectError::OutputTooLarge { .. } => "OutputTooLarge",
+        ConnectError::Exited { .. } => "Exited",
+        ConnectError::Cancelled => "Cancelled",
+        ConnectError::SupervisorStopped => "SupervisorStopped",
+        ConnectError::CleanupFailed { .. } => "CleanupFailed",
+    }
+}
+
+#[test]
+fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload() {
+    use shared_errors::{DaemonArtifactError, DaemonBootstrapError, SshTunnelError};
+    use shared_types::remote_connect::RemoteConnectFailureCode as FailureCode;
+    let cases: Vec<(ConnectError, IpcErrorCode, FailureCode)> = vec![
+        (
+            ConnectError::InvalidIntent { field: "artifacts" },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::InvalidIntent,
+        ),
+        (ConnectError::InputTooLarge, IpcErrorCode::RemoteConnect, FailureCode::InputTooLarge),
+        (ConnectError::UnsupportedHost, IpcErrorCode::RemoteConnect, FailureCode::UnsupportedHost),
+        (
+            ConnectError::Artifact(DaemonArtifactError::DigestMismatch),
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ArtifactRejected,
+        ),
+        (
+            ConnectError::Preparation(DaemonBootstrapError::UnsafeResource),
+            IpcErrorCode::RemoteConnect,
+            FailureCode::PreparationFailed,
+        ),
+        (
+            ConnectError::Tunnel(SshTunnelError::NoRuntime),
+            IpcErrorCode::RemoteConnect,
+            FailureCode::TunnelFailed,
+        ),
+        (
+            ConnectError::Protocol(Error::RemoteTransport { reason: "fixture refusal" }),
+            IpcErrorCode::Transport,
+            FailureCode::ProtocolFailed,
+        ),
+        (
+            ConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable),
+            IpcErrorCode::RemoteDaemonArtifactUnavailable,
+            FailureCode::ProtocolFailed,
+        ),
+        (
+            ConnectError::Protocol(Error::Validation { reason: "fixture".to_owned() }),
+            IpcErrorCode::Validation,
+            FailureCode::ProtocolFailed,
+        ),
+        (ConnectError::VersionMismatch, IpcErrorCode::RemoteConnect, FailureCode::VersionMismatch),
+        (ConnectError::InvalidCatalog, IpcErrorCode::RemoteConnect, FailureCode::InvalidCatalog),
+        (ConnectError::InvalidEvent, IpcErrorCode::RemoteConnect, FailureCode::InvalidEvent),
+        (
+            ConnectError::Io {
+                phase: RemoteConnectPhase::Launch,
+                operation: "fixture_operation",
+                source: std::io::Error::other("fixture"),
+            },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::IoFailed,
+        ),
+        (
+            ConnectError::Timeout { phase: RemoteConnectPhase::Authentication },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::TimedOut,
+        ),
+        (
+            ConnectError::OutputTooLarge { phase: RemoteConnectPhase::Upload },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::OutputTooLarge,
+        ),
+        (
+            ConnectError::Exited { phase: RemoteConnectPhase::Launch, code: Some(125) },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ProcessExited,
+        ),
+        (ConnectError::Cancelled, IpcErrorCode::RemoteConnect, FailureCode::Cancelled),
+        (
+            ConnectError::SupervisorStopped,
+            IpcErrorCode::RemoteConnect,
+            FailureCode::SupervisorStopped,
+        ),
+        (
+            ConnectError::CleanupFailed {
+                primary: Box::new(ConnectError::Cancelled),
+                cleanup: Box::new(ConnectError::SupervisorStopped),
+            },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::CleanupFailed,
+        ),
+    ];
+    let covered: std::collections::BTreeSet<&str> =
+        cases.iter().map(|(error, _, _)| connect_error_variant(error)).collect();
+    assert_eq!(covered.len(), 17, "{covered:?}");
+    assert!(cases.len() > covered.len());
+    for (error, expected_code, expected_failure) in cases {
+        let variant = connect_error_variant(&error);
+        let mapped = ipc_error(error);
+        assert_eq!(mapped.code, expected_code, "{variant}");
+        assert_eq!(mapped.remote_connect.map(|failure| failure.code()), Some(expected_failure));
+        assert!(!mapped.message.is_empty(), "{variant}");
+    }
+}

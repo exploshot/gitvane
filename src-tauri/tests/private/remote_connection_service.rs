@@ -11,6 +11,17 @@ const STILL_PENDING: Duration = Duration::from_millis(50);
 fn intent() -> RemoteConnectIntent {
     decode_remote_connect_intent(br#"{"schemaVersion":1,"host":"fixture.example.test","port":22,"repository":{"label":"Remote fixture","path":"/fixture/repository"}}"#).unwrap()
 }
+fn refusing_connector() -> Connector {
+    Arc::new(|_owner, _intent| Box::pin(async { Err(RemoteConnectError::Cancelled) }))
+}
+fn unpackaged_transport_config() -> RemoteTransportConfig {
+    RemoteTransportConfig {
+        known_hosts: PathBuf::from("/nonexistent/gitvane/remote_known_hosts"),
+        artifacts: Vec::new(),
+        client_version: ProtocolText::try_from("0.1.0".to_owned()).unwrap(),
+        limits: TransportLimits::default(),
+    }
+}
 async fn read(service: &RemoteConnectionService, window: &RegisteredRemoteWindow, endpoint: &str) {
     let result = service
         .request(window, endpoint, RepositoryOperation::Read(ReadOperation::Branches {}))
@@ -180,4 +191,76 @@ async fn cancelled_close_observer_preserves_real_cleanup_failure_for_app_shutdow
     for fixture in fixtures {
         fixture.joined().await;
     }
+}
+
+#[tokio::test]
+async fn unpackaged_daemon_artifacts_refuse_connect_before_any_ssh_work() {
+    let config = unpackaged_transport_config();
+    assert!(config.artifacts.is_empty());
+    assert!(config.resolve().is_err());
+    let service = RemoteConnectionService::new(
+        Handle::current(),
+        Arc::new(RemoteConnections::default()),
+        config,
+    );
+    let window = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    let error = service.connect(&window, intent()).await.unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable)
+        ),
+        "{error:?}"
+    );
+    let mapped = crate::remote_connections::ipc_error(error);
+    assert_eq!(mapped.code, crate::error::IpcErrorCode::RemoteDaemonArtifactUnavailable);
+    assert!(mapped.remote_connect.is_some());
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn release_window_drops_the_registered_label_and_tolerates_an_absent_one() {
+    let service = RemoteConnectionService::with_connector(
+        Handle::current(),
+        Arc::new(RemoteConnections::default()),
+        refusing_connector(),
+    );
+    let first = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    let second = service.insert(service.scope("side".into(), service_window())).await.unwrap();
+    assert!(!Arc::ptr_eq(&first.0, &second.0));
+    assert_eq!(service.0.windows.lock().unwrap().len(), 2);
+    service.release_window("absent").await.unwrap();
+    assert_eq!(service.0.windows.lock().unwrap().len(), 2);
+    service.release_window("main").await.unwrap();
+    let labels: Vec<String> =
+        service.0.windows.lock().unwrap().iter().map(|scope| scope.label.clone()).collect();
+    assert_eq!(labels, vec!["side".to_owned()]);
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn close_registered_window_keeps_the_label_on_failure_and_removes_it_on_success() {
+    let service = RemoteConnectionService::with_connector(
+        Handle::current(),
+        Arc::new(RemoteConnections::default()),
+        refusing_connector(),
+    );
+    let foreign = RemoteConnectionService::with_connector(
+        Handle::current(),
+        Arc::new(RemoteConnections::default()),
+        refusing_connector(),
+    );
+    let registry = crate::remote_connections::RemoteWindowRegistry::default();
+    let registered = service.insert(service.scope("main".into(), service_window())).await.unwrap();
+    registry.insert("main".to_owned(), registered).unwrap();
+    assert!(registry.get("main").is_ok());
+    assert!(crate::remote_connections::close_registered_window(&foreign, &registry, "main")
+        .await
+        .is_err());
+    assert!(registry.get("main").is_ok());
+    crate::remote_connections::close_registered_window(&service, &registry, "main").await.unwrap();
+    assert!(registry.get("main").is_err());
+    assert!(service.0.windows.lock().unwrap().is_empty());
+    service.shutdown().await.unwrap();
+    foreign.shutdown().await.unwrap();
 }

@@ -45,6 +45,8 @@ pub enum Error {
     RemoteTransport { reason: &'static str },
     #[error("remote protocol refused: {reason}")]
     RemoteProtocol { reason: RemoteProtocolRefusal },
+    #[error("no gitvane daemon artifact is packaged for this build")]
+    RemoteDaemonArtifactUnavailable,
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 

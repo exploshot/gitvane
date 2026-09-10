@@ -55,6 +55,7 @@ pub enum IpcErrorCode {
     WorktreeRemovalPartiallySucceeded,
     RemoteProtocol,
     RemoteConnect,
+    RemoteDaemonArtifactUnavailable,
     Unknown,
 }
 
@@ -63,6 +64,7 @@ pub enum IpcErrorCode {
 pub struct IpcError {
     pub code: IpcErrorCode,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
 }
 
@@ -141,6 +143,9 @@ impl From<shared_errors::Error> for IpcError {
             }
             shared_errors::Error::RemoteTransport { .. } => IpcErrorCode::Transport,
             shared_errors::Error::RemoteProtocol { .. } => IpcErrorCode::RemoteProtocol,
+            shared_errors::Error::RemoteDaemonArtifactUnavailable => {
+                IpcErrorCode::RemoteDaemonArtifactUnavailable
+            }
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message, remote_connect: None }

@@ -6,6 +6,7 @@ export const IPC_ERROR_CODES = [
   'repo', 'git', 'diff', 'staging', 'rebase', 'conflict', 'worktree',
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'unknown',
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
+  'remote_connect', 'remote_daemon_artifact_unavailable',
   'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',

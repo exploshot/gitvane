@@ -29,7 +29,6 @@ const CHOKEPOINTS: [&str; 6] = [
     "run_repository_transport",
     "run_history_query",
 ];
-const VIEW_STATE_COMMAND: &str = "save_worktree_view_state";
 const ENDPOINT_DISPATCH_MODULE: &str = "src/ipc/dispatch.rs";
 const REPOSITORY_ENDPOINT_TYPE: &str = "RepositoryEndpoint";
 const LOCAL_ENDPOINT_VARIANT: &str = "Local";
@@ -46,6 +45,30 @@ const SCOPED_COMMAND_FLOOR: usize = 61;
 const READ_REGISTRY_COMMANDS: usize = 26;
 const TYPED_READ_COMMANDS: usize = 22;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
+
+const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
+const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
+const PATH_BEARING_FIELD_EXACT_NAMES: [&str; 3] = ["path", "repository_path", "worktree_path"];
+const VEC_TYPE_NAME: &str = "Vec";
+const OPTION_TYPE_NAME: &str = "Option";
+const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
+const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 7] = [
+    "save_worktree_view_state",
+    "continue_rebase_plan",
+    "abort_rebase",
+    "resolve_merge_conflicts",
+    "save_working_file",
+    "set_worktree_lock",
+    "remove_worktree_with_branch",
+];
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 5] = [
+    "save_workspace_session",
+    "list_provider_change_requests",
+    "get_provider_review",
+    "load_provider_review_page",
+    "submit_provider_review",
+];
 
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 12] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
@@ -584,6 +607,122 @@ fn engine_helper_names() -> BTreeSet<String> {
         .collect()
 }
 
+fn is_path_bearing_field_name(name: &str) -> bool {
+    name.ends_with(PATH_BEARING_FIELD_SUFFIX) || PATH_BEARING_FIELD_EXACT_NAMES.contains(&name)
+}
+
+fn type_last_segment(ty: &syn::Type) -> Option<String> {
+    let syn::Type::Path(type_path) = ty else { return None };
+    let segment = type_path.path.segments.last()?;
+    let ident = segment.ident.to_string();
+    if ident == VEC_TYPE_NAME || ident == OPTION_TYPE_NAME {
+        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+            return None;
+        };
+        let inner = arguments.args.iter().find_map(|argument| match argument {
+            syn::GenericArgument::Type(inner) => Some(inner),
+            _ => None,
+        })?;
+        return type_last_segment(inner);
+    }
+    Some(ident)
+}
+
+struct SharedTypeField {
+    name: String,
+    type_name: Option<String>,
+}
+
+#[derive(Default)]
+struct SharedTypeStructs {
+    structs: BTreeMap<String, Vec<SharedTypeField>>,
+}
+
+impl<'ast> Visit<'ast> for SharedTypeStructs {
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        let syn::Fields::Named(fields) = &item.fields else { return };
+        let collected = fields
+            .named
+            .iter()
+            .filter_map(|field| {
+                let name = field.ident.as_ref()?.to_string();
+                let type_name = type_last_segment(&field.ty);
+                Some(SharedTypeField { name, type_name })
+            })
+            .collect();
+        self.structs.insert(item.ident.to_string(), collected);
+    }
+}
+
+fn shared_type_structs() -> BTreeMap<String, Vec<SharedTypeField>> {
+    let mut found = Vec::new();
+    collect_sources(SHARED_TYPES_SOURCE_ROOT, &mut found);
+    assert!(
+        !found.is_empty(),
+        "{SHARED_TYPES_SOURCE_ROOT} yielded no source files; the payload classification cannot \
+         see any shared-types struct"
+    );
+    let mut collected = SharedTypeStructs::default();
+    for file in found {
+        collected.visit_file(&parse(&file));
+    }
+    assert!(
+        !collected.structs.is_empty(),
+        "{SHARED_TYPES_SOURCE_ROOT} parsed no struct definitions"
+    );
+    collected.structs
+}
+
+fn path_bearing_types() -> BTreeSet<String> {
+    let structs = shared_type_structs();
+    let mut path_bearing: BTreeSet<String> = structs
+        .iter()
+        .filter(|(_, fields)| fields.iter().any(|field| is_path_bearing_field_name(&field.name)))
+        .map(|(name, _)| name.clone())
+        .collect();
+    loop {
+        let mut grew = false;
+        for (name, fields) in &structs {
+            if path_bearing.contains(name) {
+                continue;
+            }
+            let references_path_bearing = fields.iter().any(|field| {
+                field.type_name.as_ref().is_some_and(|type_name| path_bearing.contains(type_name))
+            });
+            if references_path_bearing {
+                path_bearing.insert(name.clone());
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    path_bearing
+}
+
+fn payload_path_bearing_type(
+    signature: &Signature,
+    path_bearing: &BTreeSet<String>,
+) -> Option<String> {
+    signature.inputs.iter().find_map(|input| match input {
+        syn::FnArg::Typed(typed) => {
+            let type_name = type_last_segment(&typed.ty)?;
+            path_bearing.contains(&type_name).then_some(type_name)
+        }
+        syn::FnArg::Receiver(_) => None,
+    })
+}
+
+fn dispatched_commands(universe: &Universe) -> BTreeSet<String> {
+    universe
+        .commands
+        .iter()
+        .filter(|(_, (_, block))| EngineScan::of_block(block).dispatches)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 #[test]
 fn every_registered_command_resolves_to_the_module_that_defines_it() {
     let universe = universe();
@@ -620,7 +759,9 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let mut chokepoint_sites = 0;
 
     for (name, (signature, block)) in &universe.commands {
-        if takes_repository_path(signature) || name == VIEW_STATE_COMMAND {
+        if takes_repository_path(signature)
+            || SCOPED_TARGET_PAYLOAD_COMMANDS.contains(&name.as_str())
+        {
             scoped.insert(name.clone());
         }
         if EngineScan::of_signature(signature).engine_sites > 0 {
@@ -679,12 +820,64 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
 
     assert!(escaping.is_empty(), "the repository-grant chokepoint is bypassed: {escaping:?}");
+}
 
+#[test]
+fn payload_carried_repository_paths_are_explicitly_classified() {
+    let path_bearing = path_bearing_types();
     assert!(
-        dispatched.contains(VIEW_STATE_COMMAND),
-        "{VIEW_STATE_COMMAND} scopes on view.worktree_path rather than a repo_path parameter; \
-         it must still route through the grant chokepoint"
+        path_bearing.len() >= PATH_BEARING_TYPE_POPULATION_FLOOR,
+        "{} path-bearing shared-types structs found; the floor is \
+         {PATH_BEARING_TYPE_POPULATION_FLOOR}",
+        path_bearing.len()
     );
+
+    let universe = universe();
+    let payload_carrying: BTreeSet<String> = universe
+        .commands
+        .iter()
+        .filter_map(|(name, (signature, _))| {
+            payload_path_bearing_type(signature, &path_bearing).map(|_| name.clone())
+        })
+        .collect();
+    assert!(
+        payload_carrying.len() >= PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR,
+        "{} commands carry a path-bearing payload type; the floor is \
+         {PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR}",
+        payload_carrying.len()
+    );
+
+    let scoped_target: BTreeSet<String> =
+        SCOPED_TARGET_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    let persisted_opaque: BTreeSet<String> =
+        PERSISTED_OPAQUE_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    assert!(
+        scoped_target.is_disjoint(&persisted_opaque),
+        "SCOPED_TARGET_PAYLOAD_COMMANDS and PERSISTED_OPAQUE_PAYLOAD_COMMANDS overlap"
+    );
+
+    let classified: BTreeSet<String> = scoped_target.union(&persisted_opaque).cloned().collect();
+    assert_eq!(
+        payload_carrying, classified,
+        "a command now carries a path-bearing payload without being classified as either \
+         SCOPED_TARGET_PAYLOAD_COMMANDS or PERSISTED_OPAQUE_PAYLOAD_COMMANDS"
+    );
+
+    let dispatched = dispatched_commands(&universe);
+    for name in &scoped_target {
+        assert!(
+            dispatched.contains(name),
+            "{name} carries a scoped-target payload and must route through the repository-grant \
+             chokepoint"
+        );
+    }
+    for name in &persisted_opaque {
+        assert!(
+            !dispatched.contains(name),
+            "{name} carries a persisted-opaque payload and must not be dispatched through the \
+             repository-grant chokepoint"
+        );
+    }
 }
 
 #[test]

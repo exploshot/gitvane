@@ -1,0 +1,178 @@
+import { flushPromises } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+
+import { buildIpcCommands } from '@/tests/harness/ipcHarness'
+import {
+  expectNoClippingAncestor,
+  expectSurfaceStaysMountedAfterActivation,
+  expectTransientStatusSettles,
+} from '@/tests/harness/invariants'
+import { mountRealApp } from '@/tests/harness/mountApp'
+import { REMOTE_CONNECTION_PRESENTATION_COPY } from '@/constants/remoteConnect'
+
+const fixtureData = vi.hoisted(() => {
+  const SESSION = 'session_a_1234567'
+  const INCARNATION = 'incarnation_12345'
+  const GRANT = 'grant_12345678901'
+  const ENDPOINT = `remote://${SESSION.length}-${SESSION}-${INCARNATION}/${GRANT}`
+  const HOST_ALIAS = 'box-96core'
+  const REMOTE_PATH = '/home/ada/project'
+  const HEAD_SHA = 'a'.repeat(40)
+  const signature = { name: 'QA Author', email: 'qa@example.invalid', timestamp: 1_788_512_400, offsetMinutes: 0 }
+  return {
+    SESSION, INCARNATION, GRANT, ENDPOINT, HOST_ALIAS, REMOTE_PATH, HEAD_SHA,
+    COMMITS: [{ sha: HEAD_SHA, parents: [], author: signature, committer: signature, summary: 'Initial commit', body: null }],
+    BRANCHES: [{
+      name: 'main', fullName: 'refs/heads/main', kind: 'localBranch' as const,
+      targetSha: HEAD_SHA, isHead: true, upstream: null, ahead: 0, behind: 0,
+    }],
+    STATUS: { head: 'main', headSha: HEAD_SHA, detached: false, entries: [] },
+  }
+})
+
+const windowEvents = vi.hoisted(() => {
+  const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>()
+  return {
+    listen: (eventName: string, handler: (event: { payload: unknown }) => void) => {
+      const set = handlers.get(eventName) ?? new Set()
+      set.add(handler)
+      handlers.set(eventName, set)
+      return Promise.resolve(() => { handlers.get(eventName)?.delete(handler) })
+    },
+    dispatch: (eventName: string, payload: unknown) => {
+      for (const handler of handlers.get(eventName) ?? []) handler({ payload })
+    },
+  }
+})
+
+vi.mock('@/types/generated/bindings', () => ({
+  commands: buildIpcCommands({
+    getAppSettings: async () => ({
+      status: 'ok',
+      data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } },
+    }),
+    saveAppSettings: async () => ({ status: 'ok', data: null }),
+    saveWorkspaceSession: async () => ({ status: 'ok', data: null }),
+    listSshConfigHosts: async () => ({
+      status: 'ok',
+      data: { schemaVersion: 1, hosts: [{ alias: fixtureData.HOST_ALIAS, hostname: null, user: null, port: null }] },
+    }),
+    registerWindow: async () => ({ status: 'ok', data: null }),
+    closeWindow: async () => ({ status: 'ok', data: null }),
+    connect: async () => ({
+      status: 'ok',
+      data: {
+        schemaVersion: 1,
+        sessionId: fixtureData.SESSION,
+        incarnation: fixtureData.INCARNATION,
+        daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: fixtureData.ENDPOINT, grantId: fixtureData.GRANT, label: 'gitvane' }],
+      },
+    }),
+    getRepositoryChangeToken: async () => ({ status: 'ok', data: 'a'.repeat(40) }),
+    // vi.fn()-wrapped (not a plain arrow, unlike the other overrides here):
+    // the flow later calls mockImplementationOnce on this one to hold a
+    // triggered refresh open and drive invariant 2 deterministically.
+    getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: fixtureData.COMMITS })),
+    listBranches: async () => ({ status: 'ok', data: fixtureData.BRANCHES }),
+    getRepositoryStatus: async () => ({ status: 'ok', data: fixtureData.STATUS }),
+    listWorktrees: async () => ({ status: 'ok', data: [] }),
+  }),
+}))
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: windowEvents.listen }) }))
+
+const { commands } = await import('@/types/generated/bindings')
+const { REMOTE_EVENT_NAME } = await import('@/composables/remoteRepositoryEvents')
+
+const MENU_TRIGGER_SELECTOR = '[data-ui="menu-button.trigger"]'
+const MENU_PANEL_SELECTOR = '[data-ui="menu-button.panel"]'
+const REMOTE_TRIGGER_SELECTOR = '[data-ui="repo-source.remote"]'
+const LIST_STEP_SELECTOR = '[data-ui="remote-connect.list-step"]'
+const HOST_OPTION_SELECTOR = '[data-ui="remote-connect.host-option"]'
+const PATH_INPUT_SELECTOR = '[data-ui="remote-connect.path"]'
+const LABEL_INPUT_SELECTOR = '[data-ui="remote-connect.label"]'
+const SUBMIT_SELECTOR = '[data-ui="remote-connect.submit"]'
+const HEALTH_PILL_SELECTOR = '[data-ui="workspace-tab-health"]'
+
+function invalidatedEvent() {
+  return {
+    schemaVersion: 1,
+    endpoint: fixtureData.ENDPOINT,
+    sessionId: fixtureData.SESSION,
+    incarnation: fixtureData.INCARNATION,
+    event: { type: 'invalidated' as const, epoch: '1', sequence: '1', generation: '1', kind: 'changed' as const },
+  }
+}
+
+describe('remote connect flow, driven through the real App shell', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('opens the topbar menu without ancestor clipping, connects to a host, opens the remote repository, and settles the workspace tab pill after the triggered refresh', async () => {
+    const { wrapper } = mountRealApp()
+    await flushPromises()
+    await nextTick()
+
+    const triggers = wrapper.findAll(MENU_TRIGGER_SELECTOR)
+    expect(triggers).toHaveLength(1)
+    await triggers[0]!.trigger('click')
+    await nextTick()
+
+    const menuPanel = document.querySelector(MENU_PANEL_SELECTOR)
+    if (menuPanel === null) throw new Error('NGG-62: repo-source menu panel did not render')
+    expectNoClippingAncestor(menuPanel)
+    expect(menuPanel.parentElement).toBe(document.body)
+
+    await expectSurfaceStaysMountedAfterActivation({
+      activate: () => {
+        const remoteTrigger = document.querySelector<HTMLButtonElement>(REMOTE_TRIGGER_SELECTOR)
+        if (remoteTrigger === null) throw new Error('NGG-62: "Connect to remote..." menu item did not render')
+        remoteTrigger.click()
+      },
+      locate: () => document.querySelector(LIST_STEP_SELECTOR),
+      settle: () => flushPromises(),
+    })
+
+    const hostOptions = document.querySelectorAll(HOST_OPTION_SELECTOR)
+    expect(hostOptions).toHaveLength(1)
+    expect(hostOptions[0]!.getAttribute('data-host-alias')).toBe(fixtureData.HOST_ALIAS)
+    ;(hostOptions[0] as HTMLElement).click()
+    await nextTick()
+
+    const pathInput = document.querySelector<HTMLInputElement>(PATH_INPUT_SELECTOR)
+    const labelInput = document.querySelector<HTMLInputElement>(LABEL_INPUT_SELECTOR)
+    if (pathInput === null || labelInput === null) throw new Error('NGG-62: details step inputs did not render')
+    pathInput.value = fixtureData.REMOTE_PATH
+    pathInput.dispatchEvent(new Event('input'))
+    labelInput.value = 'gitvane'
+    labelInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const submit = document.querySelector<HTMLButtonElement>(SUBMIT_SELECTOR)
+    if (submit === null) throw new Error('NGG-62: submit button did not render')
+    submit.click()
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+
+    const pills = wrapper.findAll(HEALTH_PILL_SELECTOR)
+    expect(pills).toHaveLength(1)
+    expect(pills[0]!.text()).toBe(REMOTE_CONNECTION_PRESENTATION_COPY.connected)
+
+    let resolveGraph!: (value: Awaited<ReturnType<typeof commands.getCommitGraph>>) => void
+    vi.mocked(commands.getCommitGraph).mockImplementationOnce(() => new Promise(resolve => { resolveGraph = resolve }))
+
+    const resting = await expectTransientStatusSettles({
+      read: () => wrapper.get(HEALTH_PILL_SELECTOR).text(),
+      transient: REMOTE_CONNECTION_PRESENTATION_COPY.syncing,
+      trigger: () => { windowEvents.dispatch(REMOTE_EVENT_NAME, invalidatedEvent()) },
+      settle: () => { resolveGraph({ status: 'ok', data: fixtureData.COMMITS }) },
+    })
+    expect(resting).toBe(REMOTE_CONNECTION_PRESENTATION_COPY.connected)
+
+    wrapper.unmount()
+  })
+})

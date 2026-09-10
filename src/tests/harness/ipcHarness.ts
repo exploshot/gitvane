@@ -1,0 +1,138 @@
+import { vi } from 'vitest'
+
+import type { commands } from '@/types/generated/bindings'
+import type { IpcError } from '@/types/generated/bindings'
+
+// NGG-62: `Commands` is a TYPE QUERY on the real generated bindings module,
+// erased at compile time (the `import type` above never touches the runtime
+// module, so this file never calls real `invoke`). Every command name below
+// is therefore checked against whatever `src/types/generated/bindings.ts`
+// actually exports right now, not a copy of it.
+type Commands = typeof commands
+export type CommandName = keyof Commands
+export type CommandFixture<K extends CommandName> =
+  (...args: Parameters<Commands[K]>) => ReturnType<Commands[K]>
+export type CommandFixtures = { [K in CommandName]: CommandFixture<K> }
+
+export function noFixtureMessage(name: string): string {
+  return `NGG-62: no fixture registered for IPC command "${name}" ` +
+    '(src/tests/harness/ipcHarness.ts) - a missing fixture is a test ' +
+    'failure, not a silent pass'
+}
+
+// A `{status:'error', error}` value is a member of `Result<T, IpcError>`
+// for every T, so this satisfies ANY command's specific return type without
+// an `any`/`as` escape hatch - the mapped type below still forces every key
+// of `Commands` to be present, so a command removed or renamed upstream
+// breaks this file at compile time, and a newly added command is missing a
+// required property until it is listed here.
+function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
+  return vi.fn(async (): Promise<{ status: 'error'; error: IpcError }> => ({
+    status: 'error',
+    error: { code: 'ipc', message: noFixtureMessage(name) },
+  })) as unknown as CommandFixture<K>
+}
+
+const DEFAULT_FIXTURES: CommandFixtures = {
+  connectProvider: notFixtured('connectProvider'),
+  listProviderAccounts: notFixtured('listProviderAccounts'),
+  disconnectProvider: notFixtured('disconnectProvider'),
+  listProviderRepositories: notFixtured('listProviderRepositories'),
+  mapProviderRepository: notFixtured('mapProviderRepository'),
+  listProviderChangeRequests: notFixtured('listProviderChangeRequests'),
+  getProviderReview: notFixtured('getProviderReview'),
+  loadProviderReviewPage: notFixtured('loadProviderReviewPage'),
+  submitProviderReview: notFixtured('submitProviderReview'),
+  getProviderOauthAvailability: notFixtured('getProviderOauthAvailability'),
+  beginProviderSignIn: notFixtured('beginProviderSignIn'),
+  pollProviderSignIn: notFixtured('pollProviderSignIn'),
+  cancelProviderSignIn: notFixtured('cancelProviderSignIn'),
+  getFeedbackKinds: notFixtured('getFeedbackKinds'),
+  submitFeedback: notFixtured('submitFeedback'),
+  getCommitGraph: notFixtured('getCommitGraph'),
+  getCommitIndexStatus: notFixtured('getCommitIndexStatus'),
+  getCommitIndexProgress: notFixtured('getCommitIndexProgress'),
+  getCommitRange: notFixtured('getCommitRange'),
+  getCommitPosition: notFixtured('getCommitPosition'),
+  getCommitGraphPage: notFixtured('getCommitGraphPage'),
+  getJobProgress: notFixtured('getJobProgress'),
+  cancelJob: notFixtured('cancelJob'),
+  listBranches: notFixtured('listBranches'),
+  checkoutBranch: notFixtured('checkoutBranch'),
+  getCommitIdentity: notFixtured('getCommitIdentity'),
+  createCommit: notFixtured('createCommit'),
+  amendCommit: notFixtured('amendCommit'),
+  resetBranch: notFixtured('resetBranch'),
+  revertCommit: notFixtured('revertCommit'),
+  applyHistoryEdit: notFixtured('applyHistoryEdit'),
+  previewDestructiveOperation: notFixtured('previewDestructiveOperation'),
+  createBranch: notFixtured('createBranch'),
+  deleteBranch: notFixtured('deleteBranch'),
+  renameBranch: notFixtured('renameBranch'),
+  createTag: notFixtured('createTag'),
+  listRemotes: notFixtured('listRemotes'),
+  fetchRemote: notFixtured('fetchRemote'),
+  pushBranch: notFixtured('pushBranch'),
+  pullBranch: notFixtured('pullBranch'),
+  getRepositoryStatus: notFixtured('getRepositoryStatus'),
+  getRepositoryChangeToken: notFixtured('getRepositoryChangeToken'),
+  watchRepository: notFixtured('watchRepository'),
+  unwatchRepository: notFixtured('unwatchRepository'),
+  listSubmodules: notFixtured('listSubmodules'),
+  inspectSubmodule: notFixtured('inspectSubmodule'),
+  getDiff: notFixtured('getDiff'),
+  listDiffFiles: notFixtured('listDiffFiles'),
+  getDiffFile: notFixtured('getDiffFile'),
+  getDiffFileStats: notFixtured('getDiffFileStats'),
+  getDiffContext: notFixtured('getDiffContext'),
+  readWorkingFile: notFixtured('readWorkingFile'),
+  saveWorkingFile: notFixtured('saveWorkingFile'),
+  stageFile: notFixtured('stageFile'),
+  ignoreFile: notFixtured('ignoreFile'),
+  openWorkdirFile: notFixtured('openWorkdirFile'),
+  revealWorkdirFile: notFixtured('revealWorkdirFile'),
+  unstageFile: notFixtured('unstageFile'),
+  stageHunk: notFixtured('stageHunk'),
+  unstageHunk: notFixtured('unstageHunk'),
+  discardHunk: notFixtured('discardHunk'),
+  applyPatch: notFixtured('applyPatch'),
+  buildRebasePlan: notFixtured('buildRebasePlan'),
+  parseRebasePlan: notFixtured('parseRebasePlan'),
+  executeRebasePlan: notFixtured('executeRebasePlan'),
+  continueRebasePlan: notFixtured('continueRebasePlan'),
+  listRebaseRecoveries: notFixtured('listRebaseRecoveries'),
+  abortRebase: notFixtured('abortRebase'),
+  getMergeConflicts: notFixtured('getMergeConflicts'),
+  resolveMergeConflicts: notFixtured('resolveMergeConflicts'),
+  listWorktrees: notFixtured('listWorktrees'),
+  addWorktree: notFixtured('addWorktree'),
+  removeWorktree: notFixtured('removeWorktree'),
+  removeWorktreeWithBranch: notFixtured('removeWorktreeWithBranch'),
+  setWorktreeLock: notFixtured('setWorktreeLock'),
+  pruneWorktrees: notFixtured('pruneWorktrees'),
+  getWorktreeState: notFixtured('getWorktreeState'),
+  getWorktreeViewState: notFixtured('getWorktreeViewState'),
+  saveWorktreeViewState: notFixtured('saveWorktreeViewState'),
+  getAppSettings: notFixtured('getAppSettings'),
+  saveAppSettings: notFixtured('saveAppSettings'),
+  getWorkspaceSession: notFixtured('getWorkspaceSession'),
+  saveWorkspaceSession: notFixtured('saveWorkspaceSession'),
+  getStoreIdentity: notFixtured('getStoreIdentity'),
+  getApplicationIdentity: notFixtured('getApplicationIdentity'),
+  openRepository: notFixtured('openRepository'),
+  listRepositoryGrants: notFixtured('listRepositoryGrants'),
+  revokeRepositoryGrant: notFixtured('revokeRepositoryGrant'),
+  registerWindow: notFixtured('registerWindow'),
+  connect: notFixtured('connect'),
+  closeWindow: notFixtured('closeWindow'),
+  listSshConfigHosts: notFixtured('listSshConfigHosts'),
+}
+
+// NGG-62: population floor independent of DEFAULT_FIXTURES itself - see
+// src/tests/harness/__tests__/ipcHarness.spec.ts for the runtime population
+// assertion against the real generated bindings module (not this literal).
+export const KNOWN_COMMAND_COUNT_FLOOR = 20
+
+export function buildIpcCommands(overrides: Partial<CommandFixtures> = {}): CommandFixtures {
+  return { ...DEFAULT_FIXTURES, ...overrides }
+}

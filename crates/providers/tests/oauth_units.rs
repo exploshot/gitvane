@@ -5,7 +5,8 @@ use providers::oauth::config::{
     availability, client_id_variable, domain_kind, scopes_for, wire_kind, OAuthClientConfig,
     GITHUB_CLIENT_ID_VARIABLE, GITHUB_DEVICE_CODE_URL, GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES,
     GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL, GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES,
-    GITLAB_REDIRECT_URI, GITLAB_SCOPES, GITLAB_TOKEN_URL, MAX_CLIENT_ID_BYTES,
+    GITLAB_REDIRECT_URI, GITLAB_REGISTERED_CLIENT_ID, GITLAB_SCOPES, GITLAB_TOKEN_URL,
+    MAX_CLIENT_ID_BYTES,
 };
 use providers::oauth::form::{encode_form, endpoint, MAX_OAUTH_REQUEST_BYTES};
 use providers::oauth::grant::{parse_scopes, provider_error_code, GrantedToken, MAX_SCOPE_COUNT};
@@ -15,7 +16,6 @@ use providers::oauth::secret::{
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use shared_errors::Error;
 use shared_types::provider::{ProviderOAuthGrant, ProviderScopeProfile};
 
 const ACCESS: &str = "fixture-access-never-live";
@@ -71,6 +71,8 @@ fn availability_describes_both_providers() {
     assert_eq!(gitlab.grant, ProviderOAuthGrant::AuthorizationCodePkce);
     assert!(!github.scopes.is_empty() && !gitlab.scopes.is_empty());
     assert_eq!(gitlab.read_only_scopes, vec!["read_api".to_owned()]);
+    assert!(github.configured && gitlab.configured);
+    assert!(github.configuration_error.is_none() && gitlab.configuration_error.is_none());
 }
 
 #[test]
@@ -407,16 +409,49 @@ fn registered_github_default_matches_the_ngg_200_oauth_app_registration() {
 }
 
 #[test]
-fn gitlab_has_no_compiled_in_default_and_stays_unconfigured_without_registration() {
-    use providers::oauth::config::{not_configured_detail, resolve_client_id};
-    let result = resolve_client_id(ProviderKind::GitLab, Err(std::env::VarError::NotPresent), None);
-    match result {
-        Err(Error::Provider { detail, .. }) => {
-            assert_eq!(detail, not_configured_detail(ProviderKind::GitLab))
-        }
-        Ok(_) => panic!("expected NOT_CONFIGURED_GITLAB provider error, got a configured client"),
-        Err(other) => panic!("expected NOT_CONFIGURED_GITLAB provider error, got {other:?}"),
-    }
+fn gitlab_client_id_resolution_order_is_runtime_then_build_then_default() {
+    use providers::oauth::config::resolve_client_id;
+    let runtime_wins = resolve_client_id(
+        ProviderKind::GitLab,
+        Ok("runtime-client".to_owned()),
+        Some("build-client"),
+    )
+    .unwrap();
+    assert_eq!(runtime_wins.client_id(), "runtime-client");
+
+    let build_wins = resolve_client_id(
+        ProviderKind::GitLab,
+        Err(std::env::VarError::NotPresent),
+        Some("build-client"),
+    )
+    .unwrap();
+    assert_eq!(build_wins.client_id(), "build-client");
+
+    let default_wins =
+        resolve_client_id(ProviderKind::GitLab, Err(std::env::VarError::NotPresent), None).unwrap();
+    assert_eq!(default_wins.client_id(), GITLAB_REGISTERED_CLIENT_ID);
+}
+
+#[test]
+fn gitlab_blank_build_value_falls_through_to_the_registered_default_when_runtime_is_absent() {
+    use providers::oauth::config::resolve_client_id;
+    let absent_runtime_empty_build =
+        resolve_client_id(ProviderKind::GitLab, Err(std::env::VarError::NotPresent), Some(""))
+            .unwrap();
+    assert_eq!(absent_runtime_empty_build.client_id(), GITLAB_REGISTERED_CLIENT_ID);
+
+    let absent_runtime_whitespace_build =
+        resolve_client_id(ProviderKind::GitLab, Err(std::env::VarError::NotPresent), Some("   "))
+            .unwrap();
+    assert_eq!(absent_runtime_whitespace_build.client_id(), GITLAB_REGISTERED_CLIENT_ID);
+}
+
+#[test]
+fn registered_gitlab_default_matches_the_ngg_200_oauth_app_registration() {
+    assert_eq!(
+        GITLAB_REGISTERED_CLIENT_ID,
+        "c41085f0d8ce283bd83d9420b4ffb08ba953383578e6d3e6aef30b654ab7c9bc"
+    );
 }
 
 struct StatusTransport(reqwest::StatusCode, serde_json::Value);

@@ -12,6 +12,10 @@ pub const GITLAB_CLIENT_ID_VARIABLE: &str = "GITVANE_GITLAB_CLIENT_ID";
 // Registered GitVane GitHub OAuth App client ID, see NGG-200.
 pub const GITHUB_REGISTERED_CLIENT_ID: &str = "Ov23li2yX3NP5zLS3onW";
 
+// Registered GitVane GitLab.com application ID, see NGG-200.
+pub const GITLAB_REGISTERED_CLIENT_ID: &str =
+    "c41085f0d8ce283bd83d9420b4ffb08ba953383578e6d3e6aef30b654ab7c9bc";
+
 pub const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 pub const GITHUB_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 pub const GITHUB_VERIFICATION_URL: &str = "https://github.com/login/device";
@@ -31,8 +35,6 @@ pub const GITLAB_READ_ONLY_SCOPES: [&str; 1] = ["read_api"];
 pub const MAX_CLIENT_ID_BYTES: usize = 255;
 
 const INVALID_CLIENT_ID: &str = "provider OAuth client identifier is invalid";
-const NOT_CONFIGURED_GITHUB: &str = "GitHub sign-in is not configured for this build";
-const NOT_CONFIGURED_GITLAB: &str = "GitLab sign-in is not configured for this build";
 
 const BUILD_GITHUB_CLIENT_ID: Option<&str> = option_env!("GITVANE_GITHUB_CLIENT_ID");
 const BUILD_GITLAB_CLIENT_ID: Option<&str> = option_env!("GITVANE_GITLAB_CLIENT_ID");
@@ -94,13 +96,6 @@ pub fn client_id_variable(kind: ProviderKind) -> &'static str {
     }
 }
 
-pub fn not_configured_detail(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitHub => NOT_CONFIGURED_GITHUB,
-        ProviderKind::GitLab => NOT_CONFIGURED_GITLAB,
-    }
-}
-
 pub fn availability() -> ProviderOAuthAvailability {
     ProviderOAuthAvailability {
         providers: [ProviderKind::GitHub, ProviderKind::GitLab]
@@ -109,7 +104,6 @@ pub fn availability() -> ProviderOAuthAvailability {
                 let configured = OAuthClientConfig::resolve(kind);
                 let (configured, configuration_error) = match configured {
                     Ok(_) => (true, None),
-                    Err(Error::Provider { detail, .. }) => (false, Some(detail)),
                     Err(_) => (false, Some(INVALID_CLIENT_ID.to_owned())),
                 };
                 ProviderOAuthProviderAvailability {
@@ -176,13 +170,7 @@ pub fn resolve_client_id(
     if let Some(raw) = non_blank(build) {
         return OAuthClientConfig::new(kind, raw);
     }
-    match default_client_id(kind) {
-        Some(default) => OAuthClientConfig::new(kind, default),
-        None => Err(Error::Provider {
-            provider: kind.label().to_owned(),
-            detail: not_configured_detail(kind).to_owned(),
-        }),
-    }
+    OAuthClientConfig::new(kind, default_client_id(kind))
 }
 
 fn non_blank(value: Option<&str>) -> Option<&str> {
@@ -196,9 +184,9 @@ fn build_client_id(kind: ProviderKind) -> Option<&'static str> {
     }
 }
 
-fn default_client_id(kind: ProviderKind) -> Option<&'static str> {
+fn default_client_id(kind: ProviderKind) -> &'static str {
     match kind {
-        ProviderKind::GitHub => Some(GITHUB_REGISTERED_CLIENT_ID),
-        ProviderKind::GitLab => None,
+        ProviderKind::GitHub => GITHUB_REGISTERED_CLIENT_ID,
+        ProviderKind::GitLab => GITLAB_REGISTERED_CLIENT_ID,
     }
 }

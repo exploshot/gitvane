@@ -7,6 +7,7 @@ pub mod gitlab;
 pub mod oauth;
 pub mod transport;
 mod wire;
+pub mod youtrack;
 
 use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, RemoteIdentity, RemoteIntent, RemoteScheme,

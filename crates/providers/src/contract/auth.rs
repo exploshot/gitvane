@@ -50,6 +50,14 @@ impl ApiToken {
         Ok(Self(bytes))
     }
 
+    pub(crate) fn bearer_header_value(&self) -> Result<HeaderValue> {
+        self.header_value(BEARER_PREFIX)
+    }
+
+    pub(crate) fn expose_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     fn header_value(&self, prefix: &str) -> Result<HeaderValue> {
         let mut raw = Vec::with_capacity(prefix.len() + self.0.len());
         raw.extend_from_slice(prefix.as_bytes());

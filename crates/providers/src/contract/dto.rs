@@ -204,14 +204,6 @@ impl<T> WriteOutcome<T> {
     pub fn uncertain() -> Self {
         Self::Uncertain { detail: UNCERTAIN_WRITE.to_owned() }
     }
-
-    pub fn confirmed(&self) -> Option<&T> {
-        match self {
-            Self::Confirmed(value) => Some(value),
-            Self::ConfirmedWithFault { value, .. } => Some(value),
-            Self::Uncertain { .. } => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

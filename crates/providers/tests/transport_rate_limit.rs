@@ -360,11 +360,11 @@ fn an_expired_cool_off_stops_limiting() {
         )
         .unwrap();
     let recovered = ledger
-        .observe(&account, StatusCode::OK, &headers(&[("x-ratelimit-remaining", "10")]), &at(31))
+        .observe(&account, StatusCode::OK, &headers(&[("x-ratelimit-remaining", "10")]), &at(61))
         .unwrap();
     assert_eq!(recovered.status, RateLimitStatus::Available { remaining: Some(10) });
     assert_eq!(
-        ledger.verdict(&account, &at(31)).unwrap().status,
+        ledger.verdict(&account, &at(61)).unwrap().status,
         RateLimitStatus::Available { remaining: Some(10) }
     );
 }

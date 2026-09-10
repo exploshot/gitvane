@@ -373,10 +373,14 @@ fn a_structural_timeout_outranks_a_text_marker_carried_by_the_request_url() {
 
 #[tokio::test]
 async fn a_mid_flight_failure_is_not_classified_from_the_request_url() {
+    use std::io::Read;
+
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
-        if let Ok((stream, _)) = listener.accept() {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut request_bytes = [0u8; 1024];
+            let _ = stream.read(&mut request_bytes);
             drop(stream);
         }
     });

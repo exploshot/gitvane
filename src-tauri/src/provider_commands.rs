@@ -1154,6 +1154,8 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
         web_url: value.web_url,
     }
 }
+const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
+
 fn receipt<T>(
     outcome: domain::WriteOutcome<T>,
     id: impl FnOnce(T) -> String,
@@ -1162,12 +1164,12 @@ fn receipt<T>(
         domain::WriteOutcome::Confirmed(value) => ProviderReviewReceipt {
             confirmed: true,
             receipt_id: Some(id(value)),
-            detail: "The provider confirmed the review.".into(),
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}."),
         },
         domain::WriteOutcome::ConfirmedWithFault { value, fault } => ProviderReviewReceipt {
             confirmed: true,
             receipt_id: Some(id(value)),
-            detail: format!("The provider confirmed the review; {fault}"),
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}; {fault}"),
         },
         domain::WriteOutcome::Uncertain { detail } => {
             ProviderReviewReceipt { confirmed: false, receipt_id: None, detail }

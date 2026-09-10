@@ -56,6 +56,8 @@ const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
 const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
 const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
+const READ_POST_COMMIT_FAULT: &str =
+    "the response was received but the rate-limit ledger could not record it";
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -350,10 +352,13 @@ impl ApiClient {
         url: Url,
         body: Option<Vec<u8>>,
     ) -> Result<HttpResponse> {
-        self.attempt(method, url, body)
-            .await
-            .map(|attempted| attempted.response)
-            .map_err(|refused| refused.error)
+        let attempted = self.attempt(method, url, body).await.map_err(|refused| refused.error)?;
+        match attempted.post_commit_fault {
+            Some(fault) => {
+                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault))
+            }
+            None => Ok(attempted.response),
+        }
     }
 
     async fn attempt(
@@ -411,17 +416,14 @@ impl ApiClient {
                 }
             };
             delivery = status_delivery(response.status);
-            if response.status.is_success() {
+            let Some(failure) = classify_status(response.status, &response.headers) else {
                 let post_commit_fault =
                     self.observe_delivery(response.status, &response.headers).err();
                 return Ok(Attempted { response, post_commit_fault });
-            }
+            };
             let verdict = self
                 .observe_delivery(response.status, &response.headers)
                 .map_err(|error| refused(error, delivery))?;
-            let Some(failure) = classify_status(response.status, &response.headers) else {
-                return Ok(Attempted::clean(response));
-            };
             if !failure.retryable() {
                 return Ok(Attempted::clean(response));
             }
@@ -563,6 +565,13 @@ fn confirmed_outcome(value: Value, post_commit_fault: Option<Error>) -> WriteOut
     match post_commit_fault {
         Some(error) => WriteOutcome::ConfirmedWithFault { value, fault: error.to_string() },
         None => WriteOutcome::Confirmed(value),
+    }
+}
+
+fn read_post_commit_fault(provider: &str, fault: &Error) -> Error {
+    Error::Provider {
+        provider: provider.to_string(),
+        detail: format!("{READ_POST_COMMIT_FAULT}: {fault}"),
     }
 }
 

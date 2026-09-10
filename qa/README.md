@@ -21,9 +21,12 @@ with `{ code: 'ipc', message: '...' }` until reset. Reset clears the log and for
 failures and restores the dialog path; it does not reset Vue state. Click Open
 again to reload. A null dialog path simulates cancellation.
 
-Fixtures cover `get_commit_graph`, `list_branches`, `get_repository_status`, and
-`plugin:dialog|open`. Every other command rejects with an IpcError naming the
-missing fixture. Mutations have no simulated success or filesystem effects.
+Every command registered in `src-tauri/src/lib.rs`'s `collect_commands!` has a
+literal fixture, plus `plugin:dialog|open`; `src/tests/qaIpcMock.spec.ts`
+proves the two sets match. `get_commit_graph`, `list_branches` and
+`get_repository_status` carry realistic graph/branch/status data; the rest
+resolve minimal valid values. A command with no fixture rejects with an
+IpcError naming it; mutations have no simulated filesystem effects.
 
 The Vite plugin exists only for `command === 'serve' && mode === 'qa'`.
 It inserts the mock module before the app module. Builds, including QA-mode

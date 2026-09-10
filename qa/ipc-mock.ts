@@ -1,4 +1,66 @@
-import type { BranchRef, CommitNode, IpcError, RepositoryStatus } from '../src/types/generated/bindings'
+import type {
+  AgentWorktreeLease,
+  AppSettings,
+  ApplicationIdentity,
+  BranchRef,
+  CheckoutOutcome,
+  CommitIdentity,
+  CommitNode,
+  CommitOutcome,
+  CommitRange,
+  DiffFile,
+  DiffFileStats,
+  DiffFileSummary,
+  DiffLine,
+  FeedbackKind,
+  FeedbackReceipt,
+  FetchOutcome,
+  GraphPage,
+  HistoryIndexStatus,
+  IpcError,
+  JobProgress,
+  MergeConflict,
+  OperationConsequence,
+  PatchApplyOutcome,
+  ProviderAccount,
+  ProviderAccountListing,
+  ProviderChangedFile,
+  ProviderChangeRequest,
+  ProviderCheck,
+  ProviderOAuthAvailability,
+  ProviderRepository,
+  ProviderReviewComment,
+  ProviderReviewDetail,
+  ProviderReviewPage,
+  ProviderReviewReceipt,
+  ProviderSignInStatus,
+  PullOutcome,
+  PushOutcome,
+  RebaseExecution,
+  RebasePlan,
+  RebaseRecovery,
+  RebaseRecoveryListing,
+  RemoteConnectionCatalog,
+  RemoteDeploymentConsentGrant,
+  RemoteDeploymentConsentList,
+  RemoteDeploymentConsentRequest,
+  RemoteDirectoryListing,
+  RemoteEntry,
+  RepositoryGrantList,
+  RepositoryStatus,
+  RepositoryWatchSubscription,
+  SshConfigHosts,
+  StoreIdentity,
+  SubmoduleEntry,
+  SubmoduleInspection,
+  SubmoduleListing,
+  TagCreateOutcome,
+  Worktree,
+  WorktreeState,
+  WorktreeViewRead,
+  WorkingFileRead,
+  WorkingFileSave,
+} from '../src/types/generated/bindings'
 
 const QA_MODE = 'qa'
 const DEFAULT_PATH = '/qa/gitvane'
@@ -33,6 +95,45 @@ const status: RepositoryStatus = {
     indexStatus: 'unmodified', worktreeStatus: 'modified' }],
 }
 
+function emptyPage<T>(): { items: T[]; nextCursor: string | null } {
+  return { items: [], nextCursor: null }
+}
+function commitOutcome(): CommitOutcome {
+  return { commitOid: HEAD_SHA }
+}
+function rebaseExecution(): RebaseExecution {
+  return { sequencerHeadOid: HEAD_SHA, appliedStepCount: 0, pause: null }
+}
+function rebasePlan(): RebasePlan {
+  return { upstreamOid: ROOT_SHA, headOid: HEAD_SHA, steps: [] }
+}
+function worktreeState(): WorktreeState {
+  return {
+    worktree: { path: DEFAULT_PATH, branchName: MAIN_BRANCH, headOid: HEAD_SHA, locked: false, prunable: false },
+    isCurrent: true,
+    status,
+  }
+}
+function providerSignInStatus(): ProviderSignInStatus {
+  return {
+    attemptId: '', kind: 'gitHub', state: 'idle', verificationUrl: null, userCode: null,
+    expiresInSeconds: null, pollIntervalSeconds: null, account: null, failure: null,
+  }
+}
+function providerChangeRequest(): ProviderChangeRequest {
+  return {
+    id: '', number: 0, title: '', body: '', state: 'open', draft: false, author: '',
+    sourceBranch: '', targetBranch: '', headOid: HEAD_SHA, baseOid: null, fromFork: false,
+    webUrl: '', updatedAt: '',
+  }
+}
+function submoduleEntry(): SubmoduleEntry {
+  return {
+    path: '', metadata: { kind: 'undeclared' }, headPin: { kind: 'unborn' },
+    indexPin: { kind: 'absent' }, presence: { kind: 'missing' },
+  }
+}
+
 type InvokeArgs = Record<string, unknown> | undefined
 type Callback = (value: unknown) => void
 const log: { command: string; args: InvokeArgs }[] = []
@@ -40,7 +141,7 @@ const failures = new Map<string, IpcError>()
 const callbacks = new Map<number, Callback>()
 let callbackId = 0
 
-const control = {
+export const control = {
   log,
   dialogPath: DEFAULT_PATH as string | null,
   fail(command: string) {
@@ -53,20 +154,184 @@ const control = {
   },
 }
 
-const fixtures: Record<string, () => unknown> = {
+export function noFixtureMessage(command: string): string {
+  return `${NO_FIXTURE}: ${command}`
+}
+
+export const fixtures: Record<string, () => unknown> = {
+  connect_provider: (): ProviderAccount => ({
+    connectionId: '', kind: 'gitHub', deployment: 'cloud', accountId: '', login: '',
+    apiOrigin: '', webOrigin: '', serverVersion: null,
+  }),
+  list_provider_accounts: (): ProviderAccountListing => ({ accounts: [], unavailable: [] }),
+  disconnect_provider: (): null => null,
+  list_provider_repositories: () => emptyPage<ProviderRepository>(),
+  map_provider_repository: (): ProviderRepository => ({
+    connectionId: '', remoteId: '', fullPath: '', webUrl: '', canWrite: false,
+  }),
+  list_provider_change_requests: () => emptyPage<ProviderChangeRequest>(),
+  get_provider_review: (): ProviderReviewDetail => ({
+    request: providerChangeRequest(),
+    files: emptyPage<ProviderChangedFile>(),
+    comments: emptyPage<ProviderReviewComment>(),
+    checks: emptyPage<ProviderCheck>(),
+    statuses: emptyPage<ProviderCheck>(),
+    actions: [],
+    diagnostics: [],
+  }),
+  load_provider_review_page: (): ProviderReviewPage => ({ kind: 'files', page: emptyPage<ProviderChangedFile>() }),
+  submit_provider_review: (): ProviderReviewReceipt => ({ confirmed: false, receiptId: null, detail: '' }),
+  get_provider_oauth_availability: (): ProviderOAuthAvailability => ({ providers: [] }),
+  begin_provider_sign_in: providerSignInStatus,
+  poll_provider_sign_in: providerSignInStatus,
+  cancel_provider_sign_in: providerSignInStatus,
+  open_provider_sign_in_verification: (): null => null,
+  get_feedback_kinds: (): FeedbackKind[] => [],
+  submit_feedback: (): FeedbackReceipt => ({ issueId: '' }),
   get_commit_graph: () => commits,
+  get_commit_index_status: (): HistoryIndexStatus => ({
+    snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
+  }),
+  get_commit_index_progress: (): HistoryIndexStatus => ({
+    snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
+  }),
+  get_commit_range: (): CommitRange => ({
+    snapshot: HEAD_SHA, start: 0, nodes: commits, indexedCount: commits.length, isComplete: true,
+  }),
+  get_commit_position: (): null => null,
+  get_commit_graph_page: (): GraphPage => ({
+    snapshotId: HEAD_SHA, nodes: commits, nextCursor: null, hasMore: false, truncation: null,
+  }),
+  get_job_progress: (): JobProgress => ({
+    job: { queryKey: '', sequence: 0 }, phase: { kind: 'succeeded' }, completedUnits: 0, totalUnits: null,
+  }),
+  cancel_job: (): JobProgress => ({
+    job: { queryKey: '', sequence: 0 },
+    phase: { kind: 'cancelled', reason: 'requestedByUser', point: 'beforeExecution' },
+    completedUnits: 0,
+    totalUnits: null,
+  }),
   list_branches: () => branches,
+  checkout_branch: (): CheckoutOutcome => ({ headOid: HEAD_SHA, branchName: MAIN_BRANCH, refusalReason: null }),
+  get_commit_identity: (): null => null,
+  create_commit: commitOutcome,
+  amend_commit: commitOutcome,
+  reset_branch: commitOutcome,
+  revert_commit: commitOutcome,
+  apply_history_edit: rebaseExecution,
+  preview_destructive_operation: (): OperationConsequence => ({
+    operation: { kind: 'resetHard', branch_name: MAIN_BRANCH, target_oid: HEAD_SHA },
+    discardedCommits: [], deletedRefs: [], discardedPaths: [], changedPaths: [],
+    removedWorktreePaths: [], truncated: false, blockers: [],
+  }),
+  create_branch: (): null => null,
+  delete_branch: (): null => null,
+  rename_branch: (): null => null,
+  create_tag: (): TagCreateOutcome => ({ tagName: '', tagOid: HEAD_SHA, targetOid: HEAD_SHA, annotated: false }),
+  list_remotes: (): RemoteEntry[] => [],
+  fetch_remote: (): FetchOutcome => ({ remoteName: '', updates: [] }),
+  push_branch: (): PushOutcome => ({ remoteName: '', branchName: MAIN_BRANCH, localOid: HEAD_SHA, advertisedRemoteOid: null }),
+  pull_branch: (): PullOutcome => ({
+    branchName: null, remoteName: null, upstreamRef: null, previousOid: null, targetOid: null,
+    headOid: null, status: 'upToDate', refusalReason: null, rebase: null,
+  }),
   get_repository_status: () => status,
+  get_repository_change_token: (): string => '',
+  watch_repository: (): RepositoryWatchSubscription => ({
+    subscription: 0, repoPath: DEFAULT_PATH, generation: 0, watchedDirectories: 0,
+  }),
+  unwatch_repository: (): null => null,
+  list_submodules: (): SubmoduleListing => ({ entries: [], truncation: null, issues: [] }),
+  inspect_submodule: (): SubmoduleInspection => ({ entry: submoduleEntry(), checkout: { kind: 'missing' } }),
+  get_diff: (): DiffFile[] => [],
+  list_diff_files: (): DiffFileSummary[] => [],
+  get_diff_file: (): DiffFile => ({
+    context: null, contextUnavailableReason: null, oldPath: null, newPath: null,
+    status: 'modified', binary: false, hunks: [],
+  }),
+  get_diff_file_stats: (): DiffFileStats[] => [],
+  get_diff_context: (): DiffLine[] => [],
+  read_working_file: (): WorkingFileRead => ({ kind: 'unavailable', path: '', reason: 'missing' }),
+  save_working_file: (): WorkingFileSave => ({
+    path: '', version: { scope: '', identity: '', blobOid: HEAD_SHA, mode: 0 },
+  }),
+  stage_file: (): null => null,
+  ignore_file: (): null => null,
+  open_workdir_file: (): null => null,
+  reveal_workdir_file: (): null => null,
+  unstage_file: (): null => null,
+  stage_hunk: (): null => null,
+  unstage_hunk: (): null => null,
+  discard_hunk: (): null => null,
+  apply_patch: (): PatchApplyOutcome => ({ appliedPaths: [], conflictedPaths: [], skippedPaths: [] }),
+  build_rebase_plan: rebasePlan,
+  parse_rebase_plan: rebasePlan,
+  execute_rebase_plan: rebaseExecution,
+  continue_rebase_plan: rebaseExecution,
+  list_rebase_recoveries: (): RebaseRecoveryListing => ({ entries: [] }),
+  abort_rebase: (): RebaseRecovery => ({
+    plan: rebasePlan(), execution: rebaseExecution(), phase: 'aborted',
+    canContinue: false, canAbort: false, detail: '',
+  }),
+  get_merge_conflicts: (): MergeConflict[] => [],
+  resolve_merge_conflicts: (): null => null,
+  list_worktrees: (): Worktree[] => [],
+  add_worktree: worktreeState,
+  remove_worktree: worktreeState,
+  remove_worktree_with_branch: worktreeState,
+  set_worktree_lock: worktreeState,
+  prune_worktrees: (): Worktree[] => [],
+  list_agent_worktree_leases: (): AgentWorktreeLease[] => [],
+  break_agent_worktree_lease: (): null => null,
+  get_worktree_state: worktreeState,
+  get_worktree_view_state: (): WorktreeViewRead => ({ state: null, recovery: null }),
+  save_worktree_view_state: (): null => null,
+  get_app_settings: (): AppSettings => ({
+    general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
+  }),
+  save_app_settings: (): null => null,
+  get_workspace_session: (): null => null,
+  save_workspace_session: (): null => null,
+  get_store_identity: (): StoreIdentity => ({
+    fileName: 'state.redb', schemaVersion: 6, commitGraphCacheRows: commits.length,
+    worktreeViewStateRows: 0, appSettingsRows: 1, workspaceSessionRows: 1,
+  }),
+  get_application_identity: (): ApplicationIdentity => ({ name: 'GitVane', version: '0.0.0-qa' }),
+  open_repository: (): null => null,
+  list_repository_grants: (): RepositoryGrantList => ({ grants: [], unreadableCount: 0 }),
+  revoke_repository_grant: (): boolean => false,
+  register_window: (): null => null,
+  connect: (): RemoteConnectionCatalog => ({
+    schemaVersion: 0, sessionId: '', incarnation: '', daemonVersion: '', repositories: [],
+  }),
+  close_window: (): null => null,
+  list_ssh_config_hosts: (): SshConfigHosts => ({ schemaVersion: 0, hosts: [] }),
+  list_remote_directory: (): RemoteDirectoryListing => ({
+    schemaVersion: 0, path: '', entries: [], truncated: false,
+  }),
+  prepare_remote_deployment_consent: (): RemoteDeploymentConsentRequest => ({
+    schemaVersion: 0, host: '', user: null, port: 0, remoteStagingPath: '',
+    remoteExecutableName: '', remoteRuntimePath: '', artifacts: [],
+    runsAsInvokingSshUser: false, stagingRemovedAfterLaunch: false,
+    stagingMayRemainAfterInterruptedUpload: false,
+  }),
+  grant_remote_deployment_consent: (): RemoteDeploymentConsentGrant => ({
+    schemaVersion: 0, host: '', user: null, port: 0, artifacts: [], grantedAtUnixSeconds: 0,
+  }),
+  revoke_remote_deployment_consent: (): boolean => false,
+  list_remote_deployment_consent: (): RemoteDeploymentConsentList => ({
+    schemaVersion: 0, grants: [], unreadableCount: 0,
+  }),
   'plugin:dialog|open': () => control.dialogPath,
 }
 
-const internals = {
+export const internals = {
   async invoke(command: string, args?: Record<string, unknown>) {
     log.push({ command, args: structuredClone(args) })
     const failure = failures.get(command)
     if (failure) throw structuredClone(failure)
     if (!Object.hasOwn(fixtures, command)) {
-      throw { code: 'ipc', message: `${NO_FIXTURE}: ${command}` } satisfies IpcError
+      throw { code: 'ipc', message: noFixtureMessage(command) } satisfies IpcError
     }
     return structuredClone(fixtures[command]())
   },

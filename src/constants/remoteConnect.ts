@@ -199,6 +199,9 @@ export const REMOTE_CONNECT_COPY = {
   pickerRepositoryBadge: 'Git repository',
   pickerFailurePrefix: 'Could not list this directory:',
   pickerHiddenEntriesHint: 'Files and symlinks are not shown here — type the exact path if you need one.',
+  // see NGG-277: shown only when connectFailure.code is consentMissing or
+  // consentArtifactUnapproved - opens the approval modal instead of dead-ending.
+  reviewApproval: 'Review & approve…',
 } as const
 
 export function remoteDirectoryCurrentPathLabel(path: string | null): string {
@@ -210,8 +213,8 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   inputTooLarge: 'The connection request was too large.',
   unsupportedHost: "This remote host's processor architecture isn't supported yet — GitVane currently connects only to 64-bit Linux (x86_64) hosts.",
   // see NGG-277: consent is scoped per host+artifact sha256 - keep these
-  // three distinct. No consent-granting UI exists yet (a later pass), so
-  // none names an action the user cannot take from this dialog today.
+  // three distinct. consentMissing/consentArtifactUnapproved surface an
+  // approval action in GcRemoteConnectDialog; consentUnreadable does not.
   consentMissing: 'This host needs your approval before GitVane can deploy its remote daemon to it.',
   consentArtifactUnapproved: 'Your earlier approval for this host was for a different GitVane daemon build, so it no longer covers this one.',
   consentUnreadable: 'The recorded approval for this host could not be read.',

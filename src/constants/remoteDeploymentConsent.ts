@@ -1,0 +1,102 @@
+import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
+
+// see NGG-277: mirrors crates/shared-types/src/remote_consent.rs
+// REMOTE_CONSENT_SCHEMA_VERSION, a distinct wire schema from remote connect.
+export const REMOTE_CONSENT_SCHEMA_VERSION = 1
+
+export function buildRemoteDeploymentTarget(destination: { host: string; user: string; port: number }): RemoteDeploymentTarget {
+  return {
+    schemaVersion: REMOTE_CONSENT_SCHEMA_VERSION,
+    host: destination.host,
+    user: destination.user.length > 0 ? destination.user : null,
+    port: destination.port,
+  }
+}
+
+export function remoteDeploymentConsentKey(target: Pick<RemoteDeploymentTarget, 'host' | 'user' | 'port'>): string {
+  return `${target.host}|${target.user ?? ''}|${target.port}`
+}
+
+const SHA256_DISPLAY_PREFIX_CHARS = 12
+const SHA256_DISPLAY_SUFFIX_CHARS = 8
+
+// see NGG-277: the full digest is the thing being approved - this only
+// shortens what is SHOWN, the copy button and title attribute still carry
+// the complete value.
+export function truncatedSha256(value: string): string {
+  if (value.length <= SHA256_DISPLAY_PREFIX_CHARS + SHA256_DISPLAY_SUFFIX_CHARS) return value
+  return `${value.slice(0, SHA256_DISPLAY_PREFIX_CHARS)}…${value.slice(-SHA256_DISPLAY_SUFFIX_CHARS)}`
+}
+
+export const REMOTE_CONSENT_COPY = {
+  title: 'Approve remote deployment',
+  reapprovalTitle: 'Approve the updated daemon build',
+  firstApprovalIntro: 'GitVane has not been approved to deploy its remote daemon to this host yet. Review exactly what will happen, then approve or decline.',
+  // see NGG-277: consentArtifactUnapproved means an EARLIER approval exists
+  // for a different build - say so explicitly, this is not a first ask.
+  reapprovalIntro: 'You previously approved a different GitVane daemon build for this host. That approval does not cover this build, so this is a new approval, not a repeat of your last one.',
+  preparing: 'Preparing what this approval covers…',
+  prepareFailedPrefix: 'Could not prepare the approval details: ',
+  retry: 'Retry',
+  destinationHeading: 'Destination',
+  host: 'Host',
+  user: 'User',
+  port: 'Port',
+  defaultUser: '(your SSH login)',
+  stagingHeading: 'What gets written to the host',
+  stagingPath: 'Staging path',
+  executableName: 'Executable name',
+  runtimePath: 'Runtime path',
+  runsAsUser: 'Runs as your own SSH account — GitVane does not escalate privileges on this host.',
+  artifactsHeading: 'Daemon build being approved',
+  artifactTarget: 'Platform',
+  artifactVersion: 'Version',
+  artifactProtocol: 'Protocol version',
+  artifactDigest: 'SHA-256 digest',
+  artifactSize: 'Size',
+  bytesSuffix: 'bytes',
+  copyDigest: 'Copy the full digest',
+  digestCopied: 'Copied',
+  digestCopyFailed: 'Could not copy the digest',
+  cleanupHeading: 'Staging cleanup',
+  approve: 'Approve and connect',
+  approving: 'Approving…',
+  decline: 'Decline',
+  declineLabel: 'Decline and close without approving',
+  grantFailedPrefix: 'Could not record your approval: ',
+} as const
+
+// see NGG-277: the DTO carries stagingRemovedAfterLaunch AND
+// stagingMayRemainAfterInterruptedUpload as two independent facts - never
+// collapse this to "always removed". Every combination gets true wording.
+export function remoteConsentCleanupCopy(removedAfterLaunch: boolean, mayRemainAfterInterruptedUpload: boolean): string {
+  if (removedAfterLaunch && mayRemainAfterInterruptedUpload) {
+    return 'Staging files on the host are removed automatically once the daemon launches. If the upload is interrupted — for example the SSH connection is killed outright, or the remote cleanup command itself fails — the staging directory can be left behind and may need manual removal.'
+  }
+  if (removedAfterLaunch) {
+    return 'Staging files on the host are removed automatically once the daemon launches.'
+  }
+  if (mayRemainAfterInterruptedUpload) {
+    return 'Staging files on the host are not guaranteed to be removed after launch, and an interrupted upload can leave the staging directory behind.'
+  }
+  return 'GitVane does not guarantee staging files are removed from the host at any point.'
+}
+
+export const REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY = {
+  heading: 'Remote deployment approvals',
+  description: 'Every host you have approved GitVane to deploy its remote daemon to. Revoke a host to require approval again before GitVane deploys to it.',
+  loading: 'Loading remote deployment approvals…',
+  empty: 'No hosts are approved for remote deployment yet.',
+  loadErrorPrefix: 'Remote deployment approvals: ',
+  retry: 'Retry',
+  unreadable: (count: number) => `${count} saved approval record${count === 1 ? '' : 's'} could not be read and are not shown here.`,
+  granted: 'Approved',
+  build: 'Build',
+  revoke: 'Revoke',
+  revoking: 'Revoking…',
+  confirmTitle: (host: string) => `Revoke deployment approval for ${host}?`,
+  confirmBody: 'The next connect to this host will ask for approval again before GitVane deploys its remote daemon.',
+  confirmCancel: 'Cancel',
+  confirmConfirm: 'Revoke approval',
+  staleNotice: 'That approval was already gone. The list below is now current.',
+} as const

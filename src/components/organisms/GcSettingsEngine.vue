@@ -5,7 +5,9 @@ import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
+import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
+import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import { ENGINE_FETCH_DEFAULTS, SETTINGS_ENGINE_COPY as copy } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -48,6 +50,9 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
 </script>
 
 <template>
+  <GcSettingsGroup :title="REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.heading">
+    <GcRemoteDeploymentConsentPanel />
+  </GcSettingsGroup>
   <template v-if="repository.repoPath === null">
     <GcSettingsGroup :title="copy.repositoryGroup">
       <GcSettingsRow :label="copy.noRepository" :description="copy.noRepositoryHint" disabled />

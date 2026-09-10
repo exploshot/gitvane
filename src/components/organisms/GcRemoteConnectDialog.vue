@@ -4,6 +4,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
+import GcRemoteConsentModal from '@/components/organisms/GcRemoteConsentModal.vue'
 import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -12,9 +13,10 @@ import {
   deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
   REMOTE_CONNECT_PORT, remoteConnectFailureMessage, resolvedSshConfigHost, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
+import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
-import type { SshConfigHost } from '@/types/generated/bindings'
+import type { RemoteDeploymentTarget, SshConfigHost } from '@/types/generated/bindings'
 
 defineOptions({ inheritAttrs: false })
 
@@ -88,6 +90,32 @@ const errorMessage = computed(() => {
   return connections.connectError
 })
 
+// see NGG-277: these are the only two failures a consent modal can resolve -
+// every other RemoteConnectFailureCode dead-ends here same as before.
+const consentFailureCode = computed<'consentMissing' | 'consentArtifactUnapproved' | null>(() => {
+  const code = connections.connectFailure?.code
+  return code === 'consentMissing' || code === 'consentArtifactUnapproved' ? code : null
+})
+const showConsentModal = ref(false)
+const consentTarget = ref<RemoteDeploymentTarget | null>(null)
+const consentReapproval = computed(() => consentFailureCode.value === 'consentArtifactUnapproved')
+
+function openConsent(): void {
+  consentTarget.value = buildRemoteDeploymentTarget(draft.value)
+  showConsentModal.value = true
+}
+
+function declineConsent(): void {
+  showConsentModal.value = false
+  consentTarget.value = null
+}
+
+async function approveConsent(): Promise<void> {
+  showConsentModal.value = false
+  consentTarget.value = null
+  await attemptConnect()
+}
+
 function describedBy(field: RemoteConnectValidationField): string | undefined {
   return connections.validationFailure?.field === field ? errorId : undefined
 }
@@ -140,6 +168,8 @@ function resetForm(): void {
   path.value = ''
   label.value = ''
   labelTouched.value = false
+  showConsentModal.value = false
+  consentTarget.value = null
 }
 
 function show(): void {
@@ -174,7 +204,7 @@ async function backToHosts(): Promise<void> {
   focusHostListEntry()
 }
 
-async function submit(): Promise<void> {
+async function attemptConnect(): Promise<void> {
   const catalog = await connections.connect(draft.value)
   if (catalog === null) return
   const binding = catalog.repositories[0]
@@ -182,6 +212,10 @@ async function submit(): Promise<void> {
   resetForm()
   open.value = false
   await navigation.openPath(binding.endpoint)
+}
+
+async function submit(): Promise<void> {
+  await attemptConnect()
 }
 
 defineExpose({ show, close })
@@ -276,6 +310,7 @@ defineExpose({ show, close })
             >
           </label>
           <p v-if="errorMessage !== null" :id="errorId" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
+          <button v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start text-gc-12 text-ac" @click="openConsent">{{ copy.reviewApproval }}</button>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>
             <button
@@ -334,6 +369,7 @@ defineExpose({ show, close })
             >
           </label>
           <p v-if="errorMessage !== null" :id="errorId" role="alert" data-ui="remote-connect.error" class="text-gc-12 text-red">{{ errorMessage }}</p>
+          <button v-if="consentFailureCode !== null" type="button" data-ui="remote-connect.review-consent" class="self-start text-gc-12 text-ac" @click="openConsent">{{ copy.reviewApproval }}</button>
           <div class="flex gap-gc-8">
             <button type="button" data-ui="remote-connect.cancel" :disabled="connections.connecting" class="rounded-gc-6 border border-bd p-gc-8 text-tx2" @click="close">{{ copy.cancel }}</button>
             <button
@@ -349,4 +385,8 @@ defineExpose({ show, close })
       </section>
     </div>
   </GcModal>
+  <GcRemoteConsentModal
+    :open="showConsentModal" :target="consentTarget" :reapproval="consentReapproval"
+    @approve="approveConsent" @decline="declineConsent"
+  />
 </template>

@@ -1,0 +1,128 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import { useRemoteDeploymentConsent } from '@/composables/useRemoteDeploymentConsent'
+import { REMOTE_CONSENT_COPY as copy, remoteConsentCleanupCopy, truncatedSha256 } from '@/constants/remoteDeploymentConsent'
+import type { RemoteDeploymentTarget } from '@/types/generated/bindings'
+
+const props = defineProps<{ open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }>()
+const emit = defineEmits<{ approve: []; decline: [] }>()
+
+const { preparing, request, prepareError, prepare, granting, grantError, grant } = useRemoteDeploymentConsent()
+const digestFeedback = ref<Record<string, 'idle' | 'copied' | 'failed'>>({})
+
+const title = computed(() => props.reapproval ? copy.reapprovalTitle : copy.title)
+const cleanupText = computed(() => request.value === null
+  ? ''
+  : remoteConsentCleanupCopy(request.value.stagingRemovedAfterLaunch, request.value.stagingMayRemainAfterInterruptedUpload))
+
+watch(() => props.open, async (isOpen) => {
+  digestFeedback.value = {}
+  if (isOpen && props.target !== null) await prepare(props.target)
+}, { immediate: true })
+
+async function retryPrepare(): Promise<void> {
+  if (props.target !== null) await prepare(props.target)
+}
+
+async function copyDigest(sha256: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(sha256)
+    digestFeedback.value = { ...digestFeedback.value, [sha256]: 'copied' }
+  } catch {
+    digestFeedback.value = { ...digestFeedback.value, [sha256]: 'failed' }
+  }
+}
+
+function onDecline(): void {
+  emit('decline')
+}
+
+async function onApprove(): Promise<void> {
+  if (props.target === null) return
+  const granted = await grant(props.target)
+  if (granted === null) return
+  emit('approve')
+}
+</script>
+
+<template>
+  <GcModal :open="open" :title="title" role="alertdialog" @close="onDecline">
+    <div class="flex w-gc-392 max-w-full min-w-0 flex-col gap-gc-16" data-ui="remote-consent.body">
+      <p data-ui="remote-consent.intro" class="text-gc-12_5 text-tx2">{{ reapproval ? copy.reapprovalIntro : copy.firstApprovalIntro }}</p>
+
+      <p v-if="preparing" role="status" data-ui="remote-consent.preparing" class="text-gc-12 text-tx2">{{ copy.preparing }}</p>
+
+      <div v-else-if="prepareError !== null" role="alert" data-ui="remote-consent.prepare-error" class="flex flex-col gap-gc-6 text-gc-12 text-red">
+        <p>{{ copy.prepareFailedPrefix }}{{ prepareError.message }}</p>
+        <GcButton data-ui="remote-consent.retry" variant="secondary" @click="retryPrepare">{{ copy.retry }}</GcButton>
+      </div>
+
+      <template v-else-if="request !== null">
+        <section data-ui="remote-consent.destination" class="flex flex-col gap-gc-4">
+          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.destinationHeading }}</h3>
+          <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
+            <dt class="text-tx3">{{ copy.host }}</dt><dd data-ui="remote-consent.host" class="text-tx">{{ request.host }}</dd>
+            <dt class="text-tx3">{{ copy.user }}</dt><dd data-ui="remote-consent.user" class="text-tx">{{ request.user ?? copy.defaultUser }}</dd>
+            <dt class="text-tx3">{{ copy.port }}</dt><dd data-ui="remote-consent.port" class="text-tx">{{ request.port }}</dd>
+          </dl>
+        </section>
+
+        <section data-ui="remote-consent.staging" class="flex flex-col gap-gc-4">
+          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.stagingHeading }}</h3>
+          <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
+            <dt class="text-tx3">{{ copy.stagingPath }}</dt><dd data-ui="remote-consent.staging-path" class="font-mono text-tx">{{ request.remoteStagingPath }}</dd>
+            <dt class="text-tx3">{{ copy.executableName }}</dt><dd data-ui="remote-consent.executable-name" class="font-mono text-tx">{{ request.remoteExecutableName }}</dd>
+            <dt class="text-tx3">{{ copy.runtimePath }}</dt><dd data-ui="remote-consent.runtime-path" class="font-mono text-tx">{{ request.remoteRuntimePath }}</dd>
+          </dl>
+          <p v-if="request.runsAsInvokingSshUser" data-ui="remote-consent.runs-as-user" class="text-gc-12 text-tx2">{{ copy.runsAsUser }}</p>
+        </section>
+
+        <section data-ui="remote-consent.artifacts" class="flex flex-col gap-gc-8">
+          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.artifactsHeading }}</h3>
+          <div v-for="artifact in request.artifacts" :key="artifact.target" data-ui="remote-consent.artifact" class="flex flex-col gap-gc-2 rounded-gc-6 border border-bd bg-elev p-gc-8">
+            <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
+              <dt class="text-tx3">{{ copy.artifactTarget }}</dt><dd class="text-tx">{{ artifact.target }}</dd>
+              <dt class="text-tx3">{{ copy.artifactVersion }}</dt><dd data-ui="remote-consent.artifact-version" class="text-tx">{{ artifact.binaryVersion }}</dd>
+              <dt class="text-tx3">{{ copy.artifactProtocol }}</dt><dd class="text-tx">{{ artifact.protocolVersion }}</dd>
+              <dt class="text-tx3">{{ copy.artifactDigest }}</dt>
+              <dd class="flex min-w-0 items-center gap-gc-6">
+                <code :title="artifact.sha256" data-ui="remote-consent.artifact-digest" class="truncate font-mono text-tx">{{ truncatedSha256(artifact.sha256) }}</code>
+                <button
+                  type="button" data-ui="remote-consent.copy-digest" :aria-label="`${copy.copyDigest}: ${artifact.sha256}`"
+                  class="shrink-0 rounded p-gc-2 text-tx3 hover:bg-panel hover:text-tx focus-visible:outline focus-visible:outline-ac"
+                  @click="copyDigest(artifact.sha256)"
+                >
+                  <GcIcon :name="digestFeedback[artifact.sha256] === 'copied' ? 'check' : 'copy'" size="tiny" />
+                </button>
+                <span role="status" class="text-gc-10 text-tx3">{{ digestFeedback[artifact.sha256] === 'copied' ? copy.digestCopied : digestFeedback[artifact.sha256] === 'failed' ? copy.digestCopyFailed : '' }}</span>
+              </dd>
+              <dt class="text-tx3">{{ copy.artifactSize }}</dt><dd class="text-tx">{{ artifact.byteLength.toLocaleString() }} {{ copy.bytesSuffix }}</dd>
+            </dl>
+          </div>
+        </section>
+
+        <section data-ui="remote-consent.cleanup" class="flex flex-col gap-gc-4">
+          <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.cleanupHeading }}</h3>
+          <p data-ui="remote-consent.cleanup-text" class="text-gc-12_5 text-tx2">{{ cleanupText }}</p>
+        </section>
+      </template>
+
+      <p v-if="grantError !== null" role="alert" data-ui="remote-consent.grant-error" class="text-gc-12 text-red">{{ copy.grantFailedPrefix }}{{ grantError.message }}</p>
+
+      <div class="flex gap-gc-8">
+        <GcButton autofocus data-ui="remote-consent.decline" variant="secondary" :aria-label="copy.declineLabel" @click="onDecline">{{ copy.decline }}</GcButton>
+        <GcButton
+          data-ui="remote-consent.approve" variant="primary" :disabled="request === null || granting"
+          :aria-busy="granting" :aria-label="copy.approve" @click="onApprove"
+        >
+          <GcIcon v-if="granting" name="spinner" size="control" class="animate-spin" />
+          {{ granting ? copy.approving : copy.approve }}
+        </GcButton>
+      </div>
+    </div>
+  </GcModal>
+</template>

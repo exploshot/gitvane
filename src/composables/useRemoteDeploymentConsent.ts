@@ -1,0 +1,96 @@
+import { ref } from 'vue'
+
+import { worktreeError } from '@/composables/useWorktrees'
+import { commands } from '@/types/generated/bindings'
+import type {
+  IpcError, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+} from '@/types/generated/bindings'
+
+export function useRemoteDeploymentConsent() {
+  const preparing = ref(false)
+  const request = ref<RemoteDeploymentConsentRequest | null>(null)
+  const prepareError = ref<IpcError | null>(null)
+
+  const granting = ref(false)
+  const grantError = ref<IpcError | null>(null)
+
+  const grants = ref<RemoteDeploymentConsentGrant[]>([])
+  const unreadableCount = ref(0)
+  const listing = ref(false)
+  const listError = ref<IpcError | null>(null)
+
+  const revokingKey = ref<string | null>(null)
+  const staleKey = ref<string | null>(null)
+
+  async function prepare(target: RemoteDeploymentTarget): Promise<RemoteDeploymentConsentRequest | null> {
+    preparing.value = true
+    prepareError.value = null
+    request.value = null
+    try {
+      const result = await commands.prepareRemoteDeploymentConsent(target)
+      if (result.status === 'error') { prepareError.value = result.error; return null }
+      request.value = result.data
+      return result.data
+    } catch (reason: unknown) {
+      prepareError.value = worktreeError(reason)
+      return null
+    } finally {
+      preparing.value = false
+    }
+  }
+
+  async function grant(target: RemoteDeploymentTarget): Promise<RemoteDeploymentConsentGrant | null> {
+    granting.value = true
+    grantError.value = null
+    try {
+      const result = await commands.grantRemoteDeploymentConsent(target)
+      if (result.status === 'error') { grantError.value = result.error; return null }
+      return result.data
+    } catch (reason: unknown) {
+      grantError.value = worktreeError(reason)
+      return null
+    } finally {
+      granting.value = false
+    }
+  }
+
+  async function list(): Promise<void> {
+    listing.value = true
+    listError.value = null
+    try {
+      const result = await commands.listRemoteDeploymentConsent()
+      if (result.status === 'error') { listError.value = result.error; return }
+      grants.value = result.data.grants
+      unreadableCount.value = result.data.unreadableCount
+    } catch (reason: unknown) {
+      listError.value = worktreeError(reason)
+    } finally {
+      listing.value = false
+    }
+  }
+
+  async function revoke(target: RemoteDeploymentTarget, key: string): Promise<boolean> {
+    revokingKey.value = key
+    staleKey.value = null
+    listError.value = null
+    try {
+      const result = await commands.revokeRemoteDeploymentConsent(target)
+      if (result.status === 'error') { listError.value = result.error; return false }
+      if (!result.data) staleKey.value = key
+      await list()
+      return result.data
+    } catch (reason: unknown) {
+      listError.value = worktreeError(reason)
+      return false
+    } finally {
+      revokingKey.value = null
+    }
+  }
+
+  return {
+    preparing, request, prepareError, prepare,
+    granting, grantError, grant,
+    grants, unreadableCount, listing, listError, list,
+    revokingKey, staleKey, revoke,
+  }
+}

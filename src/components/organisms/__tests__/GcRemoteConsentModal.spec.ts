@@ -1,0 +1,128 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRemoteConsentModal from '@/components/organisms/GcRemoteConsentModal.vue'
+import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
+import type { RemoteDeploymentConsentRequest, RemoteDeploymentTarget } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+enableAutoUnmount(afterEach)
+afterEach(() => { document.body.innerHTML = '' })
+
+const TARGET: RemoteDeploymentTarget = { schemaVersion: 1, host: 'box-96core', user: 'ada', port: 22 }
+
+const REQUEST: RemoteDeploymentConsentRequest = {
+  schemaVersion: 1,
+  host: 'box-96core',
+  user: 'ada',
+  port: 22,
+  remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
+  remoteExecutableName: 'gitvane-daemon',
+  remoteRuntimePath: '/tmp/gv-1000',
+  artifacts: [{
+    target: 'x86_64-unknown-linux-gnu',
+    binaryVersion: '0.9.0',
+    protocolVersion: 3,
+    sha256: 'a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff',
+    byteLength: 14_088_336,
+  }],
+  runsAsInvokingSshUser: true,
+  stagingRemovedAfterLaunch: true,
+  stagingMayRemainAfterInterruptedUpload: true,
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  commands.prepareRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: REQUEST })
+})
+
+function mountModal(props: { open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }) {
+  return mount(GcRemoteConsentModal, { props, attachTo: document.body, global: { stubs: { teleport: true } } })
+}
+
+// see NGG-273: a stubbed teleport does not preserve the template ref GcModal's
+// own focus trap binds to (its container stays null) - use the real Teleport,
+// matching GcRemoteConnectDialog.spec.ts's teleported() convention, whenever
+// a test asserts actual focus movement.
+function mountModalTeleported(props: { open: boolean; target: RemoteDeploymentTarget | null; reapproval: boolean }) {
+  return mount(GcRemoteConsentModal, { props, attachTo: document.body })
+}
+
+describe('GcRemoteConsentModal', () => {
+  it('prepares and renders the host, remote path, version and digest from the DTO', async () => {
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    expect(commands.prepareRemoteDeploymentConsent).toHaveBeenCalledWith(TARGET)
+    expect(wrapper.get('[data-ui="remote-consent.host"]').text()).toBe('box-96core')
+    expect(wrapper.get('[data-ui="remote-consent.staging-path"]').text()).toBe(REQUEST.remoteStagingPath)
+    expect(wrapper.get('[data-ui="remote-consent.artifact-version"]').text()).toBe('0.9.0')
+    expect(wrapper.get('[data-ui="remote-consent.artifact-digest"]').attributes('title')).toBe(REQUEST.artifacts[0]!.sha256)
+    expect(wrapper.get('[data-ui="remote-consent.runs-as-user"]').text()).toBe(REMOTE_CONSENT_COPY.runsAsUser)
+  })
+
+  it('renders wording distinct from a first approval when the failure is consentArtifactUnapproved', async () => {
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: true })
+    await flushPromises()
+    const intro = wrapper.get('[data-ui="remote-consent.intro"]').text()
+    expect(intro).toBe(REMOTE_CONSENT_COPY.reapprovalIntro)
+    expect(intro).not.toBe(REMOTE_CONSENT_COPY.firstApprovalIntro)
+  })
+
+  it('states the conditional staging cleanup guarantee, not that staging is always removed', async () => {
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    const text = wrapper.get('[data-ui="remote-consent.cleanup-text"]').text()
+    expect(text).toContain('removed automatically once the daemon launches')
+    expect(text).toContain('interrupted')
+    expect(text).toContain('can be left behind')
+    expect(text.toLowerCase()).not.toBe('staging is always removed.')
+  })
+
+  it('does not default focus onto the approve control', async () => {
+    mountModalTeleported({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    await nextTick()
+    expect(document.body.querySelector('[data-ui="remote-consent.host"]')?.textContent).toBe('box-96core')
+    expect(document.activeElement?.getAttribute('data-ui')).toBe('remote-consent.decline')
+    expect(document.body.querySelector('[data-ui="remote-consent.approve"]')).not.toBeNull()
+  })
+
+  it('approving grants consent for the exact target and then emits approve', async () => {
+    const grant = { schemaVersion: 1, host: 'box-96core', user: 'ada', port: 22, artifacts: REQUEST.artifacts, grantedAtUnixSeconds: 1_700_000_000 }
+    commands.grantRemoteDeploymentConsent.mockResolvedValue({ status: 'ok', data: grant })
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent.approve"]').trigger('click')
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).toHaveBeenCalledWith(TARGET)
+    expect(wrapper.emitted('approve')).toHaveLength(1)
+    expect(wrapper.emitted('decline')).toBeUndefined()
+  })
+
+  it('declining calls no IPC and records no consent', async () => {
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    await wrapper.get('[data-ui="remote-consent.decline"]').trigger('click')
+    expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
+    expect(wrapper.emitted('decline')).toHaveLength(1)
+    expect(wrapper.emitted('approve')).toBeUndefined()
+  })
+
+  it('Escape declines and never approves', async () => {
+    const wrapper = mountModal({ open: true, target: TARGET, reapproval: false })
+    await flushPromises()
+    await nextTick()
+    const dialogElement = document.body.querySelector<HTMLElement>('[role="alertdialog"]')
+    if (dialogElement === null) throw new Error('dialog is not rendered')
+    dialogElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(commands.grantRemoteDeploymentConsent).not.toHaveBeenCalled()
+    expect(wrapper.emitted('decline')).toBeTruthy()
+    expect(wrapper.emitted('approve')).toBeUndefined()
+  })
+})

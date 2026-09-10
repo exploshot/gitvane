@@ -4,7 +4,7 @@ use std::{
 };
 
 use shared_errors::{Error, Result};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use crate::{
     contract::{
@@ -110,12 +110,18 @@ impl RefreshLimiter {
         Ok(RefreshAdmission::Granted(RefreshLease { _permit: permit }))
     }
 
-    pub async fn admit(&self, key: &RefreshKey) -> Result<RefreshAdmission> {
-        let permit = Arc::clone(&self.permits)
-            .acquire_owned()
-            .await
-            .map_err(|_| Error::Validation { reason: CLOSED_LIMITER.to_owned() })?;
-        self.claim(key, permit)
+    pub fn admit(&self, key: &RefreshKey) -> Result<RefreshAdmission> {
+        match Arc::clone(&self.permits).try_acquire_owned() {
+            Ok(permit) => self.claim(key, permit),
+            Err(TryAcquireError::NoPermits) => {
+                Ok(RefreshAdmission::Refused(RefreshRefusal::Saturated {
+                    in_flight: self.in_flight(),
+                }))
+            }
+            Err(TryAcquireError::Closed) => {
+                Err(Error::Validation { reason: CLOSED_LIMITER.to_owned() })
+            }
+        }
     }
 }
 

@@ -18,10 +18,6 @@ impl<V> BoundedFifoMap<V> {
         Ok(Self { capacity, order: VecDeque::new(), entries: HashMap::new() })
     }
 
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
     pub fn get(&self, key: &str) -> Option<&V> {
         self.entries.get(key)
     }

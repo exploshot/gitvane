@@ -10,19 +10,20 @@ use providers::contract::{
     identity::*,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
-use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS};
+use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS};
 use providers::transport::diagnostics::{
-    classify_status, classify_transport, ConnectionFailure, ErrorSignature,
+    classify_status, classify_transport, status_delivery, ConnectionFailure, ErrorSignature,
+    WriteDelivery,
 };
 use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{next_page, PageCursor, RateLimit};
 use providers::transport::rate_limit::{
-    RateLimitHeaderFault, RateLimitLedger, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+    RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
 };
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ReqwestTransport, ResponseFuture, TransportConfig,
-    MAX_RESPONSE_BYTES,
+    TransportFault, TransportResult, MAX_RESPONSE_BYTES,
 };
 use providers::{
     github::{self, GithubAdapter},
@@ -41,12 +42,12 @@ const SECRET: &str = "fixture-token-never-live";
 const CREATED: &str = "2026-09-06T12:00:00Z";
 
 struct ScriptedTransport {
-    replies: Mutex<VecDeque<Result<HttpResponse>>>,
+    replies: Mutex<VecDeque<TransportResult>>,
     requests: Mutex<Vec<Request>>,
 }
 
 impl ScriptedTransport {
-    fn new(replies: Vec<Result<HttpResponse>>) -> Arc<Self> {
+    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
         Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
     }
     fn assert_exhausted(&self, expected_requests: usize) {
@@ -66,14 +67,14 @@ impl HttpTransport for ScriptedTransport {
     }
 }
 
-fn response(value: Value) -> Result<HttpResponse> {
+fn response(value: Value) -> TransportResult {
     Ok(HttpResponse {
         status: StatusCode::OK,
         headers: HeaderMap::new(),
         body: serde_json::to_vec(&value).unwrap(),
     })
 }
-fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> Result<HttpResponse> {
+fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
     let mut headers = HeaderMap::new();
     for (name, value) in pairs {
         headers.insert(
@@ -284,7 +285,7 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     assert!(cases.len() > 1);
     for (status, expected) in cases {
         assert_eq!(
-            classify_status(StatusCode::from_u16(status).unwrap(), &HeaderMap::new()).unwrap(),
+            classify_status(StatusCode::from_u16(status).unwrap(), &HeaderMap::new()),
             Some(expected)
         );
     }
@@ -292,7 +293,7 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
     headers.insert("retry-after", HeaderValue::from_static("30"));
     assert_eq!(
-        classify_status(StatusCode::FORBIDDEN, &headers).unwrap(),
+        classify_status(StatusCode::FORBIDDEN, &headers),
         Some(ConnectionFailure::RateLimited)
     );
     let rate = RateLimit::from_headers(&headers).unwrap();
@@ -302,7 +303,11 @@ fn permission_rate_limit_and_connection_diagnostics_are_distinct() {
     assert!(RateLimit::from_headers(&headers).is_err());
     let mut malformed = HeaderMap::new();
     malformed.insert("x-ratelimit-remaining", HeaderValue::from_static("not-a-number"));
-    assert!(classify_status(StatusCode::FORBIDDEN, &malformed).is_err());
+    assert_eq!(
+        classify_status(StatusCode::FORBIDDEN, &malformed),
+        Some(ConnectionFailure::Authorization),
+        "a malformed budget header must not be read as an exhausted budget"
+    );
     let cases = [
         ("certificate has expired", ConnectionFailure::Trust),
         ("dns lookup failed", ConnectionFailure::Dns),
@@ -514,10 +519,8 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
 
 #[tokio::test]
 async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
-    let transport = ScriptedTransport::new(vec![Err(Error::Provider {
-        provider: "transport".into(),
-        detail: "connection refused before any bytes were sent".into(),
-    })]);
+    let transport =
+        ScriptedTransport::new(vec![Err(TransportFault::new(ConnectionFailure::Trust))]);
     let client =
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
     assert!(client
@@ -528,18 +531,85 @@ async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
 }
 
 #[tokio::test]
-async fn a_rate_limited_write_is_a_definite_error_not_uncertain() {
-    let transport = ScriptedTransport::new(vec![response_with(
-        StatusCode::TOO_MANY_REQUESTS,
-        &[("retry-after", "5")],
-    )]);
+async fn a_rate_limited_write_is_retried_then_surfaces_a_definite_error() {
+    let sends = (MAX_CALL_DEADLINE_SECONDS / DEFAULT_RATE_LIMIT_COOLOFF_SECONDS) as usize;
+    assert!(sends > 1, "a 429 that the server refused before processing must be retried");
+    let replies: Vec<TransportResult> = (0..sends)
+        .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "5")]))
+        .collect();
+    assert_eq!(replies.len(), sends);
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
     let client =
-        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
-    assert!(client
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                clock.clone(),
+                Arc::new(AdvancingSleeper { clock: clock.clone() }),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client
+        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+        .await;
+    assert!(outcome.is_err(), "a refused write must be definite, never uncertain");
+    transport.assert_exhausted(sends);
+}
+
+#[tokio::test]
+async fn a_write_refused_before_it_left_the_client_is_retried() {
+    let transport = ScriptedTransport::new(vec![
+        Err(TransportFault::new(ConnectionFailure::Routing)),
+        response(json!({"id": 1})),
+    ]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                RetryTestClock::new(),
+                Arc::new(StillSleeper),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client
         .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
         .await
-        .is_err());
-    transport.assert_exhausted(1);
+        .unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_write_that_was_sent_without_a_conclusive_answer_is_uncertain_and_never_repeated() {
+    let cases: Vec<(&str, TransportResult)> = vec![
+        (
+            "timed out after the request was sent",
+            Err(TransportFault::new(ConnectionFailure::Timeout)),
+        ),
+        ("answered with an inconclusive server error", response_with(StatusCode::BAD_GATEWAY, &[])),
+    ];
+    let mut labels: Vec<&str> = cases.iter().map(|(label, _)| *label).collect();
+    labels.sort_unstable();
+    labels.dedup();
+    assert_eq!(labels.len(), cases.len(), "the uncertain-write table repeats a case");
+    assert!(!cases.is_empty(), "the uncertain-write table is empty");
+    for (label, reply) in cases {
+        let transport = ScriptedTransport::new(vec![reply]);
+        let client =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+                .with_retry_environment(
+                    Arc::new(RateLimitLedger::new().unwrap()),
+                    RetryTestClock::new(),
+                    Arc::new(StillSleeper),
+                    Arc::new(ZeroJitter),
+                );
+        let outcome = client
+            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+            .await;
+        assert!(
+            matches!(outcome, Ok(WriteOutcome::Uncertain { .. })),
+            "a write that {label} must be uncertain, got {outcome:?}"
+        );
+        transport.assert_exhausted(1);
+    }
 }
 
 #[tokio::test]
@@ -855,12 +925,14 @@ async fn pagination_preserves_filters_and_page_size_when_advancing() {
 }
 
 #[tokio::test]
-async fn a_sustained_429_with_retry_after_retries_a_bounded_number_of_times_then_gives_up() {
+async fn a_sustained_429_stops_at_the_call_deadline_because_every_cool_off_is_floored() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-bounded");
-    let replies: Vec<Result<HttpResponse>> = (0..4)
+    let sends = (MAX_CALL_DEADLINE_SECONDS / DEFAULT_RATE_LIMIT_COOLOFF_SECONDS) as usize;
+    let replies: Vec<TransportResult> = (0..sends)
         .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "2")]))
         .collect();
-    assert_eq!(replies.len(), 4);
+    assert!(sends > 1, "the floored cool-off must allow more than one send per deadline");
+    assert_eq!(replies.len(), sends);
     let transport = ScriptedTransport::new(replies);
     let clock = RetryTestClock::new();
     let api = client(scope, transport.clone()).with_retry_environment(
@@ -874,10 +946,45 @@ async fn a_sustained_429_with_retry_after_retries_a_bounded_number_of_times_then
     let Err(error) = outcome else { unreachable!() };
     let detail = error.to_string();
     assert!(
-        detail.contains("retry attempt ceiling"),
+        detail.contains(RetryStop::DeadlineExhausted.detail()),
+        "expected a deadline-exhausted detail, got: {detail}"
+    );
+    transport.assert_exhausted(sends);
+    assert_eq!(
+        clock.unix_seconds().unwrap() - RETRY_NOW_SECONDS,
+        MAX_CALL_DEADLINE_SECONDS as i64,
+        "the waits must fill the deadline exactly, never overrun it"
+    );
+}
+
+#[tokio::test]
+async fn a_retryable_failure_without_a_wait_stops_at_the_attempt_ceiling() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-attempts");
+    let replies: Vec<TransportResult> = (0..MAX_RETRY_ATTEMPTS)
+        .map(|_| response_with(StatusCode::SERVICE_UNAVAILABLE, &[]))
+        .collect();
+    assert_eq!(replies.len(), MAX_RETRY_ATTEMPTS as usize);
+    let transport = ScriptedTransport::new(replies);
+    let clock = RetryTestClock::new();
+    let api = client(scope, transport.clone()).with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock.clone(),
+        Arc::new(AdvancingSleeper { clock: clock.clone() }),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = api.get(&["user"]).await;
+    let Err(error) = outcome else { panic!("an exhausted attempt budget must surface an error") };
+    let detail = error.to_string();
+    assert!(
+        detail.contains(RetryStop::AttemptsExhausted.detail()),
         "expected an attempts-exhausted detail, got: {detail}"
     );
-    transport.assert_exhausted(4);
+    transport.assert_exhausted(MAX_RETRY_ATTEMPTS as usize);
+    assert_eq!(
+        clock.unix_seconds().unwrap(),
+        RETRY_NOW_SECONDS,
+        "an unadvised retry must not consume the deadline"
+    );
 }
 
 #[tokio::test]
@@ -896,13 +1003,17 @@ async fn a_retry_after_of_zero_is_floored_to_the_minimum_cooloff() {
     );
     assert!(api.get(&["user"]).await.is_err());
     transport.assert_exhausted(1);
-    let state = ledger.state(&scope).unwrap().unwrap();
-    let limited_until = state.limited_until().unwrap();
+    let RateLimitStatus::Limited { until, retry_in_seconds, .. } =
+        ledger.verdict(&scope, &retry_now()).unwrap().status
+    else {
+        panic!("a Retry-After: 0 must still record a cool-off");
+    };
     assert_eq!(
-        limited_until.seconds_since_epoch() - retry_now().seconds_since_epoch(),
+        until.seconds_since_epoch() - retry_now().seconds_since_epoch(),
         DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
         "a Retry-After: 0 cool-off must be floored, not treated as already expired"
     );
+    assert_eq!(retry_in_seconds, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
 }
 
 #[tokio::test]
@@ -924,19 +1035,16 @@ async fn a_malformed_remaining_header_records_a_diagnostic_without_failing_the_r
         "a malformed remaining header must be a diagnostic, not a failed response"
     );
     transport.assert_exhausted(1);
-    let state = ledger.state(&scope).unwrap().unwrap();
-    assert_eq!(state.header_faults(), &[RateLimitHeaderFault::Remaining]);
-    assert_eq!(state.remaining(), None);
+    let verdict = ledger.verdict(&scope, &retry_now()).unwrap();
+    assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
 }
 
 #[tokio::test]
 async fn a_transport_level_timeout_is_retried_on_a_safe_method() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "transport-timeout");
     let transport = ScriptedTransport::new(vec![
-        Err(Error::Provider {
-            provider: "transport".into(),
-            detail: ConnectionFailure::Timeout.detail().to_string(),
-        }),
+        Err(TransportFault::new(ConnectionFailure::Timeout)),
         response(json!({"id":1})),
     ]);
     let clock = RetryTestClock::new();
@@ -954,7 +1062,7 @@ async fn a_transport_level_timeout_is_retried_on_a_safe_method() {
 async fn a_call_exceeding_its_total_deadline_gives_up_before_the_wait_ceiling() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "call-deadline");
     let wait_seconds = MAX_CALL_DEADLINE_SECONDS / 2 + 10;
-    let replies: Vec<Result<HttpResponse>> = (0..2)
+    let replies: Vec<TransportResult> = (0..2)
         .map(|_| {
             response_with(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -975,6 +1083,11 @@ async fn a_call_exceeding_its_total_deadline_gives_up_before_the_wait_ceiling() 
     let Err(error) = outcome else { unreachable!() };
     assert!(error.to_string().contains(RetryStop::DeadlineExhausted.detail()));
     transport.assert_exhausted(2);
+    assert_eq!(
+        clock.unix_seconds().unwrap() - RETRY_NOW_SECONDS,
+        MAX_CALL_DEADLINE_SECONDS as i64,
+        "a single wait must be clamped to the remaining deadline"
+    );
 }
 
 #[tokio::test]
@@ -1015,4 +1128,37 @@ async fn a_live_cooloff_is_consulted_before_any_request_is_sent() {
         transport.requests.lock().unwrap().is_empty(),
         "a pre-existing cool-off must block the send, not merely react to a failed one"
     );
+}
+
+#[test]
+fn a_response_status_classifies_whether_the_provider_could_have_processed_the_write() {
+    let cases: Vec<(StatusCode, Vec<(&str, &str)>, WriteDelivery)> = vec![
+        (StatusCode::TOO_MANY_REQUESTS, Vec::new(), WriteDelivery::NeverSent),
+        (StatusCode::SERVICE_UNAVAILABLE, vec![("retry-after", "30")], WriteDelivery::NeverSent),
+        (StatusCode::SERVICE_UNAVAILABLE, Vec::new(), WriteDelivery::Unconfirmed),
+        (StatusCode::INTERNAL_SERVER_ERROR, Vec::new(), WriteDelivery::Unconfirmed),
+        (StatusCode::BAD_GATEWAY, Vec::new(), WriteDelivery::Unconfirmed),
+        (StatusCode::CREATED, Vec::new(), WriteDelivery::Answered),
+        (StatusCode::CONFLICT, Vec::new(), WriteDelivery::Answered),
+        (StatusCode::UNAUTHORIZED, Vec::new(), WriteDelivery::Answered),
+    ];
+    for class in [WriteDelivery::NeverSent, WriteDelivery::Unconfirmed, WriteDelivery::Answered] {
+        assert!(
+            cases.iter().any(|(_, _, delivery)| *delivery == class),
+            "the status delivery table never exercises {class:?}"
+        );
+    }
+    let mut checked = 0;
+    for (status, pairs, expected) in &cases {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        assert_eq!(status_delivery(*status, &headers), *expected, "status {status}");
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
 }

@@ -11,7 +11,8 @@ use providers::oauth::attempt::{
 };
 use providers::oauth::config::{GITHUB_CLIENT_ID_VARIABLE, GITLAB_CLIENT_ID_VARIABLE};
 use providers::oauth::pkce::base64url;
-use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
+use providers::transport::diagnostics::ConnectionFailure;
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
 use reqwest::{header::HeaderMap, Request, StatusCode, Url};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -157,7 +158,10 @@ impl HttpTransport for ScriptedTransport {
             let value = match next.or_else(|| self.repeat.clone()) {
                 Some(value) => value,
                 None => {
-                    return Err(Error::Ipc { detail: "unscripted provider request".to_owned() })
+                    return Err(TransportFault::with_error(
+                        ConnectionFailure::Protocol,
+                        Error::Ipc { detail: "unscripted provider request".to_owned() },
+                    ))
                 }
             };
             Ok(HttpResponse {

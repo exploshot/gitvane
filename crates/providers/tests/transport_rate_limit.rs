@@ -4,8 +4,9 @@ use providers::contract::identity::{
 use providers::contract::time::Timestamp;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::rate_limit::{
-    cool_off_seconds, retry_advice, RateLimitLedger, RateLimitVerdict, RetryAdvice, RetryRejection,
-    DEFAULT_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS, MAX_TRACKED_RATE_LIMIT_ACCOUNTS,
+    cool_off_seconds, retry_advice, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
+    RateLimitVerdict, RetryAdvice, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS,
+    MAX_TRACKED_RATE_LIMIT_ACCOUNTS,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::StatusCode;
@@ -43,20 +44,44 @@ fn scope(account: &str) -> AccountScope {
     )
 }
 
+fn cool_off(probe: &HeaderMap) -> u64 {
+    cool_off_seconds(probe, &now(), &mut Vec::new())
+}
+
+fn assert_distinct_inputs(labels: &[&str]) {
+    let mut seen: Vec<&str> = labels.to_vec();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), labels.len(), "the probe population repeats an input");
+    assert!(!seen.is_empty(), "the probe population is empty");
+}
+
+fn advice_class(advice: RetryAdvice) -> usize {
+    match advice {
+        RetryAdvice::Absent => 0,
+        RetryAdvice::Rejected => 1,
+        RetryAdvice::Wait { clamped: false, .. } => 2,
+        RetryAdvice::Wait { clamped: true, .. } => 3,
+    }
+}
+
+fn assert_covers_classes(classes: &[usize], expected: &[usize]) {
+    for class in expected {
+        assert!(classes.contains(class), "the population never exercises advice class {class}");
+    }
+}
+
 #[test]
 fn a_hostile_retry_after_header_is_rejected_or_clamped() {
     let cases: [(&str, RetryAdvice); 12] = [
-        ("", RetryAdvice::Rejected { reason: RetryRejection::Empty }),
-        ("   ", RetryAdvice::Rejected { reason: RetryRejection::Empty }),
-        ("-1", RetryAdvice::Rejected { reason: RetryRejection::Negative }),
-        ("-999999999999999999999", RetryAdvice::Rejected { reason: RetryRejection::Negative }),
-        ("nan", RetryAdvice::Rejected { reason: RetryRejection::NotNumeric }),
-        (
-            "Wed, 21 Oct 2015 07:28:00 GMT",
-            RetryAdvice::Rejected { reason: RetryRejection::NotNumeric },
-        ),
-        ("3.5", RetryAdvice::Rejected { reason: RetryRejection::NotNumeric }),
-        ("1e9", RetryAdvice::Rejected { reason: RetryRejection::NotNumeric }),
+        ("", RetryAdvice::Rejected),
+        ("   ", RetryAdvice::Rejected),
+        ("-1", RetryAdvice::Rejected),
+        ("-999999999999999999999", RetryAdvice::Rejected),
+        ("nan", RetryAdvice::Rejected),
+        ("Wed, 21 Oct 2015 07:28:00 GMT", RetryAdvice::Rejected),
+        ("3.5", RetryAdvice::Rejected),
+        ("1e9", RetryAdvice::Rejected),
         (
             "18446744073709551615",
             RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true },
@@ -68,7 +93,10 @@ fn a_hostile_retry_after_header_is_rejected_or_clamped() {
         ("301", RetryAdvice::Wait { seconds: MAX_RETRY_AFTER_SECONDS, clamped: true }),
         ("0", RetryAdvice::Wait { seconds: 0, clamped: false }),
     ];
-    assert!(cases.len() >= 12, "hostile header population is {}", cases.len());
+    let labels: Vec<&str> = cases.iter().map(|(raw, _)| *raw).collect();
+    assert_distinct_inputs(&labels);
+    let classes: Vec<usize> = cases.iter().map(|(_, want)| advice_class(*want)).collect();
+    assert_covers_classes(&classes, &[1, 2, 3]);
     let mut evaluated = 0;
     for (raw, want) in cases {
         let advice = retry_advice(&headers(&[("retry-after", raw)]));
@@ -84,12 +112,17 @@ fn a_hostile_retry_after_header_is_rejected_or_clamped() {
 #[test]
 fn a_well_formed_retry_after_header_is_honoured_verbatim() {
     let cases = [("1", 1_u64), ("42", 42), ("  60  ", 60), ("300", MAX_RETRY_AFTER_SECONDS)];
-    assert!(cases.len() >= 4, "accepted header population is {}", cases.len());
+    let labels: Vec<&str> = cases.iter().map(|(raw, _)| *raw).collect();
+    assert_distinct_inputs(&labels);
+    let mut waits: Vec<u64> = cases.iter().map(|(_, want)| *want).collect();
+    waits.sort_unstable();
+    waits.dedup();
+    assert_eq!(waits.len(), cases.len(), "the accepted header population repeats a wait");
     for (raw, want) in cases {
         let advice = retry_advice(&headers(&[("retry-after", raw)]));
         assert_eq!(advice, RetryAdvice::Wait { seconds: want, clamped: false }, "{raw:?}");
         assert_eq!(advice.seconds(), Some(want));
-        assert!(!matches!(advice, RetryAdvice::Rejected { .. }));
+        assert_ne!(advice, RetryAdvice::Rejected);
     }
 }
 
@@ -98,6 +131,7 @@ fn an_absent_retry_after_header_is_absent() {
     let advice = retry_advice(&HeaderMap::new());
     assert_eq!(advice, RetryAdvice::Absent);
     assert_eq!(advice.seconds(), None);
+    assert_eq!(advice_class(advice), 0);
 }
 
 #[test]
@@ -108,35 +142,105 @@ fn a_forged_retry_advice_is_clamped_when_read() {
 
 #[test]
 fn the_cool_off_never_exceeds_the_retry_after_ceiling() {
-    let probes = [
-        headers(&[("retry-after", "999999999")]),
-        headers(&[("x-ratelimit-reset", "99999999999999999")]),
-        headers(&[("x-ratelimit-reset", "0")]),
-        headers(&[("ratelimit-reset", &(NOW_SECONDS + 30).to_string())]),
-        HeaderMap::new(),
+    let reset_soon = (NOW_SECONDS + 30).to_string();
+    let probes: Vec<(&str, HeaderMap)> = vec![
+        ("retry-after far future", headers(&[("retry-after", "999999999")])),
+        ("reset far future", headers(&[("x-ratelimit-reset", "99999999999999999")])),
+        ("reset at the epoch", headers(&[("x-ratelimit-reset", "0")])),
+        ("reset within the floor", headers(&[("ratelimit-reset", &reset_soon)])),
+        ("no advice at all", HeaderMap::new()),
     ];
-    assert!(probes.len() >= 5, "cool-off probe population is {}", probes.len());
-    let breaches: Vec<usize> = probes
+    let labels: Vec<&str> = probes.iter().map(|(label, _)| *label).collect();
+    assert_distinct_inputs(&labels);
+    let breaches: Vec<&str> = probes
         .iter()
-        .enumerate()
-        .filter(|(_, probe)| cool_off_seconds(probe, &now()).unwrap() > MAX_RETRY_AFTER_SECONDS)
-        .map(|(index, _)| index)
+        .filter(|(_, probe)| cool_off(probe) > MAX_RETRY_AFTER_SECONDS)
+        .map(|(label, _)| *label)
         .collect();
-    assert!(breaches.is_empty(), "unbounded cool-off at probe {breaches:?}");
-    assert_eq!(cool_off_seconds(&probes[3], &now()).unwrap(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
-    assert_eq!(cool_off_seconds(&probes[4], &now()).unwrap(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+    assert!(breaches.is_empty(), "unbounded cool-off at {breaches:?}");
+    let floored: Vec<&str> = probes
+        .iter()
+        .filter(|(_, probe)| cool_off(probe) == DEFAULT_RATE_LIMIT_COOLOFF_SECONDS)
+        .map(|(label, _)| *label)
+        .collect();
+    assert!(
+        floored.contains(&"reset within the floor") && floored.contains(&"no advice at all"),
+        "the default cool-off was not applied: {floored:?}"
+    );
 }
 
 #[test]
 fn a_reset_header_in_the_past_falls_back_to_the_default_cool_off() {
     let stale = headers(&[("x-ratelimit-reset", &(NOW_SECONDS - 600).to_string())]);
-    assert_eq!(cool_off_seconds(&stale, &now()).unwrap(), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+    assert_eq!(cool_off(&stale), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
 }
 
 #[test]
-fn a_malformed_rate_limit_reset_header_is_a_typed_error_not_no_limit() {
+fn a_malformed_rate_limit_reset_header_is_recorded_and_still_cools_off() {
     let malformed = headers(&[("x-ratelimit-reset", "not-a-number")]);
-    assert!(cool_off_seconds(&malformed, &now()).is_err());
+    let mut faults = Vec::new();
+    assert_eq!(
+        cool_off_seconds(&malformed, &now(), &mut faults),
+        DEFAULT_RATE_LIMIT_COOLOFF_SECONDS
+    );
+    assert_eq!(faults, vec![RateLimitHeaderFault::Reset]);
+}
+
+#[test]
+fn a_malformed_reset_on_a_rate_limited_response_still_applies_the_default_cool_off() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("42");
+    let verdict = ledger
+        .observe(
+            &account,
+            StatusCode::TOO_MANY_REQUESTS,
+            &headers(&[("x-ratelimit-reset", "not-a-number")]),
+            &now(),
+        )
+        .unwrap();
+    assert_eq!(
+        verdict,
+        RateLimitVerdict {
+            status: RateLimitStatus::Limited {
+                until: at(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS as i64),
+                retry_in_seconds: DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+                clamped: false,
+            },
+            header_faults: vec![RateLimitHeaderFault::Reset],
+        }
+    );
+    assert_eq!(
+        ledger.verdict(&account, &now()).unwrap().header_faults,
+        vec![RateLimitHeaderFault::Reset]
+    );
+}
+
+#[test]
+fn every_malformed_rate_limit_header_is_reported_at_once() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("42");
+    let verdict = ledger
+        .observe(
+            &account,
+            StatusCode::TOO_MANY_REQUESTS,
+            &headers(&[
+                ("x-ratelimit-limit", "many"),
+                ("x-ratelimit-remaining", "some"),
+                ("x-ratelimit-reset", "soon"),
+            ]),
+            &now(),
+        )
+        .unwrap();
+    let expected = vec![
+        RateLimitHeaderFault::Limit,
+        RateLimitHeaderFault::Remaining,
+        RateLimitHeaderFault::Reset,
+    ];
+    let mut distinct = expected.clone();
+    distinct.dedup();
+    assert_eq!(distinct.len(), expected.len(), "the fault population repeats a header");
+    assert_eq!(verdict.header_faults, expected);
+    assert!(matches!(verdict.status, RateLimitStatus::Limited { .. }));
 }
 
 #[test]
@@ -153,18 +257,29 @@ fn a_rate_limited_response_records_a_bounded_cool_off() {
         .unwrap();
     assert_eq!(
         verdict,
-        RateLimitVerdict::Limited { until: at(120), retry_in_seconds: 120, clamped: false },
+        RateLimitVerdict {
+            status: RateLimitStatus::Limited {
+                until: at(120),
+                retry_in_seconds: 120,
+                clamped: false,
+            },
+            header_faults: Vec::new(),
+        },
         "the cool-off was not recorded"
     );
     assert!(matches!(
-        ledger.verdict(&account, &at(119)).unwrap(),
-        RateLimitVerdict::Limited { .. }
+        ledger.verdict(&account, &at(119)).unwrap().status,
+        RateLimitStatus::Limited { .. }
     ));
-    assert!(matches!(
-        ledger.verdict(&account, &at(120)).unwrap(),
-        RateLimitVerdict::Available { .. }
-    ));
-    assert_eq!(ledger.tracked().unwrap(), 1);
+    assert_eq!(
+        ledger.verdict(&account, &at(120)).unwrap().status,
+        RateLimitStatus::Available { remaining: Some(0) }
+    );
+    assert_eq!(
+        ledger.verdict(&scope("43"), &now()).unwrap().status,
+        RateLimitStatus::Available { remaining: None },
+        "an unobserved account was tracked"
+    );
 }
 
 #[test]
@@ -189,13 +304,21 @@ fn a_successful_response_cannot_clear_an_in_force_cool_off() {
         .unwrap();
     assert_eq!(
         after_success,
-        RateLimitVerdict::Limited { until: at(200), retry_in_seconds: 190, clamped: false },
+        RateLimitVerdict {
+            status: RateLimitStatus::Limited {
+                until: at(200),
+                retry_in_seconds: 190,
+                clamped: false,
+            },
+            header_faults: Vec::new(),
+        },
         "a 200 wiped the in-force cool-off"
     );
-    let state = ledger.state(&account).unwrap().expect("the account must be tracked");
-    assert_eq!(state.limit(), Some(5000));
-    assert_eq!(state.remaining(), Some(4999));
-    assert_eq!(state.limited_until(), Some(&at(200)));
+    assert_eq!(
+        ledger.verdict(&account, &at(200)).unwrap().status,
+        RateLimitStatus::Available { remaining: Some(4999) },
+        "the successful budget was not retained"
+    );
 }
 
 #[test]
@@ -219,8 +342,8 @@ fn a_later_rate_limit_cannot_shorten_an_in_force_cool_off() {
         )
         .unwrap();
     assert_eq!(
-        shortened,
-        RateLimitVerdict::Limited { until: at(300), retry_in_seconds: 290, clamped: false }
+        shortened.status,
+        RateLimitStatus::Limited { until: at(300), retry_in_seconds: 290, clamped: false }
     );
 }
 
@@ -239,11 +362,11 @@ fn an_expired_cool_off_stops_limiting() {
     let recovered = ledger
         .observe(&account, StatusCode::OK, &headers(&[("x-ratelimit-remaining", "10")]), &at(31))
         .unwrap();
-    assert_eq!(recovered, RateLimitVerdict::Available { remaining: Some(10) });
-    assert!(matches!(
-        ledger.verdict(&account, &at(31)).unwrap(),
-        RateLimitVerdict::Available { .. }
-    ));
+    assert_eq!(recovered.status, RateLimitStatus::Available { remaining: Some(10) });
+    assert_eq!(
+        ledger.verdict(&account, &at(31)).unwrap().status,
+        RateLimitStatus::Available { remaining: Some(10) }
+    );
 }
 
 #[test]
@@ -259,7 +382,7 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
             &now(),
         )
         .unwrap();
-    assert_eq!(plain, RateLimitVerdict::Available { remaining: Some(12) });
+    assert_eq!(plain.status, RateLimitStatus::Available { remaining: Some(12) });
     let budgeted = ledger
         .observe(
             &exhausted,
@@ -269,8 +392,8 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
         )
         .unwrap();
     assert_eq!(
-        budgeted,
-        RateLimitVerdict::Limited {
+        budgeted.status,
+        RateLimitStatus::Limited {
             until: now().plus_seconds(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS).unwrap(),
             retry_in_seconds: DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
             clamped: false,
@@ -278,19 +401,46 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
     );
 }
 
+fn remaining_for(ledger: &RateLimitLedger, account: &str) -> Option<u64> {
+    match ledger.verdict(&scope(account), &now()).unwrap().status {
+        RateLimitStatus::Available { remaining } => remaining,
+        RateLimitStatus::Limited { .. } => None,
+    }
+}
+
+fn seed_budget(ledger: &RateLimitLedger, index: usize) {
+    ledger
+        .observe(
+            &scope(&index.to_string()),
+            StatusCode::OK,
+            &headers(&[("x-ratelimit-remaining", &(index + 1).to_string())]),
+            &now(),
+        )
+        .unwrap();
+}
+
 #[test]
 fn accounts_beyond_the_tracked_ceiling_are_evicted_rather_than_grown() {
     let ledger = RateLimitLedger::new().unwrap();
     let overflow = MAX_TRACKED_RATE_LIMIT_ACCOUNTS + 8;
+    assert!(overflow > MAX_TRACKED_RATE_LIMIT_ACCOUNTS, "the probe population cannot overflow");
     for index in 0..overflow {
-        ledger
-            .observe(&scope(&index.to_string()), StatusCode::OK, &HeaderMap::new(), &now())
-            .unwrap();
+        seed_budget(&ledger, index);
     }
-    assert!(overflow > MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
-    assert_eq!(ledger.tracked().unwrap(), MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
-    assert!(ledger.state(&scope("0")).unwrap().is_none());
-    assert!(ledger.state(&scope(&(overflow - 1).to_string())).unwrap().is_some());
+    let retained: Vec<usize> = (0..overflow)
+        .filter(|index| remaining_for(&ledger, &index.to_string()) == Some(*index as u64 + 1))
+        .collect();
+    assert_eq!(
+        retained.len(),
+        MAX_TRACKED_RATE_LIMIT_ACCOUNTS,
+        "the ledger grew past its ceiling: {retained:?}"
+    );
+    assert_eq!(remaining_for(&ledger, "0"), None, "the oldest account was not evicted");
+    assert_eq!(
+        remaining_for(&ledger, &(overflow - 1).to_string()),
+        Some(overflow as u64),
+        "the newest account was not tracked"
+    );
 }
 
 #[test]
@@ -305,7 +455,10 @@ fn an_untracked_account_is_available() {
     let ledger = RateLimitLedger::new().unwrap();
     assert_eq!(
         ledger.verdict(&scope("unseen"), &now()).unwrap(),
-        RateLimitVerdict::Available { remaining: None }
+        RateLimitVerdict {
+            status: RateLimitStatus::Available { remaining: None },
+            header_faults: Vec::new(),
+        }
     );
 }
 
@@ -321,19 +474,27 @@ fn eviction_prefers_an_expired_entry_over_an_in_force_cool_off() {
         )
         .unwrap();
     for index in 1..MAX_TRACKED_RATE_LIMIT_ACCOUNTS {
-        ledger
-            .observe(&scope(&index.to_string()), StatusCode::OK, &HeaderMap::new(), &now())
-            .unwrap();
+        seed_budget(&ledger, index);
     }
-    assert_eq!(ledger.tracked().unwrap(), MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
-    ledger.observe(&scope("overflow"), StatusCode::OK, &HeaderMap::new(), &now()).unwrap();
-    assert_eq!(ledger.tracked().unwrap(), MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
+    let expired: Vec<usize> = (1..MAX_TRACKED_RATE_LIMIT_ACCOUNTS)
+        .filter(|index| remaining_for(&ledger, &index.to_string()) == Some(*index as u64 + 1))
+        .collect();
+    assert_eq!(
+        expired.len(),
+        MAX_TRACKED_RATE_LIMIT_ACCOUNTS - 1,
+        "the expired population is not the ledger ceiling less the limited account"
+    );
+    seed_budget(&ledger, MAX_TRACKED_RATE_LIMIT_ACCOUNTS);
     assert!(
-        matches!(ledger.verdict(&scope("0"), &now()).unwrap(), RateLimitVerdict::Limited { .. }),
+        matches!(
+            ledger.verdict(&scope("0"), &now()).unwrap().status,
+            RateLimitStatus::Limited { .. }
+        ),
         "the in-force cool-off was evicted instead of an expired entry"
     );
-    assert!(
-        ledger.state(&scope("1")).unwrap().is_none(),
+    assert_eq!(
+        remaining_for(&ledger, "1"),
+        None,
         "the oldest expired entry should have been evicted first"
     );
 }

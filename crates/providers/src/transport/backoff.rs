@@ -7,7 +7,7 @@ use shared_errors::{Error, Result};
 use crate::{
     contract::time::Sleeper,
     transport::{
-        diagnostics::ConnectionFailure,
+        diagnostics::{ConnectionFailure, WriteDelivery},
         jitter::Jitter,
         rate_limit::{RetryAdvice, MAX_RETRY_AFTER_SECONDS},
     },
@@ -19,6 +19,7 @@ pub const MAX_EXPONENTIAL_BACKOFF: Duration = Duration::from_secs(30);
 pub const MAX_SINGLE_WAIT: Duration = Duration::from_secs(MAX_RETRY_AFTER_SECONDS);
 pub const MAX_TOTAL_BACKOFF: Duration = Duration::from_secs(600);
 pub const MAX_CALL_DEADLINE_SECONDS: u64 = 180;
+pub const MAX_CALL_DEADLINE: Duration = Duration::from_secs(MAX_CALL_DEADLINE_SECONDS);
 
 const BACKOFF_MULTIPLIER: u32 = 2;
 const MAX_BACKOFF_EXPONENT: u32 = 16;
@@ -28,7 +29,7 @@ const UNTRUSTED_JITTER: &str = "provider retry jitter exceeded its full-jitter c
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryStop {
     NotRetryable,
-    MutatingRequest,
+    UnsafeToRepeat,
     AttemptsExhausted,
     TotalWaitExhausted,
     DeadlineExhausted,
@@ -38,7 +39,9 @@ impl RetryStop {
     pub fn detail(self) -> &'static str {
         match self {
             Self::NotRetryable => "the provider failure is not retryable",
-            Self::MutatingRequest => "a mutating provider request is never retried",
+            Self::UnsafeToRepeat => {
+                "a provider write that may have been processed is never retried"
+            }
             Self::AttemptsExhausted => "the provider retry attempt ceiling was reached",
             Self::TotalWaitExhausted => "the provider retry wait ceiling was reached",
             Self::DeadlineExhausted => "the provider call exceeded its total deadline",
@@ -52,11 +55,26 @@ pub enum RetryDecision {
     GiveUp { reason: RetryStop },
 }
 
-pub fn retryable_method(method: &Method) -> bool {
+pub fn idempotent_method(method: &Method) -> bool {
     *method == Method::GET
         || *method == Method::HEAD
         || *method == Method::OPTIONS
         || *method == Method::TRACE
+        || *method == Method::PUT
+        || *method == Method::DELETE
+}
+
+pub fn safe_to_repeat(method: &Method, delivery: WriteDelivery) -> bool {
+    idempotent_method(method) || delivery == WriteDelivery::NeverSent
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RetryContext<'a> {
+    pub method: &'a Method,
+    pub failure: ConnectionFailure,
+    pub delivery: WriteDelivery,
+    pub advice: RetryAdvice,
+    pub budget: Duration,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -72,10 +90,6 @@ impl BackoffState {
 
     pub fn retries(&self) -> u32 {
         self.retries
-    }
-
-    pub fn waited(&self) -> Duration {
-        self.waited
     }
 
     pub fn record(&mut self, waited: Duration) {
@@ -116,26 +130,30 @@ impl BackoffPolicy {
     pub fn decide(
         &self,
         state: &BackoffState,
-        method: &Method,
-        failure: ConnectionFailure,
-        advice: RetryAdvice,
+        context: RetryContext<'_>,
         jitter: &dyn Jitter,
     ) -> Result<RetryDecision> {
-        if !retryable_method(method) {
-            return Ok(RetryDecision::GiveUp { reason: RetryStop::MutatingRequest });
+        if !safe_to_repeat(context.method, context.delivery) {
+            return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
         }
-        if !failure.retryable() {
+        if !context.failure.retryable() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::NotRetryable });
         }
         if state.retries >= self.max_retries() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::AttemptsExhausted });
+        }
+        if context.budget.is_zero() {
+            return Ok(RetryDecision::GiveUp { reason: RetryStop::DeadlineExhausted });
         }
         let ceiling_millis = millis(self.ceiling_for(state.retries))?;
         let drawn_millis = jitter.millis_upto(ceiling_millis)?;
         if drawn_millis > ceiling_millis {
             return Err(Error::Validation { reason: UNTRUSTED_JITTER.to_owned() });
         }
-        let after = Duration::from_millis(drawn_millis).max(advised(advice)).min(MAX_SINGLE_WAIT);
+        let after = Duration::from_millis(drawn_millis)
+            .max(advised(context.advice))
+            .min(MAX_SINGLE_WAIT)
+            .min(context.budget);
         if state.waited.saturating_add(after) > self.total_ceiling {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::TotalWaitExhausted });
         }
@@ -155,22 +173,8 @@ impl RetrySchedule {
         Self { policy, state: BackoffState::new(), sleeper, jitter }
     }
 
-    pub fn retries(&self) -> u32 {
-        self.state.retries()
-    }
-
-    pub fn waited(&self) -> Duration {
-        self.state.waited()
-    }
-
-    pub async fn wait_for_retry(
-        &mut self,
-        method: &Method,
-        failure: ConnectionFailure,
-        advice: RetryAdvice,
-    ) -> Result<RetryDecision> {
-        let decision =
-            self.policy.decide(&self.state, method, failure, advice, self.jitter.as_ref())?;
+    pub async fn wait_for_retry(&mut self, context: RetryContext<'_>) -> Result<RetryDecision> {
+        let decision = self.policy.decide(&self.state, context, self.jitter.as_ref())?;
         if let RetryDecision::Retry { after, .. } = decision {
             self.sleeper.sleep(after).await;
             self.state.record(after);

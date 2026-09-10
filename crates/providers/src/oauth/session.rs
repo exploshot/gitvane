@@ -206,7 +206,7 @@ impl OAuthSession {
             })?
         };
         let refresh_key = RefreshKey::new(&self.parts.scope, REFRESH_TOPIC)?;
-        let _refresh_lease = match self.parts.refresh_limiter.admit(&refresh_key).await? {
+        let _refresh_lease = match self.parts.refresh_limiter.admit(&refresh_key)? {
             RefreshAdmission::Granted(lease) => lease,
             RefreshAdmission::Refused(refusal) => {
                 return Err(refresh_refused(self.parts.config.kind().label(), refusal));

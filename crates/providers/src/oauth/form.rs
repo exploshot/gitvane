@@ -78,7 +78,7 @@ pub async fn post_form(
     headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
     headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
     *request.body_mut() = Some(body.into_bytes().into());
-    let response = transport.send(request).await?;
+    let response = transport.send(request).await.map_err(|fault| fault.error)?;
     if response.body.len() > MAX_OAUTH_RESPONSE_BYTES {
         return Err(Error::Provider {
             provider: provider.to_owned(),

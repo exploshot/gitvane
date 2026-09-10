@@ -1,9 +1,11 @@
 use std::error::Error as StdError;
 
-use reqwest::StatusCode;
-use shared_errors::Result;
+use reqwest::{header::HeaderMap, StatusCode};
 
-use crate::transport::headers::{first_numeric_header, RATE_LIMIT_REMAINING_HEADERS};
+use crate::transport::{
+    headers::{read_first_numeric_header, HeaderReading, RATE_LIMIT_REMAINING_HEADERS},
+    rate_limit::retry_advice,
+};
 
 pub const MAX_DIAGNOSTIC_CHAIN_BYTES: usize = 4_096;
 
@@ -59,23 +61,24 @@ impl ConnectionFailure {
         matches!(self, Self::Timeout | Self::RateLimited | Self::ServerUnavailable | Self::Routing)
     }
 
-    pub fn from_transport_detail(detail: &str) -> Option<Self> {
-        const ALL: [ConnectionFailure; 12] = [
-            ConnectionFailure::Dns,
-            ConnectionFailure::Timeout,
-            ConnectionFailure::Trust,
-            ConnectionFailure::Proxy,
-            ConnectionFailure::Routing,
-            ConnectionFailure::Redirect,
-            ConnectionFailure::Authentication,
-            ConnectionFailure::Authorization,
-            ConnectionFailure::RateLimited,
-            ConnectionFailure::UnsupportedVersion,
-            ConnectionFailure::ServerUnavailable,
-            ConnectionFailure::Protocol,
-        ];
-        ALL.into_iter().find(|failure| failure.detail() == detail)
+    pub fn delivery(self) -> WriteDelivery {
+        match self {
+            Self::Dns | Self::Trust | Self::Proxy | Self::Routing => WriteDelivery::NeverSent,
+            Self::Timeout | Self::Protocol | Self::ServerUnavailable => WriteDelivery::Unconfirmed,
+            Self::Redirect
+            | Self::Authentication
+            | Self::Authorization
+            | Self::RateLimited
+            | Self::UnsupportedVersion => WriteDelivery::Answered,
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteDelivery {
+    NeverSent,
+    Unconfirmed,
+    Answered,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -142,25 +145,18 @@ const PROXY_AUTHENTICATION: u16 = 407;
 const CONFLICT: u16 = 409;
 const UNPROCESSABLE: u16 = 422;
 const TOO_MANY_REQUESTS: u16 = 429;
+const SERVICE_UNAVAILABLE: u16 = 503;
 const EXHAUSTED_BUDGET: u64 = 0;
 
-pub fn classify_status(
-    status: StatusCode,
-    headers: &reqwest::header::HeaderMap,
-) -> Result<Option<ConnectionFailure>> {
+pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<ConnectionFailure> {
     let code = status.as_u16();
     if status.is_success() {
-        return Ok(None);
+        return None;
     }
-    let exhausted = if code == FORBIDDEN {
-        match first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)? {
-            Some(remaining) => remaining == EXHAUSTED_BUDGET,
-            None => false,
-        }
-    } else {
-        false
-    };
-    Ok(match code {
+    let exhausted = code == FORBIDDEN
+        && read_first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)
+            == HeaderReading::Value(EXHAUSTED_BUDGET);
+    match code {
         _ if status.is_redirection() => Some(ConnectionFailure::Redirect),
         TOO_MANY_REQUESTS => Some(ConnectionFailure::RateLimited),
         FORBIDDEN if exhausted => Some(ConnectionFailure::RateLimited),
@@ -170,5 +166,19 @@ pub fn classify_status(
         NOT_FOUND | CONFLICT | UNPROCESSABLE => Some(ConnectionFailure::Protocol),
         _ if status.is_server_error() => Some(ConnectionFailure::ServerUnavailable),
         _ => Some(ConnectionFailure::Protocol),
-    })
+    }
+}
+
+pub fn status_delivery(status: StatusCode, headers: &HeaderMap) -> WriteDelivery {
+    let code = status.as_u16();
+    if code == TOO_MANY_REQUESTS {
+        return WriteDelivery::NeverSent;
+    }
+    if code == SERVICE_UNAVAILABLE && retry_advice(headers).seconds().is_some() {
+        return WriteDelivery::NeverSent;
+    }
+    if status.is_server_error() {
+        return WriteDelivery::Unconfirmed;
+    }
+    WriteDelivery::Answered
 }

@@ -26,11 +26,17 @@ use crate::contract::{
     identity::{AccountScope, ProviderKind},
     time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
-use backoff::{BackoffPolicy, RetryDecision, RetrySchedule, RetryStop, MAX_CALL_DEADLINE_SECONDS};
-use diagnostics::{classify_status, classify_transport, ConnectionFailure, ErrorSignature};
+use backoff::{
+    BackoffPolicy, RetryContext, RetryDecision, RetrySchedule, RetryStop, MAX_CALL_DEADLINE,
+    MAX_CALL_DEADLINE_SECONDS,
+};
+use diagnostics::{
+    classify_status, classify_transport, status_delivery, ConnectionFailure, ErrorSignature,
+    WriteDelivery,
+};
 use jitter::{Jitter, SystemJitter};
 use pagination::{next_page, Page, PageCursor, RateLimit};
-use rate_limit::{retry_advice, RateLimitLedger, RateLimitVerdict, RetryAdvice};
+use rate_limit::{retry_advice, RateLimitLedger, RateLimitStatus, RetryAdvice};
 
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -43,6 +49,8 @@ const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
+const TRANSPORT_PROVIDER: &str = "transport";
+const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -62,7 +70,25 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
+#[derive(Debug)]
+pub struct TransportFault {
+    pub failure: ConnectionFailure,
+    pub error: Error,
+}
+
+impl TransportFault {
+    pub fn new(failure: ConnectionFailure) -> Self {
+        Self { failure, error: provider_error(failure) }
+    }
+
+    pub fn with_error(failure: ConnectionFailure, error: Error) -> Self {
+        Self { failure, error }
+    }
+}
+
+pub type TransportResult = std::result::Result<HttpResponse, TransportFault>;
+
+pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
 
 pub trait HttpTransport: Send + Sync {
     fn send(&self, request: Request) -> ResponseFuture<'_>;
@@ -121,18 +147,18 @@ impl HttpTransport for ReqwestTransport {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         Box::pin(async move {
             let mut response =
-                self.client.execute(request).await.map_err(|error| transport_error(&error))?;
+                self.client.execute(request).await.map_err(|error| transport_fault(&error))?;
             if response.content_length().is_some_and(|size| size > MAX_RESPONSE_BYTES as u64) {
-                return Err(invalid("provider response exceeds its size limit"));
+                return Err(oversized_response());
             }
             let status = response.status();
             let headers = response.headers().clone();
             let mut body = Vec::new();
             while let Some(chunk) =
-                response.chunk().await.map_err(|error| transport_error(&error))?
+                response.chunk().await.map_err(|error| transport_fault(&error))?
             {
                 if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-                    return Err(invalid("provider response exceeds its size limit"));
+                    return Err(oversized_response());
                 }
                 body.extend_from_slice(&chunk);
             }
@@ -285,8 +311,11 @@ impl ApiClient {
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
         }
-        let response = self.request(Method::POST, url, Some(bytes)).await?;
-        if response.status.is_server_error() {
+        let response = match self.attempt(Method::POST, url, Some(bytes)).await {
+            Ok(response) => response,
+            Err(refused) => return write_outcome_for(refused),
+        };
+        if status_delivery(response.status, &response.headers) == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
         self.check_status(&response)?;
@@ -304,104 +333,137 @@ impl ApiClient {
         url: Url,
         body: Option<Vec<u8>>,
     ) -> Result<HttpResponse> {
+        self.attempt(method, url, body).await.map_err(|refused| refused.error)
+    }
+
+    async fn attempt(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<Vec<u8>>,
+    ) -> std::result::Result<HttpResponse, RefusedCall> {
         let mut schedule =
             RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
-        let call_started = self.clock.now()?;
+        let provider = self.scope().instance().kind().label().to_string();
+        let mut delivery = WriteDelivery::NeverSent;
+        let call_started = self.clock.now().map_err(|error| refused(error, delivery))?;
         loop {
-            let now = self.clock.now()?;
-            if now.seconds_since(&call_started) >= MAX_CALL_DEADLINE_SECONDS as i64 {
-                return Err(Error::Provider {
-                    provider: self.scope().instance().kind().label().to_string(),
-                    detail: RetryStop::DeadlineExhausted.detail().to_string(),
-                });
+            let now = self.clock.now().map_err(|error| refused(error, delivery))?;
+            let elapsed = now.seconds_since(&call_started).max(0).unsigned_abs();
+            if elapsed >= MAX_CALL_DEADLINE_SECONDS {
+                let detail = RetryStop::DeadlineExhausted.detail().to_string();
+                let error = Error::Provider { provider: provider.clone(), detail };
+                return Err(refused(error, delivery));
             }
-            if let RateLimitVerdict::Limited { retry_in_seconds, .. } =
-                self.rate_limits.verdict(self.scope(), &now)?
-            {
-                return Err(rate_limited(self.scope().instance().kind().label(), retry_in_seconds));
+            let budget = MAX_CALL_DEADLINE.saturating_sub(Duration::from_secs(elapsed));
+            let pre_flight = self
+                .rate_limits
+                .verdict(self.scope(), &now)
+                .map_err(|error| refused(error, delivery))?;
+            if let RateLimitStatus::Limited { retry_in_seconds, .. } = pre_flight.status {
+                let error = rate_limited(&provider, retry_in_seconds);
+                return Err(refused(error, WriteDelivery::NeverSent));
             }
-            let (name, value) = match &self.session {
-                None => self.credential.authorize(&url)?,
-                Some(session) => {
-                    let token = session.access_token().await?;
-                    self.credential.authorize_with(&url, &token)?
-                }
-            };
-            let mut request = Request::new(method.clone(), url.clone());
-            let headers = request.headers_mut();
-            headers.insert(name, value);
-            headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
-            match self.scope().instance().kind() {
-                ProviderKind::GitHub => {
-                    headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
-                    headers
-                        .insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
-                }
-                ProviderKind::GitLab => {
-                    headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
-                }
-            }
-            if let Some(body) = &body {
-                headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE));
-                *request.body_mut() = Some(body.clone().into());
-            }
+            let request = self
+                .signed_request(&method, &url, body.as_ref())
+                .await
+                .map_err(|error| refused(error, WriteDelivery::NeverSent))?;
             let response = match self.transport.send(request).await {
                 Ok(response) => response,
-                Err(error) => {
-                    let failure = match &error {
-                        Error::Provider { detail, .. } => {
-                            ConnectionFailure::from_transport_detail(detail)
-                        }
-                        _ => None,
+                Err(fault) => {
+                    delivery = fault.failure.delivery();
+                    let context = RetryContext {
+                        method: &method,
+                        failure: fault.failure,
+                        delivery,
+                        advice: RetryAdvice::Absent,
+                        budget,
                     };
-                    let Some(failure) = failure else { return Err(error) };
-                    match schedule.wait_for_retry(&method, failure, RetryAdvice::Absent).await? {
-                        RetryDecision::Retry { .. } => continue,
-                        RetryDecision::GiveUp { .. } => return Err(error),
+                    match schedule.wait_for_retry(context).await {
+                        Err(error) => return Err(refused(error, delivery)),
+                        Ok(RetryDecision::Retry { .. }) => continue,
+                        Ok(RetryDecision::GiveUp { .. }) => {
+                            return Err(refused(fault.error, delivery));
+                        }
                     }
                 }
             };
-            let observed_at = self.clock.now()?;
-            let verdict = self.rate_limits.observe(
-                self.scope(),
-                response.status,
-                &response.headers,
-                &observed_at,
-            )?;
-            let Some(failure) = classify_status(response.status, &response.headers)? else {
+            delivery = status_delivery(response.status, &response.headers);
+            let observed_at = self.clock.now().map_err(|error| refused(error, delivery))?;
+            let verdict = self
+                .rate_limits
+                .observe(self.scope(), response.status, &response.headers, &observed_at)
+                .map_err(|error| refused(error, delivery))?;
+            let Some(failure) = classify_status(response.status, &response.headers) else {
                 return Ok(response);
             };
             if !failure.retryable() {
                 return Ok(response);
             }
-            let advice = match verdict {
-                RateLimitVerdict::Limited { retry_in_seconds, clamped, .. } => {
+            let advice = match verdict.status {
+                RateLimitStatus::Limited { retry_in_seconds, clamped, .. } => {
                     RetryAdvice::Wait { seconds: retry_in_seconds, clamped }
                 }
-                RateLimitVerdict::Available { .. }
+                RateLimitStatus::Available { .. }
                     if failure == ConnectionFailure::ServerUnavailable =>
                 {
                     retry_advice(&response.headers)
                 }
-                RateLimitVerdict::Available { .. } => RetryAdvice::Absent,
+                RateLimitStatus::Available { .. } => RetryAdvice::Absent,
             };
-            match schedule.wait_for_retry(&method, failure, advice).await? {
-                RetryDecision::Retry { .. } => continue,
-                RetryDecision::GiveUp { reason: RetryStop::MutatingRequest } => {
+            let context = RetryContext { method: &method, failure, delivery, advice, budget };
+            match schedule.wait_for_retry(context).await {
+                Err(error) => return Err(refused(error, delivery)),
+                Ok(RetryDecision::Retry { .. }) => continue,
+                Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat }) => {
                     return Ok(response);
                 }
-                RetryDecision::GiveUp { reason } => {
-                    return Err(Error::Provider {
-                        provider: self.scope().instance().kind().label().to_string(),
+                Ok(RetryDecision::GiveUp { reason }) => {
+                    let error = Error::Provider {
+                        provider: provider.clone(),
                         detail: reason.detail().to_string(),
-                    });
+                    };
+                    return Err(refused(error, delivery));
                 }
             }
         }
     }
 
+    async fn signed_request(
+        &self,
+        method: &Method,
+        url: &Url,
+        body: Option<&Vec<u8>>,
+    ) -> Result<Request> {
+        let (name, value) = match &self.session {
+            None => self.credential.authorize(url)?,
+            Some(session) => {
+                let token = session.access_token().await?;
+                self.credential.authorize_with(url, &token)?
+            }
+        };
+        let mut request = Request::new(method.clone(), url.clone());
+        let headers = request.headers_mut();
+        headers.insert(name, value);
+        headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+        match self.scope().instance().kind() {
+            ProviderKind::GitHub => {
+                headers.insert(ACCEPT, HeaderValue::from_static(GITHUB_ACCEPT));
+                headers.insert("x-github-api-version", HeaderValue::from_static(GITHUB_VERSION));
+            }
+            ProviderKind::GitLab => {
+                headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
+            }
+        }
+        if let Some(body) = body {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE));
+            *request.body_mut() = Some(body.clone().into());
+        }
+        Ok(request)
+    }
+
     fn check_status(&self, response: &HttpResponse) -> Result<()> {
-        match classify_status(response.status, &response.headers)? {
+        match classify_status(response.status, &response.headers) {
             Some(failure) => Err(Error::Provider {
                 provider: self.scope().instance().kind().label().to_string(),
                 detail: failure.detail().to_string(),
@@ -444,9 +506,41 @@ fn decode_response(response: &HttpResponse) -> Result<Value> {
         .map_err(|_| invalid("provider response is not valid JSON"))
 }
 
+struct RefusedCall {
+    error: Error,
+    delivery: WriteDelivery,
+}
+
+fn refused(error: Error, delivery: WriteDelivery) -> RefusedCall {
+    RefusedCall { error, delivery }
+}
+
+fn write_outcome_for(refused: RefusedCall) -> Result<WriteOutcome<Value>> {
+    match refused.delivery {
+        WriteDelivery::Unconfirmed => {
+            Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {}", refused.error) })
+        }
+        WriteDelivery::NeverSent | WriteDelivery::Answered => Err(refused.error),
+    }
+}
+
+fn provider_error(failure: ConnectionFailure) -> Error {
+    Error::Provider {
+        provider: TRANSPORT_PROVIDER.to_string(),
+        detail: failure.detail().to_string(),
+    }
+}
+
+fn oversized_response() -> TransportFault {
+    TransportFault::with_error(ConnectionFailure::Protocol, invalid(OVERSIZED_RESPONSE))
+}
+
+fn transport_fault(error: &reqwest::Error) -> TransportFault {
+    TransportFault::new(classify_transport(&ErrorSignature::from_transport_error(error)))
+}
+
 fn transport_error(error: &reqwest::Error) -> Error {
-    let failure = classify_transport(&ErrorSignature::from_transport_error(error));
-    Error::Provider { provider: "transport".to_string(), detail: failure.detail().to_string() }
+    provider_error(classify_transport(&ErrorSignature::from_transport_error(error)))
 }
 
 fn invalid(reason: &str) -> Error {

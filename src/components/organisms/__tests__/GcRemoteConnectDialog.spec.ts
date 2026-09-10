@@ -238,6 +238,37 @@ describe('GcRemoteConnectDialog host list states', () => {
   })
 })
 
+describe('GcRemoteConnectDialog label auto-fill', () => {
+  it('derives an untouched label from the path and updates it as the path changes', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/sample-workspace')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('sample-workspace')
+
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/other-repo')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('other-repo')
+  })
+
+  it('never clobbers a label the user typed, even after the path changes again', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/sample-workspace')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('my custom name')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/other-repo')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('my custom name')
+  })
+
+  it('resumes auto-fill once the label is cleared back to empty', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/sample-workspace')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('my custom name')
+    await wrapper.get('[data-ui="remote-connect.label"]').setValue('')
+    await wrapper.get('[data-ui="remote-connect.path"]').setValue('/home/dev/projects/other-repo')
+    expect((wrapper.get('[data-ui="remote-connect.label"]').element as HTMLInputElement).value).toBe('other-repo')
+  })
+})
+
 describe('GcRemoteConnectDialog directory picker wiring', () => {
   it('reaches the browse picker from the manual path step, disabled until a host is typed', async () => {
     const wrapper = mountDialog()

@@ -105,6 +105,30 @@ export function parentOfRemoteDirectoryPath(resolvedPath: string): string {
   return lastSlash <= 0 ? '/' : resolvedPath.slice(0, lastSlash)
 }
 
+const BARE_REPOSITORY_SUFFIX = '.git'
+
+// see NGG-273/NGG-244: a default suggestion only - isRemoteProtocolText
+// still validates it at submit time. Never invent a name: "~", "/" and a
+// segment that trims to nothing all yield "".
+export function deriveRemoteRepositoryLabel(path: string): string {
+  const withoutTrailingSlashes = path.replace(/\/+$/, '')
+  if (withoutTrailingSlashes.length === 0 || withoutTrailingSlashes === REMOTE_DIRECTORY_HOME) return ''
+  const lastSlash = withoutTrailingSlashes.lastIndexOf('/')
+  const rawSegment = lastSlash < 0 ? withoutTrailingSlashes : withoutTrailingSlashes.slice(lastSlash + 1)
+  const segment = rawSegment.trim()
+  if (segment.length === 0) return ''
+  // A bare clone's directory conventionally drops ".git" (mirrors what
+  // `git clone url.git` names the checkout), so the suggestion does too.
+  const withoutBareSuffix = segment.endsWith(BARE_REPOSITORY_SUFFIX)
+    ? segment.slice(0, -BARE_REPOSITORY_SUFFIX.length)
+    : segment
+  if (withoutBareSuffix.length === 0) return ''
+  const codePoints = [...withoutBareSuffix]
+  return codePoints.length > REMOTE_CONNECT_LIMITS.labelCharacters
+    ? codePoints.slice(0, REMOTE_CONNECT_LIMITS.labelCharacters).join('')
+    : withoutBareSuffix
+}
+
 // see NGG-272: SshConfigHost fields are untrusted local-config DATA (an
 // Include glob can pull in content the user did not write) - bound what
 // is displayed rather than rendering the raw string unbounded.

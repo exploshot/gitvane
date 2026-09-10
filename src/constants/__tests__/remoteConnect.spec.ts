@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  describeSshConfigHost, isBrowsableRemotePath, isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath,
-  isRemoteSshLabel, joinRemoteDirectoryChild, parentOfRemoteDirectoryPath, REMOTE_CONNECT_LIMITS,
-  resolvedSshConfigHost, splitRemoteDirectoryPath,
+  deriveRemoteRepositoryLabel, describeSshConfigHost, isBrowsableRemotePath, isRemotePort, isRemoteProtocolText,
+  isRemoteRepositoryPath, isRemoteSshLabel, joinRemoteDirectoryChild, parentOfRemoteDirectoryPath,
+  REMOTE_CONNECT_LIMITS, resolvedSshConfigHost, splitRemoteDirectoryPath,
 } from '@/constants/remoteConnect'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
@@ -137,6 +137,33 @@ describe('joinRemoteDirectoryChild and parentOfRemoteDirectoryPath', () => {
     expect(parentOfRemoteDirectoryPath('/home/ada/project')).toBe('/home/ada')
     expect(parentOfRemoteDirectoryPath('/home')).toBe('/')
     expect(parentOfRemoteDirectoryPath('/')).toBe('/')
+  })
+})
+
+describe('deriveRemoteRepositoryLabel', () => {
+  it('derives the final path segment as the suggested label', () => {
+    expect(deriveRemoteRepositoryLabel('/home/dev/projects/sample-workspace')).toBe('sample-workspace')
+  })
+  it('ignores a trailing slash', () => {
+    expect(deriveRemoteRepositoryLabel('/home/dev/projects/sample-workspace/')).toBe('sample-workspace')
+  })
+  it('yields nothing for "~" or "/" alone, since neither names a directory', () => {
+    expect(deriveRemoteRepositoryLabel('~')).toBe('')
+    expect(deriveRemoteRepositoryLabel('/')).toBe('')
+  })
+  it('strips a bare clone .git suffix, mirroring what git clone names the checkout', () => {
+    expect(deriveRemoteRepositoryLabel('/srv/repos/everest.git')).toBe('everest')
+  })
+  it('leaves the field empty rather than falling back to an earlier segment', () => {
+    expect(deriveRemoteRepositoryLabel('/home/dev/   ')).toBe('')
+    expect(deriveRemoteRepositoryLabel('')).toBe('')
+    expect(deriveRemoteRepositoryLabel('/home//project')).toBe('project')
+  })
+  it('truncates a derived name over the label cap instead of rejecting or leaving it empty', () => {
+    const overCap = 'a'.repeat(REMOTE_CONNECT_LIMITS.labelCharacters + 50)
+    const derived = deriveRemoteRepositoryLabel(`/home/dev/${overCap}`)
+    expect(derived.length).toBe(REMOTE_CONNECT_LIMITS.labelCharacters)
+    expect(derived).toBe('a'.repeat(REMOTE_CONNECT_LIMITS.labelCharacters))
   })
 })
 

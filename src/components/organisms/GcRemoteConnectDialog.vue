@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -9,8 +9,8 @@ import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrow
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useSshConfigHosts } from '@/composables/useSshConfigHosts'
 import {
-  describeSshConfigHost, REMOTE_CONNECT_COPY as copy, REMOTE_CONNECT_FAILURE_COPY,
-  REMOTE_CONNECT_PORT, resolvedSshConfigHost, SSH_HOST_FILTER_MIN_COUNT,
+  deriveRemoteRepositoryLabel, describeSshConfigHost, REMOTE_CONNECT_COPY as copy,
+  REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT, resolvedSshConfigHost, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
@@ -32,6 +32,7 @@ const manualUser = ref('')
 const manualPort = ref(REMOTE_CONNECT_PORT.default)
 const path = ref('')
 const label = ref('')
+const labelTouched = ref(false)
 
 const hostListRoot = ref<HTMLElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
@@ -95,6 +96,19 @@ function invalid(field: RemoteConnectValidationField): boolean {
   return connections.validationFailure?.field === field
 }
 
+// see NGG-273: auto-fills the label from the path while untouched; typing
+// re-arms once the field is cleared back to empty (a deliberate resume).
+function onLabelInput(event: Event): void {
+  const value = (event.target as HTMLInputElement).value.trim()
+  label.value = value
+  labelTouched.value = value.length > 0
+}
+
+watch(path, (newPath) => {
+  if (labelTouched.value) return
+  label.value = deriveRemoteRepositoryLabel(newPath)
+})
+
 function focusHostListEntry(): void {
   if (searchInput.value !== null) { searchInput.value.focus(); return }
   hostListRoot.value?.querySelector<HTMLButtonElement>('[role="option"]')?.focus()
@@ -125,6 +139,7 @@ function resetForm(): void {
   manualPort.value = REMOTE_CONNECT_PORT.default
   path.value = ''
   label.value = ''
+  labelTouched.value = false
 }
 
 function show(): void {
@@ -254,7 +269,8 @@ defineExpose({ show, close })
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.label }}
             <input
-              v-model.trim="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
+              :value="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
+              @input="onLabelInput"
               data-ui="remote-connect.label" :aria-invalid="invalid('label')" :aria-describedby="describedBy('label')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >
@@ -304,7 +320,8 @@ defineExpose({ show, close })
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.label }}
             <input
-              v-model.trim="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
+              :value="label" type="text" required :placeholder="copy.labelPlaceholder" :disabled="connections.connecting"
+              @input="onLabelInput"
               data-ui="remote-connect.label" :aria-invalid="invalid('label')" :aria-describedby="describedBy('label')"
               class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
             >

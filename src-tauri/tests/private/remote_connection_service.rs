@@ -14,12 +14,22 @@ fn intent() -> RemoteConnectIntent {
 fn refusing_connector() -> Connector {
     Arc::new(|_owner, _intent| Box::pin(async { Err(RemoteConnectError::Cancelled) }))
 }
+struct GrantingDeploymentConsent;
+impl DaemonDeploymentConsent for GrantingDeploymentConsent {
+    fn authorize(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        Ok(())
+    }
+}
 fn unpackaged_transport_config() -> RemoteTransportConfig {
     RemoteTransportConfig {
         known_hosts: PathBuf::from("/nonexistent/gitvane/remote_known_hosts"),
         artifacts: Vec::new(),
         client_version: ProtocolText::try_from("0.1.0".to_owned()).unwrap(),
         limits: TransportLimits::default(),
+        consent: Arc::new(GrantingDeploymentConsent),
     }
 }
 async fn read(service: &RemoteConnectionService, window: &RegisteredRemoteWindow, endpoint: &str) {

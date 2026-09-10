@@ -1,4 +1,4 @@
-use redb::{ReadableTable, ReadableTableMetadata, TableHandle};
+use redb::{ReadableTableMetadata, TableHandle};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest,

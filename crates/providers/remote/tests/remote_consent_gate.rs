@@ -258,7 +258,7 @@ async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the
     let fixture = Fixture::new();
     let artifact = fixture.bundle("bundle-a", "digest a");
     let observer = Arc::new(Observe::default());
-    let authority: Arc<dyn DaemonDeploymentConsent> = Arc::clone(&observer);
+    let authority: Arc<dyn DaemonDeploymentConsent> = observer.clone();
     let error = attempt(&fixture, vec![Arc::clone(&artifact)], authority).await;
     match error {
         RemoteConnectError::ConsentMissing => {}

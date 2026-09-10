@@ -1164,6 +1164,9 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::InvalidIntent { .. } => "InvalidIntent",
         ConnectError::InputTooLarge => "InputTooLarge",
         ConnectError::UnsupportedHost => "UnsupportedHost",
+        ConnectError::ConsentMissing => "ConsentMissing",
+        ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
+        ConnectError::ConsentUnreadable => "ConsentUnreadable",
         ConnectError::Artifact(_) => "Artifact",
         ConnectError::Preparation(_) => "Preparation",
         ConnectError::Tunnel(_) => "Tunnel",
@@ -1193,6 +1196,17 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         ),
         (ConnectError::InputTooLarge, IpcErrorCode::RemoteConnect, FailureCode::InputTooLarge),
         (ConnectError::UnsupportedHost, IpcErrorCode::RemoteConnect, FailureCode::UnsupportedHost),
+        (ConnectError::ConsentMissing, IpcErrorCode::RemoteConnect, FailureCode::ConsentMissing),
+        (
+            ConnectError::ConsentArtifactUnapproved,
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ConsentArtifactUnapproved,
+        ),
+        (
+            ConnectError::ConsentUnreadable,
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ConsentUnreadable,
+        ),
         (
             ConnectError::Artifact(DaemonArtifactError::DigestMismatch),
             IpcErrorCode::RemoteConnect,
@@ -1267,7 +1281,7 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
     ];
     let covered: std::collections::BTreeSet<&str> =
         cases.iter().map(|(error, _, _)| connect_error_variant(error)).collect();
-    assert_eq!(covered.len(), 17, "{covered:?}");
+    assert_eq!(covered.len(), 20, "{covered:?}");
     assert!(cases.len() > covered.len());
     for (error, expected_code, expected_failure) in cases {
         let variant = connect_error_variant(&error);

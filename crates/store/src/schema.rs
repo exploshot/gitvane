@@ -127,6 +127,23 @@ pub const AUTHORIZED_REPOSITORY_TABLE: TableDefinition<&str, &[u8]> =
 pub const REMOTE_DEPLOYMENT_CONSENT_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("remote_deployment_consent_v1");
 
+// Tables ensure_schema_version (db.rs) unconditionally opens. See NGG-277.
+pub fn durable_table_registry() -> [&'static str; 11] {
+    [
+        META_TABLE.name(),
+        COMMIT_GRAPH_CACHE_TABLE.name(),
+        WORKTREE_VIEW_STATE_TABLE.name(),
+        APP_SETTINGS_TABLE.name(),
+        WORKSPACE_SESSION_TABLE.name(),
+        COMMIT_NODE_CACHE_TABLE.name(),
+        CACHE_ENTRY_BYTES_TABLE.name(),
+        CACHE_TOTAL_BYTES_TABLE.name(),
+        PROVIDER_PROFILES_TABLE.name(),
+        AUTHORIZED_REPOSITORY_TABLE.name(),
+        REMOTE_DEPLOYMENT_CONSENT_TABLE.name(),
+    ]
+}
+
 // Optional derived caches have independent layout versions.
 // Durable schema stays compatible.
 pub const COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =

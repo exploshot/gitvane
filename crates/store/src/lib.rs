@@ -41,11 +41,11 @@ pub use recovery::{
     get_or_compute_commit_graph, get_or_compute_commit_graph_report, CommitGraphRead,
 };
 pub use schema::{
-    commit_graph_cache_key, worktree_view_state_key, APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE,
-    AUTHORIZED_REPOSITORY_TABLE, CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE,
-    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION,
-    SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE,
-    WORKTREE_VIEW_STATE_TABLE,
+    commit_graph_cache_key, durable_table_registry, worktree_view_state_key,
+    APP_SETTINGS_CURRENT_KEY, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
+    CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE, COMMIT_GRAPH_CACHE_TABLE,
+    COMMIT_NODE_CACHE_TABLE, META_TABLE, SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME,
+    WORKSPACE_SESSION_CURRENT_SLOT, WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 pub use view_state::{
     get_worktree_view_state, load_worktree_view_states, put_worktree_view_state,

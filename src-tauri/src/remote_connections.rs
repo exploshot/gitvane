@@ -18,7 +18,7 @@ use shared_types::remote_connect::{
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
@@ -28,8 +28,6 @@ use crate::error::{IpcError, IpcErrorCode};
 
 const MAX_CONNECTIONS: usize = 16;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
-pub const REMOTE_KNOWN_HOSTS_FILE_NAME: &str = "remote_known_hosts";
-const APP_DATA_UNRESOLVED: &str = "the application data directory could not be resolved";
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
@@ -611,10 +609,55 @@ pub async fn list_ssh_config_hosts() -> Result<SshConfigHosts, IpcError> {
         .map_err(ssh_config_ipc_error)
 }
 
-fn ssh_directory_ipc_error(error: SshDirectoryError) -> IpcError {
+fn remote_directory_message(request: &RemoteDirectoryRequest, error: &SshDirectoryError) -> String {
+    let host = request.host();
+    let path = request.path();
+    match error {
+        SshDirectoryError::HostTrustUnusable { reason } => format!(
+            "{host} cannot be verified because the SSH known-hosts file {reason}. Check \
+             ~/.ssh/known_hosts, then try again."
+        ),
+        SshDirectoryError::HostKeyUnverified => format!(
+            "{host} could not be verified: it is absent from your SSH known-hosts files, \
+             or its host key has changed. Run `ssh {host}` once and accept the host key, \
+             then try again."
+        ),
+        SshDirectoryError::HostUnreachable => {
+            format!("{host} could not be reached. Check the host name, the port and your network.")
+        }
+        SshDirectoryError::AuthenticationFailed => format!(
+            "Authentication with {host} failed. Load your key into the SSH agent with \
+             ssh-add, then try again."
+        ),
+        SshDirectoryError::DirectoryMissing => {
+            format!("{path} does not exist on {host}, or is not a directory.")
+        }
+        SshDirectoryError::PermissionDenied => {
+            format!("{path} cannot be read on {host}: permission denied.")
+        }
+        SshDirectoryError::PathRefused => format!("{host} refused the path {path}."),
+        SshDirectoryError::UnsupportedHost => {
+            format!("{host} does not provide the tools needed to list a directory.")
+        }
+        SshDirectoryError::Timeout | SshDirectoryError::CleanupTimeout => {
+            format!("Listing {path} on {host} timed out.")
+        }
+        SshDirectoryError::InvalidRequest { .. }
+        | SshDirectoryError::Io { .. }
+        | SshDirectoryError::SessionFailed
+        | SshDirectoryError::ListingIncomplete
+        | SshDirectoryError::MalformedOutput
+        | SshDirectoryError::UnexpectedExit
+        | SshDirectoryError::SupervisorStopped => {
+            format!("Listing {path} on {host} failed.")
+        }
+    }
+}
+
+fn ssh_directory_ipc_error(request: &RemoteDirectoryRequest, error: SshDirectoryError) -> IpcError {
     IpcError {
         code: IpcErrorCode::RemoteDirectory,
-        message: error.to_string(),
+        message: remote_directory_message(request, &error),
         remote_connect: None,
     }
 }
@@ -622,20 +665,20 @@ fn ssh_directory_ipc_error(error: SshDirectoryError) -> IpcError {
 #[tauri::command]
 #[specta::specta]
 pub async fn list_remote_directory(
-    app: tauri::AppHandle,
     request: RemoteDirectoryRequest,
 ) -> Result<RemoteDirectoryListing, IpcError> {
-    let data_directory = app.path().app_data_dir().map_err(|_| IpcError {
-        code: IpcErrorCode::RemoteDirectory,
-        message: APP_DATA_UNRESOLVED.to_owned(),
-        remote_connect: None,
-    })?;
+    let known_hosts = match providers_remote::user_known_hosts() {
+        Ok(known_hosts) => known_hosts,
+        Err(error) => return Err(ssh_directory_ipc_error(&request, error)),
+    };
     let config = SshDirectoryConfig {
         ssh_binary: service::discover_ssh_binary()?,
-        known_hosts: data_directory.join(REMOTE_KNOWN_HOSTS_FILE_NAME),
+        known_hosts,
         timeout: REMOTE_DIRECTORY_LISTING_LIMIT,
     };
-    providers_remote::list_remote_directory(config, &request).await.map_err(ssh_directory_ipc_error)
+    providers_remote::list_remote_directory(config, &request)
+        .await
+        .map_err(|error| ssh_directory_ipc_error(&request, error))
 }
 
 #[cfg(test)]

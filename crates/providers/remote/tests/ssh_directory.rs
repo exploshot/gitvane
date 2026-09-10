@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use providers_remote::{list_remote_directory, SshDirectoryConfig};
+use providers_remote::{list_remote_directory, user_known_hosts_at, SshDirectoryConfig};
 use shared_errors::SshDirectoryError;
 use shared_types::remote_connect::{
     RemoteDirectoryListing, RemoteDirectoryRequest, RemoteEntryKind, MAX_REMOTE_DIRECTORY_ENTRIES,
@@ -45,6 +45,8 @@ const HARDENED_OPTIONS: [&str; 10] = [
     "ForkAfterAuthentication=no",
 ];
 const MINIMUM_ARGUMENTS: usize = 20;
+const OVERSIZED_KNOWN_HOSTS_BYTES: usize = 1_048_577;
+const EMPTY_KNOWN_HOSTS: &str = "/dev/null";
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -137,6 +139,7 @@ fn label(error: &SshDirectoryError) -> &'static str {
         SshDirectoryError::HostUnreachable => "host-unreachable",
         SshDirectoryError::AuthenticationFailed => "authentication-failed",
         SshDirectoryError::HostKeyUnverified => "host-key-unverified",
+        SshDirectoryError::HostTrustUnusable { .. } => "host-trust-unusable",
         SshDirectoryError::SessionFailed => "session-failed",
         SshDirectoryError::DirectoryMissing => "directory-missing",
         SshDirectoryError::PermissionDenied => "permission-denied",
@@ -612,7 +615,7 @@ fn invalid_host_coordinates_are_refused_at_the_request_boundary() {
 
 #[tokio::test]
 async fn unsafe_trust_material_is_refused_before_a_process_is_created() {
-    let fields = ["timeout", "known_hosts", "ssh_binary"];
+    let fields = ["timeout", "ssh_binary"];
     let mut exercised = 0usize;
     for field in fields {
         let fixture = Fixture::new();
@@ -620,7 +623,6 @@ async fn unsafe_trust_material_is_refused_before_a_process_is_created() {
         let mut config = fixture.config();
         match field {
             "timeout" => config.timeout = Duration::ZERO,
-            "known_hosts" => config.known_hosts = fixture.path().join("known hosts"),
             "ssh_binary" => config.ssh_binary = PathBuf::from(NOT_EXECUTABLE),
             other => panic!("unhandled trust field: {other}"),
         }
@@ -636,4 +638,131 @@ async fn unsafe_trust_material_is_refused_before_a_process_is_created() {
         exercised += 1;
     }
     assert_eq!(exercised, fields.len(), "every trust field was exercised");
+}
+
+#[tokio::test]
+async fn unusable_host_trust_is_its_own_state_and_is_never_an_invalid_request() {
+    let cases: [(&str, &str); 3] = [
+        ("directory", "host-trust-unusable"),
+        ("whitespace", "host-trust-unusable"),
+        ("oversized", "host-trust-unusable"),
+    ];
+    let mut observed: HashSet<&str> = HashSet::new();
+    let mut exercised = 0usize;
+    for (shape, expected) in cases {
+        let fixture = Fixture::new();
+        let base = fixture.base();
+        let mut config = fixture.config();
+        match shape {
+            "directory" => {
+                let directory = fixture.path().join("known_hosts_directory");
+                std::fs::create_dir_all(&directory).expect("known hosts directory");
+                config.known_hosts = directory;
+            }
+            "whitespace" => {
+                let spaced = fixture.path().join("Application Support");
+                std::fs::create_dir_all(&spaced).expect("spaced directory");
+                let anchor = spaced.join(KNOWN_HOSTS);
+                std::fs::write(&anchor, b"fixture key\n").expect("spaced known hosts");
+                config.known_hosts = anchor;
+            }
+            "oversized" => {
+                let anchor = fixture.path().join("oversized_known_hosts");
+                std::fs::write(&anchor, vec![b'k'; OVERSIZED_KNOWN_HOSTS_BYTES])
+                    .expect("oversized known hosts");
+                config.known_hosts = anchor;
+            }
+            other => panic!("unhandled trust shape: {other}"),
+        }
+        let outcome = list_remote_directory(config, &request(text(&base))).await;
+        let Err(error) = outcome else {
+            panic!("{shape} host trust produced a listing");
+        };
+        assert_eq!(label(&error), expected, "{shape} produced {error:?}");
+        assert_ne!(
+            label(&error),
+            "invalid-request",
+            "{shape} must never surface as an invalid request field: {error:?}"
+        );
+        assert!(!fixture.spawned(), "{shape} created an ssh process");
+        observed.insert(expected);
+        exercised += 1;
+    }
+    assert_eq!(exercised, cases.len(), "every trust shape was exercised");
+    assert_eq!(observed.len(), 1, "unusable trust is one distinct state: {observed:?}");
+}
+
+#[tokio::test]
+async fn an_absent_personal_known_hosts_file_does_not_refuse_the_listing() {
+    let fixture = Fixture::new();
+    let base = build_base(&fixture);
+    let absent = fixture.path().join("no_such_known_hosts");
+    assert!(!absent.exists(), "the fixture anchor must not exist");
+    let mut config = fixture.config();
+    config.known_hosts = absent;
+    let listing = match list_remote_directory(config, &request(text(&base))).await {
+        Ok(listing) => listing,
+        Err(error) => panic!("an absent personal known-hosts file refused the listing: {error:?}"),
+    };
+    assert_eq!(listing.entries.len(), population(&base), "listing proceeded to the remote");
+}
+
+#[tokio::test]
+async fn the_system_known_hosts_store_is_never_overridden() {
+    let fixture = Fixture::new();
+    let base = build_base(&fixture);
+    if let Err(error) = list(&fixture, text(&base)).await {
+        panic!("the hardened invocation failed to list: {error:?}");
+    }
+    let arguments = fixture.argv();
+    assert!(
+        !arguments.iter().any(|argument| argument.starts_with("GlobalKnownHostsFile")),
+        "the system trust store must keep its default: {arguments:?}"
+    );
+    let anchors =
+        arguments.iter().filter(|argument| argument.starts_with("UserKnownHostsFile=")).count();
+    assert_eq!(anchors, 1, "exactly one personal anchor is passed: {arguments:?}");
+}
+
+#[test]
+fn the_browse_anchor_is_the_users_own_openssh_known_hosts() {
+    let root = tempfile::tempdir().expect("home root");
+    let home = root.path().join("marc");
+    let ssh = home.join(".ssh");
+    std::fs::create_dir_all(&ssh).expect("ssh directory");
+
+    let anchor = ssh.join(KNOWN_HOSTS);
+    let absent = match user_known_hosts_at(&home) {
+        Ok(absent) => absent,
+        Err(error) => panic!("an absent known-hosts file refused resolution: {error:?}"),
+    };
+    assert_eq!(absent, anchor, "an absent anchor still names the user's own path");
+
+    std::fs::write(&anchor, b"internal-host.example ssh-ed25519 AAAA\n")
+        .expect("user known hosts");
+    let resolved = match user_known_hosts_at(&home) {
+        Ok(resolved) => resolved,
+        Err(error) => panic!("a present known-hosts file failed to resolve: {error:?}"),
+    };
+    assert_eq!(resolved, anchor, "browsing anchors on the user's own trust store");
+
+    let unresolved = match user_known_hosts_at(Path::new("relative/home")) {
+        Ok(unresolved) => unresolved,
+        Err(error) => panic!("an unresolved home refused resolution: {error:?}"),
+    };
+    assert_eq!(
+        unresolved,
+        Path::new(EMPTY_KNOWN_HOSTS),
+        "an unresolved home falls back to an empty personal store, not to acceptance"
+    );
+
+    std::fs::remove_file(&anchor).expect("remove anchor");
+    std::fs::create_dir_all(&anchor).expect("anchor as a directory");
+    let Err(unusable) = user_known_hosts_at(&home) else {
+        panic!("a directory anchor resolved successfully");
+    };
+    let SshDirectoryError::HostTrustUnusable { reason } = unusable else {
+        panic!("a directory anchor produced {unusable:?}");
+    };
+    assert!(!reason.is_empty(), "the refusal must carry an actionable reason");
 }

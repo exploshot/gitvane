@@ -50,5 +50,6 @@ pub use ssh_config::{
 
 mod ssh_directory;
 pub use ssh_directory::{
-    list_remote_directory, SshDirectoryConfig, LISTING_LIMIT as REMOTE_DIRECTORY_LISTING_LIMIT,
+    list_remote_directory, user_known_hosts, user_known_hosts_at, SshDirectoryConfig,
+    LISTING_LIMIT as REMOTE_DIRECTORY_LISTING_LIMIT,
 };

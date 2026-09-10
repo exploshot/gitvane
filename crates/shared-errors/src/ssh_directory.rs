@@ -8,8 +8,10 @@ pub enum SshDirectoryError {
     HostUnreachable,
     #[error("authentication with the remote host failed")]
     AuthenticationFailed,
-    #[error("the remote host key is not present in the pinned known-hosts file")]
+    #[error("the remote host key is not present in the known-hosts file")]
     HostKeyUnverified,
+    #[error("the ssh known-hosts file cannot be used: {reason}")]
+    HostTrustUnusable { reason: &'static str },
     #[error("the remote ssh session failed for an unrecognised reason")]
     SessionFailed,
     #[error("the remote directory does not exist")]

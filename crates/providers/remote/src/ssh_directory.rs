@@ -25,6 +25,15 @@ const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const READ_CHUNK: usize = 4096;
 const STDERR_LIMIT: usize = 8 * 1024;
 const LOCAL_PATH_LIMIT: usize = 4096;
+const MAX_KNOWN_HOSTS_BYTES: u64 = 1_048_576;
+const SSH_DIRECTORY_NAME: &str = ".ssh";
+const KNOWN_HOSTS_FILE_NAME: &str = "known_hosts";
+const EMPTY_KNOWN_HOSTS: &str = "/dev/null";
+const TRUST_PATH_UNSUPPORTED: &str =
+    "its path contains whitespace or control characters, which ssh cannot be given safely";
+const TRUST_NOT_A_FILE: &str = "it is not a regular file";
+const TRUST_TOO_LARGE: &str = "it exceeds its size limit";
+const TRUST_UNREADABLE: &str = "it could not be inspected";
 const EXECUTABLE_BITS: u32 = 0o111;
 const FIELD_TERMINATOR: u8 = 0;
 const HEADER: &[u8] = b"GITVANE_DIR_V1";
@@ -311,6 +320,47 @@ fn command(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Res
     Ok(command)
 }
 
+pub fn user_known_hosts() -> Result<PathBuf> {
+    match std::env::var_os("HOME") {
+        Some(home) => user_known_hosts_at(Path::new(&home)),
+        None => Ok(PathBuf::from(EMPTY_KNOWN_HOSTS)),
+    }
+}
+
+pub fn user_known_hosts_at(home: &Path) -> Result<PathBuf> {
+    if !home.is_absolute() {
+        return Ok(PathBuf::from(EMPTY_KNOWN_HOSTS));
+    }
+    let candidate = home.join(SSH_DIRECTORY_NAME).join(KNOWN_HOSTS_FILE_NAME);
+    trusted_anchor(&candidate)?;
+    Ok(candidate)
+}
+
+fn trusted_anchor(candidate: &Path) -> Result<()> {
+    let text = candidate.to_str().ok_or_else(|| unusable(TRUST_PATH_UNSUPPORTED))?;
+    if !candidate.is_absolute()
+        || text.len() > LOCAL_PATH_LIMIT
+        || candidate
+            .components()
+            .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
+        || text.chars().any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err(unusable(TRUST_PATH_UNSUPPORTED));
+    }
+    let metadata = match std::fs::metadata(candidate) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(unusable(TRUST_UNREADABLE)),
+    };
+    if !metadata.is_file() && candidate != Path::new(EMPTY_KNOWN_HOSTS) {
+        return Err(unusable(TRUST_NOT_A_FILE));
+    }
+    if metadata.len() > MAX_KNOWN_HOSTS_BYTES {
+        return Err(unusable(TRUST_TOO_LARGE));
+    }
+    Ok(())
+}
+
 fn validate(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Result<()> {
     if !ssh_label(request.host(), HOST_BYTES) {
         return Err(invalid("host"));
@@ -327,10 +377,7 @@ fn validate(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Re
     if config.timeout.is_zero() || config.timeout > LISTING_LIMIT {
         return Err(invalid("timeout"));
     }
-    local_path(&config.known_hosts, "known_hosts")?;
-    if !config.known_hosts.is_file() {
-        return Err(invalid("known_hosts"));
-    }
+    trusted_anchor(&config.known_hosts)?;
     if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
         return Err(invalid("ssh_binary"));
     }
@@ -342,20 +389,11 @@ fn validate(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Re
     Ok(())
 }
 
-fn local_path(path: &Path, field: &'static str) -> Result<()> {
-    let text = path.to_str().ok_or_else(|| invalid(field))?;
-    if !path.is_absolute()
-        || text.len() > LOCAL_PATH_LIMIT
-        || path.components().any(|part| matches!(part, Component::CurDir | Component::ParentDir))
-        || text.bytes().any(|byte| !(byte.is_ascii_alphanumeric() || b"/._-".contains(&byte)))
-    {
-        return Err(invalid(field));
-    }
-    Ok(())
-}
-
 fn invalid(field: &'static str) -> Error {
     Error::InvalidRequest { field }
+}
+fn unusable(reason: &'static str) -> Error {
+    Error::HostTrustUnusable { reason }
 }
 fn io(operation: &'static str, source: std::io::Error) -> Error {
     Error::Io { operation, source }

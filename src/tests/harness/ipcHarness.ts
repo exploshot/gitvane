@@ -47,6 +47,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   beginProviderSignIn: notFixtured('beginProviderSignIn'),
   pollProviderSignIn: notFixtured('pollProviderSignIn'),
   cancelProviderSignIn: notFixtured('cancelProviderSignIn'),
+  openProviderSignInVerification: notFixtured('openProviderSignInVerification'),
   getFeedbackKinds: notFixtured('getFeedbackKinds'),
   submitFeedback: notFixtured('submitFeedback'),
   getCommitGraph: notFixtured('getCommitGraph'),

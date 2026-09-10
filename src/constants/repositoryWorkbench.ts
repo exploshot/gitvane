@@ -4,6 +4,11 @@ export const REPO_LAYOUT = {
   minDiff: 140, maxDiff: 640, resizeStep: 12,
 } as const
 
+// NGG-276: GcResizeHandle's gutter width and pointer hit area (must stay
+// >= the pre-gutter 5px bar + 2x3px hit padding = 11px total).
+export const RESIZE_HANDLE_GUTTER_TOKEN = '--gc-size-11'
+export const RESIZE_HANDLE_MIN_HIT_AREA_PX = 11
+
 export const WORKBENCH_COPY = {
   fileDiffError: (path: string, reason: string) => `${path}: ${reason}`,
   history: 'History', changes: 'Changes', search: 'Search commits, author, SHA…',

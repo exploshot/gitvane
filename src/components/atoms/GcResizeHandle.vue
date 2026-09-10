@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
-import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
+import { REPO_LAYOUT, RESIZE_HANDLE_GUTTER_TOKEN } from '@/constants/repositoryWorkbench'
 
 const props = withDefaults(defineProps<{
   modelValue: number; min: number; max: number; label: string
@@ -21,6 +21,7 @@ function move(event: PointerEvent): void {
   update(drag.value.size + ((props.axis === 'x' ? event.clientX : event.clientY) - drag.value.coordinate) * props.direction)
 }
 function stop(): void { drag.value = null }
+const gutter = `var(${RESIZE_HANDLE_GUTTER_TOKEN})`
 function key(event: KeyboardEvent): void {
   const negative = props.axis === 'x' ? 'ArrowLeft' : 'ArrowUp'
   const positive = props.axis === 'x' ? 'ArrowRight' : 'ArrowDown'
@@ -36,14 +37,16 @@ function key(event: KeyboardEvent): void {
   <div role="separator" tabindex="0" :aria-label="label" :aria-orientation="axis === 'x' ? 'vertical' : 'horizontal'"
     :aria-valuenow="Math.round(modelValue)" :aria-valuemin="min" :aria-valuemax="max"
     class="gc-resize-handle" :class="{ horizontal: axis === 'y', dragging: drag !== null }"
+    :style="{ [axis === 'x' ? 'width' : 'height']: gutter }"
     @pointerdown="start" @pointermove="move" @pointerup="stop" @pointercancel="stop" @lostpointercapture="stop" @keydown="key"
   />
 </template>
 
 <style scoped>
-.gc-resize-handle { width: var(--gc-size-5); flex: none; position: relative; background: var(--gc-bd); cursor: col-resize; touch-action: none; z-index: 2; }
-.gc-resize-handle::after { content: ''; position: absolute; inset: 0 calc(-1 * var(--gc-size-3)); }
-.gc-resize-handle.horizontal { height: var(--gc-size-5); width: 100%; cursor: row-resize; }
-.gc-resize-handle.horizontal::after { inset: calc(-1 * var(--gc-size-3)) 0; }
-.gc-resize-handle:hover, .gc-resize-handle:focus-visible, .gc-resize-handle.dragging { background: var(--gc-ac); outline: none; }
+.gc-resize-handle { flex: none; position: relative; background: transparent; cursor: col-resize; touch-action: none; z-index: 2; }
+.gc-resize-handle::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: var(--gc-size-2); transform: translateX(-50%); background: var(--gc-bd); }
+.gc-resize-handle.horizontal { width: 100%; cursor: row-resize; }
+.gc-resize-handle.horizontal::before { top: 50%; bottom: auto; left: 0; right: 0; width: auto; height: var(--gc-size-2); transform: translateY(-50%); }
+.gc-resize-handle:hover::before, .gc-resize-handle:focus-visible::before, .gc-resize-handle.dragging::before { background: var(--gc-ac); }
+.gc-resize-handle:focus-visible { outline: none; }
 </style>

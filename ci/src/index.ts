@@ -68,10 +68,31 @@ const DAEMON_PACKAGE = 'gitvane-daemon'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
 const DAEMON_LINT_CACHE = 'rust-1.98-clippy'
+const REMOTE_LIVE_PACKAGE = 'providers-remote'
+const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_GATED = 'gated'
 const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
+
+function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
+  for (const line of buildLog.split('\n')) {
+    const trimmed = line.trim()
+    if (trimmed.length === 0) continue
+    const message = JSON.parse(trimmed)
+    const kind: unknown = message?.target?.kind
+    if (
+      message.reason === REMOTE_LIVE_COMPILER_ARTIFACT &&
+      Array.isArray(kind) &&
+      kind.includes('test') &&
+      message.target?.name === testName &&
+      typeof message.executable === 'string'
+    ) {
+      return message.executable
+    }
+  }
+  throw new Error(`${testName}: no compiler-artifact test executable in cargo output`)
+}
 
 @object()
 export class Ci {
@@ -127,6 +148,17 @@ export class Ci {
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
       .stdout()
+  }
+
+  @func()
+  async remoteLiveTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, testName: string): Promise<File> {
+    const builder = this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', testName, '--no-run', '--message-format=json'])
+    const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), testName)
+    const bundlePath = `/bundle/${testName}`
+    const bundle = builder.withExec(['install', '-D', executablePath, bundlePath])
+    await bundle.sync()
+    return bundle.file(bundlePath)
   }
 
   @func()

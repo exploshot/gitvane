@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""vm — headless QEMU remote-host fixture for NGG-267 live SSH acceptance.
+
+    vm up                     boot a disposable VM with a fixture git repo
+    vm down                   stop the VM and remove its overlay
+    vm status                 print the env contract, ready to eval
+    vm ssh [-- cmd...]        ssh into the VM (interactive, or run cmd)
+    vm screenshot [--out P]   headless QMP screendump to a PPM file
+
+Guest image is a pinned Ubuntu 24.04 (Noble) cloud image, downloaded once
+into $GITVANE_REMOTE_VM_STATE_DIR (default ~/.local/state/gitvane-remote-vm)
+and verified against IMAGE_SHA256 below. Every `up` boots a fresh qcow2
+overlay over that pristine base, so guest state never survives a `down`.
+
+Port selection: --port, else $GITVANE_REMOTE_VM_PORT, else 2222.
+"""
+import argparse
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+IMAGE_URL = 'https://cloud-images.ubuntu.com/noble/20260826/noble-server-cloudimg-amd64.img'
+IMAGE_FILENAME = 'noble-server-cloudimg-amd64.img'
+IMAGE_SHA256 = 'd0fe84bb5f80853425fa6be28e2c106f30104c3cfe8611933f2e65c9b63f0e30'
+IMAGE_SIZE_BYTES = 624829952
+
+STATE_DIR = Path(os.environ.get('GITVANE_REMOTE_VM_STATE_DIR')
+                  or os.path.expanduser('~/.local/state/gitvane-remote-vm'))
+BASE_DIR = STATE_DIR / 'base'
+SSH_DIR = STATE_DIR / 'ssh'
+SEED_DIR = STATE_DIR / 'seed'
+RUN_DIR_ROOT = STATE_DIR / 'run'
+
+SSH_USER = 'gitvane'
+DEFAULT_PORT = int(os.environ.get('GITVANE_REMOTE_VM_PORT', '2222'))
+VM_HOSTNAME = 'gitvane-remote-vm'
+MEMORY_MB = '2048'
+CPU_COUNT = '2'
+OVERLAY_SIZE = '8G'
+
+FIXTURE_REPO_PATH = f'/home/{SSH_USER}/fixture-repo'
+FIXTURE_COMMIT_COUNT = 8
+FIXTURE_TRACKED_FILE_COUNT = 600
+FIXTURE_BRANCH = 'feature/fixture-branch'
+FIXTURE_TAG = 'v1.0.0'
+MIN_GIT_VERSION = (2, 40)
+
+BOOT_TIMEOUT_SECONDS = 90
+DOWN_TIMEOUT_SECONDS = 15
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DAEMON_TARGET = 'x86_64-unknown-linux-musl'
+DAEMON_BUNDLE_PATH = REPO_ROOT / 'dist' / 'daemon-bundles' / DAEMON_TARGET
+DAEMON_BUNDLE_BINARY_NAME = 'gitvane-daemon'
+DAEMON_BUNDLE_MANIFEST_NAME = 'manifest.json'
+
+FIXTURE_CORPUS_FILE_COUNT = FIXTURE_TRACKED_FILE_COUNT - 1
+
+FIXTURE_PROVISION_SCRIPT = f'''set -eu
+rm -rf {FIXTURE_REPO_PATH}
+mkdir -p {FIXTURE_REPO_PATH}/corpus
+cd {FIXTURE_REPO_PATH}
+git init -q -b main
+git config user.email fixture@gitvane.test
+git config user.name "GitVane Fixture"
+for i in $(seq 1 {FIXTURE_COMMIT_COUNT}); do
+  echo "commit-$i" > f.txt
+  if [ "$i" -eq {FIXTURE_COMMIT_COUNT} ]; then
+    for j in $(seq 1 {FIXTURE_CORPUS_FILE_COUNT}); do
+      printf 'corpus file %d\\n' "$j" > "corpus/file-$j.txt"
+    done
+  fi
+  git add -A
+  git commit -q -m "fixture commit $i"
+done
+git branch {FIXTURE_BRANCH}
+git tag -a {FIXTURE_TAG} -m "fixture tag"
+git --version
+git -C {FIXTURE_REPO_PATH} rev-list --count HEAD
+git -C {FIXTURE_REPO_PATH} ls-files | wc -l
+git -C {FIXTURE_REPO_PATH} show-ref --verify --quiet refs/heads/{FIXTURE_BRANCH} && echo BRANCH_OK
+git -C {FIXTURE_REPO_PATH} show-ref --verify --quiet refs/tags/{FIXTURE_TAG} && echo TAG_OK
+'''
+
+
+def log(message):
+    print(f'vm: {message}', file=sys.stderr, flush=True)
+
+
+def run_dir_for(port):
+    return RUN_DIR_ROOT / str(port)
+
+
+def meta_path(port):
+    return run_dir_for(port) / 'meta.json'
+
+
+def read_meta(port):
+    path = meta_path(port)
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text())
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def running_meta(port):
+    meta = read_meta(port)
+    if meta is None:
+        return None
+    if not pid_alive(meta['pid']):
+        return None
+    return meta
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_base_image():
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
+    image_path = BASE_DIR / IMAGE_FILENAME
+    if image_path.is_file() and image_path.stat().st_size == IMAGE_SIZE_BYTES:
+        return image_path
+    if image_path.is_file():
+        log(f'base image size mismatch, re-downloading: {image_path}')
+        image_path.unlink()
+    partial_path = image_path.with_suffix(image_path.suffix + '.part')
+    log(f'downloading pinned base image from {IMAGE_URL}')
+    digest = hashlib.sha256()
+    written = 0
+    last_report = time.monotonic()
+    with urllib.request.urlopen(IMAGE_URL, timeout=60) as response, open(partial_path, 'wb') as handle:
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk:
+                break
+            handle.write(chunk)
+            digest.update(chunk)
+            written += len(chunk)
+            now = time.monotonic()
+            if now - last_report >= 5:
+                log(f'downloaded {written // (1024 * 1024)} MiB')
+                last_report = now
+    actual = digest.hexdigest()
+    if actual != IMAGE_SHA256:
+        partial_path.unlink(missing_ok=True)
+        raise SystemExit(f'vm: base image sha256 mismatch: expected {IMAGE_SHA256}, got {actual}')
+    partial_path.rename(image_path)
+    log(f'base image verified: sha256={actual}')
+    return image_path
+
+
+def ensure_keypair():
+    SSH_DIR.mkdir(parents=True, exist_ok=True)
+    key_path = SSH_DIR / 'id_ed25519'
+    pub_path = SSH_DIR / 'id_ed25519.pub'
+    if key_path.is_file() and pub_path.is_file():
+        return key_path, pub_path
+    log(f'generating ed25519 keypair at {key_path}')
+    subprocess.run(
+        ['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key_path), '-C', VM_HOSTNAME],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    key_path.chmod(0o600)
+    return key_path, pub_path
+
+
+def ensure_seed(pub_path):
+    SEED_DIR.mkdir(parents=True, exist_ok=True)
+    seed_iso = SEED_DIR / 'seed.iso'
+    pubkey = pub_path.read_text().strip()
+    user_data = f'''#cloud-config
+hostname: {VM_HOSTNAME}
+manage_etc_hosts: true
+ssh_pwauth: false
+disable_root: true
+package_update: false
+users:
+  - name: {SSH_USER}
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: ['ALL=(ALL) NOPASSWD:ALL']
+    lock_passwd: true
+    ssh_authorized_keys:
+      - {pubkey}
+final_message: "GITVANE-VM-READY after $UPTIME seconds"
+'''
+    meta_data = f'instance-id: {VM_HOSTNAME}\nlocal-hostname: {VM_HOSTNAME}\n'
+    inputs_digest = hashlib.sha256((user_data + meta_data).encode()).hexdigest()
+    digest_path = SEED_DIR / 'inputs.sha256'
+    if seed_iso.is_file() and digest_path.is_file() and digest_path.read_text().strip() == inputs_digest:
+        return seed_iso
+    log('building cloud-init seed ISO')
+    user_data_path = SEED_DIR / 'user-data'
+    meta_data_path = SEED_DIR / 'meta-data'
+    user_data_path.write_text(user_data)
+    meta_data_path.write_text(meta_data)
+    subprocess.run(
+        ['xorriso', '-as', 'genisoimage', '-output', str(seed_iso), '-volid', 'cidata',
+         '-joliet', '-rock', str(user_data_path), str(meta_data_path)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    digest_path.write_text(inputs_digest)
+    return seed_iso
+
+
+def port_available(port):
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        probe.bind(('127.0.0.1', port))
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
+
+
+def qmp_command(qmp_sock, command, arguments=None):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(10)
+        sock.connect(str(qmp_sock))
+        sock.recv(65536)
+        sock.sendall(json.dumps({'execute': 'qmp_capabilities'}).encode() + b'\n')
+        sock.recv(65536)
+        payload = {'execute': command}
+        if arguments is not None:
+            payload['arguments'] = arguments
+        sock.sendall(json.dumps(payload).encode() + b'\n')
+        return sock.recv(65536)
+
+
+def wait_for_tcp(host, port, deadline):
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=2):
+                return True
+        except OSError:
+            time.sleep(0.5)
+    return False
+
+
+def write_known_hosts(host, port, known_hosts_path, deadline):
+    while time.monotonic() < deadline:
+        result = subprocess.run(
+            ['ssh-keyscan', '-p', str(port), '-t', 'ed25519', host],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            known_hosts_path.write_text(result.stdout)
+            return
+        time.sleep(1)
+    raise SystemExit('vm: ssh-keyscan never returned a host key before the boot deadline')
+
+
+def ssh_base_args(port, key_path, known_hosts_path):
+    return [
+        'ssh', '-i', str(key_path), '-p', str(port),
+        '-o', f'UserKnownHostsFile={known_hosts_path}',
+        '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'BatchMode=yes',
+        '-o', 'ConnectTimeout=5',
+    ]
+
+
+def wait_for_ssh(port, key_path, known_hosts_path, deadline):
+    args = ssh_base_args(port, key_path, known_hosts_path) + [f'{SSH_USER}@127.0.0.1', 'true']
+    while time.monotonic() < deadline:
+        result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return True
+        time.sleep(1)
+    return False
+
+
+def run_ssh_script(port, key_path, known_hosts_path, script):
+    args = ssh_base_args(port, key_path, known_hosts_path) + [f'{SSH_USER}@127.0.0.1', 'bash', '-s']
+    result = subprocess.run(args, input=script, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return result.returncode, result.stdout
+
+
+def parse_git_version(output):
+    for line in output.splitlines():
+        if line.startswith('git version '):
+            parts = line.split()[2].split('.')
+            return int(parts[0]), int(parts[1])
+    raise SystemExit(f'vm: could not find git version in provisioning output:\n{output}')
+
+
+def teardown_run_dir(port):
+    directory = run_dir_for(port)
+    if not directory.exists():
+        return
+    meta = read_meta(port)
+    if meta is not None and pid_alive(meta['pid']):
+        stop_vm(port, meta)
+    subprocess.run(['rm', '-rf', str(directory)], check=True)
+
+
+def stop_vm(port, meta):
+    qmp_sock = run_dir_for(port) / 'qmp.sock'
+    pid = meta['pid']
+    if qmp_sock.exists():
+        try:
+            qmp_command(qmp_sock, 'quit')
+        except OSError:
+            pass
+    deadline = time.monotonic() + DOWN_TIMEOUT_SECONDS
+    while pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    if pid_alive(pid):
+        log(f'pid {pid} still alive after quit, sending SIGTERM')
+        try:
+            os.kill(pid, 15)
+        except ProcessLookupError:
+            pass
+        time.sleep(2)
+    if pid_alive(pid):
+        log(f'pid {pid} still alive after SIGTERM, sending SIGKILL')
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+
+
+def cmd_up(args):
+    port = args.port
+    existing = running_meta(port)
+    if existing is not None:
+        known_hosts = Path(existing['known_hosts'])
+        key_path = Path(existing['ssh_key'])
+        if wait_for_ssh(port, key_path, known_hosts, time.monotonic() + 5):
+            log(f'already up on 127.0.0.1:{port} (pid {existing["pid"]}); idempotent no-op')
+            print_status(port, existing)
+            return
+        log(f'tracked VM on port {port} is not answering ssh, tearing it down before retry')
+        teardown_run_dir(port)
+
+    run_dir = run_dir_for(port)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = run_dir / '.starting'
+    try:
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(lock_fd)
+    except FileExistsError:
+        raise SystemExit(f'vm: another `up` is already starting on port {port}, refusing a second VM')
+
+    launched_pid = None
+    try:
+        if not port_available(port):
+            raise SystemExit(f'vm: port {port} is already in use by another process, refusing to start')
+
+        base_image = ensure_base_image()
+        key_path, pub_path = ensure_keypair()
+        seed_iso = ensure_seed(pub_path)
+
+        overlay_path = run_dir / 'overlay.qcow2'
+        overlay_path.unlink(missing_ok=True)
+        subprocess.run(
+            ['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', str(base_image), str(overlay_path), OVERLAY_SIZE],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+
+        console_log = run_dir / 'console.log'
+        qmp_sock = run_dir / 'qmp.sock'
+        pid_file = run_dir / 'pid'
+        pid_file.unlink(missing_ok=True)
+
+        log(f'booting VM on 127.0.0.1:{port}')
+        start = time.monotonic()
+        subprocess.run([
+            'qemu-system-x86_64',
+            '-machine', 'q35,accel=kvm',
+            '-cpu', 'host',
+            '-smp', CPU_COUNT,
+            '-m', MEMORY_MB,
+            '-display', 'none',
+            '-chardev', f'file,id=char0,path={console_log}',
+            '-serial', 'chardev:char0',
+            '-drive', f'if=virtio,file={overlay_path},format=qcow2',
+            '-drive', f'if=virtio,file={seed_iso},format=raw,readonly=on',
+            '-netdev', f'user,id=net0,hostfwd=tcp:127.0.0.1:{port}-:22',
+            '-device', 'virtio-net-pci,netdev=net0',
+            '-qmp', f'unix:{qmp_sock},server,nowait',
+            '-pidfile', str(pid_file),
+            '-daemonize',
+        ], check=True)
+
+        deadline_wait = 5.0
+        while not pid_file.is_file() and deadline_wait > 0:
+            time.sleep(0.2)
+            deadline_wait -= 0.2
+        if not pid_file.is_file():
+            raise SystemExit('vm: qemu did not write a pidfile after --daemonize')
+        pid = int(pid_file.read_text().strip())
+        launched_pid = pid
+
+        deadline = start + BOOT_TIMEOUT_SECONDS
+        log('waiting for guest network')
+        if not wait_for_tcp('127.0.0.1', port, deadline):
+            raise SystemExit(f'vm: guest did not accept TCP on port {port} within {BOOT_TIMEOUT_SECONDS}s')
+
+        known_hosts = run_dir / 'known_hosts'
+        write_known_hosts('127.0.0.1', port, known_hosts, deadline)
+        log('pinned known_hosts from guest host key')
+
+        log('waiting for ssh auth to be ready')
+        if not wait_for_ssh(port, key_path, known_hosts, deadline):
+            raise SystemExit(f'vm: ssh auth not ready within {BOOT_TIMEOUT_SECONDS}s')
+        boot_seconds = round(time.monotonic() - start, 2)
+        log(f'ssh ready after {boot_seconds}s')
+
+        log('provisioning fixture repository')
+        status, output = run_ssh_script(port, key_path, known_hosts, FIXTURE_PROVISION_SCRIPT)
+        if status != 0:
+            raise SystemExit(f'vm: fixture provisioning failed (exit {status}):\n{output}')
+        lines = output.strip().splitlines()
+        git_version = parse_git_version(output)
+        if git_version < MIN_GIT_VERSION:
+            raise SystemExit(f'vm: guest git {git_version} is older than required {MIN_GIT_VERSION}')
+        try:
+            actual_count = int(lines[1])
+            actual_tracked = int(lines[2])
+        except (IndexError, ValueError):
+            raise SystemExit(f'vm: could not parse commit/tracked-file counts from provisioning output:\n{output}')
+        if actual_count != FIXTURE_COMMIT_COUNT:
+            raise SystemExit(f'vm: fixture commit count mismatch: expected {FIXTURE_COMMIT_COUNT}, got {actual_count}')
+        if actual_tracked != FIXTURE_TRACKED_FILE_COUNT:
+            raise SystemExit(
+                f'vm: fixture tracked-file count mismatch: expected {FIXTURE_TRACKED_FILE_COUNT}, got {actual_tracked}'
+            )
+        if 'BRANCH_OK' not in output or 'TAG_OK' not in output:
+            raise SystemExit(f'vm: fixture branch/tag assertion failed:\n{output}')
+        log(f'fixture verified: {actual_count} commits (expected {FIXTURE_COMMIT_COUNT}), '
+            f'{actual_tracked} tracked files (expected {FIXTURE_TRACKED_FILE_COUNT}), '
+            f'branch {FIXTURE_BRANCH}, tag {FIXTURE_TAG}, git {".".join(map(str, git_version))}')
+
+        meta = {
+            'port': port,
+            'pid': pid,
+            'host': '127.0.0.1',
+            'user': SSH_USER,
+            'ssh_key': str(key_path),
+            'known_hosts': str(known_hosts),
+            'repo_path': FIXTURE_REPO_PATH,
+            'commit_count': actual_count,
+            'tracked_file_count': actual_tracked,
+            'branch': FIXTURE_BRANCH,
+            'tag': FIXTURE_TAG,
+            'boot_seconds': boot_seconds,
+            'started_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        }
+        meta_path(port).write_text(json.dumps(meta, indent=2))
+        print_status(port, meta)
+    except BaseException:
+        if launched_pid is not None and pid_alive(launched_pid):
+            log(f'up failed, killing leaked qemu pid {launched_pid}')
+            try:
+                os.kill(launched_pid, 9)
+            except ProcessLookupError:
+                pass
+        subprocess.run(['rm', '-rf', str(run_dir)], check=False)
+        raise
+    lock_path.unlink(missing_ok=True)
+
+
+def cmd_down(args):
+    port = args.port
+    meta = read_meta(port)
+    if meta is None:
+        log(f'no tracked VM on port {port}')
+        return
+    if pid_alive(meta['pid']):
+        log(f'stopping VM on port {port} (pid {meta["pid"]})')
+        stop_vm(port, meta)
+    teardown_run_dir(port)
+    log(f'removed overlay and run state for port {port}')
+
+
+def print_status(port, meta):
+    print(f'export GITVANE_LIVE_SSH_HOST={meta["host"]}')
+    print(f'export GITVANE_LIVE_SSH_PORT={meta["port"]}')
+    print(f'export GITVANE_LIVE_SSH_USER={meta["user"]}')
+    print(f'export GITVANE_LIVE_SSH_KEY={meta["ssh_key"]}')
+    print(f'export GITVANE_LIVE_SSH_KNOWN_HOSTS={meta["known_hosts"]}')
+    print(f'export GITVANE_LIVE_REPO_PATH={meta["repo_path"]}')
+    print(f'export GITVANE_LIVE_DAEMON_BUNDLE={DAEMON_BUNDLE_PATH}')
+
+
+def cmd_status(args):
+    port = args.port
+    meta = running_meta(port)
+    if meta is None:
+        log(f'no VM running on port {port}; run `vm up` first')
+        raise SystemExit(1)
+    bundle_complete = (
+        DAEMON_BUNDLE_PATH.is_dir()
+        and (DAEMON_BUNDLE_PATH / DAEMON_BUNDLE_MANIFEST_NAME).is_file()
+        and (DAEMON_BUNDLE_PATH / DAEMON_BUNDLE_BINARY_NAME).is_file()
+    )
+    if not bundle_complete:
+        log(f'note: {DAEMON_BUNDLE_PATH} is missing or incomplete; run `make daemon-bundle` first')
+    print_status(port, meta)
+
+
+def cmd_ssh(args):
+    port = args.port
+    meta = running_meta(port)
+    if meta is None:
+        raise SystemExit(f'vm: no VM running on port {port}; run `vm up` first')
+    command = ssh_base_args(port, Path(meta['ssh_key']), Path(meta['known_hosts'])) + \
+        [f'{meta["user"]}@{meta["host"]}'] + args.command
+    os.execvp('ssh', command)
+
+
+def cmd_screenshot(args):
+    port = args.port
+    meta = running_meta(port)
+    if meta is None:
+        raise SystemExit(f'vm: no VM running on port {port}; run `vm up` first')
+    qmp_sock = run_dir_for(port) / 'qmp.sock'
+    out_path = Path(args.out) if args.out else run_dir_for(port) / 'screenshot.ppm'
+    reply = qmp_command(qmp_sock, 'screendump', {'filename': str(out_path)})
+    parsed = json.loads(reply.decode())
+    if 'error' in parsed:
+        raise SystemExit(f'vm: screendump failed: {parsed["error"]}')
+    deadline = time.monotonic() + 5
+    while not out_path.is_file() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if not out_path.is_file() or out_path.stat().st_size == 0:
+        raise SystemExit(f'vm: screendump wrote no data to {out_path}')
+    print(f'{out_path} ({out_path.stat().st_size} bytes)')
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    subparsers = parser.add_subparsers(dest='command', required=True)
+
+    for name, handler in (('up', cmd_up), ('down', cmd_down), ('status', cmd_status)):
+        sub = subparsers.add_parser(name)
+        sub.add_argument('--port', type=int, default=DEFAULT_PORT)
+        sub.set_defaults(handler=handler)
+
+    ssh_parser = subparsers.add_parser('ssh')
+    ssh_parser.add_argument('--port', type=int, default=DEFAULT_PORT)
+    ssh_parser.add_argument('command', nargs=argparse.REMAINDER)
+    ssh_parser.set_defaults(handler=cmd_ssh)
+
+    screenshot_parser = subparsers.add_parser('screenshot')
+    screenshot_parser.add_argument('--port', type=int, default=DEFAULT_PORT)
+    screenshot_parser.add_argument('--out')
+    screenshot_parser.set_defaults(handler=cmd_screenshot)
+
+    return parser
+
+
+def main(argv):
+    args = build_parser().parse_args(argv)
+    args.handler(args)
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except SystemExit:
+        raise
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, json.JSONDecodeError) as error:
+        raise SystemExit(f'vm: {error}')

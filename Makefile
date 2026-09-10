@@ -233,3 +233,26 @@ bench-history-index-range: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	test -n "$$HISTORY_BENCH_RUN_ID" && test -n "$$HISTORY_BENCH_REVISION" || exit 2; \
 	$(DAGGER_RUN) history-index-range-benchmark --source=. --run-id="$$HISTORY_BENCH_RUN_ID" --revision-label="$$HISTORY_BENCH_REVISION"
+
+export REMOTE_LIVE_TEST
+.PHONY: remote-live-testbin
+remote-live-testbin: gate-lock-acquire
+	@set -eu; \
+	test_name="$${REMOTE_LIVE_TEST:-live_remote}"; \
+	mkdir -p dist/live-remote; \
+	temporary=$$(mktemp dist/live-remote/.export.XXXXXX); \
+	trap 'rm -f "$$temporary"; $(MAKE) --no-print-directory gate-lock-release' EXIT INT TERM HUP; \
+	$(DAGGER_RUN) remote-live-test-bin --source=. --test-name="$$test_name" export --path="$$temporary"; \
+	test -s "$$temporary"; \
+	chmod +x "$$temporary"; \
+	mv "$$temporary" "dist/live-remote/$$test_name"
+
+.PHONY: remote-vm-up remote-vm-down remote-vm-status
+remote-vm-up:
+	tools/remote-vm/vm up
+
+remote-vm-down:
+	tools/remote-vm/vm down
+
+remote-vm-status:
+	tools/remote-vm/vm status

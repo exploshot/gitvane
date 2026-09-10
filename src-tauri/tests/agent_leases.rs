@@ -6,7 +6,7 @@ use ngg::ipc::dispatch::{
 use ngg::ipc::{break_agent_worktree_lease, list_agent_worktree_leases};
 use shared_types::AgentLeaseStatus;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 fn owner() -> Arc<DesktopWorkers> {
@@ -19,9 +19,9 @@ fn owner() -> Arc<DesktopWorkers> {
         .clone()
 }
 
-fn serialized() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+async fn serialized() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    LOCK.lock().await
 }
 
 struct FixtureAuthority {
@@ -87,7 +87,7 @@ fn enrolled_repository() -> (tempfile::TempDir, String, PathBuf, PathBuf) {
 
 #[tokio::test]
 async fn active_lease_is_listed_with_its_owner_task_and_remaining_time() {
-    let _guard = serialized();
+    let _guard = serialized().await;
     let (_root, repo_path, canonical, common) = enrolled_repository();
     let leases = owner().leases();
     let session = match leases.open_session("AgentQ") {
@@ -123,7 +123,7 @@ async fn active_lease_is_listed_with_its_owner_task_and_remaining_time() {
 
 #[tokio::test]
 async fn expired_lease_is_not_presented_as_active() {
-    let _guard = serialized();
+    let _guard = serialized().await;
     let (_root, repo_path, canonical, common) = enrolled_repository();
     let leases = owner().leases();
     let session = match leases.open_session("AgentQ") {
@@ -153,7 +153,7 @@ async fn expired_lease_is_not_presented_as_active() {
 
 #[tokio::test]
 async fn lease_listing_outside_session_repositories_is_refused_with_the_scope_error() {
-    let _guard = serialized();
+    let _guard = serialized().await;
     let root = match tempfile::tempdir() {
         Ok(root) => root,
         Err(error) => panic!("failed to create tempdir: {error}"),
@@ -181,7 +181,7 @@ async fn lease_listing_outside_session_repositories_is_refused_with_the_scope_er
 
 #[tokio::test]
 async fn breaking_a_lease_with_a_stale_lease_id_is_refused_and_leaves_the_current_lease_intact() {
-    let _guard = serialized();
+    let _guard = serialized().await;
     let (_root, repo_path, canonical, common) = enrolled_repository();
     let leases = owner().leases();
     let authority = Arc::new(FixtureAuthority { canonical, common });
@@ -233,7 +233,7 @@ async fn breaking_a_lease_with_a_stale_lease_id_is_refused_and_leaves_the_curren
 
 #[tokio::test]
 async fn breaking_a_lease_fences_the_worker_without_freeing_the_reservation() {
-    let _guard = serialized();
+    let _guard = serialized().await;
     let (_root, repo_path, canonical, common) = enrolled_repository();
     let leases = owner().leases();
     let session = match leases.open_session("AgentQ") {

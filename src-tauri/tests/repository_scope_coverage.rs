@@ -69,6 +69,16 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 5] = [
     "load_provider_review_page",
     "submit_provider_review",
 ];
+// see NGG-271: paths on the remote SSH host, not the local repository the
+// grant chokepoint guards; verified against the shared trust anchor below.
+const CONNECT_COMMAND: &str = "connect";
+const LIST_REMOTE_DIRECTORY_COMMAND: &str = "list_remote_directory";
+const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 2] = [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND];
+const REMOTE_HOST_PAYLOAD_COMMAND_FLOOR: usize = 1;
+const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
+const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
+const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
+const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 12] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
@@ -851,16 +861,39 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         SCOPED_TARGET_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let persisted_opaque: BTreeSet<String> =
         PERSISTED_OPAQUE_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    let remote_host: BTreeSet<String> =
+        REMOTE_HOST_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    assert!(
+        remote_host.len() >= REMOTE_HOST_PAYLOAD_COMMAND_FLOOR,
+        "{} commands classified as REMOTE_HOST_PAYLOAD_COMMANDS; the floor is \
+         {REMOTE_HOST_PAYLOAD_COMMAND_FLOOR}",
+        remote_host.len()
+    );
     assert!(
         scoped_target.is_disjoint(&persisted_opaque),
         "SCOPED_TARGET_PAYLOAD_COMMANDS and PERSISTED_OPAQUE_PAYLOAD_COMMANDS overlap"
     );
+    assert!(
+        scoped_target.is_disjoint(&remote_host),
+        "SCOPED_TARGET_PAYLOAD_COMMANDS and REMOTE_HOST_PAYLOAD_COMMANDS overlap"
+    );
+    assert!(
+        persisted_opaque.is_disjoint(&remote_host),
+        "PERSISTED_OPAQUE_PAYLOAD_COMMANDS and REMOTE_HOST_PAYLOAD_COMMANDS overlap"
+    );
 
-    let classified: BTreeSet<String> = scoped_target.union(&persisted_opaque).cloned().collect();
+    let classified: BTreeSet<String> = scoped_target
+        .union(&persisted_opaque)
+        .cloned()
+        .collect::<BTreeSet<String>>()
+        .union(&remote_host)
+        .cloned()
+        .collect();
     assert_eq!(
         payload_carrying, classified,
-        "a command now carries a path-bearing payload without being classified as either \
-         SCOPED_TARGET_PAYLOAD_COMMANDS or PERSISTED_OPAQUE_PAYLOAD_COMMANDS"
+        "a command now carries a path-bearing payload without being classified as \
+         SCOPED_TARGET_PAYLOAD_COMMANDS, PERSISTED_OPAQUE_PAYLOAD_COMMANDS or \
+         REMOTE_HOST_PAYLOAD_COMMANDS"
     );
 
     let dispatched = dispatched_commands(&universe);
@@ -878,6 +911,78 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
              repository-grant chokepoint"
         );
     }
+    for name in &remote_host {
+        assert!(
+            !dispatched.contains(name),
+            "{name} carries a remote-host payload and must not be dispatched through the \
+             repository-grant chokepoint; it is scoped by the SSH trust anchor instead"
+        );
+    }
+}
+
+#[test]
+fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
+    let universe = universe();
+    let remote_host: BTreeSet<String> =
+        REMOTE_HOST_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    assert!(
+        remote_host.is_subset(&universe.registered),
+        "REMOTE_HOST_PAYLOAD_COMMANDS names a command absent from the registration macro"
+    );
+
+    let (_, directory_block) = &universe.commands[LIST_REMOTE_DIRECTORY_COMMAND];
+    let directory_calls = history_call_names(directory_block);
+    assert!(
+        directory_calls.contains(REMOTE_TRUST_ANCHOR_FUNCTION),
+        "{LIST_REMOTE_DIRECTORY_COMMAND} must call {REMOTE_TRUST_ANCHOR_FUNCTION} directly so \
+         every browsed host is checked against the user's own SSH known-hosts store"
+    );
+
+    let main_source = parse(BINARY_ROOT);
+    #[derive(Default)]
+    struct TransportConfigLiteral {
+        found: Vec<syn::ExprStruct>,
+    }
+    impl<'ast> Visit<'ast> for TransportConfigLiteral {
+        fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct) {
+            if node.path.segments.last().is_some_and(|s| s.ident == REMOTE_TRANSPORT_CONFIG_TYPE) {
+                self.found.push(node.clone());
+            }
+            syn::visit::visit_expr_struct(self, node);
+        }
+    }
+    let mut literal_scan = TransportConfigLiteral::default();
+    literal_scan.visit_file(&main_source);
+    assert_eq!(
+        literal_scan.found.len(),
+        1,
+        "{BINARY_ROOT} must construct exactly one {REMOTE_TRANSPORT_CONFIG_TYPE}, the shared \
+         wiring point for the {CONNECT_COMMAND} command's trust anchor and consent gate"
+    );
+    let literal = &literal_scan.found[0];
+    let known_hosts_field = literal
+        .fields
+        .iter()
+        .find(|field| {
+            matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD)
+        })
+        .unwrap_or_else(|| {
+            panic!("{REMOTE_TRANSPORT_CONFIG_TYPE} must set {REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD}")
+        });
+    assert_eq!(
+        match_scrutinee_call_name(&known_hosts_field.expr).as_deref(),
+        Some(REMOTE_TRUST_ANCHOR_FUNCTION),
+        "{REMOTE_TRANSPORT_CONFIG_TYPE}.{REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD} must come from \
+         {REMOTE_TRUST_ANCHOR_FUNCTION}, the same trust anchor {LIST_REMOTE_DIRECTORY_COMMAND} \
+         checks directly, so {CONNECT_COMMAND} cannot silently skip host verification"
+    );
+    assert!(
+        literal.fields.iter().any(|field| {
+            matches!(&field.member, syn::Member::Named(name) if name == REMOTE_TRANSPORT_CONSENT_FIELD)
+        }),
+        "{REMOTE_TRANSPORT_CONFIG_TYPE} must wire a deployment consent gate alongside the \
+         known-hosts trust anchor for {CONNECT_COMMAND}"
+    );
 }
 
 #[test]

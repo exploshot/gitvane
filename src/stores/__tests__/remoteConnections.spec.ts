@@ -119,7 +119,6 @@ describe('useRemoteConnectionsStore applyEvent', () => {
       })
       const health = store.recordFor(ENDPOINT)?.health
       expect(health).toEqual({ status: 'disconnected', reason })
-      expect(health?.status).not.toBe('reconnecting')
     }
   })
 

@@ -2,6 +2,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import GcAgentCountBadge from '@/components/atoms/GcAgentCountBadge.vue'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { REPOSITORY_TAB_KIND, REVIEW_TAB_KIND } from '@/constants/workspace'
@@ -61,19 +62,19 @@ describe('GcWorkspaceTab host and health presentation', () => {
     expect(mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'requested' }).get(HEALTH_PILL_SELECTOR).text()).toBe('Disconnected')
   })
 
-  it('never renders a reconnecting label on the tab pill - no such backend state exists', () => {
-    const wrapper = mountTab(REMOTE_TAB, { status: 'disconnected', reason: 'transportLost' })
-    expect(wrapper.text().toLowerCase()).not.toContain('reconnecting')
-  })
-
   it('renders no status affordances at all for a review tab', () => {
     const wrapper = mountTab(REVIEW_TAB)
     expect(wrapper.find('[data-ui="workspace-tab-status"]').exists()).toBe(false)
   })
 
-  it('hides the agent-count badge while no agent-count IPC exists, and would show it once a positive count is wired', () => {
+  it('hides the agent-count badge on the tab while no agent-count IPC exists', () => {
     const wrapper = mountTab(LOCAL_TAB)
     expect(wrapper.find(AGENT_BADGE_SELECTOR).exists()).toBe(false)
+  })
+
+  it('GcAgentCountBadge itself renders once a positive count is passed in', () => {
+    const badge = mount(GcAgentCountBadge, { props: { count: 3 } })
+    expect(badge.get(AGENT_BADGE_SELECTOR).text()).toContain('3')
   })
 
   it('keeps exactly one decorative icon inside the tab member button regardless of the added status block', () => {

@@ -78,7 +78,6 @@ describe('useRemoteConnectionsWindow', () => {
     await flushPromises()
     const health = store.recordFor(ENDPOINT)?.health
     expect(health).toEqual({ status: 'disconnected', reason: 'transportLost' })
-    expect(health?.status).not.toBe('reconnecting')
   })
 
   it('closes the window and releases the listener on unmount', async () => {

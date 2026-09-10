@@ -1,0 +1,122 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent } from 'vue'
+
+import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRepositoryStore } from '@/stores/repository'
+import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
+
+const { getToken } = vi.hoisted(() => ({ getToken: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { getRepositoryChangeToken: getToken } }))
+vi.mock('@/composables/useRepositoryWatch', () => ({
+  useRepositoryWatch: () => ({ rebuild: vi.fn().mockResolvedValue(undefined), stop: vi.fn() }),
+}))
+const mocks = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: mocks.listen }) }))
+
+const SESSION = 'session_a_1234567'
+const INCARNATION = 'incarnation_12345'
+const GRANT = 'grant_12345678901'
+const ENDPOINT = `remote://${SESSION.length}-${SESSION}-${INCARNATION}/${GRANT}`
+let callback: (event: { payload: unknown }) => void
+let wrapper: VueWrapper | undefined
+
+function invalidatedEvent(sequence: string): RemoteRepositoryEvent {
+  return {
+    schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
+    event: { type: 'invalidated', epoch: '1', sequence, generation: '1', kind: 'changed' },
+  }
+}
+
+function disconnectedEvent(): RemoteRepositoryEvent {
+  return {
+    schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
+    event: { type: 'disconnected', reason: 'transportLost' },
+  }
+}
+
+beforeEach(() => {
+  getToken.mockReset().mockResolvedValue({ status: 'ok', data: 'a'.repeat(40) })
+  mocks.unlisten.mockReset()
+  mocks.listen.mockReset().mockImplementation((_name, handler) => { callback = handler; return Promise.resolve(mocks.unlisten) })
+})
+afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks() })
+
+function setup() {
+  const pinia = createPinia()
+  const store = useRepositoryStore(pinia)
+  const remoteConnections = useRemoteConnectionsStore(pinia)
+  store.registerTab('tab-a')
+  store.$patch({ repoPath: ENDPOINT, loadState: 'ready' })
+  remoteConnections.$patch({
+    connections: {
+      [ENDPOINT]: {
+        endpoint: ENDPOINT, host: 'box-96core', user: null, port: 22, path: '/home/ada/project', label: 'gitvane',
+        sessionId: SESSION, incarnation: INCARNATION, daemonVersion: 'daemon-1', health: { status: 'connected' },
+      },
+    },
+  })
+  wrapper = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
+  return { store, remoteConnections }
+}
+
+describe('remote invalidation settles the connection pill', () => {
+  it('shows syncing while the triggered refresh is in flight, then settles to connected once it resolves', async () => {
+    let resolveRefresh!: (value: boolean) => void
+    const { store, remoteConnections } = setup()
+    const refresh = vi.spyOn(store, 'refreshRepository').mockReturnValue(new Promise(resolve => { resolveRefresh = resolve }))
+    await flushPromises()
+
+    remoteConnections.applyEvent(invalidatedEvent('1'))
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
+
+    callback({ payload: invalidatedEvent('1') })
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
+
+    resolveRefresh(true)
+    await flushPromises()
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
+  })
+
+  it('settles back to connected even when the invalidation-triggered refresh fails', async () => {
+    let resolveRefresh!: (value: boolean) => void
+    const { store, remoteConnections } = setup()
+    vi.spyOn(store, 'refreshRepository').mockReturnValue(new Promise(resolve => { resolveRefresh = resolve }))
+    await flushPromises()
+
+    remoteConnections.applyEvent(invalidatedEvent('1'))
+    callback({ payload: invalidatedEvent('1') })
+    await flushPromises()
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
+
+    resolveRefresh(false)
+    await flushPromises()
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
+  })
+
+  it('never resurrects a disconnected endpoint that disconnected while the settling refresh was in flight', async () => {
+    let resolveRefresh!: (value: boolean) => void
+    const { store, remoteConnections } = setup()
+    vi.spyOn(store, 'refreshRepository').mockReturnValue(new Promise(resolve => { resolveRefresh = resolve }))
+    await flushPromises()
+
+    remoteConnections.applyEvent(invalidatedEvent('1'))
+    callback({ payload: invalidatedEvent('1') })
+    await flushPromises()
+
+    remoteConnections.applyEvent(disconnectedEvent())
+    callback({ payload: disconnectedEvent() })
+    await flushPromises()
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+
+    resolveRefresh(true)
+    await flushPromises()
+    expect(remoteConnections.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+  })
+})

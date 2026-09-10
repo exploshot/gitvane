@@ -17,12 +17,7 @@ describe('remoteConnectionPresentationKey', () => {
     expect(fixtures.length).toBeGreaterThan(0)
     const keys = fixtures.map(remoteConnectionPresentationKey)
     expect(keys).toEqual(['connected', 'syncing', 'syncing', 'disconnected', 'disconnected'])
-    expect(new Set(keys).size).toBeLessThanOrEqual(3)
-  })
-
-  it('never produces a reconnecting key for either disconnect reason - no such DTO variant exists', () => {
-    expect(remoteConnectionPresentationKey(DISCONNECTED_REQUESTED)).not.toBe('reconnecting')
-    expect(remoteConnectionPresentationKey(DISCONNECTED_TRANSPORT_LOST)).not.toBe('reconnecting')
+    expect(new Set(keys)).toEqual(new Set(['connected', 'syncing', 'disconnected']))
   })
 })
 

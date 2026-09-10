@@ -9,6 +9,7 @@ import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isRepositoryChangeToken, REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import type { RepositoryWatchStatusKind } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
@@ -23,6 +24,7 @@ interface RepositoryChangeToken {
 
 type PollReason = 'restart' | 'reconcile' | 'native' | 'manual'
 type RepositoryStore = ReturnType<typeof useRepositoryStore>
+type RemoteConnectionsStore = ReturnType<typeof useRemoteConnectionsStore>
 
 function refreshError(reason: unknown): IpcError {
   if (typeof reason === 'object' && reason !== null && 'code' in reason && 'message' in reason
@@ -43,7 +45,10 @@ interface TabController {
 // NGG-240: one controller per open tab, independent of which tab is active —
 // switching the active tab starts and stops nothing, and a background tab's
 // watch survives it becoming inactive.
-function createTabController(store: RepositoryStore, tabId: TabId, closed: Set<string>, listenerFailed: () => boolean): TabController {
+function createTabController(
+  store: RepositoryStore, tabId: TabId, closed: Set<string>, listenerFailed: () => boolean,
+  remoteConnections: RemoteConnectionsStore,
+): TabController {
   let alive = true
   let generation = 0
   let running: number | null = null
@@ -127,8 +132,16 @@ function createTabController(store: RepositoryStore, tabId: TabId, closed: Set<s
     } finally {
       if (running === current) running = null
       if (current === generation) {
-        if (pendingInvalidation && !deferred && alive && visible()) void poll('native')
-        else schedule()
+        const retryNow = pendingInvalidation && !deferred && alive && visible()
+        if (retryNow) {
+          void poll('native')
+        } else {
+          schedule()
+          // see NGG-244: settle syncing->connected once no immediate retry
+          // follows - success, failure or a deferred retry all settle it.
+          // settleSync only clears 'invalidated' - a later disconnect wins.
+          if (remote && alive && path === repoPath.value) remoteConnections.settleSync(path)
+        }
       }
     }
   }
@@ -211,6 +224,7 @@ function createTabController(store: RepositoryStore, tabId: TabId, closed: Set<s
 
 export function useRepositoryAutoRefresh() {
   const store = useRepositoryStore()
+  const remoteConnections = useRemoteConnectionsStore()
   const controllers = new Map<TabId, TabController>()
   const closed = new Set<string>()
   let alive = true
@@ -231,7 +245,9 @@ export function useRepositoryAutoRefresh() {
       }
     }
     for (const tabId of live) {
-      if (!controllers.has(tabId)) controllers.set(tabId, createTabController(store, tabId, closed, () => remoteListenerFailed))
+      if (!controllers.has(tabId)) {
+        controllers.set(tabId, createTabController(store, tabId, closed, () => remoteListenerFailed, remoteConnections))
+      }
     }
   }
   function wakeAll(): void {

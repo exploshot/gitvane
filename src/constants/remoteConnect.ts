@@ -1,7 +1,7 @@
 import type { StatusTone } from '@/constants/shell'
 import type { RemoteConnectFailureCode } from '@/types/generated/bindings'
 
-// see NGG-244: mirrors crates/shared-types/src/remote_connect.rs - keep in sync.
+// see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
 export const REMOTE_CONNECT_LIMITS = {
   hostBytes: 253,
@@ -69,7 +69,7 @@ export const REMOTE_CONNECT_COPY = {
   registrationFailed: 'Could not prepare this window for a remote connection.',
   connectFailed: 'Could not connect to the remote host.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
-  // see NGG-244: no list_directory / ~/.ssh/config IPC exists - manual entry only.
+  // see NGG-244: no list_directory / ~/.ssh/config IPC yet - manual only.
   unavailableHint: 'Host autocompletion, directory browsing and a pre-connect latency check are not available yet. Enter the host and path manually; Connect is the only connectivity test.',
 } as const
 
@@ -93,11 +93,9 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   cleanupFailed: 'Disconnecting did not clean up completely.',
 }
 
-// see NGG-244/NGG-264: RemoteRepositoryEventKind carries only Invalidated and
-// a TERMINAL Disconnected (crates/shared-types/src/remote_connect.rs:251-264).
-// There is no Reconnecting wire variant and no auto-retry in
-// src-tauri/src/remote_connections.rs - a transport-lost disconnect tears the
-// session down for good. Do not add a fourth key here until that DTO exists.
+// see NGG-244/NGG-264: RemoteRepositoryEventKind only carries Invalidated and
+// a TERMINAL Disconnected (shared-types/src/remote_connect.rs:251-264). No
+// Reconnecting DTO/auto-retry exists - don't add a fourth key until it does.
 export type RemoteConnectionPresentationKey = 'connected' | 'syncing' | 'disconnected'
 
 export const REMOTE_CONNECTION_PRESENTATION_COPY: Record<RemoteConnectionPresentationKey, string> = {

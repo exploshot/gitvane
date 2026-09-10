@@ -177,6 +177,14 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         ? { status: 'disconnected', reason: event.event.reason }
         : { status: 'invalidated', kind: event.event.kind }
     },
+    // see NGG-244: called by useRepositoryAutoRefresh once the refresh an
+    // invalidation triggered has settled. Only clears 'invalidated' - a
+    // 'disconnected' status set meanwhile (or already 'connected') wins.
+    settleSync(endpoint: string): void {
+      const record = this.connections[endpoint]
+      if (record === undefined || record.health.status !== 'invalidated') return
+      record.health = { status: 'connected' }
+    },
     forget(endpoint: string): void {
       delete this.connections[endpoint]
     },

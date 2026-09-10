@@ -6,10 +6,12 @@ use std::time::Duration;
 use providers_remote::{
     Cancellation, ClientInvalidations, OwnedRemoteDaemon, RemoteClient, SshTunnel,
 };
-use shared_errors::{Error, RemoteConnectError as ConnectError, RemoteConnectPhase};
+use shared_errors::{
+    Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
+};
 use shared_types::remote_connect::{
     RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason,
-    RemoteRepositoryEvent, REMOTE_REPOSITORY_EVENT,
+    RemoteRepositoryEvent, SshConfigHosts, REMOTE_REPOSITORY_EVENT,
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
@@ -585,6 +587,23 @@ pub async fn close_window(
     close_registered_window(service.inner(), registry.inner(), window.label())
         .await
         .map_err(ipc_error)
+}
+
+fn ssh_config_ipc_error(error: SshConfigError) -> IpcError {
+    IpcError { code: IpcErrorCode::SshConfig, message: error.to_string(), remote_connect: None }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_ssh_config_hosts() -> Result<SshConfigHosts, IpcError> {
+    tokio::task::spawn_blocking(providers_remote::list_ssh_config_hosts)
+        .await
+        .map_err(|_| IpcError {
+            code: IpcErrorCode::SshConfig,
+            message: "ssh config listing task failed".to_owned(),
+            remote_connect: None,
+        })?
+        .map_err(ssh_config_ipc_error)
 }
 
 #[cfg(test)]

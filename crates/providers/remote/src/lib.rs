@@ -38,3 +38,10 @@ mod ssh_connect;
 pub use ssh_connect::{
     connect_owned_remote, OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig,
 };
+
+mod ssh_config;
+pub use ssh_config::{
+    list_ssh_config_hosts, list_ssh_config_hosts_at, MAX_FILE_BYTES as MAX_SSH_CONFIG_FILE_BYTES,
+    MAX_INCLUDE_DEPTH as MAX_SSH_CONFIG_INCLUDE_DEPTH,
+    MAX_INCLUDE_FILES as MAX_SSH_CONFIG_INCLUDE_FILES, MAX_LINE_BYTES as MAX_SSH_CONFIG_LINE_BYTES,
+};

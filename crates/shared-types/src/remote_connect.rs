@@ -12,10 +12,12 @@ use specta::Type;
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
 pub const REMOTE_REPOSITORY_EVENT: &str = "remote-repository-event";
 pub const MAX_REMOTE_CONNECT_BYTES: usize = 8192;
-const HOST_BYTES: usize = 253;
-const USER_BYTES: usize = 64;
+pub const HOST_BYTES: usize = 253;
+pub const USER_BYTES: usize = 64;
 const PATH_BYTES: usize = 4096;
 const SINGLE_REPOSITORY: usize = 1;
+pub const SSH_CONFIG_SCHEMA_VERSION: u16 = 1;
+pub const MAX_SSH_CONFIG_HOSTS: usize = 512;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -281,7 +283,7 @@ impl RemoteRepositoryEvent {
         &self.event
     }
 }
-fn ssh_label(value: &str, maximum: usize) -> bool {
+pub fn ssh_label(value: &str, maximum: usize) -> bool {
     !value.is_empty()
         && value.len() <= maximum
         && !value.starts_with('-')
@@ -381,5 +383,41 @@ impl RemoteConnectFailure {
     }
     pub fn phase(&self) -> Option<RemoteConnectFailurePhase> {
         self.phase
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SshConfigHost {
+    pub alias: String,
+    pub hostname: Option<String>,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+}
+impl SshConfigHost {
+    pub fn is_valid(
+        alias: &str,
+        hostname: Option<&str>,
+        user: Option<&str>,
+        port: Option<u16>,
+    ) -> bool {
+        !alias.is_empty()
+            && alias.len() <= HOST_BYTES
+            && alias.bytes().all(|byte| !byte.is_ascii_control())
+            && hostname.is_none_or(|value| ssh_label(value, HOST_BYTES))
+            && user.is_none_or(|value| ssh_label(value, USER_BYTES))
+            && port != Some(0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SshConfigHosts {
+    pub schema_version: u16,
+    pub hosts: Vec<SshConfigHost>,
+}
+impl SshConfigHosts {
+    pub fn new(hosts: Vec<SshConfigHost>) -> Self {
+        Self { schema_version: SSH_CONFIG_SCHEMA_VERSION, hosts }
     }
 }

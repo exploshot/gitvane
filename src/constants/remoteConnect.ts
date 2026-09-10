@@ -1,5 +1,5 @@
 import type { StatusTone } from '@/constants/shell'
-import type { RemoteConnectFailureCode } from '@/types/generated/bindings'
+import type { RemoteConnectFailureCode, SshConfigHost } from '@/types/generated/bindings'
 
 // see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
@@ -11,6 +11,8 @@ export const REMOTE_CONNECT_LIMITS = {
   payloadBytes: 8192,
 } as const
 export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
+// see NGG-272: below this host count the list stays scannable without a filter.
+export const SSH_HOST_FILTER_MIN_COUNT = 6
 
 const SSH_LABEL_PATTERN = /^[A-Za-z0-9._-]+$/
 const SAFE_PATH_PATTERN = /^[A-Za-z0-9/._-]+$/
@@ -62,6 +64,26 @@ export function isRemotePort(value: number): boolean {
   return Number.isInteger(value) && value >= REMOTE_CONNECT_PORT.min && value <= REMOTE_CONNECT_PORT.max
 }
 
+// see NGG-272: SshConfigHost fields are untrusted local-config DATA (an
+// Include glob can pull in content the user did not write) - bound what
+// is displayed rather than rendering the raw string unbounded.
+const SSH_HOST_DISPLAY_MAX_CHARACTERS = 120
+
+function boundedDisplayText(value: string): string {
+  return value.length > SSH_HOST_DISPLAY_MAX_CHARACTERS ? `${value.slice(0, SSH_HOST_DISPLAY_MAX_CHARACTERS)}…` : value
+}
+
+export function resolvedSshConfigHost(host: SshConfigHost): string {
+  return host.hostname ?? host.alias
+}
+
+export function describeSshConfigHost(host: SshConfigHost): string {
+  const target = resolvedSshConfigHost(host)
+  const userPrefix = host.user !== null && host.user.length > 0 ? `${host.user}@` : ''
+  const portSuffix = host.port !== null && host.port !== REMOTE_CONNECT_PORT.default ? `:${host.port}` : ''
+  return boundedDisplayText(`${userPrefix}${target}${portSuffix}`)
+}
+
 export const REMOTE_CONNECT_COPY = {
   trigger: 'Remote',
   triggerLabel: 'Connect to a remote host',
@@ -87,8 +109,23 @@ export const REMOTE_CONNECT_COPY = {
   registrationFailed: 'Could not prepare this window for a remote connection.',
   connectFailed: 'Could not connect to the remote host.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
-  // see NGG-244: no list_directory / ~/.ssh/config IPC yet - manual only.
-  unavailableHint: 'Host autocompletion, directory browsing and a pre-connect latency check are not available yet. Enter the host and path manually; Connect is the only connectivity test.',
+  // see NGG-272: directory browsing and a pre-connect latency check are
+  // still not available - Connect remains the only connectivity test.
+  unavailableHint: 'Directory browsing and a pre-connect latency check are not available yet; Connect is the only connectivity test.',
+  hostsHeading: 'Configured hosts',
+  hostsLoading: 'Loading hosts from your SSH config…',
+  hostsEmpty: 'No hosts are configured in ~/.ssh/config yet.',
+  hostsReadFailed: 'Could not read your SSH config.',
+  hostsNoMatch: 'No hosts match your search.',
+  hostsIncludeHint: 'Hosts pulled in through an Include directive may not be listed here. Use manual entry if yours is missing.',
+  hostSearchLabel: 'Filter hosts',
+  hostSearchPlaceholder: 'Filter by alias or hostname',
+  retry: 'Retry',
+  manualEntryLink: 'Enter a host manually',
+  manualEntryHeading: 'Manual connection',
+  repositoryDetailsHeading: 'Repository details',
+  changeHost: 'Change host',
+  backToHosts: 'Back to host list',
 } as const
 
 export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {

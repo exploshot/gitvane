@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import type { IpcError, Result, SshConfigHosts } from '@/types/generated/bindings'
+
+const { listSshConfigHosts } = vi.hoisted(() => ({ listSshConfigHosts: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listSshConfigHosts } }))
+
+const { useSshConfigHosts } = await import('@/composables/useSshConfigHosts')
+
+function ok(data: SshConfigHosts): Result<SshConfigHosts, IpcError> {
+  return { status: 'ok', data }
+}
+
+beforeEach(() => { listSshConfigHosts.mockReset() })
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('useSshConfigHosts', () => {
+  it('starts idle and transitions through loading to loaded with the returned hosts', async () => {
+    const hosts = [{ alias: 'box', hostname: 'box.example.com', user: 'ada', port: 2222 }]
+    let resolvePending: (value: Result<SshConfigHosts, IpcError>) => void = () => {}
+    listSshConfigHosts.mockReturnValue(new Promise((resolve) => { resolvePending = resolve }))
+    const sshHosts = useSshConfigHosts()
+    expect(sshHosts.state.value).toBe('idle')
+
+    const pending = sshHosts.load()
+    expect(sshHosts.state.value).toBe('loading')
+
+    resolvePending(ok({ schemaVersion: 1, hosts }))
+    await pending
+
+    expect(sshHosts.state.value).toBe('loaded')
+    expect(sshHosts.hosts.value).toEqual(hosts)
+    expect(sshHosts.error.value).toBeNull()
+  })
+
+  it('surfaces a typed ssh_config read failure distinctly from an empty result', async () => {
+    const failure: IpcError = { code: 'ssh_config', message: 'permission denied reading ~/.ssh/config' }
+    listSshConfigHosts.mockResolvedValue({ status: 'error', error: failure })
+    const sshHosts = useSshConfigHosts()
+
+    await sshHosts.load()
+
+    expect(sshHosts.state.value).toBe('error')
+    expect(sshHosts.error.value).toBe(failure.message)
+    expect(sshHosts.hosts.value).toEqual([])
+  })
+
+  it('reports an absent config as an empty, readable list, not an error', async () => {
+    listSshConfigHosts.mockResolvedValue(ok({ schemaVersion: 1, hosts: [] }))
+    const sshHosts = useSshConfigHosts()
+
+    await sshHosts.load()
+
+    expect(sshHosts.state.value).toBe('loaded')
+    expect(sshHosts.hosts.value).toEqual([])
+    expect(sshHosts.error.value).toBeNull()
+  })
+
+  it('falls back to the generic read-failure copy when the command invocation rejects', async () => {
+    listSshConfigHosts.mockRejectedValue(new Error())
+    const sshHosts = useSshConfigHosts()
+
+    await sshHosts.load()
+
+    expect(sshHosts.state.value).toBe('error')
+    expect(sshHosts.error.value).toBe(REMOTE_CONNECT_COPY.hostsReadFailed)
+  })
+
+  it('re-fetches on every call, overwriting a previous result', async () => {
+    listSshConfigHosts.mockResolvedValueOnce(ok({ schemaVersion: 1, hosts: [{ alias: 'first', hostname: null, user: null, port: null }] }))
+    const sshHosts = useSshConfigHosts()
+    await sshHosts.load()
+    expect(sshHosts.hosts.value).toHaveLength(1)
+
+    listSshConfigHosts.mockResolvedValueOnce(ok({ schemaVersion: 1, hosts: [] }))
+    await sshHosts.load()
+    expect(sshHosts.hosts.value).toHaveLength(0)
+    expect(listSshConfigHosts).toHaveBeenCalledTimes(2)
+  })
+})

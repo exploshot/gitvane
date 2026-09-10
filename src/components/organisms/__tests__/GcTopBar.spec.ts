@@ -51,7 +51,7 @@ const REPO_SOURCE_CLONE_SELECTOR = '[data-ui="repo-source.clone"]'
 // see NGG-244: the dialog itself is teleported to document.body by GcModal,
 // outside the wrapper's own tree - query the live document, not `wrapper`,
 // matching the established convention in GcModal.spec.ts.
-const REMOTE_CONNECT_FORM_SELECTOR = '[data-ui="remote-connect.form"]'
+const REMOTE_CONNECT_FORM_SELECTOR = '[data-ui="remote-connect.body"]'
 
 const ROOT = process.cwd()
 const SRC_DIR = resolve(ROOT, 'src')

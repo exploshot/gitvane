@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
-  REMOTE_CONNECT_LIMITS,
+  describeSshConfigHost, isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
+  REMOTE_CONNECT_LIMITS, resolvedSshConfigHost,
 } from '@/constants/remoteConnect'
+import type { SshConfigHost } from '@/types/generated/bindings'
 
 describe('isRemoteSshLabel', () => {
   const valid = ['box-96core', 'a', 'A.b_c-9', '9'.repeat(REMOTE_CONNECT_LIMITS.hostBytes)]
@@ -68,6 +69,34 @@ describe('isRemoteProtocolText', () => {
     for (const codePoint of accepted) {
       expect(isRemoteProtocolText(`a${String.fromCodePoint(codePoint)}a`)).toBe(true)
     }
+  })
+})
+
+describe('resolvedSshConfigHost', () => {
+  it('falls back to the alias when the config has no explicit HostName, matching ssh(1)', () => {
+    const host: SshConfigHost = { alias: 'box', hostname: null, user: null, port: null }
+    expect(resolvedSshConfigHost(host)).toBe('box')
+  })
+  it('prefers the explicit HostName over the alias', () => {
+    const host: SshConfigHost = { alias: 'box', hostname: 'box.example.com', user: null, port: null }
+    expect(resolvedSshConfigHost(host)).toBe('box.example.com')
+  })
+})
+
+describe('describeSshConfigHost', () => {
+  it('renders user@hostname and omits the default port', () => {
+    const host: SshConfigHost = { alias: 'box', hostname: 'box.example.com', user: 'ada', port: 22 }
+    expect(describeSshConfigHost(host)).toBe('ada@box.example.com')
+  })
+  it('appends a non-default port and omits an absent user', () => {
+    const host: SshConfigHost = { alias: 'box', hostname: 'box.example.com', user: null, port: 2222 }
+    expect(describeSshConfigHost(host)).toBe('box.example.com:2222')
+  })
+  it('bounds an oversized hostname instead of rendering it unbounded', () => {
+    const host: SshConfigHost = { alias: 'box', hostname: 'a'.repeat(300), user: null, port: null }
+    const rendered = describeSshConfigHost(host)
+    expect(rendered.length).toBeLessThan(300)
+    expect(rendered.endsWith('…')).toBe(true)
   })
 })
 

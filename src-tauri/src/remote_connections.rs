@@ -23,9 +23,9 @@ use crate::error::{IpcError, IpcErrorCode};
 
 const MAX_CONNECTIONS: usize = 16;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
-type Result<T> = std::result::Result<T, ConnectError>;
+type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
-type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> Result<()> + Send + Sync>;
+type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
 #[cfg(not(test))]
 type DaemonOwner = OwnedRemoteDaemon;
 #[cfg(test)]
@@ -67,7 +67,7 @@ struct Session {
     alive: AtomicBool,
     stop: Cancellation,
     activation: Notify,
-    worker: AsyncMutex<Option<JoinHandle<Result<()>>>>,
+    worker: AsyncMutex<Option<JoinHandle<ConnectResult<()>>>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -79,7 +79,7 @@ impl Session {
         self.active.store(false, Ordering::Release);
         self.stop.request();
     }
-    async fn observe(&self) -> Result<()> {
+    async fn observe(&self) -> ConnectResult<()> {
         let mut retained = self.worker.lock().await;
         let worker = retained.as_mut().ok_or_else(|| refused("remote cleanup already observed"))?;
         let result = worker.await;
@@ -101,7 +101,7 @@ struct Connections {
 #[derive(Default)]
 pub struct RemoteConnections {
     state: Arc<Mutex<Connections>>,
-    observer: AsyncMutex<Option<JoinHandle<Result<()>>>>,
+    observer: AsyncMutex<Option<JoinHandle<ConnectResult<()>>>>,
 }
 
 pub struct RemotePublication {
@@ -110,7 +110,7 @@ pub struct RemotePublication {
     committed: bool,
 }
 impl RemotePublication {
-    pub fn commit(mut self) -> Result<RemoteConnectionCatalog> {
+    pub fn commit(mut self) -> ConnectResult<RemoteConnectionCatalog> {
         let state = self.state.upgrade().ok_or(ConnectError::SupervisorStopped)?;
         let state = lock(&state)?;
         let key = session_key(&self.session.catalog);
@@ -145,7 +145,7 @@ impl RemoteConnections {
         runtime: &Handle,
         owner: &RemoteWindow,
         owned: OwnedConnection,
-    ) -> Result<RemotePublication> {
+    ) -> ConnectResult<RemotePublication> {
         let OwnedConnection { client, tunnel, daemon } = owned;
         #[cfg(test)]
         let daemon = DaemonOwner::Prepared(daemon);
@@ -159,7 +159,7 @@ impl RemoteConnections {
         mut client: Client,
         tunnel: SshTunnel,
         daemon: DaemonOwner,
-    ) -> Result<RemotePublication> {
+    ) -> ConnectResult<RemotePublication> {
         let catalog = ProtocolText::try_from(daemon.expected_version().to_owned())
             .map_err(ConnectError::Protocol)
             .and_then(|version| {
@@ -282,7 +282,7 @@ impl RemoteConnections {
         Ok(response)
     }
 
-    async fn reap_finished(&self) -> Result<()> {
+    async fn reap_finished(&self) -> ConnectResult<()> {
         let sessions: Vec<_> = lock(&self.state)?
             .sessions
             .values()
@@ -292,7 +292,7 @@ impl RemoteConnections {
         self.observe_sessions(sessions).await
     }
 
-    async fn observe_sessions(&self, sessions: Vec<Arc<Session>>) -> Result<()> {
+    async fn observe_sessions(&self, sessions: Vec<Arc<Session>>) -> ConnectResult<()> {
         let mut retained = self.observer.lock().await;
         if let Some(worker) = retained.as_mut() {
             let result = worker.await;
@@ -319,14 +319,14 @@ impl RemoteConnections {
         result.map_err(|_| ConnectError::SupervisorStopped)?
     }
 
-    pub async fn shutdown(&self) -> Result<()> {
+    pub async fn shutdown(&self) -> ConnectResult<()> {
         self.stop_sessions(None).await
     }
-    pub async fn close_window(&self, owner: &RemoteWindow) -> Result<()> {
+    pub async fn close_window(&self, owner: &RemoteWindow) -> ConnectResult<()> {
         owner.closed.store(true, Ordering::Release);
         self.stop_sessions(Some(owner)).await
     }
-    async fn stop_sessions(&self, owner: Option<&RemoteWindow>) -> Result<()> {
+    async fn stop_sessions(&self, owner: Option<&RemoteWindow>) -> ConnectResult<()> {
         let sessions = {
             let mut state = lock(&self.state)?;
             if owner.is_none() {
@@ -352,7 +352,10 @@ impl RemoteConnections {
     }
 }
 
-async fn observe_all(state: Weak<Mutex<Connections>>, sessions: Vec<Arc<Session>>) -> Result<()> {
+async fn observe_all(
+    state: Weak<Mutex<Connections>>,
+    sessions: Vec<Arc<Session>>,
+) -> ConnectResult<()> {
     let mut outcome = Ok(());
     for session in sessions {
         outcome = merge(outcome, session.observe().await);
@@ -377,7 +380,7 @@ fn retire_session(
     state: &Weak<Mutex<Connections>>,
     session: &Arc<Session>,
     poison: LockPoison,
-) -> Result<()> {
+) -> ConnectResult<()> {
     session.active.store(false, Ordering::Release);
     session.alive.store(false, Ordering::Release);
     let Some(state) = state.upgrade() else {
@@ -410,7 +413,7 @@ impl Drop for Connections {
 fn session_key(catalog: &RemoteConnectionCatalog) -> (String, String) {
     (catalog.session_id().as_str().to_owned(), catalog.incarnation().as_str().to_owned())
 }
-fn retire(state: &Weak<Mutex<Connections>>, session: &Arc<Session>) -> Result<()> {
+fn retire(state: &Weak<Mutex<Connections>>, session: &Arc<Session>) -> ConnectResult<()> {
     retire_session(state, session, LockPoison::Propagate)
 }
 async fn supervise(
@@ -419,7 +422,7 @@ async fn supervise(
     mut events: ClientInvalidations,
     tunnel: SshTunnel,
     mut daemon: DaemonOwner,
-) -> Result<()> {
+) -> ConnectResult<()> {
     let _retire = RetireOnDrop(state.clone(), Arc::clone(&session));
     let activation = tokio::select! {
         biased;
@@ -460,8 +463,8 @@ async fn cleanup(
     client: Arc<Client>,
     tunnel: SshTunnel,
     daemon: DaemonOwner,
-    mut outcome: Result<()>,
-) -> Result<()> {
+    mut outcome: ConnectResult<()>,
+) -> ConnectResult<()> {
     let joined = tokio::time::timeout(CLIENT_GRACE, client.shutdown()).await;
     let retry = joined.is_err();
     outcome = merge(
@@ -478,10 +481,10 @@ async fn cleanup(
     }
     outcome
 }
-fn lock<T>(state: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
+fn lock<T>(state: &Mutex<T>) -> ConnectResult<MutexGuard<'_, T>> {
     state.lock().map_err(|_| ConnectError::SupervisorStopped)
 }
-fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {
+fn merge(primary: ConnectResult<()>, next: ConnectResult<()>) -> ConnectResult<()> {
     match (primary, next) {
         (Ok(()), next) => next,
         (Err(primary), Ok(())) => Err(primary),
@@ -513,17 +516,17 @@ fn ipc_error(error: ConnectError) -> IpcError {
 #[derive(Default)]
 pub struct RemoteWindowRegistry(Mutex<HashMap<String, service::RegisteredRemoteWindow>>);
 impl RemoteWindowRegistry {
-    fn insert(&self, label: String, window: service::RegisteredRemoteWindow) -> Result<()> {
+    fn insert(&self, label: String, window: service::RegisteredRemoteWindow) -> ConnectResult<()> {
         lock(&self.0)?.insert(label, window);
         Ok(())
     }
-    fn get(&self, label: &str) -> Result<service::RegisteredRemoteWindow> {
+    fn get(&self, label: &str) -> ConnectResult<service::RegisteredRemoteWindow> {
         lock(&self.0)?.get(label).cloned().ok_or_else(|| refused("remote window not registered"))
     }
-    fn remove(&self, label: &str) -> Result<service::RegisteredRemoteWindow> {
+    fn remove(&self, label: &str) -> ConnectResult<service::RegisteredRemoteWindow> {
         lock(&self.0)?.remove(label).ok_or_else(|| refused("remote window not registered"))
     }
-    fn release(&self, label: &str) -> Result<()> {
+    fn release(&self, label: &str) -> ConnectResult<()> {
         lock(&self.0)?.remove(label);
         Ok(())
     }
@@ -533,7 +536,7 @@ pub async fn release_window(
     service: &service::RemoteConnectionService,
     registry: &RemoteWindowRegistry,
     label: &str,
-) -> Result<()> {
+) -> ConnectResult<()> {
     let result = service.release_window(label).await;
     merge(result, registry.release(label))
 }
@@ -542,7 +545,7 @@ async fn close_registered_window(
     service: &service::RemoteConnectionService,
     registry: &RemoteWindowRegistry,
     label: &str,
-) -> Result<()> {
+) -> ConnectResult<()> {
     let registered = registry.get(label)?;
     service.close_window(&registered).await?;
     registry.remove(label).map(|_| ())
@@ -554,7 +557,7 @@ pub async fn register_window(
     window: tauri::Window,
     service: State<'_, service::RemoteConnectionService>,
     registry: State<'_, RemoteWindowRegistry>,
-) -> std::result::Result<(), IpcError> {
+) -> Result<(), IpcError> {
     let label = window.label().to_owned();
     let registered = service.inner().register_window(window).await.map_err(ipc_error)?;
     registry.inner().insert(label, registered).map_err(ipc_error)
@@ -567,7 +570,7 @@ pub async fn connect(
     intent: RemoteConnectIntent,
     service: State<'_, service::RemoteConnectionService>,
     registry: State<'_, RemoteWindowRegistry>,
-) -> std::result::Result<RemoteConnectionCatalog, IpcError> {
+) -> Result<RemoteConnectionCatalog, IpcError> {
     let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
     service.inner().connect(&registered, intent).await.map_err(ipc_error)
 }
@@ -578,7 +581,7 @@ pub async fn close_window(
     window: tauri::Window,
     service: State<'_, service::RemoteConnectionService>,
     registry: State<'_, RemoteWindowRegistry>,
-) -> std::result::Result<(), IpcError> {
+) -> Result<(), IpcError> {
     close_registered_window(service.inner(), registry.inner(), window.label())
         .await
         .map_err(ipc_error)

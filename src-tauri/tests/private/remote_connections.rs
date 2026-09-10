@@ -1081,13 +1081,13 @@ impl DaemonOwner {
             Self::Fixture { expected_version, .. } => expected_version.as_str(),
         }
     }
-    pub(super) async fn wait_for_exit(&mut self) -> Result<Option<i32>> {
+    pub(super) async fn wait_for_exit(&mut self) -> ConnectResult<Option<i32>> {
         match self {
             Self::Prepared(daemon) => daemon.wait_for_exit().await,
             Self::Fixture { launcher, .. } => launcher.wait_for_exit().await,
         }
     }
-    pub(super) async fn shutdown(self) -> Result<SshLauncherExit> {
+    pub(super) async fn shutdown(self) -> ConnectResult<SshLauncherExit> {
         match self {
             Self::Prepared(daemon) => daemon.shutdown().await,
             Self::Fixture { launcher, .. } => launcher.shutdown().await,
@@ -1100,7 +1100,7 @@ impl RemoteConnections {
         runtime: &Handle,
         owner: &RemoteWindow,
         owned: FixtureOwnedConnection,
-    ) -> Result<RemotePublication> {
+    ) -> ConnectResult<RemotePublication> {
         let FixtureOwnedConnection { client, tunnel, launcher, expected_version } = owned;
         self.prepare_owned(
             runtime,

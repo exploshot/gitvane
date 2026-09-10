@@ -1,6 +1,6 @@
 use super::{
-    lock, merge, refused, OwnedConnection, RemoteConnections, RemotePublication, RemoteWindow,
-    Result,
+    lock, merge, refused, ConnectResult, OwnedConnection, RemoteConnections, RemotePublication,
+    RemoteWindow,
 };
 use providers_remote::{
     connect_owned_remote, Cancellation, SshConnectConfig, TransportLimits, VerifiedDaemonArtifact,
@@ -25,10 +25,10 @@ const SSH_BINARY_NAME: &str = "ssh";
 const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
 const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
-type PublicationFuture = Pin<Box<dyn Future<Output = Result<RemotePublication>> + Send>>;
+type PublicationFuture = Pin<Box<dyn Future<Output = ConnectResult<RemotePublication>> + Send>>;
 pub(super) type Connector =
     Arc<dyn Fn(RemoteWindow, RemoteConnectIntent) -> PublicationFuture + Send + Sync>;
-type Cleanup = JoinHandle<Result<()>>;
+type Cleanup = JoinHandle<ConnectResult<()>>;
 
 #[derive(Clone)]
 pub struct RemoteConnectionService(Arc<Service>);
@@ -67,7 +67,7 @@ struct Attempt {
     worker: AsyncMutex<Option<Cleanup>>,
 }
 impl Attempt {
-    async fn observe(&self) -> Result<()> {
+    async fn observe(&self) -> ConnectResult<()> {
         let mut retained = self.worker.lock().await;
         let Some(worker) = retained.as_mut() else {
             return Ok(());
@@ -91,7 +91,7 @@ pub struct RemoteTransportConfig {
     pub limits: TransportLimits,
 }
 impl RemoteTransportConfig {
-    fn resolve(&self) -> Result<SshConnectConfig> {
+    fn resolve(&self) -> ConnectResult<SshConnectConfig> {
         if self.artifacts.is_empty() {
             return Err(shared_errors::Error::RemoteDaemonArtifactUnavailable.into());
         }
@@ -173,7 +173,10 @@ impl RemoteConnectionService {
         }))
     }
 
-    pub async fn register_window(&self, window: tauri::Window) -> Result<RegisteredRemoteWindow> {
+    pub async fn register_window(
+        &self,
+        window: tauri::Window,
+    ) -> ConnectResult<RegisteredRemoteWindow> {
         let label = window.label().to_owned();
         self.release_window(&label).await?;
         let registered = self.scope(label, RemoteWindow::new(window.clone()));
@@ -211,7 +214,7 @@ impl RemoteConnectionService {
         }))
     }
 
-    async fn reap_windows(&self) -> Result<()> {
+    async fn reap_windows(&self) -> ConnectResult<()> {
         let retired: Vec<_> =
             lock(&self.0.windows)?.iter().filter(|scope| scope.stop.requested()).cloned().collect();
         for scope in retired {
@@ -224,7 +227,10 @@ impl RemoteConnectionService {
         Ok(())
     }
 
-    async fn insert(&self, registered: RegisteredRemoteWindow) -> Result<RegisteredRemoteWindow> {
+    async fn insert(
+        &self,
+        registered: RegisteredRemoteWindow,
+    ) -> ConnectResult<RegisteredRemoteWindow> {
         self.reap_windows().await?;
         let mut windows = lock(&self.0.windows)?;
         if self.0.closed.load(Ordering::Acquire) || registered.0.stop.requested() {
@@ -239,7 +245,7 @@ impl RemoteConnectionService {
         Ok(registered)
     }
 
-    fn authority(&self, window: &RegisteredRemoteWindow) -> Result<()> {
+    fn authority(&self, window: &RegisteredRemoteWindow) -> ConnectResult<()> {
         if !Arc::ptr_eq(&window.0.service, &self.0.identity) {
             return Err(refused("remote window belongs to another service"));
         }
@@ -250,7 +256,7 @@ impl RemoteConnectionService {
         &self,
         window: &RegisteredRemoteWindow,
         intent: RemoteConnectIntent,
-    ) -> Result<RemoteConnectionCatalog> {
+    ) -> ConnectResult<RemoteConnectionCatalog> {
         self.authority(window)?;
         self.reap_attempts(window).await?;
         let stop = Cancellation::default();
@@ -294,7 +300,7 @@ impl RemoteConnectionService {
         receiver.await.map_err(|_| RemoteConnectError::SupervisorStopped)??.commit()
     }
 
-    async fn reap_attempts(&self, window: &RegisteredRemoteWindow) -> Result<()> {
+    async fn reap_attempts(&self, window: &RegisteredRemoteWindow) -> ConnectResult<()> {
         let attempts = lock(&window.0.attempts)?.clone();
         for attempt in attempts {
             let finished = {
@@ -321,7 +327,7 @@ impl RemoteConnectionService {
         self.0.registry.request(&window.0.owner, endpoint, operation).await
     }
 
-    pub async fn close_window(&self, window: &RegisteredRemoteWindow) -> Result<()> {
+    pub async fn close_window(&self, window: &RegisteredRemoteWindow) -> ConnectResult<()> {
         self.authority(window)?;
         window.0.retire();
         begin_close(&self.0.runtime, Arc::clone(&self.0.registry), &window.0).await;
@@ -331,7 +337,7 @@ impl RemoteConnectionService {
         merge(result, removed)
     }
 
-    pub async fn release_window(&self, label: &str) -> Result<()> {
+    pub async fn release_window(&self, label: &str) -> ConnectResult<()> {
         let scope = lock(&self.0.windows)?.iter().find(|scope| scope.label == label).cloned();
         let Some(scope) = scope else {
             return Ok(());
@@ -344,7 +350,7 @@ impl RemoteConnectionService {
         merge(result, removed)
     }
 
-    pub async fn shutdown(&self) -> Result<()> {
+    pub async fn shutdown(&self) -> ConnectResult<()> {
         self.0.closed.store(true, Ordering::Release);
         let windows = lock(&self.0.windows)?.clone();
         for window in &windows {
@@ -390,7 +396,7 @@ async fn begin_close(runtime: &Handle, registry: Arc<RemoteConnections>, scope: 
         merge(result, registry.close_window(&owner).await)
     }));
 }
-async fn observe_close(scope: &WindowScope) -> Result<()> {
+async fn observe_close(scope: &WindowScope) -> ConnectResult<()> {
     let mut retained = scope.observer.lock().await;
     let Some(worker) = retained.as_mut() else {
         return Ok(());

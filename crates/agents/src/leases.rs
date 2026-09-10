@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -460,6 +461,18 @@ pub struct RepositoryMutationPermit {
     common: PathBuf,
     path: PathBuf,
     authority: Arc<dyn WorktreeAuthority>,
+}
+// Manual: `core`/`authority` hold no `Debug` impl (internal state, a trait
+// object). Only the worktree/common paths are surfaced, matching
+// `LeaseSnapshot`'s already-public path fields.
+impl fmt::Debug for RepositoryMutationPermit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RepositoryMutationPermit")
+            .field("common", &self.common)
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
 }
 impl RepositoryMutationPermit {
     pub fn checkpoint(&self) -> LeaseResult<()> {

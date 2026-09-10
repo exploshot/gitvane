@@ -97,7 +97,7 @@ fn linear_stack_validates_in_dependency_order() {
         .expect("a linear stack must validate");
     let order: Vec<&str> =
         validated.entries().iter().map(|entry| entry.branch_name.as_str()).collect();
-    assert_eq!(order, vec![BRANCH_A, BRANCH_B, BRANCH_C]);
+    assert_eq!(order, &[BRANCH_A, BRANCH_B, BRANCH_C]);
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn branching_tree_orders_bases_before_dependents() {
     let validated = validate_stack(&definition, &ancestry).expect("a branching tree must validate");
     let order: Vec<&str> =
         validated.entries().iter().map(|entry| entry.branch_name.as_str()).collect();
-    assert_eq!(order, vec![BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D]);
+    assert_eq!(order, &[BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D]);
 }
 
 #[test]
@@ -137,10 +137,7 @@ fn cycle_of_three_is_rejected_with_its_path() {
         validate_stack(&definition, &linear_ancestry()).expect_err("a 3-cycle must be rejected");
     match rejection(error) {
         StackRejection::CycleDetected { cycle } => {
-            assert_eq!(
-                cycle,
-                vec![BRANCH_A.to_string(), BRANCH_B.to_string(), BRANCH_C.to_string()]
-            );
+            assert_eq!(cycle, &[BRANCH_A.to_string(), BRANCH_B.to_string(), BRANCH_C.to_string()]);
         }
         other => panic!("expected CycleDetected: {other:?}"),
     }
@@ -215,7 +212,7 @@ fn validated_linear_stack() -> ValidatedStack {
 #[test]
 fn in_sync_entries_report_no_drift() {
     let validated = validated_linear_stack();
-    let observed = vec![
+    let observed = &[
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -242,7 +239,7 @@ fn in_sync_entries_report_no_drift() {
 #[test]
 fn base_advance_without_a_restack_needs_rebase() {
     let validated = validated_linear_stack();
-    let observed = vec![
+    let observed = &[
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -270,7 +267,7 @@ fn base_advance_without_a_restack_needs_rebase() {
 #[test]
 fn tip_moved_externally_is_detected() {
     let validated = validated_linear_stack();
-    let observed = vec![
+    let observed = &[
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -298,7 +295,7 @@ fn tip_moved_externally_is_detected() {
 #[test]
 fn base_and_tip_both_moving_is_detected() {
     let validated = validated_linear_stack();
-    let observed = vec![
+    let observed = &[
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -326,7 +323,7 @@ fn base_and_tip_both_moving_is_detected() {
 #[test]
 fn missing_observed_tip_is_rejected_rather_than_defaulted() {
     let validated = validated_linear_stack();
-    let observed = vec![ObservedStackTip {
+    let observed = &[ObservedStackTip {
         branch_name: BRANCH_A.to_string(),
         current_base_oid: oid(TRUNK_SEED),
         current_tip_oid: oid(A_SEED),
@@ -342,7 +339,7 @@ fn missing_observed_tip_is_rejected_rather_than_defaulted() {
 #[test]
 fn every_reconciliation_outcome_is_reached_by_a_fixture() {
     let declared = declared_variant_count::<StackEntryOutcome>("StackEntryOutcome");
-    let reached = vec![
+    let reached = &[
         StackEntryOutcome::InSync,
         StackEntryOutcome::BaseMoved,
         StackEntryOutcome::TipMovedExternally,

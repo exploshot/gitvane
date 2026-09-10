@@ -110,6 +110,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   removeWorktreeWithBranch: notFixtured('removeWorktreeWithBranch'),
   setWorktreeLock: notFixtured('setWorktreeLock'),
   pruneWorktrees: notFixtured('pruneWorktrees'),
+  listAgentWorktreeLeases: notFixtured('listAgentWorktreeLeases'),
+  breakAgentWorktreeLease: notFixtured('breakAgentWorktreeLease'),
   getWorktreeState: notFixtured('getWorktreeState'),
   getWorktreeViewState: notFixtured('getWorktreeViewState'),
   saveWorktreeViewState: notFixtured('saveWorktreeViewState'),

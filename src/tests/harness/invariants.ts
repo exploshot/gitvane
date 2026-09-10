@@ -17,9 +17,15 @@ function describeElement(element: Element): string {
   return element.tagName.toLowerCase()
 }
 
+function hasInlineStyle(element: Element): element is HTMLElement {
+  return element instanceof HTMLElement
+}
+
 function declaresClipping(element: Element): boolean {
   if (CLIPPING_UTILITY_CLASSES.some(name => element.classList.contains(name))) return true
-  const inline = [element.style.overflow, element.style.overflowX, element.style.overflowY]
+  const inline = hasInlineStyle(element)
+    ? [element.style.overflow, element.style.overflowX, element.style.overflowY]
+    : []
   if (inline.some(value => (CLIPPING_STYLE_VALUES as readonly string[]).includes(value))) return true
   const computed = window.getComputedStyle(element)
   return [computed.overflow, computed.overflowX, computed.overflowY]

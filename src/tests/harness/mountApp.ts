@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
+import type { Stubs, VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Pinia } from 'pinia'
 
@@ -16,7 +16,7 @@ export interface MountedApp {
   pinia: Pinia
 }
 
-export function mountRealApp(stubs: Record<string, unknown> = DEFAULT_APP_MOUNT_STUBS): MountedApp {
+export function mountRealApp(stubs: Stubs = DEFAULT_APP_MOUNT_STUBS): MountedApp {
   const pinia = createPinia()
   const wrapper = mount(App, { global: { plugins: [pinia], stubs } })
   return { wrapper, pinia }

@@ -4,7 +4,7 @@ import { defineComponent, ref } from 'vue'
 
 import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
-import { REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS } from '@/constants/remoteConnect'
+import { REMOTE_CONNECT_COPY, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS } from '@/constants/remoteConnect'
 import { expectNoClippingAncestor, expectSurfaceStaysMountedAfterActivation } from '@/tests/harness/invariants'
 
 const mockCommands = vi.hoisted(() => ({ listRemoteDirectory: vi.fn() }))
@@ -112,7 +112,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
     const wrapper = mountField()
     await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="remote-connect.directory-truncated"]').exists()).toBe(true)
+    expect(wrapper.get('[data-ui="remote-connect.directory-truncated"]').text()).toBe(REMOTE_CONNECT_COPY.pickerTruncated)
   })
 
   it('renders two different typed failures with distinct text', async () => {
@@ -162,7 +162,7 @@ describe('GcRemoteDirectoryPathField browsing', () => {
         const found = wrapper.find('[data-ui="remote-connect.directory-picker"]')
         return found.exists() ? found.element : null
       },
-      settle: () => flushPromises(),
+      settle: async () => { await flushPromises() },
     })
     expectNoClippingAncestor(panel, document.body)
   })

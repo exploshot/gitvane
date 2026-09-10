@@ -133,7 +133,7 @@ describe('remote connect flow, driven through the real App shell', () => {
         remoteTrigger.click()
       },
       locate: () => document.querySelector(LIST_STEP_SELECTOR),
-      settle: () => flushPromises(),
+      settle: async () => { await flushPromises() },
     })
 
     const hostOptions = document.querySelectorAll(HOST_OPTION_SELECTOR)

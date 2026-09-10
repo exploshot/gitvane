@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  describeSshConfigHost, isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
-  REMOTE_CONNECT_LIMITS, resolvedSshConfigHost,
+  describeSshConfigHost, isBrowsableRemotePath, isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath,
+  isRemoteSshLabel, joinRemoteDirectoryChild, parentOfRemoteDirectoryPath, REMOTE_CONNECT_LIMITS,
+  resolvedSshConfigHost, splitRemoteDirectoryPath,
 } from '@/constants/remoteConnect'
 import type { SshConfigHost } from '@/types/generated/bindings'
 
@@ -97,6 +98,45 @@ describe('describeSshConfigHost', () => {
     const rendered = describeSshConfigHost(host)
     expect(rendered.length).toBeLessThan(300)
     expect(rendered.endsWith('…')).toBe(true)
+  })
+})
+
+describe('isBrowsableRemotePath', () => {
+  it('accepts "~", "~/..." and every absolute path, and rejects everything else', () => {
+    const valid = ['~', '~/', '~/project', '/', '/home/ada']
+    const invalid = ['', 'relative', '~user', '~ada/project']
+    expect(valid.length).toBeGreaterThan(0)
+    expect(invalid.length).toBeGreaterThan(0)
+    for (const value of valid) expect(isBrowsableRemotePath(value)).toBe(true)
+    for (const value of invalid) expect(isBrowsableRemotePath(value)).toBe(false)
+  })
+})
+
+describe('splitRemoteDirectoryPath', () => {
+  it('treats a trailing "/" as "inside this directory, nothing typed yet"', () => {
+    expect(splitRemoteDirectoryPath('/home/ada/')).toEqual({ parent: '/home/ada', prefix: '' })
+    expect(splitRemoteDirectoryPath('/')).toEqual({ parent: '/', prefix: '' })
+    expect(splitRemoteDirectoryPath('~')).toEqual({ parent: '~', prefix: '' })
+  })
+  it('splits the last segment off as a prefix to filter the parent listing by', () => {
+    expect(splitRemoteDirectoryPath('/home/ada/pro')).toEqual({ parent: '/home/ada', prefix: 'pro' })
+    expect(splitRemoteDirectoryPath('~/pro')).toEqual({ parent: '~', prefix: 'pro' })
+  })
+  it('refuses a value that is not browsable at all', () => {
+    expect(splitRemoteDirectoryPath('relative/path')).toBeNull()
+    expect(splitRemoteDirectoryPath('~user')).toBeNull()
+  })
+})
+
+describe('joinRemoteDirectoryChild and parentOfRemoteDirectoryPath', () => {
+  it('joins a resolved parent and a name without a double slash at the root', () => {
+    expect(joinRemoteDirectoryChild('/home/ada', 'project')).toBe('/home/ada/project')
+    expect(joinRemoteDirectoryChild('/', 'home')).toBe('/home')
+  })
+  it('walks back up to the root and stops there', () => {
+    expect(parentOfRemoteDirectoryPath('/home/ada/project')).toBe('/home/ada')
+    expect(parentOfRemoteDirectoryPath('/home')).toBe('/')
+    expect(parentOfRemoteDirectoryPath('/')).toBe('/')
   })
 })
 

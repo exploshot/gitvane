@@ -1,0 +1,86 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { useRemoteDirectoryBrowser } from '@/composables/useRemoteDirectoryBrowser'
+
+const mockCommands = vi.hoisted(() => ({ listRemoteDirectory: vi.fn() }))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands({ listRemoteDirectory: mockCommands.listRemoteDirectory }) }
+})
+
+function listingOf(path: string, names: string[] = []) {
+  return {
+    schemaVersion: 1,
+    path,
+    truncated: false,
+    entries: names.map(name => ({ name, kind: 'directory' as const, isGitRepository: false })),
+  }
+}
+
+const COORDS = { host: 'box-96core', user: null, port: 22 }
+
+describe('useRemoteDirectoryBrowser', () => {
+  it('lists a directory and exposes its entries and truncation flag', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValue({
+      status: 'ok',
+      data: { schemaVersion: 1, path: '/home/ada', truncated: true, entries: [{ name: 'project', kind: 'directory', isGitRepository: true }] },
+    })
+    const browser = useRemoteDirectoryBrowser()
+    await browser.list(COORDS, '~')
+    expect(browser.state.value).toBe('loaded')
+    expect(browser.listing.value?.path).toBe('/home/ada')
+    expect(browser.listing.value?.truncated).toBe(true)
+    expect(browser.listing.value?.entries).toHaveLength(1)
+  })
+
+  it('caches a listing per host+path and never re-issues the ssh round trip for it', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValue({ status: 'ok', data: listingOf('/home/ada', ['a']) })
+    const browser = useRemoteDirectoryBrowser()
+    await browser.list(COORDS, '/home/ada')
+    await browser.list(COORDS, '/home/ada')
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-issues the round trip for a different path even under the same host', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValue({ status: 'ok', data: listingOf('/home/ada', []) })
+    const browser = useRemoteDirectoryBrowser()
+    await browser.list(COORDS, '/home/ada')
+    await browser.list(COORDS, '/home/ada/project')
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards a slower stale response that resolves after a newer request already landed', async () => {
+    let resolveFirst: (value: unknown) => void = () => {}
+    mockCommands.listRemoteDirectory
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: listingOf('/home/ada/second', ['newer']) })
+    const browser = useRemoteDirectoryBrowser()
+    const first = browser.list(COORDS, '/home/ada/first')
+    const second = browser.list(COORDS, '/home/ada/second')
+    await second
+    expect(browser.listing.value?.path).toBe('/home/ada/second')
+    resolveFirst({ status: 'ok', data: listingOf('/home/ada/first', ['stale']) })
+    await first
+    expect(browser.listing.value?.path).toBe('/home/ada/second')
+  })
+
+  it('surfaces a typed failure message distinctly for two different failures', async () => {
+    const browser = useRemoteDirectoryBrowser()
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_directory', message: 'permission denied' },
+    })
+    await browser.list(COORDS, '/root')
+    const first = browser.errorMessage.value
+    expect(browser.state.value).toBe('error')
+
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'error', error: { code: 'remote_directory', message: 'connection timed out' },
+    })
+    await browser.list(COORDS, '/etc/shadow-dir')
+    const second = browser.errorMessage.value
+    expect(second).not.toBe(first)
+    expect(first).toBe('permission denied')
+    expect(second).toBe('connection timed out')
+  })
+})

@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
 import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY } from '@/constants/remoteConnect'
+import { expectNoClippingAncestor } from '@/tests/harness/invariants'
 
 const commands = vi.hoisted(() => ({
   registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
+  listRemoteDirectory: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
@@ -19,6 +21,10 @@ beforeEach(() => {
   vi.resetAllMocks()
   navigation.openPath.mockResolvedValue(undefined)
   commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
+  // see NGG-273: a debounced directory-picker fetch can fire after a test's
+  // assertions run - give it a safe default so a background timer never
+  // throws on an unmocked call.
+  commands.listRemoteDirectory.mockResolvedValue({ status: 'error', error: { code: 'remote_directory', message: 'not fixtured in this suite' } })
 })
 afterEach(() => { document.body.innerHTML = '' })
 
@@ -229,5 +235,50 @@ describe('GcRemoteConnectDialog host list states', () => {
     await flushPromises()
     expect(commands.connect).not.toHaveBeenCalled()
     expect(wrapper.get('[data-ui="remote-connect.error"]').text().length).toBeGreaterThan(0)
+  })
+})
+
+describe('GcRemoteConnectDialog directory picker wiring', () => {
+  it('reaches the browse picker from the manual path step, disabled until a host is typed', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    const browse = wrapper.get('[data-ui="remote-connect.directory-browse"]')
+    expect((browse.element as HTMLButtonElement).disabled).toBe(true)
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    expect((browse.element as HTMLButtonElement).disabled).toBe(false)
+    commands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
+    })
+    await browse.trigger('click')
+    await flushPromises()
+    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box-96core', path: '~' }))
+  })
+
+  it('reaches the browse picker from the selected-host details step using that host', async () => {
+    commands.listSshConfigHosts.mockResolvedValue({
+      status: 'ok', data: { schemaVersion: 1, hosts: [{ alias: 'box', hostname: 'box.example.com', user: 'ada', port: 2222 }] },
+    })
+    const wrapper = mountDialog()
+    await openDialog(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host-option"]').trigger('click')
+    await flushPromises()
+    commands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
+    })
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    expect(commands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ host: 'box.example.com', user: 'ada', port: 2222, path: '~' }))
+  })
+
+  it('opens the picker inside the real modal chrome without any overflow-hidden ancestor clipping it', async () => {
+    const wrapper = mountDialog()
+    await openManualEntry(wrapper)
+    await wrapper.get('[data-ui="remote-connect.host"]').setValue('box-96core')
+    commands.listRemoteDirectory.mockResolvedValueOnce({
+      status: 'ok', data: { schemaVersion: 1, path: '/home/ada', truncated: false, entries: [] },
+    })
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    expectNoClippingAncestor(wrapper.get('[data-ui="remote-connect.directory-picker"]').element, document.body)
   })
 })

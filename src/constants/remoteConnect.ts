@@ -13,6 +13,10 @@ export const REMOTE_CONNECT_LIMITS = {
 export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
 // see NGG-272: below this host count the list stays scannable without a filter.
 export const SSH_HOST_FILTER_MIN_COUNT = 6
+export const REMOTE_DIRECTORY_HOME = '~'
+// see NGG-273: batches keystrokes into one ssh round trip per pause instead
+// of one per key; short enough to still feel live while typing a path.
+export const REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS = 250
 
 const SSH_LABEL_PATTERN = /^[A-Za-z0-9._-]+$/
 const SAFE_PATH_PATTERN = /^[A-Za-z0-9/._-]+$/
@@ -64,6 +68,43 @@ export function isRemotePort(value: number): boolean {
   return Number.isInteger(value) && value >= REMOTE_CONNECT_PORT.min && value <= REMOTE_CONNECT_PORT.max
 }
 
+// see NGG-273: the only two forms list_remote_directory accepts as a request
+// path - "~" or an absolute path, resolved remotely, never "~user" or a
+// relative path (crates/providers/remote/src/directory_list.sh:22-26).
+export function isBrowsableRemotePath(value: string): boolean {
+  return value === REMOTE_DIRECTORY_HOME || value.startsWith('/') || value.startsWith(`${REMOTE_DIRECTORY_HOME}/`)
+}
+
+export interface RemoteDirectorySplit {
+  parent: string
+  prefix: string
+}
+
+// A trailing "/" (or bare "~"/"/") means "inside this directory, nothing
+// typed yet" -> prefix "". Otherwise the last segment is a partial or
+// complete name being typed, filtered against its parent's listing.
+export function splitRemoteDirectoryPath(value: string): RemoteDirectorySplit | null {
+  if (!isBrowsableRemotePath(value)) return null
+  if (value === REMOTE_DIRECTORY_HOME) return { parent: REMOTE_DIRECTORY_HOME, prefix: '' }
+  if (value.endsWith('/')) {
+    const trimmed = value.slice(0, -1)
+    return { parent: trimmed.length === 0 ? '/' : trimmed, prefix: '' }
+  }
+  const lastSlash = value.lastIndexOf('/')
+  if (lastSlash < 0) return null
+  return { parent: lastSlash === 0 ? '/' : value.slice(0, lastSlash), prefix: value.slice(lastSlash + 1) }
+}
+
+export function joinRemoteDirectoryChild(resolvedParentPath: string, name: string): string {
+  return resolvedParentPath === '/' ? `/${name}` : `${resolvedParentPath}/${name}`
+}
+
+export function parentOfRemoteDirectoryPath(resolvedPath: string): string {
+  if (resolvedPath === '/') return '/'
+  const lastSlash = resolvedPath.lastIndexOf('/')
+  return lastSlash <= 0 ? '/' : resolvedPath.slice(0, lastSlash)
+}
+
 // see NGG-272: SshConfigHost fields are untrusted local-config DATA (an
 // Include glob can pull in content the user did not write) - bound what
 // is displayed rather than rendering the raw string unbounded.
@@ -109,9 +150,8 @@ export const REMOTE_CONNECT_COPY = {
   registrationFailed: 'Could not prepare this window for a remote connection.',
   connectFailed: 'Could not connect to the remote host.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
-  // see NGG-272: directory browsing and a pre-connect latency check are
-  // still not available - Connect remains the only connectivity test.
-  unavailableHint: 'Directory browsing and a pre-connect latency check are not available yet; Connect is the only connectivity test.',
+  // see NGG-273: browsing landed; a pre-connect latency check still has not.
+  unavailableHint: 'A pre-connect latency check is not available yet; Connect is the only connectivity test.',
   hostsHeading: 'Configured hosts',
   hostsLoading: 'Loading hosts from your SSH config…',
   hostsEmpty: 'No hosts are configured in ~/.ssh/config yet.',
@@ -126,7 +166,20 @@ export const REMOTE_CONNECT_COPY = {
   repositoryDetailsHeading: 'Repository details',
   changeHost: 'Change host',
   backToHosts: 'Back to host list',
+  pathBrowse: 'Browse…',
+  pathBrowseLabel: 'Browse the remote filesystem for a repository path',
+  pickerUpLabel: 'Go to the parent directory',
+  pickerLoading: 'Listing directory…',
+  pickerEmpty: 'This directory has no subdirectories.',
+  pickerTruncated: 'Only the first entries are shown; narrow the path to see more.',
+  pickerRepositoryBadge: 'Git repository',
+  pickerFailurePrefix: 'Could not list this directory:',
+  pickerHiddenEntriesHint: 'Files and symlinks are not shown here — type the exact path if you need one.',
 } as const
+
+export function remoteDirectoryCurrentPathLabel(path: string | null): string {
+  return path === null ? 'Not connected yet' : `Directory contents of ${path}`
+}
 
 export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {
   invalidIntent: 'The connection details were rejected by the host.',

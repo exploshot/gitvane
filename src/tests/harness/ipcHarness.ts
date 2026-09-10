@@ -126,6 +126,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   connect: notFixtured('connect'),
   closeWindow: notFixtured('closeWindow'),
   listSshConfigHosts: notFixtured('listSshConfigHosts'),
+  listRemoteDirectory: notFixtured('listRemoteDirectory'),
 }
 
 // NGG-62: population floor independent of DEFAULT_FIXTURES itself - see

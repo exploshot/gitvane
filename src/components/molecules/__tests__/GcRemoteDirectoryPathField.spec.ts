@@ -1,0 +1,183 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, ref } from 'vue'
+
+import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
+import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
+import { REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS } from '@/constants/remoteConnect'
+import { expectNoClippingAncestor, expectSurfaceStaysMountedAfterActivation } from '@/tests/harness/invariants'
+
+const mockCommands = vi.hoisted(() => ({ listRemoteDirectory: vi.fn() }))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands({ listRemoteDirectory: mockCommands.listRemoteDirectory }) }
+})
+
+enableAutoUnmount(afterEach)
+afterEach(() => { vi.useRealTimers() })
+
+const COORDS: RemoteHostCoordinates = { host: 'box-96core', user: null, port: 22 }
+
+function mountField(coordinates: RemoteHostCoordinates | null = COORDS, initial = '') {
+  const Host = defineComponent({
+    components: { GcRemoteDirectoryPathField },
+    setup() {
+      return { value: ref(initial), coordinates: ref(coordinates) }
+    },
+    template: '<GcRemoteDirectoryPathField v-model="value" data-ui="remote-connect.path" :coordinates="coordinates" />',
+  })
+  return mount(Host, { attachTo: document.body })
+}
+
+function ok(path: string, entries: Array<{ name: string, kind: 'directory' | 'file' | 'symlink', isGitRepository: boolean }>, truncated = false) {
+  return { status: 'ok' as const, data: { schemaVersion: 1, path, truncated, entries } }
+}
+
+describe('GcRemoteDirectoryPathField browsing', () => {
+  it('starts at ~, lists directories only, and hides files and symlinks', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
+      { name: 'project', kind: 'directory', isGitRepository: false },
+      { name: 'notes.txt', kind: 'file', isGitRepository: false },
+      { name: 'linked', kind: 'symlink', isGitRepository: false },
+    ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '~', host: 'box-96core' }))
+    const entries = wrapper.findAll('[data-ui="remote-connect.directory-entry"]')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.text()).toContain('project')
+    expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada')
+  })
+
+  it('descends into a plain directory and shows the new current path', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
+      { name: 'project', kind: 'directory', isGitRepository: false },
+    ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada/project', [
+      { name: 'sub', kind: 'directory', isGitRepository: false },
+    ]))
+    await wrapper.get('[data-ui="remote-connect.directory-entry"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/home/ada/project' }))
+    expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada/project')
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('/home/ada/project/')
+  })
+
+  it('goes back up to the parent directory from a cache hit, without a second ssh round trip', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
+      { name: 'project', kind: 'directory', isGitRepository: false },
+    ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada/project', []))
+    await wrapper.get('[data-ui="remote-connect.directory-entry"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+
+    await wrapper.get('[data-ui="remote-connect.directory-up"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-ui="remote-connect.directory-current-path"]').text()).toContain('/home/ada')
+  })
+
+  it('a git-repository entry is directly selectable and closes the picker with the resolved path', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
+      { name: 'gitvane', kind: 'directory', isGitRepository: true },
+    ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-ui="remote-connect.directory-entry"]').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('/home/ada/gitvane')
+    expect(wrapper.find('[data-ui="remote-connect.directory-picker"]').exists()).toBe(false)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces truncation instead of silently showing a short list', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
+      { name: 'project', kind: 'directory', isGitRepository: false },
+    ], true))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-connect.directory-truncated"]').exists()).toBe(true)
+  })
+
+  it('renders two different typed failures with distinct text', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_directory', message: 'permission denied' } })
+    const permissionDenied = mountField()
+    await permissionDenied.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    const first = permissionDenied.get('[data-ui="remote-connect.directory-error"]').text()
+
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_directory', message: 'host is unreachable' } })
+    const unreachable = mountField()
+    await unreachable.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+    const second = unreachable.get('[data-ui="remote-connect.directory-error"]').text()
+
+    expect(first).not.toBe(second)
+    expect(first).toContain('permission denied')
+    expect(second).toContain('host is unreachable')
+  })
+
+  it('supports arrow-key navigation and Enter to descend', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
+      { name: 'alpha', kind: 'directory', isGitRepository: false },
+      { name: 'beta', kind: 'directory', isGitRepository: false },
+    ]))
+    const wrapper = mountField()
+    await wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click')
+    await flushPromises()
+
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada/beta', []))
+    const input = wrapper.get('input')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(mockCommands.listRemoteDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/home/ada/beta' }))
+  })
+
+  it('opens the picker on activation and keeps it mounted, unclipped by any overflow-hidden ancestor', async () => {
+    mockCommands.listRemoteDirectory.mockResolvedValueOnce(ok('/home/ada', [
+      { name: 'project', kind: 'directory', isGitRepository: false },
+    ]))
+    const wrapper = mountField()
+    const panel = await expectSurfaceStaysMountedAfterActivation({
+      activate: () => wrapper.get('[data-ui="remote-connect.directory-browse"]').trigger('click'),
+      locate: () => {
+        const found = wrapper.find('[data-ui="remote-connect.directory-picker"]')
+        return found.exists() ? found.element : null
+      },
+      settle: () => flushPromises(),
+    })
+    expectNoClippingAncestor(panel, document.body)
+  })
+
+  it('debounces typed keystrokes into a single ssh round trip per pause', async () => {
+    vi.useFakeTimers()
+    mockCommands.listRemoteDirectory.mockResolvedValue(ok('/home', [{ name: 'ada', kind: 'directory', isGitRepository: false }]))
+    const wrapper = mountField(COORDS)
+    const input = wrapper.get('input')
+    await input.setValue('/home')
+    await input.setValue('/home/')
+    await input.setValue('/home/a')
+    expect(mockCommands.listRemoteDirectory).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listRemoteDirectory).toHaveBeenCalledWith(expect.objectContaining({ path: '/home' }))
+  })
+})

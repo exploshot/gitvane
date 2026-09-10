@@ -4,6 +4,8 @@ import { computed, nextTick, ref, useId } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
+import GcRemoteDirectoryPathField from '@/components/molecules/GcRemoteDirectoryPathField.vue'
+import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useSshConfigHosts } from '@/composables/useSshConfigHosts'
 import {
@@ -34,7 +36,7 @@ const label = ref('')
 const hostListRoot = ref<HTMLElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
 const manualHostInput = ref<HTMLInputElement | null>(null)
-const pathInput = ref<HTMLInputElement | null>(null)
+const pathField = ref<InstanceType<typeof GcRemoteDirectoryPathField> | null>(null)
 
 const connections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
@@ -63,6 +65,20 @@ const draft = computed<RemoteConnectDraft>(() => {
     }
   }
   return { host: manualHost.value, user: manualUser.value, port: manualPort.value, path: path.value, label: label.value }
+})
+
+const pathFieldCoordinates = computed<RemoteHostCoordinates | null>(() => {
+  if (step.value === 'details' && selectedHost.value !== null) {
+    return {
+      host: resolvedSshConfigHost(selectedHost.value),
+      user: selectedHost.value.user,
+      port: selectedHost.value.port ?? REMOTE_CONNECT_PORT.default,
+    }
+  }
+  if (step.value === 'manual') {
+    return { host: manualHost.value, user: manualUser.value.length > 0 ? manualUser.value : null, port: manualPort.value }
+  }
+  return null
 })
 
 const errorMessage = computed(() => {
@@ -126,7 +142,7 @@ async function selectHost(host: SshConfigHost): Promise<void> {
   selectedHost.value = host
   step.value = 'details'
   await nextTick()
-  pathInput.value?.focus()
+  pathField.value?.focus()
 }
 
 async function enterManual(): Promise<void> {
@@ -230,11 +246,11 @@ defineExpose({ show, close })
         <h3 :id="detailsHeadingId" class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.repositoryDetailsHeading }}</h3>
         <form class="flex min-w-0 flex-col gap-gc-12" data-ui="remote-connect.form" @submit.prevent="submit">
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
-            <input
-              ref="pathInput" v-model.trim="path" type="text" required :placeholder="copy.pathPlaceholder" :disabled="connections.connecting"
-              data-ui="remote-connect.path" :aria-invalid="invalid('path')" :aria-describedby="describedBy('path')"
-              class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
-            >
+            <GcRemoteDirectoryPathField
+              ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"
+              :described-by="describedBy('path')" :placeholder="copy.pathPlaceholder" data-ui="remote-connect.path"
+              :coordinates="pathFieldCoordinates"
+            />
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.label }}
             <input
@@ -280,11 +296,11 @@ defineExpose({ show, close })
             >
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.path }}
-            <input
-              v-model.trim="path" type="text" required :placeholder="copy.pathPlaceholder" :disabled="connections.connecting"
-              data-ui="remote-connect.path" :aria-invalid="invalid('path')" :aria-describedby="describedBy('path')"
-              class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-tx"
-            >
+            <GcRemoteDirectoryPathField
+              ref="pathField" v-model="path" :disabled="connections.connecting" :invalid="invalid('path')"
+              :described-by="describedBy('path')" :placeholder="copy.pathPlaceholder" data-ui="remote-connect.path"
+              :coordinates="pathFieldCoordinates"
+            />
           </label>
           <label class="flex flex-col gap-gc-4">{{ copy.label }}
             <input

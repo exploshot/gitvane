@@ -46,3 +46,9 @@ export const WORKSPACE_TAB_COPY = {
   newTabLabel: 'Open a repository in a new tab',
   closeTabLabel: (label: string) => `Close ${label}`,
 } as const
+
+export const WORKSPACE_TAB_AGENT_BADGE_COPY = {
+  label: (count: number) => `${count} active agent${count === 1 ? '' : 's'}`,
+} as const
+
+export const WORKSPACE_TAB_STATUS_LAYOUT_CLASSES = 'flex shrink-0 items-center gap-gc-6 pl-gc-6'

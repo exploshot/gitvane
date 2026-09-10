@@ -13,6 +13,7 @@ import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
+import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
 import { SETTINGS_SHORTCUT_KEY } from '@/constants/settings'
@@ -20,6 +21,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
 useRepositoryAutoRefresh()
+useRemoteConnectionsWindow()
 useSessionPersistence()
 const shell = useShellStore()
 const settings = useSettingsStore()

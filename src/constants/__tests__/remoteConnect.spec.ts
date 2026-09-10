@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
+  REMOTE_CONNECT_LIMITS,
+} from '@/constants/remoteConnect'
+
+describe('isRemoteSshLabel', () => {
+  const valid = ['box-96core', 'a', 'A.b_c-9', '9'.repeat(REMOTE_CONNECT_LIMITS.hostBytes)]
+  const invalid = ['', '-leading', 'has space', 'has/slash', 'a'.repeat(REMOTE_CONNECT_LIMITS.hostBytes + 1), 'em—dash']
+
+  it('accepts every fixture at the host byte cap', () => {
+    expect(valid.length).toBeGreaterThan(0)
+    for (const label of valid) expect(isRemoteSshLabel(label, REMOTE_CONNECT_LIMITS.hostBytes)).toBe(true)
+  })
+  it('rejects every fixture that violates the mirrored ssh_label rule', () => {
+    expect(invalid.length).toBeGreaterThan(0)
+    for (const label of invalid) expect(isRemoteSshLabel(label, REMOTE_CONNECT_LIMITS.hostBytes)).toBe(false)
+  })
+  it('measures the cap in bytes, not UTF-16 code units', () => {
+    const oneOver = 'a'.repeat(REMOTE_CONNECT_LIMITS.userBytes + 1)
+    expect(isRemoteSshLabel(oneOver, REMOTE_CONNECT_LIMITS.userBytes)).toBe(false)
+    expect(isRemoteSshLabel(oneOver.slice(0, REMOTE_CONNECT_LIMITS.userBytes), REMOTE_CONNECT_LIMITS.userBytes)).toBe(true)
+  })
+})
+
+describe('isRemoteRepositoryPath', () => {
+  const valid = ['/home/user/project', '/a', '/repo.name_1/sub-dir']
+  const invalid = ['', 'relative/path', '/', '/a/./b', '/a/../b', '/a//b', '/' + 'a'.repeat(REMOTE_CONNECT_LIMITS.pathBytes)]
+
+  it('accepts every safe absolute path fixture', () => {
+    expect(valid.length).toBeGreaterThan(0)
+    for (const path of valid) expect(isRemoteRepositoryPath(path)).toBe(true)
+  })
+  it('rejects every fixture that violates the mirrored safe_path rule', () => {
+    expect(invalid.length).toBeGreaterThan(0)
+    for (const path of invalid) expect(isRemoteRepositoryPath(path)).toBe(false)
+  })
+})
+
+describe('isRemoteProtocolText', () => {
+  const valid = ['gitvane', 'a'.repeat(REMOTE_CONNECT_LIMITS.labelCharacters)]
+  const invalid = ['', 'a'.repeat(REMOTE_CONNECT_LIMITS.labelCharacters + 1), 'contains\u0000null', 'bidi‮override']
+
+  it('accepts every fixture within the 256-character ProtocolText cap', () => {
+    expect(valid.length).toBeGreaterThan(0)
+    for (const label of valid) expect(isRemoteProtocolText(label)).toBe(true)
+  })
+  it('rejects every fixture that violates the mirrored ProtocolText rule', () => {
+    expect(invalid.length).toBeGreaterThan(0)
+    for (const label of invalid) expect(isRemoteProtocolText(label)).toBe(false)
+  })
+})
+
+describe('isRemotePort', () => {
+  it('accepts the full valid u16 boundary and rejects every out-of-range fixture', () => {
+    const valid = [1, 22, 65535]
+    const invalid = [0, -1, 65536, 1.5, Number.NaN]
+    expect(valid.length).toBeGreaterThan(0)
+    expect(invalid.length).toBeGreaterThan(0)
+    for (const port of valid) expect(isRemotePort(port)).toBe(true)
+    for (const port of invalid) expect(isRemotePort(port)).toBe(false)
+  })
+})

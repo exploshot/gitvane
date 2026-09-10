@@ -10,6 +10,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
+import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
@@ -518,6 +519,7 @@ watch(tab, async value => {
       <button data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></button>
     </GcWorkspaceToolbar>
     <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
+    <GcRemoteConnectionBanner :repo-path="repoPath" />
     <GcRepositorySettings v-if="settingsOpen" @back="settingsOpen = false" />
     <div v-show="!settingsOpen" class="repo-body">
       <nav :aria-label="REPOSITORY_SURFACE_COPY.navigation" class="repo-surfaces">

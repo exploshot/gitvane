@@ -4,6 +4,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcNavigationHistory from '@/components/molecules/GcNavigationHistory.vue'
 import GcSearchField from '@/components/molecules/GcSearchField.vue'
+import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { SHELL_COPY } from '@/constants/copy'
@@ -24,6 +25,7 @@ const { openRepository, opening, error } = useOpenRepository()
       <GcIcon name="folder" size="control" />
       {{ SHELL_COPY.open }}
     </GcButton>
+    <GcRemoteConnectDialog class="!h-gc-36 !rounded-gc-9" />
     <GcButton variant="primary" disabled :title="SHELL_COPY.cloneUnavailable" class="!h-gc-36 !rounded-gc-9">
       <GcIcon name="clone" size="control" />
       {{ SHELL_COPY.clone }}

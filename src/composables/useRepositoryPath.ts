@@ -1,3 +1,4 @@
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { PATH_SEPARATOR_PATTERN } from '@/constants/repositoryView'
 import {
   LAST_PATH_SEGMENT_INDEX,
@@ -8,7 +9,10 @@ import {
   WORKSPACE_TAB_COPY,
 } from '@/constants/workspace'
 
+// see NGG-244: a remote:// endpoint is an opaque, server-issued identifier,
+// not a filesystem path - collapsing its "//" would corrupt event matching.
 export function canonicalRepositoryPath(path: string): string {
+  if (isRemoteRepository(path)) return path
   const uncPrefixed = path.startsWith(UNC_PATH_PREFIX)
   const prefix = uncPrefixed ? UNC_PATH_PREFIX : ''
   const body = path.slice(prefix.length).replace(REDUNDANT_SEPARATOR_PATTERN, REDUNDANT_SEPARATOR_REPLACEMENT)

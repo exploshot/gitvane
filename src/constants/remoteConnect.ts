@@ -1,0 +1,122 @@
+import type { StatusTone } from '@/constants/shell'
+import type { RemoteConnectFailureCode } from '@/types/generated/bindings'
+
+// see NGG-244: mirrors crates/shared-types/src/remote_connect.rs - keep in sync.
+export const REMOTE_CONNECT_SCHEMA_VERSION = 1
+export const REMOTE_CONNECT_LIMITS = {
+  hostBytes: 253,
+  userBytes: 64,
+  pathBytes: 4096,
+  labelCharacters: 256,
+  payloadBytes: 8192,
+} as const
+export const REMOTE_CONNECT_PORT = { min: 1, max: 65535, default: 22 } as const
+
+const SSH_LABEL_PATTERN = /^[A-Za-z0-9._-]+$/
+const SAFE_PATH_PATTERN = /^[A-Za-z0-9/._-]+$/
+// C0/C1 control characters, mirroring Rust's char::is_control().
+const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f-\u009f]/
+// Bidi override/isolate characters, rejected alongside ProtocolText.
+const BIDI_CONTROL_PATTERN = /[\u202a-\u202e\u2066-\u2069]/
+
+function byteLength(value: string): number {
+  return new TextEncoder().encode(value).length
+}
+
+export function isRemoteSshLabel(value: string, maxBytes: number): boolean {
+  return value.length > 0 && byteLength(value) <= maxBytes
+    && !value.startsWith('-') && SSH_LABEL_PATTERN.test(value)
+}
+
+export function isRemoteRepositoryPath(value: string): boolean {
+  if (!value.startsWith('/') || value.length <= 1) return false
+  if (byteLength(value) > REMOTE_CONNECT_LIMITS.pathBytes) return false
+  if (!SAFE_PATH_PATTERN.test(value)) return false
+  return value.slice(1).split('/').every(segment => segment.length > 0 && segment !== '.' && segment !== '..')
+}
+
+export function isRemoteProtocolText(value: string): boolean {
+  if (value.length === 0 || [...value].length > REMOTE_CONNECT_LIMITS.labelCharacters) return false
+  return !CONTROL_CHARACTER_PATTERN.test(value) && !BIDI_CONTROL_PATTERN.test(value)
+}
+
+export function isRemotePort(value: number): boolean {
+  return Number.isInteger(value) && value >= REMOTE_CONNECT_PORT.min && value <= REMOTE_CONNECT_PORT.max
+}
+
+export const REMOTE_CONNECT_COPY = {
+  trigger: 'Remote',
+  triggerLabel: 'Connect to a remote host',
+  dialogTitle: 'Connect to a remote host',
+  host: 'Host',
+  hostPlaceholder: 'box-96core',
+  user: 'User',
+  userPlaceholder: 'optional',
+  port: 'Port',
+  path: 'Repository path',
+  pathPlaceholder: '/home/user/project',
+  label: 'Label',
+  labelPlaceholder: 'Repository name',
+  connect: 'Connect',
+  connecting: 'Connecting...',
+  cancel: 'Cancel',
+  hostInvalid: 'Host must be 1-253 bytes: letters, digits, ".", "_", "-", and must not start with "-".',
+  userInvalid: 'User must be 1-64 bytes: letters, digits, ".", "_", "-", and must not start with "-".',
+  pathInvalid: 'Repository path must be an absolute path under 4096 bytes with no "." or ".." segments.',
+  labelInvalid: 'Label must be 1-256 characters with no control characters.',
+  portInvalid: 'Port must be between 1 and 65535.',
+  payloadTooLarge: 'The connection request is too large to send.',
+  registrationFailed: 'Could not prepare this window for a remote connection.',
+  connectFailed: 'Could not connect to the remote host.',
+  notificationsUnavailable: 'Remote connection notifications unavailable.',
+  // see NGG-244: no list_directory / ~/.ssh/config IPC exists - manual entry only.
+  unavailableHint: 'Host autocompletion, directory browsing and a pre-connect latency check are not available yet. Enter the host and path manually; Connect is the only connectivity test.',
+} as const
+
+export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, string> = {
+  invalidIntent: 'The connection details were rejected by the host.',
+  inputTooLarge: 'The connection request was too large.',
+  unsupportedHost: 'This host is not supported for remote connections.',
+  artifactRejected: 'The remote daemon artifact was rejected.',
+  preparationFailed: 'Preparing the remote daemon failed.',
+  tunnelFailed: 'Could not open a tunnel to the host.',
+  protocolFailed: 'The remote protocol handshake failed.',
+  versionMismatch: 'The remote daemon version does not match this client.',
+  invalidCatalog: 'The remote host returned an invalid repository catalog.',
+  invalidEvent: 'The remote host sent an invalid event.',
+  ioFailed: 'A network error occurred while connecting.',
+  timedOut: 'Connecting to the host timed out.',
+  outputTooLarge: 'The remote host sent an unexpectedly large response.',
+  processExited: 'The remote connection process exited unexpectedly.',
+  cancelled: 'The connection attempt was cancelled.',
+  supervisorStopped: 'The connection supervisor stopped unexpectedly.',
+  cleanupFailed: 'Disconnecting did not clean up completely.',
+}
+
+// see NGG-244/NGG-264: RemoteRepositoryEventKind carries only Invalidated and
+// a TERMINAL Disconnected (crates/shared-types/src/remote_connect.rs:251-264).
+// There is no Reconnecting wire variant and no auto-retry in
+// src-tauri/src/remote_connections.rs - a transport-lost disconnect tears the
+// session down for good. Do not add a fourth key here until that DTO exists.
+export type RemoteConnectionPresentationKey = 'connected' | 'syncing' | 'disconnected'
+
+export const REMOTE_CONNECTION_PRESENTATION_COPY: Record<RemoteConnectionPresentationKey, string> = {
+  connected: 'Connected',
+  syncing: 'Syncing',
+  disconnected: 'Disconnected',
+}
+
+export const REMOTE_CONNECTION_TONES: Record<RemoteConnectionPresentationKey, StatusTone> = {
+  connected: 'passed',
+  syncing: 'running',
+  disconnected: 'failed',
+}
+
+export const REMOTE_CONNECTION_BANNER_COPY = {
+  transportLost: (host: string) => `Lost connection to ${host}. Data already loaded is kept - start a new connection to resume.`,
+  requested: (host: string) => `Disconnected from ${host}. Data already loaded is kept.`,
+  connectAgain: 'Connect again',
+  connectAgainPending: 'Connecting...',
+} as const
+
+export const WORKSPACE_TAB_REMOTE_FALLBACK_HOST = 'Remote host'

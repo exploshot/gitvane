@@ -1,0 +1,194 @@
+import { defineStore } from 'pinia'
+
+import {
+  isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
+  REMOTE_CONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
+} from '@/constants/remoteConnect'
+import { commands } from '@/types/generated/bindings'
+import type {
+  InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
+  RemoteDisconnectReason, RemoteRepositoryEvent,
+} from '@/types/generated/bindings'
+
+export interface RemoteConnectDraft {
+  host: string
+  user: string
+  port: number
+  path: string
+  label: string
+}
+
+export type RemoteConnectionHealth =
+  | { status: 'connected' }
+  | { status: 'invalidated'; kind: InvalidationKind }
+  | { status: 'disconnected'; reason: RemoteDisconnectReason }
+
+export interface RemoteConnectionRecord {
+  endpoint: string
+  host: string
+  user: string | null
+  port: number
+  path: string
+  label: string
+  sessionId: string
+  incarnation: string
+  daemonVersion: string
+  health: RemoteConnectionHealth
+}
+
+export type RemoteConnectValidationField = 'host' | 'user' | 'port' | 'path' | 'label' | 'payload'
+
+export interface RemoteConnectValidationFailure {
+  field: RemoteConnectValidationField
+  message: string
+}
+
+function validateDraft(draft: RemoteConnectDraft): RemoteConnectValidationFailure | null {
+  if (!isRemoteSshLabel(draft.host, REMOTE_CONNECT_LIMITS.hostBytes)) {
+    return { field: 'host', message: REMOTE_CONNECT_COPY.hostInvalid }
+  }
+  if (draft.user.length > 0 && !isRemoteSshLabel(draft.user, REMOTE_CONNECT_LIMITS.userBytes)) {
+    return { field: 'user', message: REMOTE_CONNECT_COPY.userInvalid }
+  }
+  if (!isRemotePort(draft.port)) return { field: 'port', message: REMOTE_CONNECT_COPY.portInvalid }
+  if (!isRemoteRepositoryPath(draft.path)) return { field: 'path', message: REMOTE_CONNECT_COPY.pathInvalid }
+  if (!isRemoteProtocolText(draft.label)) return { field: 'label', message: REMOTE_CONNECT_COPY.labelInvalid }
+  return null
+}
+
+function buildIntent(draft: RemoteConnectDraft): RemoteConnectIntent {
+  return {
+    schemaVersion: REMOTE_CONNECT_SCHEMA_VERSION,
+    host: draft.host,
+    user: draft.user.length > 0 ? draft.user : null,
+    port: draft.port,
+    repository: { label: draft.label, path: draft.path },
+  }
+}
+
+function payloadTooLarge(intent: RemoteConnectIntent): boolean {
+  return new TextEncoder().encode(JSON.stringify(intent)).length > REMOTE_CONNECT_LIMITS.payloadBytes
+}
+
+// see NGG-244: a Promise never belongs in reactive Pinia state (mirrors the
+// repositoryRefreshes WeakMap in stores/repository.ts) - keep it out-of-band.
+const windowRegistrations = new WeakMap<object, Promise<boolean>>()
+
+interface RemoteConnectionsState {
+  connections: Record<string, RemoteConnectionRecord>
+  connecting: boolean
+  windowRegistered: boolean
+  validationFailure: RemoteConnectValidationFailure | null
+  connectFailure: RemoteConnectFailure | null
+  connectError: string | null
+}
+
+export const useRemoteConnectionsStore = defineStore('remoteConnections', {
+  state: (): RemoteConnectionsState => ({
+    connections: {},
+    connecting: false,
+    windowRegistered: false,
+    validationFailure: null,
+    connectFailure: null,
+    connectError: null,
+  }),
+  getters: {
+    recordFor(state) {
+      return (endpoint: string | null): RemoteConnectionRecord | null =>
+        endpoint === null ? null : state.connections[endpoint] ?? null
+    },
+  },
+  actions: {
+    async ensureWindowRegistered(): Promise<boolean> {
+      if (this.windowRegistered) return true
+      const pending = windowRegistrations.get(this)
+      if (pending !== undefined) return pending
+      const attempt = (async (): Promise<boolean> => {
+        try {
+          const result = await commands.registerWindow()
+          if (result.status === 'error') { this.connectError = result.error.message; return false }
+          this.windowRegistered = true
+          return true
+        } catch (reason: unknown) {
+          this.connectError = reason instanceof Error ? reason.message : REMOTE_CONNECT_COPY.registrationFailed
+          return false
+        } finally {
+          windowRegistrations.delete(this)
+        }
+      })()
+      windowRegistrations.set(this, attempt)
+      return attempt
+    },
+    async connect(draft: RemoteConnectDraft): Promise<RemoteConnectionCatalog | null> {
+      this.validationFailure = null
+      this.connectFailure = null
+      this.connectError = null
+      const failure = validateDraft(draft)
+      if (failure !== null) { this.validationFailure = failure; return null }
+      const intent = buildIntent(draft)
+      if (payloadTooLarge(intent)) {
+        this.validationFailure = { field: 'payload', message: REMOTE_CONNECT_COPY.payloadTooLarge }
+        return null
+      }
+      if (this.connecting) return null
+      this.connecting = true
+      try {
+        const registered = await this.ensureWindowRegistered()
+        if (!registered) return null
+        const result = await commands.connect(intent)
+        if (result.status === 'error') {
+          this.connectFailure = result.error.remoteConnect ?? null
+          this.connectError = result.error.message
+          return null
+        }
+        for (const repository of result.data.repositories) {
+          this.connections[repository.endpoint] = {
+            endpoint: repository.endpoint,
+            host: draft.host,
+            user: intent.user,
+            port: draft.port,
+            path: draft.path,
+            label: repository.label,
+            sessionId: result.data.sessionId,
+            incarnation: result.data.incarnation,
+            daemonVersion: result.data.daemonVersion,
+            health: { status: 'connected' },
+          }
+        }
+        return result.data
+      } catch (reason: unknown) {
+        this.connectError = reason instanceof Error ? reason.message : REMOTE_CONNECT_COPY.connectFailed
+        return null
+      } finally {
+        this.connecting = false
+      }
+    },
+    // see NGG-264: there is no session-resume IPC - this always opens a brand
+    // new remote session with the same connection details, never the old one.
+    async connectAgain(endpoint: string): Promise<RemoteConnectionCatalog | null> {
+      const record = this.connections[endpoint]
+      if (record === undefined) return null
+      return this.connect({ host: record.host, user: record.user ?? '', port: record.port, path: record.path, label: record.label })
+    },
+    applyEvent(event: RemoteRepositoryEvent): void {
+      const record = this.connections[event.endpoint]
+      if (record === undefined) return
+      record.health = event.event.type === 'disconnected'
+        ? { status: 'disconnected', reason: event.event.reason }
+        : { status: 'invalidated', kind: event.event.kind }
+    },
+    forget(endpoint: string): void {
+      delete this.connections[endpoint]
+    },
+    async closeWindow(): Promise<void> {
+      try {
+        await commands.closeWindow()
+      } catch (reason: unknown) {
+        this.connectError = reason instanceof Error ? reason.message : this.connectError
+      } finally {
+        this.connections = {}
+        this.windowRegistered = false
+      }
+    },
+  },
+})

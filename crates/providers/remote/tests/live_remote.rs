@@ -3,9 +3,9 @@
 // Every test is #[ignore]; the normal gate never runs this file.
 
 use providers_remote::{
-    connect_owned_remote, daemon_deployment_consent_request, discover_ssh_host,
-    verify_daemon_artifact_bundle, DaemonDeploymentConsent, RemoteClient, RemoteConnectionParts,
-    SshConnectConfig, SshStagingConfig, TransportLimits, VerifiedDaemonArtifact,
+    connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle, RemoteClient,
+    RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact,
 };
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;

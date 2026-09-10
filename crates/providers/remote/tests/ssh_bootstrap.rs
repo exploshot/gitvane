@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    discover_ssh_host, prepare_and_launch, stage_daemon, verify_daemon_artifact_bundle,
+    daemon_deployment_consent_request, discover_ssh_host, prepare_and_launch, stage_daemon,
+    verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
     SshStagingConfig, StagedDaemon, VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;

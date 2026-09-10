@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 use super::*;
 use crate::{
-    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle, SshStagingConfig,
-    VerifiedDaemonArtifact,
+    daemon_deployment_consent_request, discover_ssh_host, stage_daemon,
+    verify_daemon_artifact_bundle, DaemonDeploymentConsent, DeploymentConsentToken,
+    SshStagingConfig, VerifiedDaemonArtifact,
 };
 #[path = "../support/bootstrap.rs"]
 mod support;

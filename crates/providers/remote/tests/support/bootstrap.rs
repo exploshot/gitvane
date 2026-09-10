@@ -1,5 +1,4 @@
 use super::*;
-use providers_remote::{DaemonDeploymentConsent, DeploymentConsentToken};
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
@@ -75,11 +74,9 @@ impl Fixture {
             2222,
         )
         .unwrap();
-        let request = providers_remote::daemon_deployment_consent_request(
-            target,
-            std::slice::from_ref(&self.artifact),
-        )
-        .unwrap();
+        let request =
+            daemon_deployment_consent_request(target, std::slice::from_ref(&self.artifact))
+                .unwrap();
         Grant.authorize(&request).unwrap()
     }
     pub async fn staged(&self) -> StagedDaemon {

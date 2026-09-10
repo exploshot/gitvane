@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    connect_owned_remote, discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle,
-    AuthSecret, Cancellation, ReadHandler, RemoteServer, SshConnectConfig, SshStagingConfig,
+    connect_owned_remote, daemon_deployment_consent_request, discover_ssh_host, stage_daemon,
+    verify_daemon_artifact_bundle, AuthSecret, Cancellation, DaemonDeploymentConsent,
+    DeploymentConsentToken, ReadHandler, RemoteServer, SshConnectConfig, SshStagingConfig,
     StagedDaemon, TransportLimits, VerifiedDaemonArtifact,
 };
 use serde::{Deserialize, Serialize};

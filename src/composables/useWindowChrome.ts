@@ -6,8 +6,11 @@ function stringifyRejectionReason(cause: unknown): string {
   if (typeof cause === 'string') return cause
   if (cause instanceof Error) return cause.message
   if (cause === null || cause === undefined) return ''
-  if (typeof cause === 'number' || typeof cause === 'boolean') return String(cause)
-  try { return JSON.stringify(cause) } catch { return String(cause) }
+  if (typeof cause === 'object') {
+    if ('message' in cause && typeof cause.message === 'string') return cause.message
+    try { return JSON.stringify(cause) } catch { return String(cause) }
+  }
+  return String(cause)
 }
 
 export function describeWindowChromeFailure(cause: unknown): string {

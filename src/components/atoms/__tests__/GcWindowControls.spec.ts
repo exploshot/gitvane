@@ -74,6 +74,14 @@ describe('Linux window chrome', () => {
       'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize',
     )
   })
+  it('extracts the message from an object rejection instead of stringifying the whole object', async () => {
+    native.onResized.mockReturnValue(new Promise(() => {}))
+    const wrapper = mount(GcWindowControls)
+    native.minimize.mockRejectedValue({ code: 'ipc', message: 'window.minimize not allowed' })
+    await wrapper.get(button(copy.minimize)).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('window.minimize not allowed')
+  })
   it('falls back to the generic copy only for a genuinely empty rejection', async () => {
     native.onResized.mockReturnValue(new Promise(() => {}))
     const wrapper = mount(GcWindowControls)

@@ -94,3 +94,9 @@ pub use staging::{stage_file_with_retry, unstage_file_with_retry};
 pub use status::get_repository_status_with_retry;
 
 mod checkout_reservations;
+
+mod review_anchor;
+pub use review_anchor::{
+    build_anchor, reconcile_anchor, AnchorReconciliationRequest, AnchorRequest, RevisionText,
+    MAX_ANCHOR_SPAN_LINES, MAX_REVISION_LINES,
+};

@@ -1,6 +1,8 @@
 pub mod remote_protocol;
+pub mod review_anchor;
 
 pub use remote_protocol::RemoteProtocolRefusal;
+pub use review_anchor::ReviewAnchorRejection;
 
 use std::path::PathBuf;
 
@@ -233,6 +235,9 @@ pub enum Error {
          deleted: {detail}"
     )]
     WorktreeRemovalPartiallySucceeded { worktree_path: String, branch_name: String, detail: String },
+
+    #[error("review anchor rejected: {reason}")]
+    ReviewAnchor { reason: ReviewAnchorRejection },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

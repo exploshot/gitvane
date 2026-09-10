@@ -33,6 +33,13 @@ pub use recovery::{
     RebaseRecoveryUnavailableReason,
 };
 
+pub mod review_anchor;
+
+pub use review_anchor::{
+    AnchorConfidence, AnchorOrphanReason, AnchorPathMapping, AnchorResolution, AnchorSnippet,
+    DiffSide, HeadTransition, ReviewAnchor, ANCHOR_CONTEXT_LINES,
+};
+
 pub mod submodule;
 
 pub use submodule::{

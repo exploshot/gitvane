@@ -10,6 +10,10 @@ pub mod provider_commands;
 pub mod remote_connections;
 pub mod repository_watch;
 
+pub fn specta_typescript_config() -> specta_typescript::Typescript {
+    specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
+}
+
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![

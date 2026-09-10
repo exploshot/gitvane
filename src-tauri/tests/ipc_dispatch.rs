@@ -15,7 +15,6 @@ use ngg::{
     },
 };
 use proc_macro2::TokenTree;
-use specta_typescript::Typescript;
 use syn::visit::Visit;
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
@@ -96,7 +95,7 @@ fn remote_commands_are_registered_and_dispatch() {
     );
 
     let exported =
-        ngg::specta_builder().export_str(Typescript::default()).unwrap_or_else(|error| {
+        ngg::specta_builder().export_str(ngg::specta_typescript_config()).unwrap_or_else(|error| {
             panic!("specta export of the registered IPC surface failed: {error}")
         });
     for command in REMOTE_CONNECTION_EXPORT_NAMES {

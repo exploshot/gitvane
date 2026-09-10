@@ -1,4 +1,5 @@
 use super::*;
+use providers_remote::{DaemonDeploymentConsent, DeploymentConsentToken};
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::daemon_bootstrap::{
@@ -6,6 +7,7 @@ use shared_types::daemon_bootstrap::{
     DaemonBootstrapReceipt,
 };
 use shared_types::remote_connect::decode_remote_connect_intent;
+use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;
 use std::io::{Read, Write};
@@ -24,6 +26,15 @@ pub struct Fixture {
 }
 fn quote(path: &Path) -> String {
     format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
+}
+struct Grant;
+impl DaemonDeploymentConsent for Grant {
+    fn evaluate(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
+        Ok(())
+    }
 }
 impl Fixture {
     pub fn new(mode: &str, helper: &str) -> Self {
@@ -57,11 +68,30 @@ impl Fixture {
         let intent = decode_remote_connect_intent(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,"host":"fixture.example.test","user":"fixture","port":2222,"repository":{"label":"Fixture","path":repo}})).unwrap()).unwrap();
         Self { root, config: SshStagingConfig { ssh_binary, known_hosts, intent }, artifact }
     }
+    fn token(&self) -> DeploymentConsentToken {
+        let target = RemoteDeploymentTarget::new(
+            "fixture.example.test".to_owned(),
+            Some("fixture".to_owned()),
+            2222,
+        )
+        .unwrap();
+        let request = providers_remote::daemon_deployment_consent_request(
+            target,
+            std::slice::from_ref(&self.artifact),
+        )
+        .unwrap();
+        Grant.authorize(&request).unwrap()
+    }
     pub async fn staged(&self) -> StagedDaemon {
-        let capabilities = discover_ssh_host(&self.config).await.unwrap();
-        let staged = stage_daemon(self.config.clone(), capabilities, Arc::clone(&self.artifact))
-            .await
-            .unwrap();
+        let capabilities = discover_ssh_host(&self.config, &self.token()).await.unwrap();
+        let staged = stage_daemon(
+            self.config.clone(),
+            capabilities,
+            Arc::clone(&self.artifact),
+            &self.token(),
+        )
+        .await
+        .unwrap();
         assert_eq!(self.stages().len(), 1);
         staged
     }

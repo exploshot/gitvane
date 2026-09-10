@@ -1,7 +1,8 @@
 #![cfg(unix)]
 use providers_remote::{
-    connect_owned_remote, verify_daemon_artifact_bundle, DaemonDeploymentConsent, SshConnectConfig,
-    TransportLimits, VerifiedDaemonArtifact,
+    connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, SshConnectConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
@@ -28,17 +29,14 @@ const PRIVATE_MODE: u32 = 0o700;
 
 struct Refuse;
 impl DaemonDeploymentConsent for Refuse {
-    fn authorize(&self, _: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
+    fn evaluate(&self, _: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         Err(RemoteConnectError::ConsentMissing)
     }
 }
 
 struct Recorded(RemoteDeploymentConsentGrant);
 impl DaemonDeploymentConsent for Recorded {
-    fn authorize(
-        &self,
-        request: &RemoteDeploymentConsentRequest,
-    ) -> Result<(), RemoteConnectError> {
+    fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         if self.0.consent_key() != request.consent_key() {
             return Err(RemoteConnectError::ConsentMissing);
         }
@@ -52,10 +50,7 @@ impl DaemonDeploymentConsent for Recorded {
 #[derive(Default)]
 struct Observe(Mutex<Vec<RemoteDeploymentConsentRequest>>);
 impl DaemonDeploymentConsent for Observe {
-    fn authorize(
-        &self,
-        request: &RemoteDeploymentConsentRequest,
-    ) -> Result<(), RemoteConnectError> {
+    fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         match self.0.lock() {
             Ok(mut seen) => seen.push(request.clone()),
             Err(_) => return Err(RemoteConnectError::ConsentUnreadable),
@@ -283,4 +278,51 @@ async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the
     assert_eq!(rendered["stagingRemovedAfterLaunch"], true);
     assert_eq!(rendered["stagingMayRemainAfterInterruptedUpload"], true);
     assert_never_reached_ssh(&fixture.ssh_marker());
+}
+
+fn consent_request(artifact: &Arc<VerifiedDaemonArtifact>) -> RemoteDeploymentConsentRequest {
+    let target = RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT).unwrap();
+    providers_remote::daemon_deployment_consent_request(target, std::slice::from_ref(artifact))
+        .unwrap()
+}
+
+// NGG-278: the only public route to a DeploymentConsentToken is a granted
+// DaemonDeploymentConsent::authorize call; the type has no public constructor.
+#[test]
+fn a_refusing_authority_never_yields_a_consent_token() {
+    let fixture = Fixture::new();
+    let artifact = fixture.bundle("bundle-a", "digest a");
+    let request = consent_request(&artifact);
+    let outcome = Refuse.authorize(&request);
+    assert!(outcome.is_err(), "a refused request must never yield a consent token");
+}
+
+#[tokio::test]
+async fn a_granted_authorize_call_yields_a_token_that_discover_ssh_host_accepts() {
+    let fixture = Fixture::new();
+    let artifact = fixture.bundle("bundle-a", "digest a");
+    let grant = approved(&artifact);
+    let request = consent_request(&artifact);
+    let token = Recorded(grant)
+        .authorize(&request)
+        .unwrap_or_else(|error| panic!("a matching grant must authorize, got {error}"));
+    let staging = SshStagingConfig {
+        ssh_binary: fixture.ssh_binary.clone(),
+        known_hosts: fixture.known_hosts.clone(),
+        intent: fixture.intent(),
+    };
+    let outcome = discover_ssh_host(&staging, &token).await;
+    match &outcome {
+        Ok(_) => panic!("the fixture ssh shim always exits nonzero; success is unexpected"),
+        Err(RemoteConnectError::ConsentMissing)
+        | Err(RemoteConnectError::ConsentArtifactUnapproved)
+        | Err(RemoteConnectError::ConsentUnreadable) => {
+            panic!("discover_ssh_host must trust the already-granted token, not re-run consent")
+        }
+        Err(_) => {}
+    }
+    assert!(
+        fixture.ssh_marker().exists(),
+        "a real token must let discover_ssh_host reach the ssh binary"
+    );
 }

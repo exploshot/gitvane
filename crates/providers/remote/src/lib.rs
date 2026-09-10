@@ -38,7 +38,9 @@ mod ssh_bootstrap;
 pub use ssh_bootstrap::{prepare_and_launch, OwnedRemoteDaemon};
 
 mod remote_consent;
-pub use remote_consent::{daemon_deployment_consent_request, DaemonDeploymentConsent};
+pub use remote_consent::{
+    daemon_deployment_consent_request, DaemonDeploymentConsent, DeploymentConsentToken,
+};
 
 mod ssh_connect;
 pub use ssh_connect::{

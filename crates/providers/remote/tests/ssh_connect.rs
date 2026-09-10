@@ -89,7 +89,7 @@ impl ReadHandler for Handler {
 }
 struct FixtureDeploymentConsent;
 impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
-    fn authorize(
+    fn evaluate(
         &self,
         _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
     ) -> std::result::Result<(), shared_errors::RemoteConnectError> {

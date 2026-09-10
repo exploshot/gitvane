@@ -8,8 +8,18 @@ use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, Error>;
 
+pub struct DeploymentConsentToken(());
+
 pub trait DaemonDeploymentConsent: Send + Sync {
-    fn authorize(&self, request: &RemoteDeploymentConsentRequest) -> Result<()>;
+    fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<()>;
+
+    fn authorize(
+        &self,
+        request: &RemoteDeploymentConsentRequest,
+    ) -> Result<DeploymentConsentToken> {
+        self.evaluate(request)?;
+        Ok(DeploymentConsentToken(()))
+    }
 }
 
 pub fn daemon_deployment_consent_request(

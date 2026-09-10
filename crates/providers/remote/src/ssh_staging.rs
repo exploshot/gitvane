@@ -1,3 +1,4 @@
+use crate::remote_consent::DeploymentConsentToken;
 use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -114,7 +115,10 @@ impl Drop for CancelOnDrop {
     }
 }
 
-pub async fn discover_ssh_host(config: &SshStagingConfig) -> Result<SshHostCapabilities> {
+pub async fn discover_ssh_host(
+    config: &SshStagingConfig,
+    _consent: &DeploymentConsentToken,
+) -> Result<SshHostCapabilities> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     let trust = validate(config)?;
     let stop = Cancellation::default();
@@ -131,6 +135,7 @@ pub async fn stage_daemon(
     config: SshStagingConfig,
     capabilities: SshHostCapabilities,
     artifact: Arc<VerifiedDaemonArtifact>,
+    _consent: &DeploymentConsentToken,
 ) -> Result<StagedDaemon> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     if validate(&config)? != capabilities.trust {

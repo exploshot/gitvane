@@ -106,8 +106,10 @@ fn invoke(binary: &Path, arguments: &[&str], frame: &[u8]) -> Output {
 
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use providers_remote::{
-    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle, AuthSecret, RemoteClient,
-    SshDaemonLauncher, SshLauncherConfig, SshStagingConfig, TransportLimits,
+    daemon_deployment_consent_request, discover_ssh_host, stage_daemon,
+    verify_daemon_artifact_bundle, AuthSecret, DaemonDeploymentConsent, DeploymentConsentToken,
+    RemoteClient, SshDaemonLauncher, SshLauncherConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact,
 };
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::{DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES};
@@ -115,6 +117,7 @@ use shared_types::daemon_bootstrap::{
     decode_bootstrap_receipt, decode_bootstrap_request, encode_bootstrap_frame, BootstrapToken,
     DaemonBootstrapReceipt,
 };
+use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
 };
@@ -126,12 +129,23 @@ use std::sync::Arc;
 
 struct FixtureDeploymentConsent;
 impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
-    fn authorize(
+    fn evaluate(
         &self,
         _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
     ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
         Ok(())
     }
+}
+fn consent_token(artifact: &Arc<VerifiedDaemonArtifact>) -> DeploymentConsentToken {
+    let target = RemoteDeploymentTarget::new(
+        "fixture.example.test".to_owned(),
+        Some("fixture-user".to_owned()),
+        2222,
+    )
+    .unwrap();
+    let request =
+        daemon_deployment_consent_request(target, std::slice::from_ref(artifact)).unwrap();
+    FixtureDeploymentConsent.authorize(&request).unwrap()
 }
 use tokio::net::UnixStream;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -387,14 +401,15 @@ async fn actual_native_bundle_stages_probes_and_cleans_only_its_owned_candidate(
     .unwrap();
     let config =
         SshStagingConfig { ssh_binary: PathBuf::from(SSH_SHIM), known_hosts: hosts, intent };
-    let capabilities = discover_ssh_host(&config).await.unwrap();
+    let token = consent_token(&artifact);
+    let capabilities = discover_ssh_host(&config, &token).await.unwrap();
     assert_eq!(capabilities.target(), target());
     assert_eq!(capabilities.managed_home(), home.to_str().unwrap());
     assert_eq!(
         capabilities.runtime_base(),
         format!("/tmp/gv-{}", rustix::process::geteuid().as_raw())
     );
-    let staged = stage_daemon(config, capabilities, Arc::clone(&artifact)).await.unwrap();
+    let staged = stage_daemon(config, capabilities, Arc::clone(&artifact), &token).await.unwrap();
     let executable = PathBuf::from(staged.executable_path().unwrap());
     let staging_directory = executable.parent().unwrap().to_path_buf();
     let staged_entries: BTreeSet<_> =
@@ -501,7 +516,8 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
         known_hosts: hosts,
         intent: intent.clone(),
     };
-    let capabilities = discover_ssh_host(&config).await.unwrap();
+    let token = consent_token(&artifact);
+    let capabilities = discover_ssh_host(&config, &token).await.unwrap();
     let runtime_base = PathBuf::from(capabilities.runtime_base());
     assert_eq!(
         runtime_base,
@@ -509,7 +525,7 @@ async fn actual_discovered_native_preparation_authenticates_and_owned_eof_cleans
     );
     assert_eq!(capabilities.managed_home(), home.to_str().unwrap());
     assert_eq!(capabilities.target(), target());
-    let staged = stage_daemon(config, capabilities, Arc::clone(&artifact)).await.unwrap();
+    let staged = stage_daemon(config, capabilities, Arc::clone(&artifact), &token).await.unwrap();
     let staged_path = PathBuf::from(staged.executable_path().unwrap());
     assert_eq!(fs::read(&staged_path).unwrap(), image);
     assert!(!home.join(".gitvane").exists(), "no pre-preparation installation fixture");

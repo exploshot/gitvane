@@ -124,14 +124,15 @@ where
 {
     validate_artifacts(&config.artifacts)?;
     config.limits.validate()?;
-    config.consent.authorize(&intent_consent_request(&intent, &config.artifacts)?)?;
+    let consent_token =
+        config.consent.authorize(&intent_consent_request(&intent, &config.artifacts)?)?;
     cancelled(&stop)?;
     let staging = SshStagingConfig {
         ssh_binary: config.ssh_binary.clone(),
         known_hosts: config.known_hosts.clone(),
         intent: intent.clone(),
     };
-    let capabilities = discover_ssh_host(&staging).await?;
+    let capabilities = discover_ssh_host(&staging, &consent_token).await?;
     cancelled(&stop)?;
     let artifact = config
         .artifacts
@@ -139,7 +140,7 @@ where
         .find(|artifact| artifact.manifest().target() == capabilities.target())
         .cloned()
         .ok_or(Error::UnsupportedHost)?;
-    let staged = stage_daemon(staging, capabilities, artifact).await?;
+    let staged = stage_daemon(staging, capabilities, artifact, &consent_token).await?;
     if stop.requested() {
         return match staged.cleanup().await {
             Ok(()) => Err(Error::Cancelled),

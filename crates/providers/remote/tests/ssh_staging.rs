@@ -1,11 +1,12 @@
 #![cfg(target_os = "linux")]
 use providers_remote::{
-    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle, SshStagingConfig,
-    VerifiedDaemonArtifact,
+    discover_ssh_host, stage_daemon, verify_daemon_artifact_bundle, DaemonDeploymentConsent,
+    DeploymentConsentToken, SshStagingConfig, VerifiedDaemonArtifact,
 };
 use sha2::{Digest, Sha256};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::decode_remote_connect_intent;
+use shared_types::remote_consent::RemoteDeploymentTarget;
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -20,6 +21,15 @@ struct Fixture {
     root: tempfile::TempDir,
     config: SshStagingConfig,
     artifact: Arc<VerifiedDaemonArtifact>,
+}
+struct Grant;
+impl DaemonDeploymentConsent for Grant {
+    fn evaluate(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
+        Ok(())
+    }
 }
 fn target() -> DaemonArtifactTarget {
     match std::env::consts::ARCH {
@@ -112,12 +122,26 @@ impl Fixture {
         .await
         .unwrap();
     }
+    fn token(&self) -> DeploymentConsentToken {
+        let target = RemoteDeploymentTarget::new(
+            "fixture.example.test".to_owned(),
+            Some("fixture".to_owned()),
+            2222,
+        )
+        .unwrap();
+        let request = providers_remote::daemon_deployment_consent_request(
+            target,
+            std::slice::from_ref(&self.artifact),
+        )
+        .unwrap();
+        Grant.authorize(&request).unwrap()
+    }
 }
 
 #[tokio::test]
 async fn actual_shell_stages_retained_snapshot_and_cleanup_preserves_unrelated_files() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
     assert_eq!(caps.target(), target());
     assert_eq!(caps.managed_home(), fixture.root.path().join("home").to_str().unwrap());
     let unrelated = fixture.root.path().join("home/unrelated");
@@ -128,7 +152,9 @@ async fn actual_shell_stages_retained_snapshot_and_cleanup_preserves_unrelated_f
     )
     .unwrap();
     let staged =
-        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await.unwrap();
+        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
+            .await
+            .unwrap();
     assert_eq!(fixture.stages().len(), 1);
     assert_eq!(fs::read(staged.executable_path().unwrap()).unwrap(), fixture.artifact.bytes());
     assert_eq!(staged.artifact().unwrap().manifest(), fixture.artifact.manifest());
@@ -140,8 +166,10 @@ async fn actual_shell_stages_retained_snapshot_and_cleanup_preserves_unrelated_f
 #[tokio::test]
 async fn failed_actual_probe_is_cleaned_without_returning_a_staged_handle() {
     let fixture = Fixture::new("incompatible-fixture", "normal");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
-    let result = stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await;
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let result =
+        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
+            .await;
     assert!(matches!(result, Err(shared_errors::RemoteConnectError::VersionMismatch)));
     fixture.absent().await;
 }
@@ -149,7 +177,7 @@ async fn failed_actual_probe_is_cleaned_without_returning_a_staged_handle() {
 #[tokio::test]
 async fn capabilities_are_bound_to_the_exact_ssh_destination() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
     let mut config = fixture.config.clone();
     config.intent = decode_remote_connect_intent(
         &serde_json::to_vec(&serde_json::json!({
@@ -158,7 +186,7 @@ async fn capabilities_are_bound_to_the_exact_ssh_destination() {
         .unwrap(),
     )
     .unwrap();
-    let refused = stage_daemon(config, caps, Arc::clone(&fixture.artifact)).await;
+    let refused = stage_daemon(config, caps, Arc::clone(&fixture.artifact), &fixture.token()).await;
     assert!(matches!(
         refused,
         Err(shared_errors::RemoteConnectError::InvalidIntent { field: "capability_destination" })
@@ -170,10 +198,12 @@ async fn capabilities_are_bound_to_the_exact_ssh_destination() {
 #[tokio::test]
 async fn upload_revalidates_changed_home_permissions_before_creation() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
     fs::set_permissions(fixture.root.path().join("home"), fs::Permissions::from_mode(0o777))
         .unwrap();
-    let result = stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await;
+    let result =
+        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
+            .await;
     fs::set_permissions(fixture.root.path().join("home"), fs::Permissions::from_mode(0o700))
         .unwrap();
     let error = match result {
@@ -199,9 +229,11 @@ fn has_upload_refusal(error: &shared_errors::RemoteConnectError) -> bool {
 #[tokio::test]
 async fn cleanup_refuses_unknown_children_and_preserves_them() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
     let staged =
-        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await.unwrap();
+        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
+            .await
+            .unwrap();
     let stages = fixture.stages();
     assert_eq!(stages.len(), 1);
     let unrelated = stages[0].join("unrelated");
@@ -221,9 +253,11 @@ async fn cleanup_refuses_unknown_children_and_preserves_them() {
 #[tokio::test]
 async fn dropped_staged_owner_requests_observed_background_cleanup() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
     let staged =
-        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await.unwrap();
+        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
+            .await
+            .unwrap();
     assert_eq!(fixture.stages().len(), 1);
     drop(staged);
     fixture.absent().await;
@@ -232,10 +266,11 @@ async fn dropped_staged_owner_requests_observed_background_cleanup() {
 #[tokio::test]
 async fn cancelled_upload_retains_recorded_cleanup_while_probe_is_held() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "held");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
     let config = fixture.config.clone();
     let artifact = Arc::clone(&fixture.artifact);
-    let task = tokio::spawn(async move { stage_daemon(config, caps, artifact).await });
+    let token = fixture.token();
+    let task = tokio::spawn(async move { stage_daemon(config, caps, artifact, &token).await });
     let ready = tokio::time::timeout(WAIT, async {
         while !fixture.root.path().join("probe-ready").exists() {
             tokio::time::sleep(POLL).await;
@@ -262,12 +297,17 @@ async fn actual_short_upload_and_excess_probe_output_never_handoff() {
         let version =
             if overflow { "x".repeat(10000) } else { env!("CARGO_PKG_VERSION").to_owned() };
         let fixture = Fixture::new(&version, "normal");
-        let caps = discover_ssh_host(&fixture.config).await.unwrap();
+        let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
         if !overflow {
             fs::write(fixture.root.path().join("shim-short-upload"), b"armed").unwrap();
         }
-        let result =
-            stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await;
+        let result = stage_daemon(
+            fixture.config.clone(),
+            caps,
+            Arc::clone(&fixture.artifact),
+            &fixture.token(),
+        )
+        .await;
         fixture.absent().await;
         if overflow {
             assert!(matches!(
@@ -293,10 +333,15 @@ async fn actual_replaced_inode_and_symlink_are_preserved_on_cleanup_refusal() {
     let mut outcomes = Vec::new();
     for symlink in [false, true] {
         let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "normal");
-        let caps = discover_ssh_host(&fixture.config).await.unwrap();
-        let staged = stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact))
-            .await
-            .unwrap();
+        let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+        let staged = stage_daemon(
+            fixture.config.clone(),
+            caps,
+            Arc::clone(&fixture.artifact),
+            &fixture.token(),
+        )
+        .await
+        .unwrap();
         assert_eq!(fixture.stages().len(), 1);
         let executable = PathBuf::from(staged.executable_path().unwrap());
         fs::rename(&executable, fixture.root.path().join("retained-original")).unwrap();
@@ -320,10 +365,11 @@ async fn actual_replaced_inode_and_symlink_are_preserved_on_cleanup_refusal() {
 #[tokio::test]
 async fn inherited_output_timeout_keeps_inode_prefix_and_cleans_staging() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "inherited");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
     let config = fixture.config.clone();
     let artifact = Arc::clone(&fixture.artifact);
-    let task = tokio::spawn(async move { stage_daemon(config, caps, artifact).await });
+    let token = fixture.token();
+    let task = tokio::spawn(async move { stage_daemon(config, caps, artifact, &token).await });
     let ready = tokio::time::timeout(WAIT, async {
         while !fixture.root.path().join("probe-ready").exists() {
             tokio::time::sleep(POLL).await;
@@ -360,8 +406,10 @@ fn has_timeout(error: &shared_errors::RemoteConnectError) -> bool {
 #[tokio::test]
 async fn actual_nonzero_probe_and_output_overflow_preserve_both_failures() {
     let fixture = Fixture::new(&"x".repeat(10000), "fail");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
-    let result = stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await;
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let result =
+        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
+            .await;
     fixture.absent().await;
     let error = match result {
         Err(error) => error,
@@ -388,8 +436,10 @@ fn has_failure(error: &shared_errors::RemoteConnectError, overflow: bool) -> boo
 #[tokio::test]
 async fn actual_binary_probe_output_keeps_recorded_cleanup_authority() {
     let fixture = Fixture::new(env!("CARGO_PKG_VERSION"), "binary");
-    let caps = discover_ssh_host(&fixture.config).await.unwrap();
-    let result = stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact)).await;
+    let caps = discover_ssh_host(&fixture.config, &fixture.token()).await.unwrap();
+    let result =
+        stage_daemon(fixture.config.clone(), caps, Arc::clone(&fixture.artifact), &fixture.token())
+            .await;
     assert!(matches!(
         result,
         Err(shared_errors::RemoteConnectError::Io { operation: "staging_probe", .. })

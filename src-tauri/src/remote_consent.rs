@@ -55,10 +55,7 @@ impl DeploymentConsentService {
 }
 
 impl DaemonDeploymentConsent for DeploymentConsentService {
-    fn authorize(
-        &self,
-        request: &RemoteDeploymentConsentRequest,
-    ) -> Result<(), RemoteConnectError> {
+    fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         let grant =
             store::get_remote_deployment_consent(self.database.as_ref(), &request.consent_key())
                 .map_err(|_| RemoteConnectError::ConsentUnreadable)?

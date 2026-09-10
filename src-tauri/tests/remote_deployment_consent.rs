@@ -91,7 +91,7 @@ fn authorize_refuses_when_no_consent_is_recorded_for_the_host() {
     match harness.service.authorize(&request) {
         Err(RemoteConnectError::ConsentMissing) => {}
         Err(other) => panic!("an unapproved host must refuse with ConsentMissing, got {other}"),
-        Ok(()) => panic!("an unapproved host must never be authorized"),
+        Ok(_) => panic!("an unapproved host must never be authorized"),
     }
 }
 
@@ -123,7 +123,7 @@ fn granting_consent_authorizes_exactly_the_recorded_host_and_digest() {
     match harness.service.authorize(&elsewhere) {
         Err(RemoteConnectError::ConsentMissing) => {}
         Err(other) => panic!("a different host must refuse with ConsentMissing, got {other}"),
-        Ok(()) => panic!("consent for {HOST} must never authorize {OTHER_HOST}"),
+        Ok(_) => panic!("consent for {HOST} must never authorize {OTHER_HOST}"),
     }
 }
 
@@ -140,7 +140,7 @@ fn consent_for_digest_a_refuses_a_connect_offering_digest_b() {
         Err(other) => {
             panic!("a new daemon build must refuse with ConsentArtifactUnapproved, got {other}")
         }
-        Ok(()) => panic!(
+        Ok(_) => panic!(
             "consent for {} must never authorize {}",
             harness.digest_a.manifest().sha256(),
             harness.digest_b.manifest().sha256()
@@ -170,7 +170,7 @@ fn revoking_consent_makes_the_next_authorization_refuse_again() {
     match harness.service.authorize(&request) {
         Err(RemoteConnectError::ConsentMissing) => {}
         Err(other) => panic!("a revoked host must refuse with ConsentMissing, got {other}"),
-        Ok(()) => panic!("a revoked host must never be authorized"),
+        Ok(_) => panic!("a revoked host must never be authorized"),
     }
 
     let listed = harness.service.list().unwrap_or_else(|error| panic!("listing failed: {error}"));

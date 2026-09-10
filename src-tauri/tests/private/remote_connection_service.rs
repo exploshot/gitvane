@@ -16,7 +16,7 @@ fn refusing_connector() -> Connector {
 }
 struct GrantingDeploymentConsent;
 impl DaemonDeploymentConsent for GrantingDeploymentConsent {
-    fn authorize(
+    fn evaluate(
         &self,
         _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
     ) -> std::result::Result<(), RemoteConnectError> {

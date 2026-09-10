@@ -3,9 +3,9 @@
 // Every test is #[ignore]; the normal gate never runs this file.
 
 use providers_remote::{
-    connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle, RemoteClient,
-    RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact,
+    connect_owned_remote, daemon_deployment_consent_request, discover_ssh_host,
+    verify_daemon_artifact_bundle, DaemonDeploymentConsent, RemoteClient, RemoteConnectionParts,
+    SshConnectConfig, SshStagingConfig, TransportLimits, VerifiedDaemonArtifact,
 };
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -275,12 +275,29 @@ fn intent_for(env: &LiveEnv) -> RemoteConnectIntent {
 
 struct FixtureDeploymentConsent;
 impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
-    fn authorize(
+    fn evaluate(
         &self,
         _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
     ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
         Ok(())
     }
+}
+fn live_consent_token(
+    artifact: &Arc<VerifiedDaemonArtifact>,
+) -> providers_remote::DeploymentConsentToken {
+    let target = shared_types::remote_consent::RemoteDeploymentTarget::new(
+        "live-remote-fixture.example.test".to_owned(),
+        None,
+        22,
+    )
+    .unwrap_or_else(|error| panic!("live_remote: fixture consent target rejected: {error}"));
+    let request =
+        providers_remote::daemon_deployment_consent_request(target, std::slice::from_ref(artifact))
+            .unwrap_or_else(|error| {
+                panic!("live_remote: fixture consent request rejected: {error}")
+            });
+    providers_remote::DaemonDeploymentConsent::authorize(&FixtureDeploymentConsent, &request)
+        .unwrap_or_else(|error| panic!("live_remote: fixture consent must authorize: {error}"))
 }
 fn connect_config(
     env: &LiveEnv,
@@ -416,7 +433,10 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         known_hosts: env.known_hosts.clone(),
         intent: intent.clone(),
     };
-    let capabilities = discover_ssh_host(&staging)
+    let consent_artifact = artifacts
+        .first()
+        .unwrap_or_else(|| panic!("live_remote: {DAEMON_BUNDLE} has no verified artifacts"));
+    let capabilities = discover_ssh_host(&staging, &live_consent_token(consent_artifact))
         .await
         .unwrap_or_else(|error| panic!("live_remote: discover_ssh_host failed: {error:?}"));
     assert!(

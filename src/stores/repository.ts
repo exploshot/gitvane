@@ -12,7 +12,7 @@ import { markRaw } from 'vue'
 
 import { commands } from '@/types/generated/bindings'
 import { WORKTREE_COPY } from '@/constants/worktrees'
-import { isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
+import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
@@ -31,7 +31,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX, NO_STASHES } from '@/constants/repositoryView'
-import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -86,6 +86,7 @@ export interface RepositoryTabState {
   worktreeMutationPending: boolean
   worktreeConfirmation: WorktreeConfirmation | null
   worktreeDraft: WorktreeDraft
+  agentWorktreeLeases: AgentWorktreeLease[]
   diffFileSummaries: DiffFileSummary[]
   workingDiffPath: string | null
   commitDiffFileSummaries: DiffFileSummary[]
@@ -113,6 +114,7 @@ export interface RepositoryTabHandles {
   refreshGeneration: number
   statusGeneration: number
   worktreeGeneration: number
+  agentWorktreeLeaseGeneration: number
   diffFileGeneration: number
   commitDiffFileGeneration: number
   diffGeneration: number
@@ -153,6 +155,7 @@ function initialTabState(): RepositoryTabState {
     worktreeMutationPending: false,
     worktreeConfirmation: null,
     worktreeDraft: emptyWorktreeDraft(),
+    agentWorktreeLeases: [],
     diffFileSummaries: [],
     workingDiffPath: null,
     commitDiffFileSummaries: [],
@@ -182,6 +185,7 @@ function initialTabHandles(): RepositoryTabHandles {
     refreshGeneration: 0,
     statusGeneration: 0,
     worktreeGeneration: 0,
+    agentWorktreeLeaseGeneration: 0,
     diffFileGeneration: 0,
     commitDiffFileGeneration: 0,
     diffGeneration: 0,
@@ -206,6 +210,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     worktreeMutationPending: source.worktreeMutationPending,
     worktreeConfirmation: source.worktreeConfirmation,
     worktreeDraft: { ...source.worktreeDraft },
+    agentWorktreeLeases: source.agentWorktreeLeases,
     diffFileSummaries: source.diffFileSummaries,
     workingDiffPath: source.workingDiffPath,
     commitDiffFileSummaries: source.commitDiffFileSummaries,
@@ -235,6 +240,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     refreshGeneration: source.refreshGeneration,
     statusGeneration: source.statusGeneration,
     worktreeGeneration: source.worktreeGeneration,
+    agentWorktreeLeaseGeneration: source.agentWorktreeLeaseGeneration,
     diffFileGeneration: source.diffFileGeneration,
     commitDiffFileGeneration: source.commitDiffFileGeneration,
     diffGeneration: source.diffGeneration,
@@ -836,11 +842,13 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
       if (tab === null) return
       ++tab.handles.worktreeGeneration
+      ++tab.handles.agentWorktreeLeaseGeneration
       tab.state.worktreeRows = []
       tab.state.worktreeLoadState = 'idle'
       tab.state.worktreeError = null
       tab.state.worktreeMutationPending = false
       tab.state.worktreeConfirmation = null
+      tab.state.agentWorktreeLeases = []
     },
     resetWorktreeDraft(tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -1012,7 +1020,59 @@ export const useRepositoryStore = defineStore('repository', {
         if (tab.state.worktreeConfirmation === null) return false
         return this.mutateWorktree(() => commands.removeWorktree(confirmation.repoPath, path), isWorktreeState, scope)
       }
+      if (confirmation.kind === 'breakLease') {
+        const ok = await this.mutateWorktree(
+          () => commands.breakAgentWorktreeLease(confirmation.repoPath, confirmation.leaseId),
+          () => true,
+          scope,
+        )
+        await this.loadAgentWorktreeLeases(scope)
+        return ok
+      }
       return this.mutateWorktree(() => commands.pruneWorktrees(confirmation.repoPath), isWorktreeList, scope)
+    },
+    requestBreakAgentWorktreeLease(leaseId: string, tabId: TabId | null = null): void {
+      const tab = this.resolveTab(tabId ?? this.activeTabId)
+      if (tab === null) return
+      if (tab.state.worktreeMutationPending || tab.state.worktreeLoadState !== 'ready') return
+      const repoPath = tab.state.repoPath
+      const lease = tab.state.agentWorktreeLeases.find((entry) => entry.leaseId === leaseId)
+      if (repoPath === null || lease === undefined) {
+        tab.state.worktreeError = { code: 'validation', message: WORKTREE_COPY.missing }
+        return
+      }
+      tab.state.worktreeError = null
+      tab.state.worktreeConfirmation = {
+        kind: 'breakLease',
+        repoPath,
+        paths: [lease.worktreePath],
+        generation: tab.handles.worktreeGeneration,
+        leaseId: lease.leaseId,
+        owner: lease.owner,
+        taskId: lease.taskId,
+      }
+    },
+    async loadAgentWorktreeLeases(tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const repoPath = tab.state.repoPath
+      if (repoPath === null) {
+        tab.state.agentWorktreeLeases = []
+        return
+      }
+      const generation = ++tab.handles.agentWorktreeLeaseGeneration
+      try {
+        const result = await commands.listAgentWorktreeLeases(repoPath)
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.agentWorktreeLeaseGeneration || repoPath !== live.state.repoPath) return
+        live.state.agentWorktreeLeases = result.status === 'ok' && isAgentWorktreeLeaseList(result.data) ? result.data : []
+      } catch {
+        const live = this.resolveTab(scope)
+        if (live !== null && generation === live.handles.agentWorktreeLeaseGeneration && repoPath === live.state.repoPath) {
+          live.state.agentWorktreeLeases = []
+        }
+      }
     },
     async addWorktree(name: string, path: string, branch: string, tabId: TabId | null = null): Promise<boolean> {
       const scope = tabId ?? this.activeTabId

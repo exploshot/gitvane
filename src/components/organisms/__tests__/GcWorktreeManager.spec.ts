@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
+import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
@@ -12,17 +13,19 @@ import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeDraft } from '@/stores/repository'
-import type { DestructiveOperation, OperationConsequence, RepositoryStatus, Worktree } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, DestructiveOperation, OperationConsequence, RepositoryStatus, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), addWorktree: vi.fn(),
   removeWorktree: vi.fn(), pruneWorktrees: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
+  listAgentWorktreeLeases: vi.fn(), breakAgentWorktreeLease: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.useRealTimers() })
 
 const current: Worktree = { path: '/repo', branchName: 'main', headOid: null, locked: false, prunable: false }
 const linked: Worktree = { ...current, path: '/repo/linked', branchName: 'feature' }
@@ -59,6 +62,14 @@ const status: RepositoryStatus = {
   ],
 }
 const failure = { code: 'worktree', message: 'The directory cannot be removed' }
+const AGENT_LEASE: AgentWorktreeLease = {
+  leaseId: 'lease-1', worktreePath: linked.path, owner: 'agent-alpha', taskId: 'NGG-243',
+  remainingMs: 125_000, status: 'active',
+}
+const occupiedRefusal = {
+  code: 'worktree_occupied_by_agent',
+  message: `Worktree '${linked.path}' is reserved by agent 'agent-alpha' for task 'NGG-243'`,
+}
 const DRAFT_FIELDS = { name: 'worktreeName', path: 'worktreePath', branch: 'worktreeBranch' } as const
 const EMPTY_DRAFT: WorktreeDraft = { name: '', path: '', branch: '' }
 const DRAFT_A: WorktreeDraft = { name: 'alpha', path: 'trees/alpha', branch: 'alpha-branch' }
@@ -82,6 +93,8 @@ beforeEach(() => {
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: linked, isCurrent: false, status } })
   commands.previewDestructiveOperation.mockImplementation((_repo: string, operation: DestructiveOperation) =>
     Promise.resolve({ status: 'ok', data: consequenceFor(operation) }))
+  commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
+  commands.breakAgentWorktreeLease.mockResolvedValue({ status: 'ok', data: undefined })
 })
 
 async function openRowMenu(wrapper: ManagerWrapper, path: string): Promise<DOMWrapper<HTMLButtonElement>[]> {
@@ -571,5 +584,84 @@ describe('GcWorktreeManager', () => {
     for (const entry of reopened) expect(entry.attributes('disabled')).toBeDefined()
     expect(menuReasons(wrapper)).toContain(menuUnavailable.worktreeBusy)
     expect(commands.setWorktreeLock).not.toHaveBeenCalled()
+  })
+
+  it('renders no agent lease badge when no worktree is leased', async () => {
+    const { wrapper } = await mountManager()
+    expect(commands.listAgentWorktreeLeases).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('[data-ui="worktree-lease-badge"]')).toHaveLength(0)
+  })
+
+  it('renders the agent lease badge with owner, task and a live countdown', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-10T00:00:00.000Z'))
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [AGENT_LEASE] })
+    const { wrapper } = await mountManager()
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    expect(row.attributes('data-worktree-leased')).toBe('true')
+    const badge = row.get('[data-ui="worktree-lease-badge"]')
+    expect(badge.text()).toContain(AGENT_LEASE_COPY.badgeTag)
+    expect(badge.get('[data-ui="worktree-lease-owner"]').text()).toBe(AGENT_LEASE_COPY.owner(AGENT_LEASE.owner))
+    expect(badge.get('[data-ui="worktree-lease-task"]').text()).toBe(AGENT_LEASE_COPY.task(AGENT_LEASE.taskId))
+    expect(badge.get('[data-ui="worktree-lease-remaining"]').text()).toBe(AGENT_LEASE_COPY.remaining('2m 05s'))
+    vi.useRealTimers()
+  })
+
+  it('disables destructive worktree actions with an explanatory tooltip while leased', async () => {
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [AGENT_LEASE] })
+    const { wrapper } = await mountManager()
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    const remove = row.get('[data-worktree-remove]')
+    expect(remove.attributes('disabled')).toBeDefined()
+    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.mutationBlocked)
+    const entries = await openRowMenu(wrapper, linked.path)
+    const removeEntry = menuEntry(entries, WORKTREE_COPY.remove)
+    expect(removeEntry.attributes('disabled')).toBeDefined()
+    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.mutationBlocked)
+    await removeEntry.trigger('click')
+    await flushPromises()
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a worktree-occupied-by-agent refusal with owner and task', async () => {
+    commands.setWorktreeLock.mockResolvedValue({ status: 'error', error: occupiedRefusal })
+    const { wrapper } = await mountManager()
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
+    await flushPromises()
+    const alert = wrapper.get('[data-ui="worktree-action.error"]')
+    expect(alert.text()).toContain(occupiedRefusal.message)
+    expect(alert.text()).toContain(AGENT_LEASE.owner)
+    expect(alert.text()).toContain(AGENT_LEASE.taskId)
+  })
+
+  it('sends the exact lease id when stopping an agent, honestly labeled and confirm-gated', async () => {
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [AGENT_LEASE] })
+    const { wrapper, store } = await mountManager()
+    const breakButton = wrapper.get('[data-worktree-break-lease]')
+    expect(breakButton.text()).toBe(AGENT_LEASE_COPY.breakLease)
+    expect(breakButton.text()).not.toContain('Take control')
+    expect(breakButton.text()).not.toContain('Break lease & take control')
+    await breakButton.trigger('click')
+    await flushPromises()
+    expect(commands.breakAgentWorktreeLease).not.toHaveBeenCalled()
+    const dialog = wrapper.get('[role="alertdialog"]')
+    expect(dialog.text()).toContain(AGENT_LEASE_COPY.confirmBreakLeaseBody)
+    expect(dialog.text()).toContain(AGENT_LEASE.owner)
+    expect(dialog.text()).toContain(AGENT_LEASE.taskId)
+    const confirm = button(wrapper, WORKTREE_COPY.confirm)
+    expect(document.activeElement).not.toBe(confirm.element)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(commands.breakAgentWorktreeLease).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-worktree-break-lease]').trigger('click')
+    await flushPromises()
+    await button(wrapper, WORKTREE_COPY.confirm).trigger('click')
+    await flushPromises()
+    expect(commands.breakAgentWorktreeLease).toHaveBeenCalledTimes(1)
+    expect(commands.breakAgentWorktreeLease).toHaveBeenCalledWith('/repo', AGENT_LEASE.leaseId)
+    expect(store.worktreeConfirmation).toBeNull()
   })
 })

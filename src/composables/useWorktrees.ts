@@ -1,6 +1,6 @@
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
-import type { IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
+import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 export const IPC_ERROR_CODES = [
   'repo', 'git', 'diff', 'staging', 'rebase', 'conflict', 'worktree',
@@ -39,6 +39,26 @@ export type WorktreeConfirmation = {
   repoPath: string
   paths: string[]
   generation: number
+} | {
+  kind: 'breakLease'
+  repoPath: string
+  paths: string[]
+  generation: number
+  leaseId: string
+  owner: string
+  taskId: string
+}
+
+const AGENT_LEASE_STATUSES = ['active', 'expired', 'broken', 'ownerClosed', 'draining'] as const satisfies readonly AgentLeaseStatus[]
+
+// NGG-243: fails typecheck the moment a Rust AgentLeaseStatus variant
+// (crates/shared-types/src/agent_worktree_lease.rs) has no matching entry above.
+type MissingAgentLeaseStatus = Exclude<AgentLeaseStatus, typeof AGENT_LEASE_STATUSES[number]>
+const agentLeaseStatusesAreExhaustive: MissingAgentLeaseStatus extends never ? true : never = true
+void agentLeaseStatusesAreExhaustive
+
+function isAgentLeaseStatus(value: unknown): value is AgentLeaseStatus {
+  return typeof value === 'string' && (AGENT_LEASE_STATUSES as readonly string[]).includes(value)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -72,6 +92,18 @@ function isRepositoryStatus(value: unknown): value is RepositoryStatus {
 export function isWorktreeState(value: unknown): value is WorktreeState {
   return isRecord(value) && isWorktree(value.worktree)
     && typeof value.isCurrent === 'boolean' && isRepositoryStatus(value.status)
+}
+
+export function isAgentWorktreeLease(value: unknown): value is AgentWorktreeLease {
+  return isRecord(value) && typeof value.leaseId === 'string' && value.leaseId.trim().length > 0
+    && typeof value.worktreePath === 'string' && value.worktreePath.trim().length > 0
+    && typeof value.owner === 'string' && typeof value.taskId === 'string'
+    && typeof value.remainingMs === 'number' && Number.isFinite(value.remainingMs) && value.remainingMs >= 0
+    && isAgentLeaseStatus(value.status)
+}
+
+export function isAgentWorktreeLeaseList(value: unknown): value is AgentWorktreeLease[] {
+  return Array.isArray(value) && value.every(isAgentWorktreeLease)
 }
 
 export function worktreeError(reason: unknown): IpcError {

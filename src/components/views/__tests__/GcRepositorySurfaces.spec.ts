@@ -19,6 +19,7 @@ import { useRepositoryStore } from '@/stores/repository'
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(),
+  listAgentWorktreeLeases: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -30,6 +31,7 @@ beforeEach(() => {
   commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] })
   commands.listSubmodules.mockResolvedValue({ status: 'ok', data: { entries: [], truncation: null, issues: [] } })
   commands.cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
+  commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
 })
 
 function mountView() {

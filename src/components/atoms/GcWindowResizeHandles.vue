@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ref } from 'vue'
-import { usesLinuxWindowChrome } from '@/composables/useWindowChrome'
-import { PRIMARY_POINTER_BUTTON, WINDOW_CHROME_COPY, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
+import { describeWindowChromeFailure, usesLinuxWindowChrome } from '@/composables/useWindowChrome'
+import { PRIMARY_POINTER_BUTTON, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
 
 const enabled = usesLinuxWindowChrome()
 const error = ref<string | null>(null)
@@ -11,7 +11,7 @@ async function resize(event: PointerEvent, edge: typeof WINDOW_RESIZE_EDGES[numb
   event.preventDefault()
   error.value = null
   try { await getCurrentWindow().startResizeDragging(edge) } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : WINDOW_CHROME_COPY.failed
+    error.value = describeWindowChromeFailure(cause)
   }
 }
 </script>

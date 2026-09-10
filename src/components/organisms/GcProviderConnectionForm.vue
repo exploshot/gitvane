@@ -72,6 +72,13 @@ async function copyUserCode(code: string): Promise<void> {
   }
 }
 
+function copyCodeManually(): void {
+  const code = status.value?.userCode
+  if (code === null || code === undefined) return
+  copiedForCode = code
+  void copyUserCode(code)
+}
+
 function isActiveSignInState(state: ProviderSignInState): boolean {
   return (PROVIDER_SIGN_IN_ACTIVE as readonly string[]).includes(state)
 }
@@ -144,7 +151,10 @@ function connect(): void {
       <p v-if="stateCopy">{{ stateCopy }}</p>
       <template v-if="status.userCode">
         <p class="provider-code-help">{{ copy.signInCode }}</p>
-        <p class="provider-code">{{ status.userCode }}</p>
+        <div class="provider-code-row">
+          <p class="provider-code">{{ status.userCode }}</p>
+          <GcButton size="row" @click="copyCodeManually">{{ copy.signInCopyCode }}</GcButton>
+        </div>
         <p class="provider-help provider-code-status" role="status">
           {{ copyState === 'copied' ? copy.signInCopied : copyState === 'failed' ? copy.signInCopyFailed : copy.signInCodeHelp }}
         </p>
@@ -197,7 +207,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--gc-ac); out
 .provider-help { color: var(--gc-tx3); font-size: 12px; line-height: 1.6; }
 .provider-unavailable { border: 1px solid var(--gc-bd); border-left: 3px solid var(--gc-ac); border-radius: 8px; padding: 12px 14px; font-size: 12px; }
 .provider-attempt { display: grid; gap: 10px; justify-items: start; border: 1px solid var(--gc-bd); border-radius: 8px; padding: 14px 16px; font-size: 13px; }
-.provider-code { font-family: var(--gc-mono, monospace); font-size: 22px; letter-spacing: 3px; }
+.provider-code-row { display: flex; align-items: center; gap: 10px; }
+.provider-code { font-family: var(--gc-mono, monospace); font-size: 22px; letter-spacing: 3px; user-select: all; }
 .provider-code-help { color: var(--gc-tx3); font-size: 12px; }
 .provider-verification code { overflow-wrap: anywhere; font-size: 12px; }
 .provider-advanced, details { display: grid; gap: 12px; font-size: 12px; }

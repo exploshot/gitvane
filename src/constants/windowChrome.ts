@@ -6,3 +6,4 @@ export const WINDOW_RESIZE_EDGES = [
   'North', 'NorthEast', 'East', 'SouthEast', 'South', 'SouthWest', 'West', 'NorthWest',
 ] as const
 export const PRIMARY_POINTER_BUTTON = 0
+export const WINDOW_CHROME_REASON_MAX_LENGTH = 200

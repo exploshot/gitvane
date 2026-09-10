@@ -100,6 +100,23 @@ describe('provider browser connection form', () => {
     expect(writeText).toHaveBeenLastCalledWith('WXYZ-5678')
   })
 
+  it('copies the code again from the keyboard-reachable manual copy control', async () => {
+    const writeText = mockClipboard()
+    const { wrapper, store } = setup()
+    await flushPromises()
+    store.signIn = deviceStatus()
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledOnce()
+    const copyButton = wrapper.findAll('button').find((button) => button.text() === copy.signInCopyCode)
+    expect(copyButton).toBeDefined()
+    expect(copyButton!.attributes('type')).toBe('button')
+    await copyButton!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledTimes(2)
+    expect(writeText).toHaveBeenLastCalledWith('ABCD-1234')
+    expect(wrapper.get('.provider-code-status').text()).toBe(copy.signInCopied)
+  })
+
   it('surfaces a failed clipboard copy without touching the sign-in status', async () => {
     const writeText = mockClipboard(vi.fn().mockRejectedValueOnce(new Error('denied')))
     const { wrapper, store } = setup()

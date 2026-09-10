@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcWindowControls from '@/components/atoms/GcWindowControls.vue'
 import GcWindowResizeHandles from '@/components/atoms/GcWindowResizeHandles.vue'
-import { WINDOW_CHROME_COPY as copy, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
+import { WINDOW_CHROME_COPY as copy, WINDOW_CHROME_REASON_MAX_LENGTH, WINDOW_RESIZE_EDGES } from '@/constants/windowChrome'
 
 const native = vi.hoisted(() => ({
   minimize: vi.fn(), close: vi.fn(), toggleMaximize: vi.fn(), isMaximized: vi.fn(),
@@ -61,6 +61,36 @@ describe('Linux window chrome', () => {
     resolve(stop)
     await flushPromises()
     expect(stop).toHaveBeenCalledTimes(1)
+  })
+  it('preserves a plain-string IPC rejection instead of the generic fallback', async () => {
+    native.onResized.mockReturnValue(new Promise(() => {}))
+    const wrapper = mount(GcWindowControls)
+    native.minimize.mockRejectedValue(
+      'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize',
+    )
+    await wrapper.get(button(copy.minimize)).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(
+      'window.toggle_maximize not allowed. Permissions associated with this command: core:window:allow-toggle-maximize',
+    )
+  })
+  it('falls back to the generic copy only for a genuinely empty rejection', async () => {
+    native.onResized.mockReturnValue(new Promise(() => {}))
+    const wrapper = mount(GcWindowControls)
+    native.minimize.mockRejectedValue('   ')
+    await wrapper.get(button(copy.minimize)).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(copy.failed)
+  })
+  it('bounds an over-long rejection instead of rendering it unbounded', async () => {
+    native.onResized.mockReturnValue(new Promise(() => {}))
+    const wrapper = mount(GcWindowControls)
+    native.minimize.mockRejectedValue('x'.repeat(WINDOW_CHROME_REASON_MAX_LENGTH + 50))
+    await wrapper.get(button(copy.minimize)).trigger('click')
+    await flushPromises()
+    const text = wrapper.get('[role="alert"]').text()
+    expect(text.length).toBe(WINDOW_CHROME_REASON_MAX_LENGTH + 1)
+    expect(text.endsWith('…')).toBe(true)
   })
   it('leaves drag-region double-click handling to Tauri without a second maximize toggle', async () => {
     const wrapper = mount(GcWindowControls)

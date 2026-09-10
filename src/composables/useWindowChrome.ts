@@ -1,6 +1,22 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
+import { WINDOW_CHROME_COPY, WINDOW_CHROME_REASON_MAX_LENGTH } from '@/constants/windowChrome'
+
+function stringifyRejectionReason(cause: unknown): string {
+  if (typeof cause === 'string') return cause
+  if (cause instanceof Error) return cause.message
+  if (cause === null || cause === undefined) return ''
+  if (typeof cause === 'number' || typeof cause === 'boolean') return String(cause)
+  try { return JSON.stringify(cause) } catch { return String(cause) }
+}
+
+export function describeWindowChromeFailure(cause: unknown): string {
+  const reason = stringifyRejectionReason(cause).trim()
+  if (reason.length === 0) return WINDOW_CHROME_COPY.failed
+  return reason.length > WINDOW_CHROME_REASON_MAX_LENGTH
+    ? `${reason.slice(0, WINDOW_CHROME_REASON_MAX_LENGTH)}…`
+    : reason
+}
 
 export function usesLinuxWindowChrome(): boolean {
   const platform = import.meta.env.TAURI_ENV_PLATFORM
@@ -25,7 +41,7 @@ export function useWindowChrome() {
     if (!enabled || disposed) return
     error.value = null
     try { await action() } catch (cause) {
-      if (!disposed) error.value = cause instanceof Error ? cause.message : WINDOW_CHROME_COPY.failed
+      if (!disposed) error.value = describeWindowChromeFailure(cause)
     }
   }
   function minimize(): Promise<void> { return run(() => getCurrentWindow().minimize()) }

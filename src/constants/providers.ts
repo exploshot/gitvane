@@ -37,6 +37,7 @@ export const PROVIDER_COPY = {
   signInExchanging: 'Finishing sign-in…', signInConnected: 'Account connected.',
   signInCancelled: 'Sign-in cancelled.', signInCancel: 'Cancel sign-in',
   signInCode: 'Enter this code in your browser', signInLink: 'Verification page',
+  signInCopyCode: 'Copy code',
   signInCodeHelp: 'GitHub asks for this one-time code. GitVane never shows your access token.',
   signInBrowserFailed: 'GitVane could not open your browser. Open the verification page manually.',
   signInUnavailable: 'Sign-in is not configured in this build.',

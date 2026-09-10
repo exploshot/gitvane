@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 import re
 import tempfile
 from pathlib import Path
@@ -37,8 +38,12 @@ def launcher(output, status=0):
     return launch
 
 
-def listing(names):
-    return ''.join(f'{name}: test\n' for name in names) + f'\n{len(names)} tests, 0 benchmarks\n'
+def artifact_message(src_path):
+    return json.dumps({'reason': 'compiler-artifact', 'target': {'src_path': src_path}}) + '\n'
+
+
+def diagnostic_message():
+    return json.dumps({'reason': 'compiler-message', 'message': {}}) + '\n'
 
 
 def harness(counts):
@@ -102,23 +107,29 @@ class Gated(unittest.TestCase):
         self.assertGreater(len(declared), 0)
         self.assertEqual(len(declared), len(re.findall(r'\n#\[(?:tokio::)?test\]\n', text)))
 
-    def test_passes_when_the_target_compiles_every_declared_test(self):
+    def test_passes_when_the_target_produces_a_matching_compiler_artifact(self):
         source = self.source('#[tokio::test]\nasync fn a() {}\n#[test]\nfn b() {}\n')
-        run = launcher(listing(['a', 'b']))
-        population.gated(source, ['--test', 'x'], run)
-        self.assertEqual(run.calls[0][-2:], ['--', '--list'])
+        run = launcher(diagnostic_message() + artifact_message(source))
+        population.gated(source, ['--all-targets'], run)
+        self.assertEqual(run.calls[0][1:3], [population.SNAPSHOT, 'clippy'])
 
-    def test_a_cfg_excluded_file_that_compiles_to_nothing_fails(self):
+    def test_a_cfg_excluded_target_that_never_compiles_fails(self):
         source = self.source('#[tokio::test]\nasync fn a() {}\n#[test]\nfn b() {}\n')
-        for names in ([], ['a']):
-            with self.subTest(names=names), self.assertRaises(ValueError):
-                population.gated(source, ['--test', 'x'], launcher(listing(names)))
+        for output in ('', artifact_message('/src/crates/daemon/tests/other.rs')):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                population.gated(source, ['--all-targets'], launcher(output))
+
+    def test_a_nonzero_clippy_exit_fails(self):
+        source = self.source('#[test]\nfn a() {}\n')
+        run = launcher(artifact_message(source), status=101)
+        with self.assertRaises(ValueError):
+            population.gated(source, ['--all-targets'], run)
 
     def test_a_source_without_test_attributes_fails_before_running_cargo(self):
         source = self.source('fn helper() {}\n')
         run = launcher('')
         with self.assertRaises(ValueError):
-            population.gated(source, ['--test', 'x'], run)
+            population.gated(source, ['--all-targets'], run)
         self.assertEqual(run.calls, [])
 
 

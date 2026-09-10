@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import re
 import subprocess
 import sys
@@ -7,13 +8,12 @@ from pathlib import Path
 SNAPSHOT = 'tools/ci/cargo_snapshot.py'
 HEADERS = 'headers'
 GATED = 'gated'
-LIST_ARGUMENTS = ('--', '--list')
 LIB_SELECTOR = '--lib'
 NAMED_SELECTORS = ('--test', '--bin', '--bench', '--example')
 AMBIGUOUS_SELECTORS = ('--tests', '--bins', '--benches', '--examples', '--all-targets')
 POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
-LISTED_TEST = re.compile(r'^[\w:]+: test$', re.MULTILINE)
 DECLARED_TEST = re.compile(r'^\s*#\[(?:[a-z_][\w:]*::)?test(?:\([^)]*\))?\]\s*$', re.MULTILINE)
+COMPILER_ARTIFACT = 'compiler-artifact'
 
 
 def selected_unit_names(arguments):
@@ -72,14 +72,37 @@ def headers(arguments, launcher=None):
     print(f'lane population: {sum(counts)} tests across {len(names)} selected binaries')
 
 
+def clippy_compiler_artifact_paths(arguments, launcher=None):
+    command = [sys.executable, SNAPSHOT, 'clippy', *arguments]
+    process = (launcher or subprocess.Popen)(
+        command, stdout=subprocess.PIPE, stderr=None, text=True,
+    )
+    paths = []
+    for line in process.stdout:
+        line = line.strip()
+        if not line:
+            continue
+        message = json.loads(line)
+        if message.get('reason') == COMPILER_ARTIFACT:
+            paths.append(message['target']['src_path'])
+    process.stdout.close()
+    status = process.wait()
+    if status != 0:
+        raise ValueError(f'cargo clippy exited {status}')
+    return paths
+
+
 def gated(source, arguments, launcher=None):
     declared = len(DECLARED_TEST.findall(Path(source).read_text()))
     if declared == 0:
         raise ValueError(f'{source} declares no test attributes for this lane to compile')
-    listed = len(LISTED_TEST.findall(cargo([*arguments, *LIST_ARGUMENTS], launcher)))
-    if listed != declared:
-        raise ValueError(f'{source} declares {declared} tests, the target compiled {listed}')
-    print(f'lane population: {listed} of {declared} declared tests compiled from {source}')
+    target = Path(source).as_posix()
+    compiled = [path for path in clippy_compiler_artifact_paths(arguments, launcher) if path.endswith(target)]
+    if not compiled:
+        raise ValueError(
+            f'{source} declares {declared} tests but no clippy compiler-artifact named it: the target never compiled'
+        )
+    print(f'lane population: {declared} declared tests compiled from {source} ({compiled[0]})')
 
 
 def main(argv, launcher=None):

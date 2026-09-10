@@ -3955,6 +3955,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+ "workspace-runtime",
 ]
 
 [[package]]

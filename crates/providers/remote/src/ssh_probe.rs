@@ -10,6 +10,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
 use crate::Cancellation;
 
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
@@ -96,31 +97,7 @@ fn command(config: &SshProbeConfig) -> ProbeResult<Command> {
         .ok_or_else(|| invalid("remote_binary"))?;
     let known_hosts = config.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
     let mut command = Command::new(&config.ssh_binary);
-    command.args([
-        "-F",
-        "/dev/null",
-        "-T",
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "UpdateHostKeys=no",
-        "-o",
-        "ForwardAgent=no",
-        "-o",
-        "ForwardX11=no",
-        "-o",
-        "ControlMaster=no",
-        "-o",
-        "ControlPath=none",
-        "-o",
-        "PermitLocalCommand=no",
-        "-o",
-        "RemoteCommand=none",
-        "-o",
-        "ForkAfterAuthentication=no",
-    ]);
+    command.args(HARDENED_SSH_ARGUMENTS);
     command.arg("-o").arg(format!("UserKnownHostsFile={known_hosts}"));
     command.arg("-p").arg(config.port.to_string());
     if let Some(user) = &config.user {

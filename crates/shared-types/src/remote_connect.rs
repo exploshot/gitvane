@@ -7,6 +7,7 @@ use crate::remote_protocol::{
 use crate::{parse_repository_endpoint, RepositoryEndpoint};
 use serde::{Deserialize, Serialize};
 use shared_errors::RemoteConnectError as Error;
+use shared_errors::SshDirectoryError;
 use specta::Type;
 
 pub const REMOTE_CONNECT_SCHEMA_VERSION: u16 = 1;
@@ -420,4 +421,185 @@ impl SshConfigHosts {
     pub fn new(hosts: Vec<SshConfigHost>) -> Self {
         Self { schema_version: SSH_CONFIG_SCHEMA_VERSION, hosts }
     }
+}
+
+pub const REMOTE_DIRECTORY_SCHEMA_VERSION: u16 = 1;
+pub const MAX_REMOTE_DIRECTORY_ENTRIES: usize = 4096;
+pub const MAX_REMOTE_ENTRY_NAME_BYTES: usize = 255;
+pub const MAX_REMOTE_DIRECTORY_PATH_BYTES: usize = PATH_BYTES;
+pub const REMOTE_HOME_ALIAS: &str = "~";
+pub const REMOTE_HOME_PREFIX: &str = "~/";
+const ROOT_DIRECTORY: &str = "/";
+const PATH_SEPARATOR: char = '/';
+const CURRENT_COMPONENT: &str = ".";
+const PARENT_COMPONENT: &str = "..";
+const BIDIRECTIONAL_CONTROLS: [char; 12] = [
+    '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+type DirectoryResult<T> = std::result::Result<T, SshDirectoryError>;
+
+fn has_forgeable_character(value: &str) -> bool {
+    value
+        .chars()
+        .any(|character| character.is_control() || BIDIRECTIONAL_CONTROLS.contains(&character))
+}
+
+fn has_traversable_component(body: &str) -> bool {
+    body.is_empty()
+        || body
+            .split(PATH_SEPARATOR)
+            .any(|part| part.is_empty() || part == CURRENT_COMPONENT || part == PARENT_COMPONENT)
+}
+
+pub fn is_browsable_remote_path(value: &str) -> bool {
+    if value.is_empty()
+        || value.len() > MAX_REMOTE_DIRECTORY_PATH_BYTES
+        || has_forgeable_character(value)
+    {
+        return false;
+    }
+    if value == REMOTE_HOME_ALIAS || value == ROOT_DIRECTORY {
+        return true;
+    }
+    match value.strip_prefix(REMOTE_HOME_PREFIX) {
+        Some(body) => !has_traversable_component(body),
+        None => match value.strip_prefix(ROOT_DIRECTORY) {
+            Some(body) => !has_traversable_component(body),
+            None => false,
+        },
+    }
+}
+
+pub fn is_absolute_remote_path(value: &str) -> bool {
+    value.starts_with(ROOT_DIRECTORY) && is_browsable_remote_path(value)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteEntryKind {
+    Directory,
+    File,
+    Symlink,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDirectoryEntry {
+    pub name: String,
+    pub kind: RemoteEntryKind,
+    pub is_git_repository: bool,
+}
+impl RemoteDirectoryEntry {
+    pub fn is_valid_name(name: &str) -> bool {
+        !name.is_empty()
+            && name.len() <= MAX_REMOTE_ENTRY_NAME_BYTES
+            && name != CURRENT_COMPONENT
+            && name != PARENT_COMPONENT
+            && !name.contains(PATH_SEPARATOR)
+            && !has_forgeable_character(name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDirectoryListing {
+    pub schema_version: u16,
+    pub path: String,
+    pub entries: Vec<RemoteDirectoryEntry>,
+    pub truncated: bool,
+}
+impl RemoteDirectoryListing {
+    pub fn new(
+        path: String,
+        entries: Vec<RemoteDirectoryEntry>,
+        truncated: bool,
+    ) -> DirectoryResult<Self> {
+        if !is_absolute_remote_path(&path)
+            || entries.len() > MAX_REMOTE_DIRECTORY_ENTRIES
+            || entries.iter().any(|entry| !RemoteDirectoryEntry::is_valid_name(&entry.name))
+        {
+            return Err(SshDirectoryError::MalformedOutput);
+        }
+        Ok(Self { schema_version: REMOTE_DIRECTORY_SCHEMA_VERSION, path, entries, truncated })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", try_from = "WireDirectoryRequest")]
+pub struct RemoteDirectoryRequest {
+    schema_version: u16,
+    host: String,
+    user: Option<String>,
+    port: u16,
+    path: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireDirectoryRequest {
+    schema_version: u16,
+    host: String,
+    user: Option<String>,
+    port: u16,
+    path: String,
+}
+impl TryFrom<WireDirectoryRequest> for RemoteDirectoryRequest {
+    type Error = SshDirectoryError;
+    fn try_from(wire: WireDirectoryRequest) -> DirectoryResult<Self> {
+        if wire.schema_version != REMOTE_DIRECTORY_SCHEMA_VERSION {
+            return Err(invalid_request("schemaVersion"));
+        }
+        if !ssh_label(&wire.host, HOST_BYTES) {
+            return Err(invalid_request("host"));
+        }
+        if wire.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
+            return Err(invalid_request("user"));
+        }
+        if wire.port == 0 {
+            return Err(invalid_request("port"));
+        }
+        if !is_browsable_remote_path(&wire.path) {
+            return Err(invalid_request("path"));
+        }
+        Ok(Self {
+            schema_version: wire.schema_version,
+            host: wire.host,
+            user: wire.user,
+            port: wire.port,
+            path: wire.path,
+        })
+    }
+}
+impl RemoteDirectoryRequest {
+    pub fn new(
+        host: String,
+        user: Option<String>,
+        port: u16,
+        path: String,
+    ) -> DirectoryResult<Self> {
+        Self::try_from(WireDirectoryRequest {
+            schema_version: REMOTE_DIRECTORY_SCHEMA_VERSION,
+            host,
+            user,
+            port,
+            path,
+        })
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+fn invalid_request(field: &'static str) -> SshDirectoryError {
+    SshDirectoryError::InvalidRequest { field }
 }

@@ -1,3 +1,4 @@
+use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
 use crate::Cancellation;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
@@ -261,31 +262,7 @@ fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Resu
     let known_hosts = config.known_hosts.to_str().ok_or_else(|| invalid("known_hosts"))?;
     let mut command = Command::new(&config.ssh_binary);
     command
-        .args([
-            "-F",
-            "/dev/null",
-            "-T",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "UpdateHostKeys=no",
-            "-o",
-            "ForwardAgent=no",
-            "-o",
-            "ForwardX11=no",
-            "-o",
-            "ControlMaster=no",
-            "-o",
-            "ControlPath=none",
-            "-o",
-            "PermitLocalCommand=no",
-            "-o",
-            "RemoteCommand=none",
-            "-o",
-            "ForkAfterAuthentication=no",
-        ])
+        .args(HARDENED_SSH_ARGUMENTS)
         .arg("-o")
         .arg(format!("UserKnownHostsFile={known_hosts}"))
         .arg("-p")

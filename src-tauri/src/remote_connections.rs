@@ -4,18 +4,21 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
-    Cancellation, ClientInvalidations, OwnedRemoteDaemon, RemoteClient, SshTunnel,
+    Cancellation, ClientInvalidations, OwnedRemoteDaemon, RemoteClient, SshDirectoryConfig,
+    SshTunnel, REMOTE_DIRECTORY_LISTING_LIMIT,
 };
 use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
+    SshDirectoryError,
 };
 use shared_types::remote_connect::{
-    RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason,
-    RemoteRepositoryEvent, SshConfigHosts, REMOTE_REPOSITORY_EVENT,
+    RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing,
+    RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent, SshConfigHosts,
+    REMOTE_REPOSITORY_EVENT,
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
@@ -25,6 +28,8 @@ use crate::error::{IpcError, IpcErrorCode};
 
 const MAX_CONNECTIONS: usize = 16;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
+pub const REMOTE_KNOWN_HOSTS_FILE_NAME: &str = "remote_known_hosts";
+const APP_DATA_UNRESOLVED: &str = "the application data directory could not be resolved";
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
@@ -604,6 +609,33 @@ pub async fn list_ssh_config_hosts() -> Result<SshConfigHosts, IpcError> {
             remote_connect: None,
         })?
         .map_err(ssh_config_ipc_error)
+}
+
+fn ssh_directory_ipc_error(error: SshDirectoryError) -> IpcError {
+    IpcError {
+        code: IpcErrorCode::RemoteDirectory,
+        message: error.to_string(),
+        remote_connect: None,
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_remote_directory(
+    app: tauri::AppHandle,
+    request: RemoteDirectoryRequest,
+) -> Result<RemoteDirectoryListing, IpcError> {
+    let data_directory = app.path().app_data_dir().map_err(|_| IpcError {
+        code: IpcErrorCode::RemoteDirectory,
+        message: APP_DATA_UNRESOLVED.to_owned(),
+        remote_connect: None,
+    })?;
+    let config = SshDirectoryConfig {
+        ssh_binary: service::discover_ssh_binary()?,
+        known_hosts: data_directory.join(REMOTE_KNOWN_HOSTS_FILE_NAME),
+        timeout: REMOTE_DIRECTORY_LISTING_LIMIT,
+    };
+    providers_remote::list_remote_directory(config, &request).await.map_err(ssh_directory_ipc_error)
 }
 
 #[cfg(test)]

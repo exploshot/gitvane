@@ -57,6 +57,7 @@ pub enum IpcErrorCode {
     RemoteConnect,
     RemoteDaemonArtifactUnavailable,
     SshConfig,
+    RemoteDirectory,
     Unknown,
 }
 

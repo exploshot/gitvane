@@ -256,6 +256,9 @@ pub use remote_connect::{RemoteConnectError, RemoteConnectPhase};
 mod ssh_config;
 pub use ssh_config::SshConfigError;
 
+mod ssh_directory;
+pub use ssh_directory::SshDirectoryError;
+
 mod worker;
 pub use worker::{WorkerError, WorkerResult};
 

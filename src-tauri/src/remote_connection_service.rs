@@ -105,7 +105,7 @@ impl RemoteTransportConfig {
     }
 }
 
-fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
+pub(super) fn discover_ssh_binary() -> shared_errors::Result<PathBuf> {
     let search_path = std::env::var_os("PATH").ok_or_else(|| shared_errors::Error::Validation {
         reason: SSH_SEARCH_PATH_UNSET.to_owned(),
     })?;

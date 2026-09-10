@@ -109,10 +109,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_connections::connect,
             remote_connections::close_window,
             remote_connections::list_ssh_config_hosts,
+            remote_connections::list_remote_directory,
         ])
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
         .typ::<shared_types::remote_connect::RemoteConnectFailure>()
         .typ::<shared_types::remote_connect::SshConfigHosts>()
+        .typ::<shared_types::remote_connect::RemoteDirectoryRequest>()
+        .typ::<shared_types::remote_connect::RemoteDirectoryListing>()
 }

@@ -1,3 +1,4 @@
+use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -484,31 +485,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
         remote.push_str(&quote(argument));
     }
     let mut command = Command::new(&trust.executable);
-    command.args([
-        "-F",
-        "/dev/null",
-        "-T",
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "UpdateHostKeys=no",
-        "-o",
-        "ForwardAgent=no",
-        "-o",
-        "ForwardX11=no",
-        "-o",
-        "ControlMaster=no",
-        "-o",
-        "ControlPath=none",
-        "-o",
-        "PermitLocalCommand=no",
-        "-o",
-        "RemoteCommand=none",
-        "-o",
-        "ForkAfterAuthentication=no",
-    ]);
+    command.args(HARDENED_SSH_ARGUMENTS);
     command
         .arg("-o")
         .arg(format!("UserKnownHostsFile={known_hosts}"))
@@ -526,9 +503,6 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     Ok(command)
-}
-fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 fn path(value: &str) -> Result<()> {
     if value.len() > PATH_LIMIT

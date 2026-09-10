@@ -1,0 +1,60 @@
+#!/bin/sh
+missing_root_exit=90
+known_hosts_prefix='UserKnownHostsFile='
+stall_seconds=30
+overflow_bytes=4000000
+root=
+remote=
+for argument do
+	case "$argument" in
+	"$known_hosts_prefix"*) root=${argument#"$known_hosts_prefix"} ;;
+	esac
+	remote=$argument
+done
+root=${root%/*}
+if [ -z "$root" ] || [ ! -d "$root" ]; then
+	exit "$missing_root_exit"
+fi
+printf '%s\0' "$@" >"$root/argv"
+mode=session
+if [ -f "$root/mode" ]; then
+	mode=$(cat "$root/mode")
+fi
+case "$mode" in
+session)
+	HOME="$root/home" exec /bin/sh -c "$remote"
+	;;
+unreachable)
+	printf 'ssh: connect to host fixture.example.test port 2222: Connection refused\n' >&2
+	exit 255
+	;;
+authentication)
+	printf 'fixture-user@fixture.example.test: Permission denied (publickey).\n' >&2
+	exit 255
+	;;
+hostkey)
+	printf 'Host key verification failed.\n' >&2
+	exit 255
+	;;
+opaque)
+	printf 'ssh: a diagnostic the classifier has never seen\n' >&2
+	exit 255
+	;;
+stall)
+	sleep "$stall_seconds"
+	;;
+malformed)
+	printf 'NOT_THE_HEADER\000/tmp\000'
+	;;
+overflow)
+	printf 'GITVANE_DIR_V1@/tmp@e@f@' | tr '@' '\000'
+	yes ffffffffffffffffffffffffffffffffffffffffffffffffff | tr -d '\n' | head -c "$overflow_bytes"
+	;;
+exit*)
+	exit "${mode#exit}"
+	;;
+*)
+	exit "$missing_root_exit"
+	;;
+esac
+exit 0

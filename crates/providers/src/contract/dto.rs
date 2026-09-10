@@ -193,6 +193,7 @@ pub struct RepositorySummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteOutcome<T> {
     Confirmed(T),
+    ConfirmedWithFault { value: T, fault: String },
     Uncertain { detail: String },
 }
 
@@ -207,6 +208,7 @@ impl<T> WriteOutcome<T> {
     pub fn confirmed(&self) -> Option<&T> {
         match self {
             Self::Confirmed(value) => Some(value),
+            Self::ConfirmedWithFault { value, .. } => Some(value),
             Self::Uncertain { .. } => None,
         }
     }

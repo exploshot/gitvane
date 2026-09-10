@@ -130,7 +130,7 @@ pub fn build_diagnostic_chain<'a>(segments: impl Iterator<Item = &'a str>) -> St
 impl ErrorSignature {
     pub fn from_transport_error(error: &reqwest::Error) -> Self {
         let mut rendered = Vec::new();
-        let mut source: Option<&dyn StdError> = Some(error);
+        let mut source: Option<&dyn StdError> = error.source();
         while let Some(current) = source {
             rendered.push(current.to_string());
             source = current.source();

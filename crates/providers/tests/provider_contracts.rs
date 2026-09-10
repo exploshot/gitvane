@@ -371,6 +371,39 @@ fn a_structural_timeout_outranks_a_text_marker_carried_by_the_request_url() {
     assert_eq!(ConnectionFailure::Timeout.delivery(), WriteDelivery::Unconfirmed);
 }
 
+#[tokio::test]
+async fn a_mid_flight_failure_is_not_classified_from_the_request_url() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            drop(stream);
+        }
+    });
+    let url = format!("http://{addr}/repos/acme/dns-tls-tools/issues");
+    let error = reqwest::Client::new()
+        .get(&url)
+        .send()
+        .await
+        .expect_err("a socket closed before any response must fail the request");
+    let signature = ErrorSignature::from_transport_error(&error);
+    assert!(!signature.timeout, "no timeout occurred: {signature:?}");
+    assert!(!signature.connect, "the connection was already established: {signature:?}");
+    assert!(!signature.decode, "no response body was ever read: {signature:?}");
+    assert!(!signature.redirect, "no redirect was issued: {signature:?}");
+    assert!(
+        !signature.chain.contains("dns") && !signature.chain.contains("tls"),
+        "the classifier chain must never carry request-url text: {}",
+        signature.chain
+    );
+    assert_eq!(
+        classify_transport(&signature),
+        ConnectionFailure::Unclassified,
+        "a mid-flight failure must not be classified from marker text embedded in the request url"
+    );
+    assert_eq!(ConnectionFailure::Unclassified.delivery(), WriteDelivery::Unconfirmed);
+}
+
 #[test]
 fn an_oversized_diagnostic_segment_is_truncated_not_dropped() {
     const MARKER: &str = "connect_proxy tunnel refused";
@@ -706,6 +739,34 @@ async fn malformed_successful_write_response_is_uncertain() {
             .unwrap(),
         WriteOutcome::Uncertain { .. }
     ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_successful_write_surfaces_a_post_commit_ledger_fault_without_becoming_uncertain() {
+    let transport = ScriptedTransport::new(vec![response_with(StatusCode::CREATED, &[])]);
+    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS, RETRY_NOW_SECONDS]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                clock,
+                Arc::new(StillSleeper),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client
+        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+        .await
+        .unwrap();
+    match outcome {
+        WriteOutcome::ConfirmedWithFault { fault, .. } => {
+            assert!(
+                fault.contains(STEPPING_CLOCK_EXHAUSTED),
+                "the fault must name the failed lookup, got {fault}"
+            );
+        }
+        other => panic!("a delivered write must still surface as successful, got {other:?}"),
+    }
     transport.assert_exhausted(1);
 }
 

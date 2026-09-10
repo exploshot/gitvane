@@ -10,7 +10,6 @@ pub mod refresh;
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -93,6 +92,17 @@ impl TransportFault {
 }
 
 pub type TransportResult = std::result::Result<HttpResponse, TransportFault>;
+
+struct Attempted {
+    response: HttpResponse,
+    post_commit_fault: Option<Error>,
+}
+
+impl Attempted {
+    fn clean(response: HttpResponse) -> Self {
+        Self { response, post_commit_fault: None }
+    }
+}
 
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
 
@@ -181,7 +191,6 @@ pub struct ApiClient {
     clock: Arc<dyn Clock>,
     sleeper: Arc<dyn Sleeper>,
     jitter: Arc<dyn Jitter>,
-    post_commit_ledger_faults: AtomicU64,
 }
 
 impl ApiClient {
@@ -194,12 +203,7 @@ impl ApiClient {
             clock: Arc::new(SystemClock),
             sleeper: Arc::new(TokioSleeper),
             jitter: Arc::new(SystemJitter),
-            post_commit_ledger_faults: AtomicU64::new(0),
         })
-    }
-
-    pub fn post_commit_ledger_fault_count(&self) -> u64 {
-        self.post_commit_ledger_faults.load(Ordering::Relaxed)
     }
 
     pub fn with_retry_environment(
@@ -323,16 +327,17 @@ impl ApiClient {
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
         }
-        let response = match self.attempt(Method::POST, url, Some(bytes)).await {
-            Ok(response) => response,
+        let attempted = match self.attempt(Method::POST, url, Some(bytes)).await {
+            Ok(attempted) => attempted,
             Err(refused) => return write_outcome_for(refused),
         };
+        let response = attempted.response;
         if status_delivery(response.status) == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
         self.check_status(&response)?;
         match decode_response(&response) {
-            Ok(value) => Ok(WriteOutcome::Confirmed(value)),
+            Ok(value) => Ok(confirmed_outcome(value, attempted.post_commit_fault)),
             Err(error) => {
                 Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") })
             }
@@ -345,7 +350,10 @@ impl ApiClient {
         url: Url,
         body: Option<Vec<u8>>,
     ) -> Result<HttpResponse> {
-        self.attempt(method, url, body).await.map_err(|refused| refused.error)
+        self.attempt(method, url, body)
+            .await
+            .map(|attempted| attempted.response)
+            .map_err(|refused| refused.error)
     }
 
     async fn attempt(
@@ -353,7 +361,7 @@ impl ApiClient {
         method: Method,
         url: Url,
         body: Option<Vec<u8>>,
-    ) -> std::result::Result<HttpResponse, RefusedCall> {
+    ) -> std::result::Result<Attempted, RefusedCall> {
         let mut schedule =
             RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
         let provider = self.scope().instance().kind().label().to_string();
@@ -404,22 +412,18 @@ impl ApiClient {
             };
             delivery = status_delivery(response.status);
             if response.status.is_success() {
-                match self.observe_delivery(response.status, &response.headers) {
-                    Ok(_) => {}
-                    Err(_) => {
-                        self.post_commit_ledger_faults.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-                return Ok(response);
+                let post_commit_fault =
+                    self.observe_delivery(response.status, &response.headers).err();
+                return Ok(Attempted { response, post_commit_fault });
             }
             let verdict = self
                 .observe_delivery(response.status, &response.headers)
                 .map_err(|error| refused(error, delivery))?;
             let Some(failure) = classify_status(response.status, &response.headers) else {
-                return Ok(response);
+                return Ok(Attempted::clean(response));
             };
             if !failure.retryable() {
-                return Ok(response);
+                return Ok(Attempted::clean(response));
             }
             let advice = match verdict.status {
                 RateLimitStatus::Limited { retry_in_seconds, clamped, .. } => {
@@ -437,7 +441,7 @@ impl ApiClient {
                 Err(error) => return Err(refused(error, delivery)),
                 Ok(RetryDecision::Retry { .. }) => continue,
                 Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat }) => {
-                    return Ok(response);
+                    return Ok(Attempted::clean(response));
                 }
                 Ok(RetryDecision::GiveUp { reason }) => {
                     let mut detail = reason.detail().to_string();
@@ -552,6 +556,13 @@ fn write_outcome_for(refused: RefusedCall) -> Result<WriteOutcome<Value>> {
         WriteDelivery::NeverSent | WriteDelivery::Rejected | WriteDelivery::Answered => {
             Err(refused.error)
         }
+    }
+}
+
+fn confirmed_outcome(value: Value, post_commit_fault: Option<Error>) -> WriteOutcome<Value> {
+    match post_commit_fault {
+        Some(error) => WriteOutcome::ConfirmedWithFault { value, fault: error.to_string() },
+        None => WriteOutcome::Confirmed(value),
     }
 }
 

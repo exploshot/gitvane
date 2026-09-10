@@ -1164,6 +1164,11 @@ fn receipt<T>(
             receipt_id: Some(id(value)),
             detail: "The provider confirmed the review.".into(),
         },
+        domain::WriteOutcome::ConfirmedWithFault { value, fault } => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: Some(id(value)),
+            detail: format!("The provider confirmed the review; {fault}"),
+        },
         domain::WriteOutcome::Uncertain { detail } => {
             ProviderReviewReceipt { confirmed: false, receipt_id: None, detail }
         }

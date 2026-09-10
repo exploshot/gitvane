@@ -442,6 +442,12 @@ pub(crate) fn map_write<T>(
                 Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") })
             }
         },
+        WriteOutcome::ConfirmedWithFault { value, fault } => match parse(&value) {
+            Ok(value) => Ok(WriteOutcome::ConfirmedWithFault { value, fault }),
+            Err(error) => {
+                Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") })
+            }
+        },
         WriteOutcome::Uncertain { detail } => Ok(WriteOutcome::Uncertain { detail }),
     }
 }

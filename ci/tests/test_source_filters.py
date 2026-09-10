@@ -57,9 +57,9 @@ class SourceFilters(unittest.TestCase):
     def test_ci_regressions_are_in_the_full_gate_and_scoped_command(self):
         source = CI_SOURCE.read_text()
         body = ts_source.function_body(source, ts_source.VERIFY_SIGNATURE)
-        lanes = re.findall(r"name: '([^']+)', run: \(\) => this\.(\w+)\(source, runId\)", body)
-        self.assertGreater(len(lanes), 0)
-        self.assertIn(('ciTests', 'ciTests'), lanes)
+        runners = ts_source.lane_runners(body)
+        self.assertGreater(len(runners), 0)
+        self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId)')
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)
         self.assertIn('ci/src/index.ts', includes)

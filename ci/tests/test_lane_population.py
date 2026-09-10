@@ -163,27 +163,28 @@ class LaneWiring(unittest.TestCase):
         self.assertIn(f"const MUSL_LINT_TARGET = '{MUSL_LINT_TARGET}'", self.text)
 
     def test_the_full_gate_runs_the_schema_drift_lane(self):
-        lanes = re.findall(r"name: '([^']+)', run: \(\) => this\.(\w+)\(source, runId\)", self.text)
-        self.assertGreater(len(lanes), 0)
-        self.assertIn(('sqlSchema', 'sqlSchemaCheck'), lanes)
+        body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
+        runners = ts_source.lane_runners(body)
+        self.assertGreater(len(runners), 0)
+        self.assertEqual(runners.get('sqlSchema'), 'this.sqlSchemaCheck(source, runId)')
 
     def test_every_verify_lane_is_run_id_threaded(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
-        pushed_lanes = re.findall(r"name: '([^']+)'", body)
-        self.assertGreater(len(pushed_lanes), 0)
+        names = ts_source.lane_names(ROOT)
+        self.assertGreater(len(names), 0)
+        runners = ts_source.lane_runners(body)
+        self.assertGreater(len(runners), 0)
+        self.assertEqual(set(runners), set(names))
         self.assertIn(
             'let rust = this.withLaneRunId(this.rustToolchainContainer(source), runId)',
             body,
         )
-        threaded_lanes = re.findall(
-            r"name: '([^']+)', run: \(\) => this\.\w+\(source, runId\)", body,
-        )
-        threaded_lanes.append('rust')
-        self.assertGreater(len(threaded_lanes), 0)
-        self.assertGreaterEqual(len(pushed_lanes), len(threaded_lanes))
-        for lane in pushed_lanes:
-            with self.subTest(lane=lane):
-                self.assertIn(lane, threaded_lanes)
+        self.assertEqual(runners.get('rust'), 'rust.stdout()')
+        for name, expression in runners.items():
+            if name == 'rust':
+                continue
+            with self.subTest(lane=name):
+                self.assertRegex(expression, r'^this\.\w+\(source, runId\)$')
 
     def test_make_lint_runs_the_musl_clippy_lane(self):
         makefile = (ROOT / 'Makefile').read_text()
@@ -203,7 +204,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIsNotNone(includes)
         mounted = includes.group(1)
         required = ['tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs',
-                    'ci/tests/**', 'ci/src/index.ts', 'Makefile']
+                    'ci/tests/**', 'ci/src/index.ts', 'ci/src/verify-lane-names.ts', 'Makefile']
         for path in required:
             with self.subTest(path=path):
                 self.assertIn(f"'{path}'", mounted)

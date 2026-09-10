@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
-// Live-host acceptance for NGG-241/NGG-242. Every test is #[ignore] so the
-// normal gate never runs it; run with --ignored --test-threads=1 against a
-// real guest named entirely by the GITVANE_LIVE_* environment contract below.
-// No test here has ever been run: NGG-267 builds the guest in parallel.
+// Live-host acceptance for NGG-241/NGG-242 (guest fixture: NGG-267).
+// Every test is #[ignore]; the normal gate never runs this file.
 
 use providers_remote::{
     connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle, RemoteClient,
@@ -18,7 +16,7 @@ use shared_types::{BranchRef, CommitNode, RepositoryStatus};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -40,6 +38,20 @@ const INVALIDATION_WAIT: Duration = Duration::from_secs(15);
 const BURST_QUIET_WINDOW: Duration = Duration::from_millis(750);
 const MAX_BURST_FILES: usize = 500;
 const MIN_BURST_FILES: usize = 200;
+// Mirrors repository_watch.rs:19 REMOTE_COALESCE_INTERVAL (private there).
+const REMOTE_COALESCE_INTERVAL: Duration = Duration::from_millis(50);
+// SSH/network scheduling jitter beyond the ideal coalescing-window count.
+const BURST_COALESCE_SLACK_WINDOWS: u32 = 3;
+
+const STATUS_DIRTY_MODIFIED_FILE: &str = "f.txt";
+const STATUS_DIRTY_STAGED_FILE: &str = "corpus/file-1.txt";
+const STATUS_DIRTY_UNTRACKED_FILE: &str = "live-remote-untracked.txt";
+const EXPECTED_STATUS_FLOOR: usize = 3;
+// tools/remote-vm/vm FIXTURE_TAG; peeled via `show-ref -d`'s `^{}` line.
+const FIXTURE_ANNOTATED_TAG_REF: &str = "refs/tags/v1.0.0";
+
+const STAGE_LEFTOVER_PATTERN: &str = "^\\.gitvane-stage-";
+const STAGE_LEFTOVER_CONTROL_NAME: &str = ".gitvane-stage-live-remote-control";
 
 struct LiveEnv {
     host: String,
@@ -97,15 +109,6 @@ fn discover_ssh_binary() -> PathBuf {
     panic!("live_remote: no executable `ssh` was found on PATH={path_var:?}");
 }
 
-struct AgentGuard {
-    pid: u32,
-}
-impl Drop for AgentGuard {
-    fn drop(&mut self) {
-        let _reaped = std::process::Command::new("kill").arg(self.pid.to_string()).status();
-    }
-}
-
 fn parse_agent_line(output: &str, name: &str) -> String {
     output
         .lines()
@@ -114,10 +117,16 @@ fn parse_agent_line(output: &str, name: &str) -> String {
         .to_owned()
 }
 
-// Production ssh spawns (ssh_probe/ssh_staging/ssh_tunnel/ssh_launcher.rs) pin
-// `-F /dev/null` and never take an identity file, so GITVANE_LIVE_SSH_KEY can
-// only reach them through an ambient ssh-agent. See NGG-241.
-fn load_identity(key: &Path) -> AgentGuard {
+static IDENTITY_LOADED: OnceLock<()> = OnceLock::new();
+
+// Production ssh spawns pin `-F /dev/null`, no identity file, so the key
+// reaches them only via an ambient agent: one process-wide OnceLock, never
+// torn down, so concurrent tests can't clobber or kill each other's. NGG-241.
+fn ensure_identity_loaded(key: &Path) {
+    IDENTITY_LOADED.get_or_init(|| load_identity_once(key));
+}
+
+fn load_identity_once(key: &Path) {
     let output = std::process::Command::new("ssh-agent")
         .arg("-s")
         .output()
@@ -127,12 +136,8 @@ fn load_identity(key: &Path) -> AgentGuard {
     }
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let sock = parse_agent_line(&text, "SSH_AUTH_SOCK");
-    let pid_text = parse_agent_line(&text, "SSH_AGENT_PID");
-    let pid: u32 = pid_text.parse().unwrap_or_else(|error| {
-        panic!("live_remote: SSH_AGENT_PID={pid_text:?} not numeric: {error}")
-    });
-    // Safety: called once at the start of each live test, before any child
-    // ssh process is spawned by this test or by the crate under test.
+    // Safety: runs at most once per process (OnceLock), before any child ssh
+    // process spawned by this suite or the crate under test reads the var.
     unsafe {
         std::env::set_var("SSH_AUTH_SOCK", &sock);
     }
@@ -144,7 +149,6 @@ fn load_identity(key: &Path) -> AgentGuard {
     if !added.success() {
         panic!("live_remote: `ssh-add {key:?}` exited with {added:?}");
     }
-    AgentGuard { pid }
 }
 
 fn shell_quote(value: &str) -> String {
@@ -200,6 +204,38 @@ async fn ssh_git(env: &LiveEnv, ssh_binary: &Path, args: &str) -> String {
     ssh_exec(env, ssh_binary, &remote).await
 }
 
+// NGG-241 (M9): populates a modified-tracked, staged, and untracked path so
+// the status ground-truth comparison exercises a non-empty set.
+async fn dirty_status_fixture(env: &LiveEnv, ssh_binary: &Path) {
+    let command = format!(
+        "cd {repo} && echo gitvane-live-remote-dirty >> {modified} && printf x >> {staged} \
+         && git add -- {staged} && printf x > {untracked}",
+        repo = shell_quote(&env.repo_path),
+        modified = shell_quote(STATUS_DIRTY_MODIFIED_FILE),
+        staged = shell_quote(STATUS_DIRTY_STAGED_FILE),
+        untracked = shell_quote(STATUS_DIRTY_UNTRACKED_FILE),
+    );
+    ssh_exec(env, ssh_binary, &command).await;
+}
+
+async fn restore_status_fixture(env: &LiveEnv, ssh_binary: &Path) {
+    let command = format!(
+        "cd {repo} && git checkout HEAD -- {modified} {staged} && rm -f {untracked}",
+        repo = shell_quote(&env.repo_path),
+        modified = shell_quote(STATUS_DIRTY_MODIFIED_FILE),
+        staged = shell_quote(STATUS_DIRTY_STAGED_FILE),
+        untracked = shell_quote(STATUS_DIRTY_UNTRACKED_FILE),
+    );
+    ssh_exec(env, ssh_binary, &command).await;
+}
+
+// NGG-241 (L14): count of `~/.gitvane-stage-*` leftovers, positive-controlled
+// by the caller before it is trusted to detect a real one.
+async fn count_stage_leftovers(env: &LiveEnv, ssh_binary: &Path) -> String {
+    ssh_exec(env, ssh_binary, &format!("ls -a ~ | grep -c '{STAGE_LEFTOVER_PATTERN}' || true"))
+        .await
+}
+
 fn verify_artifacts(bundle: &Path) -> Vec<Arc<VerifiedDaemonArtifact>> {
     let mut artifacts = Vec::new();
     let mut mismatches = Vec::new();
@@ -252,6 +288,11 @@ fn connect_config(
         limits: TransportLimits::default(),
     }
 }
+
+// NGG-241: serializes the tests that read or mutate the shared fixture repo
+// (production_connect_path_*, external_git_commit_*, burst_of_*) so they can
+// never interleave, however the suite is invoked.
+static FIXTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn parse_show_ref(output: &str) -> BTreeMap<String, String> {
     let mut refs = BTreeMap::new();
@@ -354,10 +395,11 @@ async fn shutdown_parts(parts: RemoteConnectionParts<RepositoryOperation, Reposi
 #[ignore]
 async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_ground_truth() {
     let env = live_env();
-    let _agent = load_identity(&env.ssh_key);
+    ensure_identity_loaded(&env.ssh_key);
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
+    let _fixture = FIXTURE_LOCK.lock().await;
 
     let staging = SshStagingConfig {
         ssh_binary: ssh_binary.clone(),
@@ -400,8 +442,18 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
             panic!("live_remote: rev-list --count HEAD was not a usize: {error}")
         });
     let expected_refs = parse_show_ref(&ssh_git(&env, &ssh_binary, "show-ref -d").await);
+
+    dirty_status_fixture(&env, &ssh_binary).await;
     let expected_status_paths =
         parse_porcelain_paths(&ssh_git(&env, &ssh_binary, "status --porcelain").await);
+    assert!(
+        expected_status_paths.len() >= EXPECTED_STATUS_FLOOR,
+        "live_remote: expected_status_paths ground truth has {} entries, need >= \
+         {EXPECTED_STATUS_FLOOR} (dirty_status_fixture creates exactly {EXPECTED_STATUS_FLOOR}: \
+         a modified tracked file, a staged file, and an untracked file); an empty ground truth \
+         must never satisfy the comparison below",
+        expected_status_paths.len()
+    );
 
     let client =
         owned.client().unwrap_or_else(|error| panic!("live_remote: client() failed: {error:?}"));
@@ -463,6 +515,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         actual_status_paths, expected_status_paths,
         "live_remote: status entry paths differ from `git status --porcelain` ground truth"
     );
+    restore_status_fixture(&env, &ssh_binary).await;
 
     let (result, _elapsed) = typed_read(client, &grant, ReadOperation::Branches {}).await;
     let branches = expect_branches(result);
@@ -470,6 +523,23 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         !branches.is_empty(),
         "live_remote: list_branches must be non-empty for a populated fixture repo"
     );
+
+    let actual_head_refs: BTreeSet<&str> = branches
+        .iter()
+        .map(|branch| branch.full_name.as_str())
+        .filter(|full_name| full_name.starts_with("refs/heads/"))
+        .collect();
+    let expected_head_refs: BTreeSet<&str> = expected_refs
+        .keys()
+        .map(String::as_str)
+        .filter(|full_name| full_name.starts_with("refs/heads/"))
+        .collect();
+    assert_eq!(
+        actual_head_refs, expected_head_refs,
+        "live_remote: list_branches refs/heads/* {actual_head_refs:?} != \
+         `git show-ref` ground truth {expected_head_refs:?} (a dropped or extra branch)"
+    );
+
     for branch in &branches {
         let expected_sha = expected_refs.get(&branch.full_name);
         assert_eq!(
@@ -482,6 +552,28 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
         );
     }
 
+    let expected_tag_commit = expected_refs.get(FIXTURE_ANNOTATED_TAG_REF).unwrap_or_else(|| {
+        panic!(
+            "live_remote: ground truth `git show-ref -d` did not resolve \
+             {FIXTURE_ANNOTATED_TAG_REF}; cannot prove the ^{{}} peel precedence"
+        )
+    });
+    let Some(tag_branch) =
+        branches.iter().find(|branch| branch.full_name == FIXTURE_ANNOTATED_TAG_REF)
+    else {
+        panic!(
+            "live_remote: list_branches dropped the annotated tag {FIXTURE_ANNOTATED_TAG_REF}; \
+             the ^{{}} peel path in parse_show_ref/collect_tags is unexercised"
+        );
+    };
+    assert_eq!(
+        tag_branch.target_sha.as_str(),
+        expected_tag_commit.as_str(),
+        "live_remote: list_branches reports {FIXTURE_ANNOTATED_TAG_REF} target_sha {} but \
+         `git show-ref -d`'s peeled commit is {expected_tag_commit}",
+        tag_branch.target_sha
+    );
+
     let parts = owned.into_parts().unwrap_or_else(|error| {
         panic!("live_remote: into_parts() failed after assertions: {error:?}")
     });
@@ -492,7 +584,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
 #[ignore]
 async fn killed_remote_daemon_process_ends_the_client_driver_and_a_fresh_connect_recovers() {
     let env = live_env();
-    let _agent = load_identity(&env.ssh_key);
+    ensure_identity_loaded(&env.ssh_key);
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
@@ -519,15 +611,36 @@ async fn killed_remote_daemon_process_ends_the_client_driver_and_a_fresh_connect
         "live_remote: daemon must be observed running before it is killed"
     );
 
-    // NGG-241 item 13: production has no persistent install and no auto-
-    // redeploy loop yet, so "self-healing" here is the actual exposed
-    // behavior: the driver ends, and a fresh connect_owned_remote recovers.
-    ssh_exec(&env, &ssh_binary, "pkill -f 'gitvane-daemon --serve-owned'").await;
+    // No persistent install or auto-redeploy yet, so this proves the actual
+    // behavior: driver ends, fresh connect recovers. Killed by THIS daemon's
+    // unique runtime dir (socket_path), never a blanket pattern. NGG-241/M7.
+    let socket_path = daemon.socket_path().to_owned();
+    let Some(runtime_directory) = Path::new(&socket_path).parent().and_then(Path::to_str) else {
+        panic!("live_remote: daemon socket_path {socket_path:?} had no parent directory");
+    };
+    // Verified against ssh_launcher.rs command(): the remote command is
+    // `exec '<path>' --serve-owned '<runtime_directory>'`, so this substring
+    // is genuinely the daemon's argv shape, not guessed.
+    let kill_pattern = format!("--serve-owned {runtime_directory}");
+    let quoted_pattern = shell_quote(&kill_pattern);
+    // `--` stops pkill/pgrep from parsing the leading `--serve-owned` as an
+    // option of their own (that bug produced pgrep(1) usage text on the VM).
+    let pre_kill_matches =
+        ssh_exec(&env, &ssh_binary, &format!("pgrep -f -- {quoted_pattern} | wc -l")).await;
+    assert_ne!(
+        pre_kill_matches, "0",
+        "live_remote: pgrep -f -- {kill_pattern:?} matched no remote process before the kill; \
+         the scoped pattern is wrong, not the daemon's liveness"
+    );
+    ssh_exec(&env, &ssh_binary, &format!("pkill -f -- {quoted_pattern}")).await;
 
     match tokio::time::timeout(Duration::from_secs(30), daemon.wait_for_exit()).await {
         Ok(Ok(code)) => println!("live_remote: killed daemon observed exit code {code:?}"),
         Ok(Err(error)) => panic!("live_remote: wait_for_exit failed after kill: {error:?}"),
-        Err(_) => panic!("live_remote: daemon.is_running() stayed true 30s after the remote kill"),
+        Err(_) => panic!(
+            "live_remote: pgrep confirmed a live match before the kill, but \
+             daemon.is_running() stayed true 30s after pkill signaled it"
+        ),
     }
     assert!(
         !daemon.is_running(),
@@ -580,7 +693,7 @@ async fn killed_remote_daemon_process_ends_the_client_driver_and_a_fresh_connect
 #[ignore]
 async fn each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_cannot_block_recovery() {
     let env = live_env();
-    let _agent = load_identity(&env.ssh_key);
+    ensure_identity_loaded(&env.ssh_key);
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
@@ -597,11 +710,20 @@ async fn each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_canno
         .unwrap_or_else(|error| panic!("live_remote: into_parts() failed: {error:?}"));
     shutdown_parts(parts).await;
 
+    // NGG-241 (L14): prove the detector can detect before trusting a zero.
+    ssh_exec(&env, &ssh_binary, &format!("mkdir -p ~/{STAGE_LEFTOVER_CONTROL_NAME}")).await;
+    let control_count = count_stage_leftovers(&env, &ssh_binary).await;
+    assert_eq!(
+        control_count, "1",
+        "live_remote: leftover-stage detector failed its positive control: expected exactly 1 \
+         match for ~/{STAGE_LEFTOVER_CONTROL_NAME}, got {control_count}"
+    );
+    ssh_exec(&env, &ssh_binary, &format!("rmdir ~/{STAGE_LEFTOVER_CONTROL_NAME}")).await;
+
     // ssh_bootstrap.rs supervise_prepared calls StagedDaemon::cleanup() right
     // after a successful launch, so no `.gitvane-stage-*` directory nor a
     // fixed `~/.gitvane/bin/gitvane-daemon` install should survive a session.
-    let leftovers =
-        ssh_exec(&env, &ssh_binary, "ls -a ~ | grep -c '^\\.gitvane-stage-' || true").await;
+    let leftovers = count_stage_leftovers(&env, &ssh_binary).await;
     assert_eq!(
         leftovers, "0",
         "live_remote: expected no leftover .gitvane-stage-* directory after a clean session, found {leftovers}"
@@ -634,10 +756,11 @@ async fn each_connect_reprovisions_from_scratch_so_a_deleted_daemon_binary_canno
 async fn external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_prints_delivery_latency(
 ) {
     let env = live_env();
-    let _agent = load_identity(&env.ssh_key);
+    ensure_identity_loaded(&env.ssh_key);
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
+    let _fixture = FIXTURE_LOCK.lock().await;
 
     let config = connect_config(&env, &ssh_binary, &artifacts);
     let owned = connect_owned_remote::<RepositoryOperation, RepositoryResult>(config, intent)
@@ -692,10 +815,11 @@ async fn external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_pri
 #[ignore]
 async fn burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalidations() {
     let env = live_env();
-    let _agent = load_identity(&env.ssh_key);
+    ensure_identity_loaded(&env.ssh_key);
     let ssh_binary = discover_ssh_binary();
     let artifacts = verify_artifacts(&env.daemon_bundle);
     let intent = intent_for(&env);
+    let _fixture = FIXTURE_LOCK.lock().await;
 
     let tracked = ssh_git(&env, &ssh_binary, "ls-files").await;
     let tracked: Vec<&str> = tracked.lines().collect();
@@ -725,7 +849,16 @@ async fn burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalida
     let script: String =
         burst_files.iter().map(|file| format!("printf x >> {} ; ", shell_quote(file))).collect();
     let remote_command = format!("cd {} && {script}", shell_quote(&env.repo_path));
+    let burst_started = Instant::now();
     ssh_exec(&env, &ssh_binary, &remote_command).await;
+    let burst_duration = burst_started.elapsed();
+
+    // NGG-241 (M8): bound by coalescing windows the burst could span, not
+    // file count. +1 covers the landing window; BURST_COALESCE_SLACK_WINDOWS
+    // is SSH/scheduler jitter on top of that ideal count.
+    let ideal_windows =
+        burst_duration.as_millis() / REMOTE_COALESCE_INTERVAL.as_millis().max(1) + 1;
+    let max_expected_events = ideal_windows as u32 + BURST_COALESCE_SLACK_WINDOWS;
 
     let mut events = Vec::new();
     loop {
@@ -736,23 +869,26 @@ async fn burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalida
             }
             Err(_) => break,
         }
-        if events.len() > burst_size {
+        if events.len() as u32 > max_expected_events {
             panic!(
-                "live_remote: received more invalidations ({}) than edited files ({burst_size}); \
-                 coalescing is not working",
+                "live_remote: received more invalidations ({}) than the coalescing bound \
+                 {max_expected_events} for a {burst_duration:?} burst; coalescing is not working",
                 events.len()
             );
         }
     }
     println!(
-        "live_remote: burst of {burst_size} tracked-file edits coalesced into {} invalidation(s) \
-         (50ms remote debounce, NGG-242)",
+        "live_remote: burst of {burst_size} tracked-file edits over {burst_duration:?} coalesced \
+         into {} invalidation(s), bound={max_expected_events} \
+         ({REMOTE_COALESCE_INTERVAL:?} remote debounce, NGG-242)",
         events.len()
     );
     assert!(!events.is_empty(), "live_remote: the burst must produce at least one invalidation");
     assert!(
-        events.len() < burst_size,
-        "live_remote: {} invalidations for {burst_size} edited files is not bounded coalescing",
+        (events.len() as u32) <= max_expected_events,
+        "live_remote: {} invalidations for a {burst_duration:?} burst exceeds the coalescing \
+         bound {max_expected_events} (= burst_duration / {REMOTE_COALESCE_INTERVAL:?} + 1 + \
+         {BURST_COALESCE_SLACK_WINDOWS} slack windows)",
         events.len()
     );
 

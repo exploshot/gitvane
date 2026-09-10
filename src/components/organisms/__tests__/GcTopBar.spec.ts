@@ -264,6 +264,23 @@ describe('repository source control', () => {
     expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).not.toBeNull()
   })
 
+  // see NGG-244: repo-source.group (GcTopBar.vue:35) carries overflow-hidden
+  // deliberately, to clip the split control's rounded corners - that same
+  // overflow-hidden used to clip the dropdown panel itself, painting it
+  // inside the 36px button bar. The group must keep clipping its own
+  // corners while the panel, walked from the live DOM, is not its descendant.
+  it('keeps repo-source.group clipping its own corners while the dropdown panel renders outside it', async () => {
+    const { wrapper } = setup()
+    await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    const panel = document.querySelector<HTMLElement>(REPO_SOURCE_MENU_PANEL_SELECTOR)
+    if (panel === null) throw new Error('panel is not rendered')
+    const group = wrapper.get('[data-ui="repo-source.group"]').element
+    expect(group.classList.contains('overflow-hidden')).toBe(true)
+    expect(group.contains(panel)).toBe(false)
+    expect(panel.parentElement).toBe(document.body)
+  })
+
   it('closes the dropdown menu when the remote entry is activated', async () => {
     const { wrapper } = setup()
     await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')

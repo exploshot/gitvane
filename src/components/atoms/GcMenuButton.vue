@@ -18,15 +18,33 @@ const open = ref(false)
 const trigger = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const panelId = `gc-menu-button-${useId()}`
+const panelTop = ref(0)
+const panelLeft = ref<number | null>(null)
+const panelRight = ref<number | null>(null)
 
 function menuItems(): HTMLElement[] {
   return focusableWithin(panel.value)
+}
+
+function place(): void {
+  const anchor = trigger.value
+  if (anchor === null) return
+  const rect = anchor.getBoundingClientRect()
+  panelTop.value = rect.bottom
+  if (props.align === 'end') {
+    panelRight.value = window.innerWidth - rect.right
+    panelLeft.value = null
+    return
+  }
+  panelLeft.value = rect.left
+  panelRight.value = null
 }
 
 function removeListeners(): void {
   document.removeEventListener('pointerdown', onOutside)
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', dismiss)
+  document.removeEventListener('scroll', dismiss, true)
 }
 
 function dismiss(): void { close() }
@@ -91,10 +109,12 @@ function onKeydown(event: KeyboardEvent): void {
 
 async function show(): Promise<void> {
   if (props.disabled || open.value) return
+  place()
   open.value = true
   document.addEventListener('pointerdown', onOutside)
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', dismiss)
+  document.addEventListener('scroll', dismiss, true)
   await nextTick()
   focusAt(0)
 }
@@ -137,15 +157,22 @@ defineExpose({ close })
     >
       <slot />
     </button>
-    <div
-      v-if="open" :id="panelId" ref="panel" role="menu" tabindex="-1" :aria-label="label"
-      data-ui="menu-button.panel"
-      class="absolute top-full mt-gc-4 rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
-      :class="[panelClass, align === 'end' ? 'right-0' : 'left-0']"
-      :style="{ zIndex: CONTEXT_MENU_GEOMETRY.layer }"
-      @click.capture="onPanelClick"
-    >
-      <slot name="panel" />
-    </div>
+    <Teleport to="body">
+      <div
+        v-if="open" :id="panelId" ref="panel" role="menu" tabindex="-1" :aria-label="label"
+        data-ui="menu-button.panel"
+        class="fixed mt-gc-4 rounded-gc-6 border border-bd bg-panel p-gc-4 text-tx shadow-lg"
+        :class="panelClass"
+        :style="{
+          top: `${panelTop}px`,
+          left: panelLeft !== null ? `${panelLeft}px` : undefined,
+          right: panelRight !== null ? `${panelRight}px` : undefined,
+          zIndex: CONTEXT_MENU_GEOMETRY.layer,
+        }"
+        @click.capture="onPanelClick"
+      >
+        <slot name="panel" />
+      </div>
+    </Teleport>
   </div>
 </template>

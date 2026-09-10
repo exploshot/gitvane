@@ -130,4 +130,24 @@ describe('GcMenuButton', () => {
     await nextTick()
     expect(wrapper.find(PANEL_SELECTOR).exists()).toBe(false)
   })
+
+  // see NGG-244: the panel used to render inside its `relative inline-flex`
+  // trigger wrapper, so an ancestor with overflow-hidden (eg the topbar's
+  // repo-source.group) clipped it. Teleporting to document.body means the
+  // rendered ancestor chain, walked at runtime, has nothing between the
+  // panel and the body no app-authored ancestor can clip it.
+  it('teleports the panel straight to the document body, escaping every ancestor that could clip it', async () => {
+    const wrapper = mountMenu()
+    await open(wrapper)
+    const panel = document.querySelector<HTMLElement>(PANEL_SELECTOR)
+    if (panel === null) throw new Error('panel is not rendered')
+    const ancestors: HTMLElement[] = []
+    for (let node = panel.parentElement; node !== null; node = node.parentElement) ancestors.push(node)
+    expect(ancestors.length).toBeGreaterThan(0)
+    expect(ancestors).toContain(document.body)
+    const beforeBody = ancestors.slice(0, ancestors.indexOf(document.body))
+    expect(beforeBody).toEqual([])
+    for (const ancestor of ancestors) expect(ancestor.classList.contains('overflow-hidden')).toBe(false)
+    expect(panel.parentElement).toBe(document.body)
+  })
 })

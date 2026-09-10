@@ -538,7 +538,7 @@ pub fn resolve_configuration(
     }
     effective.rules.sort_by(|left, right| left.id.cmp(&right.id));
     effective.skills.sort_by(|left, right| left.id.cmp(&right.id));
-    effective.mcp_policy.entries.sort_by(|left, right| left.selector().cmp(&right.selector()));
+    effective.mcp_policy.entries.sort_by_key(|left| left.selector());
     effective.mcp_policy.validate()?;
     Ok(effective)
 }

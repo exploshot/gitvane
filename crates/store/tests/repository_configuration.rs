@@ -1,4 +1,4 @@
-use redb::{ReadableTable, ReadableTableMetadata, TableHandle};
+use redb::{ReadableTableMetadata, TableHandle};
 use shared_types::repository_configuration::{
     ConfigurationRule, ConfigurationScope, McpDecision, McpPolicy, McpPolicyEntry,
     RepositoryConfiguration, SkillReference, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,

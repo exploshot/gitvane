@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -108,6 +109,9 @@ def read_meta(port):
     return json.loads(path.read_text())
 
 
+QEMU_COMM_MARKER = 'qemu'
+
+
 def pid_alive(pid):
     try:
         os.kill(pid, 0)
@@ -118,11 +122,60 @@ def pid_alive(pid):
     return True
 
 
+def read_proc_comm(pid):
+    try:
+        return Path(f'/proc/{pid}/comm').read_text().strip()
+    except OSError:
+        return None
+
+
+def read_proc_cmdline_text(pid):
+    try:
+        raw = Path(f'/proc/{pid}/cmdline').read_bytes()
+    except OSError:
+        return None
+    return raw.replace(b'\x00', b' ').decode('utf-8', errors='replace')
+
+
+def qemu_identity_token(port):
+    return str(run_dir_for(port) / 'overlay.qcow2')
+
+
+def pid_matches_token(pid, token):
+    if not isinstance(pid, int) or pid <= 0 or not token:
+        return False
+    comm = read_proc_comm(pid)
+    if comm is None or QEMU_COMM_MARKER not in comm.lower():
+        return False
+    cmdline = read_proc_cmdline_text(pid)
+    if cmdline is None:
+        return False
+    return token in cmdline
+
+
+def pid_matches_vm(port, pid):
+    return pid_matches_token(pid, qemu_identity_token(port))
+
+
+def scan_proc_for_identity(token):
+    try:
+        entries = os.listdir('/proc')
+    except OSError:
+        return None
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid_matches_token(pid, token):
+            return pid
+    return None
+
+
 def running_meta(port):
     meta = read_meta(port)
     if meta is None:
         return None
-    if not pid_alive(meta['pid']):
+    if not pid_matches_vm(port, meta['pid']):
         return None
     return meta
 
@@ -135,42 +188,91 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+IMAGE_STAMP_SUFFIX = '.sha256-stamp.json'
+
+
+def image_stamp_path(image_path):
+    return image_path.with_name(image_path.name + IMAGE_STAMP_SUFFIX)
+
+
+def image_stat_key(stat_result):
+    return {'size': stat_result.st_size, 'mtime_ns': stat_result.st_mtime_ns, 'ino': stat_result.st_ino}
+
+
+def clear_image_verification(image_path):
+    image_path.unlink(missing_ok=True)
+    image_stamp_path(image_path).unlink(missing_ok=True)
+
+
+def base_image_verified(image_path):
+    stat_result = image_path.stat()
+    key = image_stat_key(stat_result)
+    stamp_path = image_stamp_path(image_path)
+    if stamp_path.is_file():
+        try:
+            stamp = json.loads(stamp_path.read_text())
+        except (json.JSONDecodeError, OSError):
+            stamp = None
+        if isinstance(stamp, dict) and stamp.get('sha256') == IMAGE_SHA256 and stamp.get('stat') == key:
+            return True
+    actual = sha256_file(image_path)
+    if actual != IMAGE_SHA256:
+        return False
+    stamp_path.write_text(json.dumps({'sha256': actual, 'stat': key}))
+    return True
+
+
 def ensure_base_image():
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     image_path = BASE_DIR / IMAGE_FILENAME
     if image_path.is_file() and image_path.stat().st_size == IMAGE_SIZE_BYTES:
-        return image_path
-    if image_path.is_file():
+        if base_image_verified(image_path):
+            return image_path
+        log(f'base image failed sha256 verification, re-downloading: {image_path}')
+        clear_image_verification(image_path)
+    elif image_path.is_file():
         log(f'base image size mismatch, re-downloading: {image_path}')
-        image_path.unlink()
-    partial_path = image_path.with_suffix(image_path.suffix + '.part')
+        clear_image_verification(image_path)
+    partial_path = image_path.with_name(f'{image_path.name}.{os.getpid()}.part')
     log(f'downloading pinned base image from {IMAGE_URL}')
-    digest = hashlib.sha256()
     written = 0
     last_report = time.monotonic()
-    with urllib.request.urlopen(IMAGE_URL, timeout=60) as response, open(partial_path, 'wb') as handle:
-        while True:
-            chunk = response.read(1024 * 1024)
-            if not chunk:
-                break
-            handle.write(chunk)
-            digest.update(chunk)
-            written += len(chunk)
-            now = time.monotonic()
-            if now - last_report >= 5:
-                log(f'downloaded {written // (1024 * 1024)} MiB')
-                last_report = now
-    actual = digest.hexdigest()
-    if actual != IMAGE_SHA256:
+    try:
+        with urllib.request.urlopen(IMAGE_URL, timeout=60) as response, open(partial_path, 'wb') as handle:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                written += len(chunk)
+                now = time.monotonic()
+                if now - last_report >= 5:
+                    log(f'downloaded {written // (1024 * 1024)} MiB')
+                    last_report = now
+            handle.flush()
+            os.fsync(handle.fileno())
+        actual = sha256_file(partial_path)
+        if actual != IMAGE_SHA256:
+            raise SystemExit(f'vm: base image sha256 mismatch: expected {IMAGE_SHA256}, got {actual}')
+        partial_path.rename(image_path)
+    except BaseException:
         partial_path.unlink(missing_ok=True)
-        raise SystemExit(f'vm: base image sha256 mismatch: expected {IMAGE_SHA256}, got {actual}')
-    partial_path.rename(image_path)
+        raise
+    image_stamp_path(image_path).write_text(
+        json.dumps({'sha256': actual, 'stat': image_stat_key(image_path.stat())})
+    )
     log(f'base image verified: sha256={actual}')
     return image_path
 
 
-def ensure_keypair():
+def ensure_ssh_dir():
     SSH_DIR.mkdir(parents=True, exist_ok=True)
+    SSH_DIR.chmod(0o700)
+    return SSH_DIR
+
+
+def ensure_keypair():
+    ensure_ssh_dir()
     key_path = SSH_DIR / 'id_ed25519'
     pub_path = SSH_DIR / 'id_ed25519.pub'
     if key_path.is_file() and pub_path.is_file():
@@ -184,16 +286,40 @@ def ensure_keypair():
     return key_path, pub_path
 
 
-def ensure_seed(pub_path):
+def ensure_host_keypair():
+    ensure_ssh_dir()
+    key_path = SSH_DIR / 'host_ed25519'
+    pub_path = SSH_DIR / 'host_ed25519.pub'
+    if key_path.is_file() and pub_path.is_file():
+        return key_path, pub_path
+    log(f'generating guest host ed25519 keypair at {key_path}')
+    subprocess.run(
+        ['ssh-keygen', '-t', 'ed25519', '-N', '', '-f', str(key_path), '-C', f'{VM_HOSTNAME}-host'],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    key_path.chmod(0o600)
+    return key_path, pub_path
+
+
+def ensure_seed(pub_path, host_key_path, host_pub_path):
     SEED_DIR.mkdir(parents=True, exist_ok=True)
     seed_iso = SEED_DIR / 'seed.iso'
     pubkey = pub_path.read_text().strip()
+    host_private_block = '\n'.join(
+        f'    {line}' for line in host_key_path.read_text().rstrip('\n').splitlines()
+    )
+    host_public = host_pub_path.read_text().strip()
     user_data = f'''#cloud-config
 hostname: {VM_HOSTNAME}
 manage_etc_hosts: true
 ssh_pwauth: false
 disable_root: true
 package_update: false
+ssh_genkeytypes: [ed25519]
+ssh_keys:
+  ed25519_private: |
+{host_private_block}
+  ed25519_public: {host_public}
 users:
   - name: {SSH_USER}
     groups: [sudo]
@@ -259,17 +385,12 @@ def wait_for_tcp(host, port, deadline):
     return False
 
 
-def write_known_hosts(host, port, known_hosts_path, deadline):
-    while time.monotonic() < deadline:
-        result = subprocess.run(
-            ['ssh-keyscan', '-p', str(port), '-t', 'ed25519', host],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            known_hosts_path.write_text(result.stdout)
-            return
-        time.sleep(1)
-    raise SystemExit('vm: ssh-keyscan never returned a host key before the boot deadline')
+def write_pinned_known_hosts(port, host_pub_path, known_hosts_path):
+    fields = host_pub_path.read_text().strip().split()
+    if len(fields) < 2:
+        raise SystemExit(f'vm: malformed host public key at {host_pub_path}')
+    key_type, key_data = fields[0], fields[1]
+    known_hosts_path.write_text(f'[127.0.0.1]:{port} {key_type} {key_data}\n')
 
 
 def ssh_base_args(port, key_path, known_hosts_path):
@@ -311,30 +432,36 @@ def teardown_run_dir(port):
     if not directory.exists():
         return
     meta = read_meta(port)
-    if meta is not None and pid_alive(meta['pid']):
-        stop_vm(port, meta)
+    if meta is not None:
+        if pid_matches_vm(port, meta['pid']):
+            stop_vm(port, meta)
+        else:
+            log(f'meta.json pid {meta.get("pid")} on port {port} does not match a live qemu; not signalling it')
     subprocess.run(['rm', '-rf', str(directory)], check=True)
 
 
 def stop_vm(port, meta):
-    qmp_sock = run_dir_for(port) / 'qmp.sock'
     pid = meta['pid']
+    if not pid_matches_vm(port, pid):
+        log(f'refusing to signal pid {pid} on port {port}: identity check failed against {qemu_identity_token(port)}')
+        return
+    qmp_sock = run_dir_for(port) / 'qmp.sock'
     if qmp_sock.exists():
         try:
             qmp_command(qmp_sock, 'quit')
         except OSError:
             pass
     deadline = time.monotonic() + DOWN_TIMEOUT_SECONDS
-    while pid_alive(pid) and time.monotonic() < deadline:
+    while pid_matches_vm(port, pid) and time.monotonic() < deadline:
         time.sleep(0.5)
-    if pid_alive(pid):
+    if pid_matches_vm(port, pid):
         log(f'pid {pid} still alive after quit, sending SIGTERM')
         try:
             os.kill(pid, 15)
         except ProcessLookupError:
             pass
         time.sleep(2)
-    if pid_alive(pid):
+    if pid_matches_vm(port, pid):
         log(f'pid {pid} still alive after SIGTERM, sending SIGKILL')
         try:
             os.kill(pid, 9)
@@ -365,13 +492,16 @@ def cmd_up(args):
         raise SystemExit(f'vm: another `up` is already starting on port {port}, refusing a second VM')
 
     launched_pid = None
+    spawned_qemu = False
+    identity_token = qemu_identity_token(port)
     try:
         if not port_available(port):
             raise SystemExit(f'vm: port {port} is already in use by another process, refusing to start')
 
         base_image = ensure_base_image()
         key_path, pub_path = ensure_keypair()
-        seed_iso = ensure_seed(pub_path)
+        host_key_path, host_pub_path = ensure_host_keypair()
+        seed_iso = ensure_seed(pub_path, host_key_path, host_pub_path)
 
         overlay_path = run_dir / 'overlay.qcow2'
         overlay_path.unlink(missing_ok=True)
@@ -404,14 +534,24 @@ def cmd_up(args):
             '-pidfile', str(pid_file),
             '-daemonize',
         ], check=True)
+        spawned_qemu = True
 
-        deadline_wait = 5.0
-        while not pid_file.is_file() and deadline_wait > 0:
+        pid_deadline = time.monotonic() + 5.0
+        pid = None
+        while time.monotonic() < pid_deadline:
+            if pid_file.is_file():
+                raw = pid_file.read_text().strip()
+                if raw.isdigit():
+                    pid = int(raw)
+                    break
             time.sleep(0.2)
-            deadline_wait -= 0.2
-        if not pid_file.is_file():
-            raise SystemExit('vm: qemu did not write a pidfile after --daemonize')
-        pid = int(pid_file.read_text().strip())
+        if pid is None:
+            pid = scan_proc_for_identity(identity_token)
+        if pid is None:
+            raise SystemExit(
+                'vm: qemu did not write a usable pidfile after --daemonize and no matching '
+                'process was found by identity'
+            )
         launched_pid = pid
 
         deadline = start + BOOT_TIMEOUT_SECONDS
@@ -420,8 +560,8 @@ def cmd_up(args):
             raise SystemExit(f'vm: guest did not accept TCP on port {port} within {BOOT_TIMEOUT_SECONDS}s')
 
         known_hosts = run_dir / 'known_hosts'
-        write_known_hosts('127.0.0.1', port, known_hosts, deadline)
-        log('pinned known_hosts from guest host key')
+        write_pinned_known_hosts(port, host_pub_path, known_hosts)
+        log('pinned known_hosts from the host-generated key injected via cloud-init before boot')
 
         log('waiting for ssh auth to be ready')
         if not wait_for_ssh(port, key_path, known_hosts, deadline):
@@ -457,6 +597,7 @@ def cmd_up(args):
         meta = {
             'port': port,
             'pid': pid,
+            'qemu_identity': identity_token,
             'host': '127.0.0.1',
             'user': SSH_USER,
             'ssh_key': str(key_path),
@@ -472,12 +613,18 @@ def cmd_up(args):
         meta_path(port).write_text(json.dumps(meta, indent=2))
         print_status(port, meta)
     except BaseException:
-        if launched_pid is not None and pid_alive(launched_pid):
-            log(f'up failed, killing leaked qemu pid {launched_pid}')
-            try:
-                os.kill(launched_pid, 9)
-            except ProcessLookupError:
-                pass
+        if spawned_qemu:
+            candidate = launched_pid
+            if candidate is not None and not pid_matches_token(candidate, identity_token):
+                candidate = None
+            if candidate is None:
+                candidate = scan_proc_for_identity(identity_token)
+            if candidate is not None and pid_alive(candidate):
+                log(f'up failed, killing leaked qemu pid {candidate}')
+                try:
+                    os.kill(candidate, 9)
+                except ProcessLookupError:
+                    pass
         subprocess.run(['rm', '-rf', str(run_dir)], check=False)
         raise
     lock_path.unlink(missing_ok=True)
@@ -485,25 +632,38 @@ def cmd_up(args):
 
 def cmd_down(args):
     port = args.port
+    run_dir = run_dir_for(port)
     meta = read_meta(port)
     if meta is None:
-        log(f'no tracked VM on port {port}')
+        if not run_dir.exists():
+            log(f'no tracked VM on port {port}')
+            return
+        live_pid = scan_proc_for_identity(qemu_identity_token(port))
+        if live_pid is not None:
+            raise SystemExit(
+                f'vm: no meta.json on port {port} but pid {live_pid} matches a live qemu for this '
+                'port; refusing to remove run state out from under it'
+            )
+        log(f'no meta.json on port {port}; clearing stale run state (including any start lock)')
+        subprocess.run(['rm', '-rf', str(run_dir)], check=True)
         return
-    if pid_alive(meta['pid']):
+    if pid_matches_vm(port, meta['pid']):
         log(f'stopping VM on port {port} (pid {meta["pid"]})')
         stop_vm(port, meta)
+    else:
+        log(f'meta.json pid {meta.get("pid")} on port {port} does not match a live qemu; skipping signal')
     teardown_run_dir(port)
     log(f'removed overlay and run state for port {port}')
 
 
 def print_status(port, meta):
-    print(f'export GITVANE_LIVE_SSH_HOST={meta["host"]}')
-    print(f'export GITVANE_LIVE_SSH_PORT={meta["port"]}')
-    print(f'export GITVANE_LIVE_SSH_USER={meta["user"]}')
-    print(f'export GITVANE_LIVE_SSH_KEY={meta["ssh_key"]}')
-    print(f'export GITVANE_LIVE_SSH_KNOWN_HOSTS={meta["known_hosts"]}')
-    print(f'export GITVANE_LIVE_REPO_PATH={meta["repo_path"]}')
-    print(f'export GITVANE_LIVE_DAEMON_BUNDLE={DAEMON_BUNDLE_PATH}')
+    print(f'export GITVANE_LIVE_SSH_HOST={shlex.quote(str(meta["host"]))}')
+    print(f'export GITVANE_LIVE_SSH_PORT={shlex.quote(str(meta["port"]))}')
+    print(f'export GITVANE_LIVE_SSH_USER={shlex.quote(str(meta["user"]))}')
+    print(f'export GITVANE_LIVE_SSH_KEY={shlex.quote(str(meta["ssh_key"]))}')
+    print(f'export GITVANE_LIVE_SSH_KNOWN_HOSTS={shlex.quote(str(meta["known_hosts"]))}')
+    print(f'export GITVANE_LIVE_REPO_PATH={shlex.quote(str(meta["repo_path"]))}')
+    print(f'export GITVANE_LIVE_DAEMON_BUNDLE={shlex.quote(str(DAEMON_BUNDLE_PATH))}')
 
 
 def cmd_status(args):

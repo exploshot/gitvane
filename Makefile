@@ -240,12 +240,16 @@ remote-live-testbin: gate-lock-acquire
 	@set -eu; \
 	test_name="$${REMOTE_LIVE_TEST:-live_remote}"; \
 	mkdir -p dist/live-remote; \
+	target="dist/live-remote/$$test_name"; \
 	temporary=$$(mktemp dist/live-remote/.export.XXXXXX); \
-	trap 'rm -f "$$temporary"; $(MAKE) --no-print-directory gate-lock-release' EXIT INT TERM HUP; \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; rm -f "$$temporary"; \
+		if [ "$$status" -ne 0 ]; then rm -f "$$target"; fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
 	$(DAGGER_RUN) remote-live-test-bin --source=. --test-name="$$test_name" export --path="$$temporary"; \
 	test -s "$$temporary"; \
 	chmod +x "$$temporary"; \
-	mv "$$temporary" "dist/live-remote/$$test_name"
+	mv "$$temporary" "$$target"
 
 .PHONY: remote-vm-up remote-vm-down remote-vm-status
 remote-vm-up:

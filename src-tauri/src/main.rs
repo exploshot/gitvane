@@ -62,7 +62,6 @@ const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
     "remote window registry state is already managed";
 const DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED: &str =
     "remote deployment consent service state is already managed";
-const REMOTE_KNOWN_HOSTS_FILE_NAME: &str = "remote_known_hosts";
 // see NGG-269: the artifact verifier refuses a `..` component.
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root has no parent";
@@ -222,8 +221,10 @@ fn main() {
                     detail: DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED.to_string(),
                 }));
             }
+            // see NGG-273: one trust anchor for connect and browse, the user's
+            // own OpenSSH store; the app never wrote its own known_hosts.
             let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
-                known_hosts: app_data_dir.join(REMOTE_KNOWN_HOSTS_FILE_NAME),
+                known_hosts: providers_remote::user_known_hosts()?,
                 artifacts: daemon_artifacts,
                 client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
                 limits: TransportLimits::default(),

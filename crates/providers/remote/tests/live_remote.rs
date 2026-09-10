@@ -273,6 +273,15 @@ fn intent_for(env: &LiveEnv) -> RemoteConnectIntent {
         .unwrap_or_else(|error| panic!("live_remote: connect intent failed validation: {error:?}"))
 }
 
+struct FixtureDeploymentConsent;
+impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
+    fn authorize(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
+        Ok(())
+    }
+}
 fn connect_config(
     env: &LiveEnv,
     ssh_binary: &Path,
@@ -286,6 +295,7 @@ fn connect_config(
             panic!("live_remote: invalid client version literal: {error:?}")
         }),
         limits: TransportLimits::default(),
+        consent: Arc::new(FixtureDeploymentConsent),
     }
 }
 

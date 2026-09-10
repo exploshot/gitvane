@@ -14,6 +14,7 @@ mod db;
 mod durable;
 mod provider_profiles;
 mod recovery;
+mod remote_consent;
 mod schema;
 mod secure_fs;
 mod sql;
@@ -59,6 +60,14 @@ pub use provider_profiles::{
     PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, PROVIDER_PROFILE_MAX_SCOPES,
 };
 pub use schema::PROVIDER_PROFILES_TABLE;
+
+pub use remote_consent::{
+    get_remote_deployment_consent, list_remote_deployment_consent, put_remote_deployment_consent,
+    record_remote_deployment_consent, remove_remote_deployment_consent,
+    RemoteDeploymentConsentLoad, REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION,
+    REMOTE_DEPLOYMENT_CONSENT_LIMIT, REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
+};
+pub use schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
 
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::schema as sql_schema;

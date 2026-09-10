@@ -1,0 +1,289 @@
+use crate::daemon_artifact::{DaemonArtifactManifest, DaemonArtifactTarget};
+use crate::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
+use serde::{Deserialize, Serialize};
+use shared_errors::RemoteConnectError as Error;
+use specta::Type;
+
+pub const REMOTE_CONSENT_SCHEMA_VERSION: u16 = 1;
+pub const MAX_REMOTE_CONSENT_ARTIFACTS: usize = 2;
+pub const MAX_REMOTE_CONSENT_KEY_BYTES: usize = 512;
+pub const REMOTE_CONSENT_STAGING_PATH: &str = "~/.gitvane-stage-<32 hex characters>";
+pub const REMOTE_CONSENT_EXECUTABLE_NAME: &str = "gitvane-daemon";
+pub const REMOTE_CONSENT_RUNTIME_PATH: &str = "/tmp/gv-<remote account uid>";
+const CONSENT_KEY_SCHEME: &str = "ssh";
+const CONSENT_KEY_SEPARATOR: char = '|';
+const SHA256_HEX_BYTES: usize = 64;
+const MAX_VERSION_BYTES: usize = 128;
+const RUNS_AS_INVOKING_SSH_USER: bool = true;
+const STAGING_REMOVED_AFTER_LAUNCH: bool = true;
+const STAGING_MAY_REMAIN_AFTER_INTERRUPTED_UPLOAD: bool = true;
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn invalid(field: &'static str) -> Error {
+    Error::InvalidIntent { field }
+}
+
+fn consent_key(host: &str, user: Option<&str>, port: u16) -> String {
+    let scheme = CONSENT_KEY_SCHEME;
+    let separator = CONSENT_KEY_SEPARATOR;
+    match user {
+        Some(user) => {
+            format!("{scheme}{separator}{host}{separator}{user}{separator}{port}")
+        }
+        None => format!("{scheme}{separator}{host}{separator}{separator}{port}"),
+    }
+}
+
+fn valid_destination(host: &str, user: Option<&str>, port: u16) -> Result<()> {
+    if !ssh_label(host, HOST_BYTES) {
+        return Err(invalid("host"));
+    }
+    if user.is_some_and(|user| !ssh_label(user, USER_BYTES)) {
+        return Err(invalid("user"));
+    }
+    if port == 0 {
+        return Err(invalid("port"));
+    }
+    if consent_key(host, user, port).len() > MAX_REMOTE_CONSENT_KEY_BYTES {
+        return Err(invalid("host"));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", try_from = "WireDeploymentTarget")]
+pub struct RemoteDeploymentTarget {
+    schema_version: u16,
+    host: String,
+    user: Option<String>,
+    port: u16,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireDeploymentTarget {
+    schema_version: u16,
+    host: String,
+    user: Option<String>,
+    port: u16,
+}
+impl TryFrom<WireDeploymentTarget> for RemoteDeploymentTarget {
+    type Error = Error;
+    fn try_from(wire: WireDeploymentTarget) -> Result<Self> {
+        if wire.schema_version != REMOTE_CONSENT_SCHEMA_VERSION {
+            return Err(invalid("schemaVersion"));
+        }
+        valid_destination(&wire.host, wire.user.as_deref(), wire.port)?;
+        Ok(Self {
+            schema_version: wire.schema_version,
+            host: wire.host,
+            user: wire.user,
+            port: wire.port,
+        })
+    }
+}
+impl RemoteDeploymentTarget {
+    pub fn new(host: String, user: Option<String>, port: u16) -> Result<Self> {
+        Self::try_from(WireDeploymentTarget {
+            schema_version: REMOTE_CONSENT_SCHEMA_VERSION,
+            host,
+            user,
+            port,
+        })
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+    pub fn consent_key(&self) -> String {
+        consent_key(&self.host, self.user.as_deref(), self.port)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteConsentArtifact {
+    #[specta(type = String)]
+    pub target: DaemonArtifactTarget,
+    pub binary_version: String,
+    pub protocol_version: u16,
+    pub sha256: String,
+    pub byte_length: u64,
+}
+impl RemoteConsentArtifact {
+    pub fn from_manifest(manifest: &DaemonArtifactManifest) -> Result<Self> {
+        let artifact = Self {
+            target: manifest.target(),
+            binary_version: manifest.binary_version().to_owned(),
+            protocol_version: manifest.protocol_version(),
+            sha256: manifest.sha256().to_owned(),
+            byte_length: manifest.byte_length(),
+        };
+        artifact.validate()?;
+        Ok(artifact)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.binary_version.is_empty()
+            || self.binary_version.len() > MAX_VERSION_BYTES
+            || !self
+                .binary_version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-+".contains(&byte))
+        {
+            return Err(invalid("artifact.binaryVersion"));
+        }
+        if self.sha256.len() != SHA256_HEX_BYTES
+            || !self
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(invalid("artifact.sha256"));
+        }
+        if self.byte_length == 0 {
+            return Err(invalid("artifact.byteLength"));
+        }
+        Ok(())
+    }
+}
+
+fn validate_artifacts(artifacts: &[RemoteConsentArtifact]) -> Result<()> {
+    if artifacts.is_empty() || artifacts.len() > MAX_REMOTE_CONSENT_ARTIFACTS {
+        return Err(invalid("artifacts"));
+    }
+    for (index, artifact) in artifacts.iter().enumerate() {
+        artifact.validate()?;
+        if artifacts[..index].iter().any(|earlier| earlier.target == artifact.target) {
+            return Err(invalid("artifacts"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDeploymentConsentRequest {
+    schema_version: u16,
+    host: String,
+    user: Option<String>,
+    port: u16,
+    remote_staging_path: String,
+    remote_executable_name: String,
+    remote_runtime_path: String,
+    artifacts: Vec<RemoteConsentArtifact>,
+    runs_as_invoking_ssh_user: bool,
+    staging_removed_after_launch: bool,
+    staging_may_remain_after_interrupted_upload: bool,
+}
+impl RemoteDeploymentConsentRequest {
+    pub fn new(
+        target: RemoteDeploymentTarget,
+        artifacts: Vec<RemoteConsentArtifact>,
+    ) -> Result<Self> {
+        validate_artifacts(&artifacts)?;
+        Ok(Self {
+            schema_version: REMOTE_CONSENT_SCHEMA_VERSION,
+            host: target.host,
+            user: target.user,
+            port: target.port,
+            remote_staging_path: REMOTE_CONSENT_STAGING_PATH.to_owned(),
+            remote_executable_name: REMOTE_CONSENT_EXECUTABLE_NAME.to_owned(),
+            remote_runtime_path: REMOTE_CONSENT_RUNTIME_PATH.to_owned(),
+            artifacts,
+            runs_as_invoking_ssh_user: RUNS_AS_INVOKING_SSH_USER,
+            staging_removed_after_launch: STAGING_REMOVED_AFTER_LAUNCH,
+            staging_may_remain_after_interrupted_upload:
+                STAGING_MAY_REMAIN_AFTER_INTERRUPTED_UPLOAD,
+        })
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+    pub fn artifacts(&self) -> &[RemoteConsentArtifact] {
+        &self.artifacts
+    }
+    pub fn remote_staging_path(&self) -> &str {
+        &self.remote_staging_path
+    }
+    pub fn consent_key(&self) -> String {
+        consent_key(&self.host, self.user.as_deref(), self.port)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteDeploymentConsentGrant {
+    pub schema_version: u16,
+    pub host: String,
+    pub user: Option<String>,
+    pub port: u16,
+    pub artifacts: Vec<RemoteConsentArtifact>,
+    pub granted_at_unix_seconds: i64,
+}
+impl RemoteDeploymentConsentGrant {
+    pub fn approve(
+        request: &RemoteDeploymentConsentRequest,
+        granted_at_unix_seconds: i64,
+    ) -> Result<Self> {
+        let grant = Self {
+            schema_version: REMOTE_CONSENT_SCHEMA_VERSION,
+            host: request.host.clone(),
+            user: request.user.clone(),
+            port: request.port,
+            artifacts: request.artifacts.clone(),
+            granted_at_unix_seconds,
+        };
+        grant.validate()?;
+        Ok(grant)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.schema_version != REMOTE_CONSENT_SCHEMA_VERSION {
+            return Err(invalid("schemaVersion"));
+        }
+        valid_destination(&self.host, self.user.as_deref(), self.port)?;
+        validate_artifacts(&self.artifacts)?;
+        if self.granted_at_unix_seconds <= 0 {
+            return Err(invalid("grantedAtUnixSeconds"));
+        }
+        Ok(())
+    }
+    pub fn consent_key(&self) -> String {
+        consent_key(&self.host, self.user.as_deref(), self.port)
+    }
+    pub fn authorizes(&self, request: &RemoteDeploymentConsentRequest) -> bool {
+        if self.validate().is_err() || validate_artifacts(&request.artifacts).is_err() {
+            return false;
+        }
+        if self.host != request.host || self.user != request.user || self.port != request.port {
+            return false;
+        }
+        request
+            .artifacts
+            .iter()
+            .all(|offered| self.artifacts.iter().any(|approved| approved == offered))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDeploymentConsentList {
+    pub schema_version: u16,
+    pub grants: Vec<RemoteDeploymentConsentGrant>,
+    pub unreadable_count: usize,
+}
+impl RemoteDeploymentConsentList {
+    pub fn new(grants: Vec<RemoteDeploymentConsentGrant>, unreadable_count: usize) -> Self {
+        Self { schema_version: REMOTE_CONSENT_SCHEMA_VERSION, grants, unreadable_count }
+    }
+}

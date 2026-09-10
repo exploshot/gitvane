@@ -87,6 +87,15 @@ impl ReadHandler for Handler {
         Ok(request.params.value)
     }
 }
+struct FixtureDeploymentConsent;
+impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
+    fn authorize(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
+        Ok(())
+    }
+}
 fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
     assert!(matches!(
         RemoteGrantId::try_from(SUB_FLOOR_GRANT.to_owned()),
@@ -118,6 +127,7 @@ fn config(fixture: &bootstrap::Fixture) -> SshConnectConfig {
         artifacts: vec![artifact],
         client_version: ProtocolText::try_from("coordinator-test".to_owned()).unwrap(),
         limits: TransportLimits::default(),
+        consent: Arc::new(FixtureDeploymentConsent),
     }
 }
 #[test]

@@ -123,6 +123,16 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+struct FixtureDeploymentConsent;
+impl providers_remote::DaemonDeploymentConsent for FixtureDeploymentConsent {
+    fn authorize(
+        &self,
+        _: &shared_types::remote_consent::RemoteDeploymentConsentRequest,
+    ) -> std::result::Result<(), shared_errors::RemoteConnectError> {
+        Ok(())
+    }
+}
 use tokio::net::UnixStream;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -748,6 +758,7 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
         artifacts: vec![Arc::clone(&artifact)],
         client_version: ProtocolText::try_from("native-coordinator-test".to_owned()).unwrap(),
         limits: TransportLimits::default(),
+        consent: Arc::new(FixtureDeploymentConsent),
     };
     assert!(!home.join(".gitvane").exists());
     let owned = tokio::time::timeout(

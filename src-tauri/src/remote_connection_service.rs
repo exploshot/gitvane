@@ -3,7 +3,8 @@ use super::{
     RemoteWindow,
 };
 use providers_remote::{
-    connect_owned_remote, Cancellation, SshConnectConfig, TransportLimits, VerifiedDaemonArtifact,
+    connect_owned_remote, Cancellation, DaemonDeploymentConsent, SshConnectConfig, TransportLimits,
+    VerifiedDaemonArtifact,
 };
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
@@ -89,6 +90,7 @@ pub struct RemoteTransportConfig {
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
+    pub consent: Arc<dyn DaemonDeploymentConsent>,
 }
 impl RemoteTransportConfig {
     fn resolve(&self) -> ConnectResult<SshConnectConfig> {
@@ -101,6 +103,7 @@ impl RemoteTransportConfig {
             artifacts: self.artifacts.clone(),
             client_version: self.client_version.clone(),
             limits: self.limits.clone(),
+            consent: Arc::clone(&self.consent),
         })
     }
 }

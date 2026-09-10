@@ -1216,7 +1216,7 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         (
             ConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable),
             IpcErrorCode::RemoteDaemonArtifactUnavailable,
-            FailureCode::ProtocolFailed,
+            FailureCode::ArtifactUnavailable,
         ),
         (
             ConnectError::Protocol(Error::Validation { reason: "fixture".to_owned() }),

@@ -60,7 +60,12 @@ const REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED: &str =
     "remote connection service state is already managed";
 const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
     "remote window registry state is already managed";
+const DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED: &str =
+    "remote deployment consent service state is already managed";
 const REMOTE_KNOWN_HOSTS_FILE_NAME: &str = "remote_known_hosts";
+const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
+#[cfg(not(debug_assertions))]
+const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 const REMOTE_WINDOW_RELEASE_FAILED: &str = "remote connection window cleanup failed";
 const REMOTE_CONNECTION_SHUTDOWN_FAILED: &str = "remote connection shutdown failed";
 const REPOSITORY_WATCH_WINDOW_CLEANUP_FAILED: &str = "repository watcher window cleanup failed";
@@ -177,12 +182,45 @@ fn main() {
                 Arc::clone(&store_handle),
                 app.handle().clone(),
             )));
+            // Dev: bundles resolve next to the checkout (`make daemon-bundle`
+            // output). Packaged: NGG-38/264 must stage the same layout under
+            // the Tauri resource dir (see NGG-269 evidence for the exact path).
+            #[cfg(debug_assertions)]
+            let daemon_artifact_base = std::path::PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../dist/daemon-bundles"
+            ));
+            #[cfg(not(debug_assertions))]
+            let daemon_artifact_base = app
+                .path()
+                .resource_dir()
+                .map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR))
+                .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+            let daemon_artifacts = providers_remote::load_daemon_artifact_catalog(
+                &daemon_artifact_base,
+                env!("CARGO_PKG_VERSION"),
+            );
+            eprintln!(
+                "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}",
+                daemon_artifacts.len(),
+                daemon_artifact_base.display()
+            );
+            let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
+                Arc::clone(&store_handle),
+                daemon_artifacts.clone(),
+            ));
+            let consent_managed = app.manage(Arc::clone(&deployment_consent));
+            if !consent_managed {
+                return Err(Box::new(shared_errors::Error::Ipc {
+                    detail: DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED.to_string(),
+                }));
+            }
             let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
                 known_hosts: app_data_dir.join(REMOTE_KNOWN_HOSTS_FILE_NAME),
-                // daemon artifact packaging: see NGG-264
-                artifacts: Vec::new(),
+                artifacts: daemon_artifacts,
                 client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
                 limits: TransportLimits::default(),
+                consent: deployment_consent,
             };
             let remote_service = ngg::remote_connections::service::RemoteConnectionService::new(
                 tauri::async_runtime::handle().inner().clone(),

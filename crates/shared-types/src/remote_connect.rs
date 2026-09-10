@@ -307,7 +307,11 @@ pub enum RemoteConnectFailureCode {
     InvalidIntent,
     InputTooLarge,
     UnsupportedHost,
+    ConsentMissing,
+    ConsentArtifactUnapproved,
+    ConsentUnreadable,
     ArtifactRejected,
+    ArtifactUnavailable,
     PreparationFailed,
     TunnelFailed,
     ProtocolFailed,
@@ -362,9 +366,17 @@ impl RemoteConnectFailure {
             Error::InvalidIntent { .. } => (Code::InvalidIntent, None),
             Error::InputTooLarge => (Code::InputTooLarge, None),
             Error::UnsupportedHost => (Code::UnsupportedHost, Some(Phase::Capability)),
+            Error::ConsentMissing => (Code::ConsentMissing, None),
+            Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
+            Error::ConsentUnreadable => (Code::ConsentUnreadable, None),
             Error::Artifact(_) => (Code::ArtifactRejected, None),
             Error::Preparation(_) => (Code::PreparationFailed, Some(Phase::Preparation)),
             Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Launch)),
+            // NGG-269: this build shipped no daemon artifact at all, refused
+            // before any SSH work; keep it apart from a real handshake failure.
+            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {
+                (Code::ArtifactUnavailable, None)
+            }
             Error::Protocol(_) => (Code::ProtocolFailed, None),
             Error::VersionMismatch => (Code::VersionMismatch, Some(Phase::Catalog)),
             Error::InvalidCatalog => (Code::InvalidCatalog, Some(Phase::Catalog)),

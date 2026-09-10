@@ -1,3 +1,4 @@
+use crate::remote_consent::{intent_consent_request, DaemonDeploymentConsent};
 use crate::{
     discover_ssh_host, prepare_and_launch, stage_daemon, Cancellation, OwnedRemoteDaemon,
     RemoteClient, SshStagingConfig, SshTunnel, SshTunnelConfig, TransportLimits,
@@ -30,6 +31,7 @@ pub struct SshConnectConfig {
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
+    pub consent: Arc<dyn DaemonDeploymentConsent>,
 }
 pub struct RemoteConnectionParts<P, R> {
     pub client: RemoteClient<P, R>,
@@ -122,6 +124,7 @@ where
 {
     validate_artifacts(&config.artifacts)?;
     config.limits.validate()?;
+    config.consent.authorize(&intent_consent_request(&intent, &config.artifacts)?)?;
     cancelled(&stop)?;
     let staging = SshStagingConfig {
         ssh_binary: config.ssh_binary.clone(),

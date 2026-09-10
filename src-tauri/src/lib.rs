@@ -8,6 +8,7 @@ pub mod linux_display;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod remote_connections;
+pub mod remote_consent;
 pub mod repository_watch;
 
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
@@ -112,11 +113,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_connections::close_window,
             remote_connections::list_ssh_config_hosts,
             remote_connections::list_remote_directory,
+            remote_consent::prepare_remote_deployment_consent,
+            remote_consent::grant_remote_deployment_consent,
+            remote_consent::revoke_remote_deployment_consent,
+            remote_consent::list_remote_deployment_consent,
         ])
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
         .typ::<shared_types::remote_connect::RemoteConnectFailure>()
+        .typ::<shared_types::remote_consent::RemoteDeploymentTarget>()
+        .typ::<shared_types::remote_consent::RemoteDeploymentConsentRequest>()
+        .typ::<shared_types::remote_consent::RemoteDeploymentConsentGrant>()
+        .typ::<shared_types::remote_consent::RemoteDeploymentConsentList>()
         .typ::<shared_types::remote_connect::SshConfigHosts>()
         .typ::<shared_types::remote_connect::RemoteDirectoryRequest>()
         .typ::<shared_types::remote_connect::RemoteDirectoryListing>()

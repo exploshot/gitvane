@@ -1,0 +1,212 @@
+#![cfg(unix)]
+use ngg::remote_consent::DeploymentConsentService;
+use providers_remote::{
+    verify_daemon_artifact_bundle, DaemonDeploymentConsent, VerifiedDaemonArtifact,
+};
+use sha2::{Digest, Sha256};
+use shared_errors::RemoteConnectError;
+use shared_types::daemon_artifact::DaemonArtifactTarget;
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentRequest, RemoteDeploymentTarget, REMOTE_CONSENT_STAGING_PATH,
+};
+use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+const HOST: &str = "deploy-consent.example.test";
+const OTHER_HOST: &str = "never-approved.example.test";
+const USER: &str = "operator";
+const PORT: u16 = 2222;
+
+fn host_target() -> DaemonArtifactTarget {
+    match std::env::consts::ARCH {
+        "aarch64" => DaemonArtifactTarget::Aarch64UnknownLinuxMusl,
+        _ => DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+    }
+}
+
+fn bundle(root: &Path, name: &str, body: &str) -> Arc<VerifiedDaemonArtifact> {
+    let directory = root.join(name);
+    fs::create_dir(&directory).unwrap();
+    let image = format!("#!/bin/sh\nexit 0\n# {body}\n");
+    fs::write(directory.join("gitvane-daemon"), &image).unwrap();
+    let manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "product": "gitvane-daemon",
+        "binaryVersion": env!("CARGO_PKG_VERSION"),
+        "protocolVersion": REMOTE_PROTOCOL_VERSION,
+        "target": host_target(),
+        "byteLength": image.len(),
+        "sha256": format!("{:x}", Sha256::digest(image.as_bytes())),
+    });
+    fs::write(directory.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    Arc::new(
+        verify_daemon_artifact_bundle(&directory, host_target(), env!("CARGO_PKG_VERSION"))
+            .unwrap(),
+    )
+}
+
+fn target(host: &str) -> RemoteDeploymentTarget {
+    RemoteDeploymentTarget::new(host.to_owned(), Some(USER.to_owned()), PORT)
+        .unwrap_or_else(|error| panic!("consent target rejected: {error}"))
+}
+
+struct Harness {
+    _root: tempfile::TempDir,
+    service: Arc<DeploymentConsentService>,
+    digest_a: Arc<VerifiedDaemonArtifact>,
+    digest_b: Arc<VerifiedDaemonArtifact>,
+}
+
+fn harness() -> Harness {
+    let root = tempfile::tempdir().unwrap();
+    let digest_a = bundle(root.path(), "bundle-a", "digest a");
+    let digest_b = bundle(root.path(), "bundle-b", "digest b");
+    assert_ne!(
+        digest_a.manifest().sha256(),
+        digest_b.manifest().sha256(),
+        "the harness must offer two distinct artifact digests"
+    );
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let service = Arc::new(DeploymentConsentService::new(database, vec![Arc::clone(&digest_a)]));
+    Harness { _root: root, service, digest_a, digest_b }
+}
+
+fn request_for(
+    host: &str,
+    artifact: &Arc<VerifiedDaemonArtifact>,
+) -> RemoteDeploymentConsentRequest {
+    providers_remote::daemon_deployment_consent_request(
+        target(host),
+        std::slice::from_ref(artifact),
+    )
+    .unwrap_or_else(|error| panic!("consent request rejected: {error}"))
+}
+
+#[test]
+fn authorize_refuses_when_no_consent_is_recorded_for_the_host() {
+    let harness = harness();
+    let request = request_for(HOST, &harness.digest_a);
+    match harness.service.authorize(&request) {
+        Err(RemoteConnectError::ConsentMissing) => {}
+        Err(other) => panic!("an unapproved host must refuse with ConsentMissing, got {other}"),
+        Ok(()) => panic!("an unapproved host must never be authorized"),
+    }
+}
+
+#[test]
+fn granting_consent_authorizes_exactly_the_recorded_host_and_digest() {
+    let harness = harness();
+    let grant = harness
+        .service
+        .grant(target(HOST))
+        .unwrap_or_else(|error| panic!("granting consent failed: {error}"));
+    assert_eq!(grant.host, HOST);
+    assert_eq!(grant.user.as_deref(), Some(USER));
+    assert_eq!(grant.port, PORT);
+    assert_eq!(grant.artifacts.len(), 1);
+    assert_eq!(grant.artifacts[0].sha256, harness.digest_a.manifest().sha256());
+    assert!(
+        grant.granted_at_unix_seconds > 0,
+        "the grant must record when it was given, got {}",
+        grant.granted_at_unix_seconds
+    );
+
+    let approved = request_for(HOST, &harness.digest_a);
+    harness
+        .service
+        .authorize(&approved)
+        .unwrap_or_else(|error| panic!("the recorded digest must be authorized, got {error}"));
+
+    let elsewhere = request_for(OTHER_HOST, &harness.digest_a);
+    match harness.service.authorize(&elsewhere) {
+        Err(RemoteConnectError::ConsentMissing) => {}
+        Err(other) => panic!("a different host must refuse with ConsentMissing, got {other}"),
+        Ok(()) => panic!("consent for {HOST} must never authorize {OTHER_HOST}"),
+    }
+}
+
+#[test]
+fn consent_for_digest_a_refuses_a_connect_offering_digest_b() {
+    let harness = harness();
+    harness
+        .service
+        .grant(target(HOST))
+        .unwrap_or_else(|error| panic!("granting consent failed: {error}"));
+    let other_build = request_for(HOST, &harness.digest_b);
+    match harness.service.authorize(&other_build) {
+        Err(RemoteConnectError::ConsentArtifactUnapproved) => {}
+        Err(other) => {
+            panic!("a new daemon build must refuse with ConsentArtifactUnapproved, got {other}")
+        }
+        Ok(()) => panic!(
+            "consent for {} must never authorize {}",
+            harness.digest_a.manifest().sha256(),
+            harness.digest_b.manifest().sha256()
+        ),
+    }
+}
+
+#[test]
+fn revoking_consent_makes_the_next_authorization_refuse_again() {
+    let harness = harness();
+    harness
+        .service
+        .grant(target(HOST))
+        .unwrap_or_else(|error| panic!("granting consent failed: {error}"));
+    let request = request_for(HOST, &harness.digest_a);
+    harness
+        .service
+        .authorize(&request)
+        .unwrap_or_else(|error| panic!("the recorded digest must be authorized, got {error}"));
+
+    let removed = harness
+        .service
+        .revoke(&target(HOST))
+        .unwrap_or_else(|error| panic!("revoking consent failed: {error}"));
+    assert!(removed, "revoking a recorded grant must report the removal");
+
+    match harness.service.authorize(&request) {
+        Err(RemoteConnectError::ConsentMissing) => {}
+        Err(other) => panic!("a revoked host must refuse with ConsentMissing, got {other}"),
+        Ok(()) => panic!("a revoked host must never be authorized"),
+    }
+
+    let listed = harness.service.list().unwrap_or_else(|error| panic!("listing failed: {error}"));
+    assert_eq!(listed.grants.len(), 0);
+    assert_eq!(listed.unreadable_count, 0);
+}
+
+#[test]
+fn the_modal_request_states_the_destination_the_digest_and_the_remote_path() {
+    let harness = harness();
+    let request = harness
+        .service
+        .request(target(HOST))
+        .unwrap_or_else(|error| panic!("building the consent request failed: {error}"));
+    assert_eq!(request.host(), HOST);
+    assert_eq!(request.user(), Some(USER));
+    assert_eq!(request.port(), PORT);
+    assert_eq!(request.remote_staging_path(), REMOTE_CONSENT_STAGING_PATH);
+    let population = request.artifacts().len();
+    assert_eq!(
+        population, 1,
+        "the request must enumerate every deployable artifact, saw {population}"
+    );
+    assert_eq!(request.artifacts()[0].sha256, harness.digest_a.manifest().sha256());
+}
+
+#[test]
+fn a_build_that_ships_no_artifact_cannot_produce_a_consent_request() {
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let service = DeploymentConsentService::new(database, Vec::new());
+    match service.request(target(HOST)) {
+        Err(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {}
+        Err(other) => panic!("an empty artifact catalog must refuse, got {other}"),
+        Ok(request) => panic!(
+            "an empty artifact catalog must never yield a consent request, got {} artifacts",
+            request.artifacts().len()
+        ),
+    }
+}

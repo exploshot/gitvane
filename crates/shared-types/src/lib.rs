@@ -11,6 +11,7 @@ pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 pub mod remote_catalog;
 pub mod remote_codec;
 pub mod remote_connect;
+pub mod remote_consent;
 pub mod remote_events;
 pub mod remote_protocol;
 

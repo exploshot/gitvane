@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -123,6 +123,9 @@ pub const PROVIDER_PROFILES_TABLE: TableDefinition<&str, &[u8]> =
 
 pub const AUTHORIZED_REPOSITORY_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("authorized_repositories_v1");
+
+pub const REMOTE_DEPLOYMENT_CONSENT_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("remote_deployment_consent_v1");
 
 // Optional derived caches have independent layout versions.
 // Durable schema stays compatible.

@@ -17,6 +17,12 @@ pub enum RemoteConnectError {
     InputTooLarge,
     #[error("remote host capabilities are unsupported or invalid")]
     UnsupportedHost,
+    #[error("remote host has no recorded deployment consent")]
+    ConsentMissing,
+    #[error("recorded deployment consent does not cover the offered daemon artifact")]
+    ConsentArtifactUnapproved,
+    #[error("recorded deployment consent could not be read")]
+    ConsentUnreadable,
     #[error("remote connection artifact failed validation: {0}")]
     Artifact(#[from] crate::DaemonArtifactError),
     #[error("remote daemon preparation failed: {0}")]

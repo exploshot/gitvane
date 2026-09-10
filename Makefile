@@ -204,12 +204,17 @@ _ci-inspect-failure-session: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) inspect-failure-session-probe --run-id="$(PROBE_ID)"
 
+DAEMON_TARGET_X86_64 := x86_64-unknown-linux-musl
+DAEMON_TARGET_AARCH64 := aarch64-unknown-linux-musl
+DAEMON_HOST_ARCH := $(shell uname -m)
+DAEMON_TARGET ?= $(if $(filter x86_64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_X86_64),$(if $(filter aarch64 arm64,$(DAEMON_HOST_ARCH)),$(DAEMON_TARGET_AARCH64),))
 export DAEMON_TARGET
 
 .PHONY: daemon-bundle
 daemon-bundle: gate-lock-acquire
 	@set -eu; trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	case "$${DAEMON_TARGET:-}" in aarch64-unknown-linux-musl|x86_64-unknown-linux-musl) ;; *) echo 'set DAEMON_TARGET to aarch64-unknown-linux-musl or x86_64-unknown-linux-musl' >&2; exit 1;; esac; \
+	case "$${DAEMON_TARGET:-}" in $(DAEMON_TARGET_AARCH64)|$(DAEMON_TARGET_X86_64)) ;; *) echo "daemon-bundle: unsupported DAEMON_TARGET (detected host arch: $(DAEMON_HOST_ARCH)); set DAEMON_TARGET to one of: $(DAEMON_TARGET_AARCH64), $(DAEMON_TARGET_X86_64)" >&2; exit 1;; esac; \
+	echo "daemon-bundle: using DAEMON_TARGET=$$DAEMON_TARGET"; \
 	mkdir -p dist/daemon-bundles; \
 	temporary=$$(mktemp -d dist/daemon-bundles/.export.XXXXXX); \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; preserve=0; \

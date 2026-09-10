@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use providers_remote::verify_daemon_artifact_bundle;
+use providers_remote::{load_daemon_artifact_catalog, verify_daemon_artifact_bundle};
 use sha2::{Digest, Sha256};
 use shared_errors::DaemonArtifactError;
 use shared_types::daemon_artifact::{
@@ -207,5 +207,86 @@ fn artifact_verification_refuses_relative_parent_and_symlink_directory_component
         source.raw_os_error(),
         Some(rustix::io::Errno::NOTDIR.raw_os_error()),
         "an unfollowed symlink directory component must yield ENOTDIR: {source:?}"
+    );
+}
+
+fn manifest_json(target: DaemonArtifactTarget, byte_length: u64, sha256: String) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": 1,
+        "product": "gitvane-daemon",
+        "binaryVersion": VERSION,
+        "protocolVersion": REMOTE_PROTOCOL_VERSION,
+        "target": target,
+        "byteLength": byte_length,
+        "sha256": sha256,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn startup_catalog_verifies_a_present_target_and_skips_an_unbuilt_one() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let target_dir = base.join(TARGET.as_str());
+    fs::create_dir(&target_dir).unwrap();
+    fs::write(target_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+    fs::write(
+        target_dir.join("manifest.json"),
+        manifest_json(TARGET, CONTENT.len() as u64, format!("{:x}", Sha256::digest(CONTENT))),
+    )
+    .unwrap();
+    let unbuilt_target_dir = base.join(DaemonArtifactTarget::X86_64UnknownLinuxMusl.as_str());
+    assert!(!unbuilt_target_dir.exists(), "fixture must leave the second target unbuilt");
+    let catalog = load_daemon_artifact_catalog(&base, VERSION);
+    assert_eq!(catalog.len(), 1, "expected exactly the one populated target to verify");
+    assert_eq!(catalog[0].manifest().target(), TARGET);
+    assert_eq!(catalog[0].bytes(), CONTENT);
+}
+
+#[test]
+fn startup_catalog_refuses_a_digest_mismatched_target_and_a_corrupt_manifest_target() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+
+    let digest_mismatch_dir = base.join(TARGET.as_str());
+    fs::create_dir(&digest_mismatch_dir).unwrap();
+    fs::write(digest_mismatch_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+    fs::write(
+        digest_mismatch_dir.join("manifest.json"),
+        manifest_json(
+            TARGET,
+            CONTENT.len() as u64,
+            format!("{:x}", Sha256::digest(b"not the shipped bytes")),
+        ),
+    )
+    .unwrap();
+
+    let corrupt_manifest_dir = base.join(DaemonArtifactTarget::X86_64UnknownLinuxMusl.as_str());
+    fs::create_dir(&corrupt_manifest_dir).unwrap();
+    fs::write(corrupt_manifest_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+    fs::write(corrupt_manifest_dir.join("manifest.json"), b"{\"schemaVersion\":1").unwrap();
+
+    let fixture_target_dirs = fs::read_dir(&base).unwrap().count();
+    assert_eq!(fixture_target_dirs, 2, "expected both malformed-bundle fixture directories");
+    let catalog = load_daemon_artifact_catalog(&base, VERSION);
+    assert!(
+        catalog.is_empty(),
+        "a digest mismatch or corrupt manifest must never populate the catalog"
+    );
+}
+
+#[test]
+fn startup_catalog_refuses_a_target_whose_manifest_is_absent() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let target_dir = base.join(TARGET.as_str());
+    fs::create_dir(&target_dir).unwrap();
+    fs::write(target_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
+    let fixture_files = fs::read_dir(&target_dir).unwrap().count();
+    assert_eq!(fixture_files, 1, "expected only the binary, with no manifest, in the fixture");
+    let catalog = load_daemon_artifact_catalog(&base, VERSION);
+    assert!(
+        catalog.is_empty(),
+        "a target directory without a manifest must never populate the catalog"
     );
 }

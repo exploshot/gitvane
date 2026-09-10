@@ -420,6 +420,9 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         (RemoteConnectError::InvalidIntent { field: SENTINEL }, Code::InvalidIntent),
         (RemoteConnectError::InputTooLarge, Code::InputTooLarge),
         (RemoteConnectError::UnsupportedHost, Code::UnsupportedHost),
+        (RemoteConnectError::ConsentMissing, Code::ConsentMissing),
+        (RemoteConnectError::ConsentArtifactUnapproved, Code::ConsentArtifactUnapproved),
+        (RemoteConnectError::ConsentUnreadable, Code::ConsentUnreadable),
         (
             RemoteConnectError::Artifact(shared_errors::DaemonArtifactError::Io {
                 operation: SENTINEL,
@@ -446,6 +449,10 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
                 reason: SENTINEL.to_owned(),
             }),
             Code::ProtocolFailed,
+        ),
+        (
+            RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable),
+            Code::ArtifactUnavailable,
         ),
         (RemoteConnectError::VersionMismatch, Code::VersionMismatch),
         (RemoteConnectError::InvalidCatalog, Code::InvalidCatalog),
@@ -483,7 +490,7 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             Code::CleanupFailed,
         ),
     ];
-    assert_eq!(cases.len(), 17);
+    assert_eq!(cases.len(), 21);
     assert_eq!(cases.iter().filter(|(error, _)| error.to_string().contains(SENTINEL)).count(), 7);
     let mut public_values = Vec::new();
     for (internal, expected) in cases {
@@ -495,7 +502,7 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         public_values.push(value);
         assert!(!format!("{public:?}").contains(SENTINEL));
     }
-    assert_eq!(public_values.len(), 17);
+    assert_eq!(public_values.len(), 21);
     for value in public_values {
         let encoded = serde_json::to_string(&value).unwrap();
         assert!(encoded.len() <= 256);

@@ -2,6 +2,7 @@ use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
+use std::sync::Arc;
 
 use rustix::fs::{open, openat, Mode, OFlags};
 use sha2::{Digest, Sha256};
@@ -12,6 +13,12 @@ use shared_types::daemon_artifact::{
 };
 
 const MANIFEST_FILENAME: &str = "manifest.json";
+
+/// Every daemon target this workspace's manifest schema can express.
+/// Only a subset may have a bundle directory on disk for a given build
+/// (see NGG-269): a missing target directory is normal, not an error.
+pub const DAEMON_ARTIFACT_TARGETS: [DaemonArtifactTarget; 2] =
+    [DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
 
 pub struct VerifiedDaemonArtifact {
     manifest: DaemonArtifactManifest,
@@ -55,6 +62,39 @@ pub fn verify_daemon_artifact_bundle(
         return Err(DaemonArtifactError::DigestMismatch);
     }
     Ok(VerifiedDaemonArtifact { manifest, bytes })
+}
+
+/// Verifies every target directory under `base_dir` and returns whatever
+/// verifies. A target with no directory is skipped (not built here, see
+/// NGG-269); a target whose directory exists but fails verification is
+/// skipped and logged, never trusted, never promoted to a startup panic.
+pub fn load_daemon_artifact_catalog(
+    base_dir: &Path,
+    expected_version: &str,
+) -> Vec<Arc<VerifiedDaemonArtifact>> {
+    DAEMON_ARTIFACT_TARGETS
+        .iter()
+        .filter_map(|&target| {
+            let bundle_dir = base_dir.join(target.as_str());
+            match verify_daemon_artifact_bundle(&bundle_dir, target, expected_version) {
+                Ok(artifact) => Some(Arc::new(artifact)),
+                Err(DaemonArtifactError::Io { operation, source })
+                    if operation == "open_directory"
+                        && source.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    None
+                }
+                Err(error) => {
+                    eprintln!(
+                        "daemon artifact bundle rejected: target={} path={} error={error}",
+                        target.as_str(),
+                        bundle_dir.display()
+                    );
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 fn directory(path: &Path) -> Result<File, DaemonArtifactError> {

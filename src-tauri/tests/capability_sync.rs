@@ -21,10 +21,8 @@ fn discovered_capability_identifiers() -> BTreeSet<String> {
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
         let value: serde_json::Value = serde_json::from_str(&contents)
             .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
-        let identifier = value
-            .get(IDENTIFIER_FIELD)
-            .and_then(|field| field.as_str())
-            .unwrap_or_else(|| {
+        let identifier =
+            value.get(IDENTIFIER_FIELD).and_then(|field| field.as_str()).unwrap_or_else(|| {
                 panic!("{}: missing string field {IDENTIFIER_FIELD}", path.display())
             });
         identifiers.insert(identifier.to_owned());
@@ -54,10 +52,7 @@ fn mcp_capability_identifiers() -> BTreeSet<String> {
         .unwrap_or_else(|| {
             panic!("{MCP_CONFIG_PATH}: missing array at {SECURITY_CAPABILITIES_POINTER}")
         });
-    assert!(
-        !entries.is_empty(),
-        "{MCP_CONFIG_PATH}: {SECURITY_CAPABILITIES_POINTER} is empty"
-    );
+    assert!(!entries.is_empty(), "{MCP_CONFIG_PATH}: {SECURITY_CAPABILITIES_POINTER} is empty");
     entries
         .iter()
         .filter_map(|entry| match entry {
@@ -67,13 +62,11 @@ fn mcp_capability_identifiers() -> BTreeSet<String> {
                 .and_then(|field| field.as_str())
                 .map(str::to_owned)
                 .or_else(|| {
-                    panic!(
-                        "{MCP_CONFIG_PATH}: object entry missing {IDENTIFIER_FIELD}: {entry}"
-                    )
+                    panic!("{MCP_CONFIG_PATH}: object entry missing {IDENTIFIER_FIELD}: {entry}")
                 }),
-            other => panic!(
-                "{MCP_CONFIG_PATH}: capability entry is neither string nor object: {other}"
-            ),
+            other => {
+                panic!("{MCP_CONFIG_PATH}: capability entry is neither string nor object: {other}")
+            }
         })
         .collect()
 }

@@ -58,6 +58,7 @@ const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
 const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
 const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
+const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -340,9 +341,9 @@ impl ApiClient {
         self.check_status(&response)?;
         match decode_response(&response) {
             Ok(value) => Ok(confirmed_outcome(value, attempted.post_commit_fault)),
-            Err(error) => {
-                Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {error}") })
-            }
+            Err(error) => Ok(WriteOutcome::Uncertain {
+                detail: uncertain_decode_detail(&error, attempted.post_commit_fault.as_ref()),
+            }),
         }
     }
 
@@ -573,6 +574,15 @@ fn read_post_commit_fault(provider: &str, fault: &Error) -> Error {
         provider: provider.to_string(),
         detail: format!("{READ_POST_COMMIT_FAULT}: {fault}"),
     }
+}
+
+fn uncertain_decode_detail(decode_error: &Error, post_commit_fault: Option<&Error>) -> String {
+    let mut detail = format!("{UNCERTAIN_WRITE}: {decode_error}");
+    if let Some(fault) = post_commit_fault {
+        detail.push_str(POST_COMMIT_FAULT_PREFIX);
+        detail.push_str(&fault.to_string());
+    }
+    detail
 }
 
 fn provider_error(failure: ConnectionFailure) -> Error {

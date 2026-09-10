@@ -19,7 +19,7 @@ use providers::transport::jitter::Jitter;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{next_page, PageCursor, RateLimit};
 use providers::transport::rate_limit::{
-    RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+    RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, MIN_RATE_LIMIT_COOLOFF_SECONDS,
 };
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ReqwestTransport, ResponseFuture, TransportConfig,
@@ -639,7 +639,7 @@ async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
 
 #[tokio::test]
 async fn a_rate_limited_write_is_retried_then_surfaces_a_definite_error() {
-    let sends = (MAX_CALL_DEADLINE_SECONDS / DEFAULT_RATE_LIMIT_COOLOFF_SECONDS) as usize;
+    let sends = (MAX_CALL_DEADLINE_SECONDS / MIN_RATE_LIMIT_COOLOFF_SECONDS) as usize;
     assert!(sends > 1, "a 429 that the server refused before processing must be retried");
     let replies: Vec<TransportResult> = (0..sends)
         .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "5")]))
@@ -770,6 +770,35 @@ async fn a_successful_write_surfaces_a_post_commit_ledger_fault_without_becoming
             );
         }
         other => panic!("a delivered write must still surface as successful, got {other:?}"),
+    }
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_successful_read_surfaces_a_post_commit_ledger_fault_as_an_error() {
+    let transport = ScriptedTransport::new(vec![response_with(StatusCode::OK, &[])]);
+    let clock = SteppingClock::new(vec![RETRY_NOW_SECONDS, RETRY_NOW_SECONDS]);
+    let client =
+        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone())
+            .with_retry_environment(
+                Arc::new(RateLimitLedger::new().unwrap()),
+                clock,
+                Arc::new(StillSleeper),
+                Arc::new(ZeroJitter),
+            );
+    let outcome = client.get(&["projects", "42"]).await;
+    match outcome {
+        Err(Error::Provider { provider, detail }) => {
+            assert_eq!(provider, ProviderKind::GitLab.label());
+            assert!(
+                detail.contains(STEPPING_CLOCK_EXHAUSTED),
+                "the read error must carry the ledger fault, got {detail}"
+            );
+        }
+        other => panic!(
+            "a 200 read with an unrecordable ledger fault must surface as an error \
+             instead of being swallowed, got {other:?}"
+        ),
     }
     transport.assert_exhausted(1);
 }
@@ -1070,7 +1099,7 @@ async fn pagination_preserves_filters_and_page_size_when_advancing() {
 #[tokio::test]
 async fn a_sustained_429_stops_at_the_call_deadline_because_every_cool_off_is_floored() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "retry-bounded");
-    let sends = (MAX_CALL_DEADLINE_SECONDS / DEFAULT_RATE_LIMIT_COOLOFF_SECONDS) as usize;
+    let sends = (MAX_CALL_DEADLINE_SECONDS / MIN_RATE_LIMIT_COOLOFF_SECONDS) as usize;
     let replies: Vec<TransportResult> = (0..sends)
         .map(|_| response_with(StatusCode::TOO_MANY_REQUESTS, &[("retry-after", "2")]))
         .collect();
@@ -1153,10 +1182,10 @@ async fn a_retry_after_of_zero_is_floored_to_the_minimum_cooloff() {
     };
     assert_eq!(
         until.seconds_since_epoch() - retry_now().seconds_since_epoch(),
-        DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+        MIN_RATE_LIMIT_COOLOFF_SECONDS,
         "a Retry-After: 0 cool-off must be floored, not treated as already expired"
     );
-    assert_eq!(retry_in_seconds, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+    assert_eq!(retry_in_seconds, MIN_RATE_LIMIT_COOLOFF_SECONDS);
 }
 
 #[tokio::test]

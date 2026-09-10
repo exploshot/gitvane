@@ -16,11 +16,11 @@ use crate::{
 };
 
 pub const MAX_RETRY_AFTER_SECONDS: u64 = 300;
-pub const DEFAULT_RATE_LIMIT_COOLOFF_SECONDS: u64 = 60;
+pub const MIN_RATE_LIMIT_COOLOFF_SECONDS: u64 = 60;
 pub const MAX_RATE_LIMIT_RESET_HORIZON_SECONDS: u64 = 3_600;
 pub const MAX_TRACKED_RATE_LIMIT_ACCOUNTS: usize = 64;
 
-const _: () = assert!(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS <= MAX_RETRY_AFTER_SECONDS);
+const _: () = assert!(MIN_RATE_LIMIT_COOLOFF_SECONDS <= MAX_RETRY_AFTER_SECONDS);
 
 const NEGATIVE_SIGN: u8 = b'-';
 const EXHAUSTED_BUDGET: u64 = 0;
@@ -112,13 +112,13 @@ fn reset_wait(headers: &HeaderMap, now: &Timestamp, faults: &mut Vec<RateLimitHe
     let Some(reset) =
         numeric_or_fault(headers, &RATE_LIMIT_RESET_HEADERS, RateLimitHeaderFault::Reset, faults)
     else {
-        return DEFAULT_RATE_LIMIT_COOLOFF_SECONDS;
+        return MIN_RATE_LIMIT_COOLOFF_SECONDS;
     };
     let wait = reset.saturating_sub(now.seconds_since_epoch());
     if wait == 0 || wait > MAX_RATE_LIMIT_RESET_HORIZON_SECONDS {
-        return DEFAULT_RATE_LIMIT_COOLOFF_SECONDS;
+        return MIN_RATE_LIMIT_COOLOFF_SECONDS;
     }
-    wait.clamp(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS)
+    wait.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS)
 }
 
 pub fn cool_off_seconds(
@@ -127,7 +127,7 @@ pub fn cool_off_seconds(
     faults: &mut Vec<RateLimitHeaderFault>,
 ) -> u64 {
     match retry_advice(headers).seconds() {
-        Some(seconds) => seconds.clamp(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
+        Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
         None => reset_wait(headers, now, faults),
     }
 }

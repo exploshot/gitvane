@@ -5,8 +5,8 @@ use providers::contract::time::Timestamp;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::rate_limit::{
     cool_off_seconds, retry_advice, RateLimitHeaderFault, RateLimitLedger, RateLimitStatus,
-    RateLimitVerdict, RetryAdvice, DEFAULT_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS,
-    MAX_TRACKED_RATE_LIMIT_ACCOUNTS,
+    RateLimitVerdict, RetryAdvice, MAX_RETRY_AFTER_SECONDS, MAX_TRACKED_RATE_LIMIT_ACCOUNTS,
+    MIN_RATE_LIMIT_COOLOFF_SECONDS,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::StatusCode;
@@ -160,7 +160,7 @@ fn the_cool_off_never_exceeds_the_retry_after_ceiling() {
     assert!(breaches.is_empty(), "unbounded cool-off at {breaches:?}");
     let floored: Vec<&str> = probes
         .iter()
-        .filter(|(_, probe)| cool_off(probe) == DEFAULT_RATE_LIMIT_COOLOFF_SECONDS)
+        .filter(|(_, probe)| cool_off(probe) == MIN_RATE_LIMIT_COOLOFF_SECONDS)
         .map(|(label, _)| *label)
         .collect();
     assert!(
@@ -172,17 +172,14 @@ fn the_cool_off_never_exceeds_the_retry_after_ceiling() {
 #[test]
 fn a_reset_header_in_the_past_falls_back_to_the_default_cool_off() {
     let stale = headers(&[("x-ratelimit-reset", &(NOW_SECONDS - 600).to_string())]);
-    assert_eq!(cool_off(&stale), DEFAULT_RATE_LIMIT_COOLOFF_SECONDS);
+    assert_eq!(cool_off(&stale), MIN_RATE_LIMIT_COOLOFF_SECONDS);
 }
 
 #[test]
 fn a_malformed_rate_limit_reset_header_is_recorded_and_still_cools_off() {
     let malformed = headers(&[("x-ratelimit-reset", "not-a-number")]);
     let mut faults = Vec::new();
-    assert_eq!(
-        cool_off_seconds(&malformed, &now(), &mut faults),
-        DEFAULT_RATE_LIMIT_COOLOFF_SECONDS
-    );
+    assert_eq!(cool_off_seconds(&malformed, &now(), &mut faults), MIN_RATE_LIMIT_COOLOFF_SECONDS);
     assert_eq!(faults, vec![RateLimitHeaderFault::Reset]);
 }
 
@@ -202,8 +199,8 @@ fn a_malformed_reset_on_a_rate_limited_response_still_applies_the_default_cool_o
         verdict,
         RateLimitVerdict {
             status: RateLimitStatus::Limited {
-                until: at(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS as i64),
-                retry_in_seconds: DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+                until: at(MIN_RATE_LIMIT_COOLOFF_SECONDS as i64),
+                retry_in_seconds: MIN_RATE_LIMIT_COOLOFF_SECONDS,
                 clamped: false,
             },
             header_faults: vec![RateLimitHeaderFault::Reset],
@@ -394,8 +391,8 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
     assert_eq!(
         budgeted.status,
         RateLimitStatus::Limited {
-            until: now().plus_seconds(DEFAULT_RATE_LIMIT_COOLOFF_SECONDS).unwrap(),
-            retry_in_seconds: DEFAULT_RATE_LIMIT_COOLOFF_SECONDS,
+            until: now().plus_seconds(MIN_RATE_LIMIT_COOLOFF_SECONDS).unwrap(),
+            retry_in_seconds: MIN_RATE_LIMIT_COOLOFF_SECONDS,
             clamped: false,
         }
     );

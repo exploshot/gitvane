@@ -212,7 +212,7 @@ fn validated_linear_stack() -> ValidatedStack {
 #[test]
 fn in_sync_entries_report_no_drift() {
     let validated = validated_linear_stack();
-    let observed = &[
+    let observed = [
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -239,7 +239,7 @@ fn in_sync_entries_report_no_drift() {
 #[test]
 fn base_advance_without_a_restack_needs_rebase() {
     let validated = validated_linear_stack();
-    let observed = &[
+    let observed = [
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -267,7 +267,7 @@ fn base_advance_without_a_restack_needs_rebase() {
 #[test]
 fn tip_moved_externally_is_detected() {
     let validated = validated_linear_stack();
-    let observed = &[
+    let observed = [
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -295,7 +295,7 @@ fn tip_moved_externally_is_detected() {
 #[test]
 fn base_and_tip_both_moving_is_detected() {
     let validated = validated_linear_stack();
-    let observed = &[
+    let observed = [
         ObservedStackTip {
             branch_name: BRANCH_A.to_string(),
             current_base_oid: oid(TRUNK_SEED),
@@ -323,7 +323,7 @@ fn base_and_tip_both_moving_is_detected() {
 #[test]
 fn missing_observed_tip_is_rejected_rather_than_defaulted() {
     let validated = validated_linear_stack();
-    let observed = &[ObservedStackTip {
+    let observed = [ObservedStackTip {
         branch_name: BRANCH_A.to_string(),
         current_base_oid: oid(TRUNK_SEED),
         current_tip_oid: oid(A_SEED),

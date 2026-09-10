@@ -4,6 +4,7 @@
     "security": {
       "capabilities": [
         "default",
+        "linux-window",
         {
           "identifier": "mcp-development",
           "description": "MCP development bridge callbacks for the main window",

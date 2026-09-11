@@ -47,7 +47,7 @@ export const CLASS_SEPARATOR = ' '
 export const UNAVAILABLE_TAB_DIM_CLASS = 'opacity-dimmed'
 export const WORKSPACE_TABS_LAYOUT_CLASSES = 'flex h-full min-w-0 shrink items-stretch'
 export const WORKSPACE_TAB_SURFACE_CLASSES = {
-  current: 'rounded-t-gc-8 border-transparent border-b-panel bg-panel text-tx',
+  current: 'rounded-t-gc-8 border-b-panel bg-panel text-tx',
   inactive: 'border-transparent text-tx3 hover:bg-elev2',
 } as const
 export const WORKSPACE_TAB_ERROR_CLASSES = 'min-w-0 max-w-xs shrink self-center truncate px-[var(--gc-shell-tab-padding-x)] text-gc-11 text-red'

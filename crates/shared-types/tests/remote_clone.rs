@@ -488,6 +488,9 @@ fn progress_order_refuses_foreign_sessions_gaps_regressions_and_capacity() -> Te
         }),
     )?;
     order.accept(&finished, &session()?, &incarnation()?)?;
+    // see NGG-285 (B1): the terminal frame frees the live slot; only the
+    // bounded retired ring keeps job-one's id, not the active job map.
+    assert_eq!(order.tracked_len(), 1, "a terminal frame must free the live slot");
     let after_terminal =
         progress_frame("clone-fixture-job-one", 4, progress(CloneStage::CheckingOut, 3))?;
     assert_eq!(
@@ -516,6 +519,57 @@ fn progress_order_refuses_foreign_sessions_gaps_regressions_and_capacity() -> Te
         ),
         RemoteCloneRefusal::JobCapacity
     );
+    Ok(())
+}
+
+// see NGG-285 (B1)
+#[test]
+fn progress_order_refuses_a_replayed_first_sequence_for_a_retired_job() -> TestResult {
+    let mut order = CloneProgressOrder::default();
+    let job_id = "clone-fixture-retired-job";
+    let start = progress_frame(job_id, 1, progress(CloneStage::Starting, 0))?;
+    order.accept(&start, &session()?, &incarnation()?)?;
+    let finished = progress_frame(job_id, 2, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+    order.accept(&finished, &session()?, &incarnation()?)?;
+    let replayed_first = progress_frame(job_id, 1, progress(CloneStage::Starting, 0))?;
+    assert_eq!(
+        refusal(
+            order
+                .accept(&replayed_first, &session()?, &incarnation()?)
+                .expect_err("a retired job must refuse even its first sequence")
+        ),
+        RemoteCloneRefusal::TerminalAlreadyDelivered
+    );
+    Ok(())
+}
+
+// see NGG-285 (B1)
+#[test]
+fn terminal_spam_from_many_fresh_jobs_does_not_grow_the_tracker_without_bound() -> TestResult {
+    let mut order = CloneProgressOrder::default();
+    let spam_jobs = MAX_RETIRED_CLONE_JOB_IDS * 4;
+    for index in 0..spam_jobs {
+        let job_id = format!("clone-fixture-spam-job-{index:06}");
+        let frame =
+            progress_frame(&job_id, 1, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+        order.accept(&frame, &session()?, &incarnation()?)?;
+        assert!(order.tracked_len() <= MAX_RETIRED_CLONE_JOB_IDS);
+    }
+    assert_eq!(order.tracked_len(), MAX_RETIRED_CLONE_JOB_IDS);
+    Ok(())
+}
+
+// see NGG-285 (F4)
+#[test]
+fn clone_progress_frames_tolerate_a_destination_of_worst_case_escaped_bytes() -> TestResult {
+    let destination =
+        CloneDestination::try_from(format!("/{}", "\"".repeat(MAX_CLONE_DESTINATION_BYTES - 1)))?;
+    let frame = progress_frame(
+        "clone-fixture-job-one",
+        1,
+        CloneJobUpdate::Finished(CloneCompletion::Succeeded { head_oid: None, destination }),
+    )?;
+    frame.validate()?;
     Ok(())
 }
 

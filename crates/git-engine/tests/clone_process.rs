@@ -27,7 +27,8 @@ const CLONE_SUBCOMMAND: &str = "clone";
 const PROGRESS_FLAG: &str = "--progress";
 const ARGUMENT_TERMINATOR: &str = "--";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
-const EXIT_OBSERVATION_MARGIN: Duration = Duration::from_millis(50);
+const CHILD_EXITING_MARKER: &str = "child-exiting";
+const MARKER_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const HEX_OID_LENGTH: usize = 40;
 const EXPECTED_STAGE_COUNT: usize = 6;
 const EXPECTED_UPDATE_COUNT: usize = 9;
@@ -97,6 +98,10 @@ impl Fixture {
         self.root.path().join(DESTINATION_NAME)
     }
 
+    fn root_path(&self) -> PathBuf {
+        self.root.path().to_path_buf()
+    }
+
     fn process(&self) -> CloneProcess {
         clone_process(self.destination_path())
     }
@@ -116,6 +121,13 @@ impl Fixture {
             .filter_map(|line| line.split_once('='))
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect()
+    }
+}
+
+fn wait_for_marker(path: &std::path::Path, deadline: Instant) {
+    while !path.exists() {
+        assert!(Instant::now() < deadline, "child-exit marker never appeared: {path:?}");
+        std::thread::sleep(MARKER_POLL_INTERVAL);
     }
 }
 
@@ -287,20 +299,22 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
     assert!(destination.symlink_metadata().is_err());
 }
 
-// see NGG-285 (F9)
+// see NGG-285 (F6)
 #[test]
 fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
     let fixture = Fixture::new("linger");
     let destination = fixture.destination_path();
+    let marker = fixture.root_path().join(CHILD_EXITING_MARKER);
     let process = fixture.process();
     let cancel = process.cancel_handle();
     let mut stages: Vec<CloneStage> = Vec::new();
     let started = Instant::now();
+    let deadline = started + CANCEL_DEADLINE;
     let completion = process
         .run(|update| {
             stages.push(update.stage);
             if update.stage == CloneStage::Counting {
-                std::thread::sleep(EXIT_OBSERVATION_MARGIN);
+                wait_for_marker(&marker, deadline);
                 cancel.cancel();
             }
         })

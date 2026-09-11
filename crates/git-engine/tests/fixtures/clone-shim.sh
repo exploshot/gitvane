@@ -88,6 +88,7 @@ linger)
 	mkdir -p "$destination/objects/pack"
 	printf 'fixture' >"$destination/objects/pack/marker"
 	printf 'remote: Counting objects: 100%% (120/120), done.\r' >&2
+	: >"$root/child-exiting"
 	sleep "$linger_seconds" &
 	exit 0
 	;;

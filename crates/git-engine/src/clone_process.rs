@@ -414,6 +414,12 @@ enum Driven {
     Cancelled,
 }
 
+#[derive(Debug)]
+enum Termination {
+    AlreadyExited(ExitStatus),
+    Killed(ExitStatus),
+}
+
 fn drive<F: FnMut(CloneProgressUpdate)>(
     child: &mut Child,
     receiver: &Receiver<ReaderEvent>,
@@ -426,10 +432,15 @@ fn drive<F: FnMut(CloneProgressUpdate)>(
     let mut drained = false;
     let mut connected = true;
     loop {
-        // see NGG-285 (F9)
+        // see NGG-285 (F6)
         if status.is_none() && cancel.is_cancelled() {
-            cancelled = true;
-            status = Some(terminate(child)?);
+            match terminate(child)? {
+                Termination::AlreadyExited(exit) => status = Some(exit),
+                Termination::Killed(exit) => {
+                    cancelled = true;
+                    status = Some(exit);
+                }
+            }
         }
         if connected {
             match receiver.recv_timeout(READER_POLL_INTERVAL) {
@@ -458,9 +469,9 @@ fn drive<F: FnMut(CloneProgressUpdate)>(
     }
 }
 
-fn terminate(child: &mut Child) -> std::io::Result<ExitStatus> {
+fn terminate(child: &mut Child) -> std::io::Result<Termination> {
     if let Some(status) = child.try_wait()? {
-        return Ok(status);
+        return Ok(Termination::AlreadyExited(status));
     }
     if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
         match kill_process(pid, Signal::TERM) {
@@ -471,12 +482,12 @@ fn terminate(child: &mut Child) -> std::io::Result<ExitStatus> {
     let started = Instant::now();
     while started.elapsed() < CANCEL_GRACE {
         if let Some(status) = child.try_wait()? {
-            return Ok(status);
+            return Ok(Termination::Killed(status));
         }
         std::thread::sleep(CANCEL_POLL_INTERVAL);
     }
     child.kill()?;
-    child.wait()
+    Ok(Termination::Killed(child.wait()?))
 }
 
 fn read_progress(mut stderr: ChildStderr, events: &Sender<ReaderEvent>) {

@@ -6,7 +6,7 @@ use crate::remote_protocol::{
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use specta::Type;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 pub const REMOTE_CLONE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_CLONE_URL_BYTES: usize = 2048;
@@ -15,11 +15,17 @@ pub const MAX_CLONE_DESTINATION_BYTES: usize = 4096;
 // head oid and the destination itself; see NGG-285 (B2).
 const CLONE_PROGRESS_FRAME_IDENTIFIER_COUNT: usize = 3;
 const CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES: usize = 512;
+// A JSON string escapes '"' and '\' as two-byte sequences; the destination
+// is otherwise unrestricted, so budget for every byte escaping; NGG-285 (F4).
+const CLONE_DESTINATION_JSON_ESCAPE_FACTOR: usize = 2;
 pub const MAX_CLONE_PROGRESS_BYTES: usize = MAX_CLONE_DESTINATION_BYTES
+    * CLONE_DESTINATION_JSON_ESCAPE_FACTOR
     + CLONE_PROGRESS_FRAME_IDENTIFIER_COUNT * MAX_IDENTIFIER_BYTES
     + HEX_OID_LENGTHS[1]
     + CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES;
 pub const MAX_ACTIVE_CLONE_JOBS_PER_SESSION: usize = 2;
+// Bounds replay-protection state for retired jobs; see NGG-285 (B1).
+pub const MAX_RETIRED_CLONE_JOB_IDS: usize = 64;
 pub const REMOTE_CLONE_PROGRESS_EVENT: &str = "remote-clone-progress-event";
 
 const SSH_SCHEME: &str = "ssh://";
@@ -427,7 +433,7 @@ impl CloneStage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloneProgressUpdate {
     pub stage: CloneStage,
@@ -456,18 +462,20 @@ pub enum CloneFailure {
     DaemonRefused,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CloneCompletion {
     #[serde(rename_all = "camelCase")]
     Succeeded {
         head_oid: Option<String>,
+        #[specta(type = String)]
         destination: CloneDestination,
     },
     Cancelled,
     #[serde(rename_all = "camelCase")]
     Failed {
         failure: CloneFailure,
+        #[specta(type = Option<String>)]
         detail: Option<ProtocolText>,
     },
 }
@@ -485,7 +493,7 @@ impl CloneCompletion {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum CloneJobUpdate {
     Progress(CloneProgressUpdate),
@@ -510,21 +518,26 @@ impl CloneJobUpdate {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum CloneProgressMethod {
     #[serde(rename = "clone.progress")]
     CloneProgress,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloneProgressFrame {
+    #[specta(type = String)]
     pub jsonrpc: JsonRpcVersion,
     pub protocol_version: u16,
     pub method: CloneProgressMethod,
+    #[specta(type = String)]
     pub session_id: RemoteSessionId,
+    #[specta(type = String)]
     pub incarnation: RemoteIncarnationId,
+    #[specta(type = String)]
     pub job_id: RemoteCloneJobId,
+    #[specta(type = String)]
     pub sequence: RequestId,
     pub update: CloneJobUpdate,
 }
@@ -546,11 +559,16 @@ impl CloneProgressFrame {
 struct TrackedCloneJob {
     sequence: u64,
     stage_rank: u8,
-    terminal: bool,
 }
 
+// Live jobs stay in `tracked`; a terminal frame moves the job id into the
+// bounded `retired` ring so replay of a stale terminal id is still refused
+// without growing state without bound; see NGG-285 (B1).
 #[derive(Debug, Default)]
-pub struct CloneProgressOrder(BTreeMap<RemoteCloneJobId, TrackedCloneJob>);
+pub struct CloneProgressOrder {
+    tracked: BTreeMap<RemoteCloneJobId, TrackedCloneJob>,
+    retired: VecDeque<RemoteCloneJobId>,
+}
 
 impl CloneProgressOrder {
     pub fn accept(
@@ -564,11 +582,9 @@ impl CloneProgressOrder {
             return Err(invalid_frame());
         }
         let stage_rank = frame.update.stage().map(CloneStage::rank);
-        let mut tracked = match self.0.get(&frame.job_id) {
+        let terminal = frame.update.is_terminal();
+        let mut tracked = match self.tracked.get(&frame.job_id) {
             Some(previous) => {
-                if previous.terminal {
-                    return Err(refusal(RemoteCloneRefusal::TerminalAlreadyDelivered));
-                }
                 if previous.sequence.checked_add(1) != Some(frame.sequence.value()) {
                     return Err(refusal(RemoteCloneRefusal::StaleSequence));
                 }
@@ -578,9 +594,11 @@ impl CloneProgressOrder {
                 *previous
             }
             None => {
+                if self.retired.contains(&frame.job_id) {
+                    return Err(refusal(RemoteCloneRefusal::TerminalAlreadyDelivered));
+                }
                 // see NGG-285 (B3)
-                let live_jobs = self.0.values().filter(|job| !job.terminal).count();
-                if live_jobs >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
+                if self.tracked.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
                     return Err(refusal(RemoteCloneRefusal::JobCapacity));
                 }
                 if frame.sequence.value() != FIRST_SEQUENCE {
@@ -589,16 +607,30 @@ impl CloneProgressOrder {
                 TrackedCloneJob {
                     sequence: frame.sequence.value(),
                     stage_rank: CloneStage::Starting.rank(),
-                    terminal: false,
                 }
             }
         };
         tracked.sequence = frame.sequence.value();
-        tracked.terminal = frame.update.is_terminal();
         if let Some(rank) = stage_rank {
             tracked.stage_rank = rank;
         }
-        self.0.insert(frame.job_id.clone(), tracked);
+        if terminal {
+            self.tracked.remove(&frame.job_id);
+            self.retire(frame.job_id.clone());
+        } else {
+            self.tracked.insert(frame.job_id.clone(), tracked);
+        }
         Ok(())
+    }
+
+    fn retire(&mut self, job_id: RemoteCloneJobId) {
+        if self.retired.len() >= MAX_RETIRED_CLONE_JOB_IDS {
+            self.retired.pop_front();
+        }
+        self.retired.push_back(job_id);
+    }
+
+    pub fn tracked_len(&self) -> usize {
+        self.tracked.len() + self.retired.len()
     }
 }

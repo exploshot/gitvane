@@ -594,6 +594,7 @@ async fn client_driver_fails_the_connection_once_the_clone_progress_queue_is_ful
         )?);
     }
     let (client, peer) = crafted_peer(frames).await?;
+    timeout(WAIT, client.clone_progress_disconnected()).await?;
     let outcome = timeout(WAIT, client.shutdown()).await?;
     let Err(error) = outcome else {
         panic!("an undrained clone progress queue must end the connection")

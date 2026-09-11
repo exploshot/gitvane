@@ -134,10 +134,12 @@ fn run_clone_job(
     registry: Arc<CloneJobRegistry>,
 ) {
     let progress_job_id = job_id.clone();
-    // see NGG-285 (F3)
     let completion = match process.run(|update| {
-        let _progress_undelivered =
-            publisher.publish(progress_job_id.clone(), CloneJobUpdate::Progress(update));
+        if let Err(error) =
+            publisher.publish(progress_job_id.clone(), CloneJobUpdate::Progress(update))
+        {
+            eprintln!("clone job {progress_job_id:?}: progress publish refused: {error}");
+        }
     }) {
         Ok(completion) => completion,
         Err(error) => CloneCompletion::Failed {
@@ -146,8 +148,9 @@ fn run_clone_job(
         },
     };
     // see NGG-285 (F3)
-    let _completion_undelivered =
-        publisher.publish(job_id.clone(), CloneJobUpdate::Finished(completion));
+    if let Err(error) = publisher.publish(job_id.clone(), CloneJobUpdate::Finished(completion)) {
+        eprintln!("clone job {job_id:?}: terminal publish refused: {error}");
+    }
     registry.finish(&job_id);
 }
 

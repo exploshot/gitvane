@@ -50,6 +50,7 @@ pub struct RemoteClient<P, R> {
     response_bytes: usize,
     invalidations: Option<ClientInvalidations>,
     progress: Option<ClientCloneProgress>,
+    progress_disconnected: Cancellation,
     catalog: RepositoryGrants,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
 }
@@ -142,6 +143,7 @@ impl<
         let response_bytes = welcome.response_bytes;
         let (events, disconnected, invalidations) = client_invalidation_channel();
         let (frames, progress_disconnected, progress) = client_clone_progress_channel();
+        let progress_disconnected_signal = progress_disconnected.clone();
         let event_welcome = welcome.clone();
         let granted = catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect();
         let streams = ClientStreams { invalidations: events, progress: frames };
@@ -159,6 +161,7 @@ impl<
             response_bytes,
             invalidations: Some(invalidations),
             progress: Some(progress),
+            progress_disconnected: progress_disconnected_signal,
             catalog,
             driver: Mutex::new(Some(driver)),
         })
@@ -178,6 +181,10 @@ impl<
 
     pub fn take_clone_progress(&mut self) -> Option<ClientCloneProgress> {
         self.progress.take()
+    }
+
+    pub async fn clone_progress_disconnected(&self) {
+        self.progress_disconnected.cancelled().await
     }
 
     pub fn welcome(&self) -> &ServerWelcome {
@@ -262,7 +269,6 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
     let result = async {
         loop {
             tokio::select! {
-                biased;
                 frame = socket.next() => {
                     match frame {
                         Some(Ok(Message::Text(text))) => {

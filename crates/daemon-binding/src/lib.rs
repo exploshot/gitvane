@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use providers_remote::{
-    invalidation_channel, Cancellation, InvalidationReceiver, InvalidationSink, ReadHandler,
+    clone_progress_channel, invalidation_channel, Cancellation, CloneProgressReceiver,
+    CloneProgressSink, InvalidationReceiver, InvalidationSink, ReadHandler,
 };
 use serde::Serialize;
 use shared_errors::{Error, Result};
@@ -26,11 +27,14 @@ use shared_types::remote_catalog::{
 };
 use shared_types::remote_protocol::{JsonRpcVersion, ProtocolText};
 use shared_types::remote_protocol::{
-    RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RpcRequest, ServerWelcome,
-    REMOTE_PROTOCOL_VERSION,
+    RemoteCloneJobId, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RpcRequest,
+    ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId};
 use tokio::sync::Notify;
+use workspace_runtime::clone_operation::{
+    CloneJobRegistry, CloneOperation, CloneProgressPublisher, CloneResult,
+};
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{execute_admitted_read, ReadAuthority, ReadServices};
@@ -75,6 +79,7 @@ struct Grant {
 }
 struct Session {
     incarnation: RemoteIncarnationId,
+    host_grant: RemoteGrantId,
     namespace: String,
     active: AtomicBool,
     closed: Cancellation,
@@ -82,6 +87,22 @@ struct Session {
     invalidation_receiver: Mutex<Option<InvalidationReceiver>>,
     grants: Mutex<BTreeMap<RemoteGrantId, Arc<Grant>>>,
     jobs: Mutex<BTreeMap<String, Cancellation>>,
+    clone_jobs: Arc<CloneJobRegistry>,
+    clone_progress: CloneProgressSink,
+    clone_progress_receiver: Mutex<Option<CloneProgressReceiver>>,
+}
+
+#[derive(Clone)]
+struct DaemonCloneProgress(CloneProgressSink);
+
+impl CloneProgressPublisher for DaemonCloneProgress {
+    fn publish(
+        &self,
+        job_id: RemoteCloneJobId,
+        update: shared_types::remote_clone::CloneJobUpdate,
+    ) -> Result<()> {
+        self.0.publish(job_id, update)
+    }
 }
 
 #[derive(Clone)]
@@ -383,6 +404,12 @@ impl DaemonReadBinding {
         Ok(true)
     }
 
+    pub fn host_grant(&self, session_id: &RemoteSessionId) -> Result<RemoteGrantId> {
+        let session = self.session(session_id)?;
+        ensure_active(&session)?;
+        Ok(session.host_grant.clone())
+    }
+
     fn session(&self, id: &RemoteSessionId) -> Result<Arc<Session>> {
         if self.lifecycle.closed.load(Ordering::Acquire) {
             return Err(refusal(SESSION_REFUSED));
@@ -423,6 +450,48 @@ impl DaemonReadBinding {
             self.capture_grant(&request.session_id, &request.incarnation, &request.grant_id)?;
         Ok((bound.session, bound.grant))
     }
+
+    fn host_session(&self, request: &RpcRequest<RepositoryOperation>) -> Result<Arc<Session>> {
+        if request.protocol_version != REMOTE_PROTOCOL_VERSION
+            || request.method != request.params.method()
+        {
+            return Err(refusal(SESSION_REFUSED));
+        }
+        let session = self.session(&request.session_id)?;
+        if session.incarnation != request.incarnation || session.host_grant != request.grant_id {
+            return Err(refusal(GRANT_REFUSED));
+        }
+        Ok(session)
+    }
+
+    async fn execute_host_clone(
+        &self,
+        request: RpcRequest<RepositoryOperation>,
+        cancellation: Cancellation,
+    ) -> Result<RepositoryResult> {
+        let session = self.host_session(&request)?;
+        let key = request.id.value().to_string();
+        let _lease =
+            job_lease(Arc::clone(&self.lifecycle), Arc::clone(&session), key, cancellation)?;
+        let operation = match request.params {
+            RepositoryOperation::HostClone(operation) => operation,
+            _ => return Err(refusal(SESSION_REFUSED)),
+        };
+        let result = match operation {
+            CloneOperation::Start(clone_request) => {
+                ensure_active(&session)?;
+                let job_id = RemoteCloneJobId::try_from(random_id()?)?;
+                let publisher: Arc<dyn CloneProgressPublisher> =
+                    Arc::new(DaemonCloneProgress(session.clone_progress.clone()));
+                CloneResult::Start(session.clone_jobs.start(job_id, clone_request, publisher)?)
+            }
+            CloneOperation::Cancel(job_id) => {
+                ensure_active(&session)?;
+                CloneResult::Cancel(session.clone_jobs.cancel(&job_id)?)
+            }
+        };
+        Ok(RepositoryResult::HostClone(result))
+    }
 }
 
 impl ReadHandler for DaemonReadBinding {
@@ -461,9 +530,16 @@ impl ReadHandler for DaemonReadBinding {
                 return Err(refusal(RANDOM_FAILED));
             }
         }
+        let host_grant = RemoteGrantId::try_from(random_id()?)?;
+        if grants.contains_key(&host_grant) {
+            return Err(refusal(RANDOM_FAILED));
+        }
         let (invalidations, invalidation_receiver) = invalidation_channel();
+        let (clone_progress, clone_progress_receiver) =
+            clone_progress_channel(welcome.session_id.clone(), welcome.incarnation.clone());
         let session = Arc::new(Session {
             incarnation: welcome.incarnation.clone(),
+            host_grant,
             namespace: random_id()?,
             active: AtomicBool::new(true),
             closed: Cancellation::default(),
@@ -471,6 +547,9 @@ impl ReadHandler for DaemonReadBinding {
             invalidation_receiver: Mutex::new(Some(invalidation_receiver)),
             grants: Mutex::new(grants),
             jobs: Mutex::new(BTreeMap::new()),
+            clone_jobs: Arc::new(CloneJobRegistry::new()),
+            clone_progress,
+            clone_progress_receiver: Mutex::new(Some(clone_progress_receiver)),
         });
         self.start_watches(&welcome.session_id, &session)?;
         sessions.insert(welcome.session_id.clone(), session);
@@ -494,6 +573,7 @@ impl ReadHandler for DaemonReadBinding {
             for cancellation in jobs.values() {
                 cancellation.request();
             }
+            session.clone_jobs.cancel_all();
             self.fence_history_owners(&owned);
         }
     }
@@ -522,6 +602,7 @@ impl ReadHandler for DaemonReadBinding {
             method: CatalogMethod::RepositoryGrants,
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
+            host_grant_id: session.host_grant.clone(),
             repositories,
         };
         catalog.validate()?;
@@ -540,8 +621,27 @@ impl ReadHandler for DaemonReadBinding {
         Ok(receiver.take())
     }
 
+    fn take_clone_progress(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> Result<Option<CloneProgressReceiver>> {
+        let session = self.session(&welcome.session_id)?;
+        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
+            || session.incarnation != welcome.incarnation
+        {
+            return Err(refusal(SESSION_REFUSED));
+        }
+        let mut receiver = lock(&session.clone_progress_receiver)?;
+        ensure_active(&session)?;
+        Ok(receiver.take())
+    }
+
     fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
-        self.grant(request)?;
+        if matches!(request.params, RepositoryOperation::HostClone(_)) {
+            self.host_session(request)?;
+        } else {
+            self.grant(request)?;
+        }
         Ok(request.grant_id.clone())
     }
 
@@ -554,6 +654,9 @@ impl ReadHandler for DaemonReadBinding {
         request: RpcRequest<Self::Operation>,
         cancellation: Cancellation,
     ) -> Result<Self::Output> {
+        if matches!(request.params, RepositoryOperation::HostClone(_)) {
+            return self.execute_host_clone(request, cancellation).await;
+        }
         let (session, grant) = self.grant(&request)?;
         let key = request.id.value().to_string();
         let _lease = job_lease(
@@ -599,6 +702,7 @@ impl ReadHandler for DaemonReadBinding {
                 )
                 .await
                 .map(RepositoryResult::Mutation),
+                RepositoryOperation::HostClone(_) => Err(refusal(SESSION_REFUSED)),
             }
         };
         cancellable(&self.scheduler, &job, method, cancellation, future).await
@@ -646,6 +750,7 @@ async fn cancellable<T>(
             let cancellation_result = match method {
                 RpcMethod::RepositoryRead => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
                 RpcMethod::RepositoryMutation => scheduler.cancel_queued_mutation(job).map(|_| ()),
+                RpcMethod::HostClone => Ok(()),
             };
             let result = future.await;
             cancellation_result?;

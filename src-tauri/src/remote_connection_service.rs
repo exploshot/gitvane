@@ -330,6 +330,17 @@ impl RemoteConnectionService {
         self.0.registry.request(&window.0.owner, endpoint, operation).await
     }
 
+    pub async fn request_host(
+        &self,
+        window: &RegisteredRemoteWindow,
+        session_id: &str,
+        incarnation: &str,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
+        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.0.registry.request_host(&window.0.owner, session_id, incarnation, operation).await
+    }
+
     pub async fn close_window(&self, window: &RegisteredRemoteWindow) -> ConnectResult<()> {
         self.authority(window)?;
         window.0.retire();

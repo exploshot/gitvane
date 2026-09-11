@@ -10,8 +10,9 @@ pub use server::{ReadHandler, RemoteServer};
 
 mod events;
 pub use events::{
-    invalidation_channel, ClientInvalidations, InvalidationReceiver, InvalidationSink,
-    PendingInvalidation,
+    clone_progress_channel, invalidation_channel, ClientCloneProgress, ClientInvalidations,
+    CloneProgressReceiver, CloneProgressSink, InvalidationReceiver, InvalidationSink,
+    PendingInvalidation, CLONE_PROGRESS_QUEUE_EXHAUSTED, CLONE_PROGRESS_STREAM_CLOSED,
 };
 
 mod ssh_tunnel;

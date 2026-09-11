@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 1;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 2;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
@@ -59,6 +59,7 @@ opaque_identifier!(RemoteSessionId);
 opaque_identifier!(RemoteIncarnationId);
 opaque_identifier!(RemoteGrantId);
 opaque_identifier!(HandshakeNonce);
+opaque_identifier!(RemoteCloneJobId);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -145,6 +146,8 @@ pub enum RpcMethod {
     RepositoryRead,
     #[serde(rename = "repository.mutation")]
     RepositoryMutation,
+    #[serde(rename = "host.clone")]
+    HostClone,
 }
 
 pub trait RpcOperation {

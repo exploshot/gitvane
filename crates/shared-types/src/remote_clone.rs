@@ -1,0 +1,594 @@
+use crate::remote_connect::{is_absolute_remote_path, ssh_label, HOST_BYTES, USER_BYTES};
+use crate::remote_protocol::{
+    JsonRpcVersion, ProtocolText, RemoteCloneJobId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, REMOTE_PROTOCOL_VERSION,
+};
+use serde::{Deserialize, Serialize};
+use shared_errors::{Error, RemoteCloneRefusal, Result};
+use specta::Type;
+use std::collections::BTreeMap;
+
+pub const REMOTE_CLONE_SCHEMA_VERSION: u16 = 1;
+pub const MAX_CLONE_URL_BYTES: usize = 2048;
+pub const MAX_CLONE_DESTINATION_BYTES: usize = 4096;
+pub const MAX_CLONE_PROGRESS_BYTES: usize = 2048;
+pub const MAX_ACTIVE_CLONE_JOBS_PER_SESSION: usize = 2;
+
+const SSH_SCHEME: &str = "ssh://";
+const HTTPS_SCHEME: &str = "https://";
+const AUTHORITY_PREFIX: &str = "//";
+const ROOT_PATH: &str = "/";
+const PARENT_SEGMENT: &str = "..";
+const PATH_SEPARATOR: char = '/';
+const USERINFO_SEPARATOR: char = '@';
+const PORT_SEPARATOR: char = ':';
+const OPTION_PREFIX: char = '-';
+const MINIMUM_PORT: u16 = 1;
+const FIRST_SEQUENCE: u64 = 1;
+const HEX_OID_LENGTHS: [usize; 2] = [40, 64];
+const SHELL_METACHARACTERS: [char; 19] = [
+    '`', '$', ';', '&', '|', '<', '>', '(', ')', '{', '}', '[', ']', '!', '*', '?', '~', '\'', '"',
+];
+const PATH_ESCAPE: char = '\\';
+
+fn refusal(reason: RemoteCloneRefusal) -> Error {
+    Error::RemoteClone { reason }
+}
+
+fn invalid_url() -> Error {
+    refusal(RemoteCloneRefusal::InvalidUrl)
+}
+
+fn invalid_destination() -> Error {
+    refusal(RemoteCloneRefusal::InvalidDestination)
+}
+
+fn invalid_frame() -> Error {
+    refusal(RemoteCloneRefusal::InvalidFrame)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CloneTransport {
+    Ssh,
+    Https,
+}
+
+impl CloneTransport {
+    fn scheme(self) -> &'static str {
+        match self {
+            Self::Ssh => SSH_SCHEME,
+            Self::Https => HTTPS_SCHEME,
+        }
+    }
+}
+
+fn split_scheme(value: &str) -> Option<(CloneTransport, &str)> {
+    let lowered = value.to_ascii_lowercase();
+    for transport in [CloneTransport::Ssh, CloneTransport::Https] {
+        if lowered.starts_with(transport.scheme()) {
+            return Some((transport, &value[transport.scheme().len()..]));
+        }
+    }
+    None
+}
+
+fn is_scp_style(value: &str) -> bool {
+    match value.split_once(PORT_SEPARATOR) {
+        Some((prefix, suffix)) => {
+            !prefix.is_empty()
+                && !prefix.contains(PATH_SEPARATOR)
+                && !suffix.starts_with(AUTHORITY_PREFIX)
+        }
+        None => false,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CloneUrl {
+    text: String,
+    transport: CloneTransport,
+    host: String,
+}
+
+impl CloneUrl {
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+    pub fn transport(&self) -> CloneTransport {
+        self.transport
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+impl TryFrom<String> for CloneUrl {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if value.is_empty() || value.len() > MAX_CLONE_URL_BYTES || !value.is_ascii() {
+            return Err(invalid_url());
+        }
+        if value.chars().any(|character| {
+            character.is_ascii_control()
+                || character.is_ascii_whitespace()
+                || character == PATH_ESCAPE
+                || SHELL_METACHARACTERS.contains(&character)
+        }) {
+            return Err(invalid_url());
+        }
+        if value.starts_with(OPTION_PREFIX) {
+            return Err(invalid_url());
+        }
+        let (transport, rest) = match split_scheme(&value) {
+            Some(scheme) => scheme,
+            None if is_scp_style(&value) => {
+                return Err(refusal(RemoteCloneRefusal::UnsupportedTransport))
+            }
+            None => return Err(invalid_url()),
+        };
+        let boundary = rest.find(PATH_SEPARATOR).ok_or_else(invalid_url)?;
+        let (authority, path) = rest.split_at(boundary);
+        if path.is_empty() || !path.starts_with(PATH_SEPARATOR) {
+            return Err(invalid_url());
+        }
+        if path.split(PATH_SEPARATOR).any(|segment| segment == PARENT_SEGMENT) {
+            return Err(invalid_url());
+        }
+        let host_port = match authority.rsplit_once(USERINFO_SEPARATOR) {
+            Some((userinfo, host_port)) => {
+                if userinfo.contains(PORT_SEPARATOR) {
+                    return Err(invalid_url());
+                }
+                host_port
+            }
+            None => authority,
+        };
+        let (host, port) = match host_port.rsplit_once(PORT_SEPARATOR) {
+            Some((host, port)) => (host, Some(port)),
+            None => (host_port, None),
+        };
+        if !ssh_label(host, HOST_BYTES) {
+            return Err(invalid_url());
+        }
+        if let Some(port) = port {
+            if !port.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(invalid_url());
+            }
+            let number = port.parse::<u16>().map_err(|_| invalid_url())?;
+            if number < MINIMUM_PORT {
+                return Err(invalid_url());
+            }
+        }
+        Ok(Self { text: format!("{}{rest}", transport.scheme()), transport, host: host.to_owned() })
+    }
+}
+
+impl From<CloneUrl> for String {
+    fn from(value: CloneUrl) -> Self {
+        value.text
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CloneDestination(String);
+
+impl CloneDestination {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+    pub fn parent(&self) -> &str {
+        match self.0.rsplit_once(PATH_SEPARATOR) {
+            Some(("", _)) | None => ROOT_PATH,
+            Some((head, _)) => head,
+        }
+    }
+    pub fn final_segment(&self) -> &str {
+        match self.0.rsplit_once(PATH_SEPARATOR) {
+            Some((_, tail)) => tail,
+            None => &self.0,
+        }
+    }
+}
+
+impl TryFrom<String> for CloneDestination {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if value.len() > MAX_CLONE_DESTINATION_BYTES
+            || value == ROOT_PATH
+            || !is_absolute_remote_path(&value)
+        {
+            return Err(invalid_destination());
+        }
+        match value.rsplit_once(PATH_SEPARATOR) {
+            Some((_, tail)) if !tail.is_empty() => Ok(Self(value)),
+            _ => Err(invalid_destination()),
+        }
+    }
+}
+
+impl From<CloneDestination> for String {
+    fn from(value: CloneDestination) -> Self {
+        value.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CloneCredentialMode {
+    HostCredentials,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CloneDepthMode {
+    Full,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", try_from = "WireCloneRequest")]
+pub struct RemoteCloneRequest {
+    schema_version: u16,
+    #[specta(type = String)]
+    url: CloneUrl,
+    #[specta(type = String)]
+    destination: CloneDestination,
+    credential_mode: CloneCredentialMode,
+    depth_mode: CloneDepthMode,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireCloneRequest {
+    schema_version: u16,
+    url: CloneUrl,
+    destination: CloneDestination,
+    credential_mode: CloneCredentialMode,
+    depth_mode: CloneDepthMode,
+}
+
+impl TryFrom<WireCloneRequest> for RemoteCloneRequest {
+    type Error = Error;
+
+    fn try_from(wire: WireCloneRequest) -> Result<Self> {
+        if wire.schema_version != REMOTE_CLONE_SCHEMA_VERSION {
+            return Err(refusal(RemoteCloneRefusal::InvalidSchemaVersion));
+        }
+        Ok(Self {
+            schema_version: wire.schema_version,
+            url: wire.url,
+            destination: wire.destination,
+            credential_mode: wire.credential_mode,
+            depth_mode: wire.depth_mode,
+        })
+    }
+}
+
+impl RemoteCloneRequest {
+    pub fn new(
+        url: CloneUrl,
+        destination: CloneDestination,
+        credential_mode: CloneCredentialMode,
+        depth_mode: CloneDepthMode,
+    ) -> Result<Self> {
+        Self::try_from(WireCloneRequest {
+            schema_version: REMOTE_CLONE_SCHEMA_VERSION,
+            url,
+            destination,
+            credential_mode,
+            depth_mode,
+        })
+    }
+    pub fn schema_version(&self) -> u16 {
+        self.schema_version
+    }
+    pub fn url(&self) -> &CloneUrl {
+        &self.url
+    }
+    pub fn destination(&self) -> &CloneDestination {
+        &self.destination
+    }
+    pub fn credential_mode(&self) -> CloneCredentialMode {
+        self.credential_mode
+    }
+    pub fn depth_mode(&self) -> CloneDepthMode {
+        self.depth_mode
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", try_from = "WireCloneIntent")]
+pub struct RemoteCloneIntent {
+    schema_version: u16,
+    host: String,
+    user: Option<String>,
+    port: u16,
+    request: RemoteCloneRequest,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireCloneIntent {
+    schema_version: u16,
+    host: String,
+    user: Option<String>,
+    port: u16,
+    request: WireCloneRequest,
+}
+
+impl TryFrom<WireCloneIntent> for RemoteCloneIntent {
+    type Error = Error;
+
+    fn try_from(wire: WireCloneIntent) -> Result<Self> {
+        if wire.schema_version != REMOTE_CLONE_SCHEMA_VERSION {
+            return Err(refusal(RemoteCloneRefusal::InvalidSchemaVersion));
+        }
+        if !ssh_label(&wire.host, HOST_BYTES) {
+            return Err(invalid_destination());
+        }
+        if wire.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
+            return Err(invalid_destination());
+        }
+        if wire.port == 0 {
+            return Err(invalid_destination());
+        }
+        Ok(Self {
+            schema_version: wire.schema_version,
+            host: wire.host,
+            user: wire.user,
+            port: wire.port,
+            request: RemoteCloneRequest::try_from(wire.request)?,
+        })
+    }
+}
+
+impl RemoteCloneIntent {
+    pub fn new(
+        host: String,
+        user: Option<String>,
+        port: u16,
+        request: RemoteCloneRequest,
+    ) -> Result<Self> {
+        Self::try_from(WireCloneIntent {
+            schema_version: REMOTE_CLONE_SCHEMA_VERSION,
+            host,
+            user,
+            port,
+            request: WireCloneRequest {
+                schema_version: request.schema_version,
+                url: request.url,
+                destination: request.destination,
+                credential_mode: request.credential_mode,
+                depth_mode: request.depth_mode,
+            },
+        })
+    }
+    pub fn schema_version(&self) -> u16 {
+        self.schema_version
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+    pub fn request(&self) -> &RemoteCloneRequest {
+        &self.request
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloneStartOutcome {
+    #[specta(type = String)]
+    pub job_id: RemoteCloneJobId,
+    #[specta(type = String)]
+    pub destination: CloneDestination,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloneCancelOutcome {
+    #[specta(type = String)]
+    pub job_id: RemoteCloneJobId,
+    pub accepted: bool,
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CloneStage {
+    Starting,
+    Counting,
+    Compressing,
+    Receiving,
+    Resolving,
+    CheckingOut,
+}
+
+impl CloneStage {
+    pub fn rank(self) -> u8 {
+        self as u8
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloneProgressUpdate {
+    pub stage: CloneStage,
+    pub completed_units: u32,
+    pub total_units: Option<u32>,
+}
+
+impl CloneProgressUpdate {
+    pub fn validate(&self) -> Result<()> {
+        if self.total_units.is_some_and(|total| self.completed_units > total) {
+            return Err(invalid_frame());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CloneFailure {
+    UrlRefused,
+    DestinationRefused,
+    DestinationConflict,
+    AuthenticationRejected,
+    HostUnreachable,
+    GitFailed,
+    DaemonRefused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum CloneCompletion {
+    #[serde(rename_all = "camelCase")]
+    Succeeded {
+        head_oid: Option<String>,
+        destination: CloneDestination,
+    },
+    Cancelled,
+    #[serde(rename_all = "camelCase")]
+    Failed {
+        failure: CloneFailure,
+        detail: Option<ProtocolText>,
+    },
+}
+
+impl CloneCompletion {
+    pub fn validate(&self) -> Result<()> {
+        if let Self::Succeeded { head_oid: Some(oid), .. } = self {
+            if !HEX_OID_LENGTHS.contains(&oid.len())
+                || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(invalid_frame());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
+pub enum CloneJobUpdate {
+    Progress(CloneProgressUpdate),
+    Finished(CloneCompletion),
+}
+
+impl CloneJobUpdate {
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Progress(update) => update.validate(),
+            Self::Finished(completion) => completion.validate(),
+        }
+    }
+    pub fn stage(&self) -> Option<CloneStage> {
+        match self {
+            Self::Progress(update) => Some(update.stage),
+            Self::Finished(_) => None,
+        }
+    }
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Finished(_))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CloneProgressMethod {
+    #[serde(rename = "clone.progress")]
+    CloneProgress,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloneProgressFrame {
+    pub jsonrpc: JsonRpcVersion,
+    pub protocol_version: u16,
+    pub method: CloneProgressMethod,
+    pub session_id: RemoteSessionId,
+    pub incarnation: RemoteIncarnationId,
+    pub job_id: RemoteCloneJobId,
+    pub sequence: RequestId,
+    pub update: CloneJobUpdate,
+}
+
+impl CloneProgressFrame {
+    pub fn validate(&self) -> Result<()> {
+        if self.protocol_version != REMOTE_PROTOCOL_VERSION {
+            return Err(invalid_frame());
+        }
+        let encoded = serde_json::to_vec(self).map_err(|_| invalid_frame())?;
+        if encoded.len() > MAX_CLONE_PROGRESS_BYTES {
+            return Err(invalid_frame());
+        }
+        self.update.validate()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrackedCloneJob {
+    sequence: u64,
+    stage_rank: u8,
+    terminal: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct CloneProgressOrder(BTreeMap<RemoteCloneJobId, TrackedCloneJob>);
+
+impl CloneProgressOrder {
+    pub fn accept(
+        &mut self,
+        frame: &CloneProgressFrame,
+        session: &RemoteSessionId,
+        incarnation: &RemoteIncarnationId,
+    ) -> Result<()> {
+        frame.validate()?;
+        if &frame.session_id != session || &frame.incarnation != incarnation {
+            return Err(invalid_frame());
+        }
+        let stage_rank = frame.update.stage().map(CloneStage::rank);
+        let mut tracked = match self.0.get(&frame.job_id) {
+            Some(previous) => {
+                if previous.terminal {
+                    return Err(refusal(RemoteCloneRefusal::TerminalAlreadyDelivered));
+                }
+                if previous.sequence.checked_add(1) != Some(frame.sequence.value()) {
+                    return Err(refusal(RemoteCloneRefusal::StaleSequence));
+                }
+                if stage_rank.is_some_and(|rank| rank < previous.stage_rank) {
+                    return Err(refusal(RemoteCloneRefusal::StageRegressed));
+                }
+                *previous
+            }
+            None => {
+                if self.0.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
+                    return Err(refusal(RemoteCloneRefusal::JobCapacity));
+                }
+                if frame.sequence.value() != FIRST_SEQUENCE {
+                    return Err(refusal(RemoteCloneRefusal::StaleSequence));
+                }
+                TrackedCloneJob {
+                    sequence: frame.sequence.value(),
+                    stage_rank: CloneStage::Starting.rank(),
+                    terminal: false,
+                }
+            }
+        };
+        tracked.sequence = frame.sequence.value();
+        tracked.terminal = frame.update.is_terminal();
+        if let Some(rank) = stage_rank {
+            tracked.stage_rank = rank;
+        }
+        self.0.insert(frame.job_id.clone(), tracked);
+        Ok(())
+    }
+}

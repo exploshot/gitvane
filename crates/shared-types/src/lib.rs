@@ -9,6 +9,7 @@ mod commit_index;
 pub use commit_index::{CommitIndexStatus, CommitRange, HistoryIndexStatus};
 
 pub mod remote_catalog;
+pub mod remote_clone;
 pub mod remote_codec;
 pub mod remote_connect;
 pub mod remote_consent;

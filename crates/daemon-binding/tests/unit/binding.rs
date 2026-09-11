@@ -3,13 +3,18 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 fn leases() -> Arc<agents::LeaseService> {
     Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default())).unwrap())
 }
+use shared_types::remote_clone::{
+    CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
+};
 use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, RequestId, RpcMethod,
 };
 use shared_types::JobPhase;
+use std::path::PathBuf;
 use std::time::Duration;
 use workspace_runtime::repository_scope::{repository_identity_from_directory, GrantSource};
 const DEADLINE: Duration = Duration::from_secs(10);
+const CLONE_FIXTURE_URL: &str = "https://127.0.0.1:1/repo.git";
 
 fn welcome(id: &str) -> ServerWelcome {
     ServerWelcome {
@@ -599,4 +604,115 @@ async fn queued_mutation_cancellation_releases_only_the_cancelled_request() {
     assert!(!held.is_finished());
     release.send(()).unwrap();
     held.await.unwrap().unwrap();
+}
+
+fn host_clone_request(
+    welcome: &ServerWelcome,
+    grant: RemoteGrantId,
+    number: u64,
+    operation: CloneOperation,
+) -> RpcRequest<RepositoryOperation> {
+    let mut request = request(welcome, grant, number);
+    request.method = RpcMethod::HostClone;
+    request.params = operation.into();
+    request
+}
+
+fn existing_destination(root: &Path) -> PathBuf {
+    let destination = root.join("already-exists");
+    std::fs::create_dir(&destination).unwrap();
+    destination
+}
+
+fn clone_request(destination: &Path) -> RemoteCloneRequest {
+    RemoteCloneRequest::new(
+        CloneUrl::try_from(CLONE_FIXTURE_URL.to_owned()).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn host_clone_start_dispatches_through_execute_with_the_session_host_grant() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let host_grant = binding.host_grant(&session.session_id).unwrap();
+    let destination = existing_destination(root.path());
+    let operation = CloneOperation::Start(clone_request(&destination));
+    let request = host_clone_request(&session, host_grant.clone(), 1, operation);
+    assert_eq!(binding.resolve_grant(&request).unwrap(), host_grant);
+    let result = binding.execute(request, Cancellation::default()).await.unwrap();
+    assert!(matches!(
+        result,
+        RepositoryResult::HostClone(CloneResult::Start(ref outcome))
+            if outcome.destination.as_str() == destination.to_str().unwrap()
+    ));
+}
+
+#[tokio::test]
+async fn host_clone_rejects_a_repository_grant_in_place_of_the_host_grant() {
+    let (root, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let repository_grant =
+        binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let destination = existing_destination(root.path());
+    let operation = CloneOperation::Start(clone_request(&destination));
+    let request = host_clone_request(&session, repository_grant, 1, operation);
+    assert!(binding.resolve_grant(&request).is_err());
+    assert!(binding.execute(request, Cancellation::default()).await.is_err());
+}
+
+#[tokio::test]
+async fn host_clone_rejects_a_foreign_session_and_incarnation() {
+    let (root, _, _, binding) = fixture();
+    let first = welcome("session-first-12345678");
+    let second = welcome("session-second-1234567");
+    binding.session_opened(&first).unwrap();
+    binding.session_opened(&second).unwrap();
+    let host_grant = binding.host_grant(&first.session_id).unwrap();
+    let destination = existing_destination(root.path());
+    let operation = CloneOperation::Start(clone_request(&destination));
+    assert!(binding
+        .resolve_grant(&host_clone_request(&second, host_grant.clone(), 1, operation.clone()))
+        .is_err());
+    let mut wrong_incarnation = host_clone_request(&first, host_grant, 2, operation);
+    wrong_incarnation.incarnation =
+        RemoteIncarnationId::try_from("other-daemon-123456789".to_owned()).unwrap();
+    assert!(binding.resolve_grant(&wrong_incarnation).is_err());
+}
+
+#[tokio::test]
+async fn host_clone_cancel_of_an_unknown_job_reports_not_accepted() {
+    let (_, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let host_grant = binding.host_grant(&session.session_id).unwrap();
+    let unknown_job =
+        RemoteCloneJobId::try_from("unknown-clone-job-1234567890".to_owned()).unwrap();
+    let request =
+        host_clone_request(&session, host_grant, 1, CloneOperation::Cancel(unknown_job.clone()));
+    let result = binding.execute(request, Cancellation::default()).await.unwrap();
+    assert!(matches!(
+        result,
+        RepositoryResult::HostClone(CloneResult::Cancel(ref outcome))
+            if outcome.job_id == unknown_job && !outcome.accepted
+    ));
+}
+
+#[tokio::test]
+async fn clone_progress_receiver_is_taken_once_and_rejects_a_foreign_incarnation() {
+    let (_, _, _, binding) = fixture();
+    let session = welcome("session-first-12345678");
+    binding.session_opened(&session).unwrap();
+    let mut wrong = session.clone();
+    wrong.incarnation = RemoteIncarnationId::try_from("other-daemon-123456789".to_owned()).unwrap();
+    assert!(binding.take_clone_progress(&wrong).is_err());
+    assert!(binding.take_clone_progress(&session).unwrap().is_some());
+    assert!(binding.take_clone_progress(&session).unwrap().is_none());
+    binding.session_closed(&session.session_id);
+    assert!(binding.take_clone_progress(&session).is_err());
 }

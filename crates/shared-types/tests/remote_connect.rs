@@ -26,6 +26,7 @@ fn catalog() -> (ServerWelcome, RepositoryGrants) {
         method: CatalogMethod::RepositoryGrants,
         session_id: welcome.session_id.clone(),
         incarnation: welcome.incarnation.clone(),
+        host_grant_id: RemoteGrantId::try_from("fixture-host-grant-0001".to_owned()).unwrap(),
         repositories: vec![GrantedRepository {
             grant_id: RemoteGrantId::try_from("fixture-grant-0001".to_owned()).unwrap(),
             label: text("Fixture repository"),

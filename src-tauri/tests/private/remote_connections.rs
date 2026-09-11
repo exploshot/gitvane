@@ -6,6 +6,7 @@ use providers_remote::{
 };
 use shared_errors::Result as BackendResult;
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_clone::{CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
 use shared_types::{BranchRef, RefKind};
@@ -17,6 +18,11 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const WAIT: Duration = Duration::from_secs(15);
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
+const FIXTURE_REPO_GRANT: &str = "fixture-grant-one";
+const FIXTURE_HOST_GRANT: &str = "fixture-host-grant-one";
+const FIXTURE_CLONE_JOB_ID: &str = "fixture-clone-job-000001";
+const FIXTURE_CLONE_URL: &str = "https://127.0.0.1:1/repo.git";
+const FIXTURE_CLONE_DESTINATION: &str = "/srv/gitvane/fixture-repo";
 type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 fn window() -> (RemoteWindow, Collected) {
     let collected = Arc::new(Mutex::new(Vec::new()));
@@ -98,6 +104,7 @@ impl ReadHandler for Handler {
             method: CatalogMethod::RepositoryGrants,
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
+            host_grant_id: RemoteGrantId::try_from("fixture-host-grant-one".to_owned())?,
             repositories: vec![GrantedRepository {
                 grant_id: RemoteGrantId::try_from("fixture-grant-one".to_owned())?,
                 label: ProtocolText::try_from("Remote fixture".to_owned())?,
@@ -105,7 +112,12 @@ impl ReadHandler for Handler {
         }))
     }
     fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> BackendResult<RemoteGrantId> {
-        if request.grant_id.as_str() != "fixture-grant-one" {
+        let expected = if matches!(request.params, RepositoryOperation::HostClone(_)) {
+            FIXTURE_HOST_GRANT
+        } else {
+            FIXTURE_REPO_GRANT
+        };
+        if request.grant_id.as_str() != expected {
             return Err(Error::RemoteTransport { reason: "unregistered fixture grant" });
         }
         Ok(request.grant_id.clone())
@@ -169,6 +181,19 @@ impl ReadHandler for ReadFixture {
                 ahead: 0,
                 behind: 0,
             }])));
+        }
+        if let RepositoryOperation::HostClone(operation) = &request.params {
+            self.0.effects.fetch_add(1, Ordering::SeqCst);
+            return Ok(RepositoryResult::HostClone(match operation {
+                CloneOperation::Start(clone_request) => CloneResult::Start(CloneStartOutcome {
+                    job_id: RemoteCloneJobId::try_from(FIXTURE_CLONE_JOB_ID.to_owned()).unwrap(),
+                    destination: clone_request.destination().clone(),
+                }),
+                CloneOperation::Cancel(job_id) => CloneResult::Cancel(CloneCancelOutcome {
+                    job_id: job_id.clone(),
+                    accepted: true,
+                }),
+            }));
         }
         self.0.execute(request, cancellation).await
     }
@@ -1290,4 +1315,108 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         assert_eq!(mapped.remote_connect.map(|failure| failure.code()), Some(expected_failure));
         assert!(!mapped.message.is_empty(), "{variant}");
     }
+}
+
+fn fixture_clone_request() -> RemoteCloneRequest {
+    RemoteCloneRequest::new(
+        CloneUrl::try_from(FIXTURE_CLONE_URL.to_owned()).unwrap(),
+        CloneDestination::try_from(FIXTURE_CLONE_DESTINATION.to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    )
+    .unwrap()
+}
+
+fn fixture_clone_job_id() -> RemoteCloneJobId {
+    RemoteCloneJobId::try_from(FIXTURE_CLONE_JOB_ID.to_owned()).unwrap()
+}
+
+#[tokio::test]
+async fn request_host_dispatches_a_host_clone_start_through_the_sessions_host_grant() {
+    let registry = RemoteConnections::default();
+    let (owner, _events) = window();
+    let Fixture { root, server, owned, .. } = Fixture::new().await;
+    let welcome = owned.client.welcome().clone();
+    let session_id = welcome.session_id.as_str().to_owned();
+    let incarnation = welcome.incarnation.as_str().to_owned();
+    registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap().commit().unwrap();
+    let operation = RepositoryOperation::HostClone(CloneOperation::Start(fixture_clone_request()));
+    let response =
+        registry.request_host(&owner, &session_id, &incarnation, operation).await.unwrap();
+    let RpcResponse::Success(success) = response else { panic!("host clone start required") };
+    let RepositoryResult::HostClone(CloneResult::Start(outcome)) = success.result else {
+        panic!("clone start outcome required")
+    };
+    assert_eq!(outcome.job_id.as_str(), FIXTURE_CLONE_JOB_ID);
+    assert_eq!(outcome.destination.as_str(), FIXTURE_CLONE_DESTINATION);
+    registry.shutdown().await.unwrap();
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn request_host_dispatches_a_host_clone_cancel_through_the_sessions_host_grant() {
+    let registry = RemoteConnections::default();
+    let (owner, _events) = window();
+    let Fixture { root, server, owned, .. } = Fixture::new().await;
+    let welcome = owned.client.welcome().clone();
+    let session_id = welcome.session_id.as_str().to_owned();
+    let incarnation = welcome.incarnation.as_str().to_owned();
+    registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap().commit().unwrap();
+    let job_id = fixture_clone_job_id();
+    let operation = RepositoryOperation::HostClone(CloneOperation::Cancel(job_id.clone()));
+    let response =
+        registry.request_host(&owner, &session_id, &incarnation, operation).await.unwrap();
+    let RpcResponse::Success(success) = response else { panic!("host clone cancel required") };
+    let RepositoryResult::HostClone(CloneResult::Cancel(outcome)) = success.result else {
+        panic!("clone cancel outcome required")
+    };
+    assert_eq!(outcome.job_id, job_id);
+    assert!(outcome.accepted);
+    registry.shutdown().await.unwrap();
+    await_closed(root.path(), server).await;
+}
+
+#[tokio::test]
+async fn request_host_rejects_an_unregistered_session_and_incarnation_key() {
+    let registry = RemoteConnections::default();
+    let (owner, _events) = window();
+    let operation = RepositoryOperation::HostClone(CloneOperation::Cancel(fixture_clone_job_id()));
+    let result = registry
+        .request_host(&owner, "no-such-session-key", "no-such-incarnation-key", operation)
+        .await;
+    let Err(error) = result else { panic!("unregistered session key must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "remote connection not registered");
+}
+
+#[tokio::test]
+async fn request_host_rejects_a_window_that_is_not_the_session_owner() {
+    let registry = RemoteConnections::default();
+    let (owner, _owner_events) = window();
+    let (intruder, _intruder_events) = window();
+    let Fixture { root, server, owned, .. } = Fixture::new().await;
+    let welcome = owned.client.welcome().clone();
+    let session_id = welcome.session_id.as_str().to_owned();
+    let incarnation = welcome.incarnation.as_str().to_owned();
+    registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap().commit().unwrap();
+    let operation = RepositoryOperation::HostClone(CloneOperation::Cancel(fixture_clone_job_id()));
+    let result = registry.request_host(&intruder, &session_id, &incarnation, operation).await;
+    let Err(error) = result else { panic!("foreign window must be refused") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, "remote connection belongs to another window");
+    registry.shutdown().await.unwrap();
+    await_closed(root.path(), server).await;
+}
+
+#[test]
+fn cancel_remote_clone_rejects_a_malformed_job_id_with_a_typed_ipc_error() {
+    let error =
+        RemoteCloneJobId::try_from("not a valid remote clone job id".to_owned()).unwrap_err();
+    let mapped = IpcError::from(error);
+    assert_eq!(mapped.code, IpcErrorCode::RemoteProtocol);
+    assert!(!mapped.message.is_empty());
 }

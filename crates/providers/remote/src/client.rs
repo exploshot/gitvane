@@ -1,5 +1,11 @@
-use crate::events::{client_invalidation_channel, ClientInvalidations};
+use crate::events::{
+    client_clone_progress_channel, client_invalidation_channel, ClientCloneProgress,
+    ClientInvalidations, CLONE_PROGRESS_QUEUE_EXHAUSTED,
+};
 use shared_types::remote_catalog::{RepositoryGrants, MAX_GRANT_CATALOG_BYTES};
+use shared_types::remote_clone::{
+    CloneProgressFrame, CloneProgressOrder, MAX_CLONE_PROGRESS_BYTES,
+};
 use shared_types::remote_events::{
     InvalidationOrder, RepositoryInvalidation, ServerMessage, MAX_INVALIDATION_BYTES,
 };
@@ -43,8 +49,14 @@ pub struct RemoteClient<P, R> {
     bytes: Arc<Semaphore>,
     response_bytes: usize,
     invalidations: Option<ClientInvalidations>,
+    progress: Option<ClientCloneProgress>,
     catalog: RepositoryGrants,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
+}
+
+struct ClientStreams {
+    invalidations: mpsc::Sender<RepositoryInvalidation>,
+    progress: mpsc::Sender<CloneProgressFrame>,
 }
 
 struct Pending<P, R> {
@@ -129,11 +141,14 @@ impl<
         let bytes = Arc::new(Semaphore::new(limits.buffered_bytes));
         let response_bytes = welcome.response_bytes;
         let (events, disconnected, invalidations) = client_invalidation_channel();
+        let (frames, progress_disconnected, progress) = client_clone_progress_channel();
         let event_welcome = welcome.clone();
         let granted = catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect();
+        let streams = ClientStreams { invalidations: events, progress: frames };
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
-            drive(socket, receiver, driver_binding, limits, events, &event_welcome, granted).await
+            let _progress_disconnected = CancelOnDrop(progress_disconnected);
+            drive(socket, receiver, driver_binding, limits, streams, &event_welcome, granted).await
         });
         Ok(Self {
             sender,
@@ -143,6 +158,7 @@ impl<
             bytes,
             response_bytes,
             invalidations: Some(invalidations),
+            progress: Some(progress),
             catalog,
             driver: Mutex::new(Some(driver)),
         })
@@ -152,8 +168,16 @@ impl<
         &self.catalog
     }
 
+    pub fn host_grant(&self) -> &RemoteGrantId {
+        &self.catalog.host_grant_id
+    }
+
     pub fn take_invalidations(&mut self) -> Option<ClientInvalidations> {
         self.invalidations.take()
+    }
+
+    pub fn take_clone_progress(&mut self) -> Option<ClientCloneProgress> {
+        self.progress.take()
     }
 
     pub fn welcome(&self) -> &ServerWelcome {
@@ -224,11 +248,12 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
     mut commands: mpsc::Receiver<Command<P, R>>,
     binding: ProtocolBinding,
     limits: TransportLimits,
-    events: mpsc::Sender<RepositoryInvalidation>,
+    streams: ClientStreams,
     welcome: &ServerWelcome,
     granted: BTreeSet<RemoteGrantId>,
 ) -> Result<()> {
     let mut event_order = InvalidationOrder::default();
+    let mut progress_order = CloneProgressOrder::default();
     let mut pending: BTreeMap<RequestId, Pending<P, R>> = BTreeMap::new();
     let mut bytes = 0;
     let mut sequence: u64 = 0;
@@ -275,7 +300,13 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
                                     if text.len() > MAX_INVALIDATION_BYTES { return Err(transport("invalidation frame exceeds limit")); }
                                     if !granted.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
                                     event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
-                                    events.try_send(event).map_err(|_| transport("client invalidations require resynchronization"))?;
+                                    streams.invalidations.try_send(event).map_err(|_| transport("client invalidations require resynchronization"))?;
+                                    continue;
+                                }
+                                ServerMessage::Progress(frame) => {
+                                    if text.len() > MAX_CLONE_PROGRESS_BYTES { return Err(transport("clone progress frame exceeds limit")); }
+                                    progress_order.accept(&frame, &welcome.session_id, &welcome.incarnation)?;
+                                    streams.progress.try_send(frame).map_err(|_| transport(CLONE_PROGRESS_QUEUE_EXHAUSTED))?;
                                     continue;
                                 }
                                 ServerMessage::Response(response) => response,
@@ -336,7 +367,8 @@ fn unavailable_response<P, R>(
     attempted: bool,
     reason: &'static str,
 ) -> Result<RpcResponse<R>> {
-    if !attempted || request.method != RpcMethod::RepositoryMutation {
+    if !attempted || !matches!(request.method, RpcMethod::RepositoryMutation | RpcMethod::HostClone)
+    {
         return Err(transport(reason));
     }
     Ok(RpcResponse::Failure(RpcErrorResponse {
@@ -349,7 +381,7 @@ fn unavailable_response<P, R>(
         error: RpcFailure {
             code: RpcFailureCode::OutcomeUnknown,
             message: ProtocolText::try_from(
-                "Mutation outcome is unknown; inspect repository state before retrying".to_owned(),
+                "Request outcome is unknown; inspect repository state before retrying".to_owned(),
             )?,
         },
     }))

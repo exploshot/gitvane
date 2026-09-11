@@ -5,11 +5,15 @@ use std::sync::Arc;
 
 const REQUEST_CAPACITY_BUSY: &str = "Remote request capacity is busy; request was not started";
 
-use crate::events::{InvalidationReceiver, PendingInvalidation};
+use crate::events::{
+    clone_refusal, CloneProgressReceiver, InvalidationReceiver, PendingInvalidation,
+    CLONE_PROGRESS_STREAM_CLOSED,
+};
 use futures_util::{future::BoxFuture, FutureExt, SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Serialize};
-use shared_errors::Result;
+use shared_errors::{RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
+use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
     decode_hello, encode_welcome, ProtocolBinding, RequestReplayGuard,
 };
@@ -70,6 +74,12 @@ pub trait ReadHandler: Send + Sync + 'static {
         Ok(None)
     }
     fn take_invalidations(&self, _welcome: &ServerWelcome) -> Result<Option<InvalidationReceiver>> {
+        Ok(None)
+    }
+    fn take_clone_progress(
+        &self,
+        _welcome: &ServerWelcome,
+    ) -> Result<Option<CloneProgressReceiver>> {
         Ok(None)
     }
     fn session_closed(&self, session: &RemoteSessionId);
@@ -192,6 +202,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                     method: CatalogMethod::RepositoryGrants,
                     session_id: welcome.session_id.clone(),
                     incarnation: welcome.incarnation.clone(),
+                    host_grant_id: RemoteGrantId::try_from(AuthSecret::generate()?.identifier())?,
                     repositories: Vec::new(),
                 },
             };
@@ -210,7 +221,8 @@ impl<H: ReadHandler> RemoteServer<H> {
             )
             .await?;
             let events = self.handler.take_invalidations(&welcome)?;
-            self.drive(socket, binding, welcome.clone(), events).await
+            let progress = self.handler.take_clone_progress(&welcome)?;
+            self.drive(socket, binding, welcome.clone(), events, progress).await
         }
         .await
     }
@@ -221,6 +233,7 @@ impl<H: ReadHandler> RemoteServer<H> {
         binding: ProtocolBinding,
         welcome: ServerWelcome,
         events: Option<InvalidationReceiver>,
+        progress: Option<CloneProgressReceiver>,
     ) -> Result<()> {
         type Validated = (RepositoryInvalidation, Arc<dyn Fn() -> Result<()> + Send + Sync>);
         let event_failure = match &events {
@@ -228,6 +241,7 @@ impl<H: ReadHandler> RemoteServer<H> {
             None => Cancellation::default(),
         };
         let mut event_receiver = events;
+        let mut progress_receiver = progress;
         let mut validating: Option<BoxFuture<'static, Result<Validated>>> = None;
         let mut event_order = InvalidationOrder::default();
         let mut replay = RequestReplayGuard::new(binding.clone());
@@ -259,6 +273,18 @@ impl<H: ReadHandler> RemoteServer<H> {
                         checkpoint()?;
                         event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
                         let bytes = serde_json::to_vec(&event).map_err(|_| transport("invalidation encoding failed"))?;
+                        send(&mut socket, connection::message(bytes)?).await?;
+                    }
+                    progress = async { match &mut progress_receiver { Some(progress) => progress.receiver.recv().await, None => std::future::pending().await } } => {
+                        let progress = progress.ok_or_else(|| transport(CLONE_PROGRESS_STREAM_CLOSED))?;
+                        progress.validate()?;
+                        if progress.session_id != welcome.session_id || progress.incarnation != welcome.incarnation {
+                            return Err(clone_refusal(RemoteCloneRefusal::InvalidFrame));
+                        }
+                        let bytes = serde_json::to_vec(&progress).map_err(|_| clone_refusal(RemoteCloneRefusal::InvalidFrame))?;
+                        if bytes.len() > MAX_CLONE_PROGRESS_BYTES {
+                            return Err(clone_refusal(RemoteCloneRefusal::InvalidFrame));
+                        }
                         send(&mut socket, connection::message(bytes)?).await?;
                     }
                     frame = socket.next() => {

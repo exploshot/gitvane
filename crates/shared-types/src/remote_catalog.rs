@@ -30,6 +30,7 @@ pub struct RepositoryGrants {
     pub method: CatalogMethod,
     pub session_id: RemoteSessionId,
     pub incarnation: RemoteIncarnationId,
+    pub host_grant_id: RemoteGrantId,
     pub repositories: Vec<GrantedRepository>,
 }
 impl RepositoryGrants {
@@ -37,7 +38,10 @@ impl RepositoryGrants {
         let mut ids = BTreeSet::new();
         if self.protocol_version != REMOTE_PROTOCOL_VERSION
             || self.repositories.len() > MAX_GRANTED_REPOSITORIES
-            || self.repositories.iter().any(|entry| !ids.insert(&entry.grant_id))
+            || self
+                .repositories
+                .iter()
+                .any(|entry| entry.grant_id == self.host_grant_id || !ids.insert(&entry.grant_id))
             || serde_json::to_vec(self).map_err(|_| invalid())?.len() > MAX_GRANT_CATALOG_BYTES
         {
             return Err(invalid());

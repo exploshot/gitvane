@@ -2,6 +2,8 @@ mod branch_rename;
 mod branches;
 mod change_token;
 mod checkout;
+#[cfg(unix)]
+mod clone_process;
 mod commit;
 mod commit_graph;
 mod conflicts;
@@ -34,6 +36,11 @@ pub use branch_rename::rename_branch;
 pub use branches::list_branches;
 pub use change_token::get_repository_change_token;
 pub use checkout::{checkout_branch, create_branch, delete_branch};
+#[cfg(unix)]
+pub use clone_process::{
+    classify_clone_failure, parse_clone_progress_record, CloneCancelHandle, CloneProcess,
+    GIT_PROGRAM, STDERR_FAILURE_MARKERS,
+};
 pub use commit::{amend_commit, create_commit, get_commit_identity};
 pub use commit_graph::{
     capture_commit_graph_refs, capture_commit_graph_refs_filtered, get_commit_graph,

@@ -21,10 +21,15 @@ const HELPER: &str = "connect_process_helper";
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
 const GRANT: &str = "coordinator-fixture-grant";
+const HOST_GRANT: &str = "coordinator-fixture-host-grant";
 const CATALOG_HELD: &str = "catalog-held";
 const SUB_FLOOR_GRANT: &str = "short-grant";
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
+}
+
+fn host_grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(HOST_GRANT.to_owned())
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Operation {
@@ -75,6 +80,7 @@ impl ReadHandler for Handler {
             method: CatalogMethod::RepositoryGrants,
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
+            host_grant_id: host_grant()?,
             repositories: vec![GrantedRepository {
                 grant_id,
                 label: ProtocolText::try_from(

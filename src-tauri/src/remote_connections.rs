@@ -11,17 +11,21 @@ use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
     SshDirectoryError,
 };
+use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing,
     RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent, SshConfigHosts,
     REMOTE_REPOSITORY_EVENT,
 };
-use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
+use shared_types::remote_protocol::{
+    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcErrorResponse, RpcResponse,
+};
 use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
 use tauri::{Emitter, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
+use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::error::{IpcError, IpcErrorCode};
@@ -279,6 +283,41 @@ impl RemoteConnections {
             binding.clone()
         };
         let response = binding.session.client.request(binding.grant, operation.clone()).await?;
+        if let RpcResponse::Success(success) = &response {
+            if !success.result.matches(&operation) {
+                return Err(transport("remote result mismatch"));
+            }
+        }
+        Ok(response)
+    }
+
+    pub async fn request_host(
+        &self,
+        owner: &RemoteWindow,
+        session_id: &str,
+        incarnation: &str,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+        let session = {
+            let state = self.state.lock().map_err(|_| transport("remote state unavailable"))?;
+            if state.closed || owner.closed.load(Ordering::Acquire) {
+                return Err(transport("remote registry closed"));
+            }
+            let key = (session_id.to_owned(), incarnation.to_owned());
+            let session = state
+                .sessions
+                .get(&key)
+                .ok_or_else(|| transport("remote connection not registered"))?;
+            if !Arc::ptr_eq(&owner.identity, &session.owner.identity) {
+                return Err(transport("remote connection belongs to another window"));
+            }
+            if !session.active.load(Ordering::Acquire) {
+                return Err(transport("remote session retired"));
+            }
+            Arc::clone(session)
+        };
+        let grant = session.client.host_grant().clone();
+        let response = session.client.request(grant, operation.clone()).await?;
         if let RpcResponse::Success(success) = &response {
             if !success.result.matches(&operation) {
                 return Err(transport("remote result mismatch"));
@@ -679,6 +718,67 @@ pub async fn list_remote_directory(
     providers_remote::list_remote_directory(config, &request)
         .await
         .map_err(|error| ssh_directory_ipc_error(&request, error))
+}
+
+fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
+    IpcError {
+        code: IpcErrorCode::RemoteProtocol,
+        message: failure.error.message.as_str().to_owned(),
+        remote_connect: None,
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn start_remote_clone(
+    window: tauri::Window,
+    session_id: String,
+    incarnation: String,
+    request: RemoteCloneRequest,
+    service: State<'_, service::RemoteConnectionService>,
+    registry: State<'_, RemoteWindowRegistry>,
+) -> Result<CloneStartOutcome, IpcError> {
+    let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
+    let operation = RepositoryOperation::HostClone(CloneOperation::Start(request));
+    let response = service
+        .inner()
+        .request_host(&registered, &session_id, &incarnation, operation)
+        .await
+        .map_err(IpcError::from)?;
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::HostClone(CloneResult::Start(outcome)) => Ok(outcome),
+            _ => Err(IpcError::from(transport("remote clone result mismatch"))),
+        },
+        RpcResponse::Failure(failure) => Err(rpc_failure_ipc_error(failure)),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_remote_clone(
+    window: tauri::Window,
+    session_id: String,
+    incarnation: String,
+    job_id: String,
+    service: State<'_, service::RemoteConnectionService>,
+    registry: State<'_, RemoteWindowRegistry>,
+) -> Result<CloneCancelOutcome, IpcError> {
+    let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
+    let job_id = RemoteCloneJobId::try_from(job_id).map_err(IpcError::from)?;
+    let operation = RepositoryOperation::HostClone(CloneOperation::Cancel(job_id));
+    let response = service
+        .inner()
+        .request_host(&registered, &session_id, &incarnation, operation)
+        .await
+        .map_err(IpcError::from)?;
+    match response {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::HostClone(CloneResult::Cancel(outcome)) => Ok(outcome),
+            _ => Err(IpcError::from(transport("remote clone result mismatch"))),
+        },
+        RpcResponse::Failure(failure) => Err(rpc_failure_ipc_error(failure)),
+    }
 }
 
 #[cfg(test)]

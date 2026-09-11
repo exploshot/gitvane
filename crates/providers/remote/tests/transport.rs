@@ -22,8 +22,13 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
 const GRANT: &str = "fixture-grant-one";
+const HOST_GRANT: &str = "fixture-host-grant-one";
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
+}
+
+fn host_grant() -> Result<RemoteGrantId> {
+    RemoteGrantId::try_from(HOST_GRANT.to_owned())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -536,6 +541,7 @@ impl ReadHandler for EventHandler {
             method: CatalogMethod::RepositoryGrants,
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
+            host_grant_id: host_grant()?,
             repositories: vec![GrantedRepository {
                 grant_id: grant()?,
                 label: ProtocolText::try_from("Fixture repository".to_owned())?,
@@ -939,6 +945,7 @@ async fn shutdown_after_driver_failure_reports_original_failure() -> TestResult 
             method: CatalogMethod::RepositoryGrants,
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
+            host_grant_id: host_grant().expect("host grant"),
             repositories: vec![GrantedRepository {
                 grant_id: grant().expect("grant"),
                 label: ProtocolText::try_from("Populated fixture".to_owned()).expect("label"),

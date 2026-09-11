@@ -13,3 +13,6 @@ pub mod transport;
 pub mod repository_operation;
 
 pub mod history_index;
+
+#[cfg(unix)]
+pub mod clone_operation;

@@ -55,6 +55,7 @@ pub enum IpcErrorCode {
     HistoryEditRefused,
     WorktreeRemovalPartiallySucceeded,
     RemoteProtocol,
+    RemoteClone,
     RemoteConnect,
     RemoteDaemonArtifactUnavailable,
     SshConfig,
@@ -148,6 +149,7 @@ impl From<shared_errors::Error> for IpcError {
             }
             shared_errors::Error::RemoteTransport { .. } => IpcErrorCode::Transport,
             shared_errors::Error::RemoteProtocol { .. } => IpcErrorCode::RemoteProtocol,
+            shared_errors::Error::RemoteClone { .. } => IpcErrorCode::RemoteClone,
             shared_errors::Error::RemoteDaemonArtifactUnavailable => {
                 IpcErrorCode::RemoteDaemonArtifactUnavailable
             }

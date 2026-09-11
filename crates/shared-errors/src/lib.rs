@@ -1,8 +1,10 @@
+pub mod remote_clone;
 pub mod remote_protocol;
 pub mod repository_configuration;
 pub mod review_anchor;
 pub mod stack;
 
+pub use remote_clone::RemoteCloneRefusal;
 pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
@@ -53,6 +55,8 @@ pub enum Error {
     RemoteTransport { reason: &'static str },
     #[error("remote protocol refused: {reason}")]
     RemoteProtocol { reason: RemoteProtocolRefusal },
+    #[error("remote clone refused: {reason}")]
+    RemoteClone { reason: RemoteCloneRefusal },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
     #[error("repository {operation} failed: {detail}")]

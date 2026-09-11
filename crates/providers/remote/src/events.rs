@@ -1,19 +1,37 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use shared_errors::Result;
+use shared_errors::{Error, RemoteCloneRefusal, Result};
+use shared_types::remote_clone::{
+    CloneJobUpdate, CloneProgressFrame, CloneProgressMethod, CloneProgressOrder,
+};
 use shared_types::remote_events::{RepositoryInvalidation, MAX_INVALIDATION_BYTES};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, RemoteCloneJobId, RemoteIncarnationId, RemoteSessionId, RequestId,
+    REMOTE_PROTOCOL_VERSION,
+};
 use tokio::sync::mpsc;
 
 use crate::connection::{transport, Cancellation};
+
+pub const CLONE_PROGRESS_QUEUE_EXHAUSTED: &str = "clone progress queue capacity exhausted";
+pub const CLONE_PROGRESS_STREAM_CLOSED: &str = "clone progress stream closed";
 
 const OPEN: u8 = 0;
 const CLOSED: u8 = 1;
 const RESYNC_REQUIRED: u8 = 2;
 const MAX_PENDING_EVENTS: usize = 16;
+const MAX_PENDING_CLONE_PROGRESS: usize = 16;
+const FIRST_CLONE_SEQUENCE: u64 = 1;
+const CLONE_PROGRESS_STATE_UNAVAILABLE: &str = "clone progress sink state is unavailable";
 type Validation = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
+
+pub(crate) fn clone_refusal(reason: RemoteCloneRefusal) -> Error {
+    Error::RemoteClone { reason }
+}
 
 pub struct PendingInvalidation {
     pub(crate) event: RepositoryInvalidation,
@@ -119,4 +137,87 @@ pub(crate) fn client_invalidation_channel(
     let (sender, receiver) = mpsc::channel(MAX_PENDING_EVENTS);
     let discontinuity = Cancellation::default();
     (sender, discontinuity.clone(), ClientInvalidations { receiver, discontinuity })
+}
+
+struct CloneProgressState {
+    sequences: BTreeMap<RemoteCloneJobId, u64>,
+    order: CloneProgressOrder,
+}
+
+#[derive(Clone)]
+pub struct CloneProgressSink {
+    session_id: RemoteSessionId,
+    incarnation: RemoteIncarnationId,
+    state: Arc<Mutex<CloneProgressState>>,
+    sender: mpsc::Sender<CloneProgressFrame>,
+}
+
+pub struct CloneProgressReceiver {
+    pub(crate) receiver: mpsc::Receiver<CloneProgressFrame>,
+}
+
+pub fn clone_progress_channel(
+    session_id: RemoteSessionId,
+    incarnation: RemoteIncarnationId,
+) -> (CloneProgressSink, CloneProgressReceiver) {
+    let (sender, receiver) = mpsc::channel(MAX_PENDING_CLONE_PROGRESS);
+    let state =
+        CloneProgressState { sequences: BTreeMap::new(), order: CloneProgressOrder::default() };
+    (
+        CloneProgressSink { session_id, incarnation, state: Arc::new(Mutex::new(state)), sender },
+        CloneProgressReceiver { receiver },
+    )
+}
+
+impl CloneProgressSink {
+    pub fn publish(&self, job_id: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()> {
+        let mut state =
+            self.state.lock().map_err(|_| transport(CLONE_PROGRESS_STATE_UNAVAILABLE))?;
+        let sequence = match state.sequences.get(&job_id) {
+            Some(delivered) => delivered
+                .checked_add(1)
+                .ok_or_else(|| clone_refusal(RemoteCloneRefusal::StaleSequence))?,
+            None => FIRST_CLONE_SEQUENCE,
+        };
+        let frame = CloneProgressFrame {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CloneProgressMethod::CloneProgress,
+            session_id: self.session_id.clone(),
+            incarnation: self.incarnation.clone(),
+            job_id: job_id.clone(),
+            sequence: RequestId::new(sequence)?,
+            update,
+        };
+        let permit = self.sender.try_reserve().map_err(|refused| match refused {
+            mpsc::error::TrySendError::Full(()) => transport(CLONE_PROGRESS_QUEUE_EXHAUSTED),
+            mpsc::error::TrySendError::Closed(()) => transport(CLONE_PROGRESS_STREAM_CLOSED),
+        })?;
+        state.order.accept(&frame, &self.session_id, &self.incarnation)?;
+        permit.send(frame);
+        state.sequences.insert(job_id, sequence);
+        Ok(())
+    }
+}
+
+pub struct ClientCloneProgress {
+    receiver: mpsc::Receiver<CloneProgressFrame>,
+    disconnected: Cancellation,
+}
+
+impl ClientCloneProgress {
+    pub async fn next(&mut self) -> Result<CloneProgressFrame> {
+        tokio::select! {
+            biased;
+            _ = self.disconnected.cancelled() => Err(transport(CLONE_PROGRESS_STREAM_CLOSED)),
+            frame = self.receiver.recv() => frame.ok_or_else(|| transport(CLONE_PROGRESS_STREAM_CLOSED)),
+        }
+    }
+}
+
+pub(crate) fn client_clone_progress_channel(
+) -> (mpsc::Sender<CloneProgressFrame>, Cancellation, ClientCloneProgress) {
+    let (sender, receiver) = mpsc::channel(MAX_PENDING_CLONE_PROGRESS);
+    let disconnected = Cancellation::default();
+    (sender, disconnected.clone(), ClientCloneProgress { receiver, disconnected })
 }

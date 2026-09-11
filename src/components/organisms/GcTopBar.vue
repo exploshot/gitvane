@@ -7,6 +7,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcNavigationHistory from '@/components/molecules/GcNavigationHistory.vue'
 import GcSearchField from '@/components/molecules/GcSearchField.vue'
+import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -17,10 +18,16 @@ import { TOPBAR_DRAG_REGION_CLASSES } from '@/constants/shell'
 const { openRepository, opening, error } = useOpenRepository()
 const openButton = ref<InstanceType<typeof GcButton> | null>(null)
 const remoteConnectDialog = ref<InstanceType<typeof GcRemoteConnectDialog> | null>(null)
+const cloneModal = ref<InstanceType<typeof GcCloneModal> | null>(null)
 
 function openRemoteConnect(): void {
   openButton.value?.focus()
   remoteConnectDialog.value?.show()
+}
+
+function openClone(): void {
+  openButton.value?.focus()
+  cloneModal.value?.show()
 }
 </script>
 
@@ -50,7 +57,7 @@ function openRemoteConnect(): void {
               <GcIcon name="remote" size="control" />
               {{ REMOTE_CONNECT_COPY.trigger }}
             </button>
-            <GcButton variant="ghost" disabled :title="SHELL_COPY.cloneUnavailable" role="menuitem" data-ui="repo-source.clone" class="w-full !justify-start disabled:opacity-dimmed">
+            <GcButton variant="ghost" role="menuitem" data-ui="repo-source.clone" class="w-full !justify-start" @click="openClone">
               <GcIcon name="clone" size="control" />
               {{ SHELL_COPY.clone }}
             </GcButton>
@@ -59,6 +66,7 @@ function openRemoteConnect(): void {
       </GcMenuButton>
     </div>
     <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" />
+    <GcCloneModal ref="cloneModal" @connect-remote="openRemoteConnect" />
     <GcWindowControls />
   </header>
 </template>

@@ -69,7 +69,6 @@ export const SHELL_COPY = {
   openRepositoryGroup: 'Open a repository',
   repositorySourceMenu: 'More ways to add a repository',
   clone: 'Clone',
-  cloneUnavailable: 'Cloning is not connected yet',
   noRepository: 'No repository open',
   encoding: 'UTF-8',
   clean: 'clean',

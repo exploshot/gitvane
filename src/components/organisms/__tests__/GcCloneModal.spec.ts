@@ -1,0 +1,172 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
+import { CLONE_MODAL_COPY } from '@/constants/clone'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY } from '@/constants/remoteClone'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+
+const commands = vi.hoisted(() => ({ startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const SESSION = 'session_a_1234567'
+const INCARNATION = 'incarnation_12345'
+const JOB = 'clone-job-fixture-one'
+const URL = 'https://example.com/org/repo.git'
+const DESTINATION = '/srv/repo'
+const ENDPOINT = 'ssh://user@host:22/srv/repo'
+
+enableAutoUnmount(afterEach)
+afterEach(() => { document.body.innerHTML = '' })
+beforeEach(() => { vi.resetAllMocks() })
+
+function mountModal() {
+  const pinia = createPinia()
+  const connections = useRemoteConnectionsStore(pinia)
+  const wrapper = mount(GcCloneModal, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
+  return { wrapper, connections, pinia }
+}
+
+function connectSession(connections: ReturnType<typeof useRemoteConnectionsStore>) {
+  connections.connections[ENDPOINT] = {
+    endpoint: ENDPOINT, host: 'host', user: 'user', port: 22, path: '/srv/repo', label: 'repo',
+    sessionId: SESSION, incarnation: INCARNATION, daemonVersion: '1.0.0', health: { status: 'connected' },
+  }
+}
+
+async function openAndFillRemote(wrapper: ReturnType<typeof mountModal>['wrapper']) {
+  const instance = wrapper.vm as unknown as { show: () => void }
+  instance.show()
+  await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
+  await wrapper.get('[data-ui="clone-modal.remote-url"]').setValue(URL)
+  await wrapper.get('[data-ui="clone-modal.remote-destination"]').setValue(DESTINATION)
+}
+
+describe('GcCloneModal', () => {
+  it('switches between the Local and Remote tabs', async () => {
+    const { wrapper } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-ui="clone-modal.tab-local"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-ui="clone-modal.panel-local"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
+    expect(wrapper.get('[data-ui="clone-modal.tab-remote"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-ui="clone-modal.panel-remote"]').exists()).toBe(true)
+  })
+
+  it('keeps the Local tab clone action disabled with the unwired-local-clone copy', async () => {
+    const { wrapper } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    const start = wrapper.get('[data-ui="clone-modal.local-start"]')
+    expect(start.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-ui="clone-modal.local-unavailable"]').text()).toBe(CLONE_MODAL_COPY.localUnavailable)
+  })
+
+  it('shows the no-session hint on the Remote tab and asks the topbar to open the connect dialog', async () => {
+    const { wrapper } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
+    expect(wrapper.get('[data-ui="clone-modal.remote-no-session"]').text()).toBe(CLONE_MODAL_COPY.remoteNoSession)
+    await wrapper.get('[data-ui="clone-modal.remote-connect"]').trigger('click')
+    expect(wrapper.emitted('connect-remote')).toHaveLength(1)
+  })
+
+  it('starts a clone from valid form input and shows the running stage', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    const { wrapper, connections, pinia } = mountModal()
+    connectSession(connections)
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    await flushPromises()
+    expect(commands.startRemoteClone).toHaveBeenCalledWith(SESSION, INCARNATION, expect.objectContaining({ url: URL, destination: DESTINATION }))
+    const { useRemoteCloneStore } = await import('@/stores/remoteClone')
+    const clones = useRemoteCloneStore(pinia)
+    clones.applyProgressFrame({
+      jsonrpc: '2.0', protocolVersion: 2, method: 'clone.progress',
+      sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
+      update: { kind: 'progress', value: { stage: 'receiving', completedUnits: 3, totalUnits: 9 } },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-progress.units"]').text()).toBe('(3/9)')
+  })
+
+  it('disables the remote start action until both fields are valid', async () => {
+    const { wrapper, connections } = mountModal()
+    connectSession(connections)
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
+    expect(wrapper.get('[data-ui="clone-modal.remote-start"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="clone-modal.remote-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.remote-destination"]').setValue('relative/not/absolute')
+    expect(wrapper.get('[data-ui="clone-modal.remote-start"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="clone-modal.remote-destination"]').setValue(DESTINATION)
+    expect(wrapper.get('[data-ui="clone-modal.remote-start"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows the refusal message mapped from a typed start error code', async () => {
+    commands.startRemoteClone.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_clone', message: 'clone url transport is not supported', remoteClone: { schemaVersion: 1, code: 'unsupportedTransport' } },
+    })
+    const { wrapper, connections } = mountModal()
+    connectSession(connections)
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-modal.remote-start-error"]').text()).toContain('ssh://')
+  })
+
+  it('falls back to the raw backend message for an unmapped start error', async () => {
+    commands.startRemoteClone.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_clone', message: 'clone refusal variant added after this frontend shipped' },
+    })
+    const { wrapper, connections } = mountModal()
+    connectSession(connections)
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-modal.remote-start-error"]').text())
+      .toBe('clone refusal variant added after this frontend shipped')
+  })
+
+  it('reaches a terminal failed state with mapped failure copy from a progress frame', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    const { wrapper, connections, pinia } = mountModal()
+    connectSession(connections)
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    await flushPromises()
+    const { useRemoteCloneStore } = await import('@/stores/remoteClone')
+    const clones = useRemoteCloneStore(pinia)
+    clones.applyProgressFrame({
+      jsonrpc: '2.0', protocolVersion: 2, method: 'clone.progress',
+      sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
+      update: { kind: 'finished', value: { type: 'failed', failure: 'authenticationRejected', detail: 'bad key' } },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-progress.terminal"]').text()).toContain(REMOTE_CLONE_FAILURE_COPY.authenticationRejected)
+    expect(wrapper.find('[data-ui="clone-progress.cancel"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="clone-progress.terminal-detail"]').text()).toBe('bad key')
+  })
+
+  it('cancels a running clone through the store action', async () => {
+    commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    commands.cancelRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, accepted: true } })
+    const { wrapper, connections } = mountModal()
+    connectSession(connections)
+    await openAndFillRemote(wrapper)
+    await wrapper.get('[data-ui="clone-modal.remote-start"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="clone-progress.cancel"]').trigger('click')
+    await flushPromises()
+    expect(commands.cancelRemoteClone).toHaveBeenCalledWith(SESSION, INCARNATION, JOB)
+    expect(wrapper.get('[data-ui="clone-progress.cancel"]').text()).toBe(REMOTE_CLONE_COPY.cancelling)
+  })
+})

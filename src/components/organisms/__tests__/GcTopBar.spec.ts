@@ -52,6 +52,7 @@ const REPO_SOURCE_CLONE_SELECTOR = '[data-ui="repo-source.clone"]'
 // outside the wrapper's own tree - query the live document, not `wrapper`,
 // matching the established convention in GcModal.spec.ts.
 const REMOTE_CONNECT_FORM_SELECTOR = '[data-ui="remote-connect.body"]'
+const CLONE_MODAL_BODY_SELECTOR = '[data-ui="clone-modal.body"]'
 
 // see NGG-244: the dropdown panel (GcMenuButton.vue) is teleported to
 // document.body too, outside the wrapper's own tree - same convention.
@@ -214,7 +215,7 @@ describe('repository source control', () => {
     expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
   })
 
-  it('reveals the remote entry and a disabled Clone entry from the dropdown', async () => {
+  it('reveals the remote entry and an enabled Clone entry from the dropdown', async () => {
     const { wrapper } = setup()
     expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
     await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
@@ -225,8 +226,7 @@ describe('repository source control', () => {
     expect(remote.attributes('role')).toBe('menuitem')
     const clone = teleported(REPO_SOURCE_CLONE_SELECTOR)
     expect(clone.attributes('role')).toBe('menuitem')
-    expect(clone.attributes('disabled')).toBeDefined()
-    expect(clone.attributes('title')).toBe(SHELL_COPY.cloneUnavailable)
+    expect(clone.attributes('disabled')).toBeUndefined()
     expect(clone.text()).toContain(SHELL_COPY.clone)
     expect(openRepositoryMock).not.toHaveBeenCalled()
   })
@@ -268,6 +268,19 @@ describe('repository source control', () => {
     await nextTick()
     expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
     expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).not.toBeNull()
+  })
+
+  // see NGG-285: same regression shape as the remote-connect dialog above -
+  // the clone modal must survive the dropdown panel's own auto-close.
+  it('activating the clone entry opens the clone modal, which stays mounted after the menu closes', async () => {
+    const { wrapper } = setup()
+    expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).toBeNull()
+    await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    await teleported(REPO_SOURCE_CLONE_SELECTOR).trigger('click')
+    await nextTick()
+    expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+    expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).not.toBeNull()
   })
 
   // see NGG-244: repo-source.group (GcTopBar.vue:35) carries overflow-hidden

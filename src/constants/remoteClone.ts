@@ -53,9 +53,6 @@ export function isCloneDestinationCandidate(value: string): boolean {
 }
 
 export const REMOTE_CLONE_COPY = {
-  trigger: 'Clone to Remote',
-  triggerLabel: 'Clone a repository to this remote host',
-  dialogTitle: 'Clone to remote host',
   url: 'Repository URL',
   urlPlaceholder: 'https://example.com/org/repo.git',
   destination: 'Destination path',

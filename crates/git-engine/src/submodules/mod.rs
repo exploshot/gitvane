@@ -19,7 +19,7 @@ use shared_types::{
     SubmoduleUrl,
 };
 
-use crate::repository::open_repository;
+use crate::repository::{git_err, open_repository};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
 use crate::submodules::limits::{
@@ -44,6 +44,8 @@ const SCAN_TIMEOUT_REASON: &str = "submodule scan exceeded its time budget";
 const GITDIR_PREFIX: &str = "gitdir:";
 const COMMONDIR_FILE: &str = "commondir";
 const CANONICAL_ROOT_REASON: &str = "repository root cannot be canonicalized";
+const NOT_CONFIGURED_REASON: &str = "submodule is not declared in .gitmodules";
+const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
 
 struct Discovery {
     configured: BTreeMap<String, Configured>,
@@ -178,6 +180,26 @@ where
     };
 
     Ok(SubmoduleInspection { entry, checkout })
+}
+
+// see NGG-193: local metadata only; child clone/checkout is a later slice.
+pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let no_op: &dyn Fn() -> Result<(), Error> = &|| Ok(());
+    let discovery = discover(&repository, &workdir, no_op)?;
+    let name = discovery
+        .configured
+        .get(&exact)
+        .map(|configured| configured.name.clone())
+        .ok_or_else(|| Error::Validation { reason: NOT_CONFIGURED_REASON.to_string() })?;
+    let mut submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))?;
+    submodule.init(false).map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))
 }
 
 fn canonical_workdir(repository: &Repository) -> Result<PathBuf, Error> {

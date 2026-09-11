@@ -82,6 +82,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   unwatchRepository: notFixtured('unwatchRepository'),
   listSubmodules: notFixtured('listSubmodules'),
   inspectSubmodule: notFixtured('inspectSubmodule'),
+  initSubmodule: notFixtured('initSubmodule'),
   getDiff: notFixtured('getDiff'),
   listDiffFiles: notFixtured('listDiffFiles'),
   getDiffFile: notFixtured('getDiffFile'),

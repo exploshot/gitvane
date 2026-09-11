@@ -251,6 +251,7 @@ export const fixtures: Record<string, () => unknown> = {
   unwatch_repository: (): null => null,
   list_submodules: (): SubmoduleListing => ({ entries: [], truncation: null, issues: [] }),
   inspect_submodule: (): SubmoduleInspection => ({ entry: submoduleEntry(), checkout: { kind: 'missing' } }),
+  init_submodule: (): null => null,
   get_diff: (): DiffFile[] => [],
   list_diff_files: (): DiffFileSummary[] => [],
   get_diff_file: (): DiffFile => ({

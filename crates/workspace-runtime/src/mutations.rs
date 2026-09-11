@@ -59,6 +59,8 @@ pub enum MutationOperation {
     CreateBranch { request: BranchCreateRequest },
     DeleteBranch { request: BranchDeleteRequest },
     RenameBranch { request: BranchRenameRequest },
+
+    InitSubmodule { submodule_path: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +96,8 @@ pub enum MutationResult {
     CreateBranch(()),
     DeleteBranch(()),
     RenameBranch(()),
+
+    InitSubmodule(()),
 }
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
@@ -132,6 +136,7 @@ impl MutationOperation {
             Self::CreateBranch { .. } => "create_branch",
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
+            Self::InitSubmodule { .. } => "init_submodule",
         }
     }
 }
@@ -275,6 +280,7 @@ impl MutationResult {
                 | (Self::CreateBranch(_), MutationOperation::CreateBranch { .. })
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
+                | (Self::InitSubmodule(_), MutationOperation::InitSubmodule { .. })
         )
     }
     pub fn into_stage_file(self) -> Result<(), Error> {
@@ -334,6 +340,12 @@ impl MutationResult {
     pub fn into_rename_branch(self) -> Result<(), Error> {
         match self {
             Self::RenameBranch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_init_submodule(self) -> Result<(), Error> {
+        match self {
+            Self::InitSubmodule(value) => Ok(value),
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
@@ -549,6 +561,9 @@ fn dispatch_mutation(
         }
         MutationOperation::RenameBranch { request } => {
             git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)
+        }
+        MutationOperation::InitSubmodule { submodule_path } => {
+            git_engine::init_submodule(path, &submodule_path).map(MutationResult::InitSubmodule)
         }
     }
 }

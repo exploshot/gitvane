@@ -1081,6 +1081,35 @@ fn linked_parent_worktree_lists_the_same_declarations() {
     );
 }
 
+#[test]
+fn init_submodule_configures_declared_submodule_locally() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    git_engine::init_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
+    let key = format!("submodule.{ALPHA_NAME}.url");
+    let configured_url = fixture.parent.config().unwrap().get_string(&key).unwrap();
+    assert_eq!(configured_url, HTTPS_URL);
+}
+
+#[test]
+fn init_submodule_rejects_path_not_declared_in_gitmodules() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let result = git_engine::init_submodule(&fixture.parent_argument(), BETA_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+}
+
 fn cancelled_job() -> Error {
     Error::JobCancelled {
         query_key: "submodule-test".to_string(),

@@ -1016,6 +1016,15 @@ pub async fn inspect_submodule(
     .map_err(IpcError::from)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn init_submodule(repo_path: String, submodule_path: String) -> Result<(), IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::InitSubmodule { submodule_path }, None)
+        .await?
+        .into_init_submodule()
+        .map_err(IpcError::from)
+}
+
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryGrantView {

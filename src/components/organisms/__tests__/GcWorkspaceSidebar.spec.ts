@@ -1,21 +1,23 @@
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
-import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
+import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX, HOST_SPECS_BYTES_PER_GIBIBYTE } from '@/constants/explorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
-import type { BranchRef, DestructiveOperation, OperationConsequence, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
+import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), removeWorktree: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
+  remoteHostSpecs: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -748,14 +750,44 @@ describe('GcWorkspaceSidebar remote host footer', () => {
     expect(wrapper.find(ui('explorer-remote-host')).exists()).toBe(false)
   })
 
-  it('shows the daemon version and session repository count, honestly declining CPU/RAM it does not have', async () => {
+  it('shows the daemon version and session repository count', async () => {
+    commands.remoteHostSpecs.mockResolvedValue({
+      status: 'ok',
+      data: { schemaVersion: 1, cpuCount: 8, totalMemoryBytes: 16 * HOST_SPECS_BYTES_PER_GIBIBYTE, osKernel: 'Linux 6.9.0 x86_64' },
+    })
     const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
     seedRemoteConnections(pinia)
     await flushPromises()
     const footer = wrapper.get(ui('explorer-remote-host'))
     expect(footer.text()).toContain(EXPLORER_COPY.daemonVersion('0.9.3'))
     expect(footer.text()).toContain(EXPLORER_COPY.activeRepositories(3))
-    expect(footer.text()).toContain(EXPLORER_COPY.hostSpecsUnavailable)
+  })
+
+  it('requests host specs for the connection identity and shows a loading state before the probe resolves', async () => {
+    let resolveSpecs: ((value: { status: 'ok'; data: RemoteHostSpecs }) => void) | null = null
+    commands.remoteHostSpecs.mockImplementation(() => new Promise((resolve) => { resolveSpecs = resolve }))
+    const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
+    seedRemoteConnections(pinia)
+    await nextTick()
+    expect(commands.remoteHostSpecs).toHaveBeenCalledWith({ schemaVersion: 1, host: 'box-96core', user: 'marc', port: 22 })
+    const specs = wrapper.get(ui('explorer-remote-host-specs'))
+    expect(specs.text()).toBe(EXPLORER_COPY.hostSpecsLoading)
+    expect(specs.attributes('role')).toBe('status')
+    const resolved: RemoteHostSpecs = { schemaVersion: 1, cpuCount: 8, totalMemoryBytes: 16 * HOST_SPECS_BYTES_PER_GIBIBYTE, osKernel: 'Linux 6.9.0 x86_64' }
+    expect(resolveSpecs).not.toBeNull()
+    resolveSpecs!({ status: 'ok', data: resolved })
+    await flushPromises()
+    expect(wrapper.get(ui('explorer-remote-host-specs')).text()).toBe(EXPLORER_COPY.hostSpecsSummary(resolved))
+  })
+
+  it('shows a typed failure message when the host-specs probe rejects, never a silent default', async () => {
+    commands.remoteHostSpecs.mockResolvedValue({ status: 'error', error: { code: 'remote_host_specs', message: 'ssh: connection refused' } })
+    const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
+    seedRemoteConnections(pinia)
+    await flushPromises()
+    const specs = wrapper.get(ui('explorer-remote-host-specs'))
+    expect(specs.text()).toBe(EXPLORER_COPY.hostSpecsFailed('ssh: connection refused'))
+    expect(specs.attributes('role')).toBe('alert')
   })
 
   it('lists only same-session sibling repositories as one-click switch targets', async () => {

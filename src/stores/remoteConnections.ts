@@ -3,11 +3,12 @@ import { defineStore } from 'pinia'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
+  REMOTE_HOST_SPECS_SCHEMA_VERSION,
 } from '@/constants/remoteConnect'
 import { commands } from '@/types/generated/bindings'
 import type {
   InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
-  RemoteDisconnectReason, RemoteRepositoryEvent,
+  RemoteDisconnectReason, RemoteHostSpecs, RemoteRepositoryEvent,
 } from '@/types/generated/bindings'
 
 export interface RemoteConnectDraft {
@@ -34,6 +35,19 @@ export interface RemoteConnectionRecord {
   incarnation: string
   daemonVersion: string
   health: RemoteConnectionHealth
+}
+
+// see NGG-244: host specs are keyed by connection identity (host/user/port),
+// not by endpoint - siblings on the same daemon session share one probe
+// instead of refetching per repository path.
+export type RemoteHostSpecsState =
+  | { status: 'unknown' }
+  | { status: 'loading' }
+  | { status: 'loaded'; specs: RemoteHostSpecs }
+  | { status: 'failed'; message: string }
+
+function hostSpecsKey(host: string, user: string | null, port: number): string {
+  return `${user ?? ''}@${host}:${port}`
 }
 
 export type RemoteConnectValidationField = 'host' | 'user' | 'port' | 'path' | 'label' | 'payload'
@@ -76,6 +90,7 @@ const windowRegistrations = new WeakMap<object, Promise<boolean>>()
 
 interface RemoteConnectionsState {
   connections: Record<string, RemoteConnectionRecord>
+  hostSpecs: Record<string, RemoteHostSpecsState>
   connecting: boolean
   windowRegistered: boolean
   validationFailure: RemoteConnectValidationFailure | null
@@ -86,6 +101,7 @@ interface RemoteConnectionsState {
 export const useRemoteConnectionsStore = defineStore('remoteConnections', {
   state: (): RemoteConnectionsState => ({
     connections: {},
+    hostSpecs: {},
     connecting: false,
     windowRegistered: false,
     validationFailure: null,
@@ -105,6 +121,15 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (record === undefined) return []
         return Object.values(state.connections)
           .filter((candidate) => candidate.sessionId === record.sessionId && candidate.endpoint !== endpoint)
+      }
+    },
+    // see NGG-244: explicit unknown/loading/failed states - never a silent
+    // default when the record or the probe result is absent.
+    hostSpecsFor(state) {
+      return (endpoint: string): RemoteHostSpecsState => {
+        const record = state.connections[endpoint]
+        if (record === undefined) return { status: 'unknown' }
+        return state.hostSpecs[hostSpecsKey(record.host, record.user, record.port)] ?? { status: 'unknown' }
       }
     },
   },
@@ -194,6 +219,32 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       const record = this.connections[endpoint]
       if (record === undefined || record.health.status !== 'invalidated') return
       record.health = { status: 'connected' }
+    },
+    // see NGG-244: probes CPU/RAM/kernel for the connection's host identity.
+    // Skips only a probe already in flight for that identity - a prior
+    // 'failed' or 'loaded' result is always eligible for a fresh retry.
+    async loadHostSpecs(endpoint: string): Promise<void> {
+      const record = this.connections[endpoint]
+      if (record === undefined) return
+      const key = hostSpecsKey(record.host, record.user, record.port)
+      if (this.hostSpecs[key]?.status === 'loading') return
+      this.hostSpecs[key] = { status: 'loading' }
+      try {
+        const result = await commands.remoteHostSpecs({
+          schemaVersion: REMOTE_HOST_SPECS_SCHEMA_VERSION,
+          host: record.host,
+          user: record.user,
+          port: record.port,
+        })
+        this.hostSpecs[key] = result.status === 'error'
+          ? { status: 'failed', message: result.error.message }
+          : { status: 'loaded', specs: result.data }
+      } catch (reason: unknown) {
+        this.hostSpecs[key] = {
+          status: 'failed',
+          message: reason instanceof Error ? reason.message : REMOTE_CONNECT_COPY.connectFailed,
+        }
+      }
     },
     forget(endpoint: string): void {
       delete this.connections[endpoint]

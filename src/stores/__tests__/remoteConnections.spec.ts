@@ -1,10 +1,10 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { RemoteConnectionCatalog, RemoteRepositoryEvent } from '@/types/generated/bindings'
+import type { RemoteConnectionCatalog, RemoteHostSpecs, RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
-  registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(),
+  registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), remoteHostSpecs: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -156,5 +156,103 @@ describe('useRemoteConnectionsStore connectAgain and closeWindow', () => {
     await store.closeWindow()
     expect(store.recordFor(ENDPOINT)).toBeNull()
     expect(store.windowRegistered).toBe(false)
+  })
+})
+
+describe('useRemoteConnectionsStore loadHostSpecs', () => {
+  const SPECS: RemoteHostSpecs = { schemaVersion: 1, cpuCount: 8, totalMemoryBytes: 17179869184, osKernel: 'Linux 6.9.0 x86_64' }
+
+  async function connected() {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({ status: 'ok', data: catalog() })
+    const store = useRemoteConnectionsStore()
+    await store.connect(DRAFT)
+    return store
+  }
+
+  it('reports unknown for an endpoint with no live connection record, never a default value', () => {
+    const store = useRemoteConnectionsStore()
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'unknown' })
+    expect(commands.remoteHostSpecs).not.toHaveBeenCalled()
+  })
+
+  it('reports unknown before loadHostSpecs is called for a live record', async () => {
+    const store = await connected()
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'unknown' })
+  })
+
+  it('transitions unknown -> loading -> loaded, sending the connection identity, not the endpoint', async () => {
+    let resolve!: (value: { status: 'ok'; data: RemoteHostSpecs }) => void
+    commands.remoteHostSpecs.mockReturnValue(new Promise((r) => { resolve = r }))
+    const store = await connected()
+    const pending = store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'loading' })
+    expect(commands.remoteHostSpecs).toHaveBeenCalledWith({
+      schemaVersion: 1, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+    })
+    resolve({ status: 'ok', data: SPECS })
+    await pending
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'loaded', specs: SPECS })
+  })
+
+  it('surfaces the typed IpcError message on a failed probe, never a silent fallback', async () => {
+    commands.remoteHostSpecs.mockResolvedValue({ status: 'error', error: { code: 'remote_host_specs', message: 'ssh: connection refused' } })
+    const store = await connected()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'failed', message: 'ssh: connection refused' })
+  })
+
+  it('surfaces a thrown error message rather than swallowing it', async () => {
+    commands.remoteHostSpecs.mockRejectedValue(new Error('daemon socket closed'))
+    const store = await connected()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'failed', message: 'daemon socket closed' })
+  })
+
+  it('does nothing for an endpoint with no live connection record', async () => {
+    const store = useRemoteConnectionsStore()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(commands.remoteHostSpecs).not.toHaveBeenCalled()
+  })
+
+  it('de-duplicates a probe already in flight for the same connection identity', async () => {
+    let resolve!: (value: { status: 'ok'; data: RemoteHostSpecs }) => void
+    commands.remoteHostSpecs.mockReturnValue(new Promise((r) => { resolve = r }))
+    const store = await connected()
+    const first = store.loadHostSpecs(ENDPOINT)
+    const second = store.loadHostSpecs(ENDPOINT)
+    resolve({ status: 'ok', data: SPECS })
+    await Promise.all([first, second])
+    expect(commands.remoteHostSpecs).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a failed probe on a later call instead of sticking forever', async () => {
+    commands.remoteHostSpecs.mockResolvedValueOnce({ status: 'error', error: { code: 'remote_host_specs', message: 'unreachable' } })
+    const store = await connected()
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'failed', message: 'unreachable' })
+    commands.remoteHostSpecs.mockResolvedValueOnce({ status: 'ok', data: SPECS })
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(ENDPOINT)).toEqual({ status: 'loaded', specs: SPECS })
+    expect(commands.remoteHostSpecs).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares one probe result across sibling repositories on the same host identity', async () => {
+    commands.remoteHostSpecs.mockResolvedValue({ status: 'ok', data: SPECS })
+    const store = await connected()
+    const SIBLING_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_sibling'
+    store.$patch({
+      connections: {
+        ...store.connections,
+        [SIBLING_ENDPOINT]: {
+          endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: '/home/ada/sibling', label: 'sibling', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    await store.loadHostSpecs(ENDPOINT)
+    expect(store.hostSpecsFor(SIBLING_ENDPOINT)).toEqual({ status: 'loaded', specs: SPECS })
+    expect(commands.remoteHostSpecs).toHaveBeenCalledTimes(1)
   })
 })

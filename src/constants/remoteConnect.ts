@@ -3,6 +3,9 @@ import type { RemoteConnectFailureCode, SshConfigHost } from '@/types/generated/
 
 // see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
+// see NGG-244: mirrors REMOTE_HOST_SPECS_SCHEMA_VERSION in
+// crates/shared-types/src/remote_host_specs.rs, keep in sync.
+export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
 export const REMOTE_CONNECT_LIMITS = {
   hostBytes: 253,
   userBytes: 64,

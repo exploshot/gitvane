@@ -1,3 +1,14 @@
+import type { RemoteHostSpecs } from '@/types/generated/bindings'
+
+// see NGG-244: names the divisor so 1073741824 never appears as a bare
+// literal at a formatting call site.
+export const HOST_SPECS_BYTES_PER_GIBIBYTE = 1024 ** 3
+const HOST_SPECS_MEMORY_FRACTION_DIGITS = 1
+
+export function formatHostMemoryGibibytes(totalMemoryBytes: number): string {
+  return `${(totalMemoryBytes / HOST_SPECS_BYTES_PER_GIBIBYTE).toFixed(HOST_SPECS_MEMORY_FRACTION_DIGITS)} GiB`
+}
+
 export const EXPLORER_COPY = {
   heading: 'Explorer',
   collapse: 'Collapse Explorer',
@@ -21,8 +32,13 @@ export const EXPLORER_COPY = {
   remoteHostHeading: 'Remote host',
   daemonVersion: (version: string) => `Daemon ${version}`,
   activeRepositories: (count: number) => `${count} ${count === 1 ? 'repository' : 'repositories'} open`,
-  // see NGG-244: no daemon IPC reports CPU/RAM yet - say so, never invent it.
-  hostSpecsUnavailable: 'CPU and memory are not available from the daemon yet.',
+  // see NGG-244: distinct copy per explicit host-specs state - never a
+  // shared fallback string standing in for loading/failed/unknown.
+  hostSpecsUnknown: 'Host specs not requested yet.',
+  hostSpecsLoading: 'Loading host specs…',
+  hostSpecsFailed: (message: string) => `Host specs unavailable: ${message}`,
+  hostSpecsSummary: (specs: RemoteHostSpecs) =>
+    `${specs.cpuCount} ${specs.cpuCount === 1 ? 'core' : 'cores'} · ${formatHostMemoryGibibytes(specs.totalMemoryBytes)} · ${specs.osKernel}`,
   switchToRepository: (label: string) => `Switch to ${label}`,
 } as const
 

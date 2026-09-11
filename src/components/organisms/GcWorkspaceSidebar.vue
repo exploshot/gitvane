@@ -169,6 +169,12 @@ const remoteHostRecord = computed(() => (
 const remoteHostSiblings = computed(() => (
   remoteHostRecord.value === null ? [] : remoteConnections.sessionSiblings(remoteHostRecord.value.endpoint)
 ))
+const remoteHostSpecsState = computed(() => (
+  remoteHostRecord.value === null ? null : remoteConnections.hostSpecsFor(remoteHostRecord.value.endpoint)
+))
+watch(remoteHostRecord, (record) => {
+  if (record !== null) void remoteConnections.loadHostSpecs(record.endpoint)
+}, { immediate: true })
 watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.value = true })
 </script>
 
@@ -410,7 +416,16 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         <p class="font-semibold text-tx2">{{ EXPLORER_COPY.remoteHostHeading }}</p>
         <p>{{ EXPLORER_COPY.daemonVersion(remoteHostRecord.daemonVersion) }}</p>
         <p>{{ EXPLORER_COPY.activeRepositories(remoteHostSiblings.length + 1) }}</p>
-        <p>{{ EXPLORER_COPY.hostSpecsUnavailable }}</p>
+        <p v-if="remoteHostSpecsState?.status === 'loaded'" data-ui="explorer-remote-host-specs">
+          {{ EXPLORER_COPY.hostSpecsSummary(remoteHostSpecsState.specs) }}
+        </p>
+        <p v-else-if="remoteHostSpecsState?.status === 'loading'" role="status" data-ui="explorer-remote-host-specs">
+          {{ EXPLORER_COPY.hostSpecsLoading }}
+        </p>
+        <p v-else-if="remoteHostSpecsState?.status === 'failed'" role="alert" data-ui="explorer-remote-host-specs">
+          {{ EXPLORER_COPY.hostSpecsFailed(remoteHostSpecsState.message) }}
+        </p>
+        <p v-else data-ui="explorer-remote-host-specs">{{ EXPLORER_COPY.hostSpecsUnknown }}</p>
         <ul v-if="remoteHostSiblings.length > 0" data-ui="explorer-remote-siblings" class="mt-gc-4 flex flex-col gap-gc-2">
           <li v-for="sibling in remoteHostSiblings" :key="sibling.endpoint">
             <GcExplorerAction

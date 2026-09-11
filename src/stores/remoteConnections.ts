@@ -97,6 +97,16 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       return (endpoint: string | null): RemoteConnectionRecord | null =>
         endpoint === null ? null : state.connections[endpoint] ?? null
     },
+    // see NGG-244: siblings are other repositories bound to the same daemon
+    // session - the honest, IPC-backed proxy for "active worktree count".
+    sessionSiblings(state) {
+      return (endpoint: string): RemoteConnectionRecord[] => {
+        const record = state.connections[endpoint]
+        if (record === undefined) return []
+        return Object.values(state.connections)
+          .filter((candidate) => candidate.sessionId === record.sessionId && candidate.endpoint !== endpoint)
+      }
+    },
   },
   actions: {
     async ensureWindowRegistered(): Promise<boolean> {

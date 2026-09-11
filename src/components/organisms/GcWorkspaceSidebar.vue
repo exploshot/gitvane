@@ -16,6 +16,7 @@ import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { useExplorer } from '@/composables/useExplorer'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorktreeActions } from '@/composables/useWorktreeActions'
 import type { WorktreeRow } from '@/composables/useWorktrees'
@@ -26,6 +27,7 @@ import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { IpcError, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation } from '@/types/generated/bindings'
@@ -64,6 +66,7 @@ const emit = defineEmits<{
 
 const store = useRepositoryStore()
 const workspace = useWorkspaceStore()
+const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
@@ -157,6 +160,15 @@ watch(repoPath, () => {
   issuesOpen.value = false
   void store.loadWorktrees(null, true)
 }, { immediate: true })
+
+const remoteHostRecord = computed(() => (
+  repoPath.value !== null && isRemoteRepository(repoPath.value)
+    ? remoteConnections.recordFor(repoPath.value)
+    : null
+))
+const remoteHostSiblings = computed(() => (
+  remoteHostRecord.value === null ? [] : remoteConnections.sessionSiblings(remoteHostRecord.value.endpoint)
+))
 watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.value = true })
 </script>
 
@@ -394,6 +406,22 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
     </div>
 
     <footer class="mt-auto shrink-0 border-t border-bd p-gc-5">
+      <div v-if="remoteHostRecord && !collapsed" data-ui="explorer-remote-host" class="mb-gc-6 border-b border-bd pb-gc-6 text-gc-10 text-tx3">
+        <p class="font-semibold text-tx2">{{ EXPLORER_COPY.remoteHostHeading }}</p>
+        <p>{{ EXPLORER_COPY.daemonVersion(remoteHostRecord.daemonVersion) }}</p>
+        <p>{{ EXPLORER_COPY.activeRepositories(remoteHostSiblings.length + 1) }}</p>
+        <p>{{ EXPLORER_COPY.hostSpecsUnavailable }}</p>
+        <ul v-if="remoteHostSiblings.length > 0" data-ui="explorer-remote-siblings" class="mt-gc-4 flex flex-col gap-gc-2">
+          <li v-for="sibling in remoteHostSiblings" :key="sibling.endpoint">
+            <GcExplorerAction
+              :label="EXPLORER_COPY.switchToRepository(sibling.label)"
+              icon="repository"
+              data-ui="explorer-remote-switch"
+              @click="navigation.openPath(sibling.endpoint)"
+            />
+          </li>
+        </ul>
+      </div>
       <GcExplorerAction
         :label="EXPLORER_COPY.settings"
         icon="settings"

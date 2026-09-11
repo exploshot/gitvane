@@ -18,6 +18,12 @@ export const EXPLORER_COPY = {
   clean: 'Clean',
   inspect: (path: string) => `Inspect worktree: ${path}`,
   changed: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'}`,
+  remoteHostHeading: 'Remote host',
+  daemonVersion: (version: string) => `Daemon ${version}`,
+  activeRepositories: (count: number) => `${count} ${count === 1 ? 'repository' : 'repositories'} open`,
+  // see NGG-244: no daemon IPC reports CPU/RAM yet - say so, never invent it.
+  hostSpecsUnavailable: 'CPU and memory are not available from the daemon yet.',
+  switchToRepository: (label: string) => `Switch to ${label}`,
 } as const
 
 export const EXPLORER_UNCHANGED_STATUSES = ['unmodified', 'ignored'] as const

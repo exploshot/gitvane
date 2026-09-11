@@ -19,7 +19,11 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
+const navigation = vi.hoisted(() => ({ openPath: vi.fn(), activateTab: vi.fn(), closeTab: vi.fn() }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
+
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
 
 enableAutoUnmount(afterEach)
 
@@ -101,16 +105,16 @@ beforeEach(() => {
 
 type SidebarProps = InstanceType<typeof GcWorkspaceSidebar>['$props']
 
-function mountSidebar(open = false, options: { collapsed?: boolean; managingWorktrees?: boolean; slot?: string; submodule?: Partial<SidebarProps> } = {}) {
+function mountSidebar(open = false, options: { collapsed?: boolean; managingWorktrees?: boolean; slot?: string; submodule?: Partial<SidebarProps>; repoPath?: string } = {}) {
   const pinia = createPinia()
   const store = useRepositoryStore(pinia)
-  if (open) store.$patch({ repoPath: REPO_PATH, branches: [feature, head, remote, tag], status, loadState: 'ready' })
+  if (open) store.$patch({ repoPath: options.repoPath ?? REPO_PATH, branches: [feature, head, remote, tag], status, loadState: 'ready' })
   const wrapper = mount(GcWorkspaceSidebar, {
     props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees, ...options.submodule },
     slots: options.slot === undefined ? {} : { worktrees: options.slot },
     global: { plugins: [pinia], stubs: { teleport: true } },
   })
-  return { store, wrapper }
+  return { pinia, store, wrapper }
 }
 
 const ui = (name: string): string => `[data-ui="${name}"]`
@@ -709,5 +713,68 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(rows).toHaveLength(worktrees.length - 1)
     await wrapper.get(ui('explorer-worktree-action.dismiss')).trigger('click')
     expect(wrapper.find(ui('explorer-worktree-action.partial')).exists()).toBe(false)
+  })
+})
+
+describe('GcWorkspaceSidebar remote host footer', () => {
+  const PRIMARY_ENDPOINT = 'remote://session-1/repo-a'
+  const SIBLING_ONE = 'remote://session-1/repo-b'
+  const SIBLING_TWO = 'remote://session-1/repo-c'
+  const OTHER_SESSION_ENDPOINT = 'remote://session-2/repo-z'
+
+  function remoteRecord(endpoint: string, sessionId: string, label: string) {
+    return {
+      endpoint, host: 'box-96core', user: 'marc', port: 22, path: `/srv/${label}`, label,
+      sessionId, incarnation: 'inc-1', daemonVersion: '0.9.3', health: { status: 'connected' as const },
+    }
+  }
+
+  function seedRemoteConnections(pinia: ReturnType<typeof createPinia>) {
+    const remoteConnections = useRemoteConnectionsStore(pinia)
+    remoteConnections.$patch({
+      connections: {
+        [PRIMARY_ENDPOINT]: remoteRecord(PRIMARY_ENDPOINT, 'session-1', 'repo-a'),
+        [SIBLING_ONE]: remoteRecord(SIBLING_ONE, 'session-1', 'repo-b'),
+        [SIBLING_TWO]: remoteRecord(SIBLING_TWO, 'session-1', 'repo-c'),
+        [OTHER_SESSION_ENDPOINT]: remoteRecord(OTHER_SESSION_ENDPOINT, 'session-2', 'repo-z'),
+      },
+    })
+    return remoteConnections
+  }
+
+  it('says nothing about a remote host for a local repository', async () => {
+    const { wrapper } = mountSidebar(true)
+    await flushPromises()
+    expect(wrapper.find(ui('explorer-remote-host')).exists()).toBe(false)
+  })
+
+  it('shows the daemon version and session repository count, honestly declining CPU/RAM it does not have', async () => {
+    const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
+    seedRemoteConnections(pinia)
+    await flushPromises()
+    const footer = wrapper.get(ui('explorer-remote-host'))
+    expect(footer.text()).toContain(EXPLORER_COPY.daemonVersion('0.9.3'))
+    expect(footer.text()).toContain(EXPLORER_COPY.activeRepositories(3))
+    expect(footer.text()).toContain(EXPLORER_COPY.hostSpecsUnavailable)
+  })
+
+  it('lists only same-session sibling repositories as one-click switch targets', async () => {
+    const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
+    seedRemoteConnections(pinia)
+    await flushPromises()
+    const switches = wrapper.findAll(ui('explorer-remote-switch'))
+    expect(switches.length).toBeGreaterThan(0)
+    expect(switches).toHaveLength(2)
+    expect(switches.map((entry) => entry.attributes('aria-label'))).toEqual([
+      EXPLORER_COPY.switchToRepository('repo-b'), EXPLORER_COPY.switchToRepository('repo-c'),
+    ])
+  })
+
+  it('switches to a sibling repository through real repository navigation', async () => {
+    const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
+    seedRemoteConnections(pinia)
+    await flushPromises()
+    await wrapper.findAll(ui('explorer-remote-switch'))[0]!.trigger('click')
+    expect(navigation.openPath).toHaveBeenCalledWith(SIBLING_ONE)
   })
 })

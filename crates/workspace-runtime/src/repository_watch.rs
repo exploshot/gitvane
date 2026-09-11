@@ -30,19 +30,27 @@ pub enum WatchProfile {
 }
 
 impl WatchProfile {
-    fn settle(self) -> Duration {
+    fn policy(self) -> CoalescePolicy {
         match self {
-            Self::Local => LOCAL_SETTLE_INTERVAL,
-            Self::Remote => REMOTE_SETTLE_INTERVAL,
+            Self::Local => CoalescePolicy::LOCAL,
+            Self::Remote => CoalescePolicy::REMOTE,
         }
     }
+}
 
-    fn max_coalesce_window(self) -> Duration {
-        match self {
-            Self::Local => LOCAL_MAX_COALESCE_WINDOW,
-            Self::Remote => REMOTE_MAX_COALESCE_WINDOW,
-        }
-    }
+// NGG-242: bundles the settle/max-window pair so run_events stays under
+// clippy::too_many_arguments instead of taking them as two Durations.
+#[derive(Clone, Copy)]
+struct CoalescePolicy {
+    settle: Duration,
+    max_window: Duration,
+}
+
+impl CoalescePolicy {
+    const LOCAL: Self =
+        Self { settle: LOCAL_SETTLE_INTERVAL, max_window: LOCAL_MAX_COALESCE_WINDOW };
+    const REMOTE: Self =
+        Self { settle: REMOTE_SETTLE_INTERVAL, max_window: REMOTE_MAX_COALESCE_WINDOW };
 }
 
 /// `settle` after the last event, capped at `max_window` since the first.
@@ -323,8 +331,7 @@ impl RepositoryWatchService {
             sequence: 0,
             error: None,
         };
-        let settle = self.profile.settle();
-        let max_window = self.profile.max_coalesce_window();
+        let policy = self.profile.policy();
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
@@ -335,8 +342,7 @@ impl RepositoryWatchService {
                     last_error,
                     emit,
                     event_template,
-                    settle,
-                    max_window,
+                    policy,
                 )
             })
             .map_err(|error| {
@@ -496,14 +502,15 @@ fn run_events(
     last_error: Arc<Mutex<Option<String>>>,
     emit: EmitInvalidation,
     mut event: RepositoryWatchEvent,
-    settle: Duration,
-    max_window: Duration,
+    policy: CoalescePolicy,
 ) -> Result<(), Error> {
     while !stop.load(Ordering::Acquire) {
-        match receiver.recv_timeout(max_window) {
+        match receiver.recv_timeout(policy.max_window) {
             Ok(()) => {
                 let started = std::time::Instant::now();
-                while let Some(wait) = next_wait_or_flush(started.elapsed(), settle, max_window) {
+                while let Some(wait) =
+                    next_wait_or_flush(started.elapsed(), policy.settle, policy.max_window)
+                {
                     if stop.load(Ordering::Acquire) {
                         return Ok(());
                     }

@@ -81,7 +81,7 @@ const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 14] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 15] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
@@ -96,6 +96,11 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 14] = [
         "RepositoryScope::validate_repository_admission",
     ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::admit"),
+    // see NGG-293
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::grant_linked_worktree",
+    ),
     ("../crates/workspace-runtime/src/repository_watch.rs", "RepositoryWatchService::subscribe"),
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),

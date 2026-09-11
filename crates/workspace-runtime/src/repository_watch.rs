@@ -15,8 +15,13 @@ pub const MAX_SUBSCRIPTIONS: usize = 16;
 const MAX_WATCH_PATHS: usize = 4096;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const TOPOLOGY_RESYNC: &str = "Native watch topology changed; resynchronization required";
-const LOCAL_COALESCE_INTERVAL: Duration = Duration::from_millis(200);
-const REMOTE_COALESCE_INTERVAL: Duration = Duration::from_millis(50);
+// NGG-242/NGG-268: max span a burst may extend the flush by.
+const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(200);
+const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(50);
+// NGG-242/NGG-268: quiet gap that ends a burst early instead of always
+// paying the full coalesce window for a single isolated event.
+const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
+const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy)]
 pub enum WatchProfile {
@@ -25,12 +30,32 @@ pub enum WatchProfile {
 }
 
 impl WatchProfile {
-    fn interval(self) -> Duration {
+    fn settle(self) -> Duration {
         match self {
-            Self::Local => LOCAL_COALESCE_INTERVAL,
-            Self::Remote => REMOTE_COALESCE_INTERVAL,
+            Self::Local => LOCAL_SETTLE_INTERVAL,
+            Self::Remote => REMOTE_SETTLE_INTERVAL,
         }
     }
+
+    fn max_coalesce_window(self) -> Duration {
+        match self {
+            Self::Local => LOCAL_MAX_COALESCE_WINDOW,
+            Self::Remote => REMOTE_MAX_COALESCE_WINDOW,
+        }
+    }
+}
+
+/// `settle` after the last event, capped at `max_window` since the first.
+/// `None` means flush now. see NGG-242
+pub fn next_wait_or_flush(
+    elapsed_since_first: Duration,
+    settle: Duration,
+    max_window: Duration,
+) -> Option<Duration> {
+    if elapsed_since_first >= max_window {
+        return None;
+    }
+    Some(settle.min(max_window - elapsed_since_first))
 }
 pub const REPOSITORY_INVALIDATED_EVENT: &str = "repository-invalidated";
 const MAX_OWNER_ID_LENGTH: usize = 128;
@@ -298,7 +323,8 @@ impl RepositoryWatchService {
             sequence: 0,
             error: None,
         };
-        let interval = self.profile.interval();
+        let settle = self.profile.settle();
+        let max_window = self.profile.max_coalesce_window();
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
@@ -309,7 +335,8 @@ impl RepositoryWatchService {
                     last_error,
                     emit,
                     event_template,
-                    interval,
+                    settle,
+                    max_window,
                 )
             })
             .map_err(|error| {
@@ -469,17 +496,18 @@ fn run_events(
     last_error: Arc<Mutex<Option<String>>>,
     emit: EmitInvalidation,
     mut event: RepositoryWatchEvent,
-    interval: Duration,
+    settle: Duration,
+    max_window: Duration,
 ) -> Result<(), Error> {
     while !stop.load(Ordering::Acquire) {
-        match receiver.recv_timeout(interval) {
+        match receiver.recv_timeout(max_window) {
             Ok(()) => {
                 let started = std::time::Instant::now();
-                while let Some(remaining) = interval.checked_sub(started.elapsed()) {
+                while let Some(wait) = next_wait_or_flush(started.elapsed(), settle, max_window) {
                     if stop.load(Ordering::Acquire) {
                         return Ok(());
                     }
-                    match receiver.recv_timeout(remaining) {
+                    match receiver.recv_timeout(wait) {
                         Ok(()) => {}
                         Err(mpsc::RecvTimeoutError::Timeout) => break,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),

@@ -38,8 +38,9 @@ const INVALIDATION_WAIT: Duration = Duration::from_secs(15);
 const BURST_QUIET_WINDOW: Duration = Duration::from_millis(750);
 const MAX_BURST_FILES: usize = 500;
 const MIN_BURST_FILES: usize = 200;
-// Mirrors repository_watch.rs:19 REMOTE_COALESCE_INTERVAL (private there).
-const REMOTE_COALESCE_INTERVAL: Duration = Duration::from_millis(50);
+// Mirrors repository_watch.rs REMOTE_SETTLE_INTERVAL (private there): the
+// quiet gap that ends a burst early, so it bounds worst-case flush spacing.
+const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(10);
 // SSH/network scheduling jitter beyond the ideal coalescing-window count.
 const BURST_COALESCE_SLACK_WINDOWS: u32 = 3;
 
@@ -886,8 +887,7 @@ async fn burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalida
     // NGG-241 (M8): bound by coalescing windows the burst could span, not
     // file count. +1 covers the landing window; BURST_COALESCE_SLACK_WINDOWS
     // is SSH/scheduler jitter on top of that ideal count.
-    let ideal_windows =
-        burst_duration.as_millis() / REMOTE_COALESCE_INTERVAL.as_millis().max(1) + 1;
+    let ideal_windows = burst_duration.as_millis() / REMOTE_SETTLE_INTERVAL.as_millis().max(1) + 1;
     let max_expected_events = ideal_windows as u32 + BURST_COALESCE_SLACK_WINDOWS;
 
     let mut events = Vec::new();
@@ -910,14 +910,14 @@ async fn burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalida
     println!(
         "live_remote: burst of {burst_size} tracked-file edits over {burst_duration:?} coalesced \
          into {} invalidation(s), bound={max_expected_events} \
-         ({REMOTE_COALESCE_INTERVAL:?} remote debounce, NGG-242)",
+         ({REMOTE_SETTLE_INTERVAL:?} remote debounce, NGG-242)",
         events.len()
     );
     assert!(!events.is_empty(), "live_remote: the burst must produce at least one invalidation");
     assert!(
         (events.len() as u32) <= max_expected_events,
         "live_remote: {} invalidations for a {burst_duration:?} burst exceeds the coalescing \
-         bound {max_expected_events} (= burst_duration / {REMOTE_COALESCE_INTERVAL:?} + 1 + \
+         bound {max_expected_events} (= burst_duration / {REMOTE_SETTLE_INTERVAL:?} + 1 + \
          {BURST_COALESCE_SLACK_WINDOWS} slack windows)",
         events.len()
     );

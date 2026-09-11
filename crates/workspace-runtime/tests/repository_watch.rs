@@ -291,3 +291,101 @@ fn remote_profile_coalesces_a_native_burst_and_releases_ownership() {
     std::fs::write(directory.path().join("burst.txt"), "after close").unwrap();
     assert!(receiver.recv_timeout(Duration::from_millis(150)).is_err());
 }
+
+// NGG-242/NGG-268: deterministic coverage for the settle/max-window split in
+// `next_wait_or_flush`, no real waiting or `Instant::elapsed` involved.
+
+#[test]
+fn next_wait_or_flush_lets_an_isolated_event_settle_quickly() {
+    use workspace_runtime::repository_watch::next_wait_or_flush;
+    let settle = Duration::from_millis(10);
+    let max_window = Duration::from_millis(50);
+    assert_eq!(
+        next_wait_or_flush(Duration::ZERO, settle, max_window),
+        Some(settle),
+        "an isolated event must settle after `settle`, not the full coalescing window"
+    );
+}
+
+#[test]
+fn next_wait_or_flush_shrinks_the_wait_near_the_max_window_boundary() {
+    use workspace_runtime::repository_watch::next_wait_or_flush;
+    let settle = Duration::from_millis(10);
+    let max_window = Duration::from_millis(50);
+    let elapsed = Duration::from_millis(45);
+    assert_eq!(next_wait_or_flush(elapsed, settle, max_window), Some(Duration::from_millis(5)));
+}
+
+#[test]
+fn next_wait_or_flush_forces_a_flush_once_the_max_window_elapses() {
+    use workspace_runtime::repository_watch::next_wait_or_flush;
+    let settle = Duration::from_millis(10);
+    let max_window = Duration::from_millis(50);
+    assert_eq!(next_wait_or_flush(max_window, settle, max_window), None);
+    let past = max_window + Duration::from_millis(1);
+    assert_eq!(next_wait_or_flush(past, settle, max_window), None);
+}
+
+fn simulate_flushes(event_times_ms: &[u64], settle: Duration, max_window: Duration) -> Vec<u64> {
+    use workspace_runtime::repository_watch::next_wait_or_flush;
+    let mut flushes = Vec::new();
+    let mut index = 0;
+    while index < event_times_ms.len() {
+        let first = event_times_ms[index];
+        let mut position = first;
+        index += 1;
+        loop {
+            let elapsed = Duration::from_millis(position - first);
+            match next_wait_or_flush(elapsed, settle, max_window) {
+                None => {
+                    flushes.push(position);
+                    break;
+                }
+                Some(wait) => {
+                    let deadline = position + wait.as_millis() as u64;
+                    if index < event_times_ms.len() && event_times_ms[index] <= deadline {
+                        position = event_times_ms[index];
+                        index += 1;
+                    } else {
+                        flushes.push(deadline);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    flushes
+}
+
+#[test]
+fn simulated_isolated_events_each_flush_after_settle_not_the_full_window() {
+    let settle = Duration::from_millis(10);
+    let max_window = Duration::from_millis(50);
+    let events = [0u64, 200, 400];
+    assert_eq!(simulate_flushes(&events, settle, max_window), vec![10, 210, 410]);
+}
+
+#[test]
+fn simulated_dense_burst_coalesces_far_below_one_flush_per_event() {
+    let settle = Duration::from_millis(10);
+    let max_window = Duration::from_millis(50);
+    let event_count: u64 = 100;
+    let events: Vec<u64> = (0..event_count).map(|index| index * 2).collect();
+    assert_eq!(events.len(), event_count as usize, "the burst fixture must hold every event");
+    let flushes = simulate_flushes(&events, settle, max_window);
+    assert!(!flushes.is_empty(), "a non-empty burst must still flush");
+    assert!(
+        flushes.len() < events.len() / 4,
+        "a burst denser than `settle` must coalesce to well under one flush per event, \
+         got {} flushes for {} events",
+        flushes.len(),
+        events.len()
+    );
+    let bound = (max_window + settle).as_millis() as u64;
+    for pair in flushes.windows(2) {
+        assert!(
+            pair[1] - pair[0] <= bound,
+            "consecutive flushes must stay within the max coalescing window plus settle"
+        );
+    }
+}

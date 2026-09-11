@@ -1,8 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CloneProgressFrame } from '@/composables/remoteCloneEvents'
-import { REMOTE_CLONE_REFUSAL_MESSAGE_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
+import { REMOTE_CLONE_REFUSAL_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
+import type { CloneProgressFrame } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
@@ -16,16 +16,16 @@ const INCARNATION = 'incarnation_12345'
 const JOB = 'clone-job-fixture-one'
 const DRAFT = { url: 'https://example.com/org/repo.git', destination: '/srv/repo' }
 
-const KNOWN_REFUSAL_MESSAGES = [
-  'clone schema version is not supported',
-  'clone url is malformed or unsafe',
-  'clone url transport is not supported',
-  'clone destination is malformed or unsafe',
-  'clone progress frame is malformed',
-  'clone progress sequence is stale or discontinuous',
-  'clone progress stage moved backwards',
-  'clone job capacity for this session is exhausted',
-  'clone job already delivered its terminal update',
+const KNOWN_REFUSAL_CODES = [
+  'invalidSchemaVersion',
+  'invalidUrl',
+  'unsupportedTransport',
+  'invalidDestination',
+  'invalidFrame',
+  'staleSequence',
+  'stageRegressed',
+  'jobCapacity',
+  'terminalAlreadyDelivered',
 ] as const
 
 function frame(overrides: Partial<CloneProgressFrame> = {}): CloneProgressFrame {
@@ -52,11 +52,15 @@ describe('useRemoteCloneStore startClone', () => {
   })
 
   it('records the typed refusal on an IPC error and starts no job', async () => {
-    commands.startRemoteClone.mockResolvedValue({ status: 'error', error: { code: 'remote_clone', message: 'clone url is malformed or unsafe' } })
+    const error = {
+      code: 'remote_clone', message: 'clone url is malformed or unsafe',
+      remoteClone: { schemaVersion: 1, code: 'invalidUrl' },
+    }
+    commands.startRemoteClone.mockResolvedValue({ status: 'error', error })
     const store = useRemoteCloneStore()
     const jobId = await store.startClone(SESSION, INCARNATION, DRAFT)
     expect(jobId).toBeNull()
-    expect(store.startError).toEqual({ code: 'remote_clone', message: 'clone url is malformed or unsafe' })
+    expect(store.startError).toEqual(error)
     expect(store.jobFor(JOB)).toBeNull()
   })
 })
@@ -183,16 +187,16 @@ describe('useRemoteCloneStore applyProgressFrame terminal completions', () => {
 })
 
 describe('remoteCloneErrorMessage refusal mapping', () => {
-  it('maps every known RemoteCloneRefusal display message to non-blank copy', () => {
-    expect(KNOWN_REFUSAL_MESSAGES.length).toBe(9)
-    for (const message of KNOWN_REFUSAL_MESSAGES) {
-      expect(Object.hasOwn(REMOTE_CLONE_REFUSAL_MESSAGE_COPY, message)).toBe(true)
-      expect(remoteCloneErrorMessage(message).length).toBeGreaterThan(0)
+  it('maps every known RemoteCloneFailureCode to non-blank copy', () => {
+    expect(KNOWN_REFUSAL_CODES.length).toBe(9)
+    for (const code of KNOWN_REFUSAL_CODES) {
+      expect(Object.hasOwn(REMOTE_CLONE_REFUSAL_COPY, code)).toBe(true)
+      expect(remoteCloneErrorMessage(code, 'fallback message').length).toBeGreaterThan(0)
     }
   })
 
-  it('falls back to the raw backend message for an unmapped refusal, never blank', () => {
-    const unmapped = 'clone refusal variant added after this frontend shipped'
-    expect(remoteCloneErrorMessage(unmapped)).toBe(unmapped)
+  it('falls back to the raw backend message for an unmapped or absent code, never blank', () => {
+    expect(remoteCloneErrorMessage('codeAddedAfterThisFrontendShipped', 'fallback message')).toBe('fallback message')
+    expect(remoteCloneErrorMessage(undefined, 'fallback message')).toBe('fallback message')
   })
 })

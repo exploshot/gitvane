@@ -104,7 +104,7 @@ defineExpose({ show, close })
           {{ copy.destinationInvalid }}
         </p>
         <p v-if="clones.startError !== null" role="alert" data-ui="remote-clone.start-error" class="text-gc-12 text-red">
-          {{ remoteCloneErrorMessage(clones.startError.message) }}
+          {{ remoteCloneErrorMessage(clones.startError.remoteClone?.code, clones.startError.message) }}
         </p>
 
         <div class="flex gap-gc-8">

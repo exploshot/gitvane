@@ -11,7 +11,14 @@ fn remote_event_export_preserves_decimal_counters_and_catalog_identity() {
     let declarations: Vec<_> =
         bindings.lines().filter(|line| line.starts_with("export type ")).collect();
     assert!(declarations.len() > 10);
-    for name in ["RemoteRepositoryEvent", "RemoteRepositoryEventKind", "RemoteConnectionCatalog"] {
+    for name in [
+        "RemoteRepositoryEvent",
+        "RemoteRepositoryEventKind",
+        "RemoteConnectionCatalog",
+        "CloneProgressFrame",
+        "RemoteCloneFailure",
+        "RemoteCloneFailureCode",
+    ] {
         let matching: Vec<_> = declarations
             .iter()
             .filter(|line| line.starts_with(&format!("export type {name} =")))

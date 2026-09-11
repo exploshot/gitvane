@@ -577,6 +577,7 @@ fn ipc_error(error: ConnectError) -> IpcError {
             code: IpcErrorCode::RemoteConnect,
             message: other.to_string(),
             remote_connect,
+            remote_clone: None,
         },
     }
 }
@@ -656,7 +657,12 @@ pub async fn close_window(
 }
 
 fn ssh_config_ipc_error(error: SshConfigError) -> IpcError {
-    IpcError { code: IpcErrorCode::SshConfig, message: error.to_string(), remote_connect: None }
+    IpcError {
+        code: IpcErrorCode::SshConfig,
+        message: error.to_string(),
+        remote_connect: None,
+        remote_clone: None,
+    }
 }
 
 #[tauri::command]
@@ -668,6 +674,7 @@ pub async fn list_ssh_config_hosts() -> Result<SshConfigHosts, IpcError> {
             code: IpcErrorCode::SshConfig,
             message: "ssh config listing task failed".to_owned(),
             remote_connect: None,
+            remote_clone: None,
         })?
         .map_err(ssh_config_ipc_error)
 }
@@ -722,6 +729,7 @@ fn ssh_directory_ipc_error(request: &RemoteDirectoryRequest, error: SshDirectory
         code: IpcErrorCode::RemoteDirectory,
         message: remote_directory_message(request, &error),
         remote_connect: None,
+        remote_clone: None,
     }
 }
 
@@ -749,6 +757,7 @@ fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
         code: IpcErrorCode::RemoteProtocol,
         message: failure.error.message.as_str().to_owned(),
         remote_connect: None,
+        remote_clone: None,
     }
 }
 

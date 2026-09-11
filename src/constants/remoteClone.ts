@@ -1,4 +1,4 @@
-import type { CloneCredentialMode, CloneDepthMode } from '@/types/generated/bindings'
+import type { CloneCredentialMode, CloneDepthMode, RemoteCloneFailureCode } from '@/types/generated/bindings'
 
 // see NGG-285: mirrors crates/shared-types/src/remote_clone.rs, keep in sync.
 export const REMOTE_CLONE_SCHEMA_VERSION = 1
@@ -76,23 +76,24 @@ export const REMOTE_CLONE_COPY = {
   notificationsUnavailable: 'Remote clone progress notifications unavailable.',
 } as const
 
-// see NGG-285: RemoteCloneRefusal (crates/shared-errors/src/remote_clone.rs)
-// derives no specta::Type and IpcError carries no typed remote-clone detail
-// field, only a generic "remote_clone" code plus this literal Display text.
-export const REMOTE_CLONE_REFUSAL_MESSAGE_COPY: Record<string, string> = {
-  'clone schema version is not supported': 'This build of GitVane cannot start this clone request.',
-  'clone url is malformed or unsafe': 'Enter a valid, safe repository URL.',
-  'clone url transport is not supported': 'Only ssh:// and https:// repository URLs are supported.',
-  'clone destination is malformed or unsafe': 'Enter a valid, safe destination path on the remote host.',
-  'clone progress frame is malformed': 'The remote host sent an invalid clone progress update.',
-  'clone progress sequence is stale or discontinuous': 'Lost track of clone progress; the connection may be unstable.',
-  'clone progress stage moved backwards': 'Lost track of clone progress; the connection may be unstable.',
-  'clone job capacity for this session is exhausted': 'Too many clones are already running on this connection.',
-  'clone job already delivered its terminal update': 'This clone has already finished.',
+// see NGG-285: keyed by the typed RemoteCloneFailureCode carried on
+// IpcError.remoteClone, not the RemoteCloneRefusal Display text.
+export const REMOTE_CLONE_REFUSAL_COPY: Record<RemoteCloneFailureCode, string> = {
+  invalidSchemaVersion: 'This build of GitVane cannot start this clone request.',
+  invalidUrl: 'Enter a valid, safe repository URL.',
+  unsupportedTransport: 'Only ssh:// and https:// repository URLs are supported.',
+  invalidDestination: 'Enter a valid, safe destination path on the remote host.',
+  invalidFrame: 'The remote host sent an invalid clone progress update.',
+  staleSequence: 'Lost track of clone progress; the connection may be unstable.',
+  stageRegressed: 'Lost track of clone progress; the connection may be unstable.',
+  jobCapacity: 'Too many clones are already running on this connection.',
+  terminalAlreadyDelivered: 'This clone has already finished.',
 }
 
-// see NGG-62 precedent (remoteConnect.ts): an unmapped refusal must never
-// render blank - fall back to the raw backend message, never silence it.
-export function remoteCloneErrorMessage(message: string): string {
-  return REMOTE_CLONE_REFUSAL_MESSAGE_COPY[message] ?? message
+// see NGG-62 precedent (remoteConnect.ts): an unmapped or absent code must
+// never render blank - fall back to the raw backend message.
+export function remoteCloneErrorMessage(code: string | undefined, fallback: string): string {
+  if (code === undefined) return fallback
+  const known = (REMOTE_CLONE_REFUSAL_COPY as Record<string, string | undefined>)[code]
+  return known ?? fallback
 }

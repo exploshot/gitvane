@@ -1,31 +1,6 @@
 import { CLONE_FAILURES, CLONE_STAGES, REMOTE_CLONE_PROTOCOL_VERSION } from '@/constants/remoteClone'
 import type { CloneFailureWire, CloneStageWire } from '@/constants/remoteClone'
-
-export interface CloneProgressUpdateFrame {
-  stage: CloneStageWire
-  completedUnits: number
-  totalUnits: number | null
-}
-
-export type CloneCompletionFrame =
-  | { type: 'succeeded'; headOid: string | null; destination: string }
-  | { type: 'cancelled' }
-  | { type: 'failed'; failure: CloneFailureWire; detail: string | null }
-
-export type CloneJobUpdateFrame =
-  | { kind: 'progress'; value: CloneProgressUpdateFrame }
-  | { kind: 'finished'; value: CloneCompletionFrame }
-
-export interface CloneProgressFrame {
-  jsonrpc: '2.0'
-  protocolVersion: number
-  method: 'clone.progress'
-  sessionId: string
-  incarnation: string
-  jobId: string
-  sequence: string
-  update: CloneJobUpdateFrame
-}
+import type { CloneProgressFrame } from '@/types/generated/bindings'
 
 // see NGG-285/remote_protocol.rs:9-11: opaque identifiers are 16-128 bytes
 // of [A-Za-z0-9_-]; a request-id sequence is a positive decimal with no
@@ -46,7 +21,7 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
-function isCloneProgressUpdateFrame(value: unknown): value is CloneProgressUpdateFrame {
+function isCloneProgressUpdateFrame(value: unknown): boolean {
   if (!record(value) || !keys(value, ['stage', 'completedUnits', 'totalUnits'])) return false
   if (typeof value.stage !== 'string' || !CLONE_STAGES.includes(value.stage as CloneStageWire)) return false
   if (!isNonNegativeInteger(value.completedUnits)) return false
@@ -54,7 +29,7 @@ function isCloneProgressUpdateFrame(value: unknown): value is CloneProgressUpdat
   return isNonNegativeInteger(value.totalUnits) && value.totalUnits >= value.completedUnits
 }
 
-function isCloneCompletionFrame(value: unknown): value is CloneCompletionFrame {
+function isCloneCompletionFrame(value: unknown): boolean {
   if (!record(value) || typeof value.type !== 'string') return false
   if (value.type === 'cancelled') return keys(value, ['type'])
   if (value.type === 'succeeded') {
@@ -69,7 +44,7 @@ function isCloneCompletionFrame(value: unknown): value is CloneCompletionFrame {
   return false
 }
 
-function isCloneJobUpdateFrame(value: unknown): value is CloneJobUpdateFrame {
+function isCloneJobUpdateFrame(value: unknown): boolean {
   if (!record(value) || typeof value.kind !== 'string' || !keys(value, ['kind', 'value'])) return false
   if (value.kind === 'progress') return isCloneProgressUpdateFrame(value.value)
   if (value.kind === 'finished') return isCloneCompletionFrame(value.value)

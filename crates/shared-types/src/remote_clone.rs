@@ -61,6 +61,55 @@ fn invalid_frame() -> Error {
     refusal(RemoteCloneRefusal::InvalidFrame)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteCloneFailureCode {
+    InvalidSchemaVersion,
+    InvalidUrl,
+    UnsupportedTransport,
+    InvalidDestination,
+    InvalidFrame,
+    StaleSequence,
+    StageRegressed,
+    JobCapacity,
+    TerminalAlreadyDelivered,
+}
+
+impl From<RemoteCloneRefusal> for RemoteCloneFailureCode {
+    fn from(value: RemoteCloneRefusal) -> Self {
+        match value {
+            RemoteCloneRefusal::InvalidSchemaVersion => Self::InvalidSchemaVersion,
+            RemoteCloneRefusal::InvalidUrl => Self::InvalidUrl,
+            RemoteCloneRefusal::UnsupportedTransport => Self::UnsupportedTransport,
+            RemoteCloneRefusal::InvalidDestination => Self::InvalidDestination,
+            RemoteCloneRefusal::InvalidFrame => Self::InvalidFrame,
+            RemoteCloneRefusal::StaleSequence => Self::StaleSequence,
+            RemoteCloneRefusal::StageRegressed => Self::StageRegressed,
+            RemoteCloneRefusal::JobCapacity => Self::JobCapacity,
+            RemoteCloneRefusal::TerminalAlreadyDelivered => Self::TerminalAlreadyDelivered,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCloneFailure {
+    schema_version: u16,
+    code: RemoteCloneFailureCode,
+}
+
+impl RemoteCloneFailure {
+    pub fn from_reason(reason: RemoteCloneRefusal) -> Self {
+        Self { schema_version: REMOTE_CLONE_SCHEMA_VERSION, code: reason.into() }
+    }
+    pub fn code(&self) -> RemoteCloneFailureCode {
+        self.code
+    }
+    pub fn schema_version(&self) -> u16 {
+        self.schema_version
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum CloneTransport {

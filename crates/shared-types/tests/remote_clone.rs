@@ -588,3 +588,36 @@ fn clone_outcomes_carry_the_job_and_destination() -> TestResult {
     assert_eq!(serde_json::from_value::<CloneCancelOutcome>(encoded)?, cancelled);
     Ok(())
 }
+
+// see NGG-285: RemoteCloneFailure closes the typegen gap so a refusal
+// reaches the UI as a typed code, never a bare Display string.
+#[test]
+fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult {
+    use RemoteCloneFailureCode as Code;
+    let cases = [
+        (RemoteCloneRefusal::InvalidSchemaVersion, Code::InvalidSchemaVersion),
+        (RemoteCloneRefusal::InvalidUrl, Code::InvalidUrl),
+        (RemoteCloneRefusal::UnsupportedTransport, Code::UnsupportedTransport),
+        (RemoteCloneRefusal::InvalidDestination, Code::InvalidDestination),
+        (RemoteCloneRefusal::InvalidFrame, Code::InvalidFrame),
+        (RemoteCloneRefusal::StaleSequence, Code::StaleSequence),
+        (RemoteCloneRefusal::StageRegressed, Code::StageRegressed),
+        (RemoteCloneRefusal::JobCapacity, Code::JobCapacity),
+        (RemoteCloneRefusal::TerminalAlreadyDelivered, Code::TerminalAlreadyDelivered),
+    ];
+    assert_eq!(cases.len(), 9);
+    let mut public_values = Vec::new();
+    for (reason, expected) in cases {
+        let public = RemoteCloneFailure::from_reason(reason);
+        assert_eq!(public.code(), expected);
+        assert_eq!(public.schema_version(), REMOTE_CLONE_SCHEMA_VERSION);
+        let value = serde_json::to_value(public)?;
+        assert_eq!(value.as_object().expect("clone failure is an object").len(), 2);
+        assert_eq!(value["schemaVersion"], REMOTE_CLONE_SCHEMA_VERSION);
+        public_values.push(value);
+    }
+    assert_eq!(public_values.len(), 9);
+    fn exported<T: specta::Type>() {}
+    exported::<RemoteCloneFailure>();
+    Ok(())
+}

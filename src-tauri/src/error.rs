@@ -72,11 +72,19 @@ pub struct IpcError {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
 }
 
 impl From<shared_errors::Error> for IpcError {
     fn from(err: shared_errors::Error) -> Self {
         let message = err.to_string();
+        let remote_clone = match &err {
+            shared_errors::Error::RemoteClone { reason } => {
+                Some(shared_types::remote_clone::RemoteCloneFailure::from_reason(*reason))
+            }
+            _ => None,
+        };
         let code = match err {
             shared_errors::Error::Repo { .. } => IpcErrorCode::Repo,
             shared_errors::Error::Git { .. } => IpcErrorCode::Git,
@@ -160,6 +168,6 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::AccountRegistry { .. } => IpcErrorCode::AccountRegistry,
             _ => IpcErrorCode::Unknown,
         };
-        Self { code, message, remote_connect: None }
+        Self { code, message, remote_connect: None, remote_clone }
     }
 }

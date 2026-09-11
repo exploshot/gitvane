@@ -63,13 +63,32 @@ describe('GcRemoteCloneDialog', () => {
     expect(wrapper.get('[data-ui="remote-clone.start"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('shows the refusal message mapped from a start error and never renders blank for an unmapped one', async () => {
-    commands.startRemoteClone.mockResolvedValue({ status: 'error', error: { code: 'remote_clone', message: 'clone url transport is not supported' } })
+  it('shows the refusal message mapped from a typed start error code', async () => {
+    commands.startRemoteClone.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_clone', message: 'clone url transport is not supported',
+        remoteClone: { schemaVersion: 1, code: 'unsupportedTransport' },
+      },
+    })
     const { wrapper } = mountDialog()
     await openAndFill(wrapper)
     await wrapper.get('[data-ui="remote-clone.start"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-ui="remote-clone.start-error"]').text()).toContain('ssh://')
+  })
+
+  it('falls back to the raw backend message for an unmapped start error', async () => {
+    commands.startRemoteClone.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_clone', message: 'clone refusal variant added after this frontend shipped' },
+    })
+    const { wrapper } = mountDialog()
+    await openAndFill(wrapper)
+    await wrapper.get('[data-ui="remote-clone.start"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="remote-clone.start-error"]').text())
+      .toBe('clone refusal variant added after this frontend shipped')
   })
 
   it('reaches a terminal failed state with mapped failure copy from a progress frame', async () => {

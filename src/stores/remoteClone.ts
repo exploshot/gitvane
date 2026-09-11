@@ -1,12 +1,11 @@
 import { defineStore } from 'pinia'
 
-import type { CloneProgressFrame } from '@/composables/remoteCloneEvents'
 import {
   REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE, REMOTE_CLONE_DEFAULT_DEPTH_MODE, REMOTE_CLONE_SCHEMA_VERSION,
 } from '@/constants/remoteClone'
 import type { CloneFailureWire, CloneStageWire } from '@/constants/remoteClone'
 import { commands } from '@/types/generated/bindings'
-import type { IpcError, RemoteCloneRequest } from '@/types/generated/bindings'
+import type { CloneProgressFrame, IpcError, RemoteCloneRequest } from '@/types/generated/bindings'
 
 export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded' | 'cancelled' | 'failed'
 

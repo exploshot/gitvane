@@ -130,6 +130,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
         .typ::<shared_types::remote_connect::RemoteConnectFailure>()
+        .typ::<shared_types::remote_clone::RemoteCloneFailure>()
+        .typ::<shared_types::remote_clone::CloneProgressFrame>()
         .typ::<shared_types::remote_consent::RemoteDeploymentTarget>()
         .typ::<shared_types::remote_consent::RemoteDeploymentConsentRequest>()
         .typ::<shared_types::remote_consent::RemoteDeploymentConsentGrant>()

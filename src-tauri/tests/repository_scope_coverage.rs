@@ -81,8 +81,10 @@ const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 12] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 13] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    // see NGG-285
+    ("../crates/workspace-runtime/src/clone_operation.rs", "use"),
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "break_lease"),
     // see NGG-243

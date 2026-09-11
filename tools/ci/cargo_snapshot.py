@@ -162,7 +162,10 @@ def compile_snapshot(arguments):
             metadata = json.loads(subprocess.check_output([
                 'cargo', 'metadata', '--locked', '--format-version', '1',
             ], text=True))
+            workspace = set(metadata['workspace_members'])
             local = [package for package in metadata['packages'] if package['source'] is None]
+            if not local:
+                raise ValueError('cargo metadata contains no local packages to invalidate')
             package_digests = {}
             packages = []
             for package in local:
@@ -172,6 +175,11 @@ def compile_snapshot(arguments):
                 package_digests[spec] = content
                 if previous.get('packages', {}).get(spec) != content:
                     packages.append(spec)
+            if not packages:
+                packages = [
+                    f"{package['name']}@{package['version']}"
+                    for package in local if package['id'] in workspace
+                ]
             packages.sort()
             if not packages:
                 raise ValueError('cargo metadata contains no local packages to invalidate')

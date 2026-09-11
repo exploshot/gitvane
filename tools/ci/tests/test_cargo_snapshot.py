@@ -142,6 +142,18 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(self.clean_count(), 3)
         self.assertEqual((self.root / 'target' / 'artifact').read_text(), 'version A')
 
+    def test_toolchain_only_change_invalidates_workspace_members_but_not_vendor(self):
+        toolchain = self.root / 'rust-toolchain.toml'
+        toolchain.write_text('[toolchain]\nchannel = "1.98.0"\n')
+        self.run_cargo()
+        toolchain.write_text('[toolchain]\nchannel = "1.99.0"\n')
+        calls = self.run_cargo()
+        clean = [call for call in calls if call[0] == 'clean'][-1]
+        self.assertIn('app@1.0.0', clean)
+        self.assertIn('shared-types@1.0.0', clean)
+        self.assertNotIn('vendor@1.0.0', clean)
+        self.assertNotIn('registry-dependency@1.0.0', clean)
+
     def test_metadata_failure_does_not_compile_or_mark_success(self):
         calls = self.run_cargo(succeeds=False, FAIL_METADATA='1')
         self.assertEqual([call[0] for call in calls], ['metadata'])

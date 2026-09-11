@@ -62,3 +62,8 @@ pub use ssh_directory::{
     list_remote_directory, user_known_hosts, user_known_hosts_at, SshDirectoryConfig,
     LISTING_LIMIT as REMOTE_DIRECTORY_LISTING_LIMIT,
 };
+
+mod ssh_host_specs;
+pub use ssh_host_specs::{
+    probe_host_specs, SshHostSpecsConfig, PROBE_LIMIT as REMOTE_HOST_SPECS_PROBE_LIMIT,
+};

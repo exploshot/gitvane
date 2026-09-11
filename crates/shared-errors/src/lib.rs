@@ -284,6 +284,9 @@ pub use ssh_config::SshConfigError;
 mod ssh_directory;
 pub use ssh_directory::SshDirectoryError;
 
+mod ssh_host_specs;
+pub use ssh_host_specs::SshHostSpecsError;
+
 mod worker;
 pub use worker::{WorkerError, WorkerResult};
 

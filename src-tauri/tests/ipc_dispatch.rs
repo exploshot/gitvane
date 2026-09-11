@@ -24,12 +24,13 @@ const LIB_MODULE: &str = "src/lib.rs";
 const COLLECT_COMMANDS_MACRO: &str = "collect_commands";
 const REMOTE_CONNECTIONS_MODULE: &str = "remote_connections";
 const REGISTERED_COMMAND_FLOOR: usize = 80;
-const REMOTE_CONNECTION_COMMANDS: [&str; 7] = [
+const REMOTE_CONNECTION_COMMANDS: [&str; 8] = [
     "register_window",
     "connect",
     "close_window",
     "list_ssh_config_hosts",
     "list_remote_directory",
+    "remote_host_specs",
     "start_remote_clone",
     "cancel_remote_clone",
 ];

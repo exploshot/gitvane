@@ -40,7 +40,7 @@ const LOCAL_PATH_METHOD: &str = "local_path";
 const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] =
     ["identity_on", "run_repository_read", "run_repository_mutation", "run_repository_transport"];
 
-const REGISTERED_COMMAND_FLOOR: usize = 107;
+const REGISTERED_COMMAND_FLOOR: usize = 108;
 const SCOPED_COMMAND_FLOOR: usize = 61;
 const READ_REGISTRY_COMMANDS: usize = 26;
 const TYPED_READ_COMMANDS: usize = 22;

@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, OwnedRemoteDaemon, RemoteClient,
-    SshDirectoryConfig, SshTunnel, REMOTE_DIRECTORY_LISTING_LIMIT,
+    SshDirectoryConfig, SshHostSpecsConfig, SshTunnel, REMOTE_DIRECTORY_LISTING_LIMIT,
+    REMOTE_HOST_SPECS_PROBE_LIMIT,
 };
 use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
-    SshDirectoryError,
+    SshDirectoryError, SshHostSpecsError,
 };
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
@@ -20,6 +21,7 @@ use shared_types::remote_connect::{
     RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent, SshConfigHosts,
     REMOTE_REPOSITORY_EVENT,
 };
+use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_protocol::{
     ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcErrorResponse, RpcResponse,
 };
@@ -750,6 +752,89 @@ pub async fn list_remote_directory(
     providers_remote::list_remote_directory(config, &request)
         .await
         .map_err(|error| ssh_directory_ipc_error(&request, error))
+}
+
+fn remote_host_specs_message(
+    request: &RemoteHostSpecsRequest,
+    error: &SshHostSpecsError,
+) -> String {
+    let host = request.host();
+    match error {
+        SshHostSpecsError::HostTrustUnusable { reason } => format!(
+            "{host} cannot be verified because the SSH known-hosts file {reason}. Check \
+             ~/.ssh/known_hosts, then try again."
+        ),
+        SshHostSpecsError::HostKeyUnverified => format!(
+            "{host} could not be verified: it is absent from your SSH known-hosts files, \
+             or its host key has changed. Run `ssh {host}` once and accept the host key, \
+             then try again."
+        ),
+        SshHostSpecsError::HostUnreachable => {
+            format!("{host} could not be reached. Check the host name, the port and your network.")
+        }
+        SshHostSpecsError::AuthenticationFailed => format!(
+            "Authentication with {host} failed. Load your key into the SSH agent with \
+             ssh-add, then try again."
+        ),
+        SshHostSpecsError::UnsupportedHost => {
+            format!("{host} lacks the tools needed to report its CPU and memory specs.")
+        }
+        SshHostSpecsError::SessionFailed | SshHostSpecsError::UnexpectedExit => {
+            format!("{host} could not report its CPU and memory specs.")
+        }
+        SshHostSpecsError::Timeout => {
+            format!("{host} did not report its CPU and memory specs in time.")
+        }
+        SshHostSpecsError::MalformedOutput => {
+            format!("{host} returned CPU and memory specs that could not be understood.")
+        }
+        SshHostSpecsError::InvalidRequest { .. }
+        | SshHostSpecsError::Io { .. }
+        | SshHostSpecsError::CleanupTimeout
+        | SshHostSpecsError::SupervisorStopped => error.to_string(),
+    }
+}
+
+fn host_specs_ipc_error(request: &RemoteHostSpecsRequest, error: SshHostSpecsError) -> IpcError {
+    IpcError {
+        code: IpcErrorCode::RemoteHostSpecs,
+        message: remote_host_specs_message(request, &error),
+        remote_connect: None,
+        remote_clone: None,
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remote_host_specs(
+    request: RemoteHostSpecsRequest,
+) -> Result<RemoteHostSpecs, IpcError> {
+    let known_hosts = match providers_remote::user_known_hosts() {
+        Ok(known_hosts) => known_hosts,
+        Err(SshDirectoryError::HostTrustUnusable { reason }) => {
+            return Err(host_specs_ipc_error(
+                &request,
+                SshHostSpecsError::HostTrustUnusable { reason },
+            ))
+        }
+        Err(error) => {
+            return Err(host_specs_ipc_error(
+                &request,
+                SshHostSpecsError::Io {
+                    operation: "resolve_known_hosts",
+                    source: std::io::Error::other(error.to_string()),
+                },
+            ))
+        }
+    };
+    let config = SshHostSpecsConfig {
+        ssh_binary: service::discover_ssh_binary()?,
+        known_hosts,
+        timeout: REMOTE_HOST_SPECS_PROBE_LIMIT,
+    };
+    providers_remote::probe_host_specs(config, &request)
+        .await
+        .map_err(|error| host_specs_ipc_error(&request, error))
 }
 
 fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {

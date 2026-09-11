@@ -1,0 +1,211 @@
+#![cfg(unix)]
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use providers_remote::{probe_host_specs, SshHostSpecsConfig};
+use shared_errors::SshHostSpecsError;
+use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
+
+const SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-host-specs-shim.sh");
+const NOT_EXECUTABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/not-executable");
+const HOST: &str = "fixture.example.test";
+const USER: &str = "fixture-user";
+const PORT: u16 = 2222;
+const DEADLINE: Duration = Duration::from_secs(15);
+const KNOWN_HOSTS: &str = "known_hosts";
+const MODE_FILE: &str = "mode";
+const STDOUT_FILE: &str = "stdout";
+const FIXTURE_CPU_COUNT: u32 = 4;
+const FIXTURE_MEM_TOTAL_KIB: u64 = 16_384_000;
+const FIXTURE_KERNEL: &str = "Linux 6.1.0 x86_64";
+
+struct Fixture {
+    root: tempfile::TempDir,
+    known_hosts: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().expect("fixture root");
+        let known_hosts = root.path().join(KNOWN_HOSTS);
+        std::fs::write(&known_hosts, b"fixture key\n").expect("fixture known hosts");
+        Self { root, known_hosts }
+    }
+
+    fn mode(&self, mode: &str) {
+        std::fs::write(self.root.path().join(MODE_FILE), mode).expect("fixture mode");
+    }
+
+    fn stdout(&self, content: &str) {
+        std::fs::write(self.root.path().join(STDOUT_FILE), content).expect("fixture stdout");
+        self.mode("custom");
+    }
+
+    fn config(&self) -> SshHostSpecsConfig {
+        SshHostSpecsConfig {
+            ssh_binary: PathBuf::from(SHIM),
+            known_hosts: self.known_hosts.clone(),
+            timeout: DEADLINE,
+        }
+    }
+
+    fn spawned(&self) -> bool {
+        self.root.path().join("argv").exists()
+    }
+}
+
+fn request() -> RemoteHostSpecsRequest {
+    RemoteHostSpecsRequest::new(HOST.to_owned(), Some(USER.to_owned()), PORT)
+        .expect("valid remote host specs request")
+}
+
+async fn probe(fixture: &Fixture) -> std::result::Result<RemoteHostSpecs, SshHostSpecsError> {
+    probe_host_specs(fixture.config(), &request()).await
+}
+
+fn label(error: &SshHostSpecsError) -> &'static str {
+    match error {
+        SshHostSpecsError::InvalidRequest { .. } => "invalid-request",
+        SshHostSpecsError::Io { .. } => "io",
+        SshHostSpecsError::HostUnreachable => "host-unreachable",
+        SshHostSpecsError::AuthenticationFailed => "authentication-failed",
+        SshHostSpecsError::HostKeyUnverified => "host-key-unverified",
+        SshHostSpecsError::HostTrustUnusable { .. } => "host-trust-unusable",
+        SshHostSpecsError::SessionFailed => "session-failed",
+        SshHostSpecsError::UnsupportedHost => "unsupported-host",
+        SshHostSpecsError::Timeout => "timeout",
+        SshHostSpecsError::CleanupTimeout => "cleanup-timeout",
+        SshHostSpecsError::SupervisorStopped => "supervisor-stopped",
+        SshHostSpecsError::MalformedOutput => "malformed-output",
+        SshHostSpecsError::UnexpectedExit => "unexpected-exit",
+    }
+}
+
+#[tokio::test]
+async fn the_probe_parses_a_fixture_string_into_the_expected_specs() {
+    let fixture = Fixture::new();
+    fixture.stdout(&format!(
+        "GITVANE_SPECS_V1\n{FIXTURE_CPU_COUNT}\n{FIXTURE_MEM_TOTAL_KIB}\n{FIXTURE_KERNEL}\n"
+    ));
+    let specs = match probe(&fixture).await {
+        Ok(specs) => specs,
+        Err(error) => panic!("a well-formed fixture failed to parse: {error:?}"),
+    };
+    assert_eq!(specs.cpu_count, FIXTURE_CPU_COUNT, "cpu count");
+    assert_eq!(specs.total_memory_bytes, FIXTURE_MEM_TOTAL_KIB * 1024, "total memory bytes");
+    assert_eq!(specs.os_kernel, FIXTURE_KERNEL, "os kernel string");
+}
+
+#[tokio::test]
+async fn a_missing_header_is_reported_as_malformed_output() {
+    let fixture = Fixture::new();
+    fixture.mode("malformed");
+    let Err(error) = probe(&fixture).await else {
+        panic!("a missing header produced a parsed result");
+    };
+    let SshHostSpecsError::MalformedOutput = error else {
+        panic!("a missing header collapsed into {error:?}");
+    };
+}
+
+#[tokio::test]
+async fn an_extra_trailing_line_is_reported_as_malformed_output() {
+    let fixture = Fixture::new();
+    fixture.stdout("GITVANE_SPECS_V1\n4\n16384\nLinux\nunexpected\n");
+    let Err(error) = probe(&fixture).await else {
+        panic!("an extra trailing line produced a parsed result");
+    };
+    let SshHostSpecsError::MalformedOutput = error else {
+        panic!("an extra trailing line collapsed into {error:?}");
+    };
+}
+
+#[tokio::test]
+async fn a_non_numeric_cpu_count_is_reported_as_malformed_output() {
+    let fixture = Fixture::new();
+    fixture.stdout("GITVANE_SPECS_V1\nfour\n16384\nLinux\n");
+    let Err(error) = probe(&fixture).await else {
+        panic!("a non-numeric cpu count produced a parsed result");
+    };
+    let SshHostSpecsError::MalformedOutput = error else {
+        panic!("a non-numeric cpu count collapsed into {error:?}");
+    };
+}
+
+#[tokio::test]
+async fn typed_failures_stay_distinguishable_across_transport_and_remote_causes() {
+    let cases = [
+        ("unreachable", "host-unreachable"),
+        ("authentication", "authentication-failed"),
+        ("hostkey", "host-key-unverified"),
+        ("opaque", "session-failed"),
+        ("exit70", "unsupported-host"),
+        ("exit9", "unexpected-exit"),
+    ];
+    let mut observed: HashSet<&str> = HashSet::new();
+    let mut exercised = 0usize;
+    for (mode, expected) in cases {
+        let fixture = Fixture::new();
+        fixture.mode(mode);
+        let Err(error) = probe(&fixture).await else {
+            panic!("{mode} produced a parsed result instead of a failure");
+        };
+        assert_eq!(label(&error), expected, "{mode} produced {error:?}");
+        observed.insert(expected);
+        exercised += 1;
+    }
+    assert_eq!(exercised, cases.len(), "every failure case was exercised");
+    assert!(observed.len() >= 6, "distinct typed failures: {}", observed.len());
+}
+
+#[test]
+fn invalid_host_coordinates_are_refused_at_the_request_boundary() {
+    let refusals: [(&str, &str, Option<&str>, u16); 4] = [
+        ("host", "host with spaces", Some(USER), PORT),
+        ("host", "", Some(USER), PORT),
+        ("user", HOST, Some("bad user"), PORT),
+        ("port", HOST, Some(USER), 0),
+    ];
+    let mut exercised = 0usize;
+    for (field, host, user, port) in refusals {
+        let outcome = RemoteHostSpecsRequest::new(host.to_owned(), user.map(str::to_owned), port);
+        let Err(error) = outcome else {
+            panic!("{field}={host:?} was accepted");
+        };
+        let SshHostSpecsError::InvalidRequest { field: actual } = error else {
+            panic!("{field}={host:?} produced {error:?}");
+        };
+        assert_eq!(actual, field, "{host:?}");
+        exercised += 1;
+    }
+    assert_eq!(exercised, refusals.len(), "every coordinate refusal was exercised");
+    assert!(exercised >= 4, "refusal population: {exercised}");
+}
+
+#[tokio::test]
+async fn unsafe_trust_material_is_refused_before_a_process_is_created() {
+    let fields = ["timeout", "ssh_binary"];
+    let mut exercised = 0usize;
+    for field in fields {
+        let fixture = Fixture::new();
+        let mut config = fixture.config();
+        match field {
+            "timeout" => config.timeout = Duration::ZERO,
+            "ssh_binary" => config.ssh_binary = PathBuf::from(NOT_EXECUTABLE),
+            other => panic!("unhandled trust field: {other}"),
+        }
+        let outcome = probe_host_specs(config, &request()).await;
+        let Err(error) = outcome else {
+            panic!("{field} was accepted");
+        };
+        let SshHostSpecsError::InvalidRequest { field: actual } = error else {
+            panic!("{field} produced {error:?}");
+        };
+        assert_eq!(actual, field);
+        assert!(!fixture.spawned(), "{field} created an ssh process");
+        exercised += 1;
+    }
+    assert_eq!(exercised, fields.len(), "every trust field was exercised");
+}

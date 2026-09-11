@@ -60,6 +60,7 @@ pub enum IpcErrorCode {
     RemoteDaemonArtifactUnavailable,
     SshConfig,
     RemoteDirectory,
+    RemoteHostSpecs,
     RepositoryConfiguration,
     AccountRegistry,
     Unknown,

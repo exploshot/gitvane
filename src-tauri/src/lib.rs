@@ -120,6 +120,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_connections::close_window,
             remote_connections::list_ssh_config_hosts,
             remote_connections::list_remote_directory,
+            remote_connections::remote_host_specs,
             remote_connections::start_remote_clone,
             remote_connections::cancel_remote_clone,
             remote_consent::prepare_remote_deployment_consent,

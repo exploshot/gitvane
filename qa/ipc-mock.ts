@@ -326,6 +326,11 @@ export const fixtures: Record<string, () => unknown> = {
   list_remote_directory: (): RemoteDirectoryListing => ({
     schemaVersion: 0, path: '', entries: [], truncated: false,
   }),
+  // see NGG-244: RemoteHostSpecs is not yet in generated bindings; swap to
+  // that type once bindings regenerate.
+  remote_host_specs: () => ({
+    schemaVersion: 0, cpuCount: 1, totalMemoryBytes: 0, osKernel: '',
+  }),
   start_remote_clone: (): CloneStartOutcome => ({ jobId: '', destination: '' }),
   cancel_remote_clone: (): CloneCancelOutcome => ({ jobId: '', accepted: false }),
   prepare_remote_deployment_consent: (): RemoteDeploymentConsentRequest => ({

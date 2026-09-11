@@ -54,7 +54,7 @@ pub use shared_types::{
     FetchOutcome, FetchRequest, PushOutcome, PushRequest, RefUpdate, RemoteEntry,
 };
 
-enum RemoteEndpoint {
+pub(crate) enum RemoteEndpoint {
     Network(RemoteIdentity),
     Local,
 }
@@ -368,7 +368,7 @@ fn is_fast_forward(repo: &Repository, local_oid: Oid, remote_oid: Oid) -> Result
     }
 }
 
-fn classify_remote_url(url: &str) -> Result<RemoteEndpoint, Error> {
+pub(crate) fn classify_remote_url(url: &str) -> Result<RemoteEndpoint, Error> {
     if let Some(path) = url.strip_prefix(FILE_SCHEME_PREFIX) {
         return local_endpoint(path, url);
     }

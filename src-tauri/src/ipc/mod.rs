@@ -1025,6 +1025,40 @@ pub async fn init_submodule(repo_path: String, submodule_path: String) -> Result
         .map_err(IpcError::from)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_submodule_url(repo_path: String, submodule_path: String) -> Result<(), IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::SyncSubmoduleUrl { submodule_path }, None)
+        .await?
+        .into_sync_submodule_url()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_submodule_to_recorded_commit(
+    repo_path: String,
+    submodule_path: String,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        repo_path,
+        MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path },
+        None,
+    )
+    .await?
+    .into_update_submodule_to_recorded_commit()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_submodule(repo_path: String, submodule_path: String) -> Result<(), IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::RemoveSubmodule { submodule_path }, None)
+        .await?
+        .into_remove_submodule()
+        .map_err(IpcError::from)
+}
+
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryGrantView {

@@ -9,16 +9,18 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use git2::{
-    Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree, TreeWalkMode, TreeWalkResult,
+    Config, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree, TreeWalkMode,
+    TreeWalkResult,
 };
 use shared_errors::Error;
 use shared_types::{
-    SubmoduleCheckout, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
-    SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
     SubmoduleOpenFailure, SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleTruncation,
     SubmoduleUrl,
 };
 
+use crate::remotes::{classify_remote_url, RemoteEndpoint};
 use crate::repository::{git_err, open_repository};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
@@ -46,6 +48,16 @@ const COMMONDIR_FILE: &str = "commondir";
 const CANONICAL_ROOT_REASON: &str = "repository root cannot be canonicalized";
 const NOT_CONFIGURED_REASON: &str = "submodule is not declared in .gitmodules";
 const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
+const SUBMODULE_SYNC_OPERATION: &str = "submodule_sync";
+const SUBMODULE_UPDATE_OPERATION: &str = "submodule_update";
+const SUBMODULE_REMOVE_OPERATION: &str = "submodule_remove";
+const SUBMODULE_URL_MISSING_REASON: &str = "submodule has no configured URL";
+const SUBMODULE_DIRTY_REASON: &str = "submodule has uncommitted changes";
+const SUBMODULE_WORKTREE_REMOVE_REASON: &str = "submodule worktree could not be removed";
+const SUBMODULE_MODULES_REMOVE_REASON: &str = "submodule modules directory could not be removed";
+const SUBMODULE_GITMODULES_FILE: &str = ".gitmodules";
+const SUBMODULE_MODULES_DIR: &str = "modules";
+const SUBMODULE_CONFIG_PREFIX: &str = "submodule.";
 
 struct Discovery {
     configured: BTreeMap<String, Configured>,
@@ -200,6 +212,145 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))?;
     submodule.init(false).map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))
+}
+
+fn configured_name(repository: &Repository, workdir: &Path, path: &str) -> Result<String, Error> {
+    let no_op: &dyn Fn() -> Result<(), Error> = &|| Ok(());
+    let discovery = discover(repository, workdir, no_op)?;
+    discovery
+        .configured
+        .get(path)
+        .map(|configured| configured.name.clone())
+        .ok_or_else(|| Error::Validation { reason: NOT_CONFIGURED_REASON.to_string() })
+}
+
+// see NGG-193: local .git/config sync only; remote fetch stays out of scope.
+pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let name = configured_name(&repository, &workdir, &exact)?;
+    let mut submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
+    submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))
+}
+
+// see NGG-193: local-path fixtures only; a network URL is a typed refusal.
+pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let name = configured_name(&repository, &workdir, &exact)?;
+    let mut submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let url = submodule
+        .url()
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?
+        .to_string();
+    match classify_remote_url(&url)? {
+        RemoteEndpoint::Network(identity) => {
+            return Err(Error::MissingCredential {
+                host: identity.host().to_string(),
+                username: None,
+            })
+        }
+        RemoteEndpoint::Local => {}
+    }
+    submodule.update(false, None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+fn remove_gitmodules_section(workdir: &Path, name: &str) -> Result<(), Error> {
+    let gitmodules_path = workdir.join(SUBMODULE_GITMODULES_FILE);
+    if !gitmodules_path.exists() {
+        return Ok(());
+    }
+    let mut config = Config::open(&gitmodules_path)
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    let prefix = format!("{SUBMODULE_CONFIG_PREFIX}{name}.");
+    let mut keys = Vec::new();
+    config
+        .entries(None)
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?
+        .for_each(|entry| {
+            if let Ok(entry_name) = entry.name() {
+                if entry_name.starts_with(&prefix) {
+                    keys.push(entry_name.to_string());
+                }
+            }
+        })
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    for key in keys {
+        config.remove(&key).map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    }
+    Ok(())
+}
+
+// see NGG-193: manual deinit sequence; vendored git2 has no deinit binding.
+pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let no_op: &dyn Fn() -> Result<(), Error> = &|| Ok(());
+    let discovery = discover(&repository, &workdir, no_op)?;
+    let name = discovery
+        .configured
+        .get(&exact)
+        .map(|configured| configured.name.clone())
+        .ok_or_else(|| Error::Validation { reason: NOT_CONFIGURED_REASON.to_string() })?;
+
+    let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
+    let mut resolver = Resolver::new(&workdir);
+    let entry = entry_for(
+        &repository,
+        &discovery,
+        head_tree.as_ref(),
+        discovery.index.as_ref(),
+        &mut resolver,
+        &workdir,
+        exact.clone(),
+    );
+    if matches!(entry.presence, SubmodulePresence::Present) {
+        let checkout = open_child(&repository, &workdir, &exact, &entry, &mut resolver, no_op)?;
+        if let SubmoduleCheckout::Available { dirty, .. } = checkout {
+            if !matches!(dirty, SubmoduleDirty::Clean) {
+                return Err(Error::Validation { reason: SUBMODULE_DIRTY_REASON.to_string() });
+            }
+        }
+    }
+
+    let child_workdir = workdir.join(&exact);
+    if child_workdir.exists() {
+        std::fs::remove_dir_all(&child_workdir).map_err(|error| Error::Validation {
+            reason: format!("{SUBMODULE_WORKTREE_REMOVE_REASON}: {error}"),
+        })?;
+    }
+
+    remove_gitmodules_section(&workdir, &name)?;
+
+    let mut index =
+        repository.index().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    index
+        .remove_path(Path::new(&exact))
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    index.write().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+
+    let modules_dir = repository.commondir().join(SUBMODULE_MODULES_DIR).join(&name);
+    if modules_dir.exists() {
+        std::fs::remove_dir_all(&modules_dir).map_err(|error| Error::Validation {
+            reason: format!("{SUBMODULE_MODULES_REMOVE_REASON}: {error}"),
+        })?;
+    }
+
+    Ok(())
 }
 
 fn canonical_workdir(repository: &Repository) -> Result<PathBuf, Error> {

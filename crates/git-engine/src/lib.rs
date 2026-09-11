@@ -76,7 +76,10 @@ pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{revert_commit, revert_commit_consequence};
 pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use status::get_repository_status;
-pub use submodules::{init_submodule, inspect_submodule, list_submodules};
+pub use submodules::{
+    init_submodule, inspect_submodule, list_submodules, remove_submodule, sync_submodule_url,
+    update_submodule_to_recorded_commit,
+};
 pub use tags::create_tag;
 pub use watch_paths::repository_watch_paths;
 pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open, VerifiedWorkdirFile};

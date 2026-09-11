@@ -61,6 +61,9 @@ pub enum MutationOperation {
     RenameBranch { request: BranchRenameRequest },
 
     InitSubmodule { submodule_path: String },
+    SyncSubmoduleUrl { submodule_path: String },
+    UpdateSubmoduleToRecordedCommit { submodule_path: String },
+    RemoveSubmodule { submodule_path: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,6 +101,9 @@ pub enum MutationResult {
     RenameBranch(()),
 
     InitSubmodule(()),
+    SyncSubmoduleUrl(()),
+    UpdateSubmoduleToRecordedCommit(()),
+    RemoveSubmodule(()),
 }
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
@@ -137,6 +143,9 @@ impl MutationOperation {
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
             Self::InitSubmodule { .. } => "init_submodule",
+            Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
+            Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
+            Self::RemoveSubmodule { .. } => "remove_submodule",
         }
     }
 }
@@ -281,6 +290,12 @@ impl MutationResult {
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
                 | (Self::InitSubmodule(_), MutationOperation::InitSubmodule { .. })
+                | (Self::SyncSubmoduleUrl(_), MutationOperation::SyncSubmoduleUrl { .. })
+                | (
+                    Self::UpdateSubmoduleToRecordedCommit(_),
+                    MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
+                )
+                | (Self::RemoveSubmodule(_), MutationOperation::RemoveSubmodule { .. })
         )
     }
     pub fn into_stage_file(self) -> Result<(), Error> {
@@ -346,6 +361,24 @@ impl MutationResult {
     pub fn into_init_submodule(self) -> Result<(), Error> {
         match self {
             Self::InitSubmodule(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_sync_submodule_url(self) -> Result<(), Error> {
+        match self {
+            Self::SyncSubmoduleUrl(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_update_submodule_to_recorded_commit(self) -> Result<(), Error> {
+        match self {
+            Self::UpdateSubmoduleToRecordedCommit(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_remove_submodule(self) -> Result<(), Error> {
+        match self {
+            Self::RemoveSubmodule(value) => Ok(value),
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
@@ -564,6 +597,17 @@ fn dispatch_mutation(
         }
         MutationOperation::InitSubmodule { submodule_path } => {
             git_engine::init_submodule(path, &submodule_path).map(MutationResult::InitSubmodule)
+        }
+        MutationOperation::SyncSubmoduleUrl { submodule_path } => {
+            git_engine::sync_submodule_url(path, &submodule_path)
+                .map(MutationResult::SyncSubmoduleUrl)
+        }
+        MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path } => {
+            git_engine::update_submodule_to_recorded_commit(path, &submodule_path)
+                .map(MutationResult::UpdateSubmoduleToRecordedCommit)
+        }
+        MutationOperation::RemoveSubmodule { submodule_path } => {
+            git_engine::remove_submodule(path, &submodule_path).map(MutationResult::RemoveSubmodule)
         }
     }
 }

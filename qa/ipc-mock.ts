@@ -253,6 +253,9 @@ export const fixtures: Record<string, () => unknown> = {
   list_submodules: (): SubmoduleListing => ({ entries: [], truncation: null, issues: [] }),
   inspect_submodule: (): SubmoduleInspection => ({ entry: submoduleEntry(), checkout: { kind: 'missing' } }),
   init_submodule: (): null => null,
+  sync_submodule_url: (): null => null,
+  update_submodule_to_recorded_commit: (): null => null,
+  remove_submodule: (): null => null,
   get_diff: (): DiffFile[] => [],
   list_diff_files: (): DiffFileSummary[] => [],
   get_diff_file: (): DiffFile => ({

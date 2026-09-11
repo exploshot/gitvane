@@ -40,6 +40,8 @@ const GITDIR_PREFIX: &str = "gitdir: ";
 const MODULES_DIRECTORY: &str = ".git/modules";
 const DELTA_GITDIR_PREFIX: &str = "../../";
 const DELTA_WORKTREE_PREFIX: &str = "../../../";
+const ORIGIN_PATH: &str = "origin-repo";
+const UPDATED_PATH: &str = "updated";
 
 const GITLINK_MODE: u32 = 0o160_000;
 const INDEX_STAGE_SHIFT: u16 = 12;
@@ -1108,6 +1110,166 @@ fn init_submodule_rejects_path_not_declared_in_gitmodules() {
 
     let result = git_engine::init_submodule(&fixture.parent_argument(), BETA_PATH);
     assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+}
+
+#[test]
+fn sync_submodule_url_writes_local_config() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    git_engine::sync_submodule_url(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
+    let key = format!("submodule.{ALPHA_NAME}.url");
+    let configured = fixture.parent.config().unwrap().get_string(&key).unwrap();
+    assert_eq!(configured, HTTPS_URL);
+}
+
+#[test]
+fn sync_submodule_url_rejects_path_not_declared_in_gitmodules() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let result = git_engine::sync_submodule_url(&fixture.parent_argument(), BETA_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+}
+
+#[test]
+fn update_submodule_to_recorded_commit_rejects_network_url_without_credentials() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let result =
+        git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(matches!(result, Err(Error::MissingCredential { .. })), "got {result:?}");
+}
+
+#[test]
+fn update_submodule_to_recorded_commit_rejects_path_not_declared_in_gitmodules() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let result =
+        git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), BETA_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+}
+
+#[test]
+fn update_submodule_to_recorded_commit_checks_out_local_target() {
+    let fixture = Fixture::new();
+    init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
+    let origin_argument = fixture.root().join(ORIGIN_PATH).to_string_lossy().to_string();
+
+    let mut submodule =
+        fixture.parent.submodule(&origin_argument, Path::new(UPDATED_PATH), true).unwrap();
+    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    Repository::clone(&origin_argument, fixture.parent_path().join(UPDATED_PATH)).unwrap();
+    submodule.add_to_index(false).unwrap();
+    submodule.add_finalize().unwrap();
+    fixture.commit_parent();
+
+    git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), UPDATED_PATH)
+        .unwrap();
+
+    assert!(fixture.parent_path().join(UPDATED_PATH).join(CHILD_FILE).exists());
+}
+
+#[test]
+fn remove_submodule_rejects_path_not_declared_in_gitmodules() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), BETA_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+}
+
+#[test]
+fn remove_submodule_refuses_when_child_worktree_is_dirty() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    std::fs::write(child_root.join(CHILD_FILE), CHILD_BODY_LONGER).unwrap();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+    assert!(child_root.exists());
+}
+
+#[test]
+fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
+    assert!(!fixture.parent_path().join(ALPHA_PATH).exists());
+    let gitmodules_text =
+        std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    assert!(!gitmodules_text.contains(ALPHA_NAME));
+    let index = fixture.parent.index().unwrap();
+    assert!(index.get_path(Path::new(ALPHA_PATH), 0).is_none());
+}
+
+#[test]
+fn remove_submodule_deletes_relocated_modules_directory() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(DELTA_PATH);
+    let delta = init_child(&fixture.parent_path(), DELTA_PATH, CHILD_BODY);
+
+    let modules = fixture.parent_path().join(MODULES_DIRECTORY);
+    std::fs::create_dir_all(&modules).unwrap();
+    let relocated = modules.join(DELTA_NAME);
+    std::fs::rename(child_root.join(GIT_MARKER), &relocated).unwrap();
+    let mut config = git2::Config::open(&relocated.join(CONFIG_FILE)).unwrap();
+    config.set_str(WORKTREE_KEY, &format!("{DELTA_WORKTREE_PREFIX}{DELTA_PATH}")).unwrap();
+    std::fs::write(
+        child_root.join(GIT_MARKER),
+        format!("{GITDIR_PREFIX}{DELTA_GITDIR_PREFIX}{MODULES_DIRECTORY}/{DELTA_NAME}\n"),
+    )
+    .unwrap();
+
+    fixture.declare(&[declaration(DELTA_NAME, DELTA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(DELTA_PATH, delta);
+    fixture.commit_parent();
+
+    git_engine::remove_submodule(&fixture.parent_argument(), DELTA_PATH).unwrap();
+
+    assert!(!child_root.exists());
+    assert!(!relocated.exists());
+    let gitmodules_text =
+        std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    assert!(!gitmodules_text.contains(DELTA_NAME));
+    let index = fixture.parent.index().unwrap();
+    assert!(index.get_path(Path::new(DELTA_PATH), 0).is_none());
 }
 
 fn cancelled_job() -> Error {

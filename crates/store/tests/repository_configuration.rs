@@ -213,16 +213,18 @@ fn migration_from_schema_eight_preserves_rows_and_adds_an_empty_configuration_ta
     let configurations = read.open_table(store::REPOSITORY_CONFIGURATION_TABLE).unwrap();
     assert_eq!(configurations.len().unwrap(), 0);
 
-    assert_eq!(
-        read.open_table(store::META_TABLE)
-            .unwrap()
-            .get(store::SCHEMA_VERSION_KEY)
-            .unwrap()
-            .unwrap()
-            .value(),
-        store::SCHEMA_VERSION
+    let migrated_schema_version = read
+        .open_table(store::META_TABLE)
+        .unwrap()
+        .get(store::SCHEMA_VERSION_KEY)
+        .unwrap()
+        .unwrap()
+        .value();
+    assert_eq!(migrated_schema_version, store::SCHEMA_VERSION);
+    assert!(
+        migrated_schema_version >= SCHEMA_WITH_CONFIGURATION,
+        "migrated store must reach at least schema {SCHEMA_WITH_CONFIGURATION}, reached {migrated_schema_version}"
     );
-    const { assert!(store::SCHEMA_VERSION >= SCHEMA_WITH_CONFIGURATION) };
     assert_eq!(store::REPOSITORY_CONFIGURATION_TABLE.name(), CONFIGURATION_TABLE_NAME);
 
     let _ = std::fs::remove_file(&path);

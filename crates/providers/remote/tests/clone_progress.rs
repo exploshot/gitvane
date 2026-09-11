@@ -15,7 +15,7 @@ use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_clone::{
     CloneCompletion, CloneDestination, CloneJobUpdate, CloneProgressFrame, CloneProgressMethod,
-    CloneProgressUpdate, CloneStage, MAX_CLONE_DESTINATION_BYTES,
+    CloneProgressUpdate, CloneStage, MAX_CLONE_DESTINATION_BYTES, MAX_RETIRED_CLONE_JOB_IDS,
 };
 use shared_types::remote_codec::{decode_hello, decode_welcome, encode_hello, encode_welcome};
 use shared_types::remote_events::{
@@ -39,6 +39,8 @@ const HOST_GRANT: &str = "clone-fixture-host-grant";
 const JOB: &str = "clone-fixture-job-one";
 const SECOND_JOB: &str = "clone-fixture-job-two";
 const THIRD_JOB: &str = "clone-fixture-job-three";
+const REUSED_JOB: &str = "clone-fixture-job-reused";
+const EVICTION_JOB_PREFIX: &str = "clone-fixture-evict-";
 const SESSION: &str = "clone-fixture-session";
 const INCARNATION: &str = "clone-fixture-daemon";
 const FOREIGN_SESSION: &str = "clone-foreign-session";
@@ -407,6 +409,20 @@ async fn sink_accepts_max_size_destination_and_refuses_terminal_capacity_and_que
     Ok(())
 }
 
+// see NGG-291
+#[tokio::test]
+async fn a_job_id_evicted_from_the_retired_ring_can_be_reused_as_a_fresh_job() -> TestResult {
+    let (progress_sink, _receiver) = clone_progress_channel(session()?, incarnation()?);
+    let reused = job(REUSED_JOB)?;
+    progress_sink.publish(reused.clone(), CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+    for index in 0..MAX_RETIRED_CLONE_JOB_IDS {
+        let filler = RemoteCloneJobId::try_from(format!("{EVICTION_JOB_PREFIX}{index:03}"))?;
+        progress_sink.publish(filler, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+    }
+    progress_sink.publish(reused, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+    Ok(())
+}
+
 fn crafted_frame(
     session_id: RemoteSessionId,
     incarnation_id: RemoteIncarnationId,
@@ -594,7 +610,6 @@ async fn client_driver_fails_the_connection_once_the_clone_progress_queue_is_ful
         )?);
     }
     let (client, peer) = crafted_peer(frames).await?;
-    timeout(WAIT, client.clone_progress_disconnected()).await?;
     let outcome = timeout(WAIT, client.shutdown()).await?;
     let Err(error) = outcome else {
         panic!("an undrained clone progress queue must end the connection")

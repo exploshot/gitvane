@@ -1,8 +1,10 @@
 use redb::{ReadableTableMetadata, TableHandle};
+use shared_errors::AccountRegistryRejection as Rejection;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountSelection,
     AccountToolKind, RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
-    MAX_ACCOUNTS, MAX_KEYCHAIN_HANDLE_BYTES, MAX_LABEL_BYTES,
+    MAX_ACCOUNTS, MAX_FALLBACKS, MAX_KEYCHAIN_HANDLE_BYTES, MAX_LABEL_BYTES,
+    MAX_REPOSITORY_OVERRIDES,
 };
 use std::path::PathBuf;
 
@@ -45,6 +47,38 @@ fn profile(id: &str, tool: AccountToolKind) -> AccountProfile {
 
 fn selection(default_account: &str) -> AccountSelection {
     AccountSelection { default_account: account_id(default_account), fallbacks: Vec::new() }
+}
+
+fn max_length_accounts() -> Vec<AccountProfile> {
+    let mut accounts = Vec::new();
+    let mut index = 0u32;
+    while accounts.len() < MAX_ACCOUNTS {
+        index += 1;
+        let generated = format!("{index:08x}-3b4e-4f5a-8b9c-0d1e2f3a4b5c");
+        let mut account = profile(&generated, AccountToolKind::Codex);
+        account.label = "l".repeat(MAX_LABEL_BYTES);
+        let handle_body = "h".repeat(MAX_KEYCHAIN_HANDLE_BYTES - HANDLE_SCHEME.len());
+        account.credential =
+            AccountCredentialReference::ApiKey { handle: format!("{HANDLE_SCHEME}{handle_body}") };
+        accounts.push(account);
+    }
+    accounts
+}
+
+fn max_fallback_override(
+    index: usize,
+    default_account: &AccountId,
+    fallback_pool: &[AccountId],
+) -> RepositoryAccountOverride {
+    let remote = format!("https://github.com/org/project-{index:04}");
+    RepositoryAccountOverride {
+        repository: RemoteRepositoryKey::parse(&remote).unwrap(),
+        tool: AccountToolKind::Codex,
+        selection: AccountSelection {
+            default_account: default_account.clone(),
+            fallbacks: fallback_pool.to_vec(),
+        },
+    }
 }
 
 fn registry() -> AccountRegistry {
@@ -155,21 +189,31 @@ fn a_corrupt_or_foreign_record_is_refused_rather_than_defaulted() {
 fn the_largest_valid_registry_stays_inside_the_record_budget() {
     let path = scratch_path("oversized");
     let database = store::open_or_create(&path).unwrap();
-    let mut accounts = Vec::new();
-    let mut index = 0u32;
-    while accounts.len() < MAX_ACCOUNTS {
-        index += 1;
-        let generated = format!("{index:08x}-3b4e-4f5a-8b9c-0d1e2f3a4b5c");
-        let mut account = profile(&generated, AccountToolKind::Codex);
-        account.label = "l".repeat(MAX_LABEL_BYTES);
-        let handle_body = "h".repeat(MAX_KEYCHAIN_HANDLE_BYTES - HANDLE_SCHEME.len());
-        account.credential =
-            AccountCredentialReference::ApiKey { handle: format!("{HANDLE_SCHEME}{handle_body}") };
-        accounts.push(account);
-    }
+    let accounts = max_length_accounts();
     assert_eq!(accounts.len(), MAX_ACCOUNTS);
-    let large = AccountRegistry::new(accounts, vec![], vec![]).unwrap();
-    assert!(store::put_account_registry(&database, &large).is_ok());
+    let default_account = accounts[0].id.clone();
+    let fallback_pool: Vec<AccountId> =
+        accounts.iter().skip(1).take(MAX_FALLBACKS).map(|account| account.id.clone()).collect();
+    assert_eq!(fallback_pool.len(), MAX_FALLBACKS);
+
+    let mut overrides: Vec<RepositoryAccountOverride> = Vec::new();
+    while overrides.len() < MAX_REPOSITORY_OVERRIDES {
+        let mut probe = overrides.clone();
+        probe.push(max_fallback_override(probe.len(), &default_account, &fallback_pool));
+        match AccountRegistry::new(accounts.clone(), vec![], probe.clone()) {
+            Ok(_) => overrides = probe,
+            Err(Rejection::EncodedTooLarge { .. }) => break,
+            Err(other) => panic!("unexpected refusal while growing overrides: {other}"),
+        }
+    }
+    assert!(!overrides.is_empty(), "at least one override must fit inside the encoded budget");
+    assert!(
+        overrides.len() < MAX_REPOSITORY_OVERRIDES,
+        "the largest valid registry must be bounded by the encoded budget, not the field cap"
+    );
+
+    let large = AccountRegistry::new(accounts, vec![], overrides).unwrap();
+    store::put_account_registry(&database, &large).unwrap();
 
     let byte_length = {
         let read = database.begin_read().unwrap();
@@ -183,6 +227,26 @@ fn the_largest_valid_registry_stays_inside_the_record_budget() {
     );
 
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn the_documented_maximum_field_counts_exceed_the_encoded_budget() {
+    let accounts = max_length_accounts();
+    let default_account = accounts[0].id.clone();
+    let fallback_pool: Vec<AccountId> =
+        accounts.iter().skip(1).take(MAX_FALLBACKS).map(|account| account.id.clone()).collect();
+    assert_eq!(fallback_pool.len(), MAX_FALLBACKS);
+    let overrides: Vec<RepositoryAccountOverride> = (0..MAX_REPOSITORY_OVERRIDES)
+        .map(|index| max_fallback_override(index, &default_account, &fallback_pool))
+        .collect();
+    assert_eq!(overrides.len(), MAX_REPOSITORY_OVERRIDES);
+
+    let outcome = AccountRegistry::new(accounts, vec![], overrides);
+    let description = format!("{outcome:?}");
+    assert!(
+        matches!(outcome, Err(Rejection::EncodedTooLarge { .. })),
+        "documented per-field maximums must now be refused by the encoded budget, got {description}"
+    );
 }
 
 #[test]

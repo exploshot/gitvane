@@ -7,7 +7,7 @@ use shared_types::remote_consent::{
 use std::path::PathBuf;
 
 const SCHEMA_BEFORE_CONSENT: u32 = 7;
-const SCHEMA_WITH_CONSENT: u32 = 9;
+const SCHEMA_WITH_CONSENT: u32 = 8;
 const GRANTED_AT: i64 = 1_757_000_000;
 const DIGEST_A: &str = "aa11bb22cc33dd44ee55ff6600778899aabbccddeeff00112233445566778899";
 const DIGEST_B: &str = "bb22cc33dd44ee55ff6600778899aabbccddeeff001122334455667788990011";
@@ -136,16 +136,18 @@ fn migration_from_schema_seven_preserves_rows_and_adds_an_empty_consent_table() 
     let consent = read.open_table(store::REMOTE_DEPLOYMENT_CONSENT_TABLE).unwrap();
     assert_eq!(consent.len().unwrap(), 0);
 
-    assert_eq!(
-        read.open_table(store::META_TABLE)
-            .unwrap()
-            .get(store::SCHEMA_VERSION_KEY)
-            .unwrap()
-            .unwrap()
-            .value(),
-        store::SCHEMA_VERSION
+    let migrated_schema_version = read
+        .open_table(store::META_TABLE)
+        .unwrap()
+        .get(store::SCHEMA_VERSION_KEY)
+        .unwrap()
+        .unwrap()
+        .value();
+    assert_eq!(migrated_schema_version, store::SCHEMA_VERSION);
+    assert!(
+        migrated_schema_version >= SCHEMA_WITH_CONSENT,
+        "migrated store must reach at least schema {SCHEMA_WITH_CONSENT}, reached {migrated_schema_version}"
     );
-    const { assert!(store::SCHEMA_VERSION >= SCHEMA_WITH_CONSENT) };
     assert_eq!(store::REMOTE_DEPLOYMENT_CONSENT_TABLE.name(), "remote_deployment_consent_v1");
 
     let _ = std::fs::remove_file(&path);

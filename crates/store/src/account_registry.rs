@@ -2,12 +2,16 @@ use std::fmt::Display;
 
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
 use shared_errors::{AccountRegistryRejection as Rejection, Error, Result};
-use shared_types::account_registry::AccountRegistry;
+use shared_types::account_registry::{AccountRegistry, MAX_ENCODED_REGISTRY_BYTES};
 
 use crate::schema::ACCOUNT_REGISTRY_TABLE;
 
 pub const ACCOUNT_REGISTRY_ENCODING_VERSION: u8 = 1;
-pub const ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES: usize = 256 * 1024;
+const ACCOUNT_REGISTRY_ENVELOPE_BYTES: usize = 1;
+// see NGG-291: derived from shared-types' validated encoding budget so a
+// registry that passes AccountRegistry::validate() always fits here.
+pub const ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES: usize =
+    MAX_ENCODED_REGISTRY_BYTES + ACCOUNT_REGISTRY_ENVELOPE_BYTES;
 pub const ACCOUNT_REGISTRY_TABLE_LIMIT: u64 = 1;
 pub const ACCOUNT_REGISTRY_CURRENT_KEY: &str = "current";
 

@@ -74,6 +74,13 @@ conflict)
 		"$destination" >&2
 	exit "$git_failure_exit"
 	;;
+collision)
+	mkdir -p "$destination/objects/pack"
+	printf 'winner' >"$destination/objects/pack/marker"
+	printf "fatal: destination path '%s' already exists and is not an empty directory.\n" \
+		"$destination" >&2
+	exit "$git_failure_exit"
+	;;
 opaque)
 	printf 'fatal: a diagnostic the classifier has never seen\n' >&2
 	exit "$git_failure_exit"
@@ -95,6 +102,13 @@ linger)
 		: >"$root/child-exited"
 		sleep "$linger_seconds"
 	) &
+	exit 0
+	;;
+orphaned)
+	mkdir -p "$destination/objects/pack"
+	printf 'fixture' >"$destination/objects/pack/marker"
+	emit_progress
+	(sleep "$stall_seconds") &
 	exit 0
 	;;
 *)

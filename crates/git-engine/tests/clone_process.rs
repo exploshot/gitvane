@@ -27,6 +27,10 @@ const CLONE_SUBCOMMAND: &str = "clone";
 const PROGRESS_FLAG: &str = "--progress";
 const ARGUMENT_TERMINATOR: &str = "--";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
+// see NGG-291: bounded above STDERR_DRAIN_GRACE, well below the shim's
+// orphaned-grandchild sleep, so a regression back to blocking-on-EOF hangs.
+const STDERR_DRAIN_DEADLINE: Duration = Duration::from_secs(5);
+const CANCEL_RACE_ATTEMPTS: u32 = 25;
 const CHILD_EXITED_MARKER: &str = "child-exited";
 const MARKER_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const HEX_OID_LENGTH: usize = 40;
@@ -330,6 +334,65 @@ fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
     assert!(started.elapsed() < CANCEL_DEADLINE);
     assert!(stages.contains(&CloneStage::Counting));
     assert!(destination.symlink_metadata().is_ok());
+}
+
+// see NGG-291
+#[test]
+fn clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_open() {
+    let fixture = Fixture::new("orphaned");
+    let destination = fixture.destination_path();
+    let started = Instant::now();
+    let completion = fixture.process().run(|_update| {}).unwrap();
+
+    assert!(started.elapsed() < STDERR_DRAIN_DEADLINE);
+    match completion {
+        CloneCompletion::Succeeded { destination: reported, .. } => {
+            assert_eq!(reported.as_str(), destination.to_str().unwrap());
+        }
+        other => panic!("unexpected completion {other:?}"),
+    }
+}
+
+// see NGG-291
+#[test]
+fn clone_process_cancel_racing_a_fast_exit_never_hangs_or_deletes_a_finished_clone() {
+    for _ in 0..CANCEL_RACE_ATTEMPTS {
+        let fixture = Fixture::new("success");
+        let destination = fixture.destination_path();
+        let process = fixture.process();
+        let cancel = process.cancel_handle();
+        let racer = std::thread::spawn(move || cancel.cancel());
+        let started = Instant::now();
+        let completion = process.run(|_update| {}).unwrap();
+        racer.join().unwrap();
+
+        assert!(started.elapsed() < CANCEL_DEADLINE);
+        match completion {
+            CloneCompletion::Succeeded { destination: reported, .. } => {
+                assert_eq!(reported.as_str(), destination.to_str().unwrap());
+            }
+            CloneCompletion::Cancelled => {
+                assert!(destination.symlink_metadata().is_err());
+            }
+            other => panic!("unexpected completion {other:?}"),
+        }
+    }
+}
+
+// see NGG-291
+#[test]
+fn clone_process_destination_conflict_never_deletes_the_winning_jobs_tree() {
+    let fixture = Fixture::new("collision");
+    let destination = fixture.destination_path();
+    let completion = fixture.process().run(|_update| {}).unwrap();
+
+    match completion {
+        CloneCompletion::Failed { failure, .. } => {
+            assert_eq!(failure, CloneFailure::DestinationConflict);
+        }
+        other => panic!("unexpected completion {other:?}"),
+    }
+    assert!(destination.join("objects").join("pack").join("marker").is_file());
 }
 
 #[test]

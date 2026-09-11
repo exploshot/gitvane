@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneCompletion, CloneDestination, CloneFailure, CloneJobUpdate,
     CloneStartOutcome, RemoteCloneRequest, MAX_ACTIVE_CLONE_JOBS_PER_SESSION,
@@ -11,8 +12,11 @@ use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcMethod, R
 
 const CLONE_REGISTRY_LOCK_POISONED: &str = "clone job registry lock is poisoned";
 const CLONE_JOB_CAPACITY: &str = "remote clone job capacity reached";
+const CLONE_JOB_DESTINATION_CONFLICT: &str = "remote clone destination is already active";
 const CLONE_JOB_THREAD_UNAVAILABLE: &str = "clone job thread failed to start";
 const CLONE_JOB_THREAD_NAME: &str = "gitvane-clone-job";
+const TERMINAL_PUBLISH_ATTEMPTS: u32 = 5;
+const TERMINAL_PUBLISH_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 fn transport(reason: &'static str) -> Error {
     Error::RemoteTransport { reason }
@@ -53,9 +57,14 @@ pub trait CloneProgressPublisher: Send + Sync + 'static {
     fn publish(&self, job_id: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()>;
 }
 
+struct ActiveCloneJob {
+    handle: git_engine::CloneCancelHandle,
+    destination: CloneDestination,
+}
+
 #[derive(Default)]
 pub struct CloneJobRegistry {
-    jobs: Mutex<BTreeMap<RemoteCloneJobId, git_engine::CloneCancelHandle>>,
+    jobs: Mutex<BTreeMap<RemoteCloneJobId, ActiveCloneJob>>,
 }
 
 impl CloneJobRegistry {
@@ -77,7 +86,13 @@ impl CloneJobRegistry {
             if jobs.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
                 return Err(transport(CLONE_JOB_CAPACITY));
             }
-            jobs.insert(job_id.clone(), handle);
+            if jobs.values().any(|job| job.destination == destination) {
+                return Err(transport(CLONE_JOB_DESTINATION_CONFLICT));
+            }
+            jobs.insert(
+                job_id.clone(),
+                ActiveCloneJob { handle, destination: destination.clone() },
+            );
         }
         let registry = Arc::clone(self);
         let thread_job_id = job_id.clone();
@@ -94,8 +109,8 @@ impl CloneJobRegistry {
     pub fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
         let jobs = lock(&self.jobs)?;
         let accepted = match jobs.get(job_id) {
-            Some(handle) => {
-                handle.cancel();
+            Some(job) => {
+                job.handle.cancel();
                 true
             }
             None => false,
@@ -104,8 +119,8 @@ impl CloneJobRegistry {
     }
 
     pub fn cancel_all(&self) {
-        for handle in cleanup_lock(&self.jobs).values() {
-            handle.cancel();
+        for job in cleanup_lock(&self.jobs).values() {
+            job.handle.cancel();
         }
     }
 
@@ -127,6 +142,15 @@ fn new_clone_process(
     )
 }
 
+fn clone_start_failure(error: &Error) -> CloneFailure {
+    match error {
+        Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination } => {
+            CloneFailure::DestinationRefused
+        }
+        _ => CloneFailure::DaemonRefused,
+    }
+}
+
 fn run_clone_job(
     process: git_engine::CloneProcess,
     job_id: RemoteCloneJobId,
@@ -142,16 +166,36 @@ fn run_clone_job(
         }
     }) {
         Ok(completion) => completion,
-        Err(error) => CloneCompletion::Failed {
-            failure: CloneFailure::DaemonRefused,
-            detail: ProtocolText::try_from(error.to_string()).ok(),
-        },
+        Err(error) => {
+            let failure = clone_start_failure(&error);
+            CloneCompletion::Failed {
+                failure,
+                detail: ProtocolText::try_from(error.to_string()).ok(),
+            }
+        }
     };
-    // see NGG-285 (F3)
-    if let Err(error) = publisher.publish(job_id.clone(), CloneJobUpdate::Finished(completion)) {
-        eprintln!("clone job {job_id:?}: terminal publish refused: {error}");
-    }
+    // see NGG-291
+    publish_terminal_update(&*publisher, &job_id, completion);
     registry.finish(&job_id);
+}
+
+fn publish_terminal_update(
+    publisher: &dyn CloneProgressPublisher,
+    job_id: &RemoteCloneJobId,
+    completion: CloneCompletion,
+) {
+    for attempt in 1..=TERMINAL_PUBLISH_ATTEMPTS {
+        match publisher.publish(job_id.clone(), CloneJobUpdate::Finished(completion.clone())) {
+            Ok(()) => return,
+            Err(error) if attempt == TERMINAL_PUBLISH_ATTEMPTS => {
+                eprintln!(
+                    "clone job {job_id:?}: terminal publish refused after {attempt} attempts: \
+                     {error}"
+                );
+            }
+            Err(_) => std::thread::sleep(TERMINAL_PUBLISH_RETRY_INTERVAL),
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {

@@ -11,6 +11,9 @@ pub const MAX_ACCOUNTS: usize = 64;
 pub const MAX_FALLBACKS: usize = 16;
 pub const MAX_TOOL_SELECTIONS: usize = 8;
 pub const MAX_REPOSITORY_OVERRIDES: usize = 512;
+// see NGG-291: the store's persisted record envelope adds one encoding-
+// version byte on top of this JSON payload; see ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES.
+pub const MAX_ENCODED_REGISTRY_BYTES: usize = 256 * 1024 - 1;
 pub const MAX_LABEL_BYTES: usize = 128;
 pub const MIN_KEYCHAIN_HANDLE_BYTES: usize = 1;
 pub const MAX_KEYCHAIN_HANDLE_BYTES: usize = 256;
@@ -391,12 +394,18 @@ fn validate_path_segment(segment: &str) -> Result<()> {
     Ok(())
 }
 
+fn strip_git_suffix(value: &str) -> &str {
+    let split_at = value.len().saturating_sub(GIT_SUFFIX.len());
+    if value.is_char_boundary(split_at) && value[split_at..].eq_ignore_ascii_case(GIT_SUFFIX) {
+        &value[..split_at]
+    } else {
+        value
+    }
+}
+
 fn split_owner_and_repo(path: &str) -> Result<(String, String)> {
     let trimmed = path.trim_matches(REMOTE_KEY_SEPARATOR);
-    let stripped = match trimmed.strip_suffix(GIT_SUFFIX) {
-        Some(stripped) => stripped,
-        None => trimmed,
-    };
+    let stripped = strip_git_suffix(trimmed);
     let segments: Vec<&str> = stripped.split(REMOTE_KEY_SEPARATOR).collect();
     if segments.len() < MIN_PATH_SEGMENTS || segments.len() > MAX_PATH_SEGMENTS {
         return Err(Rejection::RemoteUrlMissingRepository);
@@ -510,7 +519,8 @@ impl AccountRegistry {
         }
         validate_accounts(&self.accounts)?;
         validate_global_selections(&self.accounts, &self.global_selections)?;
-        validate_repository_overrides(&self.accounts, &self.repository_overrides)
+        validate_repository_overrides(&self.accounts, &self.repository_overrides)?;
+        validate_encoded_budget(self)
     }
 
     pub fn effective_selection(
@@ -612,6 +622,19 @@ fn validate_global_selections(
         if selections[..index].iter().any(|earlier| earlier.tool == entry.tool) {
             return Err(Rejection::DuplicateEntry { field: FIELD_GLOBAL_SELECTIONS });
         }
+    }
+    Ok(())
+}
+
+// see NGG-291: static per-field caps alone admit a registry whose encoding
+// exceeds the store's persisted budget; this closes that gap directly.
+fn validate_encoded_budget(registry: &AccountRegistry) -> Result<()> {
+    let encoded = serde_json::to_vec(registry).map_err(|_| Rejection::EncodingUnavailable)?;
+    if encoded.len() > MAX_ENCODED_REGISTRY_BYTES {
+        return Err(Rejection::EncodedTooLarge {
+            encoded_bytes: encoded.len(),
+            max: MAX_ENCODED_REGISTRY_BYTES,
+        });
     }
     Ok(())
 }

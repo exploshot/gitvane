@@ -195,8 +195,13 @@ impl CloneProgressSink {
             mpsc::error::TrySendError::Closed(()) => transport(CLONE_PROGRESS_STREAM_CLOSED),
         })?;
         state.order.accept(&frame, &self.session_id, &self.incarnation)?;
+        let terminal = frame.update.is_terminal();
         permit.send(frame);
-        state.sequences.insert(job_id, sequence);
+        if terminal {
+            state.sequences.remove(&job_id);
+        } else {
+            state.sequences.insert(job_id, sequence);
+        }
         Ok(())
     }
 }

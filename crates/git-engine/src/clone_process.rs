@@ -61,6 +61,9 @@ const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(250);
 const READER_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const CANCEL_GRACE: Duration = Duration::from_millis(2000);
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+// A grandchild (e.g. an ssh ControlMaster) can inherit and hold the piped
+// stderr fd past the child's own exit; see NGG-291.
+const STDERR_DRAIN_GRACE: Duration = Duration::from_millis(2000);
 
 const MAX_RECORD_BYTES: usize = 4096;
 const STDERR_EXCERPT_BYTES: usize = 8192;
@@ -257,8 +260,12 @@ impl CloneProcess {
             Driven::Exited(_) => {
                 let failure = classify_clone_failure(&excerpt);
                 let mut detail = excerpt;
-                if let Err(fault) = remove_destination(&parent, &segment) {
-                    push_detail(&mut detail, &fault.to_string());
+                // see NGG-291: this process never created a conflicting
+                // destination, so it must not delete another job's tree.
+                if failure != CloneFailure::DestinationConflict {
+                    if let Err(fault) = remove_destination(&parent, &segment) {
+                        push_detail(&mut detail, &fault.to_string());
+                    }
                 }
                 Ok(CloneCompletion::Failed { failure, detail: failure_detail(&detail) })
             }
@@ -431,6 +438,7 @@ fn drive<F: FnMut(CloneProgressUpdate)>(
     let mut cancelled = false;
     let mut drained = false;
     let mut connected = true;
+    let mut exited_at: Option<Instant> = None;
     loop {
         // see NGG-285 (F6)
         if status.is_none() && cancel.is_cancelled() {
@@ -460,6 +468,13 @@ fn drive<F: FnMut(CloneProgressUpdate)>(
         }
         if status.is_none() {
             status = child.try_wait()?;
+        }
+        if status.is_some() {
+            let exited_at = exited_at.get_or_insert_with(Instant::now);
+            // see NGG-291
+            if !drained && exited_at.elapsed() >= STDERR_DRAIN_GRACE {
+                drained = true;
+            }
         }
         match (status, drained) {
             (Some(_), true) if cancelled => return Ok(Driven::Cancelled),

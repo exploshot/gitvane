@@ -3938,6 +3938,7 @@ dependencies = [
  "sha2",
  "shared-errors",
  "shared-types",
+ "tempfile",
  "tokio",
 ]
 

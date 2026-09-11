@@ -8,8 +8,6 @@ pub enum RemoteCloneRefusal {
     UnsupportedTransport,
     #[error("clone destination is malformed or unsafe")]
     InvalidDestination,
-    #[error("clone job identifier is malformed")]
-    InvalidJobId,
     #[error("clone progress frame is malformed")]
     InvalidFrame,
     #[error("clone progress sequence is stale or discontinuous")]
@@ -20,6 +18,4 @@ pub enum RemoteCloneRefusal {
     JobCapacity,
     #[error("clone job already delivered its terminal update")]
     TerminalAlreadyDelivered,
-    #[error("clone job is unknown to this session")]
-    UnknownJob,
 }

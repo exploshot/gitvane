@@ -651,7 +651,7 @@ describe('GcWorktreeManager', () => {
     expect(dialog.text()).toContain(AGENT_LEASE.taskId)
     const confirm = button(wrapper, WORKTREE_COPY.confirm)
     expect(document.activeElement).not.toBe(confirm.element)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await flushPromises()
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(commands.breakAgentWorktreeLease).not.toHaveBeenCalled()

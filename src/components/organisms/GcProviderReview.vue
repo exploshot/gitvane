@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 
-import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection } from '@/types/generated/bindings'
 
@@ -21,7 +21,6 @@ function focusReview(): void {
   reviewForm.value?.querySelector('textarea')?.focus()
 }
 defineExpose({ showSection, focusReview })
-const file = computed(() => props.detail.files.items.find((file) => file.path === selectedPath.value) ?? props.detail.files.items[0] ?? null)
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
 const approvalWithoutComment = computed(() => props.kind === 'gitLab' && props.action === 'approve')
 const canSubmit = computed(() => !props.busy && !props.submitting && props.detail.request.state === 'open'
@@ -63,18 +62,8 @@ function updateAction(event: Event): void {
       <button type="button" :class="{ active: section === 'checks' }" @click="section = 'checks'">{{ copy.checks }} ({{ checks.length }})</button>
     </nav>
     <div v-if="section === 'files'" class="review-files">
-      <GcIsland as="aside" class="review-file-list">
-        <button v-for="item in detail.files.items" :key="item.path" type="button" :class="{ selected: file?.path === item.path }" @click="selectedPath = item.path">
-          <span>{{ item.path }}</span><small><span v-if="item.additions !== null">+{{ item.additions }}</span> <span v-if="item.deletions !== null">−{{ item.deletions }}</span></small>
-        </button>
-        <GcButton v-if="detail.files.nextCursor" :disabled="busy" @click="emit('more', 'files')">{{ copy.more }}</GcButton>
-        <p v-if="!detail.files.items.length && !detail.diagnostics.length" class="review-empty">{{ copy.noFiles }}</p>
-      </GcIsland>
-      <GcIsland class="review-diff">
-        <div v-if="file" class="review-diff-name">{{ file.previousPath && file.previousPath !== file.path ? `${file.previousPath} → ` : '' }}{{ file.path }}</div>
-        <pre v-if="file?.patch !== null && file?.patch !== undefined">{{ file.patch }}</pre>
-        <p v-else class="review-empty">{{ file ? copy.patchUnavailable : copy.selectFile }}</p>
-      </GcIsland>
+      <GcButton v-if="detail.files.nextCursor" :disabled="busy" class="review-files-more" @click="emit('more', 'files')">{{ copy.more }}</GcButton>
+      <GcPrDiffViewer :files="detail.files.items" :selected-path="selectedPath" @selected-path="selectedPath = $event" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">
       <article v-for="comment in detail.comments.items" :key="`${comment.threadId}:${comment.id}`">
@@ -124,15 +113,8 @@ h2 { font-size: 19px; line-height: 1.5; font-weight: 650; }
 .review-tabs { display: flex; gap: 20px; padding: 0 24px; border-block: 1px solid var(--gc-bd); }
 .review-tabs button { padding: 12px 0; color: var(--gc-tx3); font-size: 12px; border-bottom: 2px solid transparent; }
 .review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
-.review-files { gap: var(--gc-island-gap); padding: var(--gc-island-gap); display: grid; grid-template-columns: minmax(160px, 28%) minmax(0, 1fr); min-height: 280px; max-height: 600px; }
-.review-file-list { overflow: auto; padding: var(--gc-size-8); }
-.review-file-list > button { width: 100%; display: flex; justify-content: space-between; gap: 8px; padding: 10px; text-align: left; font-size: 12px; border-radius: 6px; }
-.review-file-list > button.selected { background: var(--gc-panel); color: var(--gc-ac); }
-.review-file-list span { overflow-wrap: anywhere; }
-.review-file-list small { white-space: nowrap; color: var(--gc-tx3); }
-.review-diff { overflow: auto; background: var(--gc-bg); }
-.review-diff-name { padding: 12px 16px; border-bottom: 1px solid var(--gc-bd); font-size: 12px; }
-pre { padding: 16px; font-size: 12px; line-height: 1.65; font-family: ui-monospace, monospace; }
+.review-files { gap: var(--gc-island-gap); padding: var(--gc-island-gap); display: flex; flex-direction: column; min-height: 280px; max-height: 600px; }
+.review-files-more { align-self: flex-start; }
 .review-empty { padding: 28px; color: var(--gc-tx3); font-size: 13px; }
 .review-comments, .review-checks { display: grid; gap: 12px; padding: 20px 24px; }
 .review-comments article { padding: 14px; border: 1px solid var(--gc-bd); border-radius: 8px; }
@@ -149,5 +131,5 @@ textarea:focus, select:focus { outline: 2px solid var(--gc-ac); outline-offset: 
 .review-submit-actions { display: flex; gap: 10px; justify-content: flex-end; }
 .review-submit > p { font-size: 12px; }
 .review-uncertain { color: var(--gc-ac); }
-@media (max-width: 700px) { .review-files { grid-template-columns: 1fr; max-height: none; } .review-file-list { max-height: 180px; border-right: 0; } .review-diff { max-height: 460px; } }
+@media (max-width: 700px) { .review-files { max-height: none; } }
 </style>

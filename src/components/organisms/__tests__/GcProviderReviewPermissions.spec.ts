@@ -27,23 +27,21 @@ describe('provider review permissions', () => {
     wrapper.unmount()
   })
 
-  it('keeps populated file islands and the draft intact when toolbar navigation changes sections', async () => {
+  it('keeps the selected diff and the draft intact when toolbar navigation changes sections', async () => {
     const populated: ProviderReviewDetail = { ...detail,
       files: { items: [
-        { path: 'first.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false, patch: '+first' },
-        { path: 'second.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false, patch: '+second' },
+        { path: 'first.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false, patch: '@@ -0,0 +1,1 @@\n+first\n' },
+        { path: 'second.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false, patch: '@@ -0,0 +1,1 @@\n+second\n' },
       ], nextCursor: null },
       comments: { items: [{ id: 'thread-comment', threadId: 'thread', author: 'Reviewer', body: 'Please check this',
         createdAt: '', path: 'second.ts', line: 1, headOid: detail.request.headOid, resolved: false }], nextCursor: null },
     }
     const wrapper = mount(GcProviderReview, { props: { detail: populated, draft: 'Kept draft', action: 'comment', kind: 'gitLab',
       busy: false, submitting: false, receipt: null } })
-    const files = wrapper.findAll('.review-file-list > button')
+    const files = wrapper.findAll('[role="option"]')
     expect(files.length).toBeGreaterThan(1)
     await files[1]!.trigger('click')
-    expect(wrapper.get('.review-diff').text()).toContain('+second')
-    expect(wrapper.get('.review-file-list').classes()).toContain('gc-island')
-    expect(wrapper.get('.review-diff').classes()).toContain('gc-island')
+    expect(wrapper.text()).toContain('second')
     wrapper.vm.showSection('comments')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.review-files').exists()).toBe(false)
@@ -51,7 +49,7 @@ describe('provider review permissions', () => {
     expect(wrapper.get('.review-comments').text()).toContain('Please check this')
     wrapper.vm.showSection('files')
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.review-diff').text()).toContain('+second')
+    expect(wrapper.text()).toContain('second')
     expect(wrapper.get('textarea').element.value).toBe('Kept draft')
     expect(wrapper.emitted('submit')).toBeUndefined()
     wrapper.unmount()

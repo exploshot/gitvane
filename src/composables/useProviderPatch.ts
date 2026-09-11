@@ -43,6 +43,7 @@ export function parseProviderPatch(patch: string | null): DiffHunk[] {
     index += 1
     while (index < rows.length && HUNK_HEADER.exec(rows[index]!) === null) {
       const row = rows[index]!
+      if (row.length === 0) { index += 1; continue }
       const marker = row.charAt(0)
       if (marker === NO_NEWLINE_MARKER) { stripTrailingNewline(lines); index += 1; continue }
       const content = `${row.slice(1)}\n`

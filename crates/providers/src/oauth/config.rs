@@ -24,9 +24,14 @@ pub const GITHUB_DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_c
 pub const GITLAB_AUTHORIZE_URL: &str = "https://gitlab.com/oauth/authorize";
 pub const GITLAB_TOKEN_URL: &str = "https://gitlab.com/oauth/token";
 pub const GITLAB_REDIRECT_URI: &str = "dev.gitvane.app://oauth/gitlab";
-pub const GITLAB_CALLBACK_SCHEME: &str = "dev.gitvane.app";
-pub const GITLAB_CALLBACK_HOST: &str = "oauth";
+
+// GitHub App has this URI registered, see NGG-263; device flow never sends it.
+pub const GITHUB_REDIRECT_URI: &str = "dev.gitvane.app://oauth/github";
+
+pub const OAUTH_CALLBACK_SCHEME: &str = "dev.gitvane.app";
+pub const OAUTH_CALLBACK_HOST: &str = "oauth";
 pub const GITLAB_CALLBACK_PATH: &str = "/gitlab";
+pub const GITHUB_CALLBACK_PATH: &str = "/github";
 
 pub const GITHUB_SCOPES: [&str; 2] = ["repo", "read:user"];
 pub const GITLAB_SCOPES: [&str; 1] = ["api"];

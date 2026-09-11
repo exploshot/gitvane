@@ -4,8 +4,8 @@ use reqwest::Url;
 use shared_errors::{Error, Result};
 
 use super::config::{
-    GITLAB_AUTHORIZE_URL, GITLAB_CALLBACK_HOST, GITLAB_CALLBACK_PATH, GITLAB_CALLBACK_SCHEME,
-    GITLAB_REDIRECT_URI, GITLAB_TOKEN_URL,
+    GITHUB_CALLBACK_PATH, GITLAB_AUTHORIZE_URL, GITLAB_CALLBACK_PATH, GITLAB_REDIRECT_URI,
+    GITLAB_TOKEN_URL, OAUTH_CALLBACK_HOST, OAUTH_CALLBACK_SCHEME,
 };
 use super::form::{endpoint, post_form};
 use super::grant::{provider_error_code, GrantedToken};
@@ -72,6 +72,7 @@ impl AuthorizationRequest {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Callback {
+    pub kind: ProviderKind,
     pub state: String,
     pub code: String,
 }
@@ -79,7 +80,15 @@ pub struct Callback {
 #[derive(Debug, PartialEq, Eq)]
 pub enum CallbackOutcome {
     Authorized(Callback),
-    Denied { state: String },
+    Denied { kind: ProviderKind, state: String },
+}
+
+fn callback_kind(path: &str) -> Option<ProviderKind> {
+    match path {
+        GITLAB_CALLBACK_PATH => Some(ProviderKind::GitLab),
+        GITHUB_CALLBACK_PATH => Some(ProviderKind::GitHub),
+        _ => None,
+    }
 }
 
 pub fn parse_callback(raw: &str) -> Result<CallbackOutcome> {
@@ -88,10 +97,11 @@ pub fn parse_callback(raw: &str) -> Result<CallbackOutcome> {
         return Err(rejected());
     }
     let url = Url::parse(raw).map_err(|_| rejected())?;
-    if url.scheme() != GITLAB_CALLBACK_SCHEME
-        || url.host_str() != Some(GITLAB_CALLBACK_HOST)
-        || url.path() != GITLAB_CALLBACK_PATH
-        || url.port().is_some()
+    if url.scheme() != OAUTH_CALLBACK_SCHEME || url.host_str() != Some(OAUTH_CALLBACK_HOST) {
+        return Err(rejected());
+    }
+    let kind = callback_kind(url.path()).ok_or_else(rejected)?;
+    if url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
@@ -125,7 +135,7 @@ pub fn parse_callback(raw: &str) -> Result<CallbackOutcome> {
             return Err(rejected());
         }
         if failure == ACCESS_DENIED {
-            return Ok(CallbackOutcome::Denied { state });
+            return Ok(CallbackOutcome::Denied { kind, state });
         }
         return Err(rejected());
     }
@@ -136,7 +146,7 @@ pub fn parse_callback(raw: &str) -> Result<CallbackOutcome> {
     {
         return Err(rejected());
     }
-    Ok(CallbackOutcome::Authorized(Callback { state, code }))
+    Ok(CallbackOutcome::Authorized(Callback { kind, state, code }))
 }
 
 pub async fn exchange_code(

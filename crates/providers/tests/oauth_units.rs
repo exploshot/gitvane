@@ -3,10 +3,10 @@ use providers::contract::identity::ProviderKind;
 use providers::oauth::code::{parse_callback, Callback, CallbackOutcome, MAX_CODE_BYTES};
 use providers::oauth::config::{
     availability, client_id_variable, domain_kind, scopes_for, wire_kind, OAuthClientConfig,
-    GITHUB_CLIENT_ID_VARIABLE, GITHUB_DEVICE_CODE_URL, GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES,
-    GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL, GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES,
-    GITLAB_REDIRECT_URI, GITLAB_REGISTERED_CLIENT_ID, GITLAB_SCOPES, GITLAB_TOKEN_URL,
-    MAX_CLIENT_ID_BYTES,
+    GITHUB_CLIENT_ID_VARIABLE, GITHUB_DEVICE_CODE_URL, GITHUB_REDIRECT_URI,
+    GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES, GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL,
+    GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES, GITLAB_REDIRECT_URI,
+    GITLAB_REGISTERED_CLIENT_ID, GITLAB_SCOPES, GITLAB_TOKEN_URL, MAX_CLIENT_ID_BYTES,
 };
 use providers::oauth::form::{encode_form, endpoint, MAX_OAUTH_REQUEST_BYTES};
 use providers::oauth::grant::{parse_scopes, provider_error_code, GrantedToken, MAX_SCOPE_COUNT};
@@ -150,11 +150,38 @@ fn callback_accepts_only_the_registered_native_scheme() {
         .expect("native callback");
     assert_eq!(
         outcome,
-        CallbackOutcome::Authorized(Callback { state: "abc".to_owned(), code: "xyz".to_owned() })
+        CallbackOutcome::Authorized(Callback {
+            kind: ProviderKind::GitLab,
+            state: "abc".to_owned(),
+            code: "xyz".to_owned()
+        })
     );
     let denied = parse_callback("dev.gitvane.app://oauth/gitlab?state=abc&error=access_denied")
         .expect("denied callback");
-    assert_eq!(denied, CallbackOutcome::Denied { state: "abc".to_owned() });
+    assert_eq!(
+        denied,
+        CallbackOutcome::Denied { kind: ProviderKind::GitLab, state: "abc".to_owned() }
+    );
+}
+
+#[test]
+fn github_callback_path_is_recognized_and_carries_the_github_kind() {
+    let outcome = parse_callback("dev.gitvane.app://oauth/github?state=abc&code=xyz")
+        .expect("native github callback");
+    assert_eq!(
+        outcome,
+        CallbackOutcome::Authorized(Callback {
+            kind: ProviderKind::GitHub,
+            state: "abc".to_owned(),
+            code: "xyz".to_owned()
+        })
+    );
+    let denied = parse_callback("dev.gitvane.app://oauth/github?state=abc&error=access_denied")
+        .expect("denied github callback");
+    assert_eq!(
+        denied,
+        CallbackOutcome::Denied { kind: ProviderKind::GitHub, state: "abc".to_owned() }
+    );
 }
 
 #[test]
@@ -165,8 +192,9 @@ fn callback_rejects_foreign_duplicate_and_credential_bearing_urls() {
         "",
         "not-a-url",
         "https://gitvane.dev/oauth/gitlab?state=abc&code=xyz",
-        "dev.gitvane.app://oauth/github?state=abc&code=xyz",
+        "dev.gitvane.app://oauth/bitbucket?state=abc&code=xyz",
         "dev.gitvane.app://callback/gitlab?state=abc&code=xyz",
+        "dev.gitvane.app://callback/github?state=abc&code=xyz",
         "dev.gitvane.app://oauth/gitlab?code=xyz",
         "dev.gitvane.app://oauth/gitlab?state=abc",
         "dev.gitvane.app://oauth/gitlab?state=abc&code=xyz#token=leak",
@@ -176,9 +204,11 @@ fn callback_rejects_foreign_duplicate_and_credential_bearing_urls() {
         "dev.gitvane.app://oauth/gitlab?state=abc&code=",
         "dev.gitvane.app://oauth/gitlab?state=a b&code=xyz",
         "dev.gitvane.app://oauth/gitlab?state=a&state=b&code=xyz",
+        "dev.gitvane.app://oauth/github?code=xyz",
+        "dev.gitvane.app://oauth/github?state=abc",
         oversized.as_str(),
     ];
-    assert_eq!(rejected.len(), 15);
+    assert_eq!(rejected.len(), 18);
     for raw in rejected {
         assert!(parse_callback(raw).is_err(), "callback accepted: {raw}");
     }
@@ -188,6 +218,13 @@ fn callback_rejects_foreign_duplicate_and_credential_bearing_urls() {
 fn redirect_uri_matches_the_bundle_identifier() {
     assert_eq!(GITLAB_REDIRECT_URI, "dev.gitvane.app://oauth/gitlab");
     let outcome = parse_callback(&format!("{GITLAB_REDIRECT_URI}?state=abc&code=xyz"));
+    assert!(outcome.is_ok());
+}
+
+#[test]
+fn github_redirect_uri_matches_the_registered_callback_path() {
+    assert_eq!(GITHUB_REDIRECT_URI, "dev.gitvane.app://oauth/github");
+    let outcome = parse_callback(&format!("{GITHUB_REDIRECT_URI}?state=abc&code=xyz"));
     assert!(outcome.is_ok());
 }
 

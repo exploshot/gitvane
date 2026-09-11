@@ -583,6 +583,39 @@ async fn cancelling_a_device_attempt_is_final() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wellformed_github_browser_callback_never_completes_a_device_attempt() {
+    let harness = {
+        let clock = FakeClock::new();
+        let sleeper = FakeSleeper::new(&clock, false);
+        configure();
+        let transport = ScriptedTransport::repeating(
+            vec![device_authorization(900, 5)],
+            json!({ "error": "authorization_pending" }),
+        );
+        let opener = RecordingOpener::new(false);
+        let sink = RecordingSink::new();
+        let registry = Arc::new(SignInRegistry::new(
+            Arc::clone(&transport) as Arc<dyn HttpTransport>,
+            Arc::clone(&opener) as Arc<dyn BrowserOpener>,
+            Arc::clone(&sleeper) as Arc<dyn Sleeper>,
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            Arc::clone(&sink) as Arc<dyn SignInSink>,
+        ));
+        Harness { registry, transport, opener, sleeper, sink }
+    };
+    let started =
+        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+    settle(&harness.registry, &started.attempt_id, |status| status.user_code.is_some()).await;
+
+    let callback = "dev.gitvane.app://oauth/github?state=whatever-a-browser-sent&code=xyz";
+    assert!(harness.registry.deliver_callback(callback).await.is_err());
+
+    let status = harness.registry.status(&started.attempt_id).await.unwrap();
+    assert_eq!(status.state, ProviderSignInState::Waiting);
+    assert!(harness.sink.completions().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pkce_flow_binds_the_verifier_to_the_published_challenge() {
     let clock = FakeClock::new();
     let harness = harness(

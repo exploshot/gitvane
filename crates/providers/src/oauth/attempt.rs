@@ -366,16 +366,16 @@ impl SignInRegistry {
 
     pub async fn deliver_callback(&self, raw: &str) -> Result<()> {
         let outcome = super::code::parse_callback(raw)?;
-        let delivered = match &outcome {
-            CallbackOutcome::Authorized(callback) => callback.state.clone(),
-            CallbackOutcome::Denied { state } => state.clone(),
+        let (kind, delivered) = match &outcome {
+            CallbackOutcome::Authorized(callback) => (callback.kind, callback.state.clone()),
+            CallbackOutcome::Denied { kind, state } => (*kind, state.clone()),
         };
         let attempts: Vec<Arc<Attempt>> = self
             .attempts
             .lock()
             .await
             .values()
-            .filter(|attempt| attempt.kind == ProviderKind::GitLab)
+            .filter(|attempt| attempt.kind == kind)
             .map(Arc::clone)
             .collect();
         for attempt in attempts {

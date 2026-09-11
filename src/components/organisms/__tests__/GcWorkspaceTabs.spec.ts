@@ -506,6 +506,50 @@ describe('GcWorkspaceTabs reorder', () => {
     expect(workspace.tabs.map((tab) => tab.id)).toEqual(order)
   })
 
+  it('ignores a rect for an element carrying a data-tab-id that names no open tab', async () => {
+    const { wrapper, workspace } = setup()
+    const [first, second, third] = workspace.tabs.map((tab) => tab.id)
+    const rectsById: Record<string, { left: number; width: number }> = {
+      [first]: { left: 0, width: 100 },
+      [second]: { left: 100, width: 100 },
+      [third]: { left: 200, width: 100 },
+    }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const rect = rectsById[this.dataset.tabId ?? '']
+      return new DOMRect(rect?.left ?? 0, 0, rect?.width ?? 0, 0)
+    })
+    const rogue = document.createElement('div')
+    rogue.dataset.tabId = 'not-a-real-tab'
+    wrapper.get(`[data-tab-id="${first}"]`).element.parentElement?.appendChild(rogue)
+
+    wrapper.get(`[data-tab-id="${first}"]`).element.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, clientX: 50, clientY: 0, bubbles: true, cancelable: true }),
+    )
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 310, clientY: 0, bubbles: true }))
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+    await flushPromises()
+
+    expect(workspace.tabs.map((tab) => tab.id)).toEqual([second, third, first])
+  })
+
+  it('detaches window pointer listeners on unmount mid-drag', async () => {
+    const { wrapper, workspace } = setup()
+    const [first] = workspace.tabs.map((tab) => tab.id)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 0))
+    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener')
+
+    wrapper.get(`[data-tab-id="${first}"]`).element.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, clientX: 50, clientY: 0, bubbles: true, cancelable: true }),
+    )
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 310, clientY: 0, bubbles: true }))
+
+    wrapper.unmount()
+
+    expect(removeEventListenerSpy).toHaveBeenCalledWith('pointermove', expect.any(Function))
+    expect(removeEventListenerSpy).toHaveBeenCalledWith('pointerup', expect.any(Function))
+    expect(removeEventListenerSpy).toHaveBeenCalledWith('pointercancel', expect.any(Function))
+  })
+
   it('close and click still work while the drag affordances are wired up', async () => {
     const { wrapper, workspace } = setup()
     const activeBefore = workspace.activeTabId

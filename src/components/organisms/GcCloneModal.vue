@@ -5,7 +5,7 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcCloneProgress from '@/components/molecules/GcCloneProgress.vue'
-import { CLONE_MODAL_COPY } from '@/constants/clone'
+import { CLONE_MODAL_COPY, CLONE_TAB_LABELS, CLONE_TABS } from '@/constants/clone'
 import {
   isCloneDestinationCandidate, isCloneUrlCandidate, REMOTE_CLONE_COPY as remoteCopy, remoteCloneErrorMessage,
 } from '@/constants/remoteClone'
@@ -83,18 +83,12 @@ defineExpose({ show, close })
     <div class="flex w-gc-320 max-w-full min-w-0 flex-col gap-gc-16" data-ui="clone-modal.body">
       <div role="tablist" :aria-label="CLONE_MODAL_COPY.title" class="flex gap-gc-4 border-b border-bd">
         <button
-          type="button" role="tab" :aria-selected="tab === 'local'" data-ui="clone-modal.tab-local"
+          v-for="tabId in CLONE_TABS" :key="tabId"
+          type="button" role="tab" :aria-selected="tab === tabId" :data-ui="`clone-modal.tab-${tabId}`"
           class="px-gc-12 py-gc-6 text-gc-12_5 font-semibold text-tx2 aria-selected:border-b-2 aria-selected:border-ac aria-selected:text-tx"
-          @click="selectTab('local')"
+          @click="selectTab(tabId)"
         >
-          {{ CLONE_MODAL_COPY.tabLocal }}
-        </button>
-        <button
-          type="button" role="tab" :aria-selected="tab === 'remote'" data-ui="clone-modal.tab-remote"
-          class="px-gc-12 py-gc-6 text-gc-12_5 font-semibold text-tx2 aria-selected:border-b-2 aria-selected:border-ac aria-selected:text-tx"
-          @click="selectTab('remote')"
-        >
-          {{ CLONE_MODAL_COPY.tabRemote }}
+          {{ CLONE_TAB_LABELS[tabId] }}
         </button>
       </div>
 

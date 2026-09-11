@@ -14,3 +14,8 @@ export const CLONE_MODAL_COPY = {
   remoteNoSession: 'Connect to a remote host before cloning to it.',
   remoteConnectAction: 'Connect a remote host',
 } as const
+
+export const CLONE_TAB_LABELS: Record<CloneTab, string> = {
+  local: CLONE_MODAL_COPY.tabLocal,
+  remote: CLONE_MODAL_COPY.tabRemote,
+}

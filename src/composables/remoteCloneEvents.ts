@@ -1,6 +1,5 @@
 import { CLONE_FAILURES, CLONE_STAGES, REMOTE_CLONE_PROTOCOL_VERSION } from '@/constants/remoteClone'
-import type { CloneFailureWire, CloneStageWire } from '@/constants/remoteClone'
-import type { CloneProgressFrame } from '@/types/generated/bindings'
+import type { CloneFailure, CloneProgressFrame, CloneStage } from '@/types/generated/bindings'
 
 // see NGG-285/remote_protocol.rs:9-11: opaque identifiers are 16-128 bytes
 // of [A-Za-z0-9_-]; a request-id sequence is a positive decimal with no
@@ -23,7 +22,7 @@ function isNonNegativeInteger(value: unknown): value is number {
 
 function isCloneProgressUpdateFrame(value: unknown): boolean {
   if (!record(value) || !keys(value, ['stage', 'completedUnits', 'totalUnits'])) return false
-  if (typeof value.stage !== 'string' || !CLONE_STAGES.includes(value.stage as CloneStageWire)) return false
+  if (typeof value.stage !== 'string' || !CLONE_STAGES.includes(value.stage as CloneStage)) return false
   if (!isNonNegativeInteger(value.completedUnits)) return false
   if (value.totalUnits === null) return true
   return isNonNegativeInteger(value.totalUnits) && value.totalUnits >= value.completedUnits
@@ -38,7 +37,7 @@ function isCloneCompletionFrame(value: unknown): boolean {
   }
   if (value.type === 'failed') {
     return keys(value, ['type', 'failure', 'detail'])
-      && typeof value.failure === 'string' && CLONE_FAILURES.includes(value.failure as CloneFailureWire)
+      && typeof value.failure === 'string' && CLONE_FAILURES.includes(value.failure as CloneFailure)
       && (value.detail === null || typeof value.detail === 'string')
   }
   return false

@@ -3,9 +3,8 @@ import { defineStore } from 'pinia'
 import {
   REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE, REMOTE_CLONE_DEFAULT_DEPTH_MODE, REMOTE_CLONE_SCHEMA_VERSION,
 } from '@/constants/remoteClone'
-import type { CloneFailureWire, CloneStageWire } from '@/constants/remoteClone'
 import { commands } from '@/types/generated/bindings'
-import type { CloneProgressFrame, IpcError, RemoteCloneRequest } from '@/types/generated/bindings'
+import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError, RemoteCloneRequest } from '@/types/generated/bindings'
 
 export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded' | 'cancelled' | 'failed'
 
@@ -18,11 +17,11 @@ export interface CloneJobRecord {
   url: string
   destination: string
   status: CloneJobStatus
-  stage: CloneStageWire | null
+  stage: CloneStage | null
   completedUnits: number
   totalUnits: number | null
   headOid: string | null
-  failure: CloneFailureWire | null
+  failure: CloneFailure | null
   failureDetail: string | null
   lastSequence: number
 }
@@ -122,10 +121,6 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         job.failure = completion.failure
         job.failureDetail = completion.detail
       }
-    },
-    forgetJob(jobId: string): void {
-      delete this.jobs[jobId]
-      delete this.cancelling[jobId]
     },
   },
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -97,21 +97,29 @@ function closeTab(tabId: TabId): void {
 function tabRects(): TabDragRect[] {
   const strip = stripRef.value
   if (strip === null) return []
-  return Array.from(strip.querySelectorAll<HTMLElement>('[data-tab-id]')).map((element) => {
+  const rects: TabDragRect[] = []
+  for (const element of strip.querySelectorAll<HTMLElement>('[data-tab-id]')) {
+    const candidate = element.dataset.tabId
+    if (candidate === undefined || workspace.tabFor(candidate) === null) continue
     const rect = element.getBoundingClientRect()
-    return { id: element.dataset.tabId as TabId, left: rect.left, width: rect.width }
-  })
+    rects.push({ id: candidate, left: rect.left, width: rect.width })
+  }
+  return rects
 }
 
 function onWindowPointerMove(event: PointerEvent): void {
   drag.move(event.clientX, event.clientY)
 }
 
-function onWindowPointerUp(): void {
-  const result = drag.end()
+function detachWindowDragListeners(): void {
   window.removeEventListener('pointermove', onWindowPointerMove)
   window.removeEventListener('pointerup', onWindowPointerUp)
   window.removeEventListener('pointercancel', onWindowPointerUp)
+}
+
+function onWindowPointerUp(): void {
+  const result = drag.end()
+  detachWindowDragListeners()
   if (result !== null) workspace.moveTab(result.id, result.toIndex)
 }
 
@@ -121,6 +129,8 @@ function onTabDragStart(tabId: TabId, event: PointerEvent): void {
   window.addEventListener('pointerup', onWindowPointerUp)
   window.addEventListener('pointercancel', onWindowPointerUp)
 }
+
+onBeforeUnmount(detachWindowDragListeners)
 
 function moveTabByDelta(tabId: TabId, delta: number): void {
   const fromIndex = tabs.value.findIndex((tab) => tab.id === tabId)

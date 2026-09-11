@@ -1,4 +1,4 @@
-import type { CloneCredentialMode, CloneDepthMode, RemoteCloneFailureCode } from '@/types/generated/bindings'
+import type { CloneCredentialMode, CloneDepthMode, CloneFailure, CloneStage, RemoteCloneFailureCode } from '@/types/generated/bindings'
 
 // see NGG-285: mirrors crates/shared-types/src/remote_clone.rs, keep in sync.
 export const REMOTE_CLONE_SCHEMA_VERSION = 1
@@ -12,17 +12,12 @@ export const REMOTE_CLONE_LIMITS = {
   destinationBytes: 4096,
 } as const
 
-export type CloneStageWire = 'starting' | 'counting' | 'compressing' | 'receiving' | 'resolving' | 'checkingOut'
-export type CloneFailureWire =
-  | 'destinationRefused' | 'destinationConflict' | 'authenticationRejected'
-  | 'hostUnreachable' | 'gitFailed' | 'daemonRefused'
-
-export const CLONE_STAGES: readonly CloneStageWire[] =
+export const CLONE_STAGES: readonly CloneStage[] =
   ['starting', 'counting', 'compressing', 'receiving', 'resolving', 'checkingOut']
-export const CLONE_FAILURES: readonly CloneFailureWire[] =
+export const CLONE_FAILURES: readonly CloneFailure[] =
   ['destinationRefused', 'destinationConflict', 'authenticationRejected', 'hostUnreachable', 'gitFailed', 'daemonRefused']
 
-export const REMOTE_CLONE_STAGE_COPY: Record<CloneStageWire, string> = {
+export const REMOTE_CLONE_STAGE_COPY: Record<CloneStage, string> = {
   starting: 'Starting…',
   counting: 'Counting objects…',
   compressing: 'Compressing objects…',
@@ -31,7 +26,7 @@ export const REMOTE_CLONE_STAGE_COPY: Record<CloneStageWire, string> = {
   checkingOut: 'Checking out files…',
 }
 
-export const REMOTE_CLONE_FAILURE_COPY: Record<CloneFailureWire, string> = {
+export const REMOTE_CLONE_FAILURE_COPY: Record<CloneFailure, string> = {
   destinationRefused: 'The destination path was refused by the remote host.',
   destinationConflict: 'Something already exists at that destination on the remote host.',
   authenticationRejected: 'The remote host rejected the clone credentials.',

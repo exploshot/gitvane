@@ -22,3 +22,4 @@ tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
+tempfile = { workspace = true }

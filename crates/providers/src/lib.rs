@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+pub mod accounts;
 pub mod contract;
 pub mod feedback;
 pub mod github;

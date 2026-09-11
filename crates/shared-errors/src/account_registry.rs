@@ -32,4 +32,8 @@ pub enum AccountRegistryRejection {
     RemoteUrlInvalidSegment,
     #[error("remote repository url exceeds its byte limit")]
     RemoteUrlTooLarge,
+    #[error("no enabled account is configured for tool '{tool}'")]
+    NoEligibleAccount { tool: &'static str },
+    #[error("profile directory for account {account} would escape the configured root")]
+    ProfileDirectoryEscapesRoot { account: String },
 }

@@ -1,3 +1,11 @@
+pub mod account_registry;
+
+pub use account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountSelection,
+    AccountToolKind, RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
+    ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION,
+};
+
 pub mod agent_lease;
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};

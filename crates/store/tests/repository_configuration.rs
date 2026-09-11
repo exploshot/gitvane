@@ -222,7 +222,7 @@ fn migration_from_schema_eight_preserves_rows_and_adds_an_empty_configuration_ta
             .value(),
         store::SCHEMA_VERSION
     );
-    assert_eq!(store::SCHEMA_VERSION, SCHEMA_WITH_CONFIGURATION);
+    assert!(store::SCHEMA_VERSION >= SCHEMA_WITH_CONFIGURATION);
     assert_eq!(store::REPOSITORY_CONFIGURATION_TABLE.name(), CONFIGURATION_TABLE_NAME);
 
     let _ = std::fs::remove_file(&path);

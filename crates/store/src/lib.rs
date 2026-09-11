@@ -6,6 +6,7 @@ pub use commit_index::{
     COMMIT_INDEX_MAX_CHUNK, COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE,
 };
 
+mod account_registry;
 mod authorized_repository;
 mod cache_retention;
 mod commit_graph;
@@ -77,6 +78,13 @@ pub use repository_configuration::{
     REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES, REPOSITORY_CONFIGURATION_TABLE_LIMIT,
 };
 pub use schema::{repository_configuration_identity, REPOSITORY_CONFIGURATION_TABLE};
+
+pub use account_registry::{
+    clear_account_registry, get_account_registry, put_account_registry,
+    ACCOUNT_REGISTRY_CURRENT_KEY, ACCOUNT_REGISTRY_ENCODING_VERSION,
+    ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES, ACCOUNT_REGISTRY_TABLE_LIMIT,
+};
+pub use schema::ACCOUNT_REGISTRY_TABLE;
 
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::schema as sql_schema;

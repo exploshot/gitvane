@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -157,8 +157,11 @@ pub const REMOTE_DEPLOYMENT_CONSENT_TABLE: TableDefinition<&str, &[u8]> =
 pub const REPOSITORY_CONFIGURATION_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("repository_configuration_v1");
 
+pub const ACCOUNT_REGISTRY_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("account_registry_v1");
+
 // Tables ensure_schema_version (db.rs) unconditionally opens. See NGG-277.
-pub fn durable_table_registry() -> [&'static str; 12] {
+pub fn durable_table_registry() -> [&'static str; 13] {
     [
         META_TABLE.name(),
         COMMIT_GRAPH_CACHE_TABLE.name(),
@@ -172,6 +175,7 @@ pub fn durable_table_registry() -> [&'static str; 12] {
         AUTHORIZED_REPOSITORY_TABLE.name(),
         REMOTE_DEPLOYMENT_CONSENT_TABLE.name(),
         REPOSITORY_CONFIGURATION_TABLE.name(),
+        ACCOUNT_REGISTRY_TABLE.name(),
     ]
 }
 

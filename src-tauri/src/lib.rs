@@ -103,6 +103,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::save_worktree_view_state,
             ipc::get_repository_configuration,
             ipc::put_repository_configuration,
+            ipc::get_account_registry,
+            ipc::put_account_registry,
             ipc::get_app_settings,
             ipc::save_app_settings,
             ipc::get_workspace_session,

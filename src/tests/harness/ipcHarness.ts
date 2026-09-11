@@ -119,6 +119,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   saveWorktreeViewState: notFixtured('saveWorktreeViewState'),
   getRepositoryConfiguration: notFixtured('getRepositoryConfiguration'),
   putRepositoryConfiguration: notFixtured('putRepositoryConfiguration'),
+  getAccountRegistry: notFixtured('getAccountRegistry'),
+  putAccountRegistry: notFixtured('putAccountRegistry'),
   getAppSettings: notFixtured('getAppSettings'),
   saveAppSettings: notFixtured('saveAppSettings'),
   getWorkspaceSession: notFixtured('getWorkspaceSession'),

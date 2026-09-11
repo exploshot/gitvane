@@ -145,7 +145,7 @@ fn migration_from_schema_seven_preserves_rows_and_adds_an_empty_consent_table() 
             .value(),
         store::SCHEMA_VERSION
     );
-    assert_eq!(store::SCHEMA_VERSION, SCHEMA_WITH_CONSENT);
+    assert!(store::SCHEMA_VERSION >= SCHEMA_WITH_CONSENT);
     assert_eq!(store::REMOTE_DEPLOYMENT_CONSENT_TABLE.name(), "remote_deployment_consent_v1");
 
     let _ = std::fs::remove_file(&path);

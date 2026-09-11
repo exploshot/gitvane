@@ -10,18 +10,18 @@ use dispatch::{
     run_repository_transport, GitOperationKind, GrantSource,
 };
 use shared_types::{
-    AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
-    BranchRef, BranchRenameRequest, CheckoutOutcome, CheckoutRequest, CommitIdentity, CommitNode,
-    CommitOutcome, CommitRange, CommitRequest, ConflictResolution, DestructiveOperation,
-    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget,
-    FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
-    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
-    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
-    PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration, RepositoryEndpoint,
-    RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity, SubmoduleInspection,
-    SubmoduleListing, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    AccountRegistry, AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest,
+    BranchDeleteRequest, BranchRef, BranchRenameRequest, CheckoutOutcome, CheckoutRequest,
+    CommitIdentity, CommitNode, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
+    DestructiveOperation, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
+    DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter,
+    HistoryEdit, HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress,
+    MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
+    PullRequest, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
+    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
+    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity,
+    SubmoduleInspection, SubmoduleListing, TagCreateOutcome, TagCreateRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
@@ -806,6 +806,27 @@ fn write_repository_configuration(
 ) -> shared_errors::Result<()> {
     let identity = store::repository_configuration_identity(std::path::Path::new(repo_path))?;
     store::put_repository_configuration(store, &identity, configuration)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_account_registry(
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<AccountRegistry, IpcError> {
+    match store::get_account_registry(store_handle.inner().as_ref())? {
+        Some(registry) => Ok(registry),
+        None => Ok(AccountRegistry::empty()),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn put_account_registry(
+    registry: AccountRegistry,
+    store_handle: State<'_, Arc<store::StoreHandle>>,
+) -> Result<(), IpcError> {
+    store::put_account_registry(store_handle.inner().as_ref(), &registry)?;
+    Ok(())
 }
 
 #[tauri::command]

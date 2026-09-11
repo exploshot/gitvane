@@ -61,6 +61,7 @@ pub enum IpcErrorCode {
     SshConfig,
     RemoteDirectory,
     RepositoryConfiguration,
+    AccountRegistry,
     Unknown,
 }
 
@@ -156,6 +157,7 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::RepositoryConfiguration { .. } => {
                 IpcErrorCode::RepositoryConfiguration
             }
+            shared_errors::Error::AccountRegistry { .. } => IpcErrorCode::AccountRegistry,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message, remote_connect: None }

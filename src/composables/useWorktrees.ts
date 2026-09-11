@@ -8,7 +8,7 @@ export const IPC_ERROR_CODES = [
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
   'agent_lease_not_found', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory',
   'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
-  'workdir_file_replaced', 'repository_configuration',
+  'workdir_file_replaced', 'repository_configuration', 'account_registry',
   'credential', 'transport', 'checkout', 'commit', 'push_non_fast_forward', 'push_rejected',
   'graph_cursor', 'job_cancelled', 'job_not_found', 'scheduler_saturated', 'view_state_recovery',
   'working_file_stale', 'working_file_unsupported', 'working_file_published', 'working_file',

@@ -1,4 +1,5 @@
 import type {
+  AccountRegistry,
   AgentWorktreeLease,
   AppSettings,
   ApplicationIdentity,
@@ -297,6 +298,10 @@ export const fixtures: Record<string, () => unknown> = {
     layers: [], unreadableCount: 0,
   }),
   put_repository_configuration: (): null => null,
+  get_account_registry: (): AccountRegistry => ({
+    schemaVersion: 1, accounts: [], globalSelections: [], repositoryOverrides: [],
+  }),
+  put_account_registry: (): null => null,
   get_app_settings: (): AppSettings => ({
     general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
   }),

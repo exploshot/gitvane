@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::TokenTree;
 use syn::visit::Visit;
-use syn::{Block, Expr, File, Signature};
+use syn::{Block, Expr, File, FnArg, Pat, Signature, Type};
 
 const REGISTRATION_MODULE: &str = "src/lib.rs";
 const REGISTRATION_MACRO: &str = "collect_commands";
@@ -81,10 +81,12 @@ const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 13] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 14] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
+    // see NGG-291
+    ("../crates/workspace-runtime/src/clone_operation.rs", "run_clone_job"),
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "break_lease"),
     // see NGG-243
@@ -307,11 +309,20 @@ struct EngineScan {
     chokepoint_sites: usize,
     calls: BTreeSet<String>,
     dispatches: bool,
+    engine_bindings: BTreeSet<String>,
 }
 
 impl EngineScan {
     fn of_block(block: &Block) -> Self {
         let mut scan = Self::default();
+        scan.visit_block(block);
+        scan
+    }
+
+    // see NGG-291
+    fn of_body(signature: &Signature, block: &Block) -> Self {
+        let mut scan =
+            Self { engine_bindings: engine_typed_parameters(signature), ..Self::default() };
         scan.visit_block(block);
         scan
     }
@@ -326,6 +337,32 @@ impl EngineScan {
         let mut scan = Self::default();
         scan.visit_expr(argument);
         scan
+    }
+}
+
+// see NGG-291
+fn engine_typed_parameters(signature: &Signature) -> BTreeSet<String> {
+    signature
+        .inputs
+        .iter()
+        .filter_map(|input| match input {
+            FnArg::Typed(pat_type) => Some(pat_type),
+            FnArg::Receiver(_) => None,
+        })
+        .filter_map(|pat_type| {
+            let Pat::Ident(pat_ident) = pat_type.pat.as_ref() else { return None };
+            is_direct_engine_type(pat_type.ty.as_ref()).then(|| pat_ident.ident.to_string())
+        })
+        .collect()
+}
+
+fn is_direct_engine_type(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(reference) => is_direct_engine_type(reference.elem.as_ref()),
+        Type::Path(type_path) => {
+            type_path.path.segments.first().is_some_and(|segment| segment.ident == GIT_ENGINE)
+        }
+        _ => false,
     }
 }
 
@@ -360,8 +397,22 @@ impl<'ast> Visit<'ast> for EngineScan {
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         self.calls.insert(call.method.to_string());
+        if let Some(name) = receiver_binding(&call.receiver) {
+            if self.engine_bindings.contains(&name) {
+                self.engine_sites += 1;
+            }
+        }
         syn::visit::visit_expr_method_call(self, call);
     }
+}
+
+// see NGG-291
+fn receiver_binding(receiver: &Expr) -> Option<String> {
+    let Expr::Path(path) = receiver else { return None };
+    if path.path.segments.len() != 1 {
+        return None;
+    }
+    path.path.segments.first().map(|segment| segment.ident.to_string())
 }
 
 #[derive(Default)]
@@ -378,9 +429,9 @@ struct ModuleScan<'a> {
 }
 
 impl ModuleScan<'_> {
-    fn record(&mut self, name: String, block: &Block) {
+    fn record(&mut self, name: String, signature: &Signature, block: &Block) {
         *self.library.definitions.entry(name.clone()).or_insert(0) += 1;
-        let scan = EngineScan::of_block(block);
+        let scan = EngineScan::of_body(signature, block);
         self.library.chokepoint_sites += scan.chokepoint_sites;
         if scan.engine_sites == 0 {
             return;
@@ -398,14 +449,14 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
         if is_test_only(&function.attrs) {
             return;
         }
-        self.record(function.sig.ident.to_string(), &function.block);
+        self.record(function.sig.ident.to_string(), &function.sig, &function.block);
     }
 
     fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
         if is_test_only(&function.attrs) {
             return;
         }
-        self.record(function.sig.ident.to_string(), &function.block);
+        self.record(function.sig.ident.to_string(), &function.sig, &function.block);
     }
 
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {

@@ -153,7 +153,7 @@ async fn a_refused_redirect_never_surfaces_the_redirect_response_body() {
     ]);
     let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
     let outcome = adapter.job_log(&github_identity(), "77", None).await;
-    let error = outcome.err().expect("a cross-host redirect must be refused");
+    let error = outcome.expect_err("a cross-host redirect must be refused");
     let rendered_display = format!("{error}");
     let rendered_debug = format!("{error:?}");
     assert!(

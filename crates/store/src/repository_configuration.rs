@@ -65,11 +65,13 @@ pub fn put_repository_configuration(
         let mut table = transaction
             .open_table(REPOSITORY_CONFIGURATION_TABLE)
             .map_err(configuration_error("open_table"))?;
-        if table.len().map_err(configuration_error("len"))? >= REPOSITORY_CONFIGURATION_TABLE_LIMIT
-        {
-            return Err(invalid(TABLE_OVER_LIMIT));
-        }
-        if table.get(key.as_str()).map_err(configuration_error("get"))?.is_none() {
+        let key_exists = table.get(key.as_str()).map_err(configuration_error("get"))?.is_some();
+        if !key_exists {
+            if table.len().map_err(configuration_error("len"))?
+                >= REPOSITORY_CONFIGURATION_TABLE_LIMIT
+            {
+                return Err(invalid(TABLE_OVER_LIMIT));
+            }
             let mut existing = 0usize;
             for entry in table.range(prefix.as_str()..).map_err(configuration_error("range"))? {
                 let (stored, _) = entry.map_err(configuration_error("read"))?;

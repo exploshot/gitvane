@@ -108,6 +108,60 @@ fn writing_the_same_scope_twice_replaces_the_layer_rather_than_adding_one() {
 }
 
 #[test]
+fn updating_an_existing_key_at_the_table_cap_succeeds_but_a_new_key_is_refused() {
+    let path = scratch_path("table-cap");
+    let database = store::open_or_create(&path).unwrap();
+    store::put_repository_configuration(
+        &database,
+        IDENTITY_A,
+        &configuration(ConfigurationScope::Repository, "first"),
+    )
+    .unwrap_or_else(|error| panic!("seeding the existing row failed: {error}"));
+
+    let write = database.begin_write().unwrap();
+    {
+        let mut table = write.open_table(store::REPOSITORY_CONFIGURATION_TABLE).unwrap();
+        for filler in 1..store::REPOSITORY_CONFIGURATION_TABLE_LIMIT {
+            let key = format!("filler-{filler}\u{1f}repository");
+            table.insert(key.as_str(), b"".as_slice()).unwrap();
+        }
+    }
+    write.commit().unwrap();
+
+    let read = database.begin_read().unwrap();
+    let population = read.open_table(store::REPOSITORY_CONFIGURATION_TABLE).unwrap().len().unwrap();
+    assert_eq!(population, store::REPOSITORY_CONFIGURATION_TABLE_LIMIT);
+    drop(read);
+
+    store::put_repository_configuration(
+        &database,
+        IDENTITY_A,
+        &configuration(ConfigurationScope::Repository, "second"),
+    )
+    .unwrap_or_else(|error| panic!("updating the existing row at the cap failed: {error}"));
+    let loaded =
+        store::get_repository_configuration(&database, IDENTITY_A, &ConfigurationScope::Repository)
+            .unwrap_or_else(|error| panic!("reading configuration failed: {error}"))
+            .unwrap_or_else(|| panic!("the updated row was absent"));
+    assert_eq!(loaded.rules()[0].value, "second");
+
+    let refused = store::put_repository_configuration(
+        &database,
+        IDENTITY_B,
+        &configuration(ConfigurationScope::Repository, "third"),
+    );
+    match refused {
+        Err(shared_errors::Error::Store { operation, detail, .. }) => {
+            assert_eq!(operation, "repository_configuration_validation");
+            assert!(detail.contains("row limit"), "unexpected refusal detail: {detail}");
+        }
+        other => panic!("inserting a new key at the table cap must be refused, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn listing_returns_every_scope_of_one_repository_and_nothing_of_another() {
     let path = scratch_path("list-by-scope");
     let database = store::open_or_create(&path).unwrap();

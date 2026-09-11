@@ -61,6 +61,9 @@ const READ_POST_COMMIT_FAULT: &str =
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
     "provider job log redirect location is missing or malformed";
+const UNTRUSTED_REDIRECT_HOST: &str =
+    "provider job log redirect targets a host outside the trusted allowlist";
+const GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX: &str = ".blob.core.windows.net";
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -309,7 +312,7 @@ impl ApiClient {
         // see NGG-202: GitHub job logs 302 to a signed, non-origin-fixed URL.
         if classify_status(response.status, &response.headers) == Some(ConnectionFailure::Redirect)
         {
-            let target = redirect_target(&response.headers)?;
+            let target = redirect_target(self.scope().instance().kind(), &response.headers)?;
             let redirected = self
                 .transport
                 .send(unauthenticated_get(&target))
@@ -554,7 +557,7 @@ fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
     }
 }
 
-fn redirect_target(headers: &HeaderMap) -> Result<Url> {
+fn redirect_target(provider: ProviderKind, headers: &HeaderMap) -> Result<Url> {
     let location = headers
         .get(LOCATION)
         .and_then(|value| value.to_str().ok())
@@ -564,13 +567,25 @@ fn redirect_target(headers: &HeaderMap) -> Result<Url> {
     }
     let url = Url::parse(location).map_err(|_| invalid(MALFORMED_REDIRECT_LOCATION))?;
     if url.scheme() != origin::HTTPS_SCHEME
-        || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
     {
         return Err(invalid(MALFORMED_REDIRECT_LOCATION));
     }
+    let Some(host) = url.host_str() else {
+        return Err(invalid(MALFORMED_REDIRECT_LOCATION));
+    };
+    if !allowed_redirect_host(provider, &host.to_ascii_lowercase()) {
+        return Err(invalid(UNTRUSTED_REDIRECT_HOST));
+    }
     Ok(url)
+}
+
+fn allowed_redirect_host(provider: ProviderKind, host: &str) -> bool {
+    match provider {
+        ProviderKind::GitHub => host.ends_with(GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX),
+        ProviderKind::GitLab => false,
+    }
 }
 
 fn unauthenticated_get(url: &Url) -> Request {

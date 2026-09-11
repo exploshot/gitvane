@@ -4,28 +4,49 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 
+import { REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
+import { REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
+import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
-const mocks = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  listen: vi.fn(), unlisten: vi.fn(), registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(),
+  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
+}))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: mocks.listen }) }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { registerWindow: mocks.registerWindow, connect: mocks.connect, closeWindow: mocks.closeWindow } }))
+vi.mock('@/types/generated/bindings', () => ({
+  commands: {
+    registerWindow: mocks.registerWindow, connect: mocks.connect, closeWindow: mocks.closeWindow,
+    startRemoteClone: mocks.startRemoteClone, cancelRemoteClone: mocks.cancelRemoteClone,
+  },
+}))
 
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
 const GRANT = 'grant_12345678901'
 const ENDPOINT = `remote://${SESSION.length}-${SESSION}-${INCARNATION}/${GRANT}`
-let callback: (event: { payload: unknown }) => void
+const JOB = 'clone-job-fixture-one'
+let callbacks: Map<string, (event: { payload: unknown }) => void>
 let wrapper: VueWrapper | undefined
 
-function emit(payload: unknown): void { callback({ payload }) }
+function emit(name: string, payload: unknown): void { callbacks.get(name)?.({ payload }) }
 
 function setup() {
   const pinia = createPinia()
   const store = useRemoteConnectionsStore(pinia)
+  const clones = useRemoteCloneStore(pinia)
   wrapper = mount(defineComponent({ setup() { useRemoteConnectionsWindow(); return () => null } }), { global: { plugins: [pinia] } })
-  return { store }
+  return { store, clones }
+}
+
+function seedCloneJob(clones: ReturnType<typeof useRemoteCloneStore>): void {
+  clones.jobs[JOB] = {
+    jobId: JOB, sessionId: SESSION, incarnation: INCARNATION, url: 'https://example.com/org/repo.git',
+    destination: '/srv/repo', status: 'starting', stage: null, completedUnits: 0, totalUnits: null,
+    headOid: null, failure: null, failureDetail: null, lastSequence: 0,
+  }
 }
 
 beforeEach(() => {
@@ -38,8 +59,14 @@ beforeEach(() => {
     },
   })
   mocks.closeWindow.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  mocks.startRemoteClone.mockReset()
+  mocks.cancelRemoteClone.mockReset()
   mocks.unlisten.mockReset()
-  mocks.listen.mockReset().mockImplementation((_name, handler) => { callback = handler; return Promise.resolve(mocks.unlisten) })
+  callbacks = new Map()
+  mocks.listen.mockReset().mockImplementation((name, handler) => {
+    callbacks.set(name, handler)
+    return Promise.resolve(mocks.unlisten)
+  })
 })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks() })
 
@@ -56,13 +83,13 @@ describe('useRemoteConnectionsWindow', () => {
     await flushPromises()
     await store.connect({ host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'gitvane' })
     expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'connected' })
-    emit({
+    emit(REMOTE_EVENT_NAME, {
       schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
       event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
     })
     await flushPromises()
     expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
-    emit({ not: 'a valid event' })
+    emit(REMOTE_EVENT_NAME, { not: 'a valid event' })
     await flushPromises()
     expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'invalidated', kind: 'changed' })
   })
@@ -71,7 +98,7 @@ describe('useRemoteConnectionsWindow', () => {
     const { store } = setup()
     await flushPromises()
     await store.connect({ host: 'box-96core', user: '', port: 22, path: '/home/ada/project', label: 'gitvane' })
-    emit({
+    emit(REMOTE_EVENT_NAME, {
       schemaVersion: 1, endpoint: ENDPOINT, sessionId: SESSION, incarnation: INCARNATION,
       event: { type: 'disconnected', reason: 'transportLost' },
     })
@@ -80,13 +107,33 @@ describe('useRemoteConnectionsWindow', () => {
     expect(health).toEqual({ status: 'disconnected', reason: 'transportLost' })
   })
 
+  it('subscribes to the clone-progress event and applies a valid frame while dropping an invalid one', async () => {
+    const { clones } = setup()
+    await flushPromises()
+    seedCloneJob(clones)
+    expect(mocks.listen).toHaveBeenCalledWith(REMOTE_CLONE_PROGRESS_EVENT, expect.any(Function))
+    emit(REMOTE_CLONE_PROGRESS_EVENT, { not: 'a valid frame' })
+    await flushPromises()
+    expect(clones.jobFor(JOB)?.status).toBe('starting')
+    emit(REMOTE_CLONE_PROGRESS_EVENT, {
+      jsonrpc: '2.0', protocolVersion: 2, method: 'clone.progress',
+      sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
+      update: { kind: 'progress', value: { stage: 'counting', completedUnits: 5, totalUnits: 10 } },
+    })
+    await flushPromises()
+    const job = clones.jobFor(JOB)
+    expect(job?.status).toBe('running')
+    expect(job?.stage).toBe('counting')
+    expect(job?.completedUnits).toBe(5)
+  })
+
   it('closes the window and releases the listener on unmount', async () => {
     setup()
     await flushPromises()
     wrapper!.unmount()
     wrapper = undefined
     await flushPromises()
-    expect(mocks.unlisten).toHaveBeenCalledTimes(1)
+    expect(mocks.unlisten).toHaveBeenCalledTimes(2)
     expect(mocks.closeWindow).toHaveBeenCalledTimes(1)
   })
 })

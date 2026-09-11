@@ -252,7 +252,7 @@ fn migration_from_schema_nine_preserves_rows_and_adds_an_empty_registry_table() 
             .value(),
         store::SCHEMA_VERSION
     );
-    assert!(store::SCHEMA_VERSION >= SCHEMA_WITH_REGISTRY);
+    const { assert!(store::SCHEMA_VERSION >= SCHEMA_WITH_REGISTRY) };
     assert_eq!(store::ACCOUNT_REGISTRY_TABLE.name(), REGISTRY_TABLE_NAME);
 
     let _ = std::fs::remove_file(&path);

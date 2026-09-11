@@ -133,6 +133,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   closeWindow: notFixtured('closeWindow'),
   listSshConfigHosts: notFixtured('listSshConfigHosts'),
   listRemoteDirectory: notFixtured('listRemoteDirectory'),
+  startRemoteClone: notFixtured('startRemoteClone'),
+  cancelRemoteClone: notFixtured('cancelRemoteClone'),
   prepareRemoteDeploymentConsent: notFixtured('prepareRemoteDeploymentConsent'),
   grantRemoteDeploymentConsent: notFixtured('grantRemoteDeploymentConsent'),
   revokeRemoteDeploymentConsent: notFixtured('revokeRemoteDeploymentConsent'),

@@ -4,6 +4,8 @@ import type {
   ApplicationIdentity,
   BranchRef,
   CheckoutOutcome,
+  CloneCancelOutcome,
+  CloneStartOutcome,
   CommitNode,
   CommitOutcome,
   CommitRange,
@@ -318,6 +320,8 @@ export const fixtures: Record<string, () => unknown> = {
   list_remote_directory: (): RemoteDirectoryListing => ({
     schemaVersion: 0, path: '', entries: [], truncated: false,
   }),
+  start_remote_clone: (): CloneStartOutcome => ({ jobId: '', destination: '' }),
+  cancel_remote_clone: (): CloneCancelOutcome => ({ jobId: '', accepted: false }),
   prepare_remote_deployment_consent: (): RemoteDeploymentConsentRequest => ({
     schemaVersion: 0, host: '', user: null, port: 0, remoteStagingPath: '',
     remoteExecutableName: '', remoteRuntimePath: '', artifacts: [],

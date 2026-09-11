@@ -5,7 +5,7 @@ import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, Repo
 export const IPC_ERROR_CODES = [
   'repo', 'git', 'diff', 'staging', 'rebase', 'conflict', 'worktree',
   'store', 'migration', 'provider', 'agent', 'ipc', 'validation', 'unknown',
-  'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
+  'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
   'agent_lease_not_found', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory',
   'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced', 'repository_configuration',

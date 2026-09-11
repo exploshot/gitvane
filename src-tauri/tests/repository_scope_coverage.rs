@@ -45,6 +45,7 @@ const SCOPED_COMMAND_FLOOR: usize = 61;
 const READ_REGISTRY_COMMANDS: usize = 26;
 const TYPED_READ_COMMANDS: usize = 22;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
+const MUTATION_REGISTRY_COMMANDS: usize = 31;
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
@@ -75,8 +76,9 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 6] = [
 const CONNECT_COMMAND: &str = "connect";
 const LIST_REMOTE_DIRECTORY_COMMAND: &str = "list_remote_directory";
 const REMOTE_HOST_SPECS_COMMAND: &str = "remote_host_specs";
-const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 3] =
-    [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND, REMOTE_HOST_SPECS_COMMAND];
+// see NGG-193: remote_host_specs carries no path-bearing field (host/port/
+// user only), so it stays out of the path-payload classification triad.
+const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 2] = [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND];
 const REMOTE_HOST_PAYLOAD_COMMAND_FLOOR: usize = 1;
 const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
@@ -1670,7 +1672,11 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
         })
         .flatten()
         .collect();
-    assert_eq!(variants.len(), 27, "mutation registry must contain the reviewed mutation family");
+    assert_eq!(
+        variants.len(),
+        MUTATION_REGISTRY_COMMANDS,
+        "mutation registry must contain the reviewed mutation family"
+    );
     assert!(matches!(functions["dispatch_mutation"].vis, syn::Visibility::Inherited));
     let mut execute = OrderedReadCalls::default();
     execute.visit_block(&functions["execute_mutation"].block);
@@ -1746,13 +1752,13 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
         }
     }
     assert_eq!(operations, variants);
-    assert_eq!(covered.len(), 27);
+    assert_eq!(covered.len(), MUTATION_REGISTRY_COMMANDS);
     covered
 }
 
 #[test]
 fn typed_mutations_preserve_admission_and_mutation_queue() {
-    assert_eq!(verified_mutation_registry_commands().len(), 27);
+    assert_eq!(verified_mutation_registry_commands().len(), MUTATION_REGISTRY_COMMANDS);
     let file = parse("../crates/workspace-runtime/src/mutations.rs");
     let execute = file
         .items

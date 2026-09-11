@@ -58,6 +58,10 @@ const SUBMODULE_MODULES_REMOVE_REASON: &str = "submodule modules directory could
 const SUBMODULE_GITMODULES_FILE: &str = ".gitmodules";
 const SUBMODULE_MODULES_DIR: &str = "modules";
 const SUBMODULE_CONFIG_PREFIX: &str = "submodule.";
+const SUBMODULE_GITMODULES_HEADER_PREFIX: &str = "[submodule \"";
+const SUBMODULE_GITMODULES_HEADER_SUFFIX: &str = "\"]";
+const SUBMODULE_GITMODULES_READ_REASON: &str = "gitmodules file could not be read";
+const SUBMODULE_GITMODULES_WRITE_REASON: &str = "gitmodules file could not be rewritten";
 
 struct Discovery {
     configured: BTreeMap<String, Configured>,
@@ -270,6 +274,8 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
+    // see NGG-193: git2's sync() only overwrites an existing config entry.
+    submodule.init(false).map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
     submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))
 }
 
@@ -324,7 +330,33 @@ fn remove_gitmodules_section(workdir: &Path, name: &str) -> Result<(), Error> {
     for key in keys {
         config.remove(&key).map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
     }
-    Ok(())
+    drop(config);
+    remove_empty_gitmodules_header(&gitmodules_path, name)
+}
+
+// see NGG-193: git2's Config::remove drops a key but leaves an empty header.
+fn remove_empty_gitmodules_header(gitmodules_path: &Path, name: &str) -> Result<(), Error> {
+    let contents = std::fs::read_to_string(gitmodules_path).map_err(|error| Error::Validation {
+        reason: format!("{SUBMODULE_GITMODULES_READ_REASON}: {error}"),
+    })?;
+    let header =
+        format!("{SUBMODULE_GITMODULES_HEADER_PREFIX}{name}{SUBMODULE_GITMODULES_HEADER_SUFFIX}");
+    let mut changed = false;
+    let mut rewritten = String::with_capacity(contents.len());
+    for line in contents.lines() {
+        if line.trim() == header {
+            changed = true;
+            continue;
+        }
+        rewritten.push_str(line);
+        rewritten.push('\n');
+    }
+    if !changed {
+        return Ok(());
+    }
+    std::fs::write(gitmodules_path, rewritten).map_err(|error| Error::Validation {
+        reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
+    })
 }
 
 // see NGG-193: manual deinit sequence; vendored git2 has no deinit binding.

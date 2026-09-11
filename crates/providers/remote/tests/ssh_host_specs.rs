@@ -88,6 +88,7 @@ fn label(error: &SshHostSpecsError) -> &'static str {
         SshHostSpecsError::SupervisorStopped => "supervisor-stopped",
         SshHostSpecsError::MalformedOutput => "malformed-output",
         SshHostSpecsError::UnexpectedExit => "unexpected-exit",
+        SshHostSpecsError::OutputTooLarge => "output-too-large",
     }
 }
 

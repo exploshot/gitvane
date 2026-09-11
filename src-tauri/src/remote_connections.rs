@@ -788,6 +788,9 @@ fn remote_host_specs_message(
         SshHostSpecsError::MalformedOutput => {
             format!("{host} returned CPU and memory specs that could not be understood.")
         }
+        SshHostSpecsError::OutputTooLarge => {
+            format!("{host} returned more CPU and memory spec data than allowed.")
+        }
         SshHostSpecsError::InvalidRequest { .. }
         | SshHostSpecsError::Io { .. }
         | SshHostSpecsError::CleanupTimeout

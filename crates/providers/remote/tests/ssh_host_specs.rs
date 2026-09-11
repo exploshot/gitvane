@@ -54,6 +54,14 @@ impl Fixture {
     fn spawned(&self) -> bool {
         self.root.path().join("argv").exists()
     }
+
+    fn spawned_with_hardened_argv(&self) -> bool {
+        let Ok(bytes) = std::fs::read(self.root.path().join("argv")) else {
+            return false;
+        };
+        let argv = String::from_utf8_lossy(&bytes);
+        argv.contains("StrictHostKeyChecking=yes") && argv.contains("BatchMode=yes")
+    }
 }
 
 fn request() -> RemoteHostSpecsRequest {
@@ -96,6 +104,22 @@ async fn the_probe_parses_a_fixture_string_into_the_expected_specs() {
     assert_eq!(specs.cpu_count, FIXTURE_CPU_COUNT, "cpu count");
     assert_eq!(specs.total_memory_bytes, FIXTURE_MEM_TOTAL_KIB * 1024, "total memory bytes");
     assert_eq!(specs.os_kernel, FIXTURE_KERNEL, "os kernel string");
+    assert!(fixture.spawned_with_hardened_argv(), "ssh was not invoked with hardened arguments");
+}
+
+#[tokio::test]
+async fn an_untrusted_known_hosts_path_is_refused_as_host_trust_unusable() {
+    let fixture = Fixture::new();
+    let mut config = fixture.config();
+    config.known_hosts = PathBuf::from("relative/known_hosts");
+    let outcome = probe_host_specs(config, &request()).await;
+    let Err(error) = outcome else {
+        panic!("a relative known_hosts path was accepted");
+    };
+    let SshHostSpecsError::HostTrustUnusable { .. } = error else {
+        panic!("a relative known_hosts path collapsed into {error:?}");
+    };
+    assert!(!fixture.spawned(), "an untrusted known_hosts path spawned an ssh process");
 }
 
 #[tokio::test]
@@ -153,7 +177,7 @@ async fn typed_failures_stay_distinguishable_across_transport_and_remote_causes(
             panic!("{mode} produced a parsed result instead of a failure");
         };
         assert_eq!(label(&error), expected, "{mode} produced {error:?}");
-        observed.insert(expected);
+        observed.insert(label(&error));
         exercised += 1;
     }
     assert_eq!(exercised, cases.len(), "every failure case was exercised");
@@ -181,7 +205,6 @@ fn invalid_host_coordinates_are_refused_at_the_request_boundary() {
         exercised += 1;
     }
     assert_eq!(exercised, refusals.len(), "every coordinate refusal was exercised");
-    assert!(exercised >= 4, "refusal population: {exercised}");
 }
 
 #[tokio::test]

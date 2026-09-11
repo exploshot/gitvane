@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, Signature, WorktreeAddOptions};
-use shared_errors::Error;
+use shared_errors::{Error, SubmoduleUrlRefusal};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
@@ -91,6 +91,7 @@ const SCP_URL: &str = "git@example.test:org/repo.git";
 const SCP_DISPLAY: &str = "example.test:org/repo.git";
 const RELATIVE_URL: &str = "../sibling.git";
 const UNSUPPORTED_URL: &str = "telnet://example.test/repo.git";
+const REJECTED_URL: &str = "--upload-pack=/tmp/x";
 const SECRET_FRAGMENT: &str = "s3cr3t";
 const USERINFO_MARKER: char = '@';
 const QUERY_MARKER: char = '?';
@@ -1270,6 +1271,91 @@ fn remove_submodule_deletes_relocated_modules_directory() {
     assert!(!gitmodules_text.contains(DELTA_NAME));
     let index = fixture.parent.index().unwrap();
     assert!(index.get_path(Path::new(DELTA_PATH), 0).is_none());
+}
+
+fn assert_url_key_absent(fixture: &Fixture, name: &str) {
+    let key = format!("submodule.{name}.url");
+    assert!(fixture.parent.config().unwrap().get_string(&key).is_err());
+}
+
+#[test]
+fn init_submodule_refuses_rejected_configured_url() {
+    let fixture = Fixture::new();
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, REJECTED_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(200));
+    fixture.commit_parent();
+
+    let result = git_engine::init_submodule(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(
+        matches!(
+            result,
+            Err(Error::SubmoduleUrlUnusable { reason: SubmoduleUrlRefusal::UnsupportedForm, .. })
+        ),
+        "got {result:?}"
+    );
+    assert_url_key_absent(&fixture, ALPHA_NAME);
+}
+
+#[test]
+fn sync_submodule_url_refuses_rejected_configured_url() {
+    let fixture = Fixture::new();
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, REJECTED_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(201));
+    fixture.commit_parent();
+
+    let result = git_engine::sync_submodule_url(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(
+        matches!(
+            result,
+            Err(Error::SubmoduleUrlUnusable { reason: SubmoduleUrlRefusal::UnsupportedForm, .. })
+        ),
+        "got {result:?}"
+    );
+    assert_url_key_absent(&fixture, ALPHA_NAME);
+}
+
+#[test]
+fn update_submodule_to_recorded_commit_refuses_rejected_configured_url() {
+    let fixture = Fixture::new();
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, REJECTED_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(202));
+    fixture.commit_parent();
+
+    let result =
+        git_engine::update_submodule_to_recorded_commit(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(
+        matches!(
+            result,
+            Err(Error::SubmoduleUrlUnusable { reason: SubmoduleUrlRefusal::UnsupportedForm, .. })
+        ),
+        "got {result:?}"
+    );
+    assert_url_key_absent(&fixture, ALPHA_NAME);
+}
+
+#[test]
+fn remove_submodule_refuses_rejected_configured_url() {
+    let fixture = Fixture::new();
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, REJECTED_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(203));
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(
+        matches!(
+            result,
+            Err(Error::SubmoduleUrlUnusable { reason: SubmoduleUrlRefusal::UnsupportedForm, .. })
+        ),
+        "got {result:?}"
+    );
+    assert_url_key_absent(&fixture, ALPHA_NAME);
+    let gitmodules_text =
+        std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    assert!(gitmodules_text.contains(ALPHA_NAME));
 }
 
 fn cancelled_job() -> Error {

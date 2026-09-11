@@ -92,8 +92,11 @@ async fn capture(child: &mut Child, timeout: Duration) -> Result<Captured> {
         let out = tokio::spawn(read_bounded(stdout, STDOUT_LIMIT, "read_host_specs_stdout"));
         let err = tokio::spawn(read_bounded(stderr, STDERR_LIMIT, "read_host_specs_stderr"));
         let status = child.wait().await.map_err(|source| io("wait_ssh_host_specs", source))?;
-        let (stdout, _) = out.await.map_err(|_| Error::SupervisorStopped)??;
-        let (stderr, _) = err.await.map_err(|_| Error::SupervisorStopped)??;
+        let (stdout, stdout_truncated) = out.await.map_err(|_| Error::SupervisorStopped)??;
+        let (stderr, stderr_truncated) = err.await.map_err(|_| Error::SupervisorStopped)??;
+        if stdout_truncated || stderr_truncated {
+            return Err(Error::OutputTooLarge);
+        }
         Ok::<_, Error>(Captured { status, stdout, stderr })
     })
     .await;

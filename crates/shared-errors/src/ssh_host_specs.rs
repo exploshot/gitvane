@@ -26,4 +26,6 @@ pub enum SshHostSpecsError {
     MalformedOutput,
     #[error("remote host specs probe exited with an unexpected status")]
     UnexpectedExit,
+    #[error("remote host specs probe output exceeded its size limit")]
+    OutputTooLarge,
 }

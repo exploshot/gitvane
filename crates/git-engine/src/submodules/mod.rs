@@ -12,7 +12,7 @@ use git2::{
     Config, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree, TreeWalkMode,
     TreeWalkResult,
 };
-use shared_errors::Error;
+use shared_errors::{Error, SubmoduleUrlRefusal};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
@@ -73,6 +73,7 @@ struct Discovery {
 struct Configured {
     name: String,
     url: Option<SubmoduleUrl>,
+    url_refusal: Option<SubmoduleUrlRefusal>,
 }
 
 #[derive(Default)]
@@ -194,6 +195,17 @@ where
     Ok(SubmoduleInspection { entry, checkout })
 }
 
+// see NGG-193: bounds discover() to OPERATION_TIME_BUDGET; no caller cancellation yet.
+fn deadline_checkpoint() -> impl Fn() -> Result<(), Error> {
+    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
+    move || {
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
+        }
+        Ok(())
+    }
+}
+
 // see NGG-193: local metadata only; child clone/checkout is a later slice.
 pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
@@ -201,27 +213,50 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let no_op: &dyn Fn() -> Result<(), Error> = &|| Ok(());
-    let discovery = discover(&repository, &workdir, no_op)?;
-    let name = discovery
-        .configured
-        .get(&exact)
-        .map(|configured| configured.name.clone())
-        .ok_or_else(|| Error::Validation { reason: NOT_CONFIGURED_REASON.to_string() })?;
+    let bounded = deadline_checkpoint();
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
+    let discovery = discover(&repository, &workdir, checkpoint)?;
+    let configured = configured_entry(&discovery, &exact)?;
+    require_usable_url(SUBMODULE_INIT_OPERATION, &exact, configured)?;
     let mut submodule = repository
-        .find_submodule(&name)
+        .find_submodule(&configured.name)
         .map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))?;
     submodule.init(false).map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))
 }
 
-fn configured_name(repository: &Repository, workdir: &Path, path: &str) -> Result<String, Error> {
-    let no_op: &dyn Fn() -> Result<(), Error> = &|| Ok(());
-    let discovery = discover(repository, workdir, no_op)?;
+fn configured_entry<'a>(discovery: &'a Discovery, path: &str) -> Result<&'a Configured, Error> {
     discovery
         .configured
         .get(path)
-        .map(|configured| configured.name.clone())
         .ok_or_else(|| Error::Validation { reason: NOT_CONFIGURED_REASON.to_string() })
+}
+
+// see NGG-193: refuse a side effect libgit2 would drive from a rejected url.
+fn require_usable_url(
+    operation: &'static str,
+    path: &str,
+    configured: &Configured,
+) -> Result<(), Error> {
+    match configured.url_refusal {
+        Some(reason) => {
+            Err(Error::SubmoduleUrlUnusable { operation, path: path.to_string(), reason })
+        }
+        None => Ok(()),
+    }
+}
+
+fn configured_name(
+    repository: &Repository,
+    workdir: &Path,
+    path: &str,
+    operation: &'static str,
+) -> Result<String, Error> {
+    let bounded = deadline_checkpoint();
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
+    let discovery = discover(repository, workdir, checkpoint)?;
+    let configured = configured_entry(&discovery, path)?;
+    require_usable_url(operation, path, configured)?;
+    Ok(configured.name.clone())
 }
 
 // see NGG-193: local .git/config sync only; remote fetch stays out of scope.
@@ -231,7 +266,7 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let name = configured_name(&repository, &workdir, &exact)?;
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_SYNC_OPERATION)?;
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))?;
@@ -245,7 +280,7 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let name = configured_name(&repository, &workdir, &exact)?;
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_UPDATE_OPERATION)?;
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
@@ -299,13 +334,12 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let no_op: &dyn Fn() -> Result<(), Error> = &|| Ok(());
-    let discovery = discover(&repository, &workdir, no_op)?;
-    let name = discovery
-        .configured
-        .get(&exact)
-        .map(|configured| configured.name.clone())
-        .ok_or_else(|| Error::Validation { reason: NOT_CONFIGURED_REASON.to_string() })?;
+    let bounded = deadline_checkpoint();
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
+    let discovery = discover(&repository, &workdir, checkpoint)?;
+    let configured = configured_entry(&discovery, &exact)?;
+    require_usable_url(SUBMODULE_REMOVE_OPERATION, &exact, configured)?;
+    let name = configured.name.clone();
 
     let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
     let mut resolver = Resolver::new(&workdir);
@@ -319,7 +353,8 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         exact.clone(),
     );
     if matches!(entry.presence, SubmodulePresence::Present) {
-        let checkout = open_child(&repository, &workdir, &exact, &entry, &mut resolver, no_op)?;
+        let checkout =
+            open_child(&repository, &workdir, &exact, &entry, &mut resolver, checkpoint)?;
         if let SubmoduleCheckout::Available { dirty, .. } = checkout {
             if !matches!(dirty, SubmoduleDirty::Clean) {
                 return Err(Error::Validation { reason: SUBMODULE_DIRTY_REASON.to_string() });
@@ -447,17 +482,23 @@ fn collect_configured(discovery: &mut Discovery, stanza: gitmodules::RawStanza) 
         discovery.issues.push(issue(Some(path), SubmoduleIssueReason::NameRejected));
         return;
     }
-    let url = match stanza.url {
+    let (url, url_refusal) = match stanza.url {
         Some(raw) => match sanitized_url(&raw) {
-            Ok(url) => Some(url),
+            Ok(url) => (Some(url), None),
             Err(reason) => {
+                let refusal = match reason {
+                    SubmoduleIssueReason::UrlUnsupportedForm => {
+                        SubmoduleUrlRefusal::UnsupportedForm
+                    }
+                    _ => SubmoduleUrlRefusal::Rejected,
+                };
                 discovery.issues.push(issue(Some(path.clone()), reason));
-                None
+                (None, Some(refusal))
             }
         },
-        None => None,
+        None => (None, Some(SubmoduleUrlRefusal::Missing)),
     };
-    discovery.configured.insert(path, Configured { name: stanza.name, url });
+    discovery.configured.insert(path, Configured { name: stanza.name, url, url_refusal });
 }
 
 fn collect_head_gitlinks(

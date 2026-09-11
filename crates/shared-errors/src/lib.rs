@@ -4,6 +4,7 @@ pub mod remote_protocol;
 pub mod repository_configuration;
 pub mod review_anchor;
 pub mod stack;
+pub mod submodule;
 
 pub use account_registry::AccountRegistryRejection;
 pub use remote_clone::RemoteCloneRefusal;
@@ -11,6 +12,7 @@ pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
 pub use stack::StackRejection;
+pub use submodule::SubmoduleUrlRefusal;
 
 use std::path::PathBuf;
 
@@ -256,6 +258,9 @@ pub enum Error {
 
     #[error("repository configuration rejected: {reason}")]
     RepositoryConfiguration { reason: RepositoryConfigurationRejection },
+
+    #[error("submodule '{path}' url is unusable for {operation}: {reason}")]
+    SubmoduleUrlUnusable { operation: &'static str, path: String, reason: SubmoduleUrlRefusal },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

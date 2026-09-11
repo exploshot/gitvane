@@ -74,7 +74,9 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 6] = [
 // grant chokepoint guards; verified against the shared trust anchor below.
 const CONNECT_COMMAND: &str = "connect";
 const LIST_REMOTE_DIRECTORY_COMMAND: &str = "list_remote_directory";
-const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 2] = [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND];
+const REMOTE_HOST_SPECS_COMMAND: &str = "remote_host_specs";
+const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 3] =
+    [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND, REMOTE_HOST_SPECS_COMMAND];
 const REMOTE_HOST_PAYLOAD_COMMAND_FLOOR: usize = 1;
 const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
@@ -995,6 +997,14 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
         directory_calls.contains(REMOTE_TRUST_ANCHOR_FUNCTION),
         "{LIST_REMOTE_DIRECTORY_COMMAND} must call {REMOTE_TRUST_ANCHOR_FUNCTION} directly so \
          every browsed host is checked against the user's own SSH known-hosts store"
+    );
+
+    let (_, specs_block) = &universe.commands[REMOTE_HOST_SPECS_COMMAND];
+    let specs_calls = history_call_names(specs_block);
+    assert!(
+        specs_calls.contains(REMOTE_TRUST_ANCHOR_FUNCTION),
+        "{REMOTE_HOST_SPECS_COMMAND} must call {REMOTE_TRUST_ANCHOR_FUNCTION} directly so every \
+         probed host is checked against the user's own SSH known-hosts store"
     );
 
     let main_source = parse(BINARY_ROOT);

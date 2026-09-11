@@ -153,5 +153,15 @@ async fn a_refused_redirect_never_surfaces_the_redirect_response_body() {
     ]);
     let adapter = GithubAdapter::new(github_client(transport.clone())).unwrap();
     let outcome = adapter.job_log(&github_identity(), "77", None).await;
-    assert!(outcome.is_err(), "the redirect stub body must never reach the caller as data");
+    let error = outcome.err().expect("a cross-host redirect must be refused");
+    let rendered_display = format!("{error}");
+    let rendered_debug = format!("{error:?}");
+    assert!(
+        !rendered_display.contains("redirect_stub"),
+        "redirect body sentinel leaked via Display: {rendered_display}"
+    );
+    assert!(
+        !rendered_debug.contains("redirect_stub"),
+        "redirect body sentinel leaked via Debug: {rendered_debug}"
+    );
 }

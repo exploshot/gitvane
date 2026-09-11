@@ -231,6 +231,7 @@ impl RepositoryScope {
 
     // NGG-293: a git-verified linked worktree of an already-granted
     // repository earns its own scope entry; unrelated paths never do.
+    // An identity already holding a grant keeps its generation and pin.
     pub fn grant_linked_worktree(
         &self,
         common: &Path,
@@ -238,6 +239,9 @@ impl RepositoryScope {
     ) -> shared_errors::Result<()> {
         let identity = RepositoryIdentity::from_directory(worktree_path)
             .map_err(|_| refuse_repository(worktree_path))?;
+        if self.lookup(&identity)?.is_some() {
+            return Ok(());
+        }
         let text = worktree_path.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
         })?;

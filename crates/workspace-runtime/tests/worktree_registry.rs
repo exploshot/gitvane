@@ -134,6 +134,67 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
 }
 
 #[tokio::test]
+async fn linked_worktree_state_reads_never_invalidate_a_concurrent_admission() {
+    let (_root, path, scope, scheduler) = fixture();
+    macro_rules! mutate {
+        ($op:expr) => {
+            execute_mutation(scope.clone(), &scheduler, path.clone(), $op, None).await
+        };
+    }
+    macro_rules! read {
+        ($op:expr) => {
+            execute_read(
+                scope.clone(),
+                &scheduler,
+                ReadServices::default(),
+                path.clone(),
+                $op,
+                None,
+            )
+            .await
+        };
+    }
+    let created = mutate!(MutationOperation::AddWorktree {
+        name: "linked".into(),
+        worktree_path: "linked".into(),
+        branch_name: "topic".into()
+    })
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+
+    let main_admission = scope.admit(&path).unwrap();
+    let canonical_main = path.canonicalize().unwrap();
+    read!(ReadOperation::WorktreeState {
+        worktree_path: canonical_main.to_str().unwrap().to_string()
+    })
+    .unwrap();
+    scope.validate_repository_admission(&main_admission).unwrap();
+
+    read!(ReadOperation::WorktreeState { worktree_path: created.worktree.path.clone() })
+        .unwrap()
+        .into_get_worktree_state()
+        .unwrap();
+    let linked_admission = scope.admit(std::path::Path::new(&created.worktree.path)).unwrap();
+
+    let state =
+        read!(ReadOperation::WorktreeState { worktree_path: created.worktree.path.clone() })
+            .unwrap()
+            .into_get_worktree_state()
+            .unwrap();
+    scope.validate_repository_admission(&linked_admission).unwrap();
+    scope.validate_repository_admission(&main_admission).unwrap();
+
+    read!(ReadOperation::WorktreeState { worktree_path: created.worktree.path.clone() }).unwrap();
+    scope.validate_repository_admission(&linked_admission).unwrap();
+
+    let linked_identity =
+        repository_identity_from_directory(std::path::Path::new(&created.worktree.path)).unwrap();
+    let entry = scope.lookup(&linked_identity).unwrap().unwrap();
+    assert_eq!(entry.canonical, std::path::Path::new(&state.worktree.path));
+}
+
+#[tokio::test]
 async fn submodule_reads_preserve_explicit_job_and_missing_checkout_state() {
     let (_root, path, scope, scheduler) = fixture();
     std::fs::write(

@@ -571,10 +571,12 @@ fn dispatch_read(
         ReadOperation::WorktreeState { worktree_path } => {
             let state = git_engine::get_worktree_state(path, &worktree_path)?;
             if !state.worktree.prunable {
-                authority.scope.grant_linked_worktree(
-                    authority.admission.common(),
-                    Path::new(&worktree_path),
-                )?;
+                let resolved = Path::new(&state.worktree.path);
+                if resolved != authority.admission.canonical() {
+                    authority
+                        .scope
+                        .grant_linked_worktree(authority.admission.common(), resolved)?;
+                }
             }
             Ok(ReadResult::WorktreeState(state))
         }

@@ -1,0 +1,28 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+import GcExplorerWorktreeBadge from '@/components/atoms/GcExplorerWorktreeBadge.vue'
+import { EXPLORER_COPY } from '@/constants/explorer'
+
+enableAutoUnmount(afterEach)
+
+describe('worktree badge missing state', () => {
+  it('renders the missing copy and takes priority over an unknown dirty count', () => {
+    const wrapper = mount(GcExplorerWorktreeBadge, {
+      props: { path: '/worktree', dirtyCount: null, missing: true },
+    })
+    expect(wrapper.text()).toBe(EXPLORER_COPY.missing)
+    expect(wrapper.attributes('title')).toBe(`/worktree · ${EXPLORER_COPY.missing}`)
+  })
+  it('renders the compact missing marker instead of the ellipsis', () => {
+    const wrapper = mount(GcExplorerWorktreeBadge, {
+      props: { path: '/worktree', dirtyCount: null, missing: true, compact: true },
+    })
+    expect(wrapper.text()).toBe('✕')
+  })
+  it('falls back to status-unavailable copy when not missing', () => {
+    const wrapper = mount(GcExplorerWorktreeBadge, {
+      props: { path: '/worktree', dirtyCount: null, missing: false },
+    })
+    expect(wrapper.text()).toBe(EXPLORER_COPY.statusUnknown)
+  })
+})

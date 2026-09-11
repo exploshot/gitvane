@@ -68,7 +68,7 @@ export function useWorktreeInspection() {
     selectedPath.value = nextPath
     error.value = null
     fileLoading.value = true
-    if (row.value === undefined || row.value.state === null || row.value.error !== null) {
+    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable) {
       error.value = row.value?.error ?? { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
       fileLoading.value = false
       files.value = []
@@ -121,7 +121,7 @@ export function useWorktreeInspection() {
     if (!retain) { entries.value = []; files.value = []; if (!preserve) selectedPath.value = null }
     error.value = null
     listLoading.value = true
-    if (row.value === undefined || row.value.state === null || row.value.error !== null) {
+    if (row.value === undefined || row.value.state === null || row.value.error !== null || row.value.state.worktree.prunable) {
       error.value = row.value?.error ?? { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
       listLoading.value = false
       return

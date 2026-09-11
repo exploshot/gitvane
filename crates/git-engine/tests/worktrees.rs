@@ -343,6 +343,36 @@ fn prune_worktrees_removes_prunable_worktree_metadata() {
 }
 
 #[test]
+fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
+    let fixture = build_fixture("deleted-not-pruned");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+    )
+    .expect("worktree must be created");
+    assert!(!added.worktree.prunable, "a freshly added worktree must not be prunable");
+    std::fs::remove_dir_all(worktree_path(&fixture, PRUNABLE_WORKTREE_PATH))
+        .expect("worktree directory must be removable");
+
+    let state = git_engine::get_worktree_state(repo_path(&fixture), &added.worktree.path)
+        .expect("a deleted-but-registered worktree must still report a typed state");
+    assert!(state.worktree.prunable, "the worktree must now be reported as prunable");
+    assert!(!state.is_current, "a deleted worktree must not be reported as current");
+    assert!(state.status.head.is_none(), "a missing worktree must not report a head ref");
+    assert!(state.status.head_sha.is_none(), "a missing worktree must not report a head sha");
+    assert!(state.status.entries.is_empty(), "a missing worktree must not report status entries");
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+}
+
+#[test]
 fn worktree_paths_reject_traversal_and_absolute_escapes() {
     let fixture = build_fixture("path-validation");
 

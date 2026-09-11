@@ -13,6 +13,7 @@ export const EXPLORER_COPY = {
   providerUnknown: 'Provider unknown',
   remoteDetailsUnavailable: 'Remote URL and host are not available from the core yet.',
   statusUnknown: 'Status unavailable',
+  missing: 'Worktree missing',
   inspectUnloaded: 'View changes',
   clean: 'Clean',
   inspect: (path: string) => `Inspect worktree: ${path}`,

@@ -41,6 +41,7 @@ pub enum GrantSource {
     HostConfiguration,
     UserDialog,
     RestoredGrant,
+    LinkedWorktree,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +227,26 @@ impl RepositoryScope {
 
     pub fn granted_repository_identities(&self) -> shared_errors::Result<Vec<String>> {
         Ok(self.list()?.into_iter().map(|(identity, _)| identity.as_str().to_owned()).collect())
+    }
+
+    // NGG-293: a git-verified linked worktree of an already-granted
+    // repository earns its own scope entry; unrelated paths never do.
+    pub fn grant_linked_worktree(
+        &self,
+        common: &Path,
+        worktree_path: &Path,
+    ) -> shared_errors::Result<()> {
+        let identity = RepositoryIdentity::from_directory(worktree_path)
+            .map_err(|_| refuse_repository(worktree_path))?;
+        let text = worktree_path.to_str().ok_or_else(|| shared_errors::Error::Validation {
+            reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
+        })?;
+        let worktree_common =
+            git_engine::repository_identity(text).map_err(|_| refuse_repository(worktree_path))?;
+        if worktree_common != common {
+            return Err(refuse_repository(worktree_path));
+        }
+        self.grant_repository_identity(identity, worktree_path, GrantSource::LinkedWorktree)
     }
 
     fn authorize_repository(&self, path: &Path) -> shared_errors::Result<AuthorizedGrant> {

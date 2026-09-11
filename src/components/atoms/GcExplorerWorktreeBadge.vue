@@ -3,8 +3,8 @@ import { computed } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { EXPLORER_COPY } from '@/constants/explorer'
 
-const props = defineProps<{ path: string; dirtyCount: number | null; compact?: boolean; unloaded?: boolean }>()
-const status = computed(() => props.dirtyCount === null ? props.unloaded ? EXPLORER_COPY.inspectUnloaded : EXPLORER_COPY.statusUnknown : props.dirtyCount === 0 ? EXPLORER_COPY.clean : EXPLORER_COPY.changed(props.dirtyCount))
+const props = defineProps<{ path: string; dirtyCount: number | null; compact?: boolean; unloaded?: boolean; missing?: boolean }>()
+const status = computed(() => props.missing ? EXPLORER_COPY.missing : props.dirtyCount === null ? props.unloaded ? EXPLORER_COPY.inspectUnloaded : EXPLORER_COPY.statusUnknown : props.dirtyCount === 0 ? EXPLORER_COPY.clean : EXPLORER_COPY.changed(props.dirtyCount))
 const emit = defineEmits<{ inspect: [path: string] }>()
 </script>
 
@@ -20,6 +20,6 @@ const emit = defineEmits<{ inspect: [path: string] }>()
     @click="emit('inspect', props.path)"
   >
     <GcIcon name="worktree" size="branch" />
-    <span>{{ compact ? dirtyCount === null ? '…' : dirtyCount === 0 ? '✓' : dirtyCount : status }}</span>
+    <span>{{ compact ? missing ? '✕' : dirtyCount === null ? '…' : dirtyCount === 0 ? '✓' : dirtyCount : status }}</span>
   </button>
 </template>

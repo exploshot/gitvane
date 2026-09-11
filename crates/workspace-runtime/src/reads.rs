@@ -2,7 +2,7 @@ use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
 use shared_types::{MergeConflict, RebasePlan, RebaseRecoveryListing};
 use shared_types::{SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -569,7 +569,14 @@ fn dispatch_read(
 
         ReadOperation::Worktrees {} => git_engine::list_worktrees(path).map(ReadResult::Worktrees),
         ReadOperation::WorktreeState { worktree_path } => {
-            git_engine::get_worktree_state(path, &worktree_path).map(ReadResult::WorktreeState)
+            let state = git_engine::get_worktree_state(path, &worktree_path)?;
+            if !state.worktree.prunable {
+                authority.scope.grant_linked_worktree(
+                    authority.admission.common(),
+                    Path::new(&worktree_path),
+                )?;
+            }
+            Ok(ReadResult::WorktreeState(state))
         }
         ReadOperation::Submodules {} => {
             git_engine::list_submodules(path, checkpoint).map(ReadResult::Submodules)

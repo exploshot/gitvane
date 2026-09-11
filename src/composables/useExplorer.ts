@@ -16,6 +16,7 @@ export interface ExplorerRemote {
 export interface ExplorerWorktree {
   row: WorktreeRow
   dirtyCount: number | null
+  missing: boolean
 }
 
 export function explorerDirtyCount(status: RepositoryStatus): number {
@@ -49,11 +50,15 @@ export function useExplorer() {
     ? new Set(groups.value.flatMap((group) => group.entries.map((entry) => entry.path))).size
     : null)
   const trees = computed<ExplorerWorktree[]>(() => worktreeLoadState.value === 'ready'
-    ? worktreeRows.value.map((row) => ({
-      row,
-      dirtyCount: row.state === null ? null
-        : row.state.isCurrent ? workingChanges.value : explorerDirtyCount(row.state.status),
-    }))
+    ? worktreeRows.value.map((row) => {
+      const missing = row.state !== null && row.state.worktree.prunable
+      return {
+        row,
+        missing,
+        dirtyCount: missing || row.state === null ? null
+          : row.state.isCurrent ? workingChanges.value : explorerDirtyCount(row.state.status),
+      }
+    })
     : [])
   function treesForBranch(name: string): ExplorerWorktree[] {
     return trees.value.filter(({ row }) => row.worktree.branchName === name)

@@ -313,7 +313,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
                   <GcIcon v-if="tree.row.state?.isCurrent" name="check" size="branch" />
                 </GcExplorerAction>
                 <p :title="tree.row.worktree.path" class="truncate pl-gc-22 pr-gc-4 text-gc-10 text-tx3">{{ tree.row.worktree.path }}</p>
-                <GcExplorerWorktreeBadge :path="tree.row.worktree.path" :dirty-count="tree.dirtyCount" class="ml-gc-22" @inspect="emit('inspectWorktree', $event)" />
+                <GcExplorerWorktreeBadge :path="tree.row.worktree.path" :dirty-count="tree.dirtyCount" :missing="tree.missing" class="ml-gc-22" @inspect="emit('inspectWorktree', $event)" />
                 <p v-if="tree.row.error" role="status" class="break-words px-gc-8 text-gc-10 text-red">{{ tree.row.error.message }}</p>
               </div>
             </GcContextMenu>

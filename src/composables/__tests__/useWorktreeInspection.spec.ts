@@ -72,6 +72,16 @@ describe('worktree inspection', () => {
     expect(getWorktreeState).not.toHaveBeenCalled()
     expect(inspection.error.value?.code).toBe('worktree')
   })
+  it('refuses a prunable worktree before IPC', async () => {
+    const { store, inspection } = setup()
+    const prunableTree = { ...tree, prunable: true }
+    store.worktreeRows[0].worktree = prunableTree
+    store.worktreeRows[0].state = { ...row().state!, worktree: prunableTree }
+    await inspection.inspect('/worktree')
+    expect(listDiffFiles).not.toHaveBeenCalled()
+    expect(getWorktreeState).not.toHaveBeenCalled()
+    expect(inspection.error.value?.code).toBe('worktree')
+  })
   it.each(['reload', 'removed', 'close'] as const)('rejects stale results after %s', async action => {
     const { store, inspection } = setup()
     const pending = deferred()

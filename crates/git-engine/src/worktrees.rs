@@ -329,10 +329,25 @@ fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeS
         Some(current_path) => paths_match(worktree_path, current_path)?,
         None => false,
     };
+    let record = worktree_record(worktree)?;
+    // NGG-293: a pruned/moved worktree directory yields a typed empty
+    // status instead of a raw open failure surfacing to the caller.
+    if record.prunable {
+        return Ok(WorktreeState { worktree: record, is_current, status: unavailable_status() });
+    }
     let path = path_as_string(worktree_path, STATE_OPERATION)?;
     let status = get_repository_status(&path)?;
 
-    Ok(WorktreeState { worktree: worktree_record(worktree)?, is_current, status })
+    Ok(WorktreeState { worktree: record, is_current, status })
+}
+
+fn unavailable_status() -> shared_types::RepositoryStatus {
+    shared_types::RepositoryStatus {
+        head: None,
+        head_sha: None,
+        detached: false,
+        entries: Vec::new(),
+    }
 }
 
 fn worktree_record(worktree: &GitWorktree) -> Result<Worktree, Error> {
@@ -423,7 +438,17 @@ fn resolve_worktree_path(
             ));
         }
 
-        let canonical_input = canonicalize_path(input_path, operation)?;
+        // NGG-293: a registered worktree whose directory was deleted
+        // (not yet pruned) cannot canonicalize; fall back to its raw path.
+        let Some(canonical_input) = canonicalize_or_missing(input_path, operation)? else {
+            let is_registered = worktree_records(repo)?
+                .iter()
+                .any(|worktree| worktree.prunable && worktree.path == input);
+            if !is_registered {
+                return Err(invalid_worktree(operation, "no worktree matches the requested path"));
+            }
+            return Ok(input_path.to_path_buf());
+        };
         if path_as_string(&canonical_input, operation)? != input {
             return Err(invalid_worktree(operation, "worktree record path must be canonical"));
         }
@@ -510,8 +535,23 @@ fn canonicalize_path(path: &Path, operation: &'static str) -> Result<PathBuf, Er
     path.canonicalize().map_err(|err| worktree_err(operation, &err.to_string()))
 }
 
+// NGG-293: a worktree directory that no longer exists cannot canonicalize;
+// its identity then falls back to the raw path git2 recorded for it.
+fn canonicalize_or_missing(path: &Path, operation: &'static str) -> Result<Option<PathBuf>, Error> {
+    match path.canonicalize() {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(worktree_err(operation, &err.to_string())),
+    }
+}
+
 fn paths_match(first: &Path, second: &Path) -> Result<bool, Error> {
-    Ok(canonicalize_path(first, FIND_OPERATION)? == canonicalize_path(second, FIND_OPERATION)?)
+    let first_canonical = canonicalize_or_missing(first, FIND_OPERATION)?;
+    let second_canonical = canonicalize_or_missing(second, FIND_OPERATION)?;
+    match (first_canonical, second_canonical) {
+        (Some(first), Some(second)) => Ok(first == second),
+        _ => Ok(first == second),
+    }
 }
 
 fn path_as_string(path: &Path, operation: &'static str) -> Result<String, Error> {

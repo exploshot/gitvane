@@ -3,6 +3,7 @@ missing_root_exit=90
 git_failure_exit=128
 stall_seconds=30
 linger_seconds=1
+reap_poll_seconds=0.01
 unset_marker='<unset>'
 
 destination=
@@ -88,8 +89,12 @@ linger)
 	mkdir -p "$destination/objects/pack"
 	printf 'fixture' >"$destination/objects/pack/marker"
 	printf 'remote: Counting objects: 100%% (120/120), done.\r' >&2
-	: >"$root/child-exiting"
-	sleep "$linger_seconds" &
+	shim_pid=$$
+	(
+		while kill -0 "$shim_pid" 2>/dev/null; do sleep "$reap_poll_seconds"; done
+		: >"$root/child-exited"
+		sleep "$linger_seconds"
+	) &
 	exit 0
 	;;
 *)

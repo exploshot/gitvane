@@ -27,7 +27,7 @@ const CLONE_SUBCOMMAND: &str = "clone";
 const PROGRESS_FLAG: &str = "--progress";
 const ARGUMENT_TERMINATOR: &str = "--";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
-const CHILD_EXITING_MARKER: &str = "child-exiting";
+const CHILD_EXITED_MARKER: &str = "child-exited";
 const MARKER_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const HEX_OID_LENGTH: usize = 40;
 const EXPECTED_STAGE_COUNT: usize = 6;
@@ -304,21 +304,21 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
 fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
     let fixture = Fixture::new("linger");
     let destination = fixture.destination_path();
-    let marker = fixture.root_path().join(CHILD_EXITING_MARKER);
+    let marker = fixture.root_path().join(CHILD_EXITED_MARKER);
     let process = fixture.process();
     let cancel = process.cancel_handle();
-    let mut stages: Vec<CloneStage> = Vec::new();
     let started = Instant::now();
     let deadline = started + CANCEL_DEADLINE;
-    let completion = process
-        .run(|update| {
-            stages.push(update.stage);
-            if update.stage == CloneStage::Counting {
-                wait_for_marker(&marker, deadline);
-                cancel.cancel();
-            }
-        })
-        .unwrap();
+    // see NGG-285 (F6): the shim writes the marker only after its own pid
+    // is reaped, so it appears strictly after drive() records a success;
+    // a watcher thread cancels so on_progress never blocks that reap.
+    let watcher = std::thread::spawn(move || {
+        wait_for_marker(&marker, deadline);
+        cancel.cancel();
+    });
+    let mut stages: Vec<CloneStage> = Vec::new();
+    let completion = process.run(|update| stages.push(update.stage)).unwrap();
+    watcher.join().unwrap();
 
     match completion {
         CloneCompletion::Succeeded { head_oid, destination: reported } => {

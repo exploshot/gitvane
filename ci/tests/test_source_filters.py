@@ -1,4 +1,5 @@
 import ast
+import json
 import os
 from pathlib import Path
 import re
@@ -73,6 +74,27 @@ class SourceFilters(unittest.TestCase):
         for text in samples:
             with self.subTest(text=text), self.assertRaises(AssertionError):
                 self.read_array(text, r'const SOURCE_IGNORE = (\[[^\]]*\])')
+
+
+class FrontendSourceCoverage(unittest.TestCase):
+    def imported_directories(self):
+        tsconfig = json.loads((ROOT / 'tsconfig.json').read_text())
+        directories = {entry.split('/', 1)[0] for entry in tsconfig['include'] if '/' in entry}
+        vite_text = (ROOT / 'vite.config.ts').read_text()
+        directories.update(re.findall(r"new URL\('\./([^/']+)", vite_text))
+        for block in re.findall(r'include:\s*\[([^\]]*)\]', vite_text):
+            for item in re.findall(r"'([^']+)'", block):
+                if '/' in item:
+                    directories.add(item.split('/', 1)[0])
+        return directories
+
+    def test_frontend_import_directories_are_covered_by_the_dagger_globs(self):
+        directories = self.imported_directories()
+        self.assertGreater(len(directories), 0)
+        frontend = SourceFilters().ci_array('FRONTEND_SOURCE') + SourceFilters().ci_array('FRONTEND_TEST_SOURCE')
+        for directory in sorted(directories):
+            covered = any(entry == directory or entry.startswith(directory + '/') for entry in frontend)
+            self.assertTrue(covered, directory)
 
 
 class MountedSourceFilters(unittest.TestCase):

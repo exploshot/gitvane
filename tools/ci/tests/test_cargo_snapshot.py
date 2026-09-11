@@ -1,12 +1,16 @@
+import ast
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
+REPO_ROOT = SCRIPT.parents[2]
 FAKE_CARGO = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 root = pathlib.Path.cwd()
@@ -388,3 +392,31 @@ class CargoSnapshotTests(unittest.TestCase):
         self.run_cargo(arguments=single)
         self.assertEqual(artifact.read_text(), 'version A')
         self.assertEqual(self.clean_count(), 3)
+
+
+class SourceRootsCoverWorkspaceMembers(unittest.TestCase):
+    def source_roots(self):
+        text = SCRIPT.read_text()
+        match = re.search(r'SOURCE_ROOTS = (\(.*?\))', text, re.DOTALL)
+        self.assertIsNotNone(match, 'SOURCE_ROOTS literal not found in cargo_snapshot.py')
+        roots = ast.literal_eval(match.group(1))
+        self.assertGreater(len(roots), 0)
+        return roots
+
+    def workspace_members(self):
+        manifest = tomllib.loads((REPO_ROOT / 'Cargo.toml').read_text())
+        members = manifest['workspace']['members']
+        self.assertGreater(len(members), 0)
+        expanded = []
+        for member in members:
+            matches = sorted(REPO_ROOT.glob(member)) if '*' in member else [REPO_ROOT / member]
+            expanded.extend(path.relative_to(REPO_ROOT).as_posix() for path in matches)
+        self.assertGreater(len(expanded), 0)
+        return expanded
+
+    def test_every_workspace_member_is_covered_by_a_source_root(self):
+        members = self.workspace_members()
+        roots = self.source_roots()
+        for member in members:
+            covered = any(member == root or member.startswith(root + '/') for root in roots)
+            self.assertTrue(covered, member)

@@ -13,6 +13,9 @@ import {
   REPOSITORY_TAB_KIND,
   REVIEW_TAB_KIND,
   SINGLE_TAB_REMOVAL,
+  TAB_MOVE_INDEX_OFFSET,
+  TAB_MOVE_INSERT_DELETE_COUNT,
+  TAB_MOVE_MIN_INDEX,
   TAB_SEQUENCE_STEP,
   WORKSPACE_TAB_ID_PREFIX,
 } from '@/constants/workspace'
@@ -276,6 +279,18 @@ export const useWorkspaceStore = defineStore('workspace', {
       const record = this.commitDrafts[key]
       if (record === undefined || record.repoPath !== repoPath || record.revision !== revision) return false
       delete this.commitDrafts[key]
+      return true
+    },
+    // see NGG-136: bounds-clamped reorder; persists via the same tabs
+    // array the session watcher already snapshots in order.
+    moveTab(id: TabId, toIndex: number): boolean {
+      const fromIndex = this.tabs.findIndex((tab) => tab.id === id)
+      if (fromIndex === NO_TAB_INDEX) return false
+      const clampedIndex = Math.min(Math.max(toIndex, TAB_MOVE_MIN_INDEX), this.tabs.length - TAB_MOVE_INDEX_OFFSET)
+      if (clampedIndex === fromIndex) return true
+      const [moved] = this.tabs.splice(fromIndex, SINGLE_TAB_REMOVAL)
+      if (moved === undefined) return false
+      this.tabs.splice(clampedIndex, TAB_MOVE_INSERT_DELETE_COUNT, moved)
       return true
     },
     closeTab(id: TabId): TabId | null {

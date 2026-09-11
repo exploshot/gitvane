@@ -1,23 +1,30 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import type { TabDragRect } from '@/composables/useWorkspaceTabDrag'
+import { useWorkspaceTabDrag } from '@/composables/useWorkspaceTabDrag'
 import {
   DASHBOARD_TAB_ICON,
   NEW_TAB_ICON,
+  NO_TAB_INDEX,
   PREVIOUS_TAB_OFFSET,
+  TAB_MOVE_INDEX_OFFSET,
   WORKSPACE_TABS_LAYOUT_CLASSES,
   WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_DROP_INDICATOR_CLASSES,
   WORKSPACE_TAB_ERROR_CLASSES,
+  WORKSPACE_TAB_FIRST_INDEX,
+  WORKSPACE_TAB_SEPARATOR_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
 import { useShellStore } from '@/stores/shell'
-import type { TabId } from '@/stores/workspace'
+import type { TabId, WorkspaceTab } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const DASHBOARD_MEMBER_ID = 'dashboard'
@@ -28,9 +35,17 @@ const { activeView } = storeToRefs(shell)
 const { tabs, activeTabId } = storeToRefs(workspace)
 const navigation = useRepositoryNavigation()
 const { openRepository, opening, error: openError } = useOpenRepository()
+const drag = useWorkspaceTabDrag()
 
 const dashboardRef = ref<HTMLButtonElement | null>(null)
+const stripRef = ref<HTMLDivElement | null>(null)
 const tabRefs = new Map<TabId, InstanceType<typeof GcWorkspaceTab>>()
+
+const orderedTabs = computed<WorkspaceTab[]>(() => {
+  if (!drag.dragActive.value) return tabs.value
+  const byId = drag.order.value.map((id) => workspace.tabFor(id))
+  return byId.filter((tab): tab is WorkspaceTab => tab !== null && tab !== undefined)
+})
 
 function setTabRef(tabId: TabId, instance: Element | ComponentPublicInstance | null): void {
   if (instance === null) {
@@ -78,6 +93,49 @@ function closeTab(tabId: TabId): void {
   navigation.closeTab(tabId)
   void nextTick(() => focusSuccessorAfterClose(closedIndex))
 }
+
+function tabRects(): TabDragRect[] {
+  const strip = stripRef.value
+  if (strip === null) return []
+  return Array.from(strip.querySelectorAll<HTMLElement>('[data-tab-id]')).map((element) => {
+    const rect = element.getBoundingClientRect()
+    return { id: element.dataset.tabId as TabId, left: rect.left, width: rect.width }
+  })
+}
+
+function onWindowPointerMove(event: PointerEvent): void {
+  drag.move(event.clientX, event.clientY)
+}
+
+function onWindowPointerUp(): void {
+  const result = drag.end()
+  window.removeEventListener('pointermove', onWindowPointerMove)
+  window.removeEventListener('pointerup', onWindowPointerUp)
+  window.removeEventListener('pointercancel', onWindowPointerUp)
+  if (result !== null) workspace.moveTab(result.id, result.toIndex)
+}
+
+function onTabDragStart(tabId: TabId, event: PointerEvent): void {
+  drag.begin(tabId, event.clientX, event.clientY, tabRects(), tabs.value.map((tab) => tab.id))
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+  window.addEventListener('pointercancel', onWindowPointerUp)
+}
+
+function moveTabByDelta(tabId: TabId, delta: number): void {
+  const fromIndex = tabs.value.findIndex((tab) => tab.id === tabId)
+  if (fromIndex === NO_TAB_INDEX) return
+  const moved = workspace.moveTab(tabId, fromIndex + delta)
+  if (moved) void nextTick(() => focusTab(tabId))
+}
+
+function showSeparatorBefore(index: number): boolean {
+  if (index === WORKSPACE_TAB_FIRST_INDEX || drag.dragActive.value) return false
+  const tab = orderedTabs.value[index]
+  const previous = orderedTabs.value[index - TAB_MOVE_INDEX_OFFSET]
+  if (tab === undefined || previous === undefined) return false
+  return !isTabCurrent(tab.id) && !isTabCurrent(previous.id)
+}
 </script>
 
 <template>
@@ -98,16 +156,30 @@ function closeTab(tabId: TabId): void {
       <GcIcon :name="DASHBOARD_TAB_ICON" size="branch" />
       {{ WORKSPACE_TAB_COPY.dashboardLabel }}
     </button>
-    <div class="flex min-w-0 flex-1 overflow-x-auto">
-      <GcWorkspaceTab
-        v-for="tab in tabs"
-        :key="tab.id"
-        :ref="(instance) => setTabRef(tab.id, instance)"
-        :tab="tab"
-        :current="isTabCurrent(tab.id)"
-        @select="selectTab(tab.id)"
-        @close="closeTab(tab.id)"
-      />
+    <div ref="stripRef" class="flex min-w-0 flex-1 overflow-x-auto">
+      <template v-for="(tab, index) in orderedTabs" :key="tab.id">
+        <div
+          v-if="drag.dragActive.value && drag.draggingId.value === tab.id"
+          data-ui="workspace-tab-drop-indicator"
+          :class="WORKSPACE_TAB_DROP_INDICATOR_CLASSES"
+        />
+        <div
+          v-if="showSeparatorBefore(index)"
+          data-ui="workspace-tab-separator"
+          :class="WORKSPACE_TAB_SEPARATOR_CLASSES"
+        />
+        <GcWorkspaceTab
+          :ref="(instance) => setTabRef(tab.id, instance)"
+          :tab="tab"
+          :current="isTabCurrent(tab.id)"
+          :dragging="drag.dragActive.value && drag.draggingId.value === tab.id"
+          :drag-offset-x="drag.draggingId.value === tab.id ? drag.offsetX.value : 0"
+          @select="selectTab(tab.id)"
+          @close="closeTab(tab.id)"
+          @move="moveTabByDelta(tab.id, $event)"
+          @dragstart="onTabDragStart(tab.id, $event)"
+        />
+      </template>
     </div>
     <button
       type="button"

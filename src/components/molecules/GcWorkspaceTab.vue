@@ -12,17 +12,31 @@ import { REMOTE_CONNECTION_PRESENTATION_COPY, WORKSPACE_TAB_REMOTE_FALLBACK_HOST
 import type { StatusTone } from '@/constants/shell'
 import {
   REPOSITORY_TAB_KIND,
+  TAB_MOVE_LEFT_DELTA,
+  TAB_MOVE_RIGHT_DELTA,
   UNAVAILABLE_TAB_DIM_CLASS,
+  WORKSPACE_TAB_CLOSE_HIDDEN_CLASS,
+  WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES,
   WORKSPACE_TAB_COPY,
+  WORKSPACE_TAB_DRAGGING_CLASSES,
+  WORKSPACE_TAB_DRAG_TRANSITION_CLASS,
   WORKSPACE_TAB_ICONS,
+  WORKSPACE_TAB_MAX_WIDTH_CLASS,
+  WORKSPACE_TAB_MIN_WIDTH_CLASS,
   WORKSPACE_TAB_STATUS_LAYOUT_CLASSES,
   WORKSPACE_TAB_SURFACE_CLASSES,
 } from '@/constants/workspace'
+import { PRIMARY_POINTER_BUTTON } from '@/constants/windowChrome'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { WorkspaceTab } from '@/stores/workspace'
 
-const props = defineProps<{ tab: WorkspaceTab; current: boolean }>()
-const emit = defineEmits<{ select: []; close: [] }>()
+const CLOSE_BUTTON_SELECTOR = '[data-ui="workspace-tab-close"]'
+
+const props = withDefaults(
+  defineProps<{ tab: WorkspaceTab; current: boolean; dragging?: boolean; dragOffsetX?: number }>(),
+  { dragging: false, dragOffsetX: 0 },
+)
+const emit = defineEmits<{ select: []; close: []; move: [delta: number]; dragstart: [event: PointerEvent] }>()
 
 const memberRef = ref<HTMLButtonElement | null>(null)
 const connections = useRemoteConnectionsStore()
@@ -42,6 +56,24 @@ function focus(): void {
   memberRef.value?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
 }
 
+function onPointerdown(event: PointerEvent): void {
+  if (event.button !== PRIMARY_POINTER_BUTTON) return
+  const target = event.target
+  if (target instanceof Element && target.closest(CLOSE_BUTTON_SELECTOR) !== null) return
+  emit('dragstart', event)
+}
+
+function onMemberKeydown(event: KeyboardEvent): void {
+  if (!event.altKey) return
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    emit('move', TAB_MOVE_LEFT_DELTA)
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    emit('move', TAB_MOVE_RIGHT_DELTA)
+  }
+}
+
 defineExpose({ focus })
 </script>
 
@@ -49,8 +81,17 @@ defineExpose({ focus })
   <div
     data-ui="workspace-tab"
     :data-tab-id="props.tab.id"
-    :class="props.current ? WORKSPACE_TAB_SURFACE_CLASSES.current : WORKSPACE_TAB_SURFACE_CLASSES.inactive"
-    class="flex h-full shrink-0 items-stretch border-b-2 pr-[var(--gc-shell-tab-close-inset)]"
+    :data-dragging="props.dragging ? 'true' : undefined"
+    :class="[
+      props.current ? WORKSPACE_TAB_SURFACE_CLASSES.current : WORKSPACE_TAB_SURFACE_CLASSES.inactive,
+      WORKSPACE_TAB_MIN_WIDTH_CLASS,
+      WORKSPACE_TAB_MAX_WIDTH_CLASS,
+      WORKSPACE_TAB_DRAG_TRANSITION_CLASS,
+      props.dragging ? WORKSPACE_TAB_DRAGGING_CLASSES : '',
+    ]"
+    :style="props.dragging ? { transform: `translateX(${props.dragOffsetX}px)` } : undefined"
+    class="group flex h-full flex-1 items-stretch border-b-2 pr-[var(--gc-shell-tab-close-inset)]"
+    @pointerdown="onPointerdown"
   >
     <button
       ref="memberRef"
@@ -61,6 +102,7 @@ defineExpose({ focus })
       :class="{ [UNAVAILABLE_TAB_DIM_CLASS]: !props.tab.available }"
       class="flex h-full min-w-0 items-center gap-[var(--gc-shell-tab-gap)] bg-transparent pl-[var(--gc-shell-tab-padding-x)] pr-[var(--gc-shell-tab-member-padding-x)] text-gc-12 focus-visible:outline focus-visible:outline-ac"
       @click="emit('select')"
+      @keydown="onMemberKeydown"
     >
       <GcIcon :name="WORKSPACE_TAB_ICONS[props.tab.kind]" size="branch" />
       <span class="min-w-0 truncate">{{ props.tab.label }}</span>
@@ -75,6 +117,7 @@ defineExpose({ focus })
       type="button"
       data-ui="workspace-tab-close"
       :aria-label="WORKSPACE_TAB_COPY.closeTabLabel(props.tab.label)"
+      :class="[props.current ? '' : WORKSPACE_TAB_CLOSE_HIDDEN_CLASS, WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES]"
       class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx3 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac"
       @click="emit('close')"
     >

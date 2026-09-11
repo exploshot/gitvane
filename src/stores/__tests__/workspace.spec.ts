@@ -207,6 +207,58 @@ describe('useWorkspaceStore', () => {
   })
 })
 
+describe('moveTab', () => {
+  it('reorders a tab to a bounded index and persists the new order', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    const third = store.openRepositoryTab(THIRD_REPO)
+
+    expect(store.moveTab(first, 2)).toBe(true)
+    expect(store.tabs.map((tab) => tab.id)).toEqual([second, third, first])
+  })
+
+  it('clamps an out-of-range target index to the last position', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+
+    expect(store.moveTab(first, 99)).toBe(true)
+    expect(store.tabs.map((tab) => tab.id)).toEqual([second, first])
+  })
+
+  it('clamps a negative target index to the first position', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+
+    expect(store.moveTab(second, -5)).toBe(true)
+    expect(store.tabs.map((tab) => tab.id)).toEqual([second, first])
+  })
+
+  it('is a no-op when the target index matches the current index', () => {
+    const store = useWorkspaceStore()
+    const first = store.openRepositoryTab(FIRST_REPO)
+    const second = store.openRepositoryTab(SECOND_REPO)
+    const order = store.tabs.map((tab) => tab.id)
+
+    expect(store.moveTab(second, 1)).toBe(true)
+    expect(store.tabs.map((tab) => tab.id)).toEqual(order)
+    expect(store.moveTab(first, 0)).toBe(true)
+    expect(store.tabs.map((tab) => tab.id)).toEqual(order)
+  })
+
+  it('rejects an unknown tab id without touching the order', () => {
+    const store = useWorkspaceStore()
+    store.openRepositoryTab(FIRST_REPO)
+    store.openRepositoryTab(SECOND_REPO)
+    const order = store.tabs.map((tab) => tab.id)
+
+    expect(store.moveTab(ABSENT_TAB, 0)).toBe(false)
+    expect(store.tabs.map((tab) => tab.id)).toEqual(order)
+  })
+})
+
 const savedView: RepositoryTabViewRecord = {
   surface: 'changes', search: 'author:alice', graphReveal: { kind: 'commit', sha: 'chosen' },
   workingPath: 'selected.ts', workingRowKey: 'unstaged:selected.ts', diffClosed: true,

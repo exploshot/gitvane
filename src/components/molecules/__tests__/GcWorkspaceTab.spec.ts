@@ -5,7 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import GcAgentCountBadge from '@/components/atoms/GcAgentCountBadge.vue'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { REPOSITORY_TAB_KIND, REVIEW_TAB_KIND } from '@/constants/workspace'
+import {
+  REPOSITORY_TAB_KIND,
+  REVIEW_TAB_KIND,
+  TAB_MOVE_LEFT_DELTA,
+  TAB_MOVE_RIGHT_DELTA,
+} from '@/constants/workspace'
+import { PRIMARY_POINTER_BUTTON } from '@/constants/windowChrome'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectionHealth, RemoteConnectionRecord } from '@/stores/remoteConnections'
 import type { RepositoryWorkspaceTab, ReviewWorkspaceTab } from '@/stores/workspace'
@@ -29,17 +35,28 @@ function record(health: RemoteConnectionHealth): RemoteConnectionRecord {
 
 enableAutoUnmount(afterEach)
 
-function mountTab(tab: RepositoryWorkspaceTab | ReviewWorkspaceTab, health?: RemoteConnectionHealth) {
+function mountTab(
+  tab: RepositoryWorkspaceTab | ReviewWorkspaceTab,
+  health?: RemoteConnectionHealth,
+  extraProps: Record<string, unknown> = {},
+) {
   const pinia = createPinia()
   const connections = useRemoteConnectionsStore(pinia)
   if (health !== undefined) connections.$patch({ connections: { [ENDPOINT]: record(health) } })
-  return mount(GcWorkspaceTab, { props: { tab, current: false }, global: { plugins: [pinia] } })
+  return mount(GcWorkspaceTab, { props: { tab, current: false, ...extraProps }, global: { plugins: [pinia] } })
 }
 
 const LOCAL_PILL_SELECTOR = '[data-ui="workspace-tab-local"]'
 const HEALTH_PILL_SELECTOR = '[data-ui="workspace-tab-health"]'
 const HOST_CHIP_SELECTOR = '[data-ui="remote-host-chip"]'
 const AGENT_BADGE_SELECTOR = '[data-ui="agent-count-badge"]'
+const ROOT_SELECTOR = '[data-ui="workspace-tab"]'
+const MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
+const CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
+
+function pointerdown(element: Element, button: number, clientX = 0, clientY = 0): void {
+  element.dispatchEvent(new MouseEvent('pointerdown', { button, clientX, clientY, bubbles: true, cancelable: true }))
+}
 
 describe('GcWorkspaceTab host and health presentation', () => {
   it('shows a Local pill and no host chip or health pill for a local repository tab', () => {
@@ -80,5 +97,67 @@ describe('GcWorkspaceTab host and health presentation', () => {
   it('keeps exactly one decorative icon inside the tab member button regardless of the added status block', () => {
     const wrapper = mountTab(REMOTE_TAB, { status: 'connected' })
     expect(wrapper.get('[data-ui="workspace-tab-member"]').findAll('svg')).toHaveLength(1)
+  })
+})
+
+describe('GcWorkspaceTab reorder affordances', () => {
+  it('emits move with the left delta on Alt+ArrowLeft and the right delta on Alt+ArrowRight', async () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    await wrapper.get(MEMBER_SELECTOR).trigger('keydown', { key: 'ArrowLeft', altKey: true })
+    await wrapper.get(MEMBER_SELECTOR).trigger('keydown', { key: 'ArrowRight', altKey: true })
+
+    expect(wrapper.emitted('move')?.[0]).toEqual([TAB_MOVE_LEFT_DELTA])
+    expect(wrapper.emitted('move')?.[1]).toEqual([TAB_MOVE_RIGHT_DELTA])
+  })
+
+  it('ignores ArrowLeft/ArrowRight without the Alt modifier', async () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    await wrapper.get(MEMBER_SELECTOR).trigger('keydown', { key: 'ArrowLeft' })
+    await wrapper.get(MEMBER_SELECTOR).trigger('keydown', { key: 'ArrowRight' })
+
+    expect(wrapper.emitted('move')).toBeUndefined()
+  })
+
+  it('emits dragstart on a primary-button pointerdown over the tab body', () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    pointerdown(wrapper.get(ROOT_SELECTOR).element, PRIMARY_POINTER_BUTTON, 10, 4)
+
+    expect(wrapper.emitted('dragstart')).toHaveLength(1)
+  })
+
+  it('does not emit dragstart for a non-primary pointer button', () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    pointerdown(wrapper.get(ROOT_SELECTOR).element, 2, 10, 4)
+
+    expect(wrapper.emitted('dragstart')).toBeUndefined()
+  })
+
+  it('does not emit dragstart when the pointerdown originates on the close button', () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    pointerdown(wrapper.get(CLOSE_SELECTOR).element, PRIMARY_POINTER_BUTTON)
+
+    expect(wrapper.emitted('dragstart')).toBeUndefined()
+  })
+
+  it('still emits close and select on their own triggers while dragging affordances are present', async () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    await wrapper.get(CLOSE_SELECTOR).trigger('click')
+    await wrapper.get(MEMBER_SELECTOR).trigger('click')
+
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(wrapper.emitted('select')).toHaveLength(1)
+  })
+
+  it('applies the dragging classes and a translateX transform sourced from dragOffsetX', () => {
+    const wrapper = mountTab(LOCAL_TAB, undefined, { dragging: true, dragOffsetX: 42 })
+    const root = wrapper.get(ROOT_SELECTOR)
+
+    expect(root.classes()).toContain('cursor-grabbing')
+    expect(root.attributes('style')).toContain('translateX(42px)')
+  })
+
+  it('renders no transform when not dragging', () => {
+    const wrapper = mountTab(LOCAL_TAB)
+    expect(wrapper.get(ROOT_SELECTOR).attributes('style')).toBeUndefined()
   })
 })

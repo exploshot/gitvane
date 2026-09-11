@@ -445,3 +445,79 @@ describe('GcWorkspaceTabs', () => {
     expect(alert.element.children).toHaveLength(NO_PICKER_ERROR_COUNT)
   })
 })
+
+describe('GcWorkspaceTabs reorder', () => {
+  it('moves the focused tab with Alt+ArrowRight, persists the order and keeps focus on it', async () => {
+    const { wrapper, workspace } = setup()
+    const [first, second] = workspace.tabs.map((tab) => tab.id)
+
+    await wrapper.get(`[data-member-id="${first}"]`).trigger('keydown', { key: 'ArrowRight', altKey: true })
+    await flushPromises()
+
+    expect(workspace.tabs.map((tab) => tab.id).slice(0, 2)).toEqual([second, first])
+    expect(wrapper.get(`[data-member-id="${first}"]`).element).toBe(document.activeElement)
+  })
+
+  it('ignores Alt+ArrowLeft on the first tab because the target index is unchanged', async () => {
+    const { wrapper, workspace } = setup()
+    const order = workspace.tabs.map((tab) => tab.id)
+
+    await wrapper.get(`[data-member-id="${order[0]}"]`).trigger('keydown', { key: 'ArrowLeft', altKey: true })
+    await flushPromises()
+
+    expect(workspace.tabs.map((tab) => tab.id)).toEqual(order)
+  })
+
+  it('reorders tabs via pointer drag and drop, persisting the resulting order', async () => {
+    const { wrapper, workspace } = setup()
+    const [first, second, third] = workspace.tabs.map((tab) => tab.id)
+    const rectsById: Record<string, { left: number; width: number }> = {
+      [first]: { left: 0, width: 100 },
+      [second]: { left: 100, width: 100 },
+      [third]: { left: 200, width: 100 },
+    }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const rect = rectsById[this.dataset.tabId ?? '']
+      return new DOMRect(rect?.left ?? 0, 0, rect?.width ?? 0, 0)
+    })
+
+    wrapper.get(`[data-tab-id="${first}"]`).element.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, clientX: 50, clientY: 0, bubbles: true, cancelable: true }),
+    )
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 310, clientY: 0, bubbles: true }))
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+    await flushPromises()
+
+    expect(workspace.tabs.map((tab) => tab.id)).toEqual([second, third, first])
+  })
+
+  it('does not reorder when the pointer never crosses the drag threshold', async () => {
+    const { wrapper, workspace } = setup()
+    const order = workspace.tabs.map((tab) => tab.id)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 0))
+
+    wrapper.get(`[data-tab-id="${order[0]}"]`).element.dispatchEvent(
+      new MouseEvent('pointerdown', { button: 0, clientX: 50, clientY: 0, bubbles: true, cancelable: true }),
+    )
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 51, clientY: 0, bubbles: true }))
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+    await flushPromises()
+
+    expect(workspace.tabs.map((tab) => tab.id)).toEqual(order)
+  })
+
+  it('close and click still work while the drag affordances are wired up', async () => {
+    const { wrapper, workspace } = setup()
+    const activeBefore = workspace.activeTabId
+    const inactive = workspace.tabs.find((tab) => tab.id !== activeBefore)
+    if (inactive === undefined) throw new Error('Missing fixture tab')
+
+    await wrapper.get(`[data-member-id="${inactive.id}"]`).trigger('click')
+    expect(workspace.activeTabId).toBe(inactive.id)
+
+    const countBefore = workspace.tabCount
+    await closeButton(wrapper, inactive.id).trigger('click')
+    await flushPromises()
+    expect(workspace.tabCount).toBe(countBefore - CLOSED_TAB_COUNT_DELTA)
+  })
+})

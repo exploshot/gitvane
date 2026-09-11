@@ -196,6 +196,19 @@ describe('session persistence', () => {
     expect(writes).toEqual([1, 2])
   })
 
+  it('persists a moveTab reorder through the same tabs snapshot', async () => {
+    const workspace = useWorkspaceStore()
+    workspace.openRepositoryTab(PRESENT_REPO)
+    const second = workspace.openRepositoryTab(ABSENT_REPO)
+
+    expect(workspace.moveTab(second, 0)).toBe(true)
+    expect(await persistSession()).toBe(true)
+
+    const snapshot = sessionSnapshot()
+    expect(snapshot.tabs.map((tab) => tab.repositoryPath)).toEqual([ABSENT_REPO, PRESENT_REPO])
+    expect(commands.saveWorkspaceSession).toHaveBeenCalledWith(snapshot)
+  })
+
   it('does not write a partial session before restoration has settled', async () => {
     enableRestore()
     stubLoadRepository(null)

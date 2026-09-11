@@ -205,7 +205,10 @@ describe('GcNavigationRail', () => {
     await nextTick()
     const cloneButton = document.querySelector<HTMLButtonElement>('[data-ui="repo-source.clone"]')
     expect(cloneButton).not.toBeNull()
-    expect(cloneButton?.disabled).toBe(true)
+    expect(cloneButton?.disabled).toBe(false)
+    cloneButton?.click()
+    await nextTick()
+    expect(document.querySelector('[data-ui="clone-modal.body"]')).not.toBeNull()
   })
 })
 

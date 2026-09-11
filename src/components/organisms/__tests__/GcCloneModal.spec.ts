@@ -38,6 +38,7 @@ function connectSession(connections: ReturnType<typeof useRemoteConnectionsStore
 async function openAndFillRemote(wrapper: ReturnType<typeof mountModal>['wrapper']) {
   const instance = wrapper.vm as unknown as { show: () => void }
   instance.show()
+  await wrapper.vm.$nextTick()
   await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
   await wrapper.get('[data-ui="clone-modal.remote-url"]').setValue(URL)
   await wrapper.get('[data-ui="clone-modal.remote-destination"]').setValue(DESTINATION)
@@ -70,6 +71,7 @@ describe('GcCloneModal', () => {
     const { wrapper } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
+    await wrapper.vm.$nextTick()
     await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
     expect(wrapper.get('[data-ui="clone-modal.remote-no-session"]').text()).toBe(CLONE_MODAL_COPY.remoteNoSession)
     await wrapper.get('[data-ui="clone-modal.remote-connect"]').trigger('click')
@@ -100,6 +102,7 @@ describe('GcCloneModal', () => {
     connectSession(connections)
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
+    await wrapper.vm.$nextTick()
     await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
     expect(wrapper.get('[data-ui="clone-modal.remote-start"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-ui="clone-modal.remote-url"]').setValue(URL)

@@ -426,7 +426,8 @@ fn drive<F: FnMut(CloneProgressUpdate)>(
     let mut drained = false;
     let mut connected = true;
     loop {
-        if !cancelled && cancel.is_cancelled() {
+        // see NGG-285 (F9)
+        if status.is_none() && cancel.is_cancelled() {
             cancelled = true;
             status = Some(terminate(child)?);
         }

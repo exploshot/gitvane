@@ -1,7 +1,7 @@
 use crate::remote_connect::{is_absolute_remote_path, ssh_label, HOST_BYTES, USER_BYTES};
 use crate::remote_protocol::{
     JsonRpcVersion, ProtocolText, RemoteCloneJobId, RemoteIncarnationId, RemoteSessionId,
-    RequestId, REMOTE_PROTOCOL_VERSION,
+    RequestId, MAX_IDENTIFIER_BYTES, REMOTE_PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
@@ -11,8 +11,16 @@ use std::collections::BTreeMap;
 pub const REMOTE_CLONE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_CLONE_URL_BYTES: usize = 2048;
 pub const MAX_CLONE_DESTINATION_BYTES: usize = 4096;
-pub const MAX_CLONE_PROGRESS_BYTES: usize = 2048;
+// A terminal frame embeds session/incarnation/job identifiers, a 64-char
+// head oid and the destination itself; see NGG-285 (B2).
+const CLONE_PROGRESS_FRAME_IDENTIFIER_COUNT: usize = 3;
+const CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES: usize = 512;
+pub const MAX_CLONE_PROGRESS_BYTES: usize = MAX_CLONE_DESTINATION_BYTES
+    + CLONE_PROGRESS_FRAME_IDENTIFIER_COUNT * MAX_IDENTIFIER_BYTES
+    + HEX_OID_LENGTHS[1]
+    + CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES;
 pub const MAX_ACTIVE_CLONE_JOBS_PER_SESSION: usize = 2;
+pub const REMOTE_CLONE_PROGRESS_EVENT: &str = "remote-clone-progress-event";
 
 const SSH_SCHEME: &str = "ssh://";
 const HTTPS_SCHEME: &str = "https://";
@@ -570,7 +578,9 @@ impl CloneProgressOrder {
                 *previous
             }
             None => {
-                if self.0.len() >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
+                // see NGG-285 (B3)
+                let live_jobs = self.0.values().filter(|job| !job.terminal).count();
+                if live_jobs >= MAX_ACTIVE_CLONE_JOBS_PER_SESSION {
                     return Err(refusal(RemoteCloneRefusal::JobCapacity));
                 }
                 if frame.sequence.value() != FIRST_SEQUENCE {

@@ -2,6 +2,7 @@
 missing_root_exit=90
 git_failure_exit=128
 stall_seconds=30
+linger_seconds=1
 unset_marker='<unset>'
 
 destination=
@@ -82,6 +83,13 @@ stall)
 	printf 'remote: Enumerating objects: 120, done.\r' >&2
 	printf 'remote: Counting objects: 100%% (120/120), done.\r' >&2
 	exec sleep "$stall_seconds"
+	;;
+linger)
+	mkdir -p "$destination/objects/pack"
+	printf 'fixture' >"$destination/objects/pack/marker"
+	printf 'remote: Counting objects: 100%% (120/120), done.\r' >&2
+	sleep "$linger_seconds" &
+	exit 0
 	;;
 *)
 	exit "$missing_root_exit"

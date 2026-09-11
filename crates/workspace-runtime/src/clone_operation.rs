@@ -134,8 +134,10 @@ fn run_clone_job(
     registry: Arc<CloneJobRegistry>,
 ) {
     let progress_job_id = job_id.clone();
+    // see NGG-285 (F3)
     let completion = match process.run(|update| {
-        let _ = publisher.publish(progress_job_id.clone(), CloneJobUpdate::Progress(update));
+        let _progress_undelivered =
+            publisher.publish(progress_job_id.clone(), CloneJobUpdate::Progress(update));
     }) {
         Ok(completion) => completion,
         Err(error) => CloneCompletion::Failed {
@@ -143,7 +145,9 @@ fn run_clone_job(
             detail: ProtocolText::try_from(error.to_string()).ok(),
         },
     };
-    let _ = publisher.publish(job_id.clone(), CloneJobUpdate::Finished(completion));
+    // see NGG-285 (F3)
+    let _completion_undelivered =
+        publisher.publish(job_id.clone(), CloneJobUpdate::Finished(completion));
     registry.finish(&job_id);
 }
 

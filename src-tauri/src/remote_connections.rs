@@ -4,14 +4,17 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
-    Cancellation, ClientInvalidations, OwnedRemoteDaemon, RemoteClient, SshDirectoryConfig,
-    SshTunnel, REMOTE_DIRECTORY_LISTING_LIMIT,
+    Cancellation, ClientCloneProgress, ClientInvalidations, OwnedRemoteDaemon, RemoteClient,
+    SshDirectoryConfig, SshTunnel, REMOTE_DIRECTORY_LISTING_LIMIT,
 };
 use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
     SshDirectoryError,
 };
-use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
+    REMOTE_CLONE_PROGRESS_EVENT,
+};
 use shared_types::remote_connect::{
     RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing,
     RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent, SshConfigHosts,
@@ -35,6 +38,7 @@ const CLIENT_GRACE: Duration = Duration::from_secs(5);
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
+type EmitCloneProgress = Arc<dyn Fn(CloneProgressFrame) -> ConnectResult<()> + Send + Sync>;
 #[cfg(not(test))]
 type DaemonOwner = OwnedRemoteDaemon;
 #[cfg(test)]
@@ -45,9 +49,11 @@ pub struct RemoteWindow {
     identity: Arc<()>,
     closed: Arc<AtomicBool>,
     emit: Emit,
+    emit_clone_progress: EmitCloneProgress,
 }
 impl RemoteWindow {
     pub fn new(window: tauri::Window) -> Self {
+        let progress_window = window.clone();
         Self {
             identity: Arc::new(()),
             closed: Arc::new(AtomicBool::new(false)),
@@ -56,6 +62,15 @@ impl RemoteWindow {
                     phase: RemoteConnectPhase::Shutdown,
                     operation: "emit_remote_repository_event",
                     source: std::io::Error::other(source),
+                })
+            }),
+            emit_clone_progress: Arc::new(move |frame| {
+                progress_window.emit(REMOTE_CLONE_PROGRESS_EVENT, frame).map_err(|source| {
+                    ConnectError::Io {
+                        phase: RemoteConnectPhase::Shutdown,
+                        operation: "emit_remote_clone_progress_event",
+                        source: std::io::Error::other(source),
+                    }
                 })
             }),
         }
@@ -179,10 +194,13 @@ impl RemoteConnections {
                 )
             });
         let invalidations = client.take_invalidations();
+        let progress = client.take_clone_progress();
         let client = Arc::new(client);
-        let (catalog, invalidations) = match (catalog, invalidations) {
-            (Ok(catalog), Some(invalidations)) => (catalog, invalidations),
-            (catalog, _) => {
+        let (catalog, invalidations, progress) = match (catalog, invalidations, progress) {
+            (Ok(catalog), Some(invalidations), Some(progress)) => {
+                (catalog, invalidations, progress)
+            }
+            (catalog, _, _) => {
                 let primary = match catalog {
                     Err(error) => error,
                     Ok(_) => ConnectError::InvalidCatalog,
@@ -208,7 +226,7 @@ impl RemoteConnections {
         let worker_session = Arc::clone(&session);
         let state = Arc::downgrade(&self.state);
         let worker = runtime.spawn(async move {
-            supervise(state, worker_session, invalidations, tunnel, daemon).await
+            supervise(state, worker_session, invalidations, progress, tunnel, daemon).await
         });
         let mut guard = RemotePublication {
             state: Arc::downgrade(&self.state),
@@ -464,6 +482,7 @@ async fn supervise(
     state: Weak<Mutex<Connections>>,
     session: Arc<Session>,
     mut events: ClientInvalidations,
+    mut progress: ClientCloneProgress,
     tunnel: SshTunnel,
     mut daemon: DaemonOwner,
 ) -> ConnectResult<()> {
@@ -490,6 +509,11 @@ async fn supervise(
                 event = events.next() => {
                     let next = event.map_err(ConnectError::Protocol).and_then(|event| session.catalog.invalidation(&event))
                         .and_then(|event| (session.owner.emit)(event));
+                    if let Err(error) = next { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
+                }
+                frame = progress.next() => {
+                    let next = frame.map_err(ConnectError::Protocol)
+                        .and_then(|frame| (session.owner.emit_clone_progress)(frame));
                     if let Err(error) = next { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
                 }
             }

@@ -15,7 +15,7 @@ use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_clone::{
     CloneCompletion, CloneDestination, CloneJobUpdate, CloneProgressFrame, CloneProgressMethod,
-    CloneProgressUpdate, CloneStage,
+    CloneProgressUpdate, CloneStage, MAX_CLONE_DESTINATION_BYTES,
 };
 use shared_types::remote_codec::{decode_hello, decode_welcome, encode_hello, encode_welcome};
 use shared_types::remote_events::{
@@ -44,11 +44,10 @@ const INCARNATION: &str = "clone-fixture-daemon";
 const FOREIGN_SESSION: &str = "clone-foreign-session";
 const FOREIGN_INCARNATION: &str = "clone-foreign-daemon";
 const DESTINATION: &str = "/srv/repositories/fixture";
-const OVERSIZE_DESTINATION_BYTES: usize = 3000;
+const MAX_DESTINATION_FILL_BYTES: usize = MAX_CLONE_DESTINATION_BYTES - 1;
 const HEAD_OID_HEX_DIGITS: usize = 40;
 const MAX_PUBLISH_ATTEMPTS: usize = 64;
-const SINK_REFUSALS: [Refusal; 4] = [
-    Refusal::Clone(RemoteCloneRefusal::InvalidFrame),
+const SINK_REFUSALS: [Refusal; 3] = [
     Refusal::Clone(RemoteCloneRefusal::TerminalAlreadyDelivered),
     Refusal::Clone(RemoteCloneRefusal::JobCapacity),
     Refusal::Transport(CLONE_PROGRESS_QUEUE_EXHAUSTED),
@@ -113,8 +112,8 @@ fn succeeded(path: &str) -> Result<CloneJobUpdate> {
     }))
 }
 
-fn oversize_path() -> String {
-    format!("/{}", "a".repeat(OVERSIZE_DESTINATION_BYTES))
+fn max_size_path() -> String {
+    format!("/{}", "a".repeat(MAX_DESTINATION_FILL_BYTES))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -354,14 +353,12 @@ async fn published_updates_reach_the_peer_as_ordered_progress_messages() -> Test
 }
 
 #[tokio::test]
-async fn sink_refuses_over_budget_terminal_capacity_and_queue_overflow() -> TestResult {
+async fn sink_accepts_max_size_destination_and_refuses_terminal_capacity_and_queue_overflow(
+) -> TestResult {
     let mut observed: Vec<Refusal> = Vec::new();
 
-    let (over_budget, _over_budget_receiver) = clone_progress_channel(session()?, incarnation()?);
-    let Err(error) = over_budget.publish(job(JOB)?, succeeded(&oversize_path())?) else {
-        panic!("an over-budget progress frame must be refused")
-    };
-    observed.push(refusal_of(error)?);
+    let (max_size, _max_size_receiver) = clone_progress_channel(session()?, incarnation()?);
+    max_size.publish(job(JOB)?, succeeded(&max_size_path())?)?;
 
     let (terminal, _terminal_receiver) = clone_progress_channel(session()?, incarnation()?);
     terminal.publish(job(JOB)?, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
@@ -369,6 +366,8 @@ async fn sink_refuses_over_budget_terminal_capacity_and_queue_overflow() -> Test
         panic!("a publish after the terminal update must be refused")
     };
     observed.push(refusal_of(error)?);
+    terminal.publish(job(SECOND_JOB)?, progress(CloneStage::Starting, 0))?;
+    terminal.publish(job(THIRD_JOB)?, progress(CloneStage::Starting, 0))?;
 
     let (capacity, _capacity_receiver) = clone_progress_channel(session()?, incarnation()?);
     capacity.publish(job(JOB)?, progress(CloneStage::Starting, 0))?;
@@ -580,6 +579,31 @@ async fn client_guard_refuses_foreign_stale_regressed_and_post_terminal_frames()
         cases.iter().map(|case| case.expected).collect::<Vec<RemoteCloneRefusal>>()
     );
     assert!(GUARDED_REFUSALS.iter().all(|kind| observed.contains(kind)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn client_driver_fails_the_connection_once_the_clone_progress_queue_is_full() -> TestResult {
+    let mut frames = Vec::with_capacity(MAX_PUBLISH_ATTEMPTS);
+    for sequence in 1..=MAX_PUBLISH_ATTEMPTS as u64 {
+        frames.push(crafted_frame(
+            session()?,
+            incarnation()?,
+            sequence,
+            progress(CloneStage::Receiving, sequence as u32),
+        )?);
+    }
+    let (client, peer) = crafted_peer(frames).await?;
+    let outcome = timeout(WAIT, client.shutdown()).await?;
+    let Err(error) = outcome else {
+        panic!("an undrained clone progress queue must end the connection")
+    };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, CLONE_PROGRESS_QUEUE_EXHAUSTED);
+    peer.abort();
+    let _joined = peer.await;
     Ok(())
 }
 

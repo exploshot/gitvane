@@ -499,20 +499,23 @@ fn progress_order_refuses_foreign_sessions_gaps_regressions_and_capacity() -> Te
         RemoteCloneRefusal::TerminalAlreadyDelivered
     );
 
-    let mut tracked_jobs = 1;
+    // see NGG-285 (B3): job-one is terminal, so it must not occupy a
+    // capacity slot; job-three fills the slot job-one vacated.
     let second = progress_frame("clone-fixture-job-two", 1, progress(CloneStage::Starting, 0))?;
     order.accept(&second, &session()?, &incarnation()?)?;
-    tracked_jobs += 1;
     let third = progress_frame("clone-fixture-job-three", 1, progress(CloneStage::Starting, 0))?;
+    order
+        .accept(&third, &session()?, &incarnation()?)
+        .map_err(|_| "a terminal job must free its capacity slot")?;
+    let fourth = progress_frame("clone-fixture-job-four", 1, progress(CloneStage::Starting, 0))?;
     assert_eq!(
         refusal(
             order
-                .accept(&third, &session()?, &incarnation()?)
-                .expect_err("session job capacity is bounded")
+                .accept(&fourth, &session()?, &incarnation()?)
+                .expect_err("session job capacity is bounded by live jobs")
         ),
         RemoteCloneRefusal::JobCapacity
     );
-    assert_eq!(tracked_jobs, MAX_ACTIVE_CLONE_JOBS_PER_SESSION);
     Ok(())
 }
 

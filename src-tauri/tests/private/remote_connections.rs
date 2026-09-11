@@ -35,6 +35,7 @@ fn window() -> (RemoteWindow, Collected) {
                 output.lock().unwrap().push(serde_json::to_value(event).unwrap());
                 Ok(())
             }),
+            emit_clone_progress: Arc::new(|_frame| Ok(())),
         },
         collected,
     )
@@ -769,6 +770,7 @@ async fn emission_failure_still_joins_all_actual_cleanup_phases() {
             observed.fetch_add(1, Ordering::SeqCst);
             Err(refused("fixture emitter refusal"))
         }),
+        emit_clone_progress: Arc::new(|_frame| Ok(())),
     };
     let registry = RemoteConnections::default();
     registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap().commit().unwrap();
@@ -820,6 +822,7 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
             observed.fetch_add(1, Ordering::SeqCst);
             panic!("fixture emitter panic");
         }),
+        emit_clone_progress: Arc::new(|_frame| Ok(())),
     };
     let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
     let session = publication.session.clone();
@@ -877,6 +880,7 @@ async fn cancelled_aggregate_observer_preserves_prior_failure_while_later_cleanu
         identity: Arc::new(()),
         closed: Arc::new(AtomicBool::new(false)),
         emit: Arc::new(|_| Err(refused("first cleanup failure retained"))),
+        emit_clone_progress: Arc::new(|_frame| Ok(())),
     };
     let (owner_b, _) = window();
     let a = registry.prepare_fixture(&Handle::current(), &owner_a, owned_a).await.unwrap();

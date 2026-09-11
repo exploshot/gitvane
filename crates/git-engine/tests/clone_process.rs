@@ -27,6 +27,7 @@ const CLONE_SUBCOMMAND: &str = "clone";
 const PROGRESS_FLAG: &str = "--progress";
 const ARGUMENT_TERMINATOR: &str = "--";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
+const EXIT_OBSERVATION_MARGIN: Duration = Duration::from_millis(50);
 const HEX_OID_LENGTH: usize = 40;
 const EXPECTED_STAGE_COUNT: usize = 6;
 const EXPECTED_UPDATE_COUNT: usize = 9;
@@ -284,6 +285,37 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
     assert!(started.elapsed() < CANCEL_DEADLINE);
     assert!(stages.contains(&CloneStage::Counting));
     assert!(destination.symlink_metadata().is_err());
+}
+
+// see NGG-285 (F9)
+#[test]
+fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
+    let fixture = Fixture::new("linger");
+    let destination = fixture.destination_path();
+    let process = fixture.process();
+    let cancel = process.cancel_handle();
+    let mut stages: Vec<CloneStage> = Vec::new();
+    let started = Instant::now();
+    let completion = process
+        .run(|update| {
+            stages.push(update.stage);
+            if update.stage == CloneStage::Counting {
+                std::thread::sleep(EXIT_OBSERVATION_MARGIN);
+                cancel.cancel();
+            }
+        })
+        .unwrap();
+
+    match completion {
+        CloneCompletion::Succeeded { head_oid, destination: reported } => {
+            assert!(head_oid.is_none());
+            assert_eq!(reported.as_str(), destination.to_str().unwrap());
+        }
+        other => panic!("unexpected completion {other:?}"),
+    }
+    assert!(started.elapsed() < CANCEL_DEADLINE);
+    assert!(stages.contains(&CloneStage::Counting));
+    assert!(destination.symlink_metadata().is_ok());
 }
 
 #[test]

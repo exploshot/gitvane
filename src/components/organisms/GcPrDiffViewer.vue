@@ -8,6 +8,7 @@ import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
+import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, reviewDiffKindLabel } from '@/constants/reviewDiff'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import type { ProviderChangedFile } from '@/types/generated/bindings'
@@ -91,9 +92,9 @@ function downloadPatch(): void {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `${file.path.replace(/\//g, '_')}.patch`
+  anchor.download = patchDownloadFileName(file.path)
   anchor.click()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 </script>
 
@@ -120,7 +121,7 @@ function downloadPatch(): void {
         </button>
         <p v-if="files.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ REVIEW_DIFF_COPY.noFiles }}</p>
       </GcIsland>
-      <GcIsland class="flex min-h-0 min-w-0 flex-col overflow-y-auto" @keydown="onDiffPaneKeydown">
+      <GcIsland data-ui="pr-diff-pane" class="flex min-h-0 min-w-0 flex-col overflow-y-auto" @keydown="onDiffPaneKeydown">
         <template v-if="selectedFile">
           <header class="flex flex-wrap items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
             <span class="min-w-0 break-words font-mono">

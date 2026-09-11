@@ -87,6 +87,7 @@ export interface RepositoryTabState {
   worktreeConfirmation: WorktreeConfirmation | null
   worktreeDraft: WorktreeDraft
   agentWorktreeLeases: AgentWorktreeLease[]
+  agentWorktreeLeasesUnavailable: boolean
   diffFileSummaries: DiffFileSummary[]
   workingDiffPath: string | null
   commitDiffFileSummaries: DiffFileSummary[]
@@ -156,6 +157,7 @@ function initialTabState(): RepositoryTabState {
     worktreeConfirmation: null,
     worktreeDraft: emptyWorktreeDraft(),
     agentWorktreeLeases: [],
+    agentWorktreeLeasesUnavailable: false,
     diffFileSummaries: [],
     workingDiffPath: null,
     commitDiffFileSummaries: [],
@@ -211,6 +213,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     worktreeConfirmation: source.worktreeConfirmation,
     worktreeDraft: { ...source.worktreeDraft },
     agentWorktreeLeases: source.agentWorktreeLeases,
+    agentWorktreeLeasesUnavailable: source.agentWorktreeLeasesUnavailable,
     diffFileSummaries: source.diffFileSummaries,
     workingDiffPath: source.workingDiffPath,
     commitDiffFileSummaries: source.commitDiffFileSummaries,
@@ -849,6 +852,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.worktreeMutationPending = false
       tab.state.worktreeConfirmation = null
       tab.state.agentWorktreeLeases = []
+      tab.state.agentWorktreeLeasesUnavailable = false
     },
     resetWorktreeDraft(tabId: TabId | null = null): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -1059,6 +1063,7 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       if (repoPath === null) {
         tab.state.agentWorktreeLeases = []
+        tab.state.agentWorktreeLeasesUnavailable = false
         return
       }
       const generation = ++tab.handles.agentWorktreeLeaseGeneration
@@ -1066,11 +1071,16 @@ export const useRepositoryStore = defineStore('repository', {
         const result = await commands.listAgentWorktreeLeases(repoPath)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.agentWorktreeLeaseGeneration || repoPath !== live.state.repoPath) return
-        live.state.agentWorktreeLeases = result.status === 'ok' && isAgentWorktreeLeaseList(result.data) ? result.data : []
+        if (result.status === 'ok' && isAgentWorktreeLeaseList(result.data)) {
+          live.state.agentWorktreeLeases = result.data
+          live.state.agentWorktreeLeasesUnavailable = false
+        } else {
+          live.state.agentWorktreeLeasesUnavailable = true
+        }
       } catch {
         const live = this.resolveTab(scope)
         if (live !== null && generation === live.handles.agentWorktreeLeaseGeneration && repoPath === live.state.repoPath) {
-          live.state.agentWorktreeLeases = []
+          live.state.agentWorktreeLeasesUnavailable = true
         }
       }
     },

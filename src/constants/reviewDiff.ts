@@ -1,6 +1,7 @@
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 
 export const REVIEW_DIFF_PREFERENCES_KEY = 'gitvane.reviewDiffPreferences.v1'
+export const REVIEW_DIFF_FALLBACK_PATCH_NAME = 'file.patch'
 export const REVIEW_DIFF_DEFAULT_MODE: DiffMode = 'unified'
 export const REVIEW_DIFF_MODE_OPTIONS: readonly { value: DiffMode; label: string }[] = [
   { value: 'unified', label: 'Unified' },

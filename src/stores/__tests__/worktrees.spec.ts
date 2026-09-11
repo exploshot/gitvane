@@ -7,7 +7,7 @@ import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), addWorktree: vi.fn(),
-  removeWorktree: vi.fn(), pruneWorktrees: vi.fn(),
+  removeWorktree: vi.fn(), pruneWorktrees: vi.fn(), listAgentWorktreeLeases: vi.fn(),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -32,6 +32,7 @@ beforeEach(() => {
   commands.addWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [stale] })
+  commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
@@ -309,5 +310,30 @@ describe('repository worktree slice', () => {
     expect(store.repoPath).toBe('/other')
     expect(commands.listWorktrees).toHaveBeenCalledTimes(before)
     expect(store.worktreeMutationPending).toBe(false)
+  })
+
+  it('marks agent lease status unavailable instead of assuming no leases on a provider error', async () => {
+    const store = await readyStore()
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'error', error: failure })
+    await store.loadAgentWorktreeLeases()
+    expect(store.agentWorktreeLeasesUnavailable).toBe(true)
+    expect(store.agentWorktreeLeases).toEqual([])
+  })
+
+  it('marks agent lease status unavailable instead of assuming no leases when the IPC call rejects', async () => {
+    const store = await readyStore()
+    commands.listAgentWorktreeLeases.mockRejectedValue(new Error('transport failed'))
+    await store.loadAgentWorktreeLeases()
+    expect(store.agentWorktreeLeasesUnavailable).toBe(true)
+  })
+
+  it('clears agent lease unavailability once a fresh load succeeds', async () => {
+    const store = await readyStore()
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'error', error: failure })
+    await store.loadAgentWorktreeLeases()
+    expect(store.agentWorktreeLeasesUnavailable).toBe(true)
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
+    await store.loadAgentWorktreeLeases()
+    expect(store.agentWorktreeLeasesUnavailable).toBe(false)
   })
 })

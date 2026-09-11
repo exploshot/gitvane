@@ -623,6 +623,21 @@ describe('GcWorktreeManager', () => {
     expect(commands.removeWorktree).not.toHaveBeenCalled()
   })
 
+  it('disables remove and lock while lease status could not be confirmed', async () => {
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'error', error: failure })
+    const { wrapper } = await mountManager()
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    const remove = row.get('[data-worktree-remove]')
+    expect(remove.attributes('disabled')).toBeDefined()
+    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.leaseStatusUnknown)
+    const entries = await openRowMenu(wrapper, linked.path)
+    expect(menuEntry(entries, WORKTREE_COPY.remove).attributes('disabled')).toBeDefined()
+    expect(menuEntry(entries, menuLabels.lockWorktree).attributes('disabled')).toBeDefined()
+    await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
+    await flushPromises()
+    expect(commands.removeWorktree).not.toHaveBeenCalled()
+  })
+
   it('surfaces a worktree-occupied-by-agent refusal with owner and task', async () => {
     commands.setWorktreeLock.mockResolvedValue({ status: 'error', error: occupiedRefusal })
     const { wrapper } = await mountManager()

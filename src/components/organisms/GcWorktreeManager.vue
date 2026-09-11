@@ -30,7 +30,7 @@ const props = withDefaults(defineProps<{ initialBranch?: string }>(), { initialB
 const navigation = useRepositoryNavigation()
 const {
   repoPath, loadGeneration, worktreeDraft, worktreeRows, worktreeLoadState, worktreeError,
-  worktreeMutationPending, worktreeConfirmation, agentWorktreeLeases,
+  worktreeMutationPending, worktreeConfirmation, agentWorktreeLeases, agentWorktreeLeasesUnavailable,
 } = storeToRefs(store)
 const actions = useWorktreeActions()
 const {
@@ -48,9 +48,13 @@ const clock = useClock()
 const leaseByWorktreePath = computed(() => new Map(
   agentWorktreeLeases.value.filter((lease) => isOccupyingAgentLease(lease.status)).map((lease) => [lease.worktreePath, lease]),
 ))
-const rowsWithLease = computed(() => worktreeRows.value.map((row) => ({
-  row, lease: leaseByWorktreePath.value.get(row.worktree.path) ?? null,
-})))
+const rowsWithLease = computed(() => worktreeRows.value.map((row) => {
+  const lease = leaseByWorktreePath.value.get(row.worktree.path) ?? null
+  const blockedReason = lease !== null ? AGENT_LEASE_COPY.mutationBlocked
+    : agentWorktreeLeasesUnavailable.value ? AGENT_LEASE_COPY.leaseStatusUnknown
+    : null
+  return { row, lease, blockedReason }
+}))
 const leaseExpiryByLeaseId = computed(() => {
   const anchor = Date.now()
   const map = new Map<string, number>()
@@ -62,20 +66,18 @@ function remainingLabel(lease: AgentWorktreeLease): string {
   return formatLeaseRemaining(expiresAt === undefined ? 0 : Math.max(0, expiresAt - clock.value))
 }
 
-function worktreeActions(row: WorktreeRow, lease: AgentWorktreeLease | null): ContextMenuAction[] {
-  const removable = !row.worktree.locked && row.state?.isCurrent !== true && lease === null
+function worktreeActions(row: WorktreeRow, blockedReason: string | null): ContextMenuAction[] {
+  const removable = !row.worktree.locked && row.state?.isCurrent !== true && blockedReason === null
   const branchName = row.worktree.branchName
-  const removalReason = lease !== null ? AGENT_LEASE_COPY.mutationBlocked
-    : busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval
+  const removalReason = blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval)
   return [
     conditionalItem(!busy.value, 'open', WORKTREE_COPY.open, menuUnavailable.worktreeBusy),
     conditionalItem(!busy.value && removable, 'remove', WORKTREE_COPY.remove, removalReason, true),
-    conditionalItem(!busy.value && lease === null, row.worktree.locked ? 'unlock' : 'lock',
+    conditionalItem(!busy.value && blockedReason === null, row.worktree.locked ? 'unlock' : 'lock',
       row.worktree.locked ? WORKTREE_COPY.unlock : menuLabels.lockWorktree,
-      lease !== null ? AGENT_LEASE_COPY.mutationBlocked : menuUnavailable.worktreeBusy),
+      blockedReason ?? menuUnavailable.worktreeBusy),
     conditionalItem(!busy.value && removable && branchName !== null, 'remove-with-branch', menuLabels.removeWorktreeAndBranch,
-      lease !== null ? AGENT_LEASE_COPY.mutationBlocked
-        : busy.value ? menuUnavailable.worktreeBusy : !removable ? menuUnavailable.worktreeRemoval : WORKTREE_COPY.noBranch, true),
+      blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : !removable ? menuUnavailable.worktreeRemoval : WORKTREE_COPY.noBranch), true),
   ]
 }
 const loadedGeneration = new Map<TabId, number>()
@@ -186,7 +188,7 @@ function requestBreakLease(leaseId: string): void {
           <p v-if="worktreeRows.length === 0" class="text-tx3">{{ WORKTREE_COPY.empty }}</p>
           <ul v-else class="flex flex-col gap-gc-12">
             <GcContextMenu v-for="entry in rowsWithLease" :key="entry.row.worktree.path" as="li"
-              :actions="worktreeActions(entry.row, entry.lease)" @select="chooseWorktreeAction($event, entry.row)">
+              :actions="worktreeActions(entry.row, entry.blockedReason)" @select="chooseWorktreeAction($event, entry.row)">
               <div
                 :data-worktree-path="entry.row.worktree.path"
                 :data-current="entry.row.state?.isCurrent === true"
@@ -212,8 +214,8 @@ function requestBreakLease(leaseId: string): void {
                     {{ AGENT_LEASE_COPY.breakLease }}
                   </GcButton>
                 </div>
-                <GcTooltip v-if="entry.lease !== null && entry.row.state !== null && !entry.row.state.isCurrent"
-                  v-slot="{ describedBy }" :text="AGENT_LEASE_COPY.mutationBlocked">
+                <GcTooltip v-if="entry.blockedReason !== null && entry.row.state !== null && !entry.row.state.isCurrent"
+                  v-slot="{ describedBy }" :text="entry.blockedReason">
                   <GcButton data-worktree-remove disabled :aria-describedby="describedBy">{{ WORKTREE_COPY.remove }}</GcButton>
                 </GcTooltip>
                 <GcButton

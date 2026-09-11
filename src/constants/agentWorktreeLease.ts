@@ -24,4 +24,5 @@ export const AGENT_LEASE_COPY = {
   confirmBreakLeaseBody: 'This fences the agent immediately, but the worktree stays reserved until '
     + 'the agent exits. It does not free the reservation or return control of the worktree to you.',
   mutationBlocked: 'This worktree is reserved by an agent lease and cannot be modified until the agent exits or the lease ends.',
+  leaseStatusUnknown: 'Agent lease status could not be confirmed; remove and lock are disabled until it can be checked.',
 } as const

@@ -157,6 +157,12 @@ pub struct CloneProgressReceiver {
     pub(crate) receiver: mpsc::Receiver<CloneProgressFrame>,
 }
 
+impl CloneProgressReceiver {
+    pub async fn next(&mut self) -> Result<CloneProgressFrame> {
+        self.receiver.recv().await.ok_or_else(|| transport(CLONE_PROGRESS_STREAM_CLOSED))
+    }
+}
+
 pub fn clone_progress_channel(
     session_id: RemoteSessionId,
     incarnation: RemoteIncarnationId,

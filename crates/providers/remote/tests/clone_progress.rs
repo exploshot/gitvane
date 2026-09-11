@@ -412,14 +412,17 @@ async fn sink_accepts_max_size_destination_and_refuses_terminal_capacity_and_que
 // see NGG-291
 #[tokio::test]
 async fn a_job_id_evicted_from_the_retired_ring_can_be_reused_as_a_fresh_job() -> TestResult {
-    let (progress_sink, _receiver) = clone_progress_channel(session()?, incarnation()?);
+    let (progress_sink, mut receiver) = clone_progress_channel(session()?, incarnation()?);
     let reused = job(REUSED_JOB)?;
     progress_sink.publish(reused.clone(), CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+    timeout(WAIT, receiver.next()).await??;
     for index in 0..MAX_RETIRED_CLONE_JOB_IDS {
         let filler = RemoteCloneJobId::try_from(format!("{EVICTION_JOB_PREFIX}{index:03}"))?;
         progress_sink.publish(filler, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+        timeout(WAIT, receiver.next()).await??;
     }
     progress_sink.publish(reused, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
+    timeout(WAIT, receiver.next()).await??;
     Ok(())
 }
 
@@ -610,6 +613,7 @@ async fn client_driver_fails_the_connection_once_the_clone_progress_queue_is_ful
         )?);
     }
     let (client, peer) = crafted_peer(frames).await?;
+    timeout(WAIT, client.clone_progress_disconnected()).await?;
     let outcome = timeout(WAIT, client.shutdown()).await?;
     let Err(error) = outcome else {
         panic!("an undrained clone progress queue must end the connection")

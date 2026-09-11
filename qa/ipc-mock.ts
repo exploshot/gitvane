@@ -4,7 +4,6 @@ import type {
   ApplicationIdentity,
   BranchRef,
   CheckoutOutcome,
-  CommitIdentity,
   CommitNode,
   CommitOutcome,
   CommitRange,

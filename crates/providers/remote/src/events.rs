@@ -19,6 +19,7 @@ use crate::connection::{transport, Cancellation};
 
 pub const CLONE_PROGRESS_QUEUE_EXHAUSTED: &str = "clone progress queue capacity exhausted";
 pub const CLONE_PROGRESS_STREAM_CLOSED: &str = "clone progress stream closed";
+pub const CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT: &str = "clone progress frame exceeds limit";
 
 const OPEN: u8 = 0;
 const CLOSED: u8 = 1;

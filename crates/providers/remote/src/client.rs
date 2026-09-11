@@ -1,6 +1,6 @@
 use crate::events::{
     client_clone_progress_channel, client_invalidation_channel, ClientCloneProgress,
-    ClientInvalidations, CLONE_PROGRESS_QUEUE_EXHAUSTED,
+    ClientInvalidations, CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT, CLONE_PROGRESS_QUEUE_EXHAUSTED,
 };
 use shared_types::remote_catalog::{RepositoryGrants, MAX_GRANT_CATALOG_BYTES};
 use shared_types::remote_clone::{
@@ -262,6 +262,41 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
     let result = async {
         loop {
             tokio::select! {
+                biased;
+                frame = socket.next() => {
+                    match frame {
+                        Some(Ok(Message::Text(text))) => {
+                            if text.len() > limits.response_bytes.max(MAX_INVALIDATION_BYTES) { return Err(transport("server frame exceeds limit")); }
+                            let message: ServerMessage<R> = serde_json::from_str(&text).map_err(|_| transport("invalid server envelope"))?;
+                            let response = match message {
+                                ServerMessage::Invalidation(event) => {
+                                    if text.len() > MAX_INVALIDATION_BYTES { return Err(transport("invalidation frame exceeds limit")); }
+                                    if !granted.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
+                                    event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
+                                    streams.invalidations.try_send(event).map_err(|_| transport("client invalidations require resynchronization"))?;
+                                    continue;
+                                }
+                                ServerMessage::Progress(frame) => {
+                                    if text.len() > MAX_CLONE_PROGRESS_BYTES { return Err(transport(CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT)); }
+                                    progress_order.accept(&frame, &welcome.session_id, &welcome.incarnation)?;
+                                    streams.progress.try_send(frame).map_err(|_| transport(CLONE_PROGRESS_QUEUE_EXHAUSTED))?;
+                                    continue;
+                                }
+                                ServerMessage::Response(response) => response,
+                            };
+                            if text.len() > limits.response_bytes { return Err(transport("response frame exceeds limit")); }
+                            let id = match &response { RpcResponse::Success(value) => value.id, RpcResponse::Failure(value) => value.id };
+                            let mut entry = pending.remove(&id).ok_or_else(|| transport("response has no pending request"))?;
+                            let response = binding.decode_response::<R, _>(text.as_bytes(), &entry.request)?;
+                            bytes -= entry.bytes;
+                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(Ok(response)); }
+                        }
+                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
+                        Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
+                        Some(Ok(Message::Close(_))) | None => return Err(transport("remote connection closed")),
+                        _ => return Err(transport("unsupported or failed WebSocket frame")),
+                    }
+                }
                 command = commands.recv() => {
                     match command {
                         Some(Command::Request(mut entry)) => {
@@ -288,40 +323,6 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
                             send(&mut socket, Message::Close(None)).await?;
                             return Ok(());
                         },
-                    }
-                }
-                frame = socket.next() => {
-                    match frame {
-                        Some(Ok(Message::Text(text))) => {
-                            if text.len() > limits.response_bytes.max(MAX_INVALIDATION_BYTES) { return Err(transport("server frame exceeds limit")); }
-                            let message: ServerMessage<R> = serde_json::from_str(&text).map_err(|_| transport("invalid server envelope"))?;
-                            let response = match message {
-                                ServerMessage::Invalidation(event) => {
-                                    if text.len() > MAX_INVALIDATION_BYTES { return Err(transport("invalidation frame exceeds limit")); }
-                                    if !granted.contains(&event.grant_id) { return Err(transport("invalidation references an ungranted repository")); }
-                                    event_order.accept(&event, &welcome.session_id, &welcome.incarnation)?;
-                                    streams.invalidations.try_send(event).map_err(|_| transport("client invalidations require resynchronization"))?;
-                                    continue;
-                                }
-                                ServerMessage::Progress(frame) => {
-                                    if text.len() > MAX_CLONE_PROGRESS_BYTES { return Err(transport("clone progress frame exceeds limit")); }
-                                    progress_order.accept(&frame, &welcome.session_id, &welcome.incarnation)?;
-                                    streams.progress.try_send(frame).map_err(|_| transport(CLONE_PROGRESS_QUEUE_EXHAUSTED))?;
-                                    continue;
-                                }
-                                ServerMessage::Response(response) => response,
-                            };
-                            if text.len() > limits.response_bytes { return Err(transport("response frame exceeds limit")); }
-                            let id = match &response { RpcResponse::Success(value) => value.id, RpcResponse::Failure(value) => value.id };
-                            let mut entry = pending.remove(&id).ok_or_else(|| transport("response has no pending request"))?;
-                            let response = binding.decode_response::<R, _>(text.as_bytes(), &entry.request)?;
-                            bytes -= entry.bytes;
-                            if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(Ok(response)); }
-                        }
-                        Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
-                        Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
-                        Some(Ok(Message::Close(_))) | None => return Err(transport("remote connection closed")),
-                        _ => return Err(transport("unsupported or failed WebSocket frame")),
                     }
                 }
                 _ = tick.tick() => {

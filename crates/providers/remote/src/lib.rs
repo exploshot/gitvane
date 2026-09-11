@@ -12,7 +12,8 @@ mod events;
 pub use events::{
     clone_progress_channel, invalidation_channel, ClientCloneProgress, ClientInvalidations,
     CloneProgressReceiver, CloneProgressSink, InvalidationReceiver, InvalidationSink,
-    PendingInvalidation, CLONE_PROGRESS_QUEUE_EXHAUSTED, CLONE_PROGRESS_STREAM_CLOSED,
+    PendingInvalidation, CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT, CLONE_PROGRESS_QUEUE_EXHAUSTED,
+    CLONE_PROGRESS_STREAM_CLOSED,
 };
 
 mod ssh_tunnel;

@@ -84,7 +84,7 @@ const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 13] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     // see NGG-285
-    ("../crates/workspace-runtime/src/clone_operation.rs", "use"),
+    ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "break_lease"),
     // see NGG-243

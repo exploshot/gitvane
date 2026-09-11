@@ -1,12 +1,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use git_engine::{CloneCancelHandle, CloneProcess};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::remote_clone::{
-    CloneCancelOutcome, CloneCompletion, CloneFailure, CloneJobUpdate, CloneStartOutcome,
-    RemoteCloneRequest, MAX_ACTIVE_CLONE_JOBS_PER_SESSION,
+    CloneCancelOutcome, CloneCompletion, CloneDestination, CloneFailure, CloneJobUpdate,
+    CloneStartOutcome, RemoteCloneRequest, MAX_ACTIVE_CLONE_JOBS_PER_SESSION,
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcMethod, RpcOperation};
 
@@ -56,7 +55,7 @@ pub trait CloneProgressPublisher: Send + Sync + 'static {
 
 #[derive(Default)]
 pub struct CloneJobRegistry {
-    jobs: Mutex<BTreeMap<RemoteCloneJobId, CloneCancelHandle>>,
+    jobs: Mutex<BTreeMap<RemoteCloneJobId, git_engine::CloneCancelHandle>>,
 }
 
 impl CloneJobRegistry {
@@ -71,12 +70,7 @@ impl CloneJobRegistry {
         publisher: Arc<dyn CloneProgressPublisher>,
     ) -> Result<CloneStartOutcome> {
         let destination = request.destination().clone();
-        let process = CloneProcess::new(
-            request.url().clone(),
-            destination.clone(),
-            request.credential_mode(),
-            request.depth_mode(),
-        );
+        let process = new_clone_process(&request, destination.clone());
         let handle = process.cancel_handle();
         {
             let mut jobs = lock(&self.jobs)?;
@@ -120,8 +114,21 @@ impl CloneJobRegistry {
     }
 }
 
+// see NGG-285
+fn new_clone_process(
+    request: &RemoteCloneRequest,
+    destination: CloneDestination,
+) -> git_engine::CloneProcess {
+    git_engine::CloneProcess::new(
+        request.url().clone(),
+        destination,
+        request.credential_mode(),
+        request.depth_mode(),
+    )
+}
+
 fn run_clone_job(
-    process: CloneProcess,
+    process: git_engine::CloneProcess,
     job_id: RemoteCloneJobId,
     publisher: Arc<dyn CloneProgressPublisher>,
     registry: Arc<CloneJobRegistry>,

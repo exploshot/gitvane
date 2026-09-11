@@ -7,7 +7,7 @@ use shared_types::remote_consent::{
 use std::path::PathBuf;
 
 const SCHEMA_BEFORE_CONSENT: u32 = 7;
-const SCHEMA_WITH_CONSENT: u32 = 8;
+const SCHEMA_WITH_CONSENT: u32 = 9;
 const GRANTED_AT: i64 = 1_757_000_000;
 const DIGEST_A: &str = "aa11bb22cc33dd44ee55ff6600778899aabbccddeeff00112233445566778899";
 const DIGEST_B: &str = "bb22cc33dd44ee55ff6600778899aabbccddeeff001122334455667788990011";

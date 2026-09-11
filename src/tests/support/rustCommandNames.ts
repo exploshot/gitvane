@@ -37,7 +37,7 @@ function rustTokens(source: string): Token[] {
         tokens.push({ open: character, children: parse(CLOSERS[character]) })
         continue
       }
-      const atom = /^(?:::|->|.)/s.exec(rest) ?? /^[A-Za-z_][A-Za-z_0-9]*/.exec(rest)
+      const atom = /^[A-Za-z_][A-Za-z_0-9]*/.exec(rest) ?? /^(?:::|->|.)/s.exec(rest)
       const token = atom?.[0]
       if (token === undefined) throw new Error('NGG-62: unreadable Rust token')
       tokens.push(token)

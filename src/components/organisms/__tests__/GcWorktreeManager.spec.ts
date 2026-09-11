@@ -121,7 +121,7 @@ async function mountManager() {
   const store = useRepositoryStore(pinia)
   const workspace = useWorkspaceStore(pinia)
   store.repoPath = current.path
-  const wrapper = mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: { teleport: true } } })
+  const wrapper = mount(GcWorktreeManager, { attachTo: document.body, global: { plugins: [pinia], stubs: { teleport: true } } })
   await flushPromises()
   expect(commands.listWorktrees).toHaveBeenCalledTimes(1)
   const rows = wrapper.findAll('[data-worktree-path]')

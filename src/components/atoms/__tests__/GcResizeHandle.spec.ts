@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
@@ -59,7 +59,7 @@ describe('pane resizing', () => {
     wrapper.unmount()
   })
   it('resolves the gutter token to a hit area no smaller than the pre-gutter 5px bar + 2x3px hit padding', () => {
-    const tokensPath = fileURLToPath(new URL('../../../styles/tokens.css', import.meta.url))
+    const tokensPath = resolve(process.cwd(), 'src/styles/tokens.css')
     const tokens = readFileSync(tokensPath, 'utf-8')
     const declaration = tokens.match(new RegExp(`${RESIZE_HANDLE_GUTTER_TOKEN}:\\s*([\\d.]+)px`))
     expect(declaration).not.toBeNull()

@@ -11,7 +11,7 @@ fn issue(assignee: Option<&str>) -> Value {
     json!({
         "idReadable": "NGG-238",
         "summary": "Issue tracker client",
-        "resolved": false,
+        "resolved": null,
         "customFields": [
             {"name": "State", "value": {"name": "Open"}},
             {"name": "Priority", "value": {"name": "Major"}},
@@ -112,4 +112,45 @@ fn token_is_never_rendered_or_serialized() {
     assert_eq!(format!("{token}"), REDACTED);
     assert!(!format!("{token:?}").contains(TOKEN));
     assert!(providers::youtrack::IssueClient::new(token).is_ok());
+}
+
+#[test]
+fn resolved_timestamp_is_not_a_boolean_flag() {
+    for timestamp in [i64::MIN, -1, 0, 1_725_000_000_000_i64, i64::MAX] {
+        let mut value = issue(None);
+        value["resolved"] = json!(timestamp);
+        assert!(parse_issue_preview(&value).expect("resolved timestamp").resolved);
+    }
+}
+
+#[test]
+fn rejects_non_nullable_long_resolution_values() {
+    let cases = [
+        json!(false),
+        json!(true),
+        json!("1725000000000"),
+        json!(1.5),
+        json!({}),
+        json!([]),
+        json!(u64::MAX),
+    ];
+    assert_eq!(cases.len(), 7);
+    for malformed in cases {
+        let mut value = issue(None);
+        value["resolved"] = malformed;
+        assert!(matches!(parse_issue_preview(&value), Err(Error::Validation { .. })));
+    }
+}
+
+#[test]
+fn project_keys_allow_internal_underscores_but_not_leading_ones() {
+    let mut value = issue(None);
+    value["idReadable"] = json!("NGG_CORE2-238");
+    let dto = parse_issue_preview(&value).expect("underscore project key");
+    assert_eq!(dto.id, "NGG_CORE2-238");
+    assert_eq!(dto.url, "https://aethercrystal.youtrack.cloud/issue/NGG_CORE2-238");
+    for key in ["_NGG-238", "2NGG-238", "NGG/core-238", "NGG_?-238", "NGG_-23x"] {
+        value["idReadable"] = json!(key);
+        assert!(matches!(parse_issue_preview(&value), Err(Error::Validation { .. })));
+    }
 }

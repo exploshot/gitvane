@@ -100,6 +100,7 @@ impl IssueClient {
 
     pub async fn issue_preview(&self, issue_id: &str) -> Result<IssuePreviewDto> {
         valid_issue_id(issue_id)?;
+        let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(CONNECTION_FAILED))?;
         let response = self
             .get(&format!("{YOUTRACK_ORIGIN}/api/issues/{issue_id}"), &[("fields", ISSUE_FIELDS)])
             .await?;
@@ -110,6 +111,7 @@ impl IssueClient {
     pub async fn search_issues(&self, query: &str, top: u32) -> Result<Vec<IssuePreviewDto>> {
         let query = valid_search_query(query)?;
         let top = bounded_top(top)?;
+        let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(CONNECTION_FAILED))?;
         let response = self
             .get(
                 &format!("{YOUTRACK_ORIGIN}/api/issues"),
@@ -122,7 +124,6 @@ impl IssueClient {
 
     async fn get(&self, url: &str, query: &[(&str, &str)]) -> Result<Response> {
         let header_value = self.token.bearer_header_value()?;
-        let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(CONNECTION_FAILED))?;
         self.client
             .get(url)
             .header(AUTHORIZATION, header_value)
@@ -176,7 +177,9 @@ fn valid_issue_id(raw: &str) -> Result<()> {
     let acceptable = !project.is_empty()
         && project.len() <= YOUTRACK_MAX_PROJECT_KEY_BYTES
         && project.bytes().next().is_some_and(|byte| byte.is_ascii_uppercase())
-        && project.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        && project
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
         && !number.is_empty()
         && number.len() <= YOUTRACK_MAX_ISSUE_NUMBER_BYTES
         && number.bytes().all(|byte| byte.is_ascii_digit());
@@ -196,7 +199,11 @@ pub fn parse_issue_preview(value: &Value) -> Result<IssuePreviewDto> {
     let id = wire::text(value, ISSUE_ID_FIELD)?;
     valid_issue_id(&id)?;
     let summary = wire::text(value, "summary")?;
-    let resolved = wire::flag(value, "resolved")?;
+    let resolved = match wire::present(value, "resolved")? {
+        Value::Null => false,
+        timestamp if timestamp.as_i64().is_some() => true,
+        _ => return Err(wire::rejected("resolved")),
+    };
     let custom_fields = wire::list(value, "customFields")?;
     let mut state = None;
     let mut priority = None;

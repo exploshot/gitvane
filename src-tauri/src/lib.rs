@@ -153,6 +153,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_connect::RemoteDirectoryRequest>()
         .typ::<shared_types::remote_connect::RemoteDirectoryListing>()
         .typ::<shared_types::AgentWorktreeLease>()
+        .typ::<shared_types::TrackerConnection>()
+        .typ::<shared_types::RepositoryTrackerBinding>()
+        .typ::<shared_types::TrackerIssueOutcome>()
         .typ::<shared_types::repository_configuration::EffectiveConfiguration>()
         .typ::<shared_types::repository_configuration::ResolutionContext>()
 }

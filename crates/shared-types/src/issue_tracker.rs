@@ -1,0 +1,106 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerConnection {
+    pub connection_id: String,
+    pub base_url: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryTrackerBinding {
+    pub repository_path: String,
+    pub connection_id: String,
+    pub prefixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerColor {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerAsset {
+    pub asset_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerProject {
+    pub key: String,
+    pub name: String,
+    pub icon: Option<TrackerAsset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerField {
+    pub name: String,
+    pub color: Option<TrackerColor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerAssignee {
+    pub login: String,
+    pub name: Option<String>,
+    pub avatar: Option<TrackerAsset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrackerIssuePreview {
+    pub connection_id: String,
+    pub issue_id: String,
+    pub summary: String,
+    pub project: TrackerProject,
+    pub issue_type: Option<TrackerField>,
+    pub state: Option<TrackerField>,
+    pub priority: Option<TrackerField>,
+    pub assignees: Vec<TrackerAssignee>,
+    pub due_date_millis: Option<i64>,
+    pub resolved_at_millis: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerUnavailableReason {
+    ConnectionUnavailable,
+    Network,
+    RateLimited,
+    InvalidResponse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TrackerIssueOutcome {
+    Found {
+        issue: Box<TrackerIssuePreview>,
+    },
+    NotFound {
+        #[serde(rename = "connectionId")]
+        connection_id: String,
+        #[serde(rename = "issueId")]
+        issue_id: String,
+    },
+    SignInRequired {
+        #[serde(rename = "connectionId")]
+        connection_id: String,
+        #[serde(rename = "issueId")]
+        issue_id: String,
+    },
+    Unavailable {
+        #[serde(rename = "connectionId")]
+        connection_id: String,
+        #[serde(rename = "issueId")]
+        issue_id: String,
+        reason: TrackerUnavailableReason,
+    },
+}

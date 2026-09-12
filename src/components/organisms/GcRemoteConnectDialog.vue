@@ -14,6 +14,7 @@ import {
   REMOTE_CONNECT_PORT, remoteConnectFailureMessage, resolvedSshConfigHost, SSH_HOST_FILTER_MIN_COUNT,
 } from '@/constants/remoteConnect'
 import { buildRemoteDeploymentTarget } from '@/constants/remoteDeploymentConsent'
+import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectDraft, RemoteConnectValidationField } from '@/stores/remoteConnections'
 import type { RemoteDeploymentTarget, SshConfigHost } from '@/types/generated/bindings'
@@ -21,6 +22,7 @@ import type { RemoteDeploymentTarget, SshConfigHost } from '@/types/generated/bi
 defineOptions({ inheritAttrs: false })
 
 withDefaults(defineProps<{ showTrigger?: boolean }>(), { showTrigger: true })
+const emit = defineEmits<{ 'return-to-clone': [] }>()
 
 type Step = 'list' | 'manual' | 'details'
 
@@ -42,6 +44,7 @@ const manualHostInput = ref<HTMLInputElement | null>(null)
 const pathField = ref<InstanceType<typeof GcRemoteDirectoryPathField> | null>(null)
 
 const connections = useRemoteConnectionsStore()
+const clones = useRemoteCloneStore()
 const navigation = useRepositoryNavigation()
 const sshHosts = useSshConfigHosts()
 
@@ -180,7 +183,9 @@ function show(): void {
 
 function close(): void {
   if (connections.connecting) return
+  const returningToClone = clones.consumeRemoteConnectReturn()
   open.value = false
+  if (returningToClone) emit('return-to-clone')
 }
 
 async function selectHost(host: SshConfigHost): Promise<void> {
@@ -209,8 +214,10 @@ async function attemptConnect(): Promise<void> {
   if (catalog === null) return
   const binding = catalog.repositories[0]
   if (binding === undefined) return
+  const returningToClone = clones.consumeRemoteConnectReturn()
   resetForm()
   open.value = false
+  if (returningToClone) { emit('return-to-clone'); return }
   await navigation.openPath(binding.endpoint)
 }
 

@@ -19,3 +19,7 @@ export const CLONE_TAB_LABELS: Record<CloneTab, string> = {
   local: CLONE_MODAL_COPY.tabLocal,
   remote: CLONE_MODAL_COPY.tabRemote,
 }
+
+// see NGG-297: names the pending-return intent stored on useRemoteCloneStore
+// while the connect dialog takes over the clone modal's screen space.
+export const CLONE_REMOTE_CONNECT_RETURN_INTENT = 'clone-modal.remote-connect-return'

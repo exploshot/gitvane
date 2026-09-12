@@ -42,6 +42,19 @@ beforeEach(() => {
   setActivePinia(createPinia())
 })
 
+describe('useRemoteCloneStore remoteConnectReturnIntent', () => {
+  it('records and consumes exactly one pending return, clearing it either way', () => {
+    const clones = useRemoteCloneStore()
+    expect(clones.remoteConnectReturnIntent).toBeNull()
+    expect(clones.consumeRemoteConnectReturn()).toBe(false)
+    clones.requestRemoteConnectReturn()
+    expect(clones.remoteConnectReturnIntent).not.toBeNull()
+    expect(clones.consumeRemoteConnectReturn()).toBe(true)
+    expect(clones.remoteConnectReturnIntent).toBeNull()
+    expect(clones.consumeRemoteConnectReturn()).toBe(false)
+  })
+})
+
 describe('useRemoteCloneStore startClone', () => {
   it('starts a job keyed by the returned job id on success', async () => {
     commands.startRemoteClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
 import {
   REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE, REMOTE_CLONE_DEFAULT_DEPTH_MODE, REMOTE_CLONE_SCHEMA_VERSION,
 } from '@/constants/remoteClone'
@@ -36,6 +37,7 @@ interface RemoteCloneState {
   starting: boolean
   cancelling: Record<string, boolean>
   startError: IpcError | null
+  remoteConnectReturnIntent: string | null
 }
 
 function buildRequest(draft: CloneDraft): RemoteCloneRequest {
@@ -49,13 +51,21 @@ function buildRequest(draft: CloneDraft): RemoteCloneRequest {
 }
 
 export const useRemoteCloneStore = defineStore('remoteClone', {
-  state: (): RemoteCloneState => ({ jobs: {}, starting: false, cancelling: {}, startError: null }),
+  state: (): RemoteCloneState => ({ jobs: {}, starting: false, cancelling: {}, startError: null, remoteConnectReturnIntent: null }),
   getters: {
     jobFor(state) {
       return (jobId: string): CloneJobRecord | null => state.jobs[jobId] ?? null
     },
   },
   actions: {
+    requestRemoteConnectReturn(): void {
+      this.remoteConnectReturnIntent = CLONE_REMOTE_CONNECT_RETURN_INTENT
+    },
+    consumeRemoteConnectReturn(): boolean {
+      const pending = this.remoteConnectReturnIntent === CLONE_REMOTE_CONNECT_RETURN_INTENT
+      this.remoteConnectReturnIntent = null
+      return pending
+    },
     async startClone(sessionId: string, incarnation: string, draft: CloneDraft): Promise<string | null> {
       this.startError = null
       if (this.starting) return null

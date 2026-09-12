@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { DOMWrapper, enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
@@ -16,6 +16,15 @@ const openRepositoryMock = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useOpenRepository', () => ({
   useOpenRepository: () => ({ openRepository: openRepositoryMock, opening: ref(false), error: ref<string | null>(null) }),
 }))
+
+const commands = vi.hoisted(() => ({
+  registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(), listSshConfigHosts: vi.fn(),
+  listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
+  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+const navigationMock = vi.hoisted(() => ({ openPath: vi.fn() }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigationMock }))
 
 const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
@@ -82,7 +91,13 @@ type WindowConfig = {
 type TauriConfig = { app: { windows: WindowConfig[] } }
 
 enableAutoUnmount(afterEach)
-beforeEach(() => { openRepositoryMock.mockReset() })
+beforeEach(() => {
+  openRepositoryMock.mockReset()
+  vi.resetAllMocks()
+  navigationMock.openPath.mockResolvedValue(undefined)
+  commands.listSshConfigHosts.mockResolvedValue({ status: 'ok', data: { schemaVersion: 1, hosts: [] } })
+  commands.listRemoteDirectory.mockResolvedValue({ status: 'error', error: { code: 'remote_directory', message: 'not fixtured in this suite' } })
+})
 afterEach(() => { document.body.innerHTML = '' })
 
 function setup() {
@@ -308,5 +323,79 @@ describe('repository source control', () => {
     await teleported(REPO_SOURCE_REMOTE_SELECTOR).trigger('click')
     await nextTick()
     expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
+  })
+})
+
+// see NGG-297: the connect dialog used to render underneath the still-open
+// clone modal - both teleported to document.body, same convention as the
+// dropdown-panel regressions above.
+describe('clone modal remote connect handoff', () => {
+  const CLONE_TAB_REMOTE_SELECTOR = '[data-ui="clone-modal.tab-remote"]'
+  const CLONE_REMOTE_NO_SESSION_SELECTOR = '[data-ui="clone-modal.remote-no-session"]'
+  const CLONE_REMOTE_CONNECT_SELECTOR = '[data-ui="clone-modal.remote-connect"]'
+  const CONNECT_MANUAL_ENTRY_SELECTOR = '[data-ui="remote-connect.manual-entry"]'
+  const CONNECT_HOST_SELECTOR = '[data-ui="remote-connect.host"]'
+  const CONNECT_PORT_SELECTOR = '[data-ui="remote-connect.port"]'
+  const CONNECT_PATH_SELECTOR = '[data-ui="remote-connect.path"]'
+  const CONNECT_LABEL_SELECTOR = '[data-ui="remote-connect.label"]'
+  const CONNECT_FORM_SELECTOR = '[data-ui="remote-connect.form"]'
+  const CONNECT_MODAL_CLOSE_SELECTOR = '[data-modal-close]'
+  const CLONE_REMOTE_URL_SELECTOR = '[data-ui="clone-modal.remote-url"]'
+  const CONNECT_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+
+  async function openCloneOnRemoteTabThenConnect(wrapper: VueWrapper): Promise<void> {
+    await wrapper.get(REPO_SOURCE_MENU_TRIGGER_SELECTOR).trigger('click')
+    await nextTick()
+    await teleported(REPO_SOURCE_CLONE_SELECTOR).trigger('click')
+    await nextTick()
+    await teleported(CLONE_TAB_REMOTE_SELECTOR).trigger('click')
+    expect(teleported(CLONE_REMOTE_NO_SESSION_SELECTOR).exists()).toBe(true)
+    await teleported(CLONE_REMOTE_CONNECT_SELECTOR).trigger('click')
+    await flushPromises()
+  }
+
+  it('closes the clone modal and opens the connect dialog alone', async () => {
+    const { wrapper } = setup()
+    await openCloneOnRemoteTabThenConnect(wrapper)
+    expect(document.querySelector(CLONE_MODAL_BODY_SELECTOR)).toBeNull()
+    expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).not.toBeNull()
+  })
+
+  it('reopens the clone modal on the Remote tab with the just-connected host preselected on success', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'ok',
+      data: {
+        schemaVersion: 1, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345', daemonVersion: 'daemon-1',
+        repositories: [{ endpoint: CONNECT_ENDPOINT, grantId: 'grant_12345678901', label: 'gitvane' }],
+      },
+    })
+    const { wrapper } = setup()
+    await openCloneOnRemoteTabThenConnect(wrapper)
+    await teleported(CONNECT_MANUAL_ENTRY_SELECTOR).trigger('click')
+    await teleported<HTMLInputElement>(CONNECT_HOST_SELECTOR).setValue('box-96core')
+    await teleported<HTMLInputElement>(CONNECT_PORT_SELECTOR).setValue(22)
+    await teleported<HTMLInputElement>(CONNECT_PATH_SELECTOR).setValue('/home/ada/project')
+    await teleported<HTMLInputElement>(CONNECT_LABEL_SELECTOR).setValue('gitvane')
+    await teleported(CONNECT_FORM_SELECTOR).trigger('submit')
+    await flushPromises()
+    expect(navigationMock.openPath).not.toHaveBeenCalled()
+    expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).toBeNull()
+    const reopened = teleported(CLONE_MODAL_BODY_SELECTOR)
+    expect(reopened.exists()).toBe(true)
+    expect(teleported(CLONE_TAB_REMOTE_SELECTOR).attributes('aria-selected')).toBe('true')
+    expect(document.querySelector(CLONE_REMOTE_NO_SESSION_SELECTOR)).toBeNull()
+    expect(document.querySelector(CLONE_REMOTE_URL_SELECTOR)).not.toBeNull()
+  })
+
+  it('reopens the clone modal on the Remote tab as it was when the connect dialog is cancelled', async () => {
+    const { wrapper } = setup()
+    await openCloneOnRemoteTabThenConnect(wrapper)
+    await teleported(CONNECT_MODAL_CLOSE_SELECTOR).trigger('click')
+    await nextTick()
+    expect(document.querySelector(REMOTE_CONNECT_FORM_SELECTOR)).toBeNull()
+    expect(teleported(CLONE_MODAL_BODY_SELECTOR).exists()).toBe(true)
+    expect(teleported(CLONE_TAB_REMOTE_SELECTOR).attributes('aria-selected')).toBe('true')
+    expect(teleported(CLONE_REMOTE_NO_SESSION_SELECTOR).exists()).toBe(true)
   })
 })

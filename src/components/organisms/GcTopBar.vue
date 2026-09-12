@@ -29,6 +29,10 @@ function openClone(): void {
   openButton.value?.focus()
   cloneModal.value?.show()
 }
+
+function reopenCloneOnRemoteTab(): void {
+  cloneModal.value?.reopenOnRemoteTab()
+}
 </script>
 
 <template>
@@ -65,7 +69,7 @@ function openClone(): void {
         </template>
       </GcMenuButton>
     </div>
-    <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" />
+    <GcRemoteConnectDialog ref="remoteConnectDialog" :show-trigger="false" @return-to-clone="reopenCloneOnRemoteTab" />
     <GcCloneModal ref="cloneModal" @connect-remote="openRemoteConnect" />
     <GcWindowControls />
   </header>

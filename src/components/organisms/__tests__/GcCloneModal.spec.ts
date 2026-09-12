@@ -67,8 +67,8 @@ describe('GcCloneModal', () => {
     expect(wrapper.get('[data-ui="clone-modal.local-unavailable"]').text()).toBe(CLONE_MODAL_COPY.localUnavailable)
   })
 
-  it('shows the no-session hint on the Remote tab and asks the topbar to open the connect dialog', async () => {
-    const { wrapper } = mountModal()
+  it('closes itself, records a return intent, and asks the topbar to open the connect dialog', async () => {
+    const { wrapper, pinia } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
@@ -76,6 +76,25 @@ describe('GcCloneModal', () => {
     expect(wrapper.get('[data-ui="clone-modal.remote-no-session"]').text()).toBe(CLONE_MODAL_COPY.remoteNoSession)
     await wrapper.get('[data-ui="clone-modal.remote-connect"]').trigger('click')
     expect(wrapper.emitted('connect-remote')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
+    const { useRemoteCloneStore } = await import('@/stores/remoteClone')
+    const clones = useRemoteCloneStore(pinia)
+    expect(clones.remoteConnectReturnIntent).not.toBeNull()
+  })
+
+  it('reopens on the Remote tab without resetting the form when the connect dialog hands control back', async () => {
+    const { wrapper } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void, reopenOnRemoteTab: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.tab-remote"]').trigger('click')
+    await wrapper.get('[data-ui="clone-modal.remote-connect"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
+    instance.reopenOnRemoteTab()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-ui="clone-modal.tab-remote"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-ui="clone-modal.panel-remote"]').exists()).toBe(true)
   })
 
   it('starts a clone from valid form input and shows the running stage', async () => {

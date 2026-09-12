@@ -51,6 +51,11 @@ function show(): void {
   open.value = true
 }
 
+function reopenOnRemoteTab(): void {
+  tab.value = 'remote'
+  open.value = true
+}
+
 function close(): void {
   open.value = false
 }
@@ -72,10 +77,12 @@ async function cancelRemote(): Promise<void> {
 }
 
 function requestRemoteConnect(): void {
+  clones.requestRemoteConnectReturn()
+  close()
   emit('connect-remote')
 }
 
-defineExpose({ show, close })
+defineExpose({ show, close, reopenOnRemoteTab })
 </script>
 
 <template>

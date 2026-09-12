@@ -91,23 +91,12 @@ impl TrackerService {
             .transpose()?)
     }
 
-    async fn bindings(&self, repo_path: String) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
-        let store = Arc::clone(&self.store);
-        run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-            store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
-        })
-        .await
-    }
-
-    async fn connection_for_issue(
+    fn connection_for_prefix(
         &self,
-        repo_path: String,
+        bindings: &[RepositoryTrackerBinding],
         connection_id: &str,
-        issue_id: &str,
+        prefix: &str,
     ) -> Result<TrackerConnection, IpcError> {
-        issue_tracker::validate_issue_id(issue_id)?;
-        let (prefix, _) = issue_id.split_once('-').ok_or_else(|| invalid("invalid issue key"))?;
-        let bindings = self.bindings(repo_path).await?;
         if !bindings.iter().any(|binding| {
             binding.connection_id == connection_id
                 && binding.prefixes.iter().any(|key| key == prefix)
@@ -121,6 +110,12 @@ impl TrackerService {
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
+}
+
+fn issue_prefix(issue_id: &str) -> Result<&str, IpcError> {
+    issue_tracker::validate_issue_id(issue_id)?;
+    let (prefix, _) = issue_id.split_once('-').ok_or_else(|| invalid("invalid issue key"))?;
+    Ok(prefix)
 }
 
 #[tauri::command]
@@ -183,7 +178,11 @@ pub async fn get_issue_tracker_bindings(
     repo_path: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<Vec<RepositoryTrackerBinding>, IpcError> {
-    service.bindings(repo_path).await
+    let store = Arc::clone(&service.store);
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -225,9 +224,16 @@ pub async fn get_issue_tracker_preview(
     issue_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<TrackerIssueOutcome, IpcError> {
+    let prefix = issue_prefix(&issue_id)?;
     let (client, generation) = {
         let _edit = service.edits.lock().await;
-        let connection = service.connection_for_issue(repo_path, &connection_id, &issue_id).await?;
+        let store = Arc::clone(&service.store);
+        let bindings =
+            run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+                store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
+            })
+            .await?;
+        let connection = service.connection_for_prefix(&bindings, &connection_id, prefix)?;
         (service.client(&connection)?, service.cache.snapshot(&connection_id)?)
     };
     match client {
@@ -248,8 +254,14 @@ pub async fn open_issue_tracker_issue(
     issue_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<(), IpcError> {
+    let prefix = issue_prefix(&issue_id)?;
     let _edit = service.edits.lock().await;
-    let connection = service.connection_for_issue(repo_path, &connection_id, &issue_id).await?;
+    let store = Arc::clone(&service.store);
+    let bindings = run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
+    })
+    .await?;
+    let connection = service.connection_for_prefix(&bindings, &connection_id, prefix)?;
     let url = ValidatedTrackerConnection::new(&connection)?.issue_url(&issue_id)?;
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|_| Error::Ipc {
         detail: "could not open the issue in your browser".to_owned(),
@@ -266,9 +278,16 @@ pub async fn get_issue_tracker_asset(
     asset_id: String,
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<Vec<u8>, IpcError> {
+    let prefix = issue_prefix(&issue_id)?;
     let client = {
         let _edit = service.edits.lock().await;
-        let connection = service.connection_for_issue(repo_path, &connection_id, &issue_id).await?;
+        let store = Arc::clone(&service.store);
+        let bindings =
+            run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+                store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
+            })
+            .await?;
+        let connection = service.connection_for_prefix(&bindings, &connection_id, prefix)?;
         service.client(&connection)?.ok_or_else(|| Error::Provider {
             provider: "YouTrack".to_owned(),
             detail: "sign in to view issue images".to_owned(),

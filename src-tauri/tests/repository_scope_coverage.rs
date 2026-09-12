@@ -54,7 +54,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 7] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 8] = [
     "save_worktree_view_state",
     "continue_rebase_plan",
     "abort_rebase",
@@ -62,6 +62,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 7] = [
     "save_working_file",
     "set_worktree_lock",
     "remove_worktree_with_branch",
+    "put_issue_tracker_binding",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 6] = [
     "save_workspace_session",

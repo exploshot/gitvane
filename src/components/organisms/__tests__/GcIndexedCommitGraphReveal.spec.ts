@@ -450,6 +450,7 @@ it('keeps WIP connector edges through the viewport in cold-seed mode with more W
 })
 
 it('re-reveals the same worktree path after a snapshot relocates its group to a different row', async () => {
+  commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => ({ status: 'ok', data: Number.parseInt(sha, 16) }))
   let resolveStatus: (value: unknown) => void = () => { throw new Error('status did not start') }
   commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
@@ -481,7 +482,8 @@ it('re-reveals the same worktree path after a snapshot relocates its group to a 
   resolveStatus({ status: 'ok', data: { snapshot: 'relocated', indexedCount: 10, totalCount: 10, isComplete: true } })
   await vi.advanceTimersByTimeAsync(160)
   await wrapper.setProps({ worktrees: [relocatedWorktree] })
-  await nextTick()
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'relocated', relocatedWorktree.headOid)
 
   expect(wrapper.get('[data-index-row="5"]').attributes('data-worktree-path')).toBe(worktree.path)
   expect(surface.element.scrollTop).toBeLessThan(scrolled)
@@ -606,10 +608,16 @@ it.each([false, true])('preserves million-row delayed WIP anchor and respects in
   expect(newLogical - (OLD_POSITION + 1) * INDEX_ROW_HEIGHT).toBeCloseTo(fraction, 1)
 })
 
-it('resolves WIP HEAD beyond 5000 from 200k seed with correct connector and avoids full seed scan on subsequent graph recomputation', async () => {
-  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+it('resolves a late WIP HEAD through its indexed position without scanning the full cold seed', async () => {
   const sourceCount = 200_000
   const headPosition = 6000
+  let resolveStatus: (value: { status: 'ok'; data: { snapshot: string; indexedCount: number; totalCount: number; isComplete: boolean } }) => void = () => { throw new Error('status not requested') }
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(resolve => { resolveStatus = resolve }))
+  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: headPosition })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, indexedCount: sourceCount, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
   const readIndices = new Set<number>()
   const commits = markRaw(new Proxy(Array.from({ length: sourceCount }, (_, index) => commitAt(index)), {
     get(target, key, receiver) {
@@ -618,35 +626,31 @@ it('resolves WIP HEAD beyond 5000 from 200k seed with correct connector and avoi
     },
   }))
   const worktree = { path: '/worker-beyond', headOid: commitAt(headPosition).sha, branchName: 'topic-6000', changeCount: 1, isCurrent: false }
-  const wrapper = mount(GcIndexedCommitGraph, {
-    props: {
-      repositoryKey: '/repo', contextKey: 'cold-200k-seed', seedFilter: null,
-      commits, refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
-      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: null,
-      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
-    },
-    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
-  })
+  const wrapper = mount({ render: () => h(GcIndexedCommitGraph, {
+    repositoryKey: '/repo', contextKey: 'cold-200k-seed', seedFilter: null,
+    commits, refsBySha: new Map(), selectedSha: null, revealTarget: { kind: 'worktree', path: worktree.path }, now: 0,
+    widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: null,
+    worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+  }) }, { global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } } })
   await nextTick()
-  readIndices.clear()
-
-  const edgeRows = wrapper.findComponent(GcCommitGraphCanvas).props('edgeRows')
-  const wipEdgeRows = edgeRows.filter(row => row.worktree === true)
-  expect(wipEdgeRows).toHaveLength(1)
-  expect(wipEdgeRows[0].edges).toHaveLength(1)
-  expect(wipEdgeRows[0].edges[0].parentSha).toBe(commitAt(headPosition).sha)
-
-  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
-  surface.element.scrollTop = 5 * INDEX_ROW_HEIGHT
-  await surface.trigger('scroll')
-  await nextTick()
-
   expect(readIndices.size).toBeGreaterThan(0)
-  expect(readIndices.size).toBeLessThanOrEqual(60)
-  expect(readIndices.has(headPosition)).toBe(true)
-  expect(readIndices.has(5000)).toBe(false)
-  expect(readIndices.has(10_000)).toBe(false)
+  expect(readIndices.size).toBeLessThanOrEqual(GRAPH_HOVER_NODE_LIMIT)
+  expect(readIndices.has(headPosition)).toBe(false)
+  expect(wrapper.findAll('[data-uncommitted-row]')).toHaveLength(0)
+  readIndices.clear()
+  resolveStatus({ status: 'ok', data: { snapshot: 'late-head', indexedCount: sourceCount, totalCount: sourceCount, isComplete: true } })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'late-head', worktree.headOid)
+  expect(wrapper.get(`[data-index-row="${headPosition}"]`).attributes('data-worktree-path')).toBe(worktree.path)
+  const edgeRows = wrapper.getComponent(GcCommitGraphCanvas).props('edgeRows')
+  const wipRows = edgeRows.filter(row => row.worktree === true)
+  expect(wipRows).toHaveLength(1)
+  expect(wipRows[0].edges).toHaveLength(1)
+  expect(wipRows[0].edges[0].parentSha).toBe(worktree.headOid)
+  expect(readIndices.size).toBeLessThanOrEqual(GRAPH_HOVER_NODE_LIMIT)
   expect(readIndices.has(sourceCount - 1)).toBe(false)
+  expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(0)
+  expect(commands.getCommitRange.mock.calls.every(([, , , count]) => count <= 1024)).toBe(true)
 })
 
 it('preserves manually scrolled anchor against reveal theft when an unrelated late group inserts above, then re-reveals for a new explicit target object', async () => {

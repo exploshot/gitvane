@@ -2,7 +2,7 @@
 import { GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { indexedGraphRows } from '@/composables/useIndexedGraphRows'
 import { useGraphHover } from '@/composables/useGraphHover'
-import { computed, nextTick, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, toRef, watch } from 'vue'
 
 import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
@@ -54,6 +54,10 @@ const container = ref<HTMLElement | null>(null)
 const scroll = ref(0)
 const viewport = ref(560)
 const focused = ref(0)
+let focusGeneration = 0
+const recordFocusChange = () => { focusGeneration += 1 }
+onMounted(() => document.addEventListener('focusin', recordFocusChange, true))
+onBeforeUnmount(() => document.removeEventListener('focusin', recordFocusChange, true))
 const activeRefSha = ref<string | null>(null)
 const count = computed(() => (history.totalCount.value ?? (history.indexedCount.value || props.commits.length)) + mapping.value.extraRows)
 watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextKey, history.snapshot],
@@ -74,14 +78,17 @@ watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextK
     const focusContainer = container.value
     const focusOwner = document.activeElement
     const focusContext = indexContext.value
+    const ownedFocusGeneration = focusGeneration
     const ownsRowFocus = focusContainer !== null && focusOwner !== null
       && focusContainer.querySelector(`[data-index-row="${focused.value}"]`) === focusOwner
     const focusedNext = mappingChanged ? relocate(focused.value) ?? focused.value : focused.value
     if (focusedNext !== focused.value) {
       focused.value = focusedNext
-      if (ownsRowFocus) {
+      if (ownsRowFocus && focusOwner !== null) {
         nextTick(() => {
-          if (container.value !== focusContainer || document.activeElement !== focusOwner
+          const lostReplacedFocus = !focusOwner.isConnected && document.activeElement === document.body
+          if (container.value !== focusContainer || focusGeneration !== ownedFocusGeneration
+            || (document.activeElement !== focusOwner && !lostReplacedFocus)
             || props.repositoryKey !== nextRepository || props.contextKey !== nextContext
             || indexContext.value !== focusContext || history.snapshot.value !== nextSnapshot
             || mapping.value !== nextMapping || focused.value !== focusedNext) return

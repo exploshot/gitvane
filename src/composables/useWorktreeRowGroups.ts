@@ -3,6 +3,7 @@ import { computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'
+import { GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { INDEX_COPY, WIP_POSITION_CONCURRENCY } from '@/constants/indexedHistory'
 import { commands } from '@/types/generated/bindings'
 import type { CommitNode } from '@/types/generated/bindings'
@@ -172,7 +173,14 @@ export function useWorktreeRowGroups(
 
   const coldPositions = computed<ReadonlyMap<string, number>>(() => {
     const map = new Map<string, number>()
-    seedCommits.value.forEach((commit, index) => { if (!map.has(commit.sha)) map.set(commit.sha, index) })
+    const desired = new Set(worktrees.value.map(tree => tree.headOid))
+    if (desired.size === 0) return map
+    const seeds = seedCommits.value
+    for (let index = 0; index < Math.min(seeds.length, GRAPH_HOVER_NODE_LIMIT); index += 1) {
+      const commit = seeds[index]
+      if (commit !== undefined && desired.delete(commit.sha)) map.set(commit.sha, index)
+      if (desired.size === 0) break
+    }
     return map
   })
 

@@ -1,7 +1,7 @@
 import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { VERIFY_LANE_NAMES } from './verify-lane-names.js'
-import { verifyLanes } from './verify-lanes.js'
+import { MAX_CONCURRENT_LANES, verifyLanes } from './verify-lanes.js'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
@@ -486,7 +486,7 @@ export class Ci {
   async historyIndexTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history', '--test', 'seed_header_snapshot', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--lib', 'history_index::tests'])
@@ -554,6 +554,7 @@ export class Ci {
   @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = ''): Promise<string> {
     let rust = this.withLaneRunId(this.rustToolchainContainer(source), runId)
+      .withExec(['python3', 'tools/ci/resource_observation.py', '--cargo-jobs', CARGO_BUILD_JOBS, '--lane-concurrency', String(MAX_CONCURRENT_LANES)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])

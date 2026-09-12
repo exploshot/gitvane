@@ -13,6 +13,7 @@ import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfi
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
+import GcSubtreeSidebarGroup from '@/components/molecules/GcSubtreeSidebarGroup.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { useExplorer } from '@/composables/useExplorer'
@@ -30,7 +31,9 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { IpcError, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation } from '@/types/generated/bindings'
+import type { IpcError, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
+
+const NO_SUBTREE_PULL_PENDING = (): boolean => false
 
 const props = withDefaults(defineProps<{
   collapsed?: boolean
@@ -42,10 +45,18 @@ const props = withDefaults(defineProps<{
   submoduleIssues?: SubmoduleIssue[]
   submoduleTruncation?: SubmoduleTruncation | null
   selectedSubmodule?: string | null
+  subtrees?: SubtreeEntry[]
+  subtreeState?: SubmoduleLoadState
+  subtreeError?: IpcError | null
+  isSubtreePullPending?: (prefix: string) => boolean
+  subtreeActionError?: IpcError | null
+  isAddSubtreePending?: boolean
 }>(), {
   collapsed: false, managingWorktrees: false, query: '',
   submodules: () => [], submoduleState: 'idle', submoduleError: null,
   submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
+  subtrees: () => [], subtreeState: 'idle', subtreeError: null,
+  isSubtreePullPending: () => NO_SUBTREE_PULL_PENDING, subtreeActionError: null, isAddSubtreePending: false,
 })
 const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
 
@@ -54,6 +65,8 @@ const emit = defineEmits<{
   inspectWorktree: [path: string]
   inspectSubmodule: [path: string]
   reloadSubmodules: []
+  pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
+  addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   changes: []
   settings: []
   selectRef: [sha: string]
@@ -417,6 +430,13 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
           </p>
         </div>
       </GcWorkspaceSection>
+
+      <GcSubtreeSidebarGroup
+        :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError"
+        :is-pull-pending="isSubtreePullPending" :action-error="subtreeActionError" :is-add-pending="isAddSubtreePending"
+        @pull="(prefix, remoteUrl, gitRef, squash) => emit('pullSubtree', prefix, remoteUrl, gitRef, squash)"
+        @add="(prefix, remoteUrl, gitRef, squash) => emit('addSubtree', prefix, remoteUrl, gitRef, squash)"
+      />
 
       <GcWorkspaceSection :label="REPOSITORY_COPY.tags" :meta="REPOSITORY_COPY.countMeta(filteredTags.length)">
         <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />

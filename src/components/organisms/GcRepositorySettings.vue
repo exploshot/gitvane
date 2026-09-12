@@ -3,11 +3,50 @@ import { storeToRefs } from 'pinia'
 import { ref } from 'vue'
 
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
+import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
+import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import { REPO_SETTINGS_TABS, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { RepoSettingsTab } from '@/constants/repositoryWorkbench'
 import { useRepositoryStore } from '@/stores/repository'
+import type {
+  IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
+} from '@/types/generated/bindings'
 
-const emit = defineEmits<{ back: [] }>()
+const props = defineProps<{
+  submodules: SubmoduleEntry[]
+  submoduleState: SubmoduleLoadState
+  submoduleError: IpcError | null
+  submoduleIssues: SubmoduleIssue[]
+  submoduleTruncation: SubmoduleTruncation | null
+  selectedSubmodule: string | null
+  submoduleEntry: SubmoduleEntry | null
+  submoduleInspection: SubmoduleInspection | null
+  submoduleInspectState: SubmoduleLoadState
+  submoduleInspectError: IpcError | null
+  submoduleIssuesFor: (path: string) => SubmoduleIssue[]
+  submoduleOpenable: boolean
+  submoduleActionPending: boolean
+  submoduleActionError: IpcError | null
+  subtrees: SubtreeEntry[]
+  subtreeState: SubmoduleLoadState
+  subtreeError: IpcError | null
+  isSubtreePullPending: (prefix: string) => boolean
+  isAddSubtreePending: boolean
+}>()
+const emit = defineEmits<{
+  back: []
+  selectSubmodule: [path: string]
+  closeSubmodule: []
+  retrySubmodule: []
+  openSubmodule: [workdirPath: string]
+  initSubmodule: []
+  syncSubmoduleUrl: []
+  updateSubmodule: []
+  removeSubmodule: []
+  pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
+  addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
+  reloadSubmodules: []
+}>()
 const { repoPath, repositoryName, currentBranch, remoteNames } = storeToRefs(useRepositoryStore())
 const tab = ref<RepoSettingsTab>('general')
 </script>
@@ -33,6 +72,24 @@ const tab = ref<RepoSettingsTab>('general')
         <p>{{ copy.integrationUnavailable }}</p>
       </template>
       <p v-else-if="tab === 'agents'">{{ copy.agentUnavailable }}</p>
+      <GcRepositorySubmoduleSettings
+        v-else-if="tab === 'submodules'"
+        :submodules="props.submodules" :submodule-state="submoduleState" :submodule-error="submoduleError"
+        :submodule-issues="submoduleIssues" :submodule-truncation="submoduleTruncation"
+        :selected-submodule="selectedSubmodule" :submodule-entry="submoduleEntry" :submodule-inspection="submoduleInspection"
+        :submodule-inspect-state="submoduleInspectState" :submodule-inspect-error="submoduleInspectError"
+        :submodule-issues-for="submoduleIssuesFor" :submodule-openable="submoduleOpenable"
+        :submodule-action-pending="submoduleActionPending" :submodule-action-error="submoduleActionError"
+        :repo-path="repoPath" :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError"
+        :is-subtree-pull-pending="isSubtreePullPending" :is-add-subtree-pending="isAddSubtreePending"
+        @select-submodule="path => emit('selectSubmodule', path)" @close-submodule="emit('closeSubmodule')"
+        @retry-submodule="emit('retrySubmodule')" @open-submodule="path => emit('openSubmodule', path)"
+        @init-submodule="emit('initSubmodule')" @sync-submodule-url="emit('syncSubmoduleUrl')"
+        @update-submodule="emit('updateSubmodule')" @remove-submodule="emit('removeSubmodule')"
+        @pull-subtree="(prefix, remoteUrl, gitRef, squash) => emit('pullSubtree', prefix, remoteUrl, gitRef, squash)"
+        @add-subtree="(prefix, remoteUrl, gitRef, squash) => emit('addSubtree', prefix, remoteUrl, gitRef, squash)"
+        @reload-submodules="emit('reloadSubmodules')"
+      />
       <p v-else>{{ copy.rulesUnavailable }}</p>
     </div>
   </section>

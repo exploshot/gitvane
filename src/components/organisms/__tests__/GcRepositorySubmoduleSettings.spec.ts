@@ -1,0 +1,94 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
+
+import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
+import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
+import { entry, subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
+import { SUBMODULE_COPY } from '@/constants/submodules'
+import type { SubmoduleEntry, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
+import type { SubmoduleLoadState } from '@/composables/useSubmodules'
+
+const NAMESPACE = 'repo.settings.submodules'
+
+function mountSettings(overrides: Partial<InstanceType<typeof GcRepositorySubmoduleSettings>['$props']> = {}) {
+  return mount(GcRepositorySubmoduleSettings, {
+    attachTo: document.body,
+    props: {
+      submodules: [] as SubmoduleEntry[],
+      submoduleState: 'ready' as SubmoduleLoadState,
+      submoduleError: null,
+      submoduleIssues: [] as SubmoduleIssue[],
+      submoduleTruncation: null,
+      selectedSubmodule: null,
+      submoduleEntry: null,
+      submoduleInspection: null,
+      submoduleInspectState: 'idle' as SubmoduleLoadState,
+      submoduleInspectError: null,
+      submoduleIssuesFor: () => [] as SubmoduleIssue[],
+      submoduleOpenable: false,
+      submoduleActionPending: false,
+      submoduleActionError: null,
+      repoPath: '/repo',
+      subtrees: [] as SubtreeEntry[],
+      subtreeState: 'ready' as SubmoduleLoadState,
+      subtreeError: null,
+      isSubtreePullPending: () => false,
+      isAddSubtreePending: false,
+      ...overrides,
+    },
+  })
+}
+
+function hook(wrapper: ReturnType<typeof mountSettings>, name: string) {
+  return wrapper.find(`[data-ui="${NAMESPACE}.${name}"]`)
+}
+
+enableAutoUnmount(afterEach)
+
+describe('GcRepositorySubmoduleSettings', () => {
+  it('shows a no-selection placeholder before a submodule is chosen', () => {
+    const wrapper = mountSettings()
+    expect(hook(wrapper, 'no-selection').text()).toBe(SUBMODULE_COPY.noSelection)
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
+  })
+
+  it('lists declared submodules and asks the parent to select one', async () => {
+    const submodules = [entry({ path: 'vendor/present' }), entry({ path: 'vendor/other', metadata: { kind: 'undeclared' } })]
+    const wrapper = mountSettings({ submodules })
+    expect(submodules.length).toBeGreaterThan(0)
+    const rows = wrapper.findAll(`[data-ui="${NAMESPACE}.submodule"]`)
+    expect(rows).toHaveLength(submodules.length)
+    await rows[0]!.trigger('click')
+    expect(wrapper.emitted('selectSubmodule')).toEqual([['vendor/present']])
+  })
+
+  it('mounts the submodule inspector once a submodule is selected', () => {
+    const wrapper = mountSettings({ selectedSubmodule: 'vendor/present', submoduleEntry: entry({ path: 'vendor/present' }) })
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    expect(hook(wrapper, 'no-selection').exists()).toBe(false)
+  })
+
+  it('forwards the inspector close emit outward', () => {
+    const wrapper = mountSettings({ selectedSubmodule: 'vendor/present', submoduleEntry: entry({ path: 'vendor/present' }) })
+    wrapper.findComponent(GcSubmoduleInspector).vm.$emit('close')
+    expect(wrapper.emitted('closeSubmodule')).toEqual([[]])
+  })
+
+  it('lists repository-wide subtrees without an inline add form', () => {
+    const subtrees = [subtreeEntry({ prefix: 'vendor/lib' })]
+    const wrapper = mountSettings({ subtrees })
+    expect(wrapper.find(`[data-ui="${NAMESPACE}.subtrees"]`).text()).toContain('vendor/lib')
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)).toBeNull()
+  })
+
+  it('opens the add-subtree modal only from its explicit button', async () => {
+    const wrapper = mountSettings()
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)).toBeNull()
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtrees.add"]`).trigger('click')
+    await nextTick()
+    const form = document.querySelector(`[data-ui="${NAMESPACE}.subtrees.add-form"]`)
+    if (form === null) throw new Error('Expected the add-subtree form to open')
+    expect(form.getAttribute('data-ui')).toBe(`${NAMESPACE}.subtrees.add-form`)
+  })
+})

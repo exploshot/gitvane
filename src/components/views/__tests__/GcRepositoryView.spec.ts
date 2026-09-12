@@ -18,7 +18,7 @@ import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
-import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
+import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { DIFF_COPY } from '@/constants/diff'
@@ -130,16 +130,6 @@ describe('GcRepositoryView', () => {
     await flushPromises()
     expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
     expect(store.selectedSha).toBeNull()
-  })
-
-  it('shows repository-level subtree history without a submodule selected', async () => {
-    commands.listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry()] }) })
-    const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo' })
-    await flushPromises()
-    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(false)
-    const row = wrapper.get('[data-ui="repo.subtrees.subtree"]')
-    expect(row.get('[data-ui="repo.subtrees.subtree-prefix"]').text()).toBe('vendor/lib')
   })
 
   it('routes the current worktree to editable changes without offering to open it again', async () => {

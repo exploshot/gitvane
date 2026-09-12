@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
+import GcSubtreeSidebarGroup from '@/components/molecules/GcSubtreeSidebarGroup.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX, HOST_SPECS_BYTES_PER_GIBIBYTE } from '@/constants/explorer'
@@ -498,6 +500,34 @@ describe('GcWorkspaceSidebar submodules', () => {
     await flushPromises()
     await wrapper.get(ui('explorer-submodules-refresh')).trigger('click')
     expect(wrapper.emitted('reloadSubmodules')).toEqual([[]])
+  })
+})
+
+describe('GcWorkspaceSidebar subtrees', () => {
+  const subtrees = [subtreeEntry({ prefix: 'vendor/lib', remoteHint: 'https://example.test/lib.git' })]
+
+  it('forwards subtree props to the sidebar group', async () => {
+    const { wrapper } = mountSidebar(true, { submodule: { subtrees, subtreeState: 'ready' } })
+    await flushPromises()
+    const group = wrapper.getComponent(GcSubtreeSidebarGroup)
+    expect(group.props('subtrees')).toEqual(subtrees)
+    expect(group.props('subtreeState')).toBe('ready')
+  })
+
+  it('re-emits the sidebar group pull as pullSubtree', async () => {
+    const { wrapper } = mountSidebar(true, { submodule: { subtrees, subtreeState: 'ready' } })
+    await flushPromises()
+    const group = wrapper.getComponent(GcSubtreeSidebarGroup)
+    group.vm.$emit('pull', 'vendor/lib', 'https://example.test/lib.git', 'HEAD', false)
+    expect(wrapper.emitted('pullSubtree')).toEqual([['vendor/lib', 'https://example.test/lib.git', 'HEAD', false]])
+  })
+
+  it('re-emits the sidebar group add as addSubtree', async () => {
+    const { wrapper } = mountSidebar(true, { submodule: { subtrees, subtreeState: 'ready' } })
+    await flushPromises()
+    const group = wrapper.getComponent(GcSubtreeSidebarGroup)
+    group.vm.$emit('add', 'vendor/new', 'https://example.test/new.git', 'HEAD', true)
+    expect(wrapper.emitted('addSubtree')).toEqual([['vendor/new', 'https://example.test/new.git', 'HEAD', true]])
   })
 })
 

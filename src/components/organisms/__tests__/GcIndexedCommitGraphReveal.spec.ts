@@ -381,12 +381,13 @@ it('groups three distinct WIP HEADs before their own commit rows and keeps keybo
 })
 
 it.each([false, true])('preserves scrolled/focused commit identity across catalog reset and late WIP insertion, delayed range: %s', async delayRange => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: 20, totalCount: 20, isComplete: true } })
+  const commitCount = 100
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: commitCount, totalCount: commitCount, isComplete: true } })
   let holdRange = false
   let resolveRange: (() => void) | null = null
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => {
     const result = { status: 'ok' as const, data: {
-      snapshot, start, indexedCount: 20, isComplete: true,
+      snapshot, start, indexedCount: commitCount, isComplete: true,
       nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     } }
     if (holdRange) return new Promise<typeof result>(resolve => { resolveRange = () => resolve(result) })
@@ -402,7 +403,7 @@ it.each([false, true])('preserves scrolled/focused commit identity across catalo
     attachTo: document.body,
     props: {
       repositoryKey: '/repo', contextKey: 'late-insertion', seedFilter: null,
-      commits: Array.from({ length: 20 }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: commitCount }, (_, index) => commitAt(index)),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: initialWorktrees, selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -415,6 +416,7 @@ it.each([false, true])('preserves scrolled/focused commit identity across catalo
   await vi.advanceTimersByTimeAsync(160)
   expect(wrapper.get('[data-index-row="4"]').text()).toContain(commitAt(4).summary)
   const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  expect((commitCount + initialWorktrees.length) * INDEX_ROW_HEIGHT - 560).toBeGreaterThan(5 * INDEX_ROW_HEIGHT)
   surface.element.scrollTop = 4 * INDEX_ROW_HEIGHT
   await surface.trigger('scroll')
   const focusRow = wrapper.get<HTMLElement>('[data-index-row="4"]')

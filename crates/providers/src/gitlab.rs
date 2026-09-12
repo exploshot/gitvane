@@ -132,11 +132,15 @@ impl GitlabAdapter {
         cursor: PageCursor,
     ) -> Result<Page<ChangedFile>> {
         let mut path = self.repository_path(repository)?;
-        path.extend(["merge_requests".into(), positive_number(number)?, "diffs".into()]);
-        map_page(
-            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
-            parse_changed_file,
-        )
+        let number = positive_number(number)?;
+        path.extend(["merge_requests".into(), number.clone(), "diffs".into()]);
+        let mut query = page_query();
+        query.extend([
+            ("id", repository.remote_id().as_str().to_owned()),
+            ("merge_request_iid", number),
+            ("unidiff", "false".to_owned()),
+        ]);
+        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_changed_file)
     }
     pub async fn diff_versions(
         &self,

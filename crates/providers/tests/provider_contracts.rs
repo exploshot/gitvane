@@ -1534,3 +1534,116 @@ async fn gitlab_job_log_search_hits_are_bounded() {
     assert!(log.search_hits_truncated);
     transport.assert_exhausted(1);
 }
+
+fn gitlab_diff_response(path: &str, link: &str) -> TransportResult {
+    let mut reply = response(json!([{
+        "old_path":path,"new_path":path,"a_mode":"100644","b_mode":"100644",
+        "diff":"@@ -1 +1 @@\n-old\n+new\n","collapsed":false,"too_large":false,
+        "new_file":false,"renamed_file":false,"deleted_file":false,"generated_file":false
+    }]))?;
+    reply.headers.insert("link", HeaderValue::from_str(link).unwrap());
+    Ok(reply)
+}
+
+// NGG-57: GitLab repeats path identity and the unidiff default in Link headers.
+#[tokio::test]
+async fn gitlab_diff_pages_preserve_provider_identity_and_default_query() {
+    let deployments = [Deployment::Cloud, Deployment::SelfHosted];
+    let expected = deployments.len();
+    let mut checked = 0;
+    for deployment in deployments {
+        let scope = account_scope(ProviderKind::GitLab, deployment, "1");
+        let endpoint =
+            format!("{}/projects/42/merge_requests/7/diffs", scope.instance().origin().canonical());
+        let page = |number| {
+            format!("{endpoint}?id=42&merge_request_iid=7&page={number}&per_page=100&unidiff=false")
+        };
+        let transport = ScriptedTransport::new(vec![
+            gitlab_diff_response(
+                "first.rs",
+                &format!(
+                    "<{}>; rel=\"next\", <{}>; rel=\"first\", <{}>; rel=\"last\"",
+                    page(2),
+                    page(1),
+                    page(2)
+                ),
+            ),
+            gitlab_diff_response(
+                "second.rs",
+                &format!(
+                    "<{}>; rel=\"prev\", <{}>; rel=\"first\", <{}>; rel=\"last\"",
+                    page(1),
+                    page(1),
+                    page(2)
+                ),
+            ),
+        ]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        let first = adapter.changed_files(&identity(&scope), 7, PageCursor::First).await.unwrap();
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(first.items[0].path, "first.rs");
+        let second =
+            adapter.changed_files(&identity(&scope), 7, first.cursor().unwrap()).await.unwrap();
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0].path, "second.rs");
+        assert!(second.next.is_none());
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        let first_query: std::collections::BTreeMap<_, _> =
+            requests[0].url().query_pairs().into_owned().collect();
+        let expected_query =
+            [("id", "42"), ("merge_request_iid", "7"), ("per_page", "100"), ("unidiff", "false")]
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+        assert_eq!(first_query, expected_query);
+        assert_eq!(requests[0].url().path(), Url::parse(&endpoint).unwrap().path());
+        assert_eq!(requests[1].url().as_str(), page(2));
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, expected);
+}
+
+#[tokio::test]
+async fn gitlab_diff_pages_reject_changed_identity_defaults_and_endpoint() {
+    let endpoint = "https://gitlab.com/api/v4/projects/42/merge_requests/7/diffs";
+    let valid = format!("{endpoint}?id=42&merge_request_iid=7&page=2&per_page=100&unidiff=false");
+    let mutations = [
+        ("id=42", "id=43"),
+        ("merge_request_iid=7", "merge_request_iid=8"),
+        ("unidiff=false", "unidiff=true"),
+        ("per_page=100", "per_page=1"),
+        ("id=42&", ""),
+        ("merge_request_iid=7&", ""),
+        ("&unidiff=false", ""),
+        ("per_page=100&", ""),
+        ("/diffs?", "/versions?"),
+        ("gitlab.com", "foreign.test"),
+        ("id=42&", "id=42&id=42&"),
+    ];
+    let expected = mutations.len() * 2;
+    let mut checked = 0;
+    for (before, after) in mutations {
+        let changed = valid.replace(before, after);
+        assert_ne!(changed, valid);
+        let url = Url::parse(&changed).unwrap();
+        let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(Vec::new());
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        assert!(adapter.changed_files(&identity(&scope), 7, PageCursor::Next(url)).await.is_err());
+        assert_eq!(transport.requests.lock().unwrap().len(), 0);
+        assert!(transport.replies.lock().unwrap().is_empty());
+        checked += 1;
+        let transport = ScriptedTransport::new(vec![gitlab_diff_response(
+            "first.rs",
+            &format!("<{changed}>; rel=\"next\""),
+        )]);
+        let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        assert!(adapter.changed_files(&identity(&scope), 7, PageCursor::First).await.is_err());
+        transport.assert_exhausted(1);
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, expected);
+}

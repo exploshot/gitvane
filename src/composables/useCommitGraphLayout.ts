@@ -11,6 +11,7 @@ export interface CommitGraphRow {
   row: number
   lane: number
   edges: CommitGraphEdge[]
+  worktree?: boolean
 }
 
 export function computeCommitGraphLayout(commits: readonly CommitNode[], pinnedSha: string | null = null): CommitGraphRow[] {

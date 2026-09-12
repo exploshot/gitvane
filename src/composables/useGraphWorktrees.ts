@@ -9,18 +9,27 @@ export interface GraphWorktree {
   branchName: string | null
   changeCount: number
   isCurrent: boolean
+  counts?: GraphChangeCounts
 }
 
-function changeCount(status: RepositoryStatus): number | null {
+export interface GraphChangeCounts { modified: number; added: number; deleted: number; conflicted: number }
+
+function changeCounts(status: RepositoryStatus): GraphChangeCounts | null {
   if (!Array.isArray(status.entries)) return null
-  const paths = new Set<string>()
+  const paths = new Map<string, keyof GraphChangeCounts>()
   for (const entry of status.entries) {
     if (typeof entry !== 'object' || entry === null || typeof entry.path !== 'string'
       || !Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.indexStatus)
       || !Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.worktreeStatus)) return null
-    if (![entry.indexStatus, entry.worktreeStatus].every((state) => state === 'unmodified' || state === 'ignored')) paths.add(entry.path)
+    const states = [entry.indexStatus, entry.worktreeStatus]
+    if (states.every(state => state === 'unmodified' || state === 'ignored')) continue
+    const kind = states.includes('conflicted') ? 'conflicted' : states.includes('deleted') ? 'deleted'
+      : states.some(state => state === 'added' || state === 'untracked' || state === 'copied') ? 'added' : 'modified'
+    paths.set(entry.path, kind)
   }
-  return paths.size
+  const counts: GraphChangeCounts = { modified: 0, added: 0, deleted: 0, conflicted: 0 }
+  for (const kind of paths.values()) counts[kind] += 1
+  return counts
 }
 
 export function collectGraphWorktrees(
@@ -33,19 +42,19 @@ export function collectGraphWorktrees(
     if (row.error !== null || !isWorktreeState(row.state) || row.worktree.path === currentPath
       || row.worktree.path !== row.state.worktree.path) continue
     const status = row.state.status
-    const count = changeCount(status)
-    if (count === null || status.headSha === null) continue
+    const counts = changeCounts(status)
+    if (counts === null || status.headSha === null) continue
     worktrees.set(row.worktree.path, {
       path: row.worktree.path, headOid: status.headSha, branchName: status.head,
-      changeCount: count, isCurrent: false,
+      counts, changeCount: counts.modified + counts.added + counts.deleted + counts.conflicted, isCurrent: false,
     })
   }
   if (currentPath !== null && currentStatus !== null && typeof currentStatus.headSha === 'string') {
-    const count = changeCount(currentStatus)
-    if (count !== null) {
+    const counts = changeCounts(currentStatus)
+    if (counts !== null) {
       worktrees.set(currentPath, {
         path: currentPath, headOid: currentStatus.headSha, branchName: currentStatus.head,
-        changeCount: count, isCurrent: true,
+        counts, changeCount: counts.modified + counts.added + counts.deleted + counts.conflicted, isCurrent: true,
       })
     }
   }

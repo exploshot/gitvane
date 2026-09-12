@@ -89,6 +89,21 @@ async function actOnRef(request: GraphRefRequest, action: 'switch' | 'openWorktr
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }
 }
+async function openGraphWorktree(request: { path: string; repositoryKey: string | null; contextKey: string | null }): Promise<void> {
+  const repositoryKey = store.repoPath
+  if (refActionPending.value || repositoryKey === null || request.repositoryKey !== repositoryKey || request.contextKey !== refContextKey.value) return
+  if (request.path === repositoryKey || !store.worktreeRows.some(row => row.worktree.path === request.path)) return
+  const epoch = refScopeEpoch
+  refOperationPending.value = true
+  try {
+    const failure = await navigation.openWorktree(repositoryKey, request.path)
+    if (failure !== null && epoch === refScopeEpoch) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: failure.message })
+  } catch (reason: unknown) {
+    if (epoch === refScopeEpoch) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: reason instanceof Error ? reason.message : GRAPH_REF_MENU_COPY.failed })
+  } finally {
+    if (epoch === refScopeEpoch) refOperationPending.value = false
+  }
+}
 const graphBySha = computed(() => new Map([...store.commitGraph, ...store.indexedCommits].map(node => [node.sha, node])))
 const pinnedRef = computed(() => graphPinFor(store.repoPath))
 const pinnedSha = computed(() => {
@@ -247,11 +262,11 @@ function onSelect(sha: string): void {
       <GcIndexedCommitGraph v-if="repoPath !== null && !query.trim()" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget"
         :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
         :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha"
-        @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @scrollbar-width="scrollbarWidth = $event" />
+        @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @scrollbar-width="scrollbarWidth = $event" />
       <GcCommitGraphView v-else class="min-h-0 flex-1">
         <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" @load-more="pages.loadMore()" :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
           :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError"
-          @switch-ref="actOnRef($event, 'switch')" @open-ref-worktree="actOnRef($event, 'openWorktree')"
+          @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @commit-action="actOnCommit"
           :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"
           @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />

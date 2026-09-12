@@ -4,15 +4,20 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, renderedGraphLaneCount, projectedGraphLane } from '@/constants/graph'
 
+import { GRAPH_HOVER_DIM_OPACITY, GRAPH_WIP_DASH } from '@/constants/graphWorkspace'
+
 const MINIMUM_CANVAS_DIMENSION_PX = 1
 const COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX = 2
 
 const props = defineProps<{
   rows: readonly CommitGraphRow[]
   edgeRows: readonly CommitGraphRow[]
+  rowCount?: number
   rowHeight: number
   rowOffset: number
   laneCount: number
+  dimUnrelated?: boolean
+  ancestry?: ReadonlySet<string> | null
 }>()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -44,7 +49,7 @@ function draw(): void {
   if (ctx === null) return
 
   const width = Math.max(MINIMUM_CANVAS_DIMENSION_PX, renderedGraphLaneCount(props.laneCount)) * COMMIT_GRAPH_LANE_WIDTH_PX
-  const height = Math.max(MINIMUM_CANVAS_DIMENSION_PX, props.rows.length) * props.rowHeight
+  const height = Math.max(MINIMUM_CANVAS_DIMENSION_PX, props.rowCount ?? props.rows.length) * props.rowHeight
   const pixelRatio = window.devicePixelRatio || 1
   const backingWidth = Math.round(width * pixelRatio)
   const backingHeight = Math.round(height * pixelRatio)
@@ -67,7 +72,8 @@ function draw(): void {
       const key = `${fromX}:${y}:${toX}:${parentY}:${color}:${overflow}`
       if (paintedEdges.has(key)) return
       paintedEdges.add(key)
-      ctx.setLineDash(overflow ? COMMIT_GRAPH_OVERFLOW_DASH : [])
+      ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || (props.ancestry.has(row.sha) && props.ancestry.has(edge.parentSha)) ? 1 : GRAPH_HOVER_DIM_OPACITY
+      ctx.setLineDash(row.worktree ? GRAPH_WIP_DASH : overflow ? COMMIT_GRAPH_OVERFLOW_DASH : [])
       ctx.strokeStyle = color
       ctx.lineWidth = COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX
       ctx.beginPath()
@@ -85,7 +91,10 @@ function draw(): void {
   ctx.setLineDash([])
   props.rows.forEach((row) => {
     const y = rowY(row.row)
+    ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || props.ancestry.has(row.sha) ? 1 : GRAPH_HOVER_DIM_OPACITY
     ctx.fillStyle = laneColor(row.lane)
+    ctx.strokeStyle = laneColor(row.lane)
+    ctx.setLineDash(row.worktree ? GRAPH_WIP_DASH : [])
     ctx.beginPath()
     const x = laneX(row.lane)
     if (row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT) {
@@ -95,12 +104,13 @@ function draw(): void {
       ctx.lineTo(x - COMMIT_GRAPH_NODE_RADIUS_PX, y)
       ctx.closePath()
     } else ctx.arc(x, y, COMMIT_GRAPH_NODE_RADIUS_PX, 0, Math.PI * 2)
-    ctx.fill()
+    if (row.worktree) ctx.stroke()
+    else ctx.fill()
   })
 }
 
 onMounted(draw)
-watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props.laneCount], scheduleDraw)
+watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props.laneCount, props.ancestry, props.rowCount, props.dimUnrelated], scheduleDraw)
 onBeforeUnmount(() => { if (frame !== null) cancelAnimationFrame(frame) })
 </script>
 

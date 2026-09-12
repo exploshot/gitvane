@@ -187,6 +187,22 @@ describe('graph ref actions', () => {
     expect(wrapper.emitted('select')).toEqual([[childCommit.sha]])
   })
 
+  it('routes inline WIP opening through admission and rejects stale or current-workspace requests', async () => {
+    const { store, wrapper, list, request, candidate } = await ready()
+    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]
+    await nextTick()
+    const opening = { path: '/linked', repositoryKey: REPO_PATH, contextKey: request.contextKey }
+    list.vm.$emit('openWorktree', { ...opening, contextKey: 'old-owner' })
+    list.vm.$emit('openWorktree', { ...opening, path: REPO_PATH })
+    await flushPromises()
+    expect(navigation.openWorktree).not.toHaveBeenCalled()
+    list.vm.$emit('openWorktree', opening)
+    await flushPromises()
+    expect(navigation.openWorktree).toHaveBeenCalledTimes(1)
+    expect(navigation.openWorktree).toHaveBeenCalledWith(REPO_PATH, '/linked')
+    expect(wrapper.emitted('inspectWorktree')).toBeUndefined()
+  })
+
   it('routes an occupied ref to its exact worktree and refuses checkout', async () => {
     const { store, list, request, candidate } = await ready()
     store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]

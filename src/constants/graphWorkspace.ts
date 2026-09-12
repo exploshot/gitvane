@@ -21,6 +21,11 @@ export const GRAPH_WORKSPACE_COPY = {
   when: 'When',
   sha: 'SHA',
   wip: 'WIP',
+  openWorktree: 'Open Worktree',
+  conflicted: (count: number) => `${count} conflicted files`,
+  modified: (count: number) => `${count} modified files`,
+  added: (count: number) => `${count} added files`,
+  deleted: (count: number) => `${count} deleted files`,
   workingTree: 'Working tree',
   current: 'Current workspace',
   inspect: (path: string) => `Inspect working changes in ${path}`,
@@ -30,3 +35,8 @@ export const GRAPH_WORKSPACE_COPY = {
   resize: (label: string) => `Resize ${label} column`,
   additionalRefs: (count: number) => `+${count}`,
 } as const
+
+export const GRAPH_HOVER_DIM_OPACITY = 0.3
+export const GRAPH_WIP_DASH = [3, 3]
+export const GRAPH_HOVER_NODE_LIMIT = 5000
+export const GRAPH_WIP_HOVER_TINT = 'color-mix(in srgb, var(--wip-lane-color) 14%, transparent)'

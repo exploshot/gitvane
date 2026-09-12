@@ -39,3 +39,16 @@ describe('collectGraphWorktrees', () => {
     expect(collectGraphWorktrees([row], null, null)).toEqual([])
   })
 })
+
+it('aggregates staged/untracked/deleted/conflicted paths once, with conflicts taking precedence', () => {
+  const entries: StatusEntry[] = [
+    { path: 'modified', origPath: null, indexStatus: 'modified', worktreeStatus: 'modified' },
+    { path: 'added', origPath: null, indexStatus: 'added', worktreeStatus: 'modified' },
+    { path: 'deleted', origPath: null, indexStatus: 'modified', worktreeStatus: 'deleted' },
+    { path: 'conflict', origPath: null, indexStatus: 'deleted', worktreeStatus: 'conflicted' },
+    { path: 'untracked', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'untracked' },
+  ]
+  const rows = collectGraphWorktrees([], '/current', { ...status, entries })
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({ changeCount: entries.length, counts: { modified: 1, added: 2, deleted: 1, conflicted: 1 } })
+})

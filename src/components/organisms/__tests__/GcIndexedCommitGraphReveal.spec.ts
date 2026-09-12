@@ -1,12 +1,12 @@
 import * as graphLayout from '@/composables/useCommitGraphLayout'
-import { nextTick } from 'vue'
+import { h, markRaw, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
-import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
+import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
 import type { CommitNode } from '@/types/generated/bindings'
 
@@ -290,4 +290,54 @@ it('retains the revealed old tag across diff-pane resize and anchors later delib
   expect(commands.getCommitPosition).toHaveBeenCalledTimes(1)
   expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(0)
   expect(commands.getCommitRange.mock.calls.every(([, , , requested]) => requested <= 1024)).toBe(true)
+})
+
+it('inspects a focused WIP exactly once for Enter or Space and isolates its inline Open action', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const worktrees = [{ path: '/worker', headOid: childCommit.sha, branchName: 'topic', changeCount: 1, isCurrent: false }]
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: { repositoryKey: '/repo', contextKey: 'keyboard', seedFilter: null, commits: [childCommit], refsBySha: new Map(), selectedSha: null, now: 0, widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null, worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null },
+    global: { plugins: [createPinia()] },
+  })
+  const row = wrapper.get<HTMLElement>('[data-uncommitted-row]')
+  row.element.focus()
+  expect(document.activeElement).toBe(row.element)
+  await row.trigger('keydown', { key: 'Enter' })
+  expect(wrapper.emitted('inspectWorktree')).toEqual([['/worker']])
+  await row.trigger('keydown', { key: ' ' })
+  expect(wrapper.emitted('inspectWorktree')).toEqual([['/worker'], ['/worker']])
+  const open = row.get<HTMLElement>('[data-open-worktree]')
+  open.element.focus()
+  await open.trigger('keydown', { key: 'Enter' })
+  await open.trigger('click')
+  expect(wrapper.emitted('inspectWorktree')).toHaveLength(2)
+  expect(wrapper.emitted('openWorktree')).toEqual([[{ path: '/worker', contextKey: 'keyboard', repositoryKey: '/repo' }]])
+})
+
+
+it('bounds provisional seed reads before layout and preserves scrolled absolute positions', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const sourceCount = 200_000
+  let reads = new Set<number>()
+  const commits = markRaw(new Proxy(Array.from({ length: sourceCount }, (_, index) => commitAt(index)), {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads.add(Number(key))
+      return Reflect.get(target, key, receiver)
+    },
+  }))
+  const wrapper = mount({ render: () => h(GcIndexedCommitGraph, { repositoryKey: '/repo', contextKey: 'bounded-seed', seedFilter: null, commits, refsBySha: new Map(), selectedSha: null, now: 0, widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null, worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null }) }, {
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  expect(reads.size).toBeGreaterThan(0)
+  expect(reads.size).toBeLessThanOrEqual(GRAPH_HOVER_NODE_LIMIT)
+  reads = new Set()
+  const position = 100_000
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  surface.element.scrollTop = physicalScroll(position * INDEX_ROW_HEIGHT, sourceCount, 560)
+  await surface.trigger('scroll')
+  expect(reads.size).toBeGreaterThan(0)
+  expect(reads.size).toBeLessThanOrEqual(GRAPH_HOVER_NODE_LIMIT)
+  expect(Math.min(...reads)).toBeGreaterThan(position - GRAPH_HOVER_NODE_LIMIT)
+  expect(wrapper.get(`[data-index-row="${position}"]`).text()).toContain(commitAt(position).summary)
 })

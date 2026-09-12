@@ -28,13 +28,14 @@ const props = withDefaults(defineProps<{
   commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; now: number; widths?: GraphColumnWidths
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
   contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
+  dimmed?: boolean; highlighted?: boolean
   refActionPending?: boolean; refActionError?: string | null
 }>(), {
   widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), worktreePaths: () => [], worktreeBranches: () => [],
   repositoryKey: null, contextKey: null, pinnedRef: null, refActionPending: false, refActionError: null,
 })
 const emit = defineEmits<{
-  select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
+  hover: [sha: string | null]; select: [sha: string]; refMenuOpen: [sha: string]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]
   commitAction: [request: CommitActionRequest]
 }>()
 
@@ -240,11 +241,11 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected"
-    :actions="commitActions()" :class="selected ? 'bg-acbg' : 'hover:bg-elev'"
+  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected"
+    :actions="commitActions()" :class="[dimmed ? 'opacity-30' : '', selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     class="grid items-center border-b border-bd2 text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
-    @click="onRowClick" @select="chooseCommitAction">
+    @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null)" @click="onRowClick" @select="chooseCommitAction">
     <span data-ref-column :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
       <span v-if="worktreePaths.length > 0" :title="worktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
       <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
@@ -267,6 +268,6 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     </button>
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
-      @act="onAct" @hover-enter="clearCloseTimer" @hover-leave="scheduleClose" />
+      @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />
   </GcContextMenu>
 </template>

@@ -1,4 +1,4 @@
-import { computeCommitGraphLayout } from '@/composables/useCommitGraphLayout'
+import { computeCommitGraphLayout, countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { BranchRef, CommitNode } from '@/types/generated/bindings'
@@ -19,6 +19,7 @@ export function graphDisplayRows(
   const needle = query.trim().toLocaleLowerCase()
   const matches = (values: readonly string[]) => values.some((value) => value.toLocaleLowerCase().includes(needle))
   const layout = computeCommitGraphLayout(commits, pinnedSha)
+  const worktreeLaneStart = countCommitGraphLanes(layout)
   const worktreesByHead = new Map<string, GraphWorktree[]>()
   for (const worktree of worktrees) {
     if (worktree.changeCount === 0) continue
@@ -38,7 +39,7 @@ export function graphDisplayRows(
     if (!commitMatches && matchingWorktrees.length === 0) return
     for (const worktree of matchingWorktrees) {
       const key = `worktree:${worktree.path}`
-      rows.push({ kind: 'worktree', key, worktree, graph: { sha: key, row: rows.length, lane: graph.lane, edges: [] } })
+      rows.push({ kind: 'worktree', key, worktree, graph: { sha: key, row: rows.length, lane: worktreeLaneStart + worktrees.indexOf(worktree), edges: [], worktree: true } })
     }
     visibleCommitRows.set(commit.sha, rows.length)
     rows.push({ kind: 'commit', key: commit.sha, commit, graph: { ...graph, row: rows.length } })
@@ -46,7 +47,7 @@ export function graphDisplayRows(
   for (const row of rows) {
     if (row.kind === 'worktree') {
       const parentRow = visibleCommitRows.get(row.worktree.headOid)
-      if (parentRow !== undefined) row.graph.edges.push({ parentSha: row.worktree.headOid, parentLane: row.graph.lane, parentRow })
+      if (parentRow !== undefined) row.graph.edges.push({ parentSha: row.worktree.headOid, parentLane: rows[parentRow].graph.lane, parentRow })
       continue
     }
     row.graph.edges = row.graph.edges.flatMap((edge) => {

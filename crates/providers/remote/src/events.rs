@@ -13,6 +13,7 @@ use shared_types::remote_protocol::{
     JsonRpcVersion, RemoteCloneJobId, RemoteIncarnationId, RemoteSessionId, RequestId,
     REMOTE_PROTOCOL_VERSION,
 };
+use shared_types::remote_workers::WorkerOutputFrame;
 use tokio::sync::mpsc;
 
 use crate::connection::{transport, Cancellation};
@@ -20,6 +21,10 @@ use crate::connection::{transport, Cancellation};
 pub const CLONE_PROGRESS_QUEUE_EXHAUSTED: &str = "clone progress queue capacity exhausted";
 pub const CLONE_PROGRESS_STREAM_CLOSED: &str = "clone progress stream closed";
 pub(crate) const CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT: &str = "clone progress frame exceeds limit";
+pub const WORKER_OUTPUT_STREAM_CLOSED: &str = "worker output stream closed";
+pub const WORKER_OUTPUT_QUEUE_EXHAUSTED: &str = "worker output queue capacity exhausted";
+pub(crate) const WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT: &str = "worker output frame exceeds limit";
+pub const MAX_PENDING_WORKER_FRAMES: usize = 16;
 
 const OPEN: u8 = 0;
 const CLOSED: u8 = 1;
@@ -232,4 +237,102 @@ pub(crate) fn client_clone_progress_channel(
     let (sender, receiver) = mpsc::channel(MAX_PENDING_CLONE_PROGRESS);
     let disconnected = Cancellation::default();
     (sender, disconnected.clone(), ClientCloneProgress { receiver, disconnected })
+}
+
+// Senders await capacity, so a slow socket backpressures into the owned
+// process's own bounded, truncating output queue; see NGG-243.
+#[derive(Clone)]
+pub struct WorkerFrameSink {
+    sender: mpsc::Sender<WorkerDelivery>,
+}
+
+pub struct WorkerFrameReceiver {
+    pub(crate) receiver: mpsc::Receiver<WorkerDelivery>,
+}
+
+pub(crate) struct WorkerDelivery {
+    pub(crate) frame: WorkerOutputFrame,
+    receipt: Option<TerminalReceipt>,
+}
+
+impl WorkerDelivery {
+    pub(crate) fn written(self) -> WorkerOutputFrame {
+        if let Some(receipt) = self.receipt {
+            receipt.complete(true);
+        }
+        self.frame
+    }
+    fn abandon(self) {
+        if let Some(receipt) = self.receipt {
+            receipt.complete(false);
+        }
+    }
+}
+
+type ReceiptAction = Box<dyn FnOnce(bool) + Send>;
+
+// Runs synchronously once the terminal frame was written, before the server
+// reads another request, or with `false` when it is dropped; see NGG-243.
+pub struct TerminalReceipt(Option<ReceiptAction>);
+
+impl TerminalReceipt {
+    pub fn new(action: impl FnOnce(bool) + Send + 'static) -> Self {
+        Self(Some(Box::new(action)))
+    }
+    pub fn complete(mut self, written: bool) {
+        if let Some(action) = self.0.take() {
+            action(written);
+        }
+    }
+}
+
+impl Drop for TerminalReceipt {
+    fn drop(&mut self) {
+        if let Some(action) = self.0.take() {
+            action(false);
+        }
+    }
+}
+
+pub fn worker_frame_channel() -> (WorkerFrameSink, WorkerFrameReceiver) {
+    let (sender, receiver) = mpsc::channel(MAX_PENDING_WORKER_FRAMES);
+    (WorkerFrameSink { sender }, WorkerFrameReceiver { receiver })
+}
+
+impl WorkerFrameSink {
+    pub async fn send(&self, frame: WorkerOutputFrame) -> Result<()> {
+        let delivery = WorkerDelivery { frame, receipt: None };
+        self.sender.send(delivery).await.map_err(|_| transport(WORKER_OUTPUT_STREAM_CLOSED))
+    }
+
+    pub async fn send_terminal(&self, frame: WorkerOutputFrame, receipt: TerminalReceipt) {
+        let delivery = WorkerDelivery { frame, receipt: Some(receipt) };
+        match self.sender.send(delivery).await {
+            Ok(()) => {}
+            Err(mpsc::error::SendError(undelivered)) => undelivered.abandon(),
+        }
+    }
+}
+
+impl WorkerFrameReceiver {
+    pub async fn next(&mut self) -> Result<WorkerOutputFrame> {
+        let delivery = self.receiver.recv().await;
+        Ok(delivery.ok_or_else(|| transport(WORKER_OUTPUT_STREAM_CLOSED))?.written())
+    }
+}
+
+pub struct ClientWorkerOutput {
+    receiver: mpsc::Receiver<WorkerOutputFrame>,
+}
+
+impl ClientWorkerOutput {
+    pub async fn next(&mut self) -> Result<WorkerOutputFrame> {
+        self.receiver.recv().await.ok_or_else(|| transport(WORKER_OUTPUT_STREAM_CLOSED))
+    }
+}
+
+pub(crate) fn client_worker_output_channel() -> (mpsc::Sender<WorkerOutputFrame>, ClientWorkerOutput)
+{
+    let (sender, receiver) = mpsc::channel(MAX_PENDING_WORKER_FRAMES);
+    (sender, ClientWorkerOutput { receiver })
 }

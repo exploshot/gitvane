@@ -48,6 +48,9 @@ impl RpcOperation for LeaseControlOperation {
     fn method(&self) -> RpcMethod {
         RpcMethod::RepositoryLeaseControl
     }
+    fn lease_control(&self) -> Option<&LeaseControlOperation> {
+        Some(self)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +169,13 @@ impl Serialize for RemoteOccupiedRefusal {
         let wire = OccupiedWire::from(self.clone());
         Self::try_from(wire.clone()).map_err(serde::ser::Error::custom)?;
         wire.serialize(serializer)
+    }
+}
+impl RemoteOccupiedRefusal {
+    pub fn is_bounded(&self) -> bool {
+        is_valid_text(&self.worktree, MAX_PATH_BYTES)
+            && is_valid_text(&self.owner, MAX_LABEL_BYTES)
+            && is_valid_text(&self.task_id, MAX_LABEL_BYTES)
     }
 }
 impl From<RemoteOccupiedRefusal> for OccupiedWire {

@@ -155,8 +155,21 @@ pub enum RpcMethod {
     RepositoryWorkerControl,
 }
 
+// Generic transports register launches by projection, never by output; NGG-243.
 pub trait RpcOperation {
     fn method(&self) -> RpcMethod;
+    fn worker_control(&self) -> Option<&crate::remote_workers::WorkerControlOperation> {
+        None
+    }
+    fn lease_control(&self) -> Option<&crate::remote_leases::LeaseControlOperation> {
+        None
+    }
+    fn worker_control_result<'a>(
+        &self,
+        _result: &'a dyn std::any::Any,
+    ) -> Option<&'a crate::remote_workers::WorkerControlResult> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

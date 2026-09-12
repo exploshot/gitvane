@@ -1,3 +1,4 @@
+use crate::repository_scope::RepositoryAdmission;
 use agents::{LeaseError, LeaseId, LeaseService, LeaseSnapshot, LeaseStatus};
 use shared_errors::Error;
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
@@ -38,6 +39,44 @@ pub fn break_lease(repo_path: &str, lease_id: &str, leases: &LeaseService) -> Re
         LeaseError::NotFound => not_found(lease_id),
         other => map_lease_error(other),
     })
+}
+
+// Remote scope is the admitted worktree itself, in every status, so a
+// retained blocker stays visible until its effects drain; see NGG-243.
+pub fn list_admitted_leases(
+    admission: &RepositoryAdmission,
+    leases: &LeaseService,
+) -> Result<Vec<AgentWorktreeLease>, Error> {
+    leases
+        .snapshot()
+        .map_err(map_lease_error)?
+        .into_iter()
+        .filter(|entry| admitted(entry, admission))
+        .map(to_dto)
+        .collect()
+}
+
+pub fn break_admitted_lease(
+    admission: &RepositoryAdmission,
+    lease_id: &str,
+    leases: &LeaseService,
+) -> Result<(), Error> {
+    let requested = LeaseId::from_hex(lease_id).map_err(|_| not_found(lease_id))?;
+    let snapshot = leases.snapshot().map_err(map_lease_error)?;
+    let scoped =
+        snapshot.iter().any(|entry| entry.lease_id == requested && admitted(entry, admission));
+    if !scoped {
+        return Err(not_found(lease_id));
+    }
+    leases.break_lease(requested).map_err(|error| match error {
+        LeaseError::NotFound => not_found(lease_id),
+        other => map_lease_error(other),
+    })
+}
+
+fn admitted(entry: &LeaseSnapshot, admission: &RepositoryAdmission) -> bool {
+    entry.worktree_path.as_path() == admission.canonical()
+        && entry.common.as_path() == admission.common()
 }
 
 fn to_dto(entry: LeaseSnapshot) -> Result<AgentWorktreeLease, Error> {

@@ -220,6 +220,15 @@ impl RpcOperation for WorkerControlOperation {
     fn method(&self) -> RpcMethod {
         RpcMethod::RepositoryWorkerControl
     }
+    fn worker_control(&self) -> Option<&WorkerControlOperation> {
+        Some(self)
+    }
+    fn worker_control_result<'a>(
+        &self,
+        result: &'a dyn std::any::Any,
+    ) -> Option<&'a WorkerControlResult> {
+        result.downcast_ref()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

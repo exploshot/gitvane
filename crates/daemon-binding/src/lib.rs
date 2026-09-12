@@ -1,7 +1,20 @@
 #![cfg(unix)]
 pub mod watch_binding;
-use agents::LeaseService;
-use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+use agents::{
+    start_owned_process, LeaseError, LeaseService, OwnedProcess, WorkerOutputReceiver,
+    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+};
+use shared_errors::WorkerError;
+use shared_types::remote_leases::{
+    LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
+};
+use shared_types::remote_protocol::{RequestId, RpcMethod, RpcOperation};
+use shared_types::remote_workers::{
+    WorkerControlOperation, WorkerControlResult, WorkerOutputFrame, WorkerOutputUpdate,
+    WorkerProfile, WorkerProfileId, WorkerProfileList, WorkerTaskId, WorkerTaskInput,
+    MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION,
+};
+use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -15,10 +28,12 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use providers_remote::{
-    clone_progress_channel, invalidation_channel, Cancellation, CloneProgressReceiver,
-    CloneProgressSink, InvalidationReceiver, InvalidationSink, ReadHandler,
+    clone_progress_channel, invalidation_channel, worker_frame_channel, Cancellation,
+    CloneProgressReceiver, CloneProgressSink, InvalidationReceiver, InvalidationSink, ReadHandler,
+    TerminalReceipt, WorkerFrameReceiver, WorkerFrameSink,
 };
 use serde::Serialize;
 use shared_errors::{Error, Result};
@@ -31,6 +46,7 @@ use shared_types::remote_protocol::{
     ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId};
+use tokio::sync::oneshot;
 use tokio::sync::Notify;
 use workspace_runtime::clone_operation::{
     CloneJobRegistry, CloneOperation, CloneProgressPublisher, CloneResult,
@@ -53,6 +69,14 @@ const RANDOM_FAILED: &str = "remote authority identifier generation failed";
 const DUPLICATE_JOB: &str = "remote request is already executing";
 const CANCELLED: &str = "remote request was cancelled";
 const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
+const WATCH_FAILED: &str = "remote watcher failed";
+const WORKER_PROFILE_REFUSED: &str = "remote worker profile is not configured";
+const WORKER_CAPACITY: &str = "remote worker capacity reached; launch was not started";
+const WORKER_FAILED: &str = "remote worker did not drain cleanly";
+const WORKER_SEQUENCE_EXHAUSTED: &str = "remote worker output sequence is exhausted";
+const WORKER_AGENT: &str = "remote-worker";
+const WORKER_LAUNCH_OPERATION: &str = "remote_worker_launch";
+const WORKER_OWNER_PREFIX: &str = "remote";
 
 const OWNER_SEPARATOR: char = ':';
 
@@ -90,6 +114,117 @@ struct Session {
     clone_jobs: Arc<CloneJobRegistry>,
     clone_progress: CloneProgressSink,
     clone_progress_receiver: Mutex<Option<CloneProgressReceiver>>,
+    worker_output: WorkerFrameSink,
+    worker_output_receiver: Mutex<Option<WorkerFrameReceiver>>,
+    workers: Mutex<BTreeMap<RequestId, WorkerEntry>>,
+}
+
+// Retained until the lease drained and the terminal frame reached the socket,
+// so a freed slot cannot admit an ACK ahead of that terminal; see NGG-243.
+struct WorkerEntry {
+    grant: RemoteGrantId,
+    process: Arc<OwnedProcess>,
+    activation: Option<oneshot::Sender<()>>,
+}
+
+pub struct WorkerHost {
+    profiles: WorkerProfileList,
+    processes: BTreeMap<WorkerProfileId, Arc<WorkerProcessProfile>>,
+    limits: WorkerProcessLimits,
+    ttl: Duration,
+    heartbeat: Duration,
+}
+impl WorkerHost {
+    pub fn new(
+        profiles: Vec<(WorkerProfile, WorkerProcessProfile)>,
+        limits: WorkerProcessLimits,
+        ttl: Duration,
+        heartbeat: Duration,
+    ) -> Result<Self> {
+        let mut processes = BTreeMap::new();
+        let mut listed = Vec::with_capacity(profiles.len());
+        for (profile, process) in profiles {
+            processes.insert(profile.profile_id.clone(), Arc::new(process));
+            listed.push(profile);
+        }
+        let profiles = WorkerProfileList::try_from(listed)?;
+        Ok(Self { profiles, processes, limits, ttl, heartbeat })
+    }
+}
+
+struct LaunchAuthority {
+    bound: BoundRepository,
+    session_id: RemoteSessionId,
+    grant_id: RemoteGrantId,
+    key: RequestId,
+    stop: RequestStop,
+}
+
+struct RequestStop {
+    job: JobId,
+    cancellation: Cancellation,
+}
+impl RequestStop {
+    fn checkpoint(&self) -> Result<()> {
+        if !self.cancellation.requested() {
+            return Ok(());
+        }
+        Err(Error::JobCancelled {
+            query_key: self.job.query_key.clone(),
+            sequence: self.job.sequence,
+            reason: CANCELLED.to_owned(),
+        })
+    }
+}
+
+struct Forwarder {
+    bound: BoundRepository,
+    key: RequestId,
+    stream: Option<FrameStream>,
+    process: Arc<OwnedProcess>,
+    output: WorkerOutputReceiver,
+    activation: oneshot::Receiver<()>,
+    _registration: WorkerRegistration,
+}
+
+struct FrameStream {
+    session_id: RemoteSessionId,
+    incarnation: RemoteIncarnationId,
+    grant_id: RemoteGrantId,
+    lease: RemoteLeaseId,
+    sequence: u64,
+}
+impl FrameStream {
+    fn frame(&mut self, update: WorkerOutputUpdate) -> Result<WorkerOutputFrame> {
+        let sequence =
+            self.sequence.checked_add(1).ok_or_else(|| refusal(WORKER_SEQUENCE_EXHAUSTED))?;
+        self.sequence = sequence;
+        Ok(WorkerOutputFrame::new(
+            self.session_id.clone(),
+            self.incarnation.clone(),
+            self.grant_id.clone(),
+            self.lease.clone(),
+            RequestId::new(sequence)?,
+            update,
+        ))
+    }
+    async fn send(&mut self, sink: &WorkerFrameSink, update: WorkerOutputUpdate) -> Result<()> {
+        sink.send(self.frame(update)?).await
+    }
+}
+
+struct WorkerRegistration(Arc<Lifecycle>);
+impl WorkerRegistration {
+    fn new(lifecycle: Arc<Lifecycle>) -> Self {
+        lifecycle.workers.fetch_add(1, Ordering::AcqRel);
+        Self(lifecycle)
+    }
+}
+impl Drop for WorkerRegistration {
+    fn drop(&mut self) {
+        self.0.workers.fetch_sub(1, Ordering::AcqRel);
+        self.0.workers_drained.notify_waiters();
+    }
 }
 
 #[derive(Clone)]
@@ -140,6 +275,7 @@ pub struct DaemonReadBinding {
     lifecycle: Arc<Lifecycle>,
     watches: Option<DaemonWatchHub>,
     repositories: Arc<Vec<(ProtocolText, Arc<RepositoryAdmission>)>>,
+    workers: Option<Arc<WorkerHost>>,
 }
 
 #[derive(Default)]
@@ -150,6 +286,9 @@ struct Lifecycle {
     watches: AtomicUsize,
     watches_drained: Notify,
     watch_failed: AtomicBool,
+    workers: AtomicUsize,
+    workers_drained: Notify,
+    worker_failed: AtomicBool,
 }
 
 struct WatchRegistration {
@@ -205,7 +344,13 @@ impl DaemonReadBinding {
             lifecycle: Arc::new(Lifecycle::default()),
             watches: None,
             repositories: Arc::new(Vec::new()),
+            workers: None,
         }
+    }
+
+    pub fn with_worker_host(mut self, host: WorkerHost) -> Self {
+        self.workers = Some(Arc::new(host));
+        self
     }
 
     pub fn with_repositories(
@@ -324,6 +469,15 @@ impl DaemonReadBinding {
             }
             notified.await;
         }
+        loop {
+            let notified = self.lifecycle.workers_drained.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.lifecycle.workers.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            notified.await;
+        }
         self.scheduler.shutdown()?;
         loop {
             let notified = self.lifecycle.drained.notified();
@@ -331,12 +485,24 @@ impl DaemonReadBinding {
             notified.as_mut().enable();
             if self.lifecycle.jobs.load(Ordering::Acquire) == 0 {
                 if self.lifecycle.watch_failed.load(Ordering::Acquire) {
-                    return Err(refusal("remote watcher failed"));
+                    return Err(refusal(WATCH_FAILED));
+                }
+                if self.lifecycle.worker_failed.load(Ordering::Acquire) {
+                    return Err(refusal(WORKER_FAILED));
                 }
                 return index_stopped;
             }
             notified.await;
         }
+    }
+
+    pub fn active_workers(&self, session_id: &RemoteSessionId) -> Result<usize> {
+        let session = lock(&self.sessions)?
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| refusal(SESSION_REFUSED))?;
+        let workers = lock(&session.workers)?;
+        Ok(workers.len())
     }
 
     pub async fn grant_repository(
@@ -399,6 +565,7 @@ impl DaemonReadBinding {
         let Some(grant) = grants.remove(grant_id) else { return Ok(false) };
         grant.active.store(false, Ordering::Release);
         grant.revoked.request();
+        cancel_workers(&session, Some(grant_id));
         let owner = history_owner(session_id, &session.incarnation, grant_id)?;
         self.fence_history_owners(owner.key());
         Ok(true)
@@ -492,6 +659,230 @@ impl DaemonReadBinding {
         };
         Ok(RepositoryResult::HostClone(result))
     }
+
+    fn lease_control(
+        &self,
+        bound: &BoundRepository,
+        operation: LeaseControlOperation,
+        stop: &RequestStop,
+    ) -> Result<LeaseControlResult> {
+        bound.checkpoint()?;
+        let admission = bound.admission();
+        self.scope.validate_repository_admission(&admission)?;
+        match operation {
+            LeaseControlOperation::List {} => Ok(LeaseControlResult::Listed {
+                leases: RemoteLeaseList::try_from(list_admitted_leases(&admission, &self.leases)?)?,
+            }),
+            LeaseControlOperation::Break { lease_id } => {
+                stop.checkpoint()?;
+                break_admitted_lease(&admission, lease_id.as_str(), &self.leases)?;
+                Ok(LeaseControlResult::BreakRequested { lease_id })
+            }
+        }
+    }
+
+    fn worker_control(
+        &self,
+        authority: LaunchAuthority,
+        operation: WorkerControlOperation,
+    ) -> Result<WorkerControlResult> {
+        authority.bound.checkpoint()?;
+        match operation {
+            WorkerControlOperation::ListProfiles {} => {
+                let profiles = match &self.workers {
+                    Some(host) => host.profiles.clone(),
+                    None => WorkerProfileList::try_from(Vec::new())?,
+                };
+                Ok(WorkerControlResult::ProfilesListed { profiles })
+            }
+            WorkerControlOperation::Launch { profile_id, task_id, input } => {
+                let lease_id = self.launch(authority, &profile_id, &task_id, input)?;
+                Ok(WorkerControlResult::Launched { profile_id, task_id, lease_id })
+            }
+        }
+    }
+
+    // Launched is only returned once the entry is registered; output waits for
+    // `response_delivered`, so no frame can precede the ACK; see NGG-243.
+    fn launch(
+        &self,
+        authority: LaunchAuthority,
+        profile_id: &WorkerProfileId,
+        task_id: &WorkerTaskId,
+        input: WorkerTaskInput,
+    ) -> Result<RemoteLeaseId> {
+        let LaunchAuthority { bound, session_id, grant_id, key, stop } = authority;
+        let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        let worktree = gate.register(bound.admission())?;
+        let host = self.workers.as_ref().ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
+        let profile = host
+            .processes
+            .get(profile_id)
+            .cloned()
+            .ok_or_else(|| refusal(WORKER_PROFILE_REFUSED))?;
+        let runtime =
+            tokio::runtime::Handle::try_current().map_err(|_| refusal(SESSION_REFUSED))?;
+        let owner = worker_owner(&bound.session, &grant_id);
+        let mut workers = lock(&bound.session.workers)?;
+        bound.checkpoint()?;
+        if self.lifecycle.closed.load(Ordering::Acquire) {
+            return Err(refusal(SESSION_REFUSED));
+        }
+        if workers.len() >= MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
+            return Err(refusal(WORKER_CAPACITY));
+        }
+        if workers.contains_key(&key) {
+            return Err(refusal(DUPLICATE_JOB));
+        }
+        stop.checkpoint()?;
+        let (process, output) = start_owned_process(
+            Arc::clone(&self.leases),
+            worktree,
+            &owner,
+            task_id.as_str(),
+            WorkerTiming { ttl: host.ttl, heartbeat_interval: host.heartbeat },
+            WorkerProcessLaunch { profile, input, limits: host.limits },
+        )
+        .map_err(worker_error)?;
+        let lease = RemoteLeaseId::try_from(process.id().to_hex());
+        let process = Arc::new(process);
+        let (activate, activation) = oneshot::channel();
+        let stream = match &lease {
+            Ok(lease) => Some(FrameStream {
+                session_id,
+                incarnation: bound.session.incarnation.clone(),
+                grant_id: grant_id.clone(),
+                lease: lease.clone(),
+                sequence: 0,
+            }),
+            Err(_) => {
+                process.cancel();
+                None
+            }
+        };
+        workers.insert(
+            key,
+            WorkerEntry {
+                grant: grant_id,
+                process: Arc::clone(&process),
+                activation: stream.as_ref().map(|_| activate),
+            },
+        );
+        let forwarder = Forwarder {
+            bound: bound.clone(),
+            key,
+            stream,
+            process,
+            output,
+            activation,
+            _registration: WorkerRegistration::new(Arc::clone(&self.lifecycle)),
+        };
+        let lifecycle = Arc::clone(&self.lifecycle);
+        runtime.spawn(forward(forwarder, lifecycle));
+        lease
+    }
+}
+
+async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
+    let Forwarder { bound, key, mut stream, process, mut output, activation, _registration } =
+        forwarder;
+    let sink = bound.session.worker_output.clone();
+    if activation.await.is_err() {
+        process.cancel();
+        stream = None;
+    }
+    let mut terminal = None;
+    while let Some(update) = output.recv().await {
+        if update.is_terminal() {
+            terminal = Some(update);
+            continue;
+        }
+        if bound.checkpoint().is_err() {
+            process.cancel();
+            continue;
+        }
+        let Some(active) = stream.as_mut() else { continue };
+        if active.send(&sink, update).await.is_err() {
+            process.cancel();
+            stream = None;
+            bound.session.invalidations.discontinue();
+        }
+    }
+    let waited = process.wait().await;
+    let failed = terminal.is_none()
+        || matches!(
+            waited,
+            Err(WorkerError::StoppingFailed { .. }
+                | WorkerError::JoinFailed
+                | WorkerError::AlreadyObserved)
+        );
+    if failed {
+        lifecycle.worker_failed.store(true, Ordering::Release);
+    }
+    let receipt = slot_release(Arc::clone(&bound.session), key);
+    match (stream.as_mut(), terminal) {
+        (Some(active), Some(update)) if !failed => match active.frame(update) {
+            Ok(frame) => sink.send_terminal(frame, receipt).await,
+            Err(_) => receipt.complete(false),
+        },
+        (None, _) => receipt.complete(true),
+        _ => receipt.complete(false),
+    }
+}
+
+// The slot frees only after the terminal was written, or with the session
+// discontinued when it never can be; see NGG-243.
+fn slot_release(session: Arc<Session>, key: RequestId) -> TerminalReceipt {
+    TerminalReceipt::new(move |written| {
+        cleanup_lock(&session.workers).remove(&key);
+        if !written {
+            session.invalidations.discontinue();
+        }
+    })
+}
+
+fn cancel_workers(session: &Session, grant: Option<&RemoteGrantId>) {
+    let mut workers = cleanup_lock(&session.workers);
+    for entry in workers.values_mut() {
+        let owned = match grant {
+            Some(grant) => &entry.grant == grant,
+            None => true,
+        };
+        if owned {
+            if grant.is_none() {
+                entry.activation = None;
+            }
+            entry.process.cancel();
+        }
+    }
+}
+
+// The lease owner is daemon-derived and bounded under the 256-byte label cap;
+// clients never name it; see NGG-243.
+fn worker_owner(session: &Session, grant: &RemoteGrantId) -> String {
+    format!(
+        "{WORKER_OWNER_PREFIX}{OWNER_SEPARATOR}{}{OWNER_SEPARATOR}{}",
+        session.namespace,
+        grant.as_str()
+    )
+}
+
+fn worker_error(error: WorkerError) -> Error {
+    match error {
+        WorkerError::Lease(LeaseError::OccupiedByAgent { worktree, owner, task_id }) => {
+            Error::WorktreeOccupiedByAgent {
+                worktree_path: worktree.display().to_string(),
+                owner,
+                task_id,
+            }
+        }
+        WorkerError::Operation(error) => error,
+        other => Error::Agent {
+            agent: WORKER_AGENT.to_owned(),
+            operation: WORKER_LAUNCH_OPERATION,
+            detail: other.to_string(),
+        },
+    }
 }
 
 impl ReadHandler for DaemonReadBinding {
@@ -535,6 +926,7 @@ impl ReadHandler for DaemonReadBinding {
             return Err(refusal(RANDOM_FAILED));
         }
         let (invalidations, invalidation_receiver) = invalidation_channel();
+        let (worker_output, worker_output_receiver) = worker_frame_channel();
         let (clone_progress, clone_progress_receiver) =
             clone_progress_channel(welcome.session_id.clone(), welcome.incarnation.clone());
         let session = Arc::new(Session {
@@ -550,6 +942,9 @@ impl ReadHandler for DaemonReadBinding {
             clone_jobs: Arc::new(CloneJobRegistry::new()),
             clone_progress,
             clone_progress_receiver: Mutex::new(Some(clone_progress_receiver)),
+            worker_output,
+            worker_output_receiver: Mutex::new(Some(worker_output_receiver)),
+            workers: Mutex::new(BTreeMap::new()),
         });
         self.start_watches(&welcome.session_id, &session)?;
         sessions.insert(welcome.session_id.clone(), session);
@@ -569,6 +964,9 @@ impl ReadHandler for DaemonReadBinding {
                 grant.revoked.request();
             }
             grants.clear();
+            drop(grants);
+            cancel_workers(&session, None);
+            *cleanup_lock(&session.worker_output_receiver) = None;
             let jobs = cleanup_lock(&session.jobs);
             for cancellation in jobs.values() {
                 cancellation.request();
@@ -636,6 +1034,37 @@ impl ReadHandler for DaemonReadBinding {
         Ok(receiver.take())
     }
 
+    fn take_worker_output(&self, welcome: &ServerWelcome) -> Result<Option<WorkerFrameReceiver>> {
+        let session = self.session(&welcome.session_id)?;
+        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
+            || session.incarnation != welcome.incarnation
+        {
+            return Err(refusal(SESSION_REFUSED));
+        }
+        let mut receiver = lock(&session.worker_output_receiver)?;
+        ensure_active(&session)?;
+        Ok(receiver.take())
+    }
+
+    fn response_delivered(
+        &self,
+        session_id: &RemoteSessionId,
+        id: RequestId,
+        delivered: bool,
+    ) -> Result<()> {
+        let session = lock(&self.sessions)?
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| refusal(SESSION_REFUSED))?;
+        let mut workers = lock(&session.workers)?;
+        let Some(entry) = workers.get_mut(&id) else { return Ok(()) };
+        let Some(activate) = entry.activation.take() else { return Ok(()) };
+        if !delivered || activate.send(()).is_err() {
+            entry.process.cancel();
+        }
+        Ok(())
+    }
+
     fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId> {
         if matches!(request.params, RepositoryOperation::HostClone(_)) {
             self.host_session(request)?;
@@ -658,6 +1087,32 @@ impl ReadHandler for DaemonReadBinding {
             return self.execute_host_clone(request, cancellation).await;
         }
         let (session, grant) = self.grant(&request)?;
+        let stop = RequestStop {
+            job: job_id(&session, &request.id.value().to_string()),
+            cancellation: cancellation.clone(),
+        };
+        let request = match request.params {
+            RepositoryOperation::LeaseControl(operation) => {
+                stop.checkpoint()?;
+                let bound = BoundRepository { session, grant };
+                return self
+                    .lease_control(&bound, operation, &stop)
+                    .map(RepositoryResult::LeaseControl);
+            }
+            RepositoryOperation::WorkerControl(operation) => {
+                stop.checkpoint()?;
+                let authority = LaunchAuthority {
+                    bound: BoundRepository { session, grant },
+                    session_id: request.session_id,
+                    grant_id: request.grant_id,
+                    key: request.id,
+                    stop,
+                };
+                let result = self.worker_control(authority, operation);
+                return result.map(RepositoryResult::WorkerControl);
+            }
+            params => RpcRequest { params, ..request },
+        };
         let key = request.id.value().to_string();
         let _lease = job_lease(
             Arc::clone(&self.lifecycle),
@@ -702,10 +1157,9 @@ impl ReadHandler for DaemonReadBinding {
                 )
                 .await
                 .map(RepositoryResult::Mutation),
-                RepositoryOperation::HostClone(_) => Err(refusal(SESSION_REFUSED)),
-                RepositoryOperation::LeaseControl(_) | RepositoryOperation::WorkerControl(_) => {
-                    Err(refusal(SESSION_REFUSED))
-                }
+                RepositoryOperation::HostClone(_)
+                | RepositoryOperation::LeaseControl(_)
+                | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
             }
         };
         cancellable(&self.scheduler, &job, method, cancellation, future).await

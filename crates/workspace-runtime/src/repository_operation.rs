@@ -38,6 +38,27 @@ impl RpcOperation for RepositoryOperation {
             Self::WorkerControl(operation) => operation.method(),
         }
     }
+    fn worker_control(&self) -> Option<&WorkerControlOperation> {
+        match self {
+            Self::WorkerControl(operation) => Some(operation),
+            _ => None,
+        }
+    }
+    fn lease_control(&self) -> Option<&LeaseControlOperation> {
+        match self {
+            Self::LeaseControl(operation) => Some(operation),
+            _ => None,
+        }
+    }
+    fn worker_control_result<'a>(
+        &self,
+        result: &'a dyn std::any::Any,
+    ) -> Option<&'a WorkerControlResult> {
+        match (self, result.downcast_ref::<RepositoryResult>()) {
+            (Self::WorkerControl(_), Some(RepositoryResult::WorkerControl(result))) => Some(result),
+            _ => None,
+        }
+    }
 }
 impl From<ReadOperation> for RepositoryOperation {
     fn from(operation: ReadOperation) -> Self {

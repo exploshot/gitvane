@@ -1,6 +1,8 @@
 use crate::events::{
-    client_clone_progress_channel, client_invalidation_channel, ClientCloneProgress,
-    ClientInvalidations, CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT, CLONE_PROGRESS_QUEUE_EXHAUSTED,
+    client_clone_progress_channel, client_invalidation_channel, client_worker_output_channel,
+    ClientCloneProgress, ClientInvalidations, ClientWorkerOutput,
+    CLONE_PROGRESS_FRAME_EXCEEDS_LIMIT, CLONE_PROGRESS_QUEUE_EXHAUSTED,
+    WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT, WORKER_OUTPUT_QUEUE_EXHAUSTED,
 };
 use shared_types::remote_catalog::{RepositoryGrants, MAX_GRANT_CATALOG_BYTES};
 use shared_types::remote_clone::{
@@ -8,6 +10,11 @@ use shared_types::remote_clone::{
 };
 use shared_types::remote_events::{
     InvalidationOrder, RepositoryInvalidation, ServerMessage, MAX_INVALIDATION_BYTES,
+};
+use shared_types::remote_leases::LeaseControlOperation;
+use shared_types::remote_workers::{
+    WorkerControlOperation, WorkerOutputFrame, WorkerOutputOrder, MAX_WORKER_OUTPUT_FRAME_BYTES,
+    WORKER_LAUNCH_NOT_ACKNOWLEDGED,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -17,12 +24,12 @@ use std::sync::{
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Serialize};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::remote_codec::{decode_welcome, encode_hello, ProtocolBinding};
 use shared_types::remote_protocol::{
     CancelMethod, CancelNotification, ClientHello, JsonRpcVersion, ProtocolText, RemoteGrantId,
     RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcMethod, RpcOperation, RpcRequest,
-    RpcResponse, ServerWelcome, REMOTE_PROTOCOL_VERSION,
+    RpcResponse, RpcSuccess, ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot, Mutex, OwnedSemaphorePermit, Semaphore};
@@ -40,8 +47,8 @@ use crate::connection::{
 
 const MAX_ID_DIGITS: usize = 20;
 const PROVISIONAL_REQUEST_ID: u64 = 1;
-// Refused until the worker output runtime registers launches; see NGG-243.
-const UNEXPECTED_WORKER_OUTPUT: &str = "unexpected worker output frame";
+const OUTCOME_UNKNOWN: &str =
+    "Request outcome is unknown; inspect repository state before retrying";
 
 pub struct RemoteClient<P, R> {
     sender: mpsc::Sender<Command<P, R>>,
@@ -52,6 +59,7 @@ pub struct RemoteClient<P, R> {
     response_bytes: usize,
     invalidations: Option<ClientInvalidations>,
     progress: Option<ClientCloneProgress>,
+    workers: Option<ClientWorkerOutput>,
     progress_disconnected: Cancellation,
     catalog: RepositoryGrants,
     driver: Mutex<Option<JoinHandle<Result<()>>>>,
@@ -60,6 +68,7 @@ pub struct RemoteClient<P, R> {
 struct ClientStreams {
     invalidations: mpsc::Sender<RepositoryInvalidation>,
     progress: mpsc::Sender<CloneProgressFrame>,
+    workers: mpsc::Sender<WorkerOutputFrame>,
 }
 
 struct Pending<P, R> {
@@ -112,7 +121,7 @@ impl<
             client_async_with_config(
                 request,
                 stream,
-                Some(connection::config(limits.response_bytes.max(MAX_INVALIDATION_BYTES))),
+                Some(connection::config(server_frame_limit(limits.response_bytes))),
             ),
         )
         .await
@@ -145,10 +154,11 @@ impl<
         let response_bytes = welcome.response_bytes;
         let (events, disconnected, invalidations) = client_invalidation_channel();
         let (frames, progress_disconnected, progress) = client_clone_progress_channel();
+        let (outputs, workers) = client_worker_output_channel();
         let progress_disconnected_signal = progress_disconnected.clone();
         let event_welcome = welcome.clone();
         let granted = catalog.repositories.iter().map(|entry| entry.grant_id.clone()).collect();
-        let streams = ClientStreams { invalidations: events, progress: frames };
+        let streams = ClientStreams { invalidations: events, progress: frames, workers: outputs };
         let driver = tokio::spawn(async move {
             let _disconnected = CancelOnDrop(disconnected);
             let _progress_disconnected = CancelOnDrop(progress_disconnected);
@@ -163,6 +173,7 @@ impl<
             response_bytes,
             invalidations: Some(invalidations),
             progress: Some(progress),
+            workers: Some(workers),
             progress_disconnected: progress_disconnected_signal,
             catalog,
             driver: Mutex::new(Some(driver)),
@@ -183,6 +194,10 @@ impl<
 
     pub fn take_clone_progress(&mut self) -> Option<ClientCloneProgress> {
         self.progress.take()
+    }
+
+    pub fn take_worker_output(&mut self) -> Option<ClientWorkerOutput> {
+        self.workers.take()
     }
 
     // see NGG-291: unbiasing the driver select (462c015) makes shutdown
@@ -254,7 +269,7 @@ impl<
     }
 }
 
-async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
+async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'static>(
     mut socket: Socket,
     mut commands: mpsc::Receiver<Command<P, R>>,
     binding: ProtocolBinding,
@@ -265,6 +280,8 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
 ) -> Result<()> {
     let mut event_order = InvalidationOrder::default();
     let mut progress_order = CloneProgressOrder::default();
+    let mut worker_order =
+        WorkerOutputOrder::new(welcome.session_id.clone(), welcome.incarnation.clone());
     let mut pending: BTreeMap<RequestId, Pending<P, R>> = BTreeMap::new();
     let mut bytes = 0;
     let mut sequence: u64 = 0;
@@ -276,7 +293,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
                 frame = socket.next() => {
                     match frame {
                         Some(Ok(Message::Text(text))) => {
-                            if text.len() > limits.response_bytes.max(MAX_INVALIDATION_BYTES) { return Err(transport("server frame exceeds limit")); }
+                            if text.len() > server_frame_limit(limits.response_bytes) { return Err(transport("server frame exceeds limit")); }
                             let message: ServerMessage<R> = serde_json::from_str(&text).map_err(|_| transport("invalid server envelope"))?;
                             let response = match message {
                                 ServerMessage::Invalidation(event) => {
@@ -292,13 +309,19 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
                                     streams.progress.try_send(frame).map_err(|_| transport(CLONE_PROGRESS_QUEUE_EXHAUSTED))?;
                                     continue;
                                 }
-                                ServerMessage::WorkerOutput(_) => return Err(transport(UNEXPECTED_WORKER_OUTPUT)),
+                                ServerMessage::WorkerOutput(frame) => {
+                                    if text.len() > MAX_WORKER_OUTPUT_FRAME_BYTES { return Err(transport(WORKER_OUTPUT_FRAME_EXCEEDS_LIMIT)); }
+                                    worker_order.accept(&frame)?;
+                                    streams.workers.try_send(frame).map_err(|_| transport(WORKER_OUTPUT_QUEUE_EXHAUSTED))?;
+                                    continue;
+                                }
                                 ServerMessage::Response(response) => response,
                             };
                             if text.len() > limits.response_bytes { return Err(transport("response frame exceeds limit")); }
                             let id = match &response { RpcResponse::Success(value) => value.id, RpcResponse::Failure(value) => value.id };
                             let mut entry = pending.remove(&id).ok_or_else(|| transport("response has no pending request"))?;
                             let response = binding.decode_response::<R, _>(text.as_bytes(), &entry.request)?;
+                            register_launch(&mut worker_order, &entry.request, &response)?;
                             bytes -= entry.bytes;
                             if let Some(reply) = entry.reply.take() { let _closed_receiver = reply.send(Ok(response)); }
                         }
@@ -374,13 +397,68 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
     result
 }
 
-fn unavailable_response<P, R>(
+fn server_frame_limit(response_bytes: usize) -> usize {
+    response_bytes.max(MAX_INVALIDATION_BYTES).max(MAX_WORKER_OUTPUT_FRAME_BYTES)
+}
+
+fn launch<P: RpcOperation>(request: &RpcRequest<P>) -> Option<&WorkerControlOperation> {
+    request
+        .params
+        .worker_control()
+        .filter(|operation| matches!(operation, WorkerControlOperation::Launch { .. }))
+}
+
+fn lease_break<P: RpcOperation>(request: &RpcRequest<P>) -> bool {
+    matches!(request.params.lease_control(), Some(LeaseControlOperation::Break { .. }))
+}
+
+// The acknowledgement is registered before the caller sees success or the
+// drive loop reads another frame, so no output can precede it; see NGG-243.
+fn register_launch<P: RpcOperation, R: 'static>(
+    order: &mut WorkerOutputOrder,
+    request: &RpcRequest<P>,
+    response: &RpcResponse<R>,
+) -> Result<()> {
+    let (Some(operation), RpcResponse::Success(success)) = (launch(request), response) else {
+        return Ok(());
+    };
+    let result = request
+        .params
+        .worker_control_result(&success.result)
+        .ok_or_else(|| Error::Validation { reason: WORKER_LAUNCH_NOT_ACKNOWLEDGED.to_owned() })?;
+    let launched = RpcRequest {
+        jsonrpc: request.jsonrpc,
+        protocol_version: request.protocol_version,
+        session_id: request.session_id.clone(),
+        incarnation: request.incarnation.clone(),
+        id: request.id,
+        grant_id: request.grant_id.clone(),
+        method: request.method,
+        params: operation.clone(),
+    };
+    let acknowledgement = RpcSuccess {
+        jsonrpc: success.jsonrpc,
+        protocol_version: success.protocol_version,
+        session_id: success.session_id.clone(),
+        incarnation: success.incarnation.clone(),
+        id: success.id,
+        grant_id: success.grant_id.clone(),
+        result: result.clone(),
+    };
+    order.register(&launched, &acknowledgement)?;
+    Ok(())
+}
+
+fn unavailable_response<P: RpcOperation, R>(
     request: &RpcRequest<P>,
     attempted: bool,
     reason: &'static str,
 ) -> Result<RpcResponse<R>> {
-    if !attempted || !matches!(request.method, RpcMethod::RepositoryMutation | RpcMethod::HostClone)
-    {
+    let indeterminate =
+        matches!(request.method, RpcMethod::RepositoryMutation | RpcMethod::HostClone)
+            || launch(request).is_some()
+            || lease_break(request);
+    if !attempted || !indeterminate {
         return Err(transport(reason));
     }
     Ok(RpcResponse::Failure(RpcErrorResponse {
@@ -393,9 +471,7 @@ fn unavailable_response<P, R>(
         error: RpcFailure {
             data: None,
             code: RpcFailureCode::OutcomeUnknown,
-            message: ProtocolText::try_from(
-                "Request outcome is unknown; inspect repository state before retrying".to_owned(),
-            )?,
+            message: ProtocolText::try_from(OUTCOME_UNKNOWN.to_owned())?,
         },
     }))
 }

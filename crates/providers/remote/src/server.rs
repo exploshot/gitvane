@@ -4,25 +4,30 @@ use std::future::Future;
 use std::sync::Arc;
 
 const REQUEST_CAPACITY_BUSY: &str = "Remote request capacity is busy; request was not started";
+const OPERATION_INCOMPLETE: &str =
+    "Remote operation did not complete; inspect its outcome before retrying";
+const WORKTREE_OCCUPIED: &str = "Worktree is occupied by an agent lease";
 
 use crate::events::{
     clone_refusal, CloneProgressReceiver, InvalidationReceiver, PendingInvalidation,
-    CLONE_PROGRESS_STREAM_CLOSED,
+    WorkerFrameReceiver, CLONE_PROGRESS_STREAM_CLOSED, WORKER_OUTPUT_STREAM_CLOSED,
 };
 use futures_util::{future::BoxFuture, FutureExt, SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Serialize};
-use shared_errors::{RemoteCloneRefusal, Result};
+use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
 use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
     decode_hello, encode_welcome, ProtocolBinding, RequestReplayGuard,
 };
 use shared_types::remote_events::{InvalidationOrder, RepositoryInvalidation};
+use shared_types::remote_leases::RemoteOccupiedRefusal;
 use shared_types::remote_protocol::{
     ClientMessage, JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcRequest,
     RpcResponse, RpcSuccess, ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
+use shared_types::remote_workers::WORKER_OUTPUT_FOREIGN_SESSION;
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use tokio::time::{timeout, Instant};
@@ -81,6 +86,19 @@ pub trait ReadHandler: Send + Sync + 'static {
         _welcome: &ServerWelcome,
     ) -> Result<Option<CloneProgressReceiver>> {
         Ok(None)
+    }
+    fn take_worker_output(&self, _welcome: &ServerWelcome) -> Result<Option<WorkerFrameReceiver>> {
+        Ok(None)
+    }
+    // Called after the response frame was written (or failed); output for a
+    // launch must not be activated before this; see NGG-243.
+    fn response_delivered(
+        &self,
+        _session: &RemoteSessionId,
+        _id: RequestId,
+        _delivered: bool,
+    ) -> Result<()> {
+        Ok(())
     }
     fn session_closed(&self, session: &RemoteSessionId);
     fn resolve_grant(&self, request: &RpcRequest<Self::Operation>) -> Result<RemoteGrantId>;
@@ -222,7 +240,9 @@ impl<H: ReadHandler> RemoteServer<H> {
             .await?;
             let events = self.handler.take_invalidations(&welcome)?;
             let progress = self.handler.take_clone_progress(&welcome)?;
-            self.drive(socket, binding, welcome.clone(), events, progress).await
+            let workers = self.handler.take_worker_output(&welcome)?;
+            self.drive(socket, binding, welcome.clone(), Streams { events, progress, workers })
+                .await
         }
         .await
     }
@@ -232,16 +252,17 @@ impl<H: ReadHandler> RemoteServer<H> {
         mut socket: Socket,
         binding: ProtocolBinding,
         welcome: ServerWelcome,
-        events: Option<InvalidationReceiver>,
-        progress: Option<CloneProgressReceiver>,
+        streams: Streams,
     ) -> Result<()> {
         type Validated = (RepositoryInvalidation, Arc<dyn Fn() -> Result<()> + Send + Sync>);
+        let Streams { events, progress, workers } = streams;
         let event_failure = match &events {
             Some(events) => events.discontinuity.clone(),
             None => Cancellation::default(),
         };
         let mut event_receiver = events;
         let mut progress_receiver = progress;
+        let mut worker_receiver = workers;
         let mut validating: Option<BoxFuture<'static, Result<Validated>>> = None;
         let mut event_order = InvalidationOrder::default();
         let mut replay = RequestReplayGuard::new(binding.clone());
@@ -286,6 +307,14 @@ impl<H: ReadHandler> RemoteServer<H> {
                             return Err(clone_refusal(RemoteCloneRefusal::InvalidFrame));
                         }
                         send(&mut socket, connection::message(bytes)?).await?;
+                    }
+                    output = async { match &mut worker_receiver { Some(workers) => workers.receiver.recv().await, None => std::future::pending().await } } => {
+                        let output = output.ok_or_else(|| transport(WORKER_OUTPUT_STREAM_CLOSED))?;
+                        if output.frame.session_id() != &welcome.session_id || output.frame.incarnation() != &welcome.incarnation {
+                            return Err(transport(WORKER_OUTPUT_FOREIGN_SESSION));
+                        }
+                        send(&mut socket, connection::message(output.frame.encode()?)?).await?;
+                        output.written();
                     }
                     frame = socket.next() => {
                         match frame {
@@ -343,15 +372,11 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     let completion = Completion { id, response: Err(transport("read result operation mismatch")), _slot: slot, _bytes: bytes };
                                                     return completed.send(completion).await.map_err(|_| transport("session closed before read completion"));
                                                 }
-                                                Err(_) => RpcResponse::Failure(RpcErrorResponse {
+                                                Err(error) => RpcResponse::Failure(RpcErrorResponse {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id, grant_id: request.grant_id.clone(),
-                                                    error: RpcFailure {
-                                                        data: None,
-                                                        code: if request.method == RpcMethod::RepositoryMutation { RpcFailureCode::OutcomeUnknown } else { RpcFailureCode::ExecutionFailed },
-                                                        message: ProtocolText::try_from("Remote operation did not complete; inspect its outcome before retrying".to_owned())?,
-                                                    },
+                                                    error: failure(request.method, error)?,
                                                 }),
                                             };
                                             let response = codec.encode_response(&response, &request);
@@ -369,7 +394,9 @@ impl<H: ReadHandler> RemoteServer<H> {
                     completion = completions.recv() => {
                         let completion = completion.ok_or_else(|| transport("completion channel closed"))?;
                         active.0.remove(&completion.id);
-                        send(&mut socket, connection::message(completion.response?)?).await?;
+                        let delivered = async { send(&mut socket, connection::message(completion.response?)?).await }.await;
+                        self.handler.response_delivered(&welcome.session_id, completion.id, delivered.is_ok())?;
+                        delivered?;
                     }
                     _ = tick.tick() => {
                         for read in active.0.values() {
@@ -385,4 +412,32 @@ impl<H: ReadHandler> RemoteServer<H> {
         }
         result
     }
+}
+
+struct Streams {
+    events: Option<InvalidationReceiver>,
+    progress: Option<CloneProgressReceiver>,
+    workers: Option<WorkerFrameReceiver>,
+}
+
+fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
+    // An unencodable refusal degrades to the generic code instead of ending the
+    // session at encode time; see NGG-243.
+    if let Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id } = error {
+        let refusal = RemoteOccupiedRefusal { worktree: worktree_path, owner, task_id };
+        if refusal.is_bounded() {
+            return Ok(RpcFailure {
+                code: RpcFailureCode::WorktreeOccupiedByAgent,
+                message: ProtocolText::try_from(WORKTREE_OCCUPIED.to_owned())?,
+                data: Some(refusal),
+            });
+        }
+    }
+    let code = if method == RpcMethod::RepositoryMutation {
+        RpcFailureCode::OutcomeUnknown
+    } else {
+        RpcFailureCode::ExecutionFailed
+    };
+    let message = ProtocolText::try_from(OPERATION_INCOMPLETE.to_owned())?;
+    Ok(RpcFailure { code, message, data: None })
 }

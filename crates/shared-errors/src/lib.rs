@@ -13,7 +13,7 @@ pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
 pub use stack::StackRejection;
-pub use submodule::SubmoduleUrlRefusal;
+pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 use std::path::PathBuf;
@@ -280,6 +280,12 @@ pub enum Error {
 
     #[error("subtree pull at '{prefix}' conflicted in {}", render_conflict_paths(paths))]
     SubtreeMergeConflict { prefix: String, paths: Vec<String> },
+
+    #[error("git ref '{git_ref}' did not resolve during {operation}")]
+    GitRefNotFound { operation: &'static str, git_ref: String },
+
+    #[error("submodule removal at '{path}' refused: {reason}")]
+    SubmoduleRemovalRefused { path: String, reason: SubmoduleRemovalRefusal },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

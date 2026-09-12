@@ -12,7 +12,7 @@ use git2::{
     Config, ConfigLevel, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree,
     TreeWalkMode, TreeWalkResult,
 };
-use shared_errors::{Error, SubmoduleUrlRefusal};
+use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
@@ -58,9 +58,8 @@ const SUBMODULE_MODULES_REMOVE_REASON: &str = "submodule modules directory could
 const SUBMODULE_GITMODULES_FILE: &str = ".gitmodules";
 const SUBMODULE_MODULES_DIR: &str = "modules";
 const SUBMODULE_CONFIG_PREFIX: &str = "submodule.";
-const SUBMODULE_GITMODULES_HEADER_PREFIX: &str = "[submodule \"";
-const SUBMODULE_GITMODULES_HEADER_SUFFIX: &str = "\"]";
 const SUBMODULE_GITMODULES_SECTION_MARKER: u8 = b'[';
+const SUBMODULE_GITMODULES_HEADER_KEYWORD: &[u8] = b"submodule";
 const SUBMODULE_GITMODULES_READ_REASON: &str = "gitmodules file could not be read";
 const SUBMODULE_GITMODULES_WRITE_REASON: &str = "gitmodules file could not be rewritten";
 const NAME_CURRENT_COMPONENT: &str = ".";
@@ -211,7 +210,7 @@ where
     Ok(SubmoduleInspection { entry, checkout })
 }
 
-// see NGG-193: bounds discover() to OPERATION_TIME_BUDGET; no caller cancellation yet.
+// see NGG-193: bounds discover() to OPERATION_TIME_BUDGET.
 fn deadline_checkpoint() -> impl Fn() -> Result<(), Error> {
     let deadline = Instant::now() + OPERATION_TIME_BUDGET;
     move || {
@@ -321,12 +320,19 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
 
 // see NGG-193: pure byte-level removal; libgit2's Config writer normalises
 // line endings and trailing newlines, so .gitmodules is never opened via it.
-fn remove_gitmodules_section(workdir: &Path, name: &str) -> Result<(), Error> {
+fn remove_gitmodules_section(workdir: &Path, path: &str, name: &str) -> Result<(), Error> {
     let gitmodules_path = workdir.join(SUBMODULE_GITMODULES_FILE);
     if !gitmodules_path.exists() {
-        return Ok(());
+        return Err(missing_gitmodules_section(path));
     }
-    remove_gitmodules_header_and_body(&gitmodules_path, name)
+    remove_gitmodules_header_and_body(&gitmodules_path, path, name)
+}
+
+fn missing_gitmodules_section(path: &str) -> Error {
+    Error::SubmoduleRemovalRefused {
+        path: path.to_string(),
+        reason: SubmoduleRemovalRefusal::GitmodulesSectionMissing,
+    }
 }
 
 // see NGG-193: a name may itself contain '.' or '/'; peel the trailing
@@ -356,15 +362,92 @@ fn matching_submodule_config_keys(config: &Config, name: &str) -> Result<Vec<Str
     Ok(keys)
 }
 
-fn escape_submodule_header_name(name: &str) -> String {
-    let mut escaped = String::with_capacity(name.len());
-    for ch in name.chars() {
-        if ch == '"' || ch == '\\' {
-            escaped.push('\\');
-        }
-        escaped.push(ch);
+fn skip_ascii_ws(input: &[u8]) -> &[u8] {
+    let mut idx = 0;
+    while idx < input.len() && input[idx].is_ascii_whitespace() {
+        idx += 1;
     }
-    escaped
+    &input[idx..]
+}
+
+fn strip_ci_prefix<'a>(input: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    if input.len() < prefix.len() {
+        return None;
+    }
+    let (head, tail) = input.split_at(prefix.len());
+    if head.eq_ignore_ascii_case(prefix) {
+        Some(tail)
+    } else {
+        None
+    }
+}
+
+fn parse_quoted_subsection(input: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    if input.first() != Some(&b'"') {
+        return None;
+    }
+    let mut value = Vec::new();
+    let mut offset = 1;
+    while offset < input.len() {
+        match input[offset] {
+            b'\\' if offset + 1 < input.len() => {
+                value.push(input[offset + 1]);
+                offset += 2;
+            }
+            b'"' => return Some((value, &input[offset + 1..])),
+            other => {
+                value.push(other);
+                offset += 1;
+            }
+        }
+    }
+    None
+}
+
+fn header_tail_is_comment_or_empty(rest: &[u8]) -> bool {
+    let rest = skip_ascii_ws(rest);
+    rest.is_empty() || matches!(rest.first(), Some(b';') | Some(b'#'))
+}
+
+// see NGG-193: matches `[submodule "name"]` and dotted `[submodule.name]`
+// forms, arbitrary inner whitespace, and a trailing comment.
+fn gitmodules_header_matches(trimmed: &[u8], name: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix(b"[") else {
+        return false;
+    };
+    let rest = skip_ascii_ws(rest);
+    let Some(rest) = strip_ci_prefix(rest, SUBMODULE_GITMODULES_HEADER_KEYWORD) else {
+        return false;
+    };
+    match rest.first() {
+        Some(byte) if byte.is_ascii_whitespace() => {
+            let rest = skip_ascii_ws(rest);
+            let Some((subsection, rest)) = parse_quoted_subsection(rest) else {
+                return false;
+            };
+            let rest = skip_ascii_ws(rest);
+            let Some(rest) = rest.strip_prefix(b"]") else {
+                return false;
+            };
+            subsection == name.as_bytes() && header_tail_is_comment_or_empty(rest)
+        }
+        Some(b'.') => {
+            let rest = &rest[1..];
+            let end = match rest.iter().position(|b| b.is_ascii_whitespace() || *b == b']') {
+                Some(index) => index,
+                None => rest.len(),
+            };
+            let (subsection, rest) = rest.split_at(end);
+            let rest = skip_ascii_ws(rest);
+            let Some(rest) = rest.strip_prefix(b"]") else {
+                return false;
+            };
+            !subsection.is_empty()
+                && subsection.eq_ignore_ascii_case(name.as_bytes())
+                && header_tail_is_comment_or_empty(rest)
+        }
+        _ => false,
+    }
 }
 
 fn trim_ascii_whitespace(input: &[u8]) -> &[u8] {
@@ -392,17 +475,17 @@ fn split_gitmodules_line(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
     }
 }
 
-// see NGG-193: removes the header line and every body line under it, up
-// to (not including) the next section header or end of file.
-fn remove_gitmodules_header_and_body(gitmodules_path: &Path, name: &str) -> Result<(), Error> {
+// see NGG-193: removes only the header line and its key=value body lines,
+// up to the next section header or end of file; blank lines and comments
+// under the target section are preserved in place.
+fn remove_gitmodules_header_and_body(
+    gitmodules_path: &Path,
+    path: &str,
+    name: &str,
+) -> Result<(), Error> {
     let contents = std::fs::read(gitmodules_path).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_READ_REASON}: {error}"),
     })?;
-    let header = format!(
-        "{SUBMODULE_GITMODULES_HEADER_PREFIX}{}{SUBMODULE_GITMODULES_HEADER_SUFFIX}",
-        escape_submodule_header_name(name)
-    );
-    let header = header.as_bytes();
     let mut changed = false;
     let mut in_target_section = false;
     let mut rewritten = Vec::with_capacity(contents.len());
@@ -410,20 +493,31 @@ fn remove_gitmodules_header_and_body(gitmodules_path: &Path, name: &str) -> Resu
     while !remainder.is_empty() {
         let (line, terminator, rest) = split_gitmodules_line(remainder);
         let trimmed = trim_ascii_whitespace(line);
-        if trimmed.first() == Some(&SUBMODULE_GITMODULES_SECTION_MARKER) {
-            in_target_section = trimmed == header;
-            if in_target_section {
+        let is_header = trimmed.first() == Some(&SUBMODULE_GITMODULES_SECTION_MARKER);
+        if is_header {
+            if gitmodules_header_matches(trimmed, name) {
                 changed = true;
+                in_target_section = true;
+                remainder = rest;
+                continue;
             }
+            in_target_section = false;
         }
-        if !in_target_section {
+        if in_target_section && !is_header {
+            let is_blank_or_comment =
+                trimmed.is_empty() || matches!(trimmed.first(), Some(b';') | Some(b'#'));
+            if is_blank_or_comment {
+                rewritten.extend_from_slice(line);
+                rewritten.extend_from_slice(terminator);
+            }
+        } else {
             rewritten.extend_from_slice(line);
             rewritten.extend_from_slice(terminator);
         }
         remainder = rest;
     }
     if !changed {
-        return Ok(());
+        return Err(missing_gitmodules_section(path));
     }
     std::fs::write(gitmodules_path, rewritten).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
@@ -490,7 +584,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         })?;
     }
 
-    remove_gitmodules_section(&workdir, &name)?;
+    remove_gitmodules_section(&workdir, &exact, &name)?;
     remove_submodule_config_entries(&repository, &name)?;
 
     let mut index =

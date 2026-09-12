@@ -1653,6 +1653,30 @@ fn submodule_name_with_backslash_component_is_rejected() {
     );
 }
 
+#[test]
+fn remove_submodule_removes_a_dotted_section_header() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    std::fs::write(
+        fixture.parent_path().join(GITMODULES_FILE),
+        format!("[submodule.{ALPHA_NAME}]\n\tpath = {ALPHA_PATH}\n\turl = \"{HTTPS_URL}\"\n"),
+    )
+    .unwrap();
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
+    assert!(!fixture.parent_path().join(ALPHA_PATH).exists());
+    let gitmodules_text =
+        std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    assert!(!gitmodules_text.contains(ALPHA_NAME));
+    let mut index = fixture.parent.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new(ALPHA_PATH), 0).is_none());
+}
+
 fn cancelled_job() -> Error {
     Error::JobCancelled {
         query_key: "submodule-test".to_string(),

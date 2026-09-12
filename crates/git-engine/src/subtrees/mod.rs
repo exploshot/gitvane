@@ -6,7 +6,7 @@ pub use mutation::{add_subtree, pull_subtree};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use git2::{ErrorCode, Sort};
+use git2::{ErrorCode, Oid, Sort};
 use shared_errors::Error;
 use shared_types::{SubtreeEntry, SubtreeListing};
 
@@ -60,11 +60,19 @@ where
         // see NGG-193: one malformed trailer must not abort the 5,000-commit walk.
         match parse_subtree_trailers(&commit_oid, commit.message_bytes()) {
             Ok(Some(parsed)) => {
+                // see NGG-193: only surface a remote hint when the split
+                // commit it names still resolves in this repository.
+                let split_resolves = parsed
+                    .split_commit
+                    .as_deref()
+                    .and_then(|oid| Oid::from_str(oid).ok())
+                    .is_some_and(|oid| repository.find_commit(oid).is_ok());
+                let remote_hint = if split_resolves { parsed.remote_hint } else { None };
                 entries.entry(parsed.prefix.clone()).or_insert(SubtreeEntry {
                     prefix: parsed.prefix,
                     split_commit: parsed.split_commit,
                     mainline_commit: parsed.mainline_commit,
-                    remote_hint: parsed.remote_hint,
+                    remote_hint,
                     last_sync_commit: commit_oid,
                 });
             }

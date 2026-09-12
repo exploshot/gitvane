@@ -10,6 +10,10 @@ pub enum SubtreeTrailerRejection {
     SplitCommitInvalid,
     #[error("git-subtree-mainline trailer is not a valid commit id")]
     MainlineCommitInvalid,
+    #[error("git-subtree-dir trailer is not valid UTF-8")]
+    DirNotUtf8,
+    #[error("git-subtree-remote trailer is not a usable remote")]
+    RemoteInvalid,
 }
 
 // see NGG-193: refusals for the add/pull mutation chokepoint, distinct

@@ -1,5 +1,7 @@
 use shared_errors::{Error, SubtreeTrailerRejection};
 
+use crate::submodules::gitmodules::sanitized_url;
+
 const DIR_TRAILER_PREFIX: &[u8] = b"git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &[u8] = b"git-subtree-split:";
 const MAINLINE_TRAILER_PREFIX: &[u8] = b"git-subtree-mainline:";
@@ -22,26 +24,28 @@ pub(super) fn parse_subtree_trailers(
     commit_oid: &str,
     message: &[u8],
 ) -> Result<Option<SubtreeTrailers>, Error> {
-    let mut dir_value: Option<String> = None;
+    let mut dir_bytes: Option<&[u8]> = None;
     let mut split_value: Option<String> = None;
     let mut mainline_value: Option<String> = None;
-    let mut remote_value: Option<String> = None;
+    let mut remote_bytes: Option<&[u8]> = None;
     for line in message.split(|byte| *byte == b'\n') {
         let trimmed = line.trim_ascii();
         if let Some(value) = trimmed.strip_prefix(DIR_TRAILER_PREFIX) {
-            dir_value = Some(decode_trailer_value(value));
+            dir_bytes = Some(value.trim_ascii());
         } else if let Some(value) = trimmed.strip_prefix(SPLIT_TRAILER_PREFIX) {
             split_value = Some(decode_trailer_value(value));
         } else if let Some(value) = trimmed.strip_prefix(MAINLINE_TRAILER_PREFIX) {
             mainline_value = Some(decode_trailer_value(value));
         } else if let Some(value) = trimmed.strip_prefix(REMOTE_TRAILER_PREFIX) {
-            remote_value = Some(decode_trailer_value(value));
+            remote_bytes = Some(value.trim_ascii());
         }
     }
-    let Some(dir_value) = dir_value else {
+    let Some(dir_bytes) = dir_bytes else {
         return Ok(None);
     };
-    let prefix = validate_prefix(commit_oid, &dir_value)?;
+    let dir_value = std::str::from_utf8(dir_bytes)
+        .map_err(|_| malformed(commit_oid, SubtreeTrailerRejection::DirNotUtf8))?;
+    let prefix = validate_prefix(commit_oid, dir_value)?;
     let split_commit = validate_oid(
         commit_oid,
         split_value.as_deref(),
@@ -52,8 +56,23 @@ pub(super) fn parse_subtree_trailers(
         mainline_value.as_deref(),
         SubtreeTrailerRejection::MainlineCommitInvalid,
     )?;
-    let remote_hint = remote_value.filter(|value| !value.is_empty());
+    let remote_hint = validate_remote_hint(commit_oid, remote_bytes)?;
     Ok(Some(SubtreeTrailers { prefix, split_commit, mainline_commit, remote_hint }))
+}
+
+fn validate_remote_hint(commit_oid: &str, value: Option<&[u8]>) -> Result<Option<String>, Error> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let text = std::str::from_utf8(value)
+        .map_err(|_| malformed(commit_oid, SubtreeTrailerRejection::RemoteInvalid))?;
+    match sanitized_url(text) {
+        Ok(url) => Ok(Some(url.display)),
+        Err(_) => Err(malformed(commit_oid, SubtreeTrailerRejection::RemoteInvalid)),
+    }
 }
 
 fn decode_trailer_value(value: &[u8]) -> String {

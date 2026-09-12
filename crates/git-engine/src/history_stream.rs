@@ -174,6 +174,7 @@ where
 struct Metadata {
     timestamp: Option<i64>,
     children: usize,
+    expected_parents: Option<Oid>,
 }
 
 pub fn stream_commit_history<C, E>(
@@ -221,39 +222,57 @@ where
         .map(|tip| Oid::from_str(tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
-    let mut metadata = HashMap::<Oid, Metadata>::new();
-    let mut boundary_parents = Vec::new();
-    while let Some(oid) = pending.pop() {
-        checkpoint()?;
-        if metadata.get(&oid).is_some_and(|entry| entry.timestamp.is_some()) {
-            continue;
-        }
-        let (bytes, kind) = odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
-        if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
-            return Err(invalid(OVERSIZED_COMMIT));
-        }
-        let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
-        let timestamp = immutable_timestamp(object.data())?;
-        let entry = metadata.entry(oid).or_insert(Metadata { timestamp: None, children: 0 });
-        entry.timestamp = Some(timestamp);
-        for parent in parents_from_bytes(object.data())? {
-            if shallow.contains(&oid) {
-                boundary_parents.push(parent);
-                continue;
+    let mut metadata =
+        match accelerated_metadata(&repository, &pending, !shallow.is_empty(), &mut checkpoint)? {
+            Some(metadata) => metadata,
+            None => {
+                let mut metadata = HashMap::<Oid, Metadata>::new();
+                let mut boundary_parents = Vec::new();
+                while let Some(oid) = pending.pop() {
+                    checkpoint()?;
+                    if metadata.get(&oid).is_some_and(|entry| entry.timestamp.is_some()) {
+                        continue;
+                    }
+                    let (bytes, kind) =
+                        odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
+                    if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
+                        return Err(invalid(OVERSIZED_COMMIT));
+                    }
+                    let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+                    let timestamp = immutable_timestamp(object.data())?;
+                    let entry = metadata.entry(oid).or_insert(Metadata {
+                        timestamp: None,
+                        children: 0,
+                        expected_parents: None,
+                    });
+                    entry.timestamp = Some(timestamp);
+                    for parent in parents_from_bytes(object.data())? {
+                        if shallow.contains(&oid) {
+                            boundary_parents.push(parent);
+                            continue;
+                        }
+                        let entry = metadata.entry(parent).or_insert(Metadata {
+                            timestamp: None,
+                            children: 0,
+                            expected_parents: None,
+                        });
+                        entry.children =
+                            entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+                        if entry.timestamp.is_none() {
+                            pending.push(parent);
+                        }
+                    }
+                }
+                for parent in boundary_parents {
+                    checkpoint()?;
+                    if let Some(entry) = metadata.get_mut(&parent) {
+                        entry.children =
+                            entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+                    }
+                }
+                metadata
             }
-            let entry = metadata.entry(parent).or_insert(Metadata { timestamp: None, children: 0 });
-            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
-            if entry.timestamp.is_none() {
-                pending.push(parent);
-            }
-        }
-    }
-    for parent in boundary_parents {
-        checkpoint()?;
-        if let Some(entry) = metadata.get_mut(&parent) {
-            entry.children = entry.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
-        }
-    }
+        };
     let population = metadata.len();
     checkpoint()?;
     population_ready(population as u64)?;
@@ -271,7 +290,25 @@ where
     while let Some((_, oid)) = ready.pop() {
         checkpoint()?;
         let mut node = commit_node(&repository, oid)?;
-        node.parents = immutable_parents(&odb, oid)?.iter().map(Oid::to_string).collect();
+        let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
+        if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
+            return Err(invalid(OVERSIZED_COMMIT));
+        }
+        let parents = parents_from_bytes(object.data())?;
+        #[cfg(unix)]
+        if let Some(entry) = metadata.get(&oid) {
+            if let Some(expected) = entry.expected_parents {
+                crate::history_topology::validate_object(
+                    oid,
+                    object.data(),
+                    immutable_timestamp(object.data())?,
+                    &parents,
+                    entry.timestamp,
+                    expected,
+                )?;
+            }
+        }
+        node.parents = parents.iter().map(Oid::to_string).collect();
         let encoded_size =
             serde_json::to_vec(&node).map_err(|error| invalid(&error.to_string()))?.len();
         if encoded_size > MAX_NODE_JSON_BYTES {
@@ -313,16 +350,60 @@ where
     Ok(emitted)
 }
 
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_string() }
+#[cfg(unix)]
+fn accelerated_metadata<C>(
+    repository: &Repository,
+    tips: &[Oid],
+    shallow: bool,
+    checkpoint: &mut C,
+) -> Result<Option<HashMap<Oid, Metadata>>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    if !crate::history_topology::eligible(repository, shallow)? {
+        return Ok(None);
+    }
+    let Some(program) = crate::history_topology::executable()? else { return Ok(None) };
+    let topology = crate::history_topology::read(repository, tips, checkpoint, &program)?;
+    let mut metadata = HashMap::with_capacity(topology.len());
+    for (id, entry) in &topology {
+        checkpoint()?;
+        metadata.insert(
+            *id,
+            Metadata {
+                timestamp: Some(entry.timestamp),
+                children: 0,
+                expected_parents: Some(crate::history_topology::parent_fingerprint(
+                    &entry.parents,
+                )?),
+            },
+        );
+    }
+    for entry in topology.values() {
+        checkpoint()?;
+        for parent in &entry.parents {
+            let parent = metadata.get_mut(parent).ok_or_else(|| invalid(INVALID_ORDER))?;
+            parent.children =
+                parent.children.checked_add(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+        }
+    }
+    Ok(Some(metadata))
+}
+#[cfg(not(unix))]
+fn accelerated_metadata<C>(
+    _repository: &Repository,
+    _tips: &[Oid],
+    _shallow: bool,
+    _checkpoint: &mut C,
+) -> Result<Option<HashMap<Oid, Metadata>>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    Ok(None)
 }
 
-fn immutable_parents(odb: &git2::Odb<'_>, oid: Oid) -> Result<Vec<Oid>, Error> {
-    let object = odb.read(oid).map_err(|error| git_err(OPERATION, error))?;
-    if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
-        return Err(invalid(OVERSIZED_COMMIT));
-    }
-    parents_from_bytes(object.data())
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_string() }
 }
 
 fn parents_from_bytes(data: &[u8]) -> Result<Vec<Oid>, Error> {

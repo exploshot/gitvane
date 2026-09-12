@@ -1,0 +1,448 @@
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use git2::{ObjectType, Oid, Repository};
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::io::Errno;
+use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
+use shared_errors::Error;
+
+const OPERATION: &str = "history_topology";
+const MAX_OBJECT: u64 = 8 * 1024 * 1024;
+const MAX_LINE: usize = MAX_OBJECT as usize;
+const MAX_PARENTS: usize = MAX_LINE / 48;
+const MAX_STDERR: usize = 8192;
+const CHUNK: usize = 8192;
+const IO_ROUNDS: usize = 32;
+const POLL: Duration = Duration::from_millis(2);
+const BUDGET: Duration = Duration::from_secs(120);
+const CONFIG: [&str; 7] = [
+    "core.commitGraph=true",
+    "credential.helper=",
+    "credential.interactive=false",
+    "core.hooksPath=/dev/null",
+    "protocol.allow=never",
+    "gc.auto=0",
+    "maintenance.auto=false",
+];
+
+#[cfg(target_os = "macos")]
+const GIT_LOCATIONS: &[&str] = &[
+    "/opt/homebrew/bin/git",
+    "/usr/local/bin/git",
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+];
+#[cfg(not(target_os = "macos"))]
+const GIT_LOCATIONS: &[&str] = &["/usr/bin/git", "/usr/local/bin/git", "/bin/git"];
+
+pub(super) fn executable() -> Result<Option<PathBuf>, Error> {
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path).filter(|path| path.is_absolute()) {
+            candidates.push(directory.join("git"));
+        }
+    }
+    candidates.extend(GIT_LOCATIONS.iter().map(PathBuf::from));
+    discover_executable(candidates.iter().map(PathBuf::as_path))
+}
+fn discover_executable<'a>(
+    paths: impl Iterator<Item = &'a Path>,
+) -> Result<Option<PathBuf>, Error> {
+    for path in paths {
+        if !path.is_absolute() {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if path == Path::new("/usr/bin/git") {
+            continue;
+        }
+        let metadata = match std::fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(fault(error)),
+        };
+        if metadata.is_file() && metadata.permissions().mode() & 0o111 != 0 {
+            let canonical = std::fs::canonicalize(path).map_err(fault)?;
+            #[cfg(target_os = "macos")]
+            if canonical == Path::new("/usr/bin/git") {
+                continue;
+            }
+            return Ok(Some(canonical));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) struct Topology {
+    pub timestamp: i64,
+    pub parents: Vec<Oid>,
+}
+
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+fn fault(error: impl std::fmt::Display) -> Error {
+    Error::Git { operation: OPERATION, detail: error.to_string() }
+}
+fn present(path: &Path) -> Result<bool, Error> {
+    match std::fs::metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(fault(error)),
+    }
+}
+pub(super) fn eligible(repo: &Repository, shallow: bool) -> Result<bool, Error> {
+    if shallow || present(&repo.commondir().join("info/grafts"))? {
+        return Ok(false);
+    }
+    Ok(present(&repo.commondir().join("objects/info/commit-graph"))?
+        || present(&repo.commondir().join("objects/info/commit-graphs/commit-graph-chain"))?)
+}
+
+fn oid(value: &str) -> Result<Oid, Error> {
+    if value.len() != 40
+        || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(invalid("history topology contains an invalid object ID"));
+    }
+    Oid::from_str(value).map_err(fault)
+}
+fn parse_topology(line: &[u8]) -> Result<(Oid, Topology), Error> {
+    let line = std::str::from_utf8(line).map_err(fault)?;
+    let mut fields = line.split(' ');
+    let timestamp = fields
+        .next()
+        .ok_or_else(|| invalid("history timestamp missing"))?
+        .parse::<i64>()
+        .map_err(|_| invalid("history timestamp invalid"))?;
+    let id = oid(fields.next().ok_or_else(|| invalid("history object ID missing"))?)?;
+    let mut parents = Vec::new();
+    let mut seen = HashSet::new();
+    for field in fields {
+        if parents.len() >= MAX_PARENTS {
+            return Err(invalid("history parent limit exceeded"));
+        }
+        let parent = oid(field)?;
+        if parent == id || !seen.insert(parent) {
+            return Err(invalid("history parent identity invalid"));
+        }
+        parents.push(parent);
+    }
+    Ok((id, Topology { timestamp, parents }))
+}
+fn parse_size(line: &[u8]) -> Result<Oid, Error> {
+    let fields = std::str::from_utf8(line).map_err(fault)?.split(' ').collect::<Vec<_>>();
+    if fields.len() != 3 || fields[1] != "commit" {
+        return Err(invalid("history object is missing or is not a commit"));
+    }
+    let id = oid(fields[0])?;
+    let bytes = fields[2].parse::<u64>().map_err(|_| invalid("history object size invalid"))?;
+    if bytes > MAX_OBJECT {
+        return Err(invalid("history commit exceeds the bounded batch payload"));
+    }
+    Ok(id)
+}
+
+pub(super) fn read<C>(
+    repo: &Repository,
+    tips: &[Oid],
+    checkpoint: &mut C,
+    program: &Path,
+) -> Result<HashMap<Oid, Topology>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    read_with_program(repo.path(), tips, checkpoint, program)
+}
+fn read_with_program<C>(
+    directory: &Path,
+    tips: &[Oid],
+    checkpoint: &mut C,
+    program: &Path,
+) -> Result<HashMap<Oid, Topology>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    let mut metadata = HashMap::new();
+    let mut order = Vec::new();
+    stream(
+        program,
+        directory,
+        &["rev-list", "--timestamp", "--parents", "--stdin"],
+        tips.iter().copied(),
+        checkpoint,
+        |line| {
+            let (id, entry) = parse_topology(line)?;
+            order.push(id);
+            if metadata.insert(id, entry).is_some() {
+                return Err(invalid("duplicate history topology object"));
+            }
+            Ok(())
+        },
+    )?;
+    for tip in tips {
+        if !metadata.contains_key(tip) {
+            return Err(invalid("history topology omitted captured tip"));
+        }
+    }
+    for entry in metadata.values() {
+        checkpoint()?;
+        if entry.parents.iter().any(|parent| !metadata.contains_key(parent)) {
+            return Err(invalid("history topology omitted a parent"));
+        }
+    }
+    let mut checked = HashSet::new();
+    stream(
+        program,
+        directory,
+        &["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+        order.into_iter(),
+        checkpoint,
+        |line| {
+            let id = parse_size(line)?;
+            if !metadata.contains_key(&id) || !checked.insert(id) {
+                return Err(invalid("history object validation identity mismatch"));
+            }
+            Ok(())
+        },
+    )?;
+    if checked.len() != metadata.len() {
+        return Err(invalid("history object validation is incomplete"));
+    }
+    checkpoint()?;
+    Ok(metadata)
+}
+
+pub(super) fn parent_fingerprint(parents: &[Oid]) -> Result<Oid, Error> {
+    let mut bytes = Vec::with_capacity(parents.len() * 20);
+    for parent in parents {
+        bytes.extend_from_slice(parent.as_bytes());
+    }
+    Oid::hash_object(ObjectType::Blob, &bytes).map_err(fault)
+}
+pub(super) fn validate_object(
+    id: Oid,
+    bytes: &[u8],
+    timestamp: i64,
+    parents: &[Oid],
+    expected_time: Option<i64>,
+    expected_parents: Oid,
+) -> Result<(), Error> {
+    if parent_fingerprint(parents)? != expected_parents
+        || expected_time != Some(timestamp)
+        || Oid::hash_object(ObjectType::Commit, bytes).map_err(fault)? != id
+    {
+        return Err(invalid("history cached topology does not match commit object"));
+    }
+    Ok(())
+}
+fn nonblocking(fd: impl AsFd) -> Result<(), Error> {
+    let flags = fcntl_getfl(&fd).map_err(fault)?;
+    fcntl_setfl(&fd, flags | OFlags::NONBLOCK).map_err(fault)
+}
+fn pid(child: &Child) -> Result<Pid, Error> {
+    i32::try_from(child.id())
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| invalid("invalid history process ID"))
+}
+fn terminate(child: &mut Child) -> Result<(), Error> {
+    let signal = match kill_process_group(pid(child)?, Signal::KILL) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(error) => Err(fault(error)),
+    };
+    let fallback = if signal.is_err() { child.kill().map_err(fault) } else { Ok(()) };
+    let reaped = child.wait().map_err(fault);
+    match (signal, fallback, reaped) {
+        (Ok(()), Ok(()), Ok(_)) => Ok(()),
+        (signal, fallback, reaped) => Err(fault(format!(
+            "history process cleanup: group={signal:?}; child={fallback:?}; wait={reaped:?}"
+        ))),
+    }
+}
+fn stream<C, E>(
+    program: &Path,
+    directory: &Path,
+    args: &[&str],
+    input: impl Iterator<Item = Oid>,
+    checkpoint: &mut C,
+    emit: E,
+) -> Result<(), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    E: FnMut(&[u8]) -> Result<(), Error>,
+{
+    checkpoint()?;
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", "/dev/null")
+        .env("XDG_CONFIG_HOME", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "/usr/bin/false")
+        .env("SSH_ASKPASS", "/usr/bin/false")
+        .env("LC_ALL", "C")
+        .arg("--no-replace-objects")
+        .arg("--git-dir")
+        .arg(directory)
+        .args(["--shallow-file", "/dev/null"]);
+    for config in CONFIG {
+        command.arg("-c").arg(config);
+    }
+    command
+        .args(args)
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(fault)?;
+    let result = drive(&mut child, input, checkpoint, emit);
+    let cleanup = terminate(&mut child);
+    match (result, cleanup) {
+        (Ok(()), result) => result,
+        (Err(error), Ok(())) => Err(error),
+        (Err(error), Err(cleanup)) => {
+            Err(fault(format!("{error}; process cleanup failed: {cleanup}")))
+        }
+    }
+}
+fn drive<C, E>(
+    child: &mut Child,
+    mut input: impl Iterator<Item = Oid>,
+    checkpoint: &mut C,
+    mut emit: E,
+) -> Result<(), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    E: FnMut(&[u8]) -> Result<(), Error>,
+{
+    let mut stdin = Some(child.stdin.take().ok_or_else(|| invalid("history stdin missing"))?);
+    let mut stdout = child.stdout.take().ok_or_else(|| invalid("history stdout missing"))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| invalid("history stderr missing"))?;
+    if let Some(pipe) = &stdin {
+        nonblocking(pipe)?;
+    }
+    nonblocking(&stdout)?;
+    nonblocking(&stderr)?;
+    let deadline = Instant::now() + BUDGET;
+    let mut outgoing = Vec::new();
+    let mut written = 0;
+    let mut line = Vec::new();
+    let mut stderr_bytes = 0usize;
+    let mut stdout_done = false;
+    let mut stderr_done = false;
+    loop {
+        checkpoint()?;
+        if Instant::now() >= deadline {
+            return Err(invalid("history metadata process timed out"));
+        }
+        let mut progressed = false;
+        for _ in 0..IO_ROUNDS {
+            if written == outgoing.len() && stdin.is_some() {
+                match input.next() {
+                    Some(id) => {
+                        outgoing = format!("{id}\n").into_bytes();
+                        written = 0;
+                    }
+                    None => {
+                        stdin = None;
+                    }
+                }
+            }
+            let Some(pipe) = &mut stdin else { break };
+            match pipe.write(&outgoing[written..]) {
+                Ok(0) => return Err(invalid("history stdin closed early")),
+                Ok(count) => {
+                    written += count;
+                    progressed = true;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(fault(error)),
+            }
+        }
+        let mut buffer = [0u8; CHUNK];
+        for _ in 0..IO_ROUNDS {
+            match stdout.read(&mut buffer) {
+                Ok(0) => {
+                    stdout_done = true;
+                    break;
+                }
+                Ok(count) => {
+                    progressed = true;
+                    for byte in &buffer[..count] {
+                        if *byte == b'\n' {
+                            checkpoint()?;
+                            emit(&line)?;
+                            line.clear();
+                        } else {
+                            if line.len() >= MAX_LINE {
+                                return Err(invalid("history metadata line limit exceeded"));
+                            }
+                            line.push(*byte);
+                        }
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(fault(error)),
+            }
+        }
+        for _ in 0..IO_ROUNDS {
+            match stderr.read(&mut buffer) {
+                Ok(0) => {
+                    stderr_done = true;
+                    break;
+                }
+                Ok(count) => {
+                    progressed = true;
+                    stderr_bytes += count;
+                    if stderr_bytes > MAX_STDERR {
+                        return Err(invalid("history metadata stderr limit exceeded"));
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(fault(error)),
+            }
+        }
+        if let Some(status) = waitid(
+            WaitId::Pid(pid(child)?),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        )
+        .map_err(fault)?
+        {
+            if status.exit_status() != Some(0) {
+                return Err(invalid("history metadata process failed"));
+            }
+            if stdout_done && stderr_done {
+                if stdin.is_some() || !line.is_empty() {
+                    return Err(invalid("history metadata stream is truncated"));
+                }
+                return Ok(());
+            }
+        }
+        if !progressed {
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/history_topology.rs"]
+mod tests;

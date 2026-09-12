@@ -94,6 +94,8 @@ pub use worktrees::{
 };
 
 mod history_stream;
+#[cfg(unix)]
+mod history_topology;
 pub use history_stream::{
     capture_commit_history_snapshot, stream_commit_history, stream_commit_history_with_progress,
     stream_first_parent_history, CommitHistorySnapshot,

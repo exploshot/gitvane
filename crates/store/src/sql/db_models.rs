@@ -2,16 +2,19 @@ use diesel::prelude::*;
 use shared_errors::Result;
 
 use crate::sql::filter::{SavedPrViewRecord, SavedViewFilter};
+use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    deserialize_labels, serialize_labels, DraftCommentRecord, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestRecord, RepositoryRecord, ReviewDraftRecord,
+    StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::schema::{
-    draft_comment, provider_account, provider_repository, pull_request, repository, review_draft,
-    saved_pr_view, worktree,
+    draft_comment, provider_account, provider_repository, pull_request, pull_request_sync_state,
+    repository, review_draft, saved_pr_view, worktree,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, PullRequestState,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath,
+    PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
     RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
     StoredProviderKind, WorktreePresence,
 };
@@ -116,6 +119,11 @@ pub(crate) struct DbPullRequest {
     pub(crate) state: PullRequestState,
     pub(crate) head_oid: CommitOid,
     pub(crate) fetched_at: i64,
+    pub(crate) base_oid: Option<CommitOid>,
+    pub(crate) author: Option<String>,
+    pub(crate) labels_json: Option<String>,
+    pub(crate) review_decision: Option<PullRequestReviewDecision>,
+    pub(crate) provider_updated_at: Option<i64>,
 }
 
 #[derive(Debug, Insertable)]
@@ -130,6 +138,11 @@ pub(crate) struct DbNewPullRequest {
     pub(crate) state: PullRequestState,
     pub(crate) head_oid: CommitOid,
     pub(crate) fetched_at: i64,
+    pub(crate) base_oid: Option<CommitOid>,
+    pub(crate) author: Option<String>,
+    pub(crate) labels_json: Option<String>,
+    pub(crate) review_decision: Option<PullRequestReviewDecision>,
+    pub(crate) provider_updated_at: Option<i64>,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable)]
@@ -218,6 +231,37 @@ pub(crate) struct DbNewSavedPrView {
     pub(crate) validated_filter_json: String,
     pub(crate) sort_order: i32,
     pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[diesel(table_name = pull_request_sync_state)]
+#[diesel(primary_key(provider_repository_id))]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbPullRequestSyncState {
+    pub(crate) provider_repository_id: RecordId,
+    pub(crate) generation: i64,
+    pub(crate) revision: i64,
+    pub(crate) status: PullRequestSyncStatus,
+    pub(crate) next_cursor: Option<String>,
+    pub(crate) last_attempt_at: i64,
+    pub(crate) last_page_at: Option<i64>,
+    pub(crate) last_complete_at: Option<i64>,
+    pub(crate) failure: Option<PullRequestSyncFailure>,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = pull_request_sync_state)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbNewPullRequestSyncState {
+    pub(crate) provider_repository_id: RecordId,
+    pub(crate) generation: i64,
+    pub(crate) revision: i64,
+    pub(crate) status: PullRequestSyncStatus,
+    pub(crate) next_cursor: Option<String>,
+    pub(crate) last_attempt_at: i64,
+    pub(crate) last_page_at: Option<i64>,
+    pub(crate) last_complete_at: Option<i64>,
+    pub(crate) failure: Option<PullRequestSyncFailure>,
 }
 
 impl DbRepository {
@@ -317,8 +361,12 @@ impl DbNewProviderRepository {
 }
 
 impl DbPullRequest {
-    pub(crate) fn into_record(self) -> PullRequestRecord {
-        PullRequestRecord {
+    pub(crate) fn into_record(self) -> Result<PullRequestRecord> {
+        let labels = match self.labels_json {
+            Some(raw) => Some(deserialize_labels(&raw)?),
+            None => None,
+        };
+        let record = PullRequestRecord {
             id: self.id,
             provider_repository_id: self.provider_repository_id,
             remote_pull_request_id: self.remote_pull_request_id,
@@ -327,13 +375,24 @@ impl DbPullRequest {
             state: self.state,
             head_oid: self.head_oid,
             fetched_at: self.fetched_at,
-        }
+            base_oid: self.base_oid,
+            author: self.author,
+            labels,
+            review_decision: self.review_decision,
+            provider_updated_at: self.provider_updated_at,
+        };
+        record.validated()?;
+        Ok(record)
     }
 }
 
 impl DbNewPullRequest {
-    pub(crate) fn from_record(record: &PullRequestRecord) -> Self {
-        Self {
+    pub(crate) fn from_record(record: &PullRequestRecord) -> Result<Self> {
+        let labels_json = match &record.labels {
+            Some(labels) => Some(serialize_labels(labels)?),
+            None => None,
+        };
+        Ok(Self {
             id: record.id.clone(),
             provider_repository_id: record.provider_repository_id.clone(),
             remote_pull_request_id: record.remote_pull_request_id.clone(),
@@ -342,7 +401,12 @@ impl DbNewPullRequest {
             state: record.state,
             head_oid: record.head_oid.clone(),
             fetched_at: record.fetched_at,
-        }
+            base_oid: record.base_oid.clone(),
+            author: record.author.clone(),
+            labels_json,
+            review_decision: record.review_decision,
+            provider_updated_at: record.provider_updated_at,
+        })
     }
 }
 
@@ -440,5 +504,37 @@ impl DbNewSavedPrView {
             sort_order: record.sort_order,
             updated_at: record.updated_at,
         })
+    }
+}
+
+impl DbPullRequestSyncState {
+    pub(crate) fn into_record(self) -> PullRequestSyncState {
+        PullRequestSyncState {
+            provider_repository_id: self.provider_repository_id,
+            generation: self.generation,
+            revision: self.revision,
+            status: self.status,
+            next_cursor: self.next_cursor,
+            last_attempt_at: self.last_attempt_at,
+            last_page_at: self.last_page_at,
+            last_complete_at: self.last_complete_at,
+            failure: self.failure,
+        }
+    }
+}
+
+impl DbNewPullRequestSyncState {
+    pub(crate) fn from_record(record: &PullRequestSyncState) -> Self {
+        Self {
+            provider_repository_id: record.provider_repository_id.clone(),
+            generation: record.generation,
+            revision: record.revision,
+            status: record.status,
+            next_cursor: record.next_cursor.clone(),
+            last_attempt_at: record.last_attempt_at,
+            last_page_at: record.last_page_at,
+            last_complete_at: record.last_complete_at,
+            failure: record.failure,
+        }
     }
 }

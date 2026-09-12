@@ -2,8 +2,8 @@ mod sql_support;
 
 use diesel::prelude::*;
 use store::sql_schema::{
-    draft_comment, provider_account, provider_repository, pull_request, repository, review_draft,
-    saved_pr_view, worktree,
+    draft_comment, provider_account, provider_repository, pull_request, pull_request_sync_state,
+    repository, review_draft, saved_pr_view, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -83,11 +83,59 @@ fn every_declared_column_survives_the_applied_migrations() {
             pull_request::state,
             pull_request::head_oid,
             pull_request::fetched_at,
+            pull_request::base_oid,
+            pull_request::author,
+            pull_request::labels_json,
+            pull_request::review_decision,
+            pull_request::provider_updated_at,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, i32, String, String, String, i64)>(&mut connection)
+        .load::<(
+            String,
+            String,
+            String,
+            i32,
+            String,
+            String,
+            String,
+            i64,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        )>(&mut connection)
         .expect("pull request projection");
     assert!(pull_requests.is_empty());
+    covered += 1;
+
+    let sync_states =
+        pull_request_sync_state::table
+            .select((
+                pull_request_sync_state::provider_repository_id,
+                pull_request_sync_state::generation,
+                pull_request_sync_state::revision,
+                pull_request_sync_state::status,
+                pull_request_sync_state::next_cursor,
+                pull_request_sync_state::last_attempt_at,
+                pull_request_sync_state::last_page_at,
+                pull_request_sync_state::last_complete_at,
+                pull_request_sync_state::failure,
+            ))
+            .limit(ZERO_ROWS)
+            .load::<(
+                String,
+                i64,
+                i64,
+                String,
+                Option<String>,
+                i64,
+                Option<i64>,
+                Option<i64>,
+                Option<String>,
+            )>(&mut connection)
+            .expect("pull request sync state projection");
+    assert!(sync_states.is_empty());
     covered += 1;
 
     let review_drafts = review_draft::table

@@ -9,16 +9,40 @@
      }
  }
  
-@@ -45,7 +45,7 @@
+@@ -45,25 +45,25 @@
          title -> Text,
          state -> Text,
          head_oid -> Text,
 -        fetched_at -> Integer,
 +        fetched_at -> BigInt,
+         base_oid -> Nullable<Text>,
+         author -> Nullable<Text>,
+         labels_json -> Nullable<Text>,
+         review_decision -> Nullable<Text>,
+-        provider_updated_at -> Nullable<Integer>,
++        provider_updated_at -> Nullable<BigInt>,
      }
  }
  
-@@ -54,7 +54,7 @@
+ diesel::table! {
+     pull_request_sync_state (provider_repository_id) {
+         provider_repository_id -> Text,
+-        generation -> Integer,
+-        revision -> Integer,
++        generation -> BigInt,
++        revision -> BigInt,
+         status -> Text,
+         next_cursor -> Nullable<Text>,
+-        last_attempt_at -> Integer,
+-        last_page_at -> Nullable<Integer>,
+-        last_complete_at -> Nullable<Integer>,
++        last_attempt_at -> BigInt,
++        last_page_at -> Nullable<BigInt>,
++        last_complete_at -> Nullable<BigInt>,
+         failure -> Nullable<Text>,
+     }
+ }
+@@ -73,7 +73,7 @@
          id -> Text,
          canonical_git_dir -> Text,
          display_name -> Text,
@@ -27,7 +51,7 @@
          pinned_rank -> Nullable<Integer>,
      }
  }
-@@ -70,7 +70,7 @@
+@@ -89,7 +89,7 @@
          state -> Text,
          verdict -> Text,
          body -> Text,
@@ -36,7 +60,7 @@
      }
  }
  
-@@ -80,7 +80,7 @@
+@@ -99,7 +99,7 @@
          name -> Text,
          validated_filter_json -> Text,
          sort_order -> Integer,
@@ -45,7 +69,7 @@
      }
  }
  
-@@ -89,7 +89,7 @@
+@@ -108,7 +108,7 @@
          id -> Text,
          repository_id -> Text,
          last_known_path -> Text,

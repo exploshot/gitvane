@@ -6,6 +6,7 @@ mod filter;
 mod limits;
 mod migrate;
 mod open;
+pub mod pull_request_sync;
 mod records;
 mod repositories;
 pub mod schema;
@@ -22,14 +23,20 @@ pub use filter::{
     SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
 };
 pub use limits::{
-    DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT, PROVIDER_ACCOUNT_LIST_LIMIT,
-    PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT, REPOSITORY_LIST_LIMIT,
-    REVIEW_DRAFT_LIST_LIMIT, SAVED_PR_VIEW_LIST_LIMIT, WORKTREE_LIST_LIMIT,
+    DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_LABEL_BYTES,
+    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES,
+    PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
+    PULL_REQUEST_PAGE_LIMIT, REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT,
+    SAVED_PR_VIEW_LIST_LIMIT, WORKTREE_LIST_LIMIT,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use open::{
     open_migrated, sidecar_path, sql_database_path, SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME,
     WAL_SIDECAR_SUFFIX,
+};
+pub use pull_request_sync::{
+    PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,
+    PullRequestSyncState,
 };
 pub use records::{
     validate_body_field, validate_text_field, DraftCommentRecord, ProviderAccountRecord,
@@ -38,22 +45,25 @@ pub use records::{
 };
 pub use repositories::pull_request::HeadReconciliation;
 pub use store::{
-    advance_pull_request_head, append_draft_comment, count_draft_comments, find_provider_account,
+    advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,
+    count_draft_comments, fail_pull_request_refresh, find_provider_account,
     find_provider_account_by_natural_key, find_provider_repository, find_pull_request,
-    find_repository, find_repository_by_canonical_git_dir, find_review_draft, find_saved_pr_view,
-    find_worktree, list_draft_comments, list_provider_accounts, list_provider_repositories,
-    list_pull_requests, list_repositories, list_review_drafts_by_state,
-    list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views, save_review_draft,
-    upsert_provider_account, upsert_provider_repository, upsert_pull_request, upsert_repository,
-    upsert_saved_pr_view, upsert_worktree,
+    find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
+    find_review_draft, find_saved_pr_view, find_worktree, ingest_pull_request_page,
+    list_draft_comments, list_provider_accounts, list_provider_repositories, list_pull_requests,
+    list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
+    list_worktrees, load_saved_pr_views, save_review_draft, upsert_provider_account,
+    upsert_provider_repository, upsert_pull_request, upsert_repository, upsert_saved_pr_view,
+    upsert_worktree,
 };
 pub use tables::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE,
-    REPOSITORY_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT,
-    SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, WORKTREE_TABLE,
+    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
+    SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, WORKTREE_TABLE,
 };
 pub use types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, PullRequestState,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath,
+    PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
     RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
     StoredProviderKind, WorktreePresence, CREDENTIAL_REFERENCE_MAX_BYTES,
     CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH,

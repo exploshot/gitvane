@@ -92,6 +92,11 @@ pub fn pull_request(head: &CommitOid) -> PullRequestRecord {
         state: PullRequestState::Open,
         head_oid: head.clone(),
         fetched_at: BASE_TIMESTAMP,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
     }
 }
 

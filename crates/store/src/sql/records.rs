@@ -1,9 +1,12 @@
 use shared_errors::{Error, Result};
 
+use crate::sql::limits::{
+    MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS, MAX_SERIALIZED_LABELS_JSON_BYTES,
+};
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, PullRequestState,
-    RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
-    StoredProviderKind, WorktreePresence,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath,
+    PullRequestReviewDecision, PullRequestState, RecordId, RepoRelativePath, ReviewDraftState,
+    ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
 };
 
 pub const MAX_TEXT_FIELD_BYTES: usize = 4_096;
@@ -16,6 +19,14 @@ const CONTROL_CHARACTER: &str = "field must not contain control characters";
 const INVERTED_LINE_RANGE: &str = "comment line range must not be inverted";
 const NEGATIVE_LINE: &str = "comment line numbers must be positive";
 const FOREIGN_DRAFT_COMMENT: &str = "draft comment does not belong to the draft it is saved with";
+const NEGATIVE_PROVIDER_TIMESTAMP: &str = "provider updated timestamp must not be negative";
+const EMPTY_LABEL: &str = "pull request label must not be empty";
+const OVERSIZED_LABEL: &str = "pull request label exceeds byte limit";
+const CONTROL_IN_LABEL: &str = "pull request label must not contain control characters";
+const DUPLICATE_LABEL: &str = "pull request label list contains duplicate";
+const TOO_MANY_LABELS: &str = "pull request label count exceeds limit";
+const OVERSIZED_LABELS_JSON: &str = "serialized labels json exceeds byte limit";
+const MALFORMED_LABELS_JSON: &str = "serialized labels json is invalid";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryRecord {
@@ -63,6 +74,11 @@ pub struct PullRequestRecord {
     pub state: PullRequestState,
     pub head_oid: CommitOid,
     pub fetched_at: i64,
+    pub base_oid: Option<CommitOid>,
+    pub author: Option<String>,
+    pub labels: Option<Vec<String>>,
+    pub review_decision: Option<PullRequestReviewDecision>,
+    pub provider_updated_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,10 +159,93 @@ impl ProviderRepositoryRecord {
     }
 }
 
+pub(crate) fn validate_labels(labels: &[String]) -> Result<()> {
+    if labels.len() > MAX_PULL_REQUEST_LABELS {
+        return Err(Error::Validation {
+            reason: format!(
+                "{TOO_MANY_LABELS}: {} exceeds {MAX_PULL_REQUEST_LABELS}",
+                labels.len()
+            ),
+        });
+    }
+    let mut seen = std::collections::HashSet::with_capacity(labels.len());
+    for label in labels {
+        if label.is_empty() {
+            return Err(Error::Validation { reason: EMPTY_LABEL.to_string() });
+        }
+        if label.len() > MAX_LABEL_BYTES {
+            return Err(Error::Validation {
+                reason: format!("{OVERSIZED_LABEL}: {} exceeds {MAX_LABEL_BYTES}", label.len()),
+            });
+        }
+        if label.chars().any(char::is_control) {
+            return Err(Error::Validation { reason: CONTROL_IN_LABEL.to_string() });
+        }
+        if !seen.insert(label.as_str()) {
+            return Err(Error::Validation { reason: format!("{DUPLICATE_LABEL}: {label}") });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn serialize_labels(labels: &[String]) -> Result<String> {
+    validate_labels(labels)?;
+    let serialized = serde_json::to_string(labels).map_err(|error| Error::Validation {
+        reason: format!("{MALFORMED_LABELS_JSON}: {error}"),
+    })?;
+    if serialized.len() > MAX_SERIALIZED_LABELS_JSON_BYTES {
+        return Err(Error::Validation {
+            reason: format!(
+                "{OVERSIZED_LABELS_JSON}: {} exceeds {MAX_SERIALIZED_LABELS_JSON_BYTES}",
+                serialized.len()
+            ),
+        });
+    }
+    Ok(serialized)
+}
+
+pub(crate) fn deserialize_labels(raw: &str) -> Result<Vec<String>> {
+    if raw.len() > MAX_SERIALIZED_LABELS_JSON_BYTES {
+        return Err(Error::Validation {
+            reason: format!(
+                "{OVERSIZED_LABELS_JSON}: {} exceeds {MAX_SERIALIZED_LABELS_JSON_BYTES}",
+                raw.len()
+            ),
+        });
+    }
+    let parsed: Vec<String> = serde_json::from_str(raw).map_err(|error| Error::Validation {
+        reason: format!("{MALFORMED_LABELS_JSON}: {error}"),
+    })?;
+    validate_labels(&parsed)?;
+    Ok(parsed)
+}
+
+pub(crate) fn validate_rich_pr_fields(
+    author: &Option<String>,
+    labels: &Option<Vec<String>>,
+    provider_updated_at: Option<i64>,
+) -> Result<()> {
+    if let Some(author_text) = author {
+        validate_text_field(author_text, MAX_TEXT_FIELD_BYTES)?;
+    }
+    if let Some(label_list) = labels {
+        let _ = serialize_labels(label_list)?;
+    }
+    if let Some(ts) = provider_updated_at {
+        if ts < 0 {
+            return Err(Error::Validation {
+                reason: format!("{NEGATIVE_PROVIDER_TIMESTAMP}: {ts}"),
+            });
+        }
+    }
+    Ok(())
+}
+
 impl PullRequestRecord {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.remote_pull_request_id, MAX_TEXT_FIELD_BYTES)?;
-        validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)
+        validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)?;
+        validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)
     }
 }
 

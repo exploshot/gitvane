@@ -46,6 +46,25 @@ diesel::table! {
         state -> Text,
         head_oid -> Text,
         fetched_at -> BigInt,
+        base_oid -> Nullable<Text>,
+        author -> Nullable<Text>,
+        labels_json -> Nullable<Text>,
+        review_decision -> Nullable<Text>,
+        provider_updated_at -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    pull_request_sync_state (provider_repository_id) {
+        provider_repository_id -> Text,
+        generation -> BigInt,
+        revision -> BigInt,
+        status -> Text,
+        next_cursor -> Nullable<Text>,
+        last_attempt_at -> BigInt,
+        last_page_at -> Nullable<BigInt>,
+        last_complete_at -> Nullable<BigInt>,
+        failure -> Nullable<Text>,
     }
 }
 
@@ -97,6 +116,7 @@ diesel::table! {
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
 diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
+diesel::joinable!(pull_request_sync_state -> provider_repository (provider_repository_id));
 diesel::joinable!(review_draft -> pull_request (pull_request_id));
 diesel::joinable!(review_draft -> repository (local_repository_id));
 diesel::joinable!(review_draft -> worktree (worktree_id));
@@ -107,6 +127,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     provider_account,
     provider_repository,
     pull_request,
+    pull_request_sync_state,
     repository,
     review_draft,
     saved_pr_view,

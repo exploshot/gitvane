@@ -3,6 +3,9 @@ use shared_errors::Result;
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::pull_request_sync::{
+    self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
+};
 use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
@@ -16,11 +19,13 @@ use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE,
-    REPOSITORY_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
+    SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, RecordId, ReviewDraftState, StoredProviderKind,
+    AnchorState, CommitOid, LocalDirectoryPath, PullRequestSyncFailure, RecordId, ReviewDraftState,
+    StoredProviderKind,
 };
 
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
@@ -311,4 +316,65 @@ pub fn find_saved_pr_view(
     id: &RecordId,
 ) -> Result<Option<SavedPrViewRecord>> {
     SavedPrViewRepository::find(connection, id)
+}
+
+pub fn begin_pull_request_refresh(
+    connection: &mut SqliteConnection,
+    scope: &PullRequestSyncScope,
+    started_at: i64,
+) -> Result<PullRequestSyncState> {
+    unwrap_transaction(
+        pull_request_sync::BEGIN_REFRESH_OPERATION,
+        PULL_REQUEST_SYNC_STATE_TABLE,
+        connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
+            let state = pull_request_sync::begin(connection, scope, started_at)?;
+            Ok(state)
+        }),
+    )
+}
+
+pub fn ingest_pull_request_page(
+    connection: &mut SqliteConnection,
+    page: &PullRequestPage,
+) -> Result<PullRequestPageOutcome> {
+    unwrap_transaction(
+        pull_request_sync::INGEST_PAGE_OPERATION,
+        PULL_REQUEST_SYNC_STATE_TABLE,
+        connection.transaction::<PullRequestPageOutcome, SqlTransactionError, _>(|connection| {
+            let outcome = pull_request_sync::ingest_page(connection, page)?;
+            Ok(outcome)
+        }),
+    )
+}
+
+pub fn fail_pull_request_refresh(
+    connection: &mut SqliteConnection,
+    scope: &PullRequestSyncScope,
+    generation: i64,
+    expected_revision: i64,
+    failure: PullRequestSyncFailure,
+    failed_at: i64,
+) -> Result<PullRequestSyncState> {
+    unwrap_transaction(
+        pull_request_sync::FAIL_REFRESH_OPERATION,
+        PULL_REQUEST_SYNC_STATE_TABLE,
+        connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
+            let state = pull_request_sync::fail(
+                connection,
+                scope,
+                generation,
+                expected_revision,
+                failure,
+                failed_at,
+            )?;
+            Ok(state)
+        }),
+    )
+}
+
+pub fn find_pull_request_sync_state(
+    connection: &mut SqliteConnection,
+    scope: &PullRequestSyncScope,
+) -> Result<Option<PullRequestSyncState>> {
+    pull_request_sync::find_state(connection, scope)
 }

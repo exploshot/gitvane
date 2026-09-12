@@ -75,3 +75,24 @@ labelled_enum!(DiffSide { Original => "original", Modified => "modified" });
 labelled_enum!(AnchorState { Fresh => "fresh", Stale => "stale" });
 
 labelled_enum!(WorktreePresence { Present => "present", Missing => "missing" });
+
+labelled_enum!(PullRequestSyncStatus {
+    Partial => "partial",
+    Complete => "complete",
+    Failed => "failed",
+});
+
+labelled_enum!(PullRequestSyncFailure {
+    Offline => "offline",
+    Authentication => "authentication",
+    RateLimited => "rate_limited",
+    Provider => "provider",
+    InvalidPage => "invalid_page",
+    Interrupted => "interrupted",
+});
+
+labelled_enum!(PullRequestReviewDecision {
+    Approved => "approved",
+    ChangesRequested => "changes_requested",
+    ReviewRequired => "review_required",
+});

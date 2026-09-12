@@ -48,6 +48,11 @@ impl PullRequestRepository {
             });
         }
 
+        let labels_json = match &record.labels {
+            Some(labels) => Some(crate::sql::records::serialize_labels(labels)?),
+            None => None,
+        };
+
         let updated = diesel::update(pull_request_dsl::pull_request.find(&record.id))
             .set((
                 pull_request_dsl::provider_repository_id.eq(&record.provider_repository_id),
@@ -56,12 +61,17 @@ impl PullRequestRepository {
                 pull_request_dsl::title.eq(&record.title),
                 pull_request_dsl::state.eq(record.state),
                 pull_request_dsl::fetched_at.eq(record.fetched_at),
+                pull_request_dsl::base_oid.eq(&record.base_oid),
+                pull_request_dsl::author.eq(&record.author),
+                pull_request_dsl::labels_json.eq(&labels_json),
+                pull_request_dsl::review_decision.eq(record.review_decision),
+                pull_request_dsl::provider_updated_at.eq(record.provider_updated_at),
             ))
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         if updated == 0 {
             diesel::insert_into(pull_request_dsl::pull_request)
-                .values(DbNewPullRequest::from_record(record))
+                .values(DbNewPullRequest::from_record(record)?)
                 .execute(conn)
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         }
@@ -139,7 +149,7 @@ impl PullRequestRepository {
             .limit(PULL_REQUEST_LIST_LIMIT)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, PULL_REQUEST_TABLE, error))?;
-        Ok(rows.into_iter().map(DbPullRequest::into_record).collect())
+        rows.into_iter().map(DbPullRequest::into_record).collect()
     }
 
     pub(crate) fn find(
@@ -154,6 +164,6 @@ impl PullRequestRepository {
             .first(conn)
             .optional()
             .map_err(|error| map_backend_error(FIND_OPERATION, PULL_REQUEST_TABLE, error))?;
-        Ok(row.map(DbPullRequest::into_record))
+        row.map(DbPullRequest::into_record).transpose()
     }
 }

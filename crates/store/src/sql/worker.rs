@@ -15,6 +15,9 @@ use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
+use crate::sql::pull_request_sync::{
+    PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
+};
 use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
@@ -23,7 +26,8 @@ use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, RecordId, ReviewDraftState, StoredProviderKind,
+    AnchorState, CommitOid, LocalDirectoryPath, PullRequestSyncFailure, RecordId, ReviewDraftState,
+    StoredProviderKind,
 };
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
@@ -326,6 +330,52 @@ impl SqlStore {
 
     pub async fn find_saved_pr_view(&self, id: RecordId) -> Result<Option<SavedPrViewRecord>> {
         self.call(move |connection| store::find_saved_pr_view(connection, &id)).await
+    }
+
+    pub async fn begin_pull_request_refresh(
+        &self,
+        scope: PullRequestSyncScope,
+        started_at: i64,
+    ) -> Result<PullRequestSyncState> {
+        self.call(move |connection| {
+            store::begin_pull_request_refresh(connection, &scope, started_at)
+        })
+        .await
+    }
+
+    pub async fn ingest_pull_request_page(
+        &self,
+        page: PullRequestPage,
+    ) -> Result<PullRequestPageOutcome> {
+        self.call(move |connection| store::ingest_pull_request_page(connection, &page)).await
+    }
+
+    pub async fn fail_pull_request_refresh(
+        &self,
+        scope: PullRequestSyncScope,
+        generation: i64,
+        expected_revision: i64,
+        failure: PullRequestSyncFailure,
+        failed_at: i64,
+    ) -> Result<PullRequestSyncState> {
+        self.call(move |connection| {
+            store::fail_pull_request_refresh(
+                connection,
+                &scope,
+                generation,
+                expected_revision,
+                failure,
+                failed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_pull_request_sync_state(
+        &self,
+        scope: PullRequestSyncScope,
+    ) -> Result<Option<PullRequestSyncState>> {
+        self.call(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
     }
 
     pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {

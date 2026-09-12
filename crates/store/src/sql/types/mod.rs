@@ -10,8 +10,9 @@ pub use credential::{
 };
 pub use ids::{RecordId, RECORD_ID_BYTES, RECORD_ID_LENGTH};
 pub use labels::{
-    AnchorState, DiffSide, PullRequestState, ReviewDraftState, ReviewDraftVerdict,
-    StoredDeployment, StoredProviderKind, WorktreePresence,
+    AnchorState, DiffSide, PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure,
+    PullRequestSyncStatus, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
+    StoredProviderKind, WorktreePresence,
 };
 pub use oid::{CommitOid, LONG_OID_LENGTH, SHORT_OID_LENGTH};
 pub use paths::{LocalDirectoryPath, RepoRelativePath, MAX_PATH_BYTES};

@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { customRef, defineComponent, nextTick } from 'vue'
 
 import { DIFF_VALIDATION } from '@/constants/diffValidation'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
@@ -456,5 +458,182 @@ describe('lazy worktree file bodies', () => {
     expect(inspection.selectedPath.value).toBe('second.ts')
     expect(inspection.selectedFile.value?.newPath).toBe('second.ts')
     expect(inspection.files.value).toHaveLength(1)
+  })
+})
+
+describe('remote worktree inspection', () => {
+  const PARENT_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
+  const CHILD_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_child'
+  const REMOTE_WT_PATH = '/remote/worktree'
+
+  function remoteSetup() {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useRepositoryStore()
+    const connections = useRemoteConnectionsStore()
+    const workspace = useWorkspaceStore()
+
+    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, prunable: false }
+    const remoteRow: WorktreeRow = {
+      worktree: remoteTree,
+      state: {
+        worktree: remoteTree,
+        isCurrent: false,
+        status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [{ path: 'after.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] },
+      },
+      error: null,
+    }
+
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+        [CHILD_ENDPOINT]: {
+          endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
+          label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+      },
+    })
+    store.$patch({ repoPath: PARENT_ENDPOINT, worktreeRows: [remoteRow] })
+    let inspection!: ReturnType<typeof useWorktreeInspection>
+    mount(defineComponent({ setup() { inspection = useWorktreeInspection(); return () => null } }), { global: { plugins: [pinia] } })
+    return { store, connections, workspace, inspection }
+  }
+
+  it('resolves remote worktree to catalog endpoint for listDiffFiles, getDiffFile and counts, without getWorktreeState', async () => {
+    const { inspection } = remoteSetup()
+    vi.useFakeTimers()
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, { ...diffFile, newPath: 'second.ts' }] })
+    await inspection.inspect(REMOTE_WT_PATH)
+    await vi.runOnlyPendingTimersAsync()
+    vi.useRealTimers()
+
+    expect(getWorktreeState).not.toHaveBeenCalled()
+    expect(listDiffFiles).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' })
+    expect(inspection.operationPath.value).toBe(CHILD_ENDPOINT)
+    expect(inspection.path.value).toBe(REMOTE_WT_PATH)
+    expect(getDiffFile).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' }, 'after.ts')
+    expect(getDiffFileStats).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' }, ['second.ts'])
+    expect(inspection.error.value).toBeNull()
+  })
+
+  it('refuses an ungranted remote worktree before IPC without calling getWorktreeState or listDiffFiles', async () => {
+    const { store, inspection } = remoteSetup()
+    const UNGRANTED_PATH = '/remote/ungranted'
+    const ungrantedTree = { path: UNGRANTED_PATH, branchName: 'ungranted', headOid: 'sha-un', locked: false, prunable: false }
+    store.worktreeRows.push({
+      worktree: ungrantedTree,
+      state: { worktree: ungrantedTree, isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },
+      error: null,
+    })
+
+    await inspection.inspect(UNGRANTED_PATH)
+
+    expect(getWorktreeState).not.toHaveBeenCalled()
+    expect(listDiffFiles).not.toHaveBeenCalled()
+    expect(inspection.operationPath.value).toBeNull()
+    expect(inspection.error.value).toEqual({ code: 'worktree', message: WORKTREE_COPY.remoteMissing })
+  })
+
+  it('keeps a same-spelled ready local tab isolated from granted and refused remote inspection', async () => {
+    const { store, connections, workspace, inspection } = remoteSetup()
+    const localTab = workspace.openRepositoryTab(REMOTE_WT_PATH)
+    store.$patch({ repoPath: REMOTE_WT_PATH, loadState: 'ready' })
+    const remoteTab = workspace.openRepositoryTab(PARENT_ENDPOINT)
+    const remoteTree = { ...tree, path: REMOTE_WT_PATH }
+    store.$patch({ repoPath: PARENT_ENDPOINT, worktreeRows: [{ ...row(), worktree: remoteTree,
+      state: { ...row().state!, worktree: remoteTree } }] })
+    await nextTick()
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await inspection.inspect(REMOTE_WT_PATH)
+    expect(listDiffFiles).toHaveBeenCalledOnce()
+    expect(listDiffFiles).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' })
+    expect(getDiffFile).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' }, 'after.ts')
+    connections.forget(CHILD_ENDPOINT)
+    listDiffFiles.mockClear()
+    getDiffFile.mockClear()
+    await inspection.inspect(REMOTE_WT_PATH)
+    expect(listDiffFiles).not.toHaveBeenCalled()
+    expect(getDiffFile).not.toHaveBeenCalled()
+    expect(getWorktreeState).not.toHaveBeenCalled()
+    expect(inspection.operationPath.value).toBeNull()
+    expect(inspection.error.value).toEqual({ code: 'worktree', message: WORKTREE_COPY.remoteMissing })
+    expect(workspace.activeTabId).toBe(remoteTab)
+    expect(store.resolveTab(localTab)?.state.loadState).toBe('ready')
+    expect(store.resolveTab(localTab)?.state.repoPath).toBe(REMOTE_WT_PATH)
+  })
+
+  it('loads deferred remote status through the already-granted target endpoint', async () => {
+    const { store, inspection } = remoteSetup()
+    const expected = store.worktreeRows[0].state
+    store.worktreeRows[0].state = null
+    getWorktreeState.mockResolvedValue({ status: 'ok', data: expected })
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    await inspection.inspect(REMOTE_WT_PATH)
+    expect(getWorktreeState).toHaveBeenCalledOnce()
+    expect(getWorktreeState).toHaveBeenCalledWith(CHILD_ENDPOINT, REMOTE_WT_PATH)
+    expect(listDiffFiles).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' })
+    expect(inspection.error.value).toBeNull()
+  })
+
+  it.each(['retired', 'replaced'] as const)('rejects listing completion after its catalog authority is %s', async change => {
+    const { connections, inspection } = remoteSetup()
+    const pending = deferred()
+    listDiffFiles.mockReturnValue(pending.promise)
+    const load = inspection.inspect(REMOTE_WT_PATH)
+    expect(listDiffFiles).toHaveBeenCalledOnce()
+    if (change === 'retired') connections.forget(CHILD_ENDPOINT)
+    else {
+      connections.connections[PARENT_ENDPOINT].incarnation = 'new-incarnation-12345'
+      connections.connections[CHILD_ENDPOINT].incarnation = 'new-incarnation-12345'
+    }
+    pending.resolve({ status: 'ok', data: [diffFile] })
+    await load
+    expect(getDiffFile).not.toHaveBeenCalled()
+    expect(getDiffFileStats).not.toHaveBeenCalled()
+    expect(inspection.entries.value).toHaveLength(0)
+    expect(inspection.files.value).toHaveLength(0)
+  })
+
+  it('discards an in-flight file and never resumes counts after target retirement', async () => {
+    const { connections, inspection } = remoteSetup()
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, { ...diffFile, newPath: 'second.ts' }] })
+    let settle!: (result: Result<DiffFile, IpcError>) => void
+    getDiffFile.mockReturnValue(new Promise<Result<DiffFile, IpcError>>(resolve => { settle = resolve }))
+    const load = inspection.inspect(REMOTE_WT_PATH)
+    await flushPromises()
+    expect(getDiffFile).toHaveBeenCalledOnce()
+    expect(getDiffFile).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' }, 'after.ts')
+    connections.forget(CHILD_ENDPOINT)
+    settle({ status: 'ok', data: diffFile })
+    await load
+    expect(inspection.operationPath.value).toBeNull()
+    expect(inspection.files.value).toHaveLength(0)
+    expect(inspection.counts.stats.value).toEqual({})
+    expect(getDiffFileStats).not.toHaveBeenCalled()
+  })
+
+  it('in-flight parent switch discards pending listing and never starts new queries for old or new parent', async () => {
+    const { store, inspection } = remoteSetup()
+    const pending = deferred()
+    listDiffFiles.mockReturnValue(pending.promise)
+
+    const load = inspection.inspect(REMOTE_WT_PATH)
+    await nextTick()
+
+    store.$patch({ repoPath: '/other/local', loadGeneration: store.loadGeneration + 1 })
+    expect(inspection.operationPath.value).toBeNull()
+    pending.resolve({ status: 'ok', data: [diffFile] })
+    await load
+
+    expect(listDiffFiles).toHaveBeenCalledOnce()
+    expect(listDiffFiles).toHaveBeenCalledWith(CHILD_ENDPOINT, { kind: 'workdirToIndex' })
+    expect(getDiffFile).not.toHaveBeenCalled()
+    expect(getDiffFileStats).not.toHaveBeenCalled()
+    expect(inspection.files.value).toEqual([])
   })
 })

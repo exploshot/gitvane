@@ -38,6 +38,58 @@ describe('collectGraphWorktrees', () => {
     row.state = { ...row.state!, worktree: { ...row.worktree, path: '/second' } }
     expect(collectGraphWorktrees([row], null, null)).toEqual([])
   })
+
+  it('eliminates exact remote catalog path duplicate while retaining synthetic endpoint and distinct siblings', () => {
+    const endpoint = 'remote://session-1/grant-1'
+    const catalogPath = '/home/gitvane/.local/state/phase2-native-worker/leased-worktree'
+    const siblingPath = '/home/gitvane/.local/state/phase2-native-worker/sibling-worktree'
+    const physicalCurrent = tree(catalogPath)
+    const siblingSameHead = tree(siblingPath)
+
+    const rows = collectGraphWorktrees([physicalCurrent, siblingSameHead], endpoint, status, catalogPath)
+    expect(rows).toHaveLength(2)
+    const synthetic = rows.find((r) => r.path === endpoint)
+    expect(synthetic).toMatchObject({ path: endpoint, isCurrent: true, headOid: status.headSha })
+    const sibling = rows.find((r) => r.path === siblingPath)
+    expect(sibling).toMatchObject({ path: siblingPath, isCurrent: false })
+    expect(rows.find((r) => r.path === catalogPath)).toBeUndefined()
+  })
+
+  it('preserves same-head and path-suffix siblings and only excludes exact string match', () => {
+    const endpoint = 'remote://session-1/grant-1'
+    const catalogPath = '/srv/app/worker'
+    const suffixSibling = tree('/other/prefix/worker')
+    const sameHeadSibling = tree('/srv/app/other-worker')
+    const physicalCurrent = tree(catalogPath)
+
+    const rows = collectGraphWorktrees([physicalCurrent, suffixSibling, sameHeadSibling], endpoint, status, catalogPath)
+    expect(rows).toHaveLength(3)
+    expect(rows.find((r) => r.path === catalogPath)).toBeUndefined()
+    expect(rows.find((r) => r.path === suffixSibling.worktree.path)).toBeDefined()
+    expect(rows.find((r) => r.path === sameHeadSibling.worktree.path)).toBeDefined()
+    expect(rows.find((r) => r.path === endpoint)).toBeDefined()
+  })
+
+  it('ignores currentRemoteWorktreePath alias for local repositories', () => {
+    const rows = collectGraphWorktrees([tree('/current'), tree('/other')], '/current', status, '/other')
+    expect(rows).toHaveLength(2)
+    expect(rows.find((r) => r.path === '/current')).toMatchObject({ isCurrent: true })
+    expect(rows.find((r) => r.path === '/other')).toMatchObject({ isCurrent: false })
+  })
+
+  it('does not guess or exclude when currentRemoteWorktreePath is missing for remote repositories', () => {
+    const endpoint = 'remote://session-1/grant-1'
+    const physicalRow = tree('/srv/app/leased')
+    const withoutArg = collectGraphWorktrees([physicalRow], endpoint, status)
+    expect(withoutArg).toHaveLength(2)
+    expect(withoutArg.find((r) => r.path === physicalRow.worktree.path)).toBeDefined()
+    expect(withoutArg.find((r) => r.path === endpoint)).toBeDefined()
+
+    const withNull = collectGraphWorktrees([physicalRow], endpoint, status, null)
+    expect(withNull).toHaveLength(2)
+    expect(withNull.find((r) => r.path === physicalRow.worktree.path)).toBeDefined()
+    expect(withNull.find((r) => r.path === endpoint)).toBeDefined()
+  })
 })
 
 it('aggregates staged/untracked/deleted/conflicted paths once, with conflicts taking precedence', () => {

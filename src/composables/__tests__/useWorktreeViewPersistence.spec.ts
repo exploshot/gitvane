@@ -227,3 +227,97 @@ it('persists independent graph filters, switches tabs, and restores them after r
   expect(graphSeedFilterFor('/repo')).toEqual(views.get('/repo')?.graphSeedFilter)
   expect(isWorktreeViewState({ ...fixture(), graphSeedFilter: { hiddenRefs: [1], soloRef: null } })).toBe(false)
 })
+
+describe('remote worktree view persistence', () => {
+  function setupRemote(endpoint = 'remote://session-1/grant-1') {
+    const key = ref<string | null>('tab-remote')
+    const path = ref<string | null>(endpoint)
+    const ready = ref(true)
+    const state = ref(fixture(endpoint))
+    const restore = vi.fn(async (saved: WorktreeViewState) => { state.value = saved; return null })
+    const scope = effectScope(); scopes.push(scope)
+    const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
+    return { key, path, state, restore, persistence, scope }
+  }
+
+  it('remembers remote view state in memory without issuing local save or get IPC, and restores on switch back', async () => {
+    const endpoint = 'remote://session-1/grant-1'
+    const { key, path, state, restore } = setupRemote(endpoint)
+    await settle()
+    expect(getWorktreeViewState).not.toHaveBeenCalled()
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+
+    state.value.search = 'remote query'
+    state.value.layout.explorerWidth = 340
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+
+    key.value = 'tab-local'; path.value = '/local'; state.value = fixture('/local')
+    await settle(); await settle()
+    expect(getWorktreeViewState).toHaveBeenCalledWith('/local')
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+
+    key.value = 'tab-remote'; path.value = endpoint; state.value = fixture(endpoint)
+    await settle(); await settle()
+    expect(restore).toHaveBeenCalledWith(expect.objectContaining({ search: 'remote query', layout: expect.objectContaining({ explorerWidth: 340 }) }), expect.any(Function))
+    expect(getWorktreeViewState.mock.calls.filter(([p]) => p === endpoint)).toHaveLength(0)
+    expect(saveWorktreeViewState.mock.calls.filter(([arg]) => (arg as WorktreeViewState).worktreePath === endpoint)).toHaveLength(0)
+  })
+
+  it('isolates two distinct complete remote session and grant endpoints', async () => {
+    const firstEndpoint = 'remote://session-1/grant-a'
+    const secondEndpoint = 'remote://session-2/grant-b'
+    const { key, path, state, restore } = setupRemote(firstEndpoint)
+    await settle()
+
+    state.value.search = 'first session query'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+
+    key.value = 'tab-second'; path.value = secondEndpoint; state.value = fixture(secondEndpoint)
+    await settle(); await settle()
+    state.value.search = 'second session query'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+
+    key.value = 'tab-remote'; path.value = firstEndpoint; state.value = fixture(firstEndpoint)
+    await settle(); await settle()
+    expect(restore).toHaveBeenLastCalledWith(expect.objectContaining({ worktreePath: firstEndpoint, search: 'first session query' }), expect.any(Function))
+
+    key.value = 'tab-second'; path.value = secondEndpoint; state.value = fixture(secondEndpoint)
+    await settle(); await settle()
+    expect(restore).toHaveBeenLastCalledWith(expect.objectContaining({ worktreePath: secondEndpoint, search: 'second session query' }), expect.any(Function))
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+    expect(getWorktreeViewState).not.toHaveBeenCalled()
+  })
+
+  it('never issues local IPC on retry or unmount for remote views', async () => {
+    const endpoint = 'remote://session-1/grant-1'
+    const { state, persistence, scope } = setupRemote(endpoint)
+    await settle()
+
+    state.value.search = 'remote search'
+    state.value.diffScrollTop = 500
+    await persistence.retry()
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+    expect(getWorktreeViewState).not.toHaveBeenCalled()
+
+    scope.stop()
+    await settle()
+    expect(saveWorktreeViewState).not.toHaveBeenCalled()
+  })
+
+  it('preserves background local failure visibility and local flush-before-switch when remote is activated', async () => {
+    const first = setup(); await settle()
+    saveWorktreeViewState.mockResolvedValueOnce({ status: 'error', error: { code: 'store', message: 'SSD disconnected' } })
+    first.state.value.search = 'local edit'
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_SAVE_DELAY_MS)
+    expect(first.persistence.error.value).toContain('SSD disconnected')
+
+    first.key.value = 'tab-remote'; first.path.value = 'remote://session-1/grant-1'; first.state.value = fixture('remote://session-1/grant-1')
+    await settle(); await settle()
+    expect(first.persistence.error.value).toContain('SSD disconnected')
+
+    await first.persistence.retry()
+    expect(saveWorktreeViewState).toHaveBeenLastCalledWith(expect.objectContaining({ worktreePath: '/repo', search: 'local edit' }))
+    expect(first.persistence.error.value).toBeNull()
+  })
+})

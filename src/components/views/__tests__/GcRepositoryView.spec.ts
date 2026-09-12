@@ -14,12 +14,15 @@ import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
+import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
@@ -908,4 +911,142 @@ it('shows the requested working file while the status selection is still listing
   finish({ status: 'ok', data: [] })
   await flushPromises()
   expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+})
+
+describe('remote worktree inspection and submodule coherence', () => {
+  const PARENT_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
+  const CHILD_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_child'
+  const REMOTE_WT_PATH = '/remote/worktree'
+
+  it('passes resolved endpoint to downstream diff panel and working changes list, preserving physical labels', async () => {
+    const { store, wrapper } = mountView()
+    const connections = useRemoteConnectionsStore()
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+        [CHILD_ENDPOINT]: {
+          endpoint: CHILD_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
+          label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+      },
+    })
+    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, prunable: false }
+    store.$patch({
+      repoPath: PARENT_ENDPOINT,
+      worktreeRows: [{
+        worktree: remoteTree,
+        state: { worktree: remoteTree, isCurrent: false, status: { head: 'feature-remote', headSha: 'sha-remote', detached: false, entries: [] } },
+        error: null,
+      }],
+    })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
+    commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', REMOTE_WT_PATH)
+    await flushPromises()
+
+    expect(wrapper.get('.inspection-summary p').text()).toBe(REMOTE_WT_PATH)
+    expect(wrapper.get('.inspection-summary b').text()).toBe('feature-remote')
+
+    const diffPanel = wrapper.findComponent(GcRepositoryDiffPanel)
+    expect(diffPanel.exists()).toBe(true)
+    expect(diffPanel.props('repoPath')).toBe(CHILD_ENDPOINT)
+    expect(diffPanel.props('repoPath')).not.toBe(REMOTE_WT_PATH)
+
+    const changesList = wrapper.findComponent(GcWorkingChangesLists)
+    expect(changesList.exists()).toBe(true)
+    expect(changesList.props('repoPath')).toBe(CHILD_ENDPOINT)
+    expect(changesList.props('repoPath')).not.toBe(REMOTE_WT_PATH)
+  })
+
+  it('supplies null/disabled downstream props when remote worktree is ungranted', async () => {
+    const { store, wrapper } = mountView()
+    const connections = useRemoteConnectionsStore()
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+      },
+    })
+    const ungrantedTree = { path: '/remote/ungranted', branchName: 'ungranted', headOid: 'sha-un', locked: false, prunable: false }
+    store.$patch({
+      repoPath: PARENT_ENDPOINT,
+      worktreeRows: [{
+        worktree: ungrantedTree,
+        state: { worktree: ungrantedTree, isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },
+        error: null,
+      }],
+    })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/remote/ungranted')
+    await flushPromises()
+
+    expect(wrapper.findComponent(GcWorkingChangesLists).exists()).toBe(false)
+    const diffPanel = wrapper.findComponent(GcRepositoryDiffPanel)
+    expect(diffPanel.exists()).toBe(true)
+    expect(diffPanel.props('repoPath')).toBeNull()
+    expect(wrapper.get('.repo-inspector').text()).toContain(WORKTREE_COPY.remoteMissing)
+  })
+
+  it('refuses remote submodule open when ungranted and displays a toast error', async () => {
+    const { store, wrapper } = mountView()
+    const connections = useRemoteConnectionsStore()
+    const toasts = useToastStore()
+    const workspace = useWorkspaceStore()
+    workspace.openRepositoryTab(PARENT_ENDPOINT)
+    commands.inspectSubmodule.mockResolvedValue({ status: 'ok', data: submoduleInspection({
+      checkout: submoduleCheckout({ workdirPath: '/remote/repo/vendor/child' }),
+    }) })
+    connections.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: '/remote/repo',
+          label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+          daemonVersion: '1', health: { status: 'connected' },
+        },
+      },
+    })
+    store.$patch({ repoPath: PARENT_ENDPOINT })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+
+    expect(wrapper.findComponent(GcSubmoduleInspector).exists()).toBe(true)
+    wrapper.findComponent(GcSubmoduleInspector).vm.$emit('open', '/remote/repo/vendor/child')
+    await flushPromises()
+
+    expect(workspace.tabCount).toBe(1)
+    expect(toasts.items.some(t => t.kind === 'error' && t.message === WORKTREE_COPY.remoteMissing)).toBe(true)
+  })
+
+  it('preserves local submodule open via openPath', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    workspace.openRepositoryTab('/repo')
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
+    await flushPromises()
+
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    wrapper.findComponent(GcSubmoduleInspector).vm.$emit('open', '/repo/vendor/child')
+    await flushPromises()
+
+    expect(workspace.tabCount).toBe(2)
+    const child = workspace.repositoryTabFor('/repo/vendor/child')
+    expect(child).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/repo/vendor/child', child?.id)
+  })
 })

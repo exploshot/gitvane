@@ -1,7 +1,9 @@
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
@@ -13,10 +15,20 @@ export function useRepositoryNavigation() {
   const repository = useRepositoryStore()
   const shell = useShellStore()
   const workspace = useWorkspaceStore()
+  const connections = useRemoteConnectionsStore()
 
   // see NGG-298: a linked worktree earns its own admission only as a
   // side effect of a WorktreeState read of its already-admitted parent.
+  // Remote parent resolves the exact target endpoint from the session catalog.
   async function openWorktree(parentRepoPath: string, worktreePath: string, parent: TabId | null = null): Promise<IpcError | null> {
+    if (isRemoteRepository(parentRepoPath)) {
+      const endpoint = connections.resolveSessionCatalog(parentRepoPath, worktreePath)
+      if (endpoint === null) {
+        return { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+      }
+      await openPath(endpoint, parent)
+      return null
+    }
     let grant: Awaited<ReturnType<typeof commands.getWorktreeState>>
     try {
       grant = await commands.getWorktreeState(parentRepoPath, worktreePath)
@@ -26,6 +38,21 @@ export function useRepositoryNavigation() {
     if (grant.status === 'error') return grant.error
     if (!isWorktreeState(grant.data)) return { code: 'validation', message: WORKTREE_COPY.invalid }
     await openPath(worktreePath, parent)
+    return null
+  }
+
+  // see NGG-298: guarded submodule navigation resolving remote parents to
+  // exact session catalog endpoints while preserving local submodule openPath.
+  async function openSubmodule(parentRepoPath: string, workdirPath: string, parent: TabId | null = null): Promise<IpcError | null> {
+    if (isRemoteRepository(parentRepoPath)) {
+      const endpoint = connections.resolveSessionCatalog(parentRepoPath, workdirPath)
+      if (endpoint === null) {
+        return { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+      }
+      await openPath(endpoint, parent)
+      return null
+    }
+    await openPath(workdirPath, parent)
     return null
   }
 
@@ -63,5 +90,5 @@ export function useRepositoryNavigation() {
     return successor
   }
 
-  return { openPath, openWorktree, activateTab, closeTab }
+  return { openPath, openWorktree, openSubmodule, activateTab, closeTab }
 }

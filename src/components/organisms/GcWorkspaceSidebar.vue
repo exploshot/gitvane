@@ -219,6 +219,9 @@ const remoteHostRecord = computed(() => (
     ? remoteConnections.recordFor(repoPath.value)
     : null
 ))
+const displayRepositoryName = computed(() => (
+  remoteHostRecord.value?.label ?? repositoryName.value ?? REPOSITORY_COPY.noRepositoryOpen
+))
 const remoteHostSiblings = computed(() => (
   remoteHostRecord.value === null ? [] : remoteConnections.sessionSiblings(remoteHostRecord.value.endpoint)
 ))
@@ -249,7 +252,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         @click="emit('toggleCollapsed')"
       />
       <span v-if="!collapsed" class="min-w-0 truncate text-gc-12 font-semibold" :title="repoPath ?? undefined">
-        {{ repositoryName ?? REPOSITORY_COPY.noRepositoryOpen }}
+        {{ displayRepositoryName }}
       </span>
     </header>
 

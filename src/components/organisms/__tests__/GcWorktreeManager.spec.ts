@@ -11,6 +11,8 @@ import { WORKTREE_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeDraft } from '@/stores/repository'
 import type { AgentWorktreeLease, DestructiveOperation, OperationConsequence, RepositoryStatus, Worktree } from '@/types/generated/bindings'
@@ -127,7 +129,7 @@ async function mountManager() {
   const rows = wrapper.findAll('[data-worktree-path]')
   expect(rows.length).toBeGreaterThan(0)
   expect(rows).toHaveLength(records.length)
-  return { wrapper, store, workspace }
+  return { wrapper, store, workspace, pinia }
 }
 
 type ManagerWrapper = Awaited<ReturnType<typeof mountManager>>['wrapper']
@@ -626,7 +628,7 @@ describe('GcWorktreeManager', () => {
     const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
     expect(row.attributes('data-worktree-leased')).toBe('true')
     const badge = row.get('[data-ui="worktree-lease-badge"]')
-    expect(badge.text()).toContain(AGENT_LEASE_COPY.badgeTag)
+    expect(badge.text()).toContain(AGENT_LEASE_COPY.statusTag('active'))
     expect(badge.get('[data-ui="worktree-lease-owner"]').text()).toBe(AGENT_LEASE_COPY.owner(AGENT_LEASE.owner))
     expect(badge.get('[data-ui="worktree-lease-task"]').text()).toBe(AGENT_LEASE_COPY.task(AGENT_LEASE.taskId))
     expect(badge.get('[data-ui="worktree-lease-remaining"]').text()).toBe(AGENT_LEASE_COPY.remaining('2m 05s'))
@@ -705,4 +707,100 @@ describe('GcWorktreeManager', () => {
     expect(commands.breakAgentWorktreeLease).toHaveBeenCalledWith('/repo', AGENT_LEASE.leaseId)
     expect(store.worktreeConfirmation).toBeNull()
   })
+
+  it.each([
+    ['active', 'Agent active', true],
+    ['draining', 'Agent draining (reserved)', true],
+    ['broken', 'Agent broken (reserved)', false],
+    ['expired', 'Agent expired (reserved)', false],
+    ['ownerClosed', 'Owner closed (reserved)', false],
+  ] as const)('retains %s lease reservation with finite status label and blocks mutations', async (status, label, stoppable) => {
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [{ ...AGENT_LEASE, status }] })
+    const { wrapper } = await mountManager()
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    expect(row.attributes('data-worktree-leased')).toBe('true')
+    const badge = row.get('[data-ui="worktree-lease-badge"]')
+    expect(badge.text()).toContain(label)
+    if (status !== 'active') {
+      expect(badge.text()).toContain('(reserved)')
+      expect(badge.text()).not.toContain('Agent active')
+    }
+    expect(badge.get('[data-ui="worktree-lease-owner"]').text()).toBe(AGENT_LEASE_COPY.owner(AGENT_LEASE.owner))
+    expect(badge.get('[data-ui="worktree-lease-task"]').text()).toBe(AGENT_LEASE_COPY.task(AGENT_LEASE.taskId))
+    expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.mutationBlocked)
+
+    const breakButton = row.get('[data-worktree-break-lease]')
+    if (stoppable) expect(breakButton.attributes('disabled')).toBeUndefined()
+    else expect(breakButton.attributes('disabled')).toBeDefined()
+  })
+
+  it('transitions active to broken to authoritative absence without premature control release', async () => {
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [{ ...AGENT_LEASE, status: 'active' }] })
+    const { wrapper, store } = await mountManager()
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    expect(row.get('[data-ui="worktree-lease-badge"]').text()).toContain('Agent active')
+    expect(row.get('[data-worktree-break-lease]').attributes('disabled')).toBeUndefined()
+    expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [{ ...AGENT_LEASE, status: 'broken' }] })
+    await store.loadAgentWorktreeLeases()
+    await flushPromises()
+    expect(row.get('[data-ui="worktree-lease-badge"]').text()).toContain('Agent broken (reserved)')
+    expect(row.get('[data-ui="worktree-lease-badge"]').text()).not.toContain('Agent active')
+    expect(row.get('[data-worktree-break-lease]').attributes('disabled')).toBeDefined()
+    expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
+    await store.loadAgentWorktreeLeases()
+    await flushPromises()
+    expect(row.find('[data-ui="worktree-lease-badge"]').exists()).toBe(false)
+    expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('does not release UI controls when lease remaining countdown reaches zero', async () => {
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [{ ...AGENT_LEASE, remainingMs: 0, status: 'active' }] })
+    const { wrapper } = await mountManager()
+    const row = wrapper.get(`[data-worktree-path="${linked.path}"]`)
+    expect(row.get('[data-ui="worktree-lease-remaining"]').text()).toBe(AGENT_LEASE_COPY.remaining('0m 00s'))
+    expect(row.attributes('data-worktree-leased')).toBe('true')
+    expect(row.get('[data-worktree-remove]').attributes('disabled')).toBeDefined()
+    expect(menuReasons(wrapper)).toContain(AGENT_LEASE_COPY.mutationBlocked)
+  })
+})
+
+
+it('keeps remote task fields disabled for every retained state and releases only on authoritative absence', async () => {
+  const endpoint = 'remote://session-123456789/grant-12345678901'
+  const { wrapper, store, pinia } = await mountManager()
+  const connections = useRemoteConnectionsStore(pinia)
+  connections.connections[endpoint] = {
+    endpoint, host: 'worker-host', user: null, port: 22, path: current.path, label: 'Worker QA',
+    sessionId: 'session-123456789', incarnation: 'incarnation-123456', daemonVersion: '0.9.3',
+    health: { status: 'connected' },
+  }
+  const workers = useRemoteWorkersStore(pinia)
+  vi.spyOn(workers, 'loadProfiles').mockResolvedValue(undefined)
+  workers.profiles[endpoint] = { sessionId: 'session-123456789', incarnation: 'incarnation-123456', loading: false, error: null, profiles: [{ profileId: 'worker', label: 'Worker' }] }
+  store.repoPath = endpoint
+  await flushPromises()
+  const row = wrapper.get(`[data-worktree-path="${current.path}"]`)
+  expect(row.findAll('textarea')).toHaveLength(1)
+  expect(row.get('textarea').attributes('disabled')).toBeUndefined()
+  for (const leaseStatus of ['active', 'broken', 'expired', 'ownerClosed', 'draining'] as const) {
+    commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [{ ...AGENT_LEASE, worktreePath: current.path, remainingMs: 0, status: leaseStatus }] })
+    await store.loadAgentWorktreeLeases()
+    await flushPromises()
+    expect(store.agentWorktreeLeases).toHaveLength(1)
+    expect(row.get('[data-ui="worktree-lease-badge"]').attributes('data-lease-status')).toBe(leaseStatus)
+    expect(row.get('textarea').attributes('disabled')).toBeDefined()
+    expect(row.get('select').attributes('disabled')).toBeDefined()
+  }
+  commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
+  await store.loadAgentWorktreeLeases()
+  await flushPromises()
+  expect(store.agentWorktreeLeases).toHaveLength(0)
+  expect(row.find('[data-ui="worktree-lease-badge"]').exists()).toBe(false)
+  expect(row.get('textarea').attributes('disabled')).toBeUndefined()
+  expect(row.get('select').attributes('disabled')).toBeUndefined()
 })

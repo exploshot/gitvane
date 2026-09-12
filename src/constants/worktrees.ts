@@ -30,6 +30,7 @@ export const WORKTREE_COPY = {
   noRepository: 'Open a repository first.',
   invalid: 'The worktree response is invalid.',
   missing: 'The worktree is no longer available. Refresh the list.',
+  remoteMissing: 'This remote checkout is not granted in the current connection.',
   protected: 'The current or locked worktree cannot be removed.',
   stale: 'The worktree selection changed. Review it again.',
   failed: 'The worktree request failed.',

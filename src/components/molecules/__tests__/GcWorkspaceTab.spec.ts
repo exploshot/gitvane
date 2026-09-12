@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
 
 import GcAgentCountBadge from '@/components/atoms/GcAgentCountBadge.vue'
 import GcWorkspaceTab from '@/components/molecules/GcWorkspaceTab.vue'
@@ -10,6 +11,7 @@ import {
   REVIEW_TAB_KIND,
   TAB_MOVE_LEFT_DELTA,
   TAB_MOVE_RIGHT_DELTA,
+  WORKSPACE_TAB_COPY,
 } from '@/constants/workspace'
 import { PRIMARY_POINTER_BUTTON } from '@/constants/windowChrome'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
@@ -97,6 +99,47 @@ describe('GcWorkspaceTab host and health presentation', () => {
   it('keeps exactly one decorative icon inside the tab member button regardless of the added status block', () => {
     const wrapper = mountTab(REMOTE_TAB, { status: 'connected' })
     expect(wrapper.get('[data-ui="workspace-tab-member"]').findAll('svg')).toHaveLength(1)
+  })
+})
+
+describe('GcWorkspaceTab catalog label presentation', () => {
+  it('prefers catalog record label reactively over grant tab label while keeping endpoint identity unchanged', async () => {
+    const pinia = createPinia()
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.$patch({ connections: { [ENDPOINT]: { ...record({ status: 'connected' }), label: 'Worker QA' } } })
+    const wrapper = mount(GcWorkspaceTab, { props: { tab: REMOTE_TAB, current: false }, global: { plugins: [pinia] } })
+
+    const member = wrapper.get(MEMBER_SELECTOR)
+    expect(member.text()).toBe('Worker QA')
+    expect(member.text()).not.toContain(REMOTE_TAB.label)
+    expect(wrapper.get(CLOSE_SELECTOR).attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.closeTabLabel('Worker QA'))
+    expect(wrapper.get(ROOT_SELECTOR).attributes('data-tab-id')).toBe(REMOTE_TAB.id)
+    expect(member.attributes('data-member-id')).toBe(REMOTE_TAB.id)
+    expect(wrapper.props('tab')).toMatchObject({ repoPath: ENDPOINT })
+    await member.trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[]])
+
+    connections.connections[ENDPOINT]!.label = 'Worker QA Renamed'
+    await nextTick()
+    expect(wrapper.get(MEMBER_SELECTOR).text()).toBe('Worker QA Renamed')
+    expect(wrapper.get(CLOSE_SELECTOR).attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.closeTabLabel('Worker QA Renamed'))
+    expect(wrapper.get(ROOT_SELECTOR).attributes('data-tab-id')).toBe(REMOTE_TAB.id)
+  })
+
+  it('falls back to tab label when catalog record is unavailable', () => {
+    const wrapper = mountTab(REMOTE_TAB)
+    expect(wrapper.get(MEMBER_SELECTOR).text()).toBe(REMOTE_TAB.label)
+    expect(wrapper.get(CLOSE_SELECTOR).attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.closeTabLabel(REMOTE_TAB.label))
+  })
+
+  it('retains local and review tab labels without consulting remote catalog', () => {
+    const localWrapper = mountTab(LOCAL_TAB)
+    expect(localWrapper.get(MEMBER_SELECTOR).text()).toBe(LOCAL_TAB.label)
+    expect(localWrapper.get(CLOSE_SELECTOR).attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.closeTabLabel(LOCAL_TAB.label))
+
+    const reviewWrapper = mountTab(REVIEW_TAB)
+    expect(reviewWrapper.get(MEMBER_SELECTOR).text()).toBe(REVIEW_TAB.label)
+    expect(reviewWrapper.get(CLOSE_SELECTOR).attributes('aria-label')).toBe(WORKSPACE_TAB_COPY.closeTabLabel(REVIEW_TAB.label))
   })
 })
 

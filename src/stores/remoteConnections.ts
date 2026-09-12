@@ -5,6 +5,7 @@ import {
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,
   REMOTE_HOST_SPECS_SCHEMA_VERSION,
 } from '@/constants/remoteConnect'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { commands } from '@/types/generated/bindings'
 import type {
   InvalidationKind, RemoteConnectFailure, RemoteConnectIntent, RemoteConnectionCatalog,
@@ -248,6 +249,36 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
     },
     forget(endpoint: string): void {
       delete this.connections[endpoint]
+    },
+    // see NGG-298: resolves a target within the exact remote daemon session
+    // and incarnation scope of the parent repository endpoint.
+    resolveSessionCatalog(parentEndpoint: string, target: string): string | null {
+      const parent = this.connections[parentEndpoint]
+      if (parent === undefined || parent.endpoint !== parentEndpoint || parent.health.status === 'disconnected') {
+        return null
+      }
+      if (isRemoteRepository(target)) {
+        const record = this.connections[target]
+        if (
+          record !== undefined &&
+          record.endpoint === target &&
+          record.sessionId === parent.sessionId &&
+          record.incarnation === parent.incarnation &&
+          record.health.status !== 'disconnected'
+        ) {
+          return record.endpoint
+        }
+        return null
+      }
+      const matching = Object.values(this.connections).filter(
+        (candidate) =>
+          candidate.path === target &&
+          candidate.sessionId === parent.sessionId &&
+          candidate.incarnation === parent.incarnation &&
+          candidate.health.status !== 'disconnected' &&
+          this.connections[candidate.endpoint] === candidate,
+      )
+      return matching.length === 1 && matching[0] !== undefined ? matching[0].endpoint : null
     },
     async closeWindow(): Promise<void> {
       try {

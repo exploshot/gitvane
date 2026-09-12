@@ -87,7 +87,7 @@ it('bounds output by bytes and rejects foreign origin and gaps', async () => {
   expect(store.receive(chunk(accepted + 2))).toBe(false)
 })
 
-it.each(['active', 'draining'])('authoritative %s lease prevents launch even after subscription is ready', async status => {
+it.each(['active', 'expired', 'broken', 'ownerClosed', 'draining'] as const)('authoritative %s lease prevents launch even after subscription is ready', async status => {
   const store = useRemoteWorkersStore()
   store.subscriptionReady()
   await store.loadProfiles(origin.endpoint)
@@ -95,4 +95,23 @@ it.each(['active', 'draining'])('authoritative %s lease prevents launch even aft
   expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
   expect(fixture.leases).toHaveBeenCalledTimes(1)
   expect(fixture.launch).not.toHaveBeenCalled()
+})
+
+it('denies launch during active and broken transitions and permits only after authoritative absence', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  fixture.launch.mockImplementation(async (_endpoint, profileId, taskId) => ({ status: 'ok', data: { origin, leaseId, profileId, taskId } }))
+
+  fixture.state.agentWorktreeLeases = [{ worktreePath: '/host/repo', status: 'active' }]
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fixture.launch).not.toHaveBeenCalled()
+
+  fixture.state.agentWorktreeLeases = [{ worktreePath: '/host/repo', status: 'broken' }]
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(false)
+  expect(fixture.launch).not.toHaveBeenCalled()
+
+  fixture.state.agentWorktreeLeases = []
+  expect(await store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')).toBe(true)
+  expect(fixture.launch).toHaveBeenCalledTimes(1)
 })

@@ -1,3 +1,4 @@
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isWorktreeState } from '@/composables/useWorktrees'
 import type { WorktreeRow } from '@/composables/useWorktrees'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
@@ -36,10 +37,16 @@ export function collectGraphWorktrees(
   rows: readonly WorktreeRow[],
   currentPath: string | null,
   currentStatus: RepositoryStatus | null,
+  currentRemoteWorktreePath?: string | null,
 ): GraphWorktree[] {
+  const isRemote = isRemoteRepository(currentPath)
+  const remotePathToExclude = isRemote && typeof currentRemoteWorktreePath === 'string'
+    ? currentRemoteWorktreePath
+    : null
   const worktrees = new Map<string, GraphWorktree>()
   for (const row of rows) {
     if (row.error !== null || !isWorktreeState(row.state) || row.worktree.path === currentPath
+      || (remotePathToExclude !== null && row.worktree.path === remotePathToExclude)
       || row.worktree.path !== row.state.worktree.path) continue
     const status = row.state.status
     const counts = changeCounts(status)

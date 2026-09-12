@@ -3,6 +3,7 @@ import type { Ref } from 'vue'
 
 import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/composables/graphSeedFilter'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { VIEW_STATE_COPY as copy, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/types/generated/bindings'
 import type { WorktreeViewState } from '@/types/generated/bindings'
@@ -70,6 +71,7 @@ function forgetFailure(path: string): void {
 }
 
 export function useWorktreeViewPersistence(adapter: ViewAdapter) {
+  const remoteMemory = new Map<string, WorktreeViewState>()
   const restoring = ref(false)
   const restoreError = ref<string | null>(null)
   const error = computed(() => failedWrites.value.get(adapter.path.value ?? '')?.message
@@ -86,6 +88,11 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
   const snapshot = computed(() => withGraphSeedFilter(withGraphPin(adapter.capture())))
   function clearTimer(): void { if (timer !== null) clearTimeout(timer); timer = null }
   function enqueue(state: WorktreeViewState): Promise<void> {
+    if (isRemoteRepository(state.worktreePath)) {
+      remoteMemory.set(state.worktreePath, clone(state))
+      if (activePath === state.worktreePath) restoreError.value = null
+      return pendingWrites
+    }
     pendingWrites = pendingWrites.then(async () => {
       try {
         const result = await commands.saveWorktreeViewState(state)
@@ -126,15 +133,20 @@ export function useWorktreeViewPersistence(adapter: ViewAdapter) {
     try {
       await previousWrites
       if (!current()) return
-      const retained = failedWrites.value.get(path)
       let state: WorktreeViewState | null
-      if (retained !== undefined) state = clone(retained.state)
-      else {
-        const result = await commands.getWorktreeViewState(path)
-        if (!current()) return
-        if (result.status === 'error') { restoreError.value = `${copy.restoreFailed} ${result.error.message}`; return }
-        if (result.data.recovery !== null) restoreError.value = result.data.recovery.message
-        state = result.data.state
+      if (isRemoteRepository(path)) {
+        const remembered = remoteMemory.get(path)
+        state = remembered !== undefined ? clone(remembered) : null
+      } else {
+        const retained = failedWrites.value.get(path)
+        if (retained !== undefined) state = clone(retained.state)
+        else {
+          const result = await commands.getWorktreeViewState(path)
+          if (!current()) return
+          if (result.status === 'error') { restoreError.value = `${copy.restoreFailed} ${result.error.message}`; return }
+          if (result.data.recovery !== null) restoreError.value = result.data.recovery.message
+          state = result.data.state
+        }
       }
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)

@@ -1,11 +1,14 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffFileStats'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { validateDiffFiles } from '@/composables/useDiffValidation'
 import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { WORKBENCH_COPY } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { WorktreeInspectionViewRecord } from '@/stores/workspace'
@@ -15,7 +18,27 @@ import { commands } from '@/types/generated/bindings'
 export function useWorktreeInspection() {
   const store = useRepositoryStore()
   const workspace = useWorkspaceStore()
+  const connections = useRemoteConnectionsStore()
   const path = ref<string | null>(null)
+  const owner = shallowRef<{ repository: string | null; epoch: number; generation: number } | null>(null)
+  const ownsInspection = () => owner.value !== null && owner.value.repository === store.repoPath
+    && owner.value.epoch === store.activeTabEpoch && owner.value.generation === store.loadGeneration
+  function captureOwner(): void {
+    owner.value = { repository: store.repoPath, epoch: store.activeTabEpoch, generation: store.loadGeneration }
+  }
+
+  function resolveOpPath(parent: string | null, target: string | null): string | null {
+    if (parent === null || target === null) return null
+    if (!isRemoteRepository(parent)) return target
+    return connections.resolveSessionCatalog(parent, target)
+  }
+
+  const operationPath = computed(() => ownsInspection() ? resolveOpPath(store.repoPath, path.value) : null)
+  const operationScope = computed(() => {
+    const endpoint = operationPath.value
+    const record = connections.recordFor(endpoint)
+    return JSON.stringify([endpoint, record?.sessionId, record?.incarnation])
+  })
   const comparison = ref<WorkingComparison>('workdirToIndex')
   const entries = shallowRef<DiffFileSummary[]>([])
   const files = shallowRef<DiffFile[]>([])
@@ -28,13 +51,22 @@ export function useWorktreeInspection() {
   let generation = 0
   let fileGeneration = 0
   let contentScope: string | null = null
-  const scope = () => JSON.stringify([store.activeTabEpoch, store.repoPath, store.loadGeneration, path.value, comparison.value])
-  watch(() => [store.activeTabEpoch, store.repoPath, store.loadGeneration, path.value, comparison.value], (current, previous) => {
+  const scope = () => JSON.stringify([store.activeTabEpoch, store.repoPath, store.loadGeneration, path.value, operationScope.value, comparison.value])
+  watch(() => [store.activeTabEpoch, store.repoPath, store.loadGeneration, path.value, operationScope.value, comparison.value], (current, previous) => {
     if (previous && current.every((value, index) => value === previous[index])) return
     counts.stop()
   }, { flush: 'sync' })
   watch(() => store.worktreeGeneration, (current, previous) => {
     if (current !== previous) counts.invalidate()
+  }, { flush: 'sync' })
+  watch(operationPath, (current) => {
+    if (ownsInspection() && path.value !== null && current === null) {
+      counts.stop()
+      entries.value = []
+      files.value = []
+      selectedPath.value = null
+      error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+    }
   }, { flush: 'sync' })
   const row = computed(() => store.worktreeRows.find(entry => entry.worktree.path === path.value))
   const selectedFile = computed(() => files.value.find(file => diffFilePath(file) === selectedPath.value))
@@ -56,13 +88,25 @@ export function useWorktreeInspection() {
   async function selectFile(nextPath: string, preserve = false): Promise<void> {
     const requestedPath = path.value
     if (requestedPath === null || !entries.value.some(entry => diffFilePath(entry) === nextPath)) return
+    const repository = store.repoPath
+    const opPath = operationPath.value
+    if (opPath === null) {
+      error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+      counts.stop()
+      files.value = []
+      fileLoading.value = false
+      return
+    }
     const request = ++fileGeneration
     const collection = generation
-    const repository = store.repoPath
     const repositoryGeneration = store.loadGeneration
     const worktreeGeneration = store.worktreeGeneration
     const tabEpoch = store.activeTabEpoch
+    const capturedOpPath = opPath
+    const capturedScope = operationScope.value
     const current = () => request === fileGeneration && requestIsCurrent(collection, repository, repositoryGeneration, tabEpoch)
+      && path.value === requestedPath
+      && operationPath.value === capturedOpPath && operationScope.value === capturedScope
     counts.pause()
     if (!preserve || files.value[0] === undefined || diffFilePath(files.value[0]) !== nextPath || contentScope !== scope()) files.value = []
     selectedPath.value = nextPath
@@ -76,7 +120,7 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await commands.getDiffFile(requestedPath, { kind: comparison.value }, nextPath)
+      const result = await commands.getDiffFile(capturedOpPath, { kind: comparison.value }, nextPath)
       if (!current()) return
       if (worktreeGeneration !== store.worktreeGeneration) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
@@ -103,7 +147,7 @@ export function useWorktreeInspection() {
       if (request === fileGeneration && collection === generation) {
         if (error.value !== null) files.value = []
         fileLoading.value = false
-        counts.resume()
+        if (current()) counts.resume()
       }
     }
   }
@@ -112,12 +156,27 @@ export function useWorktreeInspection() {
     if (retain) counts.invalidate(); else counts.stop()
     const requestedPath = path.value
     if (requestedPath === null) return
+    const repository = store.repoPath
+    const opPath = operationPath.value
+    if (opPath === null) {
+      error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+      counts.stop()
+      entries.value = []
+      files.value = []
+      selectedPath.value = null
+      listLoading.value = false
+      return
+    }
     const request = ++generation
     fileLoading.value = false
-    const repository = store.repoPath
     const repositoryGeneration = store.loadGeneration
     const worktreeGeneration = store.worktreeGeneration
     const tabEpoch = store.activeTabEpoch
+    const capturedOpPath = opPath
+    const capturedScope = operationScope.value
+    const current = () => requestIsCurrent(request, repository, repositoryGeneration, tabEpoch)
+      && path.value === requestedPath
+      && operationPath.value === capturedOpPath && operationScope.value === capturedScope
     if (!retain) { entries.value = []; files.value = []; if (!preserve) selectedPath.value = null }
     error.value = null
     listLoading.value = true
@@ -127,8 +186,8 @@ export function useWorktreeInspection() {
       return
     }
     try {
-      const result = await commands.listDiffFiles(requestedPath, { kind: comparison.value })
-      if (!requestIsCurrent(request, repository, repositoryGeneration, tabEpoch)) return
+      const result = await commands.listDiffFiles(capturedOpPath, { kind: comparison.value })
+      if (!current()) return
       if (worktreeGeneration !== store.worktreeGeneration || row.value === undefined || row.value.state === null || row.value.error !== null) {
         error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
         return
@@ -140,9 +199,8 @@ export function useWorktreeInspection() {
       fileLoading.value = false
       entries.value = result.data
       const requestedComparison = comparison.value
-      counts.start(requestedPath, { kind: requestedComparison }, result.data, () => repository === store.repoPath
-        && repositoryGeneration === store.loadGeneration && tabEpoch === store.activeTabEpoch
-        && worktreeGeneration === store.worktreeGeneration && path.value === requestedPath
+      counts.start(capturedOpPath, { kind: requestedComparison }, result.data, () => current()
+        && worktreeGeneration === store.worktreeGeneration
         && comparison.value === requestedComparison, retain)
       contentScope = scope()
       selectedPath.value = previousPath !== null && result.data.some(file => diffFilePath(file) === previousPath)
@@ -150,29 +208,33 @@ export function useWorktreeInspection() {
       if (selectedPath.value !== null) await selectFile(selectedPath.value, retain)
       else files.value = []
     } catch (reason: unknown) {
-      if (requestIsCurrent(request, repository, repositoryGeneration, tabEpoch)) error.value = worktreeError(reason)
+      if (current()) error.value = worktreeError(reason)
     } finally {
       if (request === generation) listLoading.value = false
     }
   }
   async function inspect(nextPath: string, restored?: Pick<WorktreeInspectionViewRecord, 'comparison' | 'selectedPath'>): Promise<void> {
     counts.stop()
+    captureOwner()
     path.value = nextPath
     entries.value = []
     files.value = []
     selectedPath.value = null
-    if (row.value !== undefined && row.value.state === null && row.value.error === null && store.repoPath !== null) {
+    const repository = store.repoPath
+    const capturedOperation = operationPath.value
+    const capturedScope = operationScope.value
+    if (capturedOperation !== null && row.value !== undefined && row.value.state === null && row.value.error === null && repository !== null) {
       const request = ++generation
       fileLoading.value = false
-      const repository = store.repoPath
       const tabEpoch = store.activeTabEpoch
       const worktreeGeneration = store.worktreeGeneration
       listLoading.value = true
       error.value = null
       try {
-        const result = await commands.getWorktreeState(repository, nextPath)
+        const result = await commands.getWorktreeState(isRemoteRepository(repository) ? capturedOperation : repository, nextPath)
         if (request !== generation || repository !== store.repoPath || tabEpoch !== store.activeTabEpoch
-          || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath) return
+          || worktreeGeneration !== store.worktreeGeneration || row.value?.worktree.path !== nextPath
+          || operationPath.value !== capturedOperation || operationScope.value !== capturedScope) return
         if (result.status === 'error') { error.value = result.error; return }
         if (!isWorktreeState(result.data) || result.data.worktree.path !== nextPath) {
           error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
@@ -180,7 +242,8 @@ export function useWorktreeInspection() {
         }
         row.value.state = result.data
       } catch (reason: unknown) {
-        if (request === generation) error.value = worktreeError(reason)
+        if (request === generation && operationPath.value === capturedOperation
+          && operationScope.value === capturedScope) error.value = worktreeError(reason)
         return
       } finally {
         if (request === generation) listLoading.value = false
@@ -195,6 +258,7 @@ export function useWorktreeInspection() {
     return { path: path.value, comparison: comparison.value, selectedPath: selectedPath.value, entries: entries.value, files: files.value, error: error.value, pending: loading.value }
   }
   function applyInspectionView(view: WorktreeInspectionViewRecord | null): void {
+    captureOwner()
     path.value = view?.path ?? null
     comparison.value = view?.comparison ?? 'workdirToIndex'
     selectedPath.value = view?.selectedPath ?? null
@@ -222,13 +286,27 @@ export function useWorktreeInspection() {
       if (pending?.pending && pending.path !== null) void inspect(pending.path, pending)
       else if (path.value !== null) {
         const restoredPath = path.value
-        const restoredEpoch = store.activeTabEpoch
-        const restoredGeneration = store.worktreeGeneration
-        const restoredComparison = comparison.value
-        counts.start(restoredPath, { kind: restoredComparison }, entries.value, () => path.value === restoredPath
-          && store.activeTabEpoch === restoredEpoch && store.worktreeGeneration === restoredGeneration
-          && comparison.value === restoredComparison)
-        if (selectedFile.value) counts.hydrate(selectedFile.value)
+        const restoredRepository = store.repoPath
+        const restoredOpPath = operationPath.value
+        const restoredScope = operationScope.value
+        if (restoredOpPath === null) {
+          counts.stop()
+          error.value = { code: 'worktree', message: WORKTREE_COPY.remoteMissing }
+        } else {
+          const restoredEpoch = store.activeTabEpoch
+          const restoredGeneration = store.worktreeGeneration
+          const restoredLoadGen = store.loadGeneration
+          const restoredComparison = comparison.value
+          counts.start(restoredOpPath, { kind: restoredComparison }, entries.value, () =>
+            path.value === restoredPath
+            && store.repoPath === restoredRepository
+            && store.loadGeneration === restoredLoadGen
+            && store.activeTabEpoch === restoredEpoch
+            && store.worktreeGeneration === restoredGeneration
+            && comparison.value === restoredComparison
+            && operationPath.value === restoredOpPath && operationScope.value === restoredScope)
+          if (selectedFile.value) counts.hydrate(selectedFile.value)
+        }
       }
     },
   )
@@ -244,5 +322,5 @@ export function useWorktreeInspection() {
     error.value = { code: 'worktree', message: WORKBENCH_COPY.worktreeMissing }
   })
   onScopeDispose(close)
-  return { counts, path, comparison, entries, files, selectedPath, selectedFile, row, loading, error, close, load, inspect, selectFile }
+  return { counts, path, operationPath, comparison, entries, files, selectedPath, selectedFile, row, loading, error, close, load, inspect, selectFile }
 }

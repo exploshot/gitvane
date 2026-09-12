@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia'
 import { WORKER_COPY, WORKER_LIMITS } from '@/constants/remoteWorkers'
-import { isOccupyingAgentLease } from '@/constants/agentWorktreeLease'
 import { isWorkerLaunch, isWorkerOutput, isWorkerProfiles, sameWorkerOrigin, workerBytes } from '@/composables/remoteWorkerEvents'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
@@ -148,7 +147,7 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
         const tab = repository.resolveTab(tabId)
         if (tab === null || tab.state.repoPath !== endpoint || tab.state.agentWorktreeLeasesUnavailable
           || !tab.state.worktreeRows.some(row => row.worktree.path === worktreePath && row.state?.isCurrent === true)
-          || tab.state.agentWorktreeLeases.some(lease => lease.worktreePath === worktreePath && isOccupyingAgentLease(lease.status))) {
+          || tab.state.agentWorktreeLeases.some(lease => lease.worktreePath === worktreePath)) {
           this.launchErrors[endpoint] = WORKER_COPY.busy
           return false
         }

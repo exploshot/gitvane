@@ -36,13 +36,16 @@ import { useGraphPages } from '@/composables/useGraphPages'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
 const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
 const store = useRepositoryStore()
+const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const refOperationPending = ref(false)
 const refOperationError = ref<string | null>(null)
@@ -241,8 +244,14 @@ watch([panelRef, scrollbarWidth], ([panel]) => {
   resizeObserver.observe(panel)
 })
 onBeforeUnmount(() => { resizeObserver?.disconnect() })
+const currentRemoteWorktreePath = computed(() => (
+  repoPath.value !== null && isRemoteRepository(repoPath.value)
+    ? remoteConnections.recordFor(repoPath.value)?.path ?? null
+    : null
+))
 const worktrees = computed(() => loadState.value === 'ready' ? collectGraphWorktrees(
   worktreeLoadState.value === 'ready' ? worktreeRows.value : [], repoPath.value, stagingError.value === null ? status.value : null,
+  currentRemoteWorktreePath.value,
 ) : [])
 function rememberIndexedNode(node: CommitNode): void {
   store.rememberIndexedCommit(node)

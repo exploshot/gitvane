@@ -46,6 +46,7 @@ const showStatus = computed(() => props.tab.kind === REPOSITORY_TAB_KIND)
 const repositoryPath = computed<string | null>(() => props.tab.kind === REPOSITORY_TAB_KIND ? props.tab.repoPath : null)
 const remote = computed(() => isRemoteRepository(repositoryPath.value))
 const record = computed(() => connections.recordFor(repositoryPath.value))
+const displayLabel = computed(() => remote.value ? record.value?.label ?? props.tab.label : props.tab.label)
 const hostLabel = computed(() => record.value?.host ?? WORKSPACE_TAB_REMOTE_FALLBACK_HOST)
 const healthLabel = computed(() => record.value === null ? REMOTE_CONNECTION_PRESENTATION_COPY.disconnected : remoteConnectionLabel(record.value.health))
 const healthTone = computed<StatusTone>(() => record.value === null ? 'failed' : remoteConnectionTone(record.value.health))
@@ -105,7 +106,7 @@ defineExpose({ focus })
       @keydown="onMemberKeydown"
     >
       <GcIcon :name="WORKSPACE_TAB_ICONS[props.tab.kind]" size="branch" />
-      <span class="min-w-0 truncate">{{ props.tab.label }}</span>
+      <span class="min-w-0 truncate">{{ displayLabel }}</span>
     </button>
     <div v-if="showStatus" data-ui="workspace-tab-status" :class="WORKSPACE_TAB_STATUS_LAYOUT_CLASSES">
       <GcRemoteHostChip v-if="remote" :host="hostLabel" />
@@ -116,7 +117,7 @@ defineExpose({ focus })
     <button
       type="button"
       data-ui="workspace-tab-close"
-      :aria-label="WORKSPACE_TAB_COPY.closeTabLabel(props.tab.label)"
+      :aria-label="WORKSPACE_TAB_COPY.closeTabLabel(displayLabel)"
       :class="[props.current ? '' : WORKSPACE_TAB_CLOSE_HIDDEN_CLASS, WORKSPACE_TAB_CLOSE_VISIBLE_CLASSES]"
       class="flex h-gc-24 w-gc-24 shrink-0 items-center justify-center self-center rounded-gc-4 bg-transparent text-tx3 hover:bg-elev2 focus-visible:outline focus-visible:outline-ac"
       @click="emit('close')"

@@ -256,3 +256,101 @@ describe('useRemoteConnectionsStore loadHostSpecs', () => {
     expect(commands.remoteHostSpecs).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('useRemoteConnectionsStore resolveSessionCatalog', () => {
+  const PARENT_ENDPOINT = ENDPOINT
+  const SIBLING_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_sibling'
+  const SIBLING_PATH = '/home/ada/sibling'
+  const FOREIGN_SESSION_ENDPOINT = 'remote://16-foreign_session_1-incarnation_12345/grant_foreign'
+  const FOREIGN_INCARNATION_ENDPOINT = 'remote://16-session_a_1234567-incarnation_99999/grant_restarted'
+
+  function populatedStore() {
+    const store = useRemoteConnectionsStore()
+    store.$patch({
+      connections: {
+        [PARENT_ENDPOINT]: {
+          endpoint: PARENT_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: DRAFT.path, label: 'gitvane', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+        [SIBLING_ENDPOINT]: {
+          endpoint: SIBLING_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: SIBLING_PATH, label: 'sibling', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    return store
+  }
+
+  it('resolves exact current endpoint and same-session target grants by endpoint and path', () => {
+    const store = populatedStore()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, PARENT_ENDPOINT)).toBe(PARENT_ENDPOINT)
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_ENDPOINT)).toBe(SIBLING_ENDPOINT)
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBe(SIBLING_ENDPOINT)
+  })
+
+  it('refuses targets from foreign sessions or incarnations', () => {
+    const store = populatedStore()
+    store.$patch({
+      connections: {
+        ...store.connections,
+        [FOREIGN_SESSION_ENDPOINT]: {
+          endpoint: FOREIGN_SESSION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: '/home/ada/foreign', label: 'foreign', sessionId: 'foreign_session_1',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+        [FOREIGN_INCARNATION_ENDPOINT]: {
+          endpoint: FOREIGN_INCARNATION_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: '/home/ada/restarted', label: 'restarted', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_99999', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, FOREIGN_SESSION_ENDPOINT)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, FOREIGN_INCARNATION_ENDPOINT)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, '/home/ada/foreign')).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, '/home/ada/restarted')).toBeNull()
+  })
+
+  it('refuses absent targets, absent parents and corrupted parent key entries', () => {
+    const store = populatedStore()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, 'remote://16-session_a_1234567-incarnation_12345/nonexistent')).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, '/home/ada/nonexistent')).toBeNull()
+    expect(store.resolveSessionCatalog('remote://nonexistent/parent', SIBLING_PATH)).toBeNull()
+    store.connections[PARENT_ENDPOINT]!.endpoint = 'remote://mismatched-key'
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+  })
+
+  it('refuses disconnected parent or target, but accepts invalidated status', () => {
+    const store = populatedStore()
+    store.connections[SIBLING_ENDPOINT]!.health = { status: 'invalidated', kind: 'changed' }
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBe(SIBLING_ENDPOINT)
+
+    store.connections[SIBLING_ENDPOINT]!.health = { status: 'disconnected', reason: 'requested' }
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_ENDPOINT)).toBeNull()
+
+    store.connections[SIBLING_ENDPOINT]!.health = { status: 'connected' }
+    store.connections[PARENT_ENDPOINT]!.health = { status: 'disconnected', reason: 'transportLost' }
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+  })
+
+  it('refuses ambiguous physical paths matching multiple session records and refuses path heuristics', () => {
+    const store = populatedStore()
+    const AMBIGUOUS_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_dup'
+    store.$patch({
+      connections: {
+        ...store.connections,
+        [AMBIGUOUS_ENDPOINT]: {
+          endpoint: AMBIGUOUS_ENDPOINT, host: DRAFT.host, user: DRAFT.user, port: DRAFT.port,
+          path: SIBLING_PATH, label: 'dup', sessionId: 'session_a_1234567',
+          incarnation: 'incarnation_12345', daemonVersion: 'daemon-1', health: { status: 'connected' },
+        },
+      },
+    })
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, `${SIBLING_PATH}/`)).toBeNull()
+    expect(store.resolveSessionCatalog(PARENT_ENDPOINT, SIBLING_PATH.replace('/home/', '~/'))).toBeNull()
+  })
+})

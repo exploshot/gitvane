@@ -2,6 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { WORKTREE_COPY } from '@/constants/worktrees'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -419,6 +421,151 @@ describe('child repository tabs', () => {
       expect(failure?.code).toBe('ipc')
       expect(load).not.toHaveBeenCalled()
       expect(workspace.repositoryTabFor(LINKED_WORKTREE_PATH)).toBeNull()
+    })
+
+    it('resolves remote parent worktree to catalog endpoint directly without getWorktreeState', async () => {
+      const repository = useRepositoryStore()
+      const workspace = useWorkspaceStore()
+      const connections = useRemoteConnectionsStore()
+      const REMOTE_PARENT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
+      const REMOTE_WT_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_wt'
+      const REMOTE_WT_PATH = '/home/ada/worktree'
+      const localTab = workspace.openRepositoryTab(REMOTE_WT_PATH)
+      repository.$patch({ repoPath: REMOTE_WT_PATH, loadState: 'ready' })
+      workspace.openRepositoryTab(REMOTE_PARENT)
+      repository.$patch({ repoPath: REMOTE_PARENT, loadState: 'ready' })
+
+      connections.$patch({
+        connections: {
+          [REMOTE_PARENT]: {
+            endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
+            label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+            daemonVersion: '1', health: { status: 'connected' },
+          },
+          [REMOTE_WT_ENDPOINT]: {
+            endpoint: REMOTE_WT_ENDPOINT, host: 'box', user: 'ada', port: 22, path: REMOTE_WT_PATH,
+            label: 'wt', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+            daemonVersion: '1', health: { status: 'connected' },
+          },
+        },
+      })
+      const worktreeState = vi.spyOn(commands, 'getWorktreeState')
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+      const failure = await useRepositoryNavigation().openWorktree(REMOTE_PARENT, REMOTE_WT_PATH)
+
+      expect(failure).toBeNull()
+      expect(worktreeState).not.toHaveBeenCalled()
+      const opened = workspace.repositoryTabFor(REMOTE_WT_ENDPOINT)
+      expect(opened).not.toBeNull()
+      expect(load).toHaveBeenCalledOnce()
+      expect(load).toHaveBeenCalledWith(REMOTE_WT_ENDPOINT, opened?.id)
+      expect(workspace.activeTabId).toBe(opened?.id)
+      expect(repository.resolveTab(localTab)?.state.repoPath).toBe(REMOTE_WT_PATH)
+      expect(repository.resolveTab(localTab)?.state.loadState).toBe('ready')
+    })
+
+    it('refuses remote worktree when target is absent from catalog and does not affect open local tab', async () => {
+      const repository = useRepositoryStore()
+      const workspace = useWorkspaceStore()
+      const connections = useRemoteConnectionsStore()
+      const REMOTE_PARENT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
+      const SAME_SPELLED_PATH = '/repos/same-spelled'
+
+      const localTabId = workspace.openRepositoryTab(SAME_SPELLED_PATH)
+      repository.$patch({ repoPath: SAME_SPELLED_PATH, loadState: 'ready' })
+
+      connections.$patch({
+        connections: {
+          [REMOTE_PARENT]: {
+            endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
+            label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+            daemonVersion: '1', health: { status: 'connected' },
+          },
+        },
+      })
+      const worktreeState = vi.spyOn(commands, 'getWorktreeState')
+      const load = vi.spyOn(repository, 'loadRepository')
+
+      const failure = await useRepositoryNavigation().openWorktree(REMOTE_PARENT, SAME_SPELLED_PATH)
+
+      expect(failure).toEqual({ code: 'worktree', message: WORKTREE_COPY.remoteMissing })
+      expect(worktreeState).not.toHaveBeenCalled()
+      expect(load).not.toHaveBeenCalled()
+      expect(workspace.repositoryTabFor(SAME_SPELLED_PATH)?.id).toBe(localTabId)
+      expect(workspace.tabCount).toBe(1)
+    })
+  })
+
+  describe('openSubmodule', () => {
+    it('opens local submodule workdir path directly', async () => {
+      const repository = useRepositoryStore()
+      const workspace = useWorkspaceStore()
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+      const failure = await useRepositoryNavigation().openSubmodule('/local/parent', '/local/parent/vendor/sub')
+
+      expect(failure).toBeNull()
+      const opened = workspace.repositoryTabFor('/local/parent/vendor/sub')
+      expect(opened).not.toBeNull()
+      expect(load).toHaveBeenCalledWith('/local/parent/vendor/sub', opened?.id)
+    })
+
+    it('resolves remote submodule workdir to catalog endpoint', async () => {
+      const repository = useRepositoryStore()
+      const workspace = useWorkspaceStore()
+      const connections = useRemoteConnectionsStore()
+      const REMOTE_PARENT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
+      const SUBMODULE_ENDPOINT = 'remote://16-session_a_1234567-incarnation_12345/grant_sub'
+      const SUBMODULE_PATH = '/home/ada/repo/vendor/sub'
+
+      connections.$patch({
+        connections: {
+          [REMOTE_PARENT]: {
+            endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
+            label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+            daemonVersion: '1', health: { status: 'connected' },
+          },
+          [SUBMODULE_ENDPOINT]: {
+            endpoint: SUBMODULE_ENDPOINT, host: 'box', user: 'ada', port: 22, path: SUBMODULE_PATH,
+            label: 'sub', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+            daemonVersion: '1', health: { status: 'connected' },
+          },
+        },
+      })
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+      const failure = await useRepositoryNavigation().openSubmodule(REMOTE_PARENT, SUBMODULE_PATH)
+
+      expect(failure).toBeNull()
+      const opened = workspace.repositoryTabFor(SUBMODULE_ENDPOINT)
+      expect(opened).not.toBeNull()
+      expect(load).toHaveBeenCalledWith(SUBMODULE_ENDPOINT, opened?.id)
+    })
+
+    it('refuses ungranted remote submodule without affecting local tabs', async () => {
+      const repository = useRepositoryStore()
+      const workspace = useWorkspaceStore()
+      const connections = useRemoteConnectionsStore()
+      const REMOTE_PARENT = 'remote://16-session_a_1234567-incarnation_12345/grant_parent'
+      const UNGRANTED_SUB = '/home/ada/repo/vendor/ungranted'
+
+      connections.$patch({
+        connections: {
+          [REMOTE_PARENT]: {
+            endpoint: REMOTE_PARENT, host: 'box', user: 'ada', port: 22, path: '/home/ada/repo',
+            label: 'repo', sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+            daemonVersion: '1', health: { status: 'connected' },
+          },
+        },
+      })
+      const load = vi.spyOn(repository, 'loadRepository')
+
+      const failure = await useRepositoryNavigation().openSubmodule(REMOTE_PARENT, UNGRANTED_SUB)
+
+      expect(failure).toEqual({ code: 'worktree', message: WORKTREE_COPY.remoteMissing })
+      expect(load).not.toHaveBeenCalled()
+      expect(workspace.repositoryTabFor(UNGRANTED_SUB)).toBeNull()
     })
   })
 })

@@ -907,3 +907,45 @@ describe('GcWorkspaceSidebar remote host footer', () => {
     expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('validate_repository_directory: No such file or directory')
   })
 })
+
+describe('GcWorkspaceSidebar header label presentation', () => {
+  const ENDPOINT = 'remote://session-1/grant-1'
+
+  it('prefers catalog record label reactively while keeping repoPath title and identity intact', async () => {
+    const { pinia, store, wrapper } = mountSidebar(true, { repoPath: ENDPOINT })
+    const connections = useRemoteConnectionsStore(pinia)
+    connections.$patch({
+      connections: {
+        [ENDPOINT]: {
+          endpoint: ENDPOINT, host: 'box-96core', user: 'marc', port: 22, path: '/srv/repo',
+          label: 'Worker QA', sessionId: 'session-1', incarnation: 'inc-1', daemonVersion: '0.9.3',
+          health: { status: 'connected' },
+        },
+      },
+    })
+    await flushPromises()
+    const heading = wrapper.get('header span')
+    expect(heading.text()).toBe('Worker QA')
+    expect(heading.attributes('title')).toBe(ENDPOINT)
+
+    connections.connections[ENDPOINT]!.label = 'Worker QA Updated'
+    await nextTick()
+    expect(wrapper.get('header span').text()).toBe('Worker QA Updated')
+    expect(wrapper.get('header span').attributes('title')).toBe(ENDPOINT)
+    expect(store.repoPath).toBe(ENDPOINT)
+  })
+
+  it('falls back to repositoryName or default copy when record is unavailable', async () => {
+    const { store, wrapper } = mountSidebar(true, { repoPath: 'remote://unknown/grant' })
+    await flushPromises()
+    const heading = wrapper.get('header span')
+    expect(heading.text()).toBe(store.repositoryName ?? REPOSITORY_COPY.noRepositoryOpen)
+  })
+
+  it('retains local repository name for local repositories without remote catalog lookup', async () => {
+    const { store, wrapper } = mountSidebar(true, { repoPath: REPO_PATH })
+    await flushPromises()
+    expect(wrapper.get('header span').text()).toBe(store.repositoryName)
+    expect(wrapper.get('header span').attributes('title')).toBe(REPO_PATH)
+  })
+})

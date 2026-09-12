@@ -13,7 +13,7 @@ import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmatio
 import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
 import GcRemoteWorkerPanel from '@/components/molecules/GcRemoteWorkerPanel.vue'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
-import { AGENT_LEASE_COPY, formatLeaseRemaining, isOccupyingAgentLease } from '@/constants/agentWorktreeLease'
+import { AGENT_LEASE_COPY, formatLeaseRemaining, isStoppableAgentLease, leaseStatusTone } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
@@ -49,7 +49,7 @@ const { unavailable: menuUnavailable, labels: menuLabels } = CONTEXT_MENU_COPY
 
 const clock = useClock()
 const leaseByWorktreePath = computed(() => new Map(
-  agentWorktreeLeases.value.filter((lease) => isOccupyingAgentLease(lease.status)).map((lease) => [lease.worktreePath, lease]),
+  agentWorktreeLeases.value.map((lease) => [lease.worktreePath, lease]),
 ))
 const rowsWithLease = computed(() => worktreeRows.value.map((row) => {
   const lease = leaseByWorktreePath.value.get(row.worktree.path) ?? null
@@ -216,12 +216,12 @@ function requestBreakLease(leaseId: string): void {
                   <GcStatusPill v-if="entry.row.worktree.locked" tone="neutral" :label="WORKTREE_COPY.locked" data-worktree-state="locked" />
                   <GcStatusPill v-if="entry.row.worktree.prunable" tone="neutral" :label="WORKTREE_COPY.prunable" data-worktree-state="prunable" />
                 </div>
-                <div v-if="entry.lease !== null" data-ui="worktree-lease-badge" class="flex flex-col gap-gc-4 rounded-gc-8 border border-ac bg-acbg p-gc-8">
-                  <GcStatusPill tone="running" :label="AGENT_LEASE_COPY.badgeTag" data-worktree-state="leased" />
+                <div v-if="entry.lease !== null" data-ui="worktree-lease-badge" :data-lease-status="entry.lease.status" class="flex flex-col gap-gc-4 rounded-gc-8 border border-ac bg-acbg p-gc-8">
+                  <GcStatusPill :tone="leaseStatusTone(entry.lease.status)" :label="AGENT_LEASE_COPY.statusTag(entry.lease.status)" data-worktree-state="leased" />
                   <p data-ui="worktree-lease-owner" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.owner(entry.lease.owner) }}</p>
                   <p data-ui="worktree-lease-task" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.task(entry.lease.taskId) }}</p>
                   <p data-ui="worktree-lease-remaining" class="text-gc-11 text-tx2">{{ AGENT_LEASE_COPY.remaining(remainingLabel(entry.lease)) }}</p>
-                  <GcButton data-worktree-break-lease :disabled="busy" @click="requestBreakLease(entry.lease.leaseId)">
+                  <GcButton data-worktree-break-lease :disabled="busy || !isStoppableAgentLease(entry.lease.status)" @click="requestBreakLease(entry.lease.leaseId)">
                     {{ AGENT_LEASE_COPY.breakLease }}
                   </GcButton>
                 </div>

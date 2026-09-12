@@ -69,8 +69,9 @@ const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const inspection = useWorktreeInspection()
-const { path: inspectionPath, comparison: inspectionComparison, entries: inspectionFiles,
+const { path: inspectionPath, operationPath: inspectionOperationPath, comparison: inspectionComparison, entries: inspectionFiles,
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
+const toasts = useToastStore()
 const submodules = useSubmodules()
 const stashStore = useStashStore()
 const { entries: submoduleEntries, issues: submoduleIssues, truncation: submoduleTruncation, listState: submoduleListState,
@@ -144,7 +145,9 @@ const showDiff = computed(() => repoPath.value !== null && !diffClosed.value && 
 const canStage = computed(() => inspectionPath.value === null && selectedSha.value === null && isWorkingDiffTarget(diffTarget.value))
 const canEditSource = computed(() => canStage.value && diffTarget.value.kind === 'workdirToIndex')
 const saveWorkingFile: SaveWorkingFile = (path, content, version) => repository.saveWorkingFile(path, content, version)
-const diffContextKey = computed(() => JSON.stringify([repoPath.value, inspectionPath.value, selectedSha.value,
+const diffContextKey = computed(() => JSON.stringify([repoPath.value,
+  inspectionPath.value !== null ? inspectionOperationPath.value : null,
+  selectedSha.value,
   inspectionPath.value !== null ? inspectionComparison.value : diffTarget.value]))
 const comparisonLabel = computed(() => inspectionPath.value !== null
   ? `${inspectionRow.value?.worktree.branchName ?? inspectionPath.value} · ${DIFF_COPY[inspectionComparison.value]}`
@@ -282,8 +285,9 @@ function retrySubmodule(): void {
 async function openSubmodule(workdirPath: string): Promise<void> {
   const parentTabId = workspace.activeTabId
   if (parentTabId === null || submodulePath.value === null || !submodules.openable.value
-    || submodules.checkout.value?.workdirPath !== workdirPath) return
-  await navigation.openPath(workdirPath, parentTabId)
+    || submodules.checkout.value?.workdirPath !== workdirPath || repoPath.value === null) return
+  const failure = await navigation.openSubmodule(repoPath.value, workdirPath, parentTabId)
+  if (failure !== null) toasts.show({ key: `submodule-open:${repoPath.value}`, kind: 'error', message: failure.message })
 }
 async function openInspectedWorktree(): Promise<void> {
   const worktreePath = inspectionPath.value
@@ -584,7 +588,6 @@ watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.val
   selectRef(request.sha)
   if (workspace.commitRevealRequest === request) workspace.commitRevealRequest = null
 }, { immediate: true, flush: 'post' })
-const toasts = useToastStore()
 const persistenceToastKey = `workspace-view:${useId()}`
 const persistenceNoticeKey = `${persistenceToastKey}:notice`
 let persistenceToastOwner = 0
@@ -694,7 +697,7 @@ watch(tab, async value => {
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
           <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
               <template #actions="{ selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
                   <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>
@@ -726,8 +729,8 @@ watch(tab, async value => {
             <template v-if="inspectionPath !== null || selectedSha === null">
               <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? inspectionSelectedPath ? inspection.selectFile(inspectionSelectedPath) : inspection.load() : repository.loadDiff(true)">{{ copy.retry }}</button></p>
               <p v-if="stagingError && inspectionPath === null" role="alert" class="inspection-note text-red">{{ stagingError.message }}</p>
-              <GcWorkingChangesLists v-if="(inspectionPath ?? repoPath) !== null" v-model:query="fileQuery"
-                :repo-path="(inspectionPath ?? repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"
+              <GcWorkingChangesLists v-if="(inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
+                :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"
                 :stats="inspectionPath !== null ? inspection.counts.stats.value : workingStats"
                 :active-updating="inspectionPath !== null ? inspection.counts.updating.value : workingCounts.updating.value"
                 :selected-path="inspectionPath !== null ? inspectionSelectedPath : workingDiffPath"

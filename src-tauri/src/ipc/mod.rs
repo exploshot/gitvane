@@ -20,9 +20,9 @@ use shared_types::{
     PullRequest, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
     RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
     RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity,
-    SubmoduleInspection, SubmoduleListing, TagCreateOutcome, TagCreateRequest, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
+    SubmoduleInspection, SubmoduleListing, SubtreeListing, TagCreateOutcome, TagCreateRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -1014,6 +1014,15 @@ pub async fn inspect_submodule(
     .await?
     .into_inspect_submodule()
     .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_subtrees(repo_path: String, job: JobId) -> Result<SubtreeListing, IpcError> {
+    run_repository_read(repo_path, ReadOperation::Subtrees {}, ReadServices::default(), Some(job))
+        .await?
+        .into_list_subtrees()
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

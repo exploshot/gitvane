@@ -86,6 +86,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   syncSubmoduleUrl: notFixtured('syncSubmoduleUrl'),
   updateSubmoduleToRecordedCommit: notFixtured('updateSubmoduleToRecordedCommit'),
   removeSubmodule: notFixtured('removeSubmodule'),
+  listSubtrees: notFixtured('listSubtrees'),
   getDiff: notFixtured('getDiff'),
   listDiffFiles: notFixtured('listDiffFiles'),
   getDiffFile: notFixtured('getDiffFile'),

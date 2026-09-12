@@ -59,6 +59,7 @@ import type {
   SubmoduleEntry,
   SubmoduleInspection,
   SubmoduleListing,
+  SubtreeListing,
   TagCreateOutcome,
   Worktree,
   WorktreeState,
@@ -256,6 +257,7 @@ export const fixtures: Record<string, () => unknown> = {
   sync_submodule_url: (): null => null,
   update_submodule_to_recorded_commit: (): null => null,
   remove_submodule: (): null => null,
+  list_subtrees: (): SubtreeListing => ({ entries: [] }),
   get_diff: (): DiffFile[] => [],
   list_diff_files: (): DiffFileSummary[] => [],
   get_diff_file: (): DiffFile => ({

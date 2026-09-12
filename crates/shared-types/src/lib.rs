@@ -74,6 +74,10 @@ pub use submodule::{
     SubmoduleTruncation, SubmoduleUrl, SubmoduleUrlScheme,
 };
 
+pub mod subtree;
+
+pub use subtree::{SubtreeEntry, SubtreeListing};
+
 pub mod durable;
 
 pub use durable::{

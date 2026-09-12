@@ -1,0 +1,221 @@
+use std::path::Path;
+use std::sync::Once;
+
+use git2::{ConfigLevel, Oid, Repository, Signature};
+use shared_errors::{Error, SubtreeTrailerRejection};
+
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const HEAD_REF: &str = "HEAD";
+const README_FILE: &str = "README.md";
+const README_BODY: &str = "root\n";
+const NO_CONFIG_SEARCH_PATH: &str = "";
+
+static ISOLATE_CONFIG: Once = Once::new();
+
+fn isolate_ambient_git_config() {
+    ISOLATE_CONFIG.call_once(|| {
+        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
+            unsafe {
+                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
+            }
+        }
+    });
+}
+
+fn signature() -> Signature<'static> {
+    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
+}
+
+fn commit(repository: &Repository, message: &str) -> Oid {
+    let mut index = repository.index().unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = repository.find_tree(tree_oid).unwrap();
+    let author = signature();
+    let parents = match repository.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
+    repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+}
+
+fn write_file(root: &Path, relative: &str, body: &str) {
+    let target = root.join(relative);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(target, body).unwrap();
+}
+
+fn no_checkpoint() -> Result<(), Error> {
+    Ok(())
+}
+
+fn split_oid(seed: u8) -> Oid {
+    let hex = format!("{seed:02x}").repeat(20);
+    Oid::from_str(&hex).unwrap()
+}
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    repository: Repository,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        isolate_ambient_git_config();
+        let directory = tempfile::tempdir().unwrap();
+        let repository = Repository::init(directory.path()).unwrap();
+        write_file(directory.path(), README_FILE, README_BODY);
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(README_FILE)).unwrap();
+        index.write().unwrap();
+        Self { directory, repository }
+    }
+
+    fn path_argument(&self) -> String {
+        self.directory.path().to_string_lossy().to_string()
+    }
+
+    fn add_file_under(&self, prefix: &str, name: &str, body: &str) {
+        let relative = format!("{prefix}/{name}");
+        write_file(self.directory.path(), &relative, body);
+        let mut index = self.repository.index().unwrap();
+        index.add_path(Path::new(&relative)).unwrap();
+        index.write().unwrap();
+    }
+
+    fn commit_with_message(&self, message: &str) -> Oid {
+        commit(&self.repository, message)
+    }
+}
+
+#[test]
+fn discovers_prefixes_from_add_and_pull_trailers_in_recency_order() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+    let add_a_oid = fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    ));
+
+    fixture.add_file_under("vendor/lib-b", "b.txt", "b\n");
+    let split_b = split_oid(0xBB);
+    let add_b_oid = fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-b/' from commit '{split_b}'\n\n\
+         git-subtree-dir: vendor/lib-b\n\
+         git-subtree-mainline: {add_a_oid}\n\
+         git-subtree-split: {split_b}\n"
+    ));
+
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a2\n");
+    let split_a_pulled = split_oid(0xCC);
+    let pull_oid = fixture.commit_with_message(&format!(
+        "Merge commit '{split_a_pulled}' into vendor/lib-a\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {add_b_oid}\n\
+         git-subtree-split: {split_a_pulled}\n"
+    ));
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 2, "expected exactly the two distinct subtree prefixes");
+
+    let lib_a = &listing.entries[0];
+    assert_eq!(lib_a.prefix, "vendor/lib-a");
+    assert_eq!(lib_a.split_commit.as_deref(), Some(split_a_pulled.to_string().as_str()));
+    assert_eq!(lib_a.mainline_commit.as_deref(), Some(add_b_oid.to_string().as_str()));
+    assert_eq!(lib_a.last_sync_commit, pull_oid.to_string());
+    assert!(lib_a.remote_hint.is_none());
+
+    let lib_b = &listing.entries[1];
+    assert_eq!(lib_b.prefix, "vendor/lib-b");
+    assert_eq!(lib_b.split_commit.as_deref(), Some(split_b.to_string().as_str()));
+    assert_eq!(lib_b.last_sync_commit, add_b_oid.to_string());
+}
+
+#[test]
+fn malformed_split_trailer_is_a_typed_error_not_a_silent_skip() {
+    let fixture = Fixture::new();
+    fixture.commit_with_message("root commit");
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    fixture.commit_with_message(
+        "Add 'vendor/lib-a/' from commit\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-split: not-a-valid-oid\n",
+    );
+
+    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeTrailerMalformed {
+                reason: SubtreeTrailerRejection::SplitCommitInvalid,
+                ..
+            }
+        ),
+        "expected a typed SplitCommitInvalid rejection, got {error:?}"
+    );
+}
+
+#[test]
+fn prefix_with_parent_traversal_is_rejected() {
+    let fixture = Fixture::new();
+    fixture.commit_with_message("root commit");
+    fixture.commit_with_message(
+        "Add from commit\n\n\
+         git-subtree-dir: ../outside\n",
+    );
+
+    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeTrailerMalformed {
+                reason: SubtreeTrailerRejection::PrefixEscapesRoot,
+                ..
+            }
+        ),
+        "expected a typed PrefixEscapesRoot rejection, got {error:?}"
+    );
+}
+
+#[test]
+fn absolute_prefix_is_rejected() {
+    let fixture = Fixture::new();
+    fixture.commit_with_message("root commit");
+    fixture.commit_with_message(
+        "Add from commit\n\n\
+         git-subtree-dir: /etc/passwd\n",
+    );
+
+    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::PrefixAbsolute, .. }
+        ),
+        "expected a typed PrefixAbsolute rejection, got {error:?}"
+    );
+}
+
+#[test]
+fn empty_history_yields_an_empty_list() {
+    let fixture = Fixture::new();
+    assert!(
+        fixture.repository.head().is_err(),
+        "fixture population check: HEAD must be unborn for this case to exercise the empty path"
+    );
+    assert!(
+        fixture.directory.path().join(README_FILE).exists(),
+        "fixture population check: the staged file must exist on disk"
+    );
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert!(listing.entries.is_empty());
+}

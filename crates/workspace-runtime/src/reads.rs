@@ -1,3 +1,4 @@
+use shared_types::SubtreeListing;
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
 use shared_types::{MergeConflict, RebasePlan, RebaseRecoveryListing};
@@ -48,6 +49,7 @@ pub enum ReadOperation {
     WorktreeState { worktree_path: String },
     Submodules {},
     SubmoduleInspection { submodule_path: String },
+    Subtrees {},
 
     CommitIdentity {},
     DestructivePreview { operation: DestructiveOperation },
@@ -82,6 +84,7 @@ pub enum ReadResult {
     WorktreeState(WorktreeState),
     Submodules(SubmoduleListing),
     SubmoduleInspection(SubmoduleInspection),
+    Subtrees(SubtreeListing),
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
@@ -121,6 +124,7 @@ impl ReadOperation {
             Self::WorktreeState { .. } => "get_worktree_state",
             Self::Submodules { .. } => "list_submodules",
             Self::SubmoduleInspection { .. } => "inspect_submodule",
+            Self::Subtrees { .. } => "list_subtrees",
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::CommitGraph { .. } => "get_commit_graph",
@@ -152,6 +156,7 @@ impl ReadOperation {
             Self::WorktreeState { .. } => GitOperationKind::Read,
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
+            Self::Subtrees { .. } => GitOperationKind::Read,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
@@ -250,6 +255,12 @@ impl ReadResult {
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
+    pub fn into_list_subtrees(self) -> Result<SubtreeListing, Error> {
+        match self {
+            Self::Subtrees(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
 
     pub fn into_get_commit_identity(self) -> Result<Option<CommitIdentity>, Error> {
         match self {
@@ -280,6 +291,7 @@ impl ReadResult {
                 | (Self::WorktreeState(_), ReadOperation::WorktreeState { .. })
                 | (Self::Submodules(_), ReadOperation::Submodules { .. })
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
+                | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
@@ -586,6 +598,9 @@ fn dispatch_read(
         ReadOperation::SubmoduleInspection { submodule_path } => {
             git_engine::inspect_submodule(path, &submodule_path, checkpoint)
                 .map(ReadResult::SubmoduleInspection)
+        }
+        ReadOperation::Subtrees {} => {
+            git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
 
         ReadOperation::CommitIdentity {} => {

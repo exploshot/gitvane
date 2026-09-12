@@ -44,7 +44,7 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
 
 pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
-    require_stash_index(APPLY_OPERATION, &mut repository, request.index)?;
+    require_stash_entry(APPLY_OPERATION, &mut repository, request.index, &request.oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), request.reinstate_index);
     match repository.stash_apply(request.index, Some(&mut options)) {
@@ -60,7 +60,7 @@ pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<Stash
 
 pub fn pop_stash(repo_path: &str, request: &StashPopRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
-    require_stash_index(POP_OPERATION, &mut repository, request.index)?;
+    require_stash_entry(POP_OPERATION, &mut repository, request.index, &request.oid)?;
     let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
     let mut options = apply_options(Rc::clone(&conflicts), request.reinstate_index);
     match repository.stash_pop(request.index, Some(&mut options)) {
@@ -76,7 +76,7 @@ pub fn pop_stash(repo_path: &str, request: &StashPopRequest) -> Result<StashList
 
 pub fn drop_stash(repo_path: &str, request: &StashDropRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
-    require_stash_index(DROP_OPERATION, &mut repository, request.index)?;
+    require_stash_entry(DROP_OPERATION, &mut repository, request.index, &request.oid)?;
     repository.stash_drop(request.index).map_err(|err| git_err(DROP_OPERATION, err))?;
     drop(repository);
     crate::stash::list_stashes(repo_path)
@@ -130,24 +130,37 @@ fn require_local_changes(
     Ok(())
 }
 
-fn stash_count(operation: &'static str, repo: &mut Repository) -> Result<usize, Error> {
-    let mut count = 0usize;
-    repo.stash_foreach(|_, _, _| {
-        count += 1;
-        true
-    })
-    .map_err(|err| git_err(operation, err))?;
-    Ok(count)
-}
-
-fn require_stash_index(
+// see NGG-296: resolves the entry at `index` and confirms its oid still
+// matches what the caller last observed, refusing a stash prepended by
+// another tab or the CLI before it can destroy the wrong entry.
+fn require_stash_entry(
     operation: &'static str,
     repo: &mut Repository,
     index: usize,
+    expected_oid: &str,
 ) -> Result<(), Error> {
-    let count = stash_count(operation, repo)?;
-    if index >= count {
+    let mut actual_oid: Option<String> = None;
+    let mut count = 0usize;
+    repo.stash_foreach(|stash_index, _message, oid| {
+        count += 1;
+        if stash_index == index {
+            actual_oid = Some(oid.to_string());
+        }
+        true
+    })
+    .map_err(|err| git_err(operation, err))?;
+    let Some(actual_oid) = actual_oid else {
         return Err(refused(operation, StashMutationRefusal::IndexOutOfRange { index, count }));
+    };
+    if actual_oid != expected_oid {
+        return Err(refused(
+            operation,
+            StashMutationRefusal::EntryMoved {
+                index,
+                expected_oid: expected_oid.to_string(),
+                actual_oid,
+            },
+        ));
     }
     Ok(())
 }

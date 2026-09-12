@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, Signature, WorktreeAddOptions};
-use shared_errors::{Error, SubmoduleUrlRefusal};
+use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
@@ -1243,6 +1243,47 @@ fn remove_submodule_refuses_when_child_worktree_is_dirty() {
     let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
     assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
     assert!(child_root.exists());
+}
+
+#[test]
+fn remove_submodule_refuses_and_leaves_tree_untouched_when_gitmodules_header_is_unmatched() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    // see NGG-193: `discover()`'s tolerant parser accepts a header with no
+    // whitespace before the quoted name, but `gitmodules_header_matches`
+    // (the byte-scanner the real removal rewrite relies on) requires one,
+    // so this section is resolvable but its header cannot be re-found (B4).
+    let unmatchable_gitmodules =
+        format!("[submodule\"{ALPHA_NAME}\"]\n\tpath = {ALPHA_PATH}\n\turl = \"{HTTPS_URL}\"\n");
+    std::fs::write(fixture.parent_path().join(GITMODULES_FILE), unmatchable_gitmodules).unwrap();
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
+
+    assert!(
+        matches!(
+            result,
+            Err(Error::SubmoduleRemovalRefused {
+                reason: SubmoduleRemovalRefusal::GitmodulesSectionMissing,
+                ..
+            })
+        ),
+        "expected GitmodulesSectionMissing, got {result:?}"
+    );
+    assert!(child_root.exists(), "a refused removal must not delete the child worktree");
+    assert!(child_root.join(CHILD_FILE).exists());
+    let gitmodules_text =
+        std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    assert!(gitmodules_text.contains(ALPHA_NAME), "a refused removal must not rewrite .gitmodules");
+    let mut index = fixture.parent.index().unwrap();
+    index.read(true).unwrap();
+    assert!(
+        index.get_path(Path::new(ALPHA_PATH), 0).is_some(),
+        "a refused removal must not remove the gitlink from the index"
+    );
 }
 
 #[test]

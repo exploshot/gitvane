@@ -142,9 +142,9 @@ fn save_stash_with_untracked_removes_new_files() {
 fn apply_stash_restores_changes_and_keeps_entry() {
     let fixture = Fixture::new();
     fixture.overwrite_readme(STASH_BODY);
-    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
 
-    let request = StashApplyRequest { index: 0, reinstate_index: false };
+    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
     let listing = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap();
 
     assert_eq!(fixture.read_readme(), STASH_BODY);
@@ -155,9 +155,9 @@ fn apply_stash_restores_changes_and_keeps_entry() {
 fn pop_stash_restores_changes_and_removes_entry() {
     let fixture = Fixture::new();
     fixture.overwrite_readme(STASH_BODY);
-    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
 
-    let request = StashPopRequest { index: 0, reinstate_index: false };
+    let request = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
     let listing = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap();
 
     assert_eq!(fixture.read_readme(), STASH_BODY);
@@ -168,9 +168,9 @@ fn pop_stash_restores_changes_and_removes_entry() {
 fn drop_stash_removes_entry_without_touching_worktree() {
     let fixture = Fixture::new();
     fixture.overwrite_readme(STASH_BODY);
-    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
 
-    let request = StashDropRequest { index: 0 };
+    let request = StashDropRequest { index: 0, oid: entry.oid };
     let listing = git_engine::drop_stash(&fixture.path_argument(), &request).unwrap();
 
     assert!(listing.entries.is_empty());
@@ -178,10 +178,40 @@ fn drop_stash_removes_entry_without_touching_worktree() {
 }
 
 #[test]
+fn drop_stash_rejects_stale_oid_when_another_stash_was_prepended() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(STASH_BODY);
+    let first = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    fixture.overwrite_readme(WORKTREE_BODY);
+    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    let listing_before = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing_before.entries.len(), 2, "expected both stashes to be present");
+
+    let stale_request = StashDropRequest { index: 0, oid: first.oid.clone() };
+    let error = git_engine::drop_stash(&fixture.path_argument(), &stale_request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::EntryMoved { index: 0, expected_oid, actual_oid },
+            ..
+        } => {
+            assert_eq!(expected_oid, first.oid, "expected_oid must echo the stale caller oid");
+            assert_ne!(actual_oid, expected_oid, "actual_oid must differ from the stale oid");
+        }
+        other => panic!("expected EntryMoved, got {other:?}"),
+    }
+
+    let listing_after = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing_after.entries.len(), 2, "a refused drop must not remove either entry");
+}
+
+#[test]
 fn apply_stash_rejects_out_of_range_index() {
     let fixture = Fixture::new();
 
-    let request = StashApplyRequest { index: 3, reinstate_index: false };
+    let request = StashApplyRequest { index: 3, oid: String::new(), reinstate_index: false };
     let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
 
     assert!(
@@ -217,11 +247,11 @@ fn apply_stash_conflict_leaves_head_and_worktree_unchanged() {
     let head_before = fixture.head_oid();
 
     fixture.overwrite_readme(STASH_BODY);
-    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
 
     fixture.overwrite_readme(WORKTREE_BODY);
 
-    let request = StashApplyRequest { index: 0, reinstate_index: false };
+    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
     let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
 
     match error {

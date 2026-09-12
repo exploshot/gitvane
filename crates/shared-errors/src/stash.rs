@@ -12,4 +12,9 @@ pub enum StashMutationRefusal {
     ConflictsOnApply { paths: Vec<String> },
     #[error("commit identity is not configured")]
     MissingIdentity,
+    // see NGG-296: the stash at `index` was resolved by the caller against
+    // an oid that no longer matches, e.g. another tab or the CLI prepended
+    // a new stash entry between listing and acting.
+    #[error("stash at index {index} moved: expected {expected_oid}, found {actual_oid}")]
+    EntryMoved { index: usize, expected_oid: String, actual_oid: String },
 }

@@ -335,6 +335,38 @@ fn missing_gitmodules_section(path: &str) -> Error {
     }
 }
 
+// see NGG-193: read-only header-match check, run before any deletion so a
+// refusal leaves the child worktree and index untouched (B4).
+fn require_gitmodules_section_present(workdir: &Path, path: &str, name: &str) -> Result<(), Error> {
+    let gitmodules_path = workdir.join(SUBMODULE_GITMODULES_FILE);
+    if !gitmodules_path.exists() {
+        return Err(missing_gitmodules_section(path));
+    }
+    let contents = std::fs::read(&gitmodules_path).map_err(|error| Error::Validation {
+        reason: format!("{SUBMODULE_GITMODULES_READ_REASON}: {error}"),
+    })?;
+    if gitmodules_section_exists(&contents, name) {
+        Ok(())
+    } else {
+        Err(missing_gitmodules_section(path))
+    }
+}
+
+fn gitmodules_section_exists(contents: &[u8], name: &str) -> bool {
+    let mut remainder = contents;
+    while !remainder.is_empty() {
+        let (line, _terminator, rest) = split_gitmodules_line(remainder);
+        let trimmed = trim_ascii_whitespace(line);
+        if trimmed.first() == Some(&SUBMODULE_GITMODULES_SECTION_MARKER)
+            && gitmodules_header_matches(trimmed, name)
+        {
+            return true;
+        }
+        remainder = rest;
+    }
+    false
+}
+
 // see NGG-193: a name may itself contain '.' or '/'; peel the trailing
 // key component instead of assuming the section has exactly two parts.
 fn submodule_config_section_matches(entry_name: &str, name: &str) -> bool {
@@ -536,6 +568,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
     let name = configured.name.clone();
+    require_gitmodules_section_present(&workdir, &exact, &name)?;
 
     let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
     let mut resolver = Resolver::new(&workdir);

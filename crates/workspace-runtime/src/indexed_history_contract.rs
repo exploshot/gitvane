@@ -68,6 +68,7 @@ impl ReadOperation {
             | Self::DiffFile { .. }
             | Self::DiffContext { .. }
             | Self::WorkingFile { .. }
+            | Self::Stashes { .. }
             | Self::GraphPage { .. } => true,
         };
         if valid {
@@ -132,6 +133,7 @@ impl ReadResult {
                 | Self::DiffFile(_)
                 | Self::DiffContext(_)
                 | Self::WorkingFile(_)
+                | Self::Stashes(_)
                 | Self::GraphPage(_),
                 _,
             ) => true,

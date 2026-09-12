@@ -58,4 +58,8 @@ pub enum SubtreeMutationRefusal {
     // but is now missing from the object database (e.g. gc'd after a squash).
     #[error("previous split commit for this prefix is missing from the repository")]
     SplitCommitMissing,
+    // see NGG-193: .gitmodules in HEAD is not a plain UTF-8 blob (symlink,
+    // submodule commit entry, or invalid UTF-8), so it cannot be scanned.
+    #[error(".gitmodules could not be read as a regular UTF-8 blob")]
+    GitmodulesUnreadable,
 }

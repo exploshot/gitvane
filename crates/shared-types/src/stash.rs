@@ -26,6 +26,7 @@ pub struct StashSaveRequest {
 #[serde(rename_all = "camelCase")]
 pub struct StashApplyRequest {
     pub index: usize,
+    pub oid: String,
     pub reinstate_index: bool,
 }
 
@@ -33,11 +34,13 @@ pub struct StashApplyRequest {
 #[serde(rename_all = "camelCase")]
 pub struct StashDropRequest {
     pub index: usize,
+    pub oid: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StashPopRequest {
     pub index: usize,
+    pub oid: String,
     pub reinstate_index: bool,
 }

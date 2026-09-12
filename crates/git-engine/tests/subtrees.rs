@@ -1,7 +1,9 @@
+use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::sync::Once;
+use std::sync::{Arc, Barrier, Once};
+use std::thread;
 
-use git2::{ConfigLevel, Oid, Repository, Signature};
+use git2::{ConfigLevel, FileMode, Oid, Repository, Signature};
 use shared_errors::{Error, SubtreeMutationRefusal};
 
 const AUTHOR_NAME: &str = "Test Author";
@@ -890,4 +892,153 @@ fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
         false,
     );
     assert!(retry.is_ok(), "a retry after rollback must not be wrongly refused DirtyWorktree");
+}
+
+#[test]
+fn concurrent_add_subtree_across_linked_worktrees_does_not_race_on_fetch_ref() {
+    let remote_a = Fixture::new();
+    remote_a.add_root_file("a.txt", "a v1\n");
+    remote_a.commit_with_message("remote a commit");
+
+    let remote_b = Fixture::new();
+    remote_b.add_root_file("b.txt", "b v1\n");
+    remote_b.commit_with_message("remote b commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let worktree_dir = tempfile::tempdir().unwrap();
+    let worktree =
+        main.repository.worktree("concurrent-subtree-wt", worktree_dir.path(), None).unwrap();
+    let worktree_repo = Repository::open_from_worktree(&worktree).unwrap();
+    configure_identity(&worktree_repo);
+
+    let main_path = main.path_argument();
+    let worktree_path = worktree_dir.path().to_string_lossy().to_string();
+    let remote_a_path = remote_a.path_argument();
+    let remote_b_path = remote_b.path_argument();
+
+    let barrier = Arc::new(Barrier::new(2));
+    let barrier_a = Arc::clone(&barrier);
+    let barrier_b = Arc::clone(&barrier);
+
+    let handle_a = thread::spawn(move || {
+        barrier_a.wait();
+        git_engine::add_subtree(&main_path, "vendor/a", &remote_a_path, "HEAD", false)
+    });
+    let handle_b = thread::spawn(move || {
+        barrier_b.wait();
+        git_engine::add_subtree(&worktree_path, "vendor/b", &remote_b_path, "HEAD", false)
+    });
+
+    let entry_a =
+        handle_a.join().unwrap().expect("main checkout add_subtree must succeed concurrently");
+    let entry_b =
+        handle_b.join().unwrap().expect("linked worktree add_subtree must succeed concurrently");
+
+    assert_eq!(entry_a.prefix, "vendor/a");
+    assert_eq!(entry_b.prefix, "vendor/b");
+
+    let leftover_refs: Vec<String> = main
+        .repository
+        .references_glob("refs/gitvane/subtree-fetch/*")
+        .unwrap()
+        .filter_map(|reference| reference.ok().and_then(|r| r.name().map(str::to_string)))
+        .collect();
+    assert!(
+        leftover_refs.is_empty(),
+        "expected no leftover subtree-fetch refs after a concurrent race, found {leftover_refs:?}"
+    );
+}
+
+#[test]
+fn add_subtree_refuses_when_gitmodules_is_not_valid_utf8() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let invalid_utf8: [u8; 6] = [0x2e, 0x67, 0x69, 0x74, 0xff, 0xfe];
+    std::fs::write(main.directory.path().join(".gitmodules"), invalid_utf8).unwrap();
+    let mut index = main.repository.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.write().unwrap();
+    main.commit_with_message("add invalid gitmodules");
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::GitmodulesUnreadable,
+                ..
+            }
+        ),
+        "expected GitmodulesUnreadable, got {error:?}"
+    );
+    assert!(
+        !main.directory.path().join("vendor/lib").exists(),
+        "a refused add must not graft the prefix onto the worktree"
+    );
+}
+
+#[test]
+fn add_subtree_refuses_when_gitmodules_is_a_symlink() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let gitmodules_path = main.directory.path().join(".gitmodules");
+    symlink("README.md", &gitmodules_path).unwrap();
+    let mut index = main.repository.index().unwrap();
+    index.add_path(Path::new(".gitmodules")).unwrap();
+    index.write().unwrap();
+    main.commit_with_message("add symlinked gitmodules");
+
+    let committed_mode = main
+        .repository
+        .head()
+        .unwrap()
+        .peel_to_tree()
+        .unwrap()
+        .get_path(Path::new(".gitmodules"))
+        .unwrap()
+        .filemode();
+    assert_eq!(
+        committed_mode,
+        i32::from(FileMode::Link),
+        "fixture population check: .gitmodules must be committed as a symlink"
+    );
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::GitmodulesUnreadable,
+                ..
+            }
+        ),
+        "expected GitmodulesUnreadable, got {error:?}"
+    );
 }

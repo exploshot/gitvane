@@ -291,6 +291,17 @@ pub enum Error {
 
     #[error("stash {operation} refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
+
+    // see NGG-193: a rollback attempted after another failure also failed;
+    // both must reach the caller, not just the original error.
+    #[error("subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}")]
+    SubtreeRollbackFailed {
+        operation: &'static str,
+        prefix: String,
+        #[source]
+        original: Box<Error>,
+        rollback_detail: String,
+    },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

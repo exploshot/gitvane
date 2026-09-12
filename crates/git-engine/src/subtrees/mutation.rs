@@ -2,12 +2,13 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
-    Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, Oid, Reference,
-    RemoteCallbacks, RemoteRedirect, Repository, StatusOptions, Tree,
+    CertificateCheckStatus, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, Oid,
+    Reference, RemoteCallbacks, RemoteRedirect, Repository, StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
@@ -18,12 +19,15 @@ use crate::submodules::gitmodules::sanitized_url;
 const ADD_OPERATION: &str = "add_subtree";
 const PULL_OPERATION: &str = "pull_subtree";
 const HEAD_REF: &str = "HEAD";
-// see NGG-193: a private scratch ref, never FETCH_HEAD, so a concurrent
-// fetch elsewhere in the repo cannot race this operation's read of it.
-const SUBTREE_FETCH_REF: &str = "refs/gitvane/subtree-fetch";
+// see NGG-193: a private scratch ref namespace; each fetch mints its own
+// unique name below so concurrent fetches on one repo never collide.
+const SUBTREE_FETCH_REF_PREFIX: &str = "refs/gitvane/subtree-fetch/";
+static SUBTREE_FETCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const CHILD_GLOB_SUFFIX: &str = "/**";
 const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
+const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
+    "anonymous subtree fetch does not support credentials";
 const NON_UTF8_CONFLICT_PATH: &str = "conflicted path is not UTF-8";
 const NO_REFLOG_MESSAGE: Option<&str> = None;
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
@@ -57,7 +61,7 @@ pub fn add_subtree(
     require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
     let url = validated_remote_url(ADD_OPERATION, prefix, remote_url)?;
     let git_ref = validated_git_ref(ADD_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(ADD_OPERATION, &repo, &url.fetch_url, &git_ref)?;
+    let fetched = fetch_anonymous(ADD_OPERATION, prefix, &repo, &url.fetch_url, &git_ref)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
 
     let new_tree_oid =
@@ -80,15 +84,20 @@ pub fn add_subtree(
     // pre-mutation tree while checking out, or libgit2 treats the
     // untouched worktree as conflicting with the new baseline.
     if let Err(err) = checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix) {
-        let _ = rollback_prefix(ADD_OPERATION, &repo, &head, &head_tree, prefix);
-        return Err(err);
+        return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
     }
     let commit_oid =
         match repo.commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents) {
             Ok(oid) => oid,
             Err(err) => {
-                let _ = rollback_prefix(ADD_OPERATION, &repo, &head, &head_tree, prefix);
-                return Err(git_err(ADD_OPERATION, err));
+                return Err(recover_or_combine(
+                    ADD_OPERATION,
+                    &repo,
+                    &head,
+                    &head_tree,
+                    prefix,
+                    git_err(ADD_OPERATION, err),
+                ));
             }
         };
 
@@ -124,7 +133,7 @@ pub fn pull_subtree(
 
     let url = validated_remote_url(PULL_OPERATION, prefix, remote_url)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(PULL_OPERATION, &repo, &url.fetch_url, &git_ref)?;
+    let fetched = fetch_anonymous(PULL_OPERATION, prefix, &repo, &url.fetch_url, &git_ref)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
     let previous_split_tree =
         resolve_previous_split_tree(PULL_OPERATION, prefix, &repo, previous_split_oid)?;
@@ -166,16 +175,21 @@ pub fn pull_subtree(
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
     // see NGG-193: checkout before commit, same reasoning as add_subtree.
     if let Err(err) = checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix) {
-        let _ = rollback_prefix(PULL_OPERATION, &repo, &head, &head_tree, prefix);
-        return Err(err);
+        return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
     }
     let commit_oid =
         match repo.commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
         {
             Ok(oid) => oid,
             Err(err) => {
-                let _ = rollback_prefix(PULL_OPERATION, &repo, &head, &head_tree, prefix);
-                return Err(git_err(PULL_OPERATION, err));
+                return Err(recover_or_combine(
+                    PULL_OPERATION,
+                    &repo,
+                    &head,
+                    &head_tree,
+                    prefix,
+                    git_err(PULL_OPERATION, err),
+                ));
             }
         };
 
@@ -416,16 +430,32 @@ fn validated_git_ref(
 
 fn fetch_anonymous<'repo>(
     operation: &'static str,
+    prefix: &str,
     repo: &'repo Repository,
     url: &str,
     git_ref: &str,
 ) -> Result<Commit<'repo>, Error> {
-    let fetched_oid = perform_fetch(operation, repo, url, git_ref)?;
+    let fetched_oid = perform_fetch(operation, prefix, repo, url, git_ref)?;
     repo.find_commit(fetched_oid).map_err(|err| git_err(operation, err))
+}
+
+fn subtree_fetch_ref_name() -> String {
+    let sequence = SUBTREE_FETCH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("{SUBTREE_FETCH_REF_PREFIX}{}-{sequence}", std::process::id())
+}
+
+fn deadline_exceeded(deadline: Instant, timed_out: &Cell<bool>) -> bool {
+    if Instant::now() >= deadline {
+        timed_out.set(true);
+        true
+    } else {
+        false
+    }
 }
 
 fn perform_fetch(
     operation: &'static str,
+    prefix: &str,
     repo: &Repository,
     url: &str,
     git_ref: &str,
@@ -435,41 +465,78 @@ fn perform_fetch(
     options.follow_redirects(RemoteRedirect::None);
     let deadline = Instant::now() + FETCH_TIME_BUDGET;
     let timed_out = Rc::new(Cell::new(false));
-    let timed_out_writer = Rc::clone(&timed_out);
+
     let mut callbacks = RemoteCallbacks::new();
-    callbacks.transfer_progress(move |_progress| {
-        if Instant::now() >= deadline {
-            timed_out_writer.set(true);
-            false
+    let transfer_timed_out = Rc::clone(&timed_out);
+    callbacks.transfer_progress(move |_progress| !deadline_exceeded(deadline, &transfer_timed_out));
+    let sideband_timed_out = Rc::clone(&timed_out);
+    callbacks.sideband_progress(move |_data| !deadline_exceeded(deadline, &sideband_timed_out));
+    let credentials_timed_out = Rc::clone(&timed_out);
+    // see NGG-193: anonymous subtree fetch never supplies credentials; this
+    // callback only extends the deadline bound into the auth-negotiation phase.
+    callbacks.credentials(move |_url, _username, _allowed_types| {
+        deadline_exceeded(deadline, &credentials_timed_out);
+        Err(git2::Error::from_str(NO_ANONYMOUS_CREDENTIALS_REASON))
+    });
+    let certificate_timed_out = Rc::clone(&timed_out);
+    callbacks.certificate_check(move |_cert, _host| {
+        if deadline_exceeded(deadline, &certificate_timed_out) {
+            Err(git2::Error::from_str(FETCH_TIMED_OUT_REASON))
         } else {
-            true
+            Ok(CertificateCheckStatus::CertificatePassthrough)
         }
     });
     options.remote_callbacks(callbacks);
-    let refspec = format!("{git_ref}:{SUBTREE_FETCH_REF}");
+
+    let ref_name = subtree_fetch_ref_name();
+    let refspec = format!("+{git_ref}:{ref_name}");
     let fetch_outcome = remote.fetch(&[refspec.as_str()], Some(&mut options), NO_REFLOG_MESSAGE);
-    if let Err(err) = fetch_outcome {
-        delete_subtree_fetch_ref(repo);
-        return Err(if timed_out.get() {
-            Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() }
-        } else {
-            git_err(operation, err)
-        });
-    }
-    let result = match repo.refname_to_id(SUBTREE_FETCH_REF) {
-        Ok(oid) => Ok(oid),
-        Err(err) if err.code() == ErrorCode::NotFound => {
-            Err(Error::GitRefNotFound { operation, git_ref: git_ref.to_string() })
+    let outcome = match fetch_outcome {
+        Ok(()) => match repo.refname_to_id(&ref_name) {
+            Ok(oid) => Ok(oid),
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                Err(Error::GitRefNotFound { operation, git_ref: git_ref.to_string() })
+            }
+            Err(err) => Err(git_err(operation, err)),
+        },
+        Err(err) if timed_out.get() => {
+            Err(Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() })
         }
         Err(err) => Err(git_err(operation, err)),
     };
-    delete_subtree_fetch_ref(repo);
-    result
+    combine_with_ref_cleanup(operation, prefix, repo, &ref_name, outcome)
 }
 
-fn delete_subtree_fetch_ref(repo: &Repository) {
-    if let Ok(mut reference) = repo.find_reference(SUBTREE_FETCH_REF) {
-        let _ = reference.delete();
+fn delete_subtree_fetch_ref(
+    operation: &'static str,
+    repo: &Repository,
+    ref_name: &str,
+) -> Result<(), Error> {
+    match repo.find_reference(ref_name) {
+        Ok(mut reference) => reference.delete().map_err(|err| git_err(operation, err)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(operation, err)),
+    }
+}
+
+fn combine_with_ref_cleanup(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    ref_name: &str,
+    outcome: Result<Oid, Error>,
+) -> Result<Oid, Error> {
+    let cleanup = delete_subtree_fetch_ref(operation, repo, ref_name);
+    match (outcome, cleanup) {
+        (Ok(oid), Ok(())) => Ok(oid),
+        (Ok(_), Err(cleanup_err)) => Err(cleanup_err),
+        (Err(err), Ok(())) => Err(err),
+        (Err(err), Err(cleanup_err)) => Err(Error::SubtreeRollbackFailed {
+            operation,
+            prefix: prefix.to_string(),
+            original: Box::new(err),
+            rollback_detail: cleanup_err.to_string(),
+        }),
     }
 }
 
@@ -493,8 +560,28 @@ fn rollback_prefix(
         .map_err(|err| git_err(operation, err))
 }
 
+fn recover_or_combine(
+    operation: &'static str,
+    repo: &Repository,
+    head: &Commit<'_>,
+    head_tree: &Tree<'_>,
+    prefix: &str,
+    original: Error,
+) -> Error {
+    match rollback_prefix(operation, repo, head, head_tree, prefix) {
+        Ok(()) => original,
+        Err(rollback_err) => Error::SubtreeRollbackFailed {
+            operation,
+            prefix: prefix.to_string(),
+            original: Box::new(original),
+            rollback_detail: rollback_err.to_string(),
+        },
+    }
+}
+
 fn gitmodules_text(
     operation: &'static str,
+    prefix: &str,
     repo: &Repository,
     head_tree: &Tree<'_>,
 ) -> Result<Option<String>, Error> {
@@ -503,11 +590,17 @@ fn gitmodules_text(
         Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
         Err(err) => return Err(git_err(operation, err)),
     };
+    if entry.filemode() == i32::from(FileMode::Link) {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::GitmodulesUnreadable));
+    }
     let object = entry.to_object(repo).map_err(|err| git_err(operation, err))?;
     let Some(blob) = object.as_blob() else {
-        return Ok(None);
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::GitmodulesUnreadable));
     };
-    Ok(std::str::from_utf8(blob.content()).ok().map(str::to_string))
+    match std::str::from_utf8(blob.content()) {
+        Ok(text) => Ok(Some(text.to_string())),
+        Err(_) => Err(refused(operation, prefix, SubtreeMutationRefusal::GitmodulesUnreadable)),
+    }
 }
 
 fn prefix_is_registered_submodule(text: &str, prefix: &str) -> bool {
@@ -523,7 +616,7 @@ fn require_prefix_not_submodule(
     repo: &Repository,
     head_tree: &Tree<'_>,
 ) -> Result<(), Error> {
-    let Some(text) = gitmodules_text(operation, repo, head_tree)? else {
+    let Some(text) = gitmodules_text(operation, prefix, repo, head_tree)? else {
         return Ok(());
     };
     if prefix_is_registered_submodule(&text, prefix) {

@@ -218,7 +218,20 @@ describe('submodule inspector', () => {
 
   it('offers a retry beside a reported failure', async () => {
     const wrapper = mount(GcSubmoduleInspector, {
-      props: { path: PATH, entry: entry(), inspection: null, state: 'error', error: { code: 'git', message: 'Submodule is unavailable' }, issues: [], openable: false },
+      props: {
+        path: PATH,
+        entry: entry(),
+        inspection: null,
+        state: 'error',
+        error: { code: 'git', message: 'Submodule is unavailable' },
+        issues: [],
+        openable: false,
+        subtrees: [],
+        subtreeState: 'ready',
+        subtreeError: null,
+        actionPending: false,
+        actionError: null,
+      },
     })
     expect(hook(wrapper, 'error').text()).toContain('Submodule is unavailable')
     await hook(wrapper, 'retry').trigger('click')

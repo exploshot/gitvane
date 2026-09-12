@@ -143,7 +143,8 @@ async fn pre_cancelled_reads_do_not_register_a_scheduler_job() {
 
 #[tokio::test]
 async fn session_close_cancels_queued_read_and_keeps_worker_permits_until_completion() {
-    let (root, _, scheduler, binding) = fixture();
+    let (root, scope, scheduler, binding) = fixture();
+    let common = scope.admit(root.path()).unwrap().common().to_path_buf();
     let session = welcome("session-first-12345678");
     binding.session_opened(&session).unwrap();
     let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
@@ -152,7 +153,7 @@ async fn session_close_cancels_queued_read_and_keeps_worker_permits_until_comple
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::HeavyRead, None, None, move |_| {
+            .run(GitOperationKind::HeavyRead, Some(common), None, move |_| {
                 entered.send(()).unwrap();
                 wait.recv_timeout(DEADLINE).unwrap();
                 Ok(())

@@ -1598,7 +1598,7 @@ async fn gitlab_diff_pages_preserve_provider_identity_and_default_query() {
                 .collect();
         assert_eq!(first_query, expected_query);
         assert_eq!(requests[0].url().path(), Url::parse(&endpoint).unwrap().path());
-        assert_eq!(requests[1].url().as_str(), page(2));
+        assert_eq!(requests[1].url(), &Url::parse(&page(2)).unwrap());
         checked += 1;
     }
     assert!(checked > 0);

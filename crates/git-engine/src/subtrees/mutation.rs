@@ -1,12 +1,12 @@
-use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
-    Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, Oid, RemoteCallbacks,
-    RemoteRedirect, Repository, StatusOptions, Tree,
+    Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, Oid, Reference, RemoteRedirect,
+    Repository, StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubmoduleIssueReason, SubtreeEntry};
@@ -18,16 +18,25 @@ const ADD_OPERATION: &str = "add_subtree";
 const PULL_OPERATION: &str = "pull_subtree";
 const HEAD_REF: &str = "HEAD";
 const FETCH_HEAD_REF: &str = "FETCH_HEAD";
-const GITMODULES_FILE: &str = ".gitmodules";
-const GITMODULES_PATH_KEY: &str = "path";
 const CHILD_GLOB_SUFFIX: &str = "/**";
 const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
+const FETCH_THREAD_DISCONNECTED: &str = "subtree fetch worker thread disconnected unexpectedly";
 const NON_UTF8_CONFLICT_PATH: &str = "conflicted path is not UTF-8";
 const NO_REFLOG_MESSAGE: Option<&str> = None;
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
 const MAINLINE_TRAILER_PREFIX: &str = "git-subtree-mainline:";
+// see NGG-193: GitVane extension trailer, not part of upstream git-subtree.
+const REMOTE_TRAILER_PREFIX: &str = "git-subtree-remote:";
+const PATH_SEPARATOR: char = '/';
+const PATHSPEC_NEGATION: char = '!';
+const MAX_OBJECT_ID_HEX_LEN: usize = 40;
+const REF_UNSAFE_CHARS: [char; 6] = [':', '*', '?', '^', '~', '['];
+const REFS_PREFIX: &str = "refs/";
+const BRANCH_REF_PREFIX: &str = "refs/heads/";
+const ROLLBACK_REFLOG_MESSAGE: &str = "rollback: subtree mutation checkout failed";
+const HEAD_NAME_NOT_UTF8: &str = "HEAD reference name is not valid UTF-8";
 
 pub fn add_subtree(
     repo_path: &str,
@@ -40,13 +49,12 @@ pub fn add_subtree(
     require_clean_operation(ADD_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(ADD_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
-    let prefix_path = validated_prefix(ADD_OPERATION, prefix)?;
+    let prefix_path = validated_prefix(ADD_OPERATION, prefix, &repo)?;
     require_prefix_absent(ADD_OPERATION, prefix, &head_tree, &prefix_path)?;
-    require_prefix_not_submodule(ADD_OPERATION, prefix, &repo, &head_tree)?;
     require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
     let url = validated_remote_url(ADD_OPERATION, prefix, remote_url)?;
     let git_ref = validated_git_ref(ADD_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(ADD_OPERATION, &repo, &url, git_ref)?;
+    let fetched = fetch_anonymous(ADD_OPERATION, repo_path, &repo, &url, git_ref)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
 
     let new_tree_oid =
@@ -57,12 +65,17 @@ pub fn add_subtree(
         .signature()
         .map_err(|_| refused(ADD_OPERATION, prefix, SubtreeMutationRefusal::MissingIdentity))?;
     let mainline_oid = if squash { None } else { Some(head.id()) };
-    let message = subtree_message(ADD_SUBJECT_PREFIX, prefix, fetched.id(), mainline_oid);
+    let message = subtree_message(ADD_SUBJECT_PREFIX, prefix, fetched.id(), mainline_oid, &url);
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
-    checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix)?;
+    let head_ref_name = current_head_ref_name(ADD_OPERATION, &repo)?;
+    let previous_head_oid = head.id();
     let commit_oid = repo
         .commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents)
         .map_err(|err| git_err(ADD_OPERATION, err))?;
+    if let Err(checkout_err) = checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix) {
+        rollback_head(ADD_OPERATION, &repo, &head_ref_name, previous_head_oid)?;
+        return Err(checkout_err);
+    }
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -84,25 +97,22 @@ pub fn pull_subtree(
     require_clean_operation(PULL_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(PULL_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
-    let prefix_path = validated_prefix(PULL_OPERATION, prefix)?;
+    let prefix_path = validated_prefix(PULL_OPERATION, prefix, &repo)?;
     require_prefix_present(PULL_OPERATION, prefix, &head_tree, &prefix_path)?;
     require_clean_at_prefix(PULL_OPERATION, prefix, &repo)?;
     let previous = previous_subtree_entry(PULL_OPERATION, prefix, repo_path)?;
     let previous_split = previous
         .split_commit
-        .as_deref()
         .ok_or_else(|| refused(PULL_OPERATION, prefix, SubtreeMutationRefusal::NoPriorSubtree))?;
     let previous_split_oid =
-        Oid::from_str(previous_split).map_err(|err| git_err(PULL_OPERATION, err))?;
-    let previous_split_tree = repo
-        .find_commit(previous_split_oid)
-        .and_then(|commit| commit.tree())
-        .map_err(|err| git_err(PULL_OPERATION, err))?;
+        Oid::from_str(&previous_split).map_err(|err| git_err(PULL_OPERATION, err))?;
 
     let url = validated_remote_url(PULL_OPERATION, prefix, remote_url)?;
     let git_ref = validated_git_ref(PULL_OPERATION, prefix, git_ref)?;
-    let fetched = fetch_anonymous(PULL_OPERATION, &repo, &url, git_ref)?;
+    let fetched = fetch_anonymous(PULL_OPERATION, repo_path, &repo, &url, git_ref)?;
     let fetched_tree = fetched.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
+    let previous_split_tree =
+        resolve_previous_split_tree(PULL_OPERATION, prefix, &repo, previous_split_oid)?;
 
     let ancestor_tree_oid =
         grafted_tree(PULL_OPERATION, &repo, &head_tree, &prefix_path, previous_split_tree.id())?;
@@ -131,12 +141,17 @@ pub fn pull_subtree(
         .signature()
         .map_err(|_| refused(PULL_OPERATION, prefix, SubtreeMutationRefusal::MissingIdentity))?;
     let mainline_oid = if squash { None } else { Some(head.id()) };
-    let message = subtree_message(PULL_SUBJECT_PREFIX, prefix, fetched.id(), mainline_oid);
+    let message = subtree_message(PULL_SUBJECT_PREFIX, prefix, fetched.id(), mainline_oid, &url);
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
-    checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix)?;
+    let head_ref_name = current_head_ref_name(PULL_OPERATION, &repo)?;
+    let previous_head_oid = head.id();
     let commit_oid = repo
         .commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
         .map_err(|err| git_err(PULL_OPERATION, err))?;
+    if let Err(checkout_err) = checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix) {
+        rollback_head(PULL_OPERATION, &repo, &head_ref_name, previous_head_oid)?;
+        return Err(checkout_err);
+    }
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -155,6 +170,7 @@ fn subtree_message(
     prefix: &str,
     fetched_oid: Oid,
     mainline_oid: Option<Oid>,
+    remote_url: &str,
 ) -> String {
     let mut message = format!("{subject} '{prefix}/' from commit '{fetched_oid}'\n\n");
     message.push_str(&format!("{DIR_TRAILER_PREFIX} {prefix}\n"));
@@ -162,6 +178,7 @@ fn subtree_message(
         message.push_str(&format!("{MAINLINE_TRAILER_PREFIX} {mainline_oid}\n"));
     }
     message.push_str(&format!("{SPLIT_TRAILER_PREFIX} {fetched_oid}\n"));
+    message.push_str(&format!("{REMOTE_TRAILER_PREFIX} {remote_url}\n"));
     message
 }
 
@@ -194,9 +211,22 @@ fn existing_head_commit<'repo>(
     }
 }
 
-fn validated_prefix(operation: &'static str, prefix: &str) -> Result<PathBuf, Error> {
+fn validated_prefix(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+) -> Result<PathBuf, Error> {
     if prefix.is_empty() {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::PrefixEscapesRoot));
+    }
+    if prefix.ends_with(PATH_SEPARATOR) {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::PrefixTrailingSlash));
+    }
+    if prefix.contains('\\') {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::PrefixContainsBackslash));
+    }
+    if prefix.starts_with(PATHSPEC_NEGATION) {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::PrefixNegatesPathspec));
     }
     let candidate = Path::new(prefix);
     if candidate.is_absolute() {
@@ -207,7 +237,36 @@ fn validated_prefix(operation: &'static str, prefix: &str) -> Result<PathBuf, Er
             return Err(refused(operation, prefix, SubtreeMutationRefusal::PrefixEscapesRoot));
         }
     }
+    require_no_symlink_components(operation, prefix, repo, candidate)?;
     Ok(candidate.to_path_buf())
+}
+
+fn require_no_symlink_components(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    prefix_path: &Path,
+) -> Result<(), Error> {
+    let workdir = repo.workdir().ok_or_else(|| {
+        refused(operation, prefix, SubtreeMutationRefusal::WorkingTreeUnavailable)
+    })?;
+    let mut walked = workdir.to_path_buf();
+    for component in prefix_path.components() {
+        walked.push(component);
+        match std::fs::symlink_metadata(&walked) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(refused(
+                    operation,
+                    prefix,
+                    SubtreeMutationRefusal::PrefixComponentIsSymlink,
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(Error::Git { operation, detail: err.to_string() }),
+        }
+    }
+    Ok(())
 }
 
 fn require_prefix_absent(
@@ -242,57 +301,23 @@ fn require_prefix_present(
     }
 }
 
-fn require_prefix_not_submodule(
-    operation: &'static str,
-    prefix: &str,
-    repo: &Repository,
-    head_tree: &Tree<'_>,
-) -> Result<(), Error> {
-    let Some(text) = gitmodules_text(operation, repo, head_tree)? else {
-        return Ok(());
-    };
-    if prefix_is_registered_submodule(&text, prefix) {
-        return Err(refused(operation, prefix, SubtreeMutationRefusal::PrefixIsSubmodule));
-    }
-    Ok(())
-}
-
-fn gitmodules_text(
-    operation: &'static str,
-    repo: &Repository,
-    head_tree: &Tree<'_>,
-) -> Result<Option<String>, Error> {
-    let entry = match head_tree.get_path(Path::new(GITMODULES_FILE)) {
-        Ok(entry) => entry,
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
-        Err(err) => return Err(git_err(operation, err)),
-    };
-    let object = entry.to_object(repo).map_err(|err| git_err(operation, err))?;
-    let Some(blob) = object.as_blob() else {
-        return Ok(None);
-    };
-    Ok(std::str::from_utf8(blob.content()).ok().map(str::to_string))
-}
-
-fn prefix_is_registered_submodule(text: &str, prefix: &str) -> bool {
-    text.lines().any(|line| match line.trim().split_once('=') {
-        Some((key, value)) => key.trim() == GITMODULES_PATH_KEY && value.trim() == prefix,
-        None => false,
-    })
-}
-
 fn require_clean_at_prefix(
     operation: &'static str,
     prefix: &str,
     repo: &Repository,
 ) -> Result<(), Error> {
+    let mut index = repo.index().map_err(|err| git_err(operation, err))?;
+    index.read(true).map_err(|err| git_err(operation, err))?;
+    let literal_prefix = literal_pathspec_segment(prefix);
     let mut options = StatusOptions::new();
     options
-        .pathspec(literal_pathspec_segment(prefix))
+        .pathspec(literal_prefix.clone())
+        .pathspec(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(false)
-        .exclude_submodules(true);
+        .exclude_submodules(true)
+        .update_index(true);
     let statuses = repo.statuses(Some(&mut options)).map_err(|err| git_err(operation, err))?;
     if !statuses.is_empty() {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::DirtyWorktree));
@@ -314,51 +339,91 @@ fn validated_remote_url(
     }
 }
 
-fn validated_git_ref<'a>(
+enum ResolvedGitRef {
+    RefName(String),
+}
+
+fn is_hex_object_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_OBJECT_ID_HEX_LEN
+        && value.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn validated_git_ref(
     operation: &'static str,
     prefix: &str,
-    git_ref: &'a str,
-) -> Result<&'a str, Error> {
+    git_ref: &str,
+) -> Result<ResolvedGitRef, Error> {
     if git_ref.is_empty() || git_ref.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::RefInvalid));
     }
-    Ok(git_ref)
+    if git_ref.starts_with('+')
+        || git_ref.starts_with('-')
+        || git_ref.chars().any(|ch| REF_UNSAFE_CHARS.contains(&ch))
+    {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::RefInvalid));
+    }
+    if git_ref == HEAD_REF {
+        return Ok(ResolvedGitRef::RefName(HEAD_REF.to_string()));
+    }
+    if is_hex_object_id(git_ref) {
+        return Ok(ResolvedGitRef::RefName(git_ref.to_string()));
+    }
+    if git_ref.starts_with(REFS_PREFIX) {
+        if !Reference::is_valid_name(git_ref) {
+            return Err(refused(operation, prefix, SubtreeMutationRefusal::RefInvalid));
+        }
+        return Ok(ResolvedGitRef::RefName(git_ref.to_string()));
+    }
+    let qualified = format!("{BRANCH_REF_PREFIX}{git_ref}");
+    if !Reference::is_valid_name(&qualified) {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::RefInvalid));
+    }
+    Ok(ResolvedGitRef::RefName(qualified))
 }
 
 fn fetch_anonymous<'repo>(
     operation: &'static str,
+    repo_path: &str,
     repo: &'repo Repository,
     url: &str,
-    git_ref: &str,
+    git_ref: ResolvedGitRef,
 ) -> Result<Commit<'repo>, Error> {
-    let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
-    let deadline = Instant::now() + FETCH_TIME_BUDGET;
-    let interrupted = Cell::new(false);
-    let continue_transfer = || {
-        let expired = Instant::now() >= deadline;
-        if expired {
-            interrupted.set(true);
+    let ResolvedGitRef::RefName(refspec) = git_ref;
+    let owned_repo_path = repo_path.to_string();
+    let owned_url = url.to_string();
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome = perform_fetch(operation, &owned_repo_path, &owned_url, &refspec);
+        let _ = sender.send(outcome);
+    });
+    let fetch_head_oid = match receiver.recv_timeout(FETCH_TIME_BUDGET) {
+        Ok(Ok(oid)) => oid,
+        Ok(Err(error)) => return Err(error),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            return Err(Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() });
         }
-        !expired
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            return Err(Error::Git { operation, detail: FETCH_THREAD_DISCONNECTED.to_string() });
+        }
     };
-    {
-        let mut callbacks = RemoteCallbacks::new();
-        callbacks.transfer_progress(|_| continue_transfer());
-        callbacks.sideband_progress(|_| continue_transfer());
-        let mut options = FetchOptions::new();
-        options.remote_callbacks(callbacks);
-        options.follow_redirects(RemoteRedirect::None);
-        remote.fetch(&[git_ref], Some(&mut options), NO_REFLOG_MESSAGE).map_err(|err| {
-            if interrupted.get() {
-                Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() }
-            } else {
-                git_err(operation, err)
-            }
-        })?;
-    }
-    let fetch_head_oid =
-        repo.refname_to_id(FETCH_HEAD_REF).map_err(|err| git_err(operation, err))?;
     repo.find_commit(fetch_head_oid).map_err(|err| git_err(operation, err))
+}
+
+fn perform_fetch(
+    operation: &'static str,
+    repo_path: &str,
+    url: &str,
+    refspec: &str,
+) -> Result<Oid, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
+    let mut options = FetchOptions::new();
+    options.follow_redirects(RemoteRedirect::None);
+    remote
+        .fetch(&[refspec], Some(&mut options), NO_REFLOG_MESSAGE)
+        .map_err(|err| git_err(operation, err))?;
+    repo.refname_to_id(FETCH_HEAD_REF).map_err(|err| git_err(operation, err))
 }
 
 fn grafted_tree(
@@ -390,7 +455,9 @@ fn checkout_scoped(
 fn literal_pathspec_segment(path: &str) -> String {
     let mut escaped = String::with_capacity(path.len());
     for (offset, character) in path.char_indices() {
-        if matches!(character, '\\' | '*' | '?' | '[' | ']') || (offset == 0 && character == ':') {
+        if matches!(character, '\\' | '*' | '?' | '[' | ']' | '!')
+            || (offset == 0 && character == ':')
+        {
             escaped.push('\\');
         }
         escaped.push(character);
@@ -409,6 +476,39 @@ fn previous_subtree_entry(
         .into_iter()
         .find(|entry| entry.prefix == prefix)
         .ok_or_else(|| refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))
+}
+
+fn resolve_previous_split_tree<'repo>(
+    operation: &'static str,
+    prefix: &str,
+    repo: &'repo Repository,
+    previous_split_oid: Oid,
+) -> Result<Tree<'repo>, Error> {
+    match repo.find_commit(previous_split_oid) {
+        Ok(commit) => commit.tree().map_err(|err| git_err(operation, err)),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            Err(refused(operation, prefix, SubtreeMutationRefusal::SplitCommitMissing))
+        }
+        Err(err) => Err(git_err(operation, err)),
+    }
+}
+
+fn current_head_ref_name(operation: &'static str, repo: &Repository) -> Result<String, Error> {
+    let head = repo.head().map_err(|err| git_err(operation, err))?;
+    head.name()
+        .map(str::to_string)
+        .map_err(|_| Error::Git { operation, detail: HEAD_NAME_NOT_UTF8.to_string() })
+}
+
+fn rollback_head(
+    operation: &'static str,
+    repo: &Repository,
+    head_ref_name: &str,
+    previous_oid: Oid,
+) -> Result<(), Error> {
+    repo.reference(head_ref_name, previous_oid, true, ROLLBACK_REFLOG_MESSAGE)
+        .map(|_| ())
+        .map_err(|err| git_err(operation, err))
 }
 
 fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {

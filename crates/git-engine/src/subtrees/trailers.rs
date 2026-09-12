@@ -3,6 +3,8 @@ use shared_errors::{Error, SubtreeTrailerRejection};
 const DIR_TRAILER_PREFIX: &[u8] = b"git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &[u8] = b"git-subtree-split:";
 const MAINLINE_TRAILER_PREFIX: &[u8] = b"git-subtree-mainline:";
+// see NGG-193: GitVane extension trailer, not part of upstream git-subtree.
+const REMOTE_TRAILER_PREFIX: &[u8] = b"git-subtree-remote:";
 const PATH_SEPARATOR: char = '/';
 const CURRENT_COMPONENT: &str = ".";
 const PARENT_COMPONENT: &str = "..";
@@ -11,6 +13,7 @@ pub(super) struct SubtreeTrailers {
     pub(super) prefix: String,
     pub(super) split_commit: Option<String>,
     pub(super) mainline_commit: Option<String>,
+    pub(super) remote_hint: Option<String>,
 }
 
 // see NGG-193: trailer keys are ASCII by construction, so the line/key
@@ -22,6 +25,7 @@ pub(super) fn parse_subtree_trailers(
     let mut dir_value: Option<String> = None;
     let mut split_value: Option<String> = None;
     let mut mainline_value: Option<String> = None;
+    let mut remote_value: Option<String> = None;
     for line in message.split(|byte| *byte == b'\n') {
         let trimmed = line.trim_ascii();
         if let Some(value) = trimmed.strip_prefix(DIR_TRAILER_PREFIX) {
@@ -30,6 +34,8 @@ pub(super) fn parse_subtree_trailers(
             split_value = Some(decode_trailer_value(value));
         } else if let Some(value) = trimmed.strip_prefix(MAINLINE_TRAILER_PREFIX) {
             mainline_value = Some(decode_trailer_value(value));
+        } else if let Some(value) = trimmed.strip_prefix(REMOTE_TRAILER_PREFIX) {
+            remote_value = Some(decode_trailer_value(value));
         }
     }
     let Some(dir_value) = dir_value else {
@@ -46,7 +52,8 @@ pub(super) fn parse_subtree_trailers(
         mainline_value.as_deref(),
         SubtreeTrailerRejection::MainlineCommitInvalid,
     )?;
-    Ok(Some(SubtreeTrailers { prefix, split_commit, mainline_commit }))
+    let remote_hint = remote_value.filter(|value| !value.is_empty());
+    Ok(Some(SubtreeTrailers { prefix, split_commit, mainline_commit, remote_hint }))
 }
 
 fn decode_trailer_value(value: &[u8]) -> String {

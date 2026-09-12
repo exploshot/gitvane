@@ -64,7 +64,7 @@ where
                     prefix: parsed.prefix,
                     split_commit: parsed.split_commit,
                     mainline_commit: parsed.mainline_commit,
-                    remote_hint: None,
+                    remote_hint: parsed.remote_hint,
                     last_sync_commit: commit_oid,
                 });
             }

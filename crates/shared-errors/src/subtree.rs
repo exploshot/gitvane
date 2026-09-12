@@ -24,6 +24,16 @@ pub enum SubtreeMutationRefusal {
     PrefixAlreadyExists,
     #[error("prefix names a configured submodule path")]
     PrefixIsSubmodule,
+    #[error("prefix must not end with a path separator")]
+    PrefixTrailingSlash,
+    #[error("prefix must not contain a backslash")]
+    PrefixContainsBackslash,
+    #[error("prefix must not begin with a pathspec negation")]
+    PrefixNegatesPathspec,
+    #[error("prefix resolves through a symlinked path component")]
+    PrefixComponentIsSymlink,
+    #[error("repository has no working tree")]
+    WorkingTreeUnavailable,
     #[error("remote url was rejected")]
     UrlRejected,
     #[error("remote url uses an unsupported form")]
@@ -40,4 +50,8 @@ pub enum SubtreeMutationRefusal {
     NoPriorSubtree,
     #[error("commit identity is not configured")]
     MissingIdentity,
+    // see NGG-193: the prior split commit was resolvable in the trailer
+    // but is now missing from the object database (e.g. gc'd after a squash).
+    #[error("previous split commit for this prefix is missing from the repository")]
+    SplitCommitMissing,
 }

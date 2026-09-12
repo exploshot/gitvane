@@ -34,6 +34,10 @@ fn render_push_rejections(rejections: &[PushRejection]) -> String {
     rejections.iter().map(PushRejection::to_string).collect::<Vec<_>>().join(REJECTION_SEPARATOR)
 }
 
+fn render_conflict_paths(paths: &[String]) -> String {
+    paths.join(REJECTION_SEPARATOR)
+}
+
 fn remote_oid_display(oid: &Option<String>) -> &str {
     match oid {
         Some(oid) => oid,
@@ -274,7 +278,7 @@ pub enum Error {
         reason: SubtreeMutationRefusal,
     },
 
-    #[error("subtree pull at '{prefix}' conflicted in {paths:?}")]
+    #[error("subtree pull at '{prefix}' conflicted in {}", render_conflict_paths(paths))]
     SubtreeMergeConflict { prefix: String, paths: Vec<String> },
 }
 

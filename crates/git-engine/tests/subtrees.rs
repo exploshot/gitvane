@@ -29,6 +29,7 @@ fn signature() -> Signature<'static> {
 
 fn commit(repository: &Repository, message: &str) -> Oid {
     let mut index = repository.index().unwrap();
+    index.read(true).unwrap();
     let tree_oid = index.write_tree().unwrap();
     let tree = repository.find_tree(tree_oid).unwrap();
     let author = signature();
@@ -88,6 +89,7 @@ impl Fixture {
         let relative = format!("{prefix}/{name}");
         write_file(self.directory.path(), &relative, body);
         let mut index = self.repository.index().unwrap();
+        index.read(true).unwrap();
         index.add_path(Path::new(&relative)).unwrap();
         index.write().unwrap();
     }
@@ -95,6 +97,7 @@ impl Fixture {
     fn add_root_file(&self, name: &str, body: &str) {
         write_file(self.directory.path(), name, body);
         let mut index = self.repository.index().unwrap();
+        index.read(true).unwrap();
         index.add_path(Path::new(name)).unwrap();
         index.write().unwrap();
     }
@@ -606,4 +609,151 @@ fn add_subtree_rejects_rejected_and_unsupported_remote_urls() {
         ),
         "expected UrlUnsupportedForm, got {unsupported:?}"
     );
+}
+
+#[test]
+fn add_subtree_rejects_prefix_with_trailing_slash_or_pathspec_negation() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let trailing_slash = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib/",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            trailing_slash,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixTrailingSlash,
+                ..
+            }
+        ),
+        "expected PrefixTrailingSlash, got {trailing_slash:?}"
+    );
+
+    let negated = git_engine::add_subtree(
+        &main.path_argument(),
+        "!vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            negated,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixNegatesPathspec,
+                ..
+            }
+        ),
+        "expected PrefixNegatesPathspec, got {negated:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_ref_that_smuggles_a_refspec() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    let head_before = main.repository.head().unwrap().target().unwrap();
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD:refs/heads/evil",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::RefInvalid, .. }
+        ),
+        "expected RefInvalid, got {error:?}"
+    );
+    let head_after = main.repository.head().unwrap().target().unwrap();
+    assert_eq!(head_before, head_after, "HEAD must be unchanged when the ref is refused");
+    assert!(
+        main.repository.find_reference("refs/heads/evil").is_err(),
+        "a rejected ref must never be allowed to smuggle a local ref update"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn add_subtree_rejects_prefix_that_walks_through_a_symlink() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let outside = tempfile::tempdir().unwrap();
+    let link_path = main.directory.path().join("vendor");
+    std::os::unix::fs::symlink(outside.path(), &link_path).unwrap();
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixComponentIsSymlink,
+                ..
+            }
+        ),
+        "expected PrefixComponentIsSymlink, got {error:?}"
+    );
+    assert!(
+        !outside.path().join("lib").exists(),
+        "the symlink target must never receive a checked-out subtree"
+    );
+}
+
+#[test]
+fn add_subtree_records_a_remote_hint_discoverable_by_list_subtrees() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let entry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    assert_eq!(entry.remote_hint.as_deref(), Some(remote.path_argument().as_str()));
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
+    assert_eq!(listing.entries[0].remote_hint.as_deref(), Some(remote.path_argument().as_str()));
 }

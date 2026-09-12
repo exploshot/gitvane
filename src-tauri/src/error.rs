@@ -167,6 +167,7 @@ impl From<shared_errors::Error> for IpcError {
                 IpcErrorCode::RepositoryConfiguration
             }
             shared_errors::Error::AccountRegistry { .. } => IpcErrorCode::AccountRegistry,
+            shared_errors::Error::SubtreeMergeConflict { .. } => IpcErrorCode::Conflict,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message, remote_connect: None, remote_clone }

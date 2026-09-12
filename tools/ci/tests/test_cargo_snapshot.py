@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,8 @@ elif args[0] == 'clean':
     tag = root / 'target' / 'CACHEDIR.TAG'
     if not tag.is_file() or not tag.read_bytes().startswith(b'Signature: 8a477f597d28d172789f06886806bc55'):
         sys.exit(101)
+    if os.environ.get('FAIL_CLEAN'):
+        sys.exit(4)
     artifact.unlink(missing_ok=True)
 else:
     artifact.parent.mkdir(parents=True, exist_ok=True)
@@ -392,6 +395,283 @@ class CargoSnapshotTests(unittest.TestCase):
         self.run_cargo(arguments=single)
         self.assertEqual(artifact.read_text(), 'version A')
         self.assertEqual(self.clean_count(), 3)
+
+    # NGG-265
+    def test_failed_build_retry_retains_unchanged_vendor_and_unchanged_sibling(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        self.assertFalse((self.root / 'target' / '.gitvane-source-v2').exists())
+        self.assertTrue((self.root / 'target' / '.gitvane-recovery-v1').exists())
+        calls = self.run_cargo()
+        self.assertEqual(self.clean_count(), 3)
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        last_clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', last_clean)
+        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
+
+    # NGG-265
+    def test_failed_new_snapshot_then_revert_retains_unchanged_vendor(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        self.source.write_text('version A')
+        calls = self.run_cargo()
+        self.assertEqual(self.clean_count(), 3)
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        last_clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', last_clean)
+        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertEqual((self.root / 'target' / 'artifact').read_text(), 'version A')
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
+
+    # NGG-265
+    def test_failed_clean_retry_cleans_dirty_and_retains_unchanged_vendor(self):
+        self.run_cargo()
+        self.source.write_text('version B')
+        self.run_cargo(succeeds=False, FAIL_CLEAN='1')
+        self.assertFalse((self.root / 'target' / '.gitvane-source-v2').exists())
+        journal = self.root / 'target' / '.gitvane-recovery-v1'
+        self.assertTrue(journal.is_file())
+        journal_data = json.loads(journal.read_text())
+        all_dirty = [spec for d in journal_data['dirty_by_scope'].values() for spec in d]
+        self.assertIn('shared-types@1.0.0', all_dirty)
+        calls = self.run_cargo()
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        last_clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', last_clean)
+        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse(journal.exists())
+
+    # NGG-265
+    def test_failed_run_without_source_change_then_retry_cleans_workspace_and_retains_vendor(self):
+        self.run_cargo()
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        self.assertFalse((self.root / 'target' / '.gitvane-source-v2').exists())
+        journal = self.root / 'target' / '.gitvane-recovery-v1'
+        self.assertTrue(journal.is_file())
+        journal_data = json.loads(journal.read_text())
+        all_dirty = [spec for d in journal_data['dirty_by_scope'].values() for spec in d]
+        self.assertIn('shared-types@1.0.0', all_dirty)
+        self.assertIn('app@1.0.0', all_dirty)
+        self.assertNotIn('vendor@1.0.0', all_dirty)
+        calls = self.run_cargo()
+        self.assertEqual(self.clean_count(), 2)
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        last_clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', last_clean)
+        self.assertIn('app@1.0.0', last_clean)
+        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse(journal.exists())
+
+    # NGG-265
+    def test_interrupted_journal_states_recover_cleanly(self):
+        self.run_cargo()
+        target = self.root / 'target'
+        marker = target / '.gitvane-source-v2'
+        journal = target / '.gitvane-recovery-v1'
+
+        marker_data = json.loads(marker.read_text())
+        scope_key = next(iter(marker_data['scopes']))
+        journal.write_text(json.dumps({
+            'version': 1,
+            'last_success': marker_data['scopes'],
+            'attempted_packages': {},
+            'dirty_by_scope': {scope_key: ['shared-types@1.0.0']},
+        }))
+        calls = self.run_cargo()
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        last_clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', last_clean)
+        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertTrue(marker.is_file())
+        self.assertFalse(journal.exists())
+
+        marker_data = json.loads(marker.read_text())
+        marker.unlink()
+        journal.write_text(json.dumps({
+            'version': 1,
+            'last_success': marker_data['scopes'],
+            'attempted_packages': {},
+            'dirty_by_scope': {scope_key: ['shared-types@1.0.0']},
+        }))
+        calls = self.run_cargo()
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        last_clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', last_clean)
+        self.assertNotIn('vendor@1.0.0', last_clean)
+        self.assertTrue(marker.is_file())
+        self.assertFalse(journal.exists())
+
+    # NGG-265
+    def test_overlapping_target_scope_failure_retry_cleans_union_dirty_and_retains_vendor(self):
+        target_x = 'aarch64-unknown-linux-musl'
+        target_y = 'x86_64-unknown-linux-musl'
+        single = ['build', '--release', '--target', target_x]
+        overlap = ['build', '--release', '--target', target_x, '--target', target_y]
+
+        # 1. Successful source A build targets X,Y
+        self.run_cargo(arguments=overlap)
+        self.assertEqual(self.clean_count(), 1)
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
+
+        # 2. Source B failed build X,Y
+        self.source.write_text('version B')
+        os.utime(self.source, (1, 1))
+        self.run_cargo(succeeds=False, FAIL_BUILD='1', arguments=overlap)
+        self.assertEqual(self.clean_count(), 2)
+        self.assertFalse((self.root / 'target' / '.gitvane-source-v2').exists())
+        journal = self.root / 'target' / '.gitvane-recovery-v1'
+        self.assertTrue(journal.is_file())
+
+        # 3. Successful B build X only
+        calls = self.run_cargo(arguments=single)
+        self.assertEqual(self.clean_count(), 3)
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        clean_x = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', clean_x)
+        self.assertNotIn('vendor@1.0.0', clean_x)
+        marker = json.loads((self.root / 'target' / '.gitvane-source-v2').read_text())
+        self.assertEqual(len(marker['scopes']), 1, 'Only successfully built scope X is in marker')
+        self.assertTrue(journal.is_file(), 'Journal state must be retained for untouched scope/target Y')
+        journal_data = json.loads(journal.read_text())
+        self.assertTrue(bool(journal_data['dirty_by_scope']), 'Dirty ownership for untouched scope preserved')
+
+        # 4. B retry X,Y must still clean remaining dirty artifacts, never trust failed X,Y scope
+        calls_retry = self.run_cargo(arguments=overlap)
+        self.assertEqual(self.clean_count(), 4, 'Retry X,Y must clean remaining dirty artifacts')
+        clean_calls_retry = [call for call in calls_retry if call[0] == 'clean']
+        clean_xy = clean_calls_retry[-1]
+        self.assertIn('shared-types@1.0.0', clean_xy)
+        self.assertNotIn('vendor@1.0.0', clean_xy)
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse(journal.exists(), 'Journal retired after all dirty scopes discharged')
+
+    # NGG-265
+    def test_failed_config_change_then_revert_retains_dirty_and_cleans_workspace(self):
+        configuration = self.root / '.cargo'
+        configuration.mkdir(exist_ok=True)
+        config_path = configuration / 'config.toml'
+
+        # 1. Successful config A/source A
+        config_path.write_text('# config A\n[env]\nTEST_VAR = "A"\n')
+        self.run_cargo()
+        self.assertEqual(self.clean_count(), 1)
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse((self.root / 'target' / '.gitvane-recovery-v1').exists())
+
+        # 2. Configuration B/source B failed compilation same target/profile
+        config_path.write_text('# config B\n[env]\nTEST_VAR = "B"\n')
+        self.source.write_text('version B')
+        os.utime(self.source, (1, 1))
+        self.run_cargo(succeeds=False, FAIL_BUILD='1')
+        self.assertEqual(self.clean_count(), 2)
+        self.assertFalse((self.root / 'target' / '.gitvane-source-v2').exists())
+        journal = self.root / 'target' / '.gitvane-recovery-v1'
+        self.assertTrue(journal.is_file())
+        journal_data = json.loads(journal.read_text())
+        self.assertTrue(bool(journal_data['dirty_by_scope']))
+
+        # 3. Restore config A/source A with old mtimes
+        config_path.write_text('# config A\n[env]\nTEST_VAR = "A"\n')
+        os.utime(config_path, (1, 1))
+        self.source.write_text('version A')
+        os.utime(self.source, (1, 1))
+
+        # Config B had no baseline, so recovery also cleans its dirty vendor
+        # artifacts when returning to config A. See NGG-265.
+        calls = self.run_cargo()
+        self.assertEqual(self.clean_count(), 3)
+        clean_calls = [call for call in calls if call[0] == 'clean']
+        last_clean = clean_calls[-1]
+        self.assertIn('shared-types@1.0.0', last_clean)
+        self.assertIn('app@1.0.0', last_clean)
+        self.assertIn('vendor@1.0.0', last_clean)
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertTrue(journal.is_file(), 'Config B dirty must be retained in journal until covered')
+        journal_data = json.loads(journal.read_text())
+        self.assertTrue(bool(journal_data['dirty_by_scope']))
+        retained_scope = next(iter(journal_data['dirty_by_scope']))
+        self.assertIn('shared-types@1.0.0', journal_data['dirty_by_scope'][retained_scope])
+        self.assertIn('vendor@1.0.0', journal_data['dirty_by_scope'][retained_scope])
+        b_config_digest = hashlib.sha256(b'# config B\n[env]\nTEST_VAR = "B"\n').hexdigest()
+        self.assertIn(b_config_digest, retained_scope)
+
+        # 5. Covering config B discharges the retained dirty state
+        config_path.write_text('# config B\n[env]\nTEST_VAR = "B"\n')
+        self.run_cargo()
+        self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
+        self.assertFalse(journal.exists(), 'Journal retired after config B covered')
+
+    # NGG-265
+    def test_malformed_and_truncated_journal_refuses_to_run(self):
+        target = self.root / 'target'
+        target.mkdir(parents=True, exist_ok=True)
+        journal = target / '.gitvane-recovery-v1'
+        tag = target / 'CACHEDIR.TAG'
+        tag.write_bytes(b'Signature: 8a477f597d28d172789f06886806bc55\n')
+
+        cases = [
+            b'',
+            b'{"last_success": {',
+            b'not json at all',
+            b'["array", "not", "dict"]',
+            b'{"version": 2, "last_success": {}, "attempted_packages": {}, "dirty_by_scope": {}}',
+            b'{"version": 1, "last_success": "not a dict", "attempted_packages": {}, "dirty_by_scope": {}}',
+            b'{"version": 1, "last_success": {}, "attempted_packages": "not a dict", "dirty_by_scope": {}}',
+            b'{"version": 1, "last_success": {}, "attempted_packages": {}, "dirty_by_scope": "not a dict"}',
+            b'{"version": 1, "last_success": {"not json scope": {"packages": {}}}, "attempted_packages": {}, "dirty_by_scope": {}}',
+            b'{"version": 1, "last_success": {}, "attempted_packages": {}, "dirty_by_scope": {"not json scope": ["shared-types@1.0.0"]}}',
+            b'{"version": 1, "last_success": {}, "attempted_packages": {}, "dirty_by_scope": {"{\\"selectors\\": \\"not a list\\"}": ["shared-types@1.0.0"]}}',
+            b'{"version": 1, "last_success": {}, "attempted_packages": {}, "dirty_by_scope": {"{\\"selectors\\": [\\"--profile\\"]}": ["shared-types@1.0.0"]}}',
+        ]
+        for content in cases:
+            journal.write_bytes(content)
+            result = subprocess.run([sys.executable, str(SCRIPT), 'check'], cwd=self.root,
+                                    env=self.env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(journal.read_bytes(), content)
+            self.assertFalse((self.root / 'calls.jsonl').exists())
+
+        journal.unlink()
+        protected = self.root / 'protected-journal'
+        protected.write_text('{}')
+        journal.symlink_to(protected)
+        result = subprocess.run([sys.executable, str(SCRIPT), 'check'], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(protected.read_text(), '{}')
+        self.assertFalse((self.root / 'calls.jsonl').exists())
+
+    # NGG-265
+    def test_malformed_marker_refuses_to_run(self):
+        target = self.root / 'target'
+        target.mkdir(parents=True, exist_ok=True)
+        marker = target / '.gitvane-source-v2'
+        tag = target / 'CACHEDIR.TAG'
+        tag.write_bytes(b'Signature: 8a477f597d28d172789f06886806bc55\n')
+
+        cases = [
+            b'',
+            b'{"scopes": {',
+            b'not json',
+            b'{"scopes": "not a dict"}',
+            b'{"scopes": {"not json scope": {"packages": {}}}}',
+            b'{"scopes": {"{\\"selectors\\": \\"not a list\\"}": {"packages": {}}}}',
+        ]
+        for content in cases:
+            marker.write_bytes(content)
+            result = subprocess.run([sys.executable, str(SCRIPT), 'check'], cwd=self.root,
+                                    env=self.env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(marker.read_bytes(), content)
+            self.assertFalse((self.root / 'calls.jsonl').exists())
 
 
 class SourceRootsCoverWorkspaceMembers(unittest.TestCase):

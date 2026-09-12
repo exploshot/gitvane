@@ -8,9 +8,11 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'cargo_snapshot.py'
 MARKER = '.gitvane-source-v2'
+# NGG-265
+RECOVERY_JOURNAL = '.gitvane-recovery-v1'
 OLD_TIME = 1
 COMMAND_TIMEOUT = 120
-APP = 'fn main() { let dto = fixture_dto::value(); println!("{}:{}", dto.version, dto.number); }\n'
+APP = 'fn main() { fixture_vendor::noop(); let dto = fixture_dto::value(); println!("{}:{}", dto.version, dto.number); }\n'
 DTO = '''pub struct Contract {{ pub version: &'static str, pub number: u32 }}
 pub fn value() -> Contract {{ Contract {{ version: env!("FIXTURE_BUILD_VERSION"), number: {number} }} }}
 '''
@@ -38,22 +40,38 @@ class RealCargoSnapshotTests(unittest.TestCase):
         self.assertEqual(len(hosts), 1, version)
         self.host = hosts[0]
         (self.root / 'Cargo.toml').write_text(
-            '[workspace]\nresolver = "2"\nmembers = ["crates/dto", "crates/app"]\n')
+            '[workspace]\nresolver = "2"\nmembers = ["crates/dto", "crates/app"]\n'
+            'exclude = ["vendor/fixture-vendor"]\n')
         dto = self.root / 'crates' / 'dto'
         app = self.root / 'crates' / 'app'
-        for path in (dto, app):
+        vendor = self.root / 'vendor' / 'fixture-vendor'
+        for path in (dto, app, vendor):
             (path / 'src').mkdir(parents=True)
+        (vendor / 'Cargo.toml').write_text(
+            '[package]\nname = "fixture-vendor"\nversion = "0.1.0"\nedition = "2021"\n')
+        (vendor / 'src' / 'lib.rs').write_text('pub fn noop() {}\n')
+        os.utime(vendor / 'src' / 'lib.rs', (OLD_TIME, OLD_TIME))
         (dto / 'Cargo.toml').write_text(
             '[package]\nname = "fixture-dto"\nversion = "0.1.0"\nedition = "2021"\n')
         (app / 'Cargo.toml').write_text(
             '[package]\nname = "fixture-app"\nversion = "0.1.0"\nedition = "2021"\n'
-            '[dependencies]\nfixture-dto = { path = "../dto" }\n')
+            '[dependencies]\nfixture-dto = { path = "../dto" }\n'
+            'fixture-vendor = { path = "../../vendor/fixture-vendor" }\n')
         self.build_script = dto / 'build.rs'
         self.dto = dto / 'src' / 'lib.rs'
         self.app = app / 'src' / 'main.rs'
         self.app.write_text(APP)
         self.edit('A', 11)
         self.command(['cargo', 'generate-lockfile', '--offline'])
+        metadata = json.loads(self.command([
+            'cargo', 'metadata', '--locked', '--offline', '--format-version', '1',
+        ]).stdout)
+        vendor_packages = [package for package in metadata['packages']
+                           if package['name'] == 'fixture-vendor']
+        self.assertEqual(len(vendor_packages), 1)
+        self.assertIsNone(vendor_packages[0]['source'])
+        self.assertNotIn(vendor_packages[0]['id'], metadata['workspace_members'],
+                         'Vendored path dependency must remain outside the workspace')
         self.selectors = [(False, False), (True, False), (False, True), (True, True)]
         self.assertEqual(len(set(self.selectors)), 4)
 
@@ -80,6 +98,16 @@ class RealCargoSnapshotTests(unittest.TestCase):
             arguments.append('--release')
         prefix = [sys.executable, str(SCRIPT)] if guarded else ['cargo']
         return self.command(prefix + arguments, success)
+
+    def vendor_artifacts(self, selector):
+        explicit, release = selector
+        directory = self.root / 'target'
+        if explicit:
+            directory /= self.host
+        deps = directory / ('release' if release else 'debug') / 'deps'
+        if not deps.is_dir():
+            return []
+        return sorted(deps.glob('libfixture_vendor-*.rlib'))
 
     def output(self, selector):
         explicit, release = selector
@@ -153,6 +181,7 @@ class RealCargoSnapshotTests(unittest.TestCase):
         failed = self.build((True, True), success=False)
         self.assertIn('fixture compile failure', failed.stderr)
         self.assertFalse((self.root / 'target' / MARKER).exists())
+        self.assertTrue((self.root / 'target' / RECOVERY_JOURNAL).exists())
         self.app.write_text(APP)
         os.utime(self.app, (OLD_TIME, OLD_TIME))
         self.edit('A', 11)
@@ -162,6 +191,36 @@ class RealCargoSnapshotTests(unittest.TestCase):
             recovered.append(self.output(selector))
         self.assertEqual(recovered, ['A:11'] * 4)
         self.assertTrue((self.root / 'target' / MARKER).is_file())
+        self.assertFalse((self.root / 'target' / RECOVERY_JOURNAL).exists())
+
+    # NGG-265
+    def test_failed_run_retry_keeps_unchanged_vendor_while_shared_rebuilds(self):
+        selector = (False, False)
+        self.build(selector)
+        self.assertEqual(self.output(selector), 'A:11')
+        vendor_rlibs = self.vendor_artifacts(selector)
+        self.assertEqual(len(vendor_rlibs), 1, 'Vendor rlib must exist after initial build')
+        vendor_rlib = vendor_rlibs[0]
+        mtime_before = os.stat(vendor_rlib).st_mtime_ns
+
+        self.edit('B', 22)
+        self.app.write_text('compile_error!("intentional failure");\n' + APP)
+        os.utime(self.app, (OLD_TIME, OLD_TIME))
+        failed = self.build(selector, success=False)
+        self.assertIn('intentional failure', failed.stderr)
+        self.assertFalse((self.root / 'target' / MARKER).exists())
+        self.assertTrue((self.root / 'target' / RECOVERY_JOURNAL).exists())
+        self.assertTrue(vendor_rlib.is_file(), 'Failed build must retain unchanged vendor rlib')
+
+        self.app.write_text(APP)
+        os.utime(self.app, (OLD_TIME, OLD_TIME))
+        self.build(selector)
+        self.assertEqual(self.output(selector), 'B:22', 'Shared artifacts must rebuild to new version')
+        self.assertTrue(vendor_rlib.is_file())
+        mtime_after = os.stat(vendor_rlib).st_mtime_ns
+        self.assertEqual(mtime_before, mtime_after, 'Unchanged vendor artifact was retained and not recompiled')
+        self.assertTrue((self.root / 'target' / MARKER).is_file())
+        self.assertFalse((self.root / 'target' / RECOVERY_JOURNAL).exists())
 
 
 if __name__ == '__main__':

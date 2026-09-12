@@ -17,9 +17,145 @@ EXCLUDED = {'target', 'node_modules', '.git', '__pycache__'}
 MARKER = '.gitvane-source-v2'
 LEGACY_MARKER = '.gitvane-source-v1'
 LOCK = '.gitvane-source.lock'
+# NGG-265
+RECOVERY_JOURNAL = '.gitvane-recovery-v1'
 OWNED_TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 CACHE_TAG = 'CACHEDIR.TAG'
 CACHE_SIGNATURE = b'Signature: 8a477f597d28d172789f06886806bc55'
+
+
+def atomic_write_json(path, data):
+    tmp_path = path.parent / f'{path.name}.tmp.{os.getpid()}'
+    tmp_path.unlink(missing_ok=True)
+    try:
+        content = json.dumps(data, indent=2).encode('utf-8')
+        with tmp_path.open('wb') as output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def validate_and_read_json(path, description):
+    if not path.exists():
+        return None
+    if path.is_symlink():
+        raise ValueError(f'{description} must not be a symlink')
+    if not path.is_file():
+        raise ValueError(f'{description} must be a regular file')
+    try:
+        content = path.read_bytes()
+        if not content:
+            raise ValueError(f'{description} is empty')
+        data = json.loads(content.decode('utf-8'))
+    except Exception as error:
+        raise ValueError(f'{description} is malformed: {error}') from error
+    if not isinstance(data, dict):
+        raise ValueError(f'{description} must be a JSON object')
+    return data
+
+
+def parse_scope_selectors(scope_key):
+    if not isinstance(scope_key, str):
+        raise ValueError('Cargo scope key must be a string')
+    try:
+        data = json.loads(scope_key)
+    except Exception as error:
+        raise ValueError(f'Cargo scope key is malformed JSON: {error}') from error
+    if not isinstance(data, dict):
+        raise ValueError('Cargo scope key must decode to a JSON object')
+    config = data.get('configuration')
+    if config is not None and (not isinstance(config, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in config.items())):
+        raise ValueError('Cargo scope key configuration must map strings to strings')
+    env_target = data.get('environment_target')
+    if env_target is not None and not isinstance(env_target, str):
+        raise ValueError('Cargo scope key environment_target must be a string')
+    selectors = data.get('selectors')
+    if not isinstance(selectors, list) or not all(isinstance(item, str) for item in selectors):
+        raise ValueError('Cargo scope key selectors must be a list of strings')
+    profile = None
+    targets = set()
+    i = 0
+    while i < len(selectors):
+        if selectors[i] == '--profile':
+            if i + 1 >= len(selectors) or selectors[i + 1].startswith('-'):
+                raise ValueError('Cargo scope key selectors --profile requires a value')
+            profile = selectors[i + 1]
+            i += 2
+        elif selectors[i] == '--target':
+            if i + 1 >= len(selectors) or selectors[i + 1].startswith('-'):
+                raise ValueError('Cargo scope key selectors --target requires a value')
+            targets.add(selectors[i + 1])
+            i += 2
+        else:
+            i += 1
+    return config, env_target, targets, profile
+
+
+def validate_journal(data):
+    if not isinstance(data, dict):
+        raise ValueError('Cargo recovery journal must be a JSON object')
+    if data.get('version') != 1:
+        raise ValueError('Cargo recovery journal has an unsupported version')
+    last_success = data.get('last_success')
+    if not isinstance(last_success, dict):
+        raise ValueError('Cargo recovery journal last_success must be a dictionary')
+    for scope_key, scope_val in last_success.items():
+        if not isinstance(scope_key, str) or not isinstance(scope_val, dict):
+            raise ValueError('Cargo recovery journal last_success entry is invalid')
+        parse_scope_selectors(scope_key)
+        packages = scope_val.get('packages')
+        if not isinstance(packages, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in packages.items()):
+            raise ValueError('Cargo recovery journal last_success packages must map strings to strings')
+        source = scope_val.get('source')
+        if source is not None and not isinstance(source, str):
+            raise ValueError('Cargo recovery journal last_success source must be a string')
+        workspace = scope_val.get('workspace')
+        if workspace is not None and (not isinstance(workspace, list) or not all(isinstance(item, str) for item in workspace)):
+            raise ValueError('Cargo recovery journal last_success workspace must be a list of strings')
+    attempted = data.get('attempted_packages')
+    if not isinstance(attempted, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in attempted.items()):
+        raise ValueError('Cargo recovery journal attempted_packages must map strings to strings')
+    dirty_by_scope = data.get('dirty_by_scope')
+    if not isinstance(dirty_by_scope, dict):
+        raise ValueError('Cargo recovery journal dirty_by_scope must be a dictionary')
+    for scope_key, dirty_list in dirty_by_scope.items():
+        if not isinstance(scope_key, str) or not isinstance(dirty_list, list) or not all(isinstance(item, str) for item in dirty_list):
+            raise ValueError('Cargo recovery journal dirty_by_scope entries must map strings to string lists')
+        parse_scope_selectors(scope_key)
+
+
+def validate_marker(data):
+    if not isinstance(data, dict):
+        raise ValueError('Cargo cache marker must be a JSON object')
+    scopes = data.get('scopes')
+    if not isinstance(scopes, dict):
+        raise ValueError('Cargo cache marker scopes must be a dictionary')
+    for scope_key, scope_val in scopes.items():
+        if not isinstance(scope_key, str) or not isinstance(scope_val, dict):
+            raise ValueError('Cargo cache marker scope entry is invalid')
+        parse_scope_selectors(scope_key)
+        packages = scope_val.get('packages')
+        if not isinstance(packages, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in packages.items()):
+            raise ValueError('Cargo cache marker packages must map strings to strings')
+        source = scope_val.get('source')
+        if source is not None and not isinstance(source, str):
+            raise ValueError('Cargo cache marker source must be a string')
+        workspace = scope_val.get('workspace')
+        if workspace is not None and (not isinstance(workspace, list) or not all(isinstance(item, str) for item in workspace)):
+            raise ValueError('Cargo cache marker workspace must be a list of strings')
+
+
+def scope_covers(covering_scope_key, covered_scope_key):
+    c_cfg, c_env, c_targets, c_prof = parse_scope_selectors(covering_scope_key)
+    d_cfg, d_env, d_targets, d_prof = parse_scope_selectors(covered_scope_key)
+    if c_cfg != d_cfg or c_env != d_env or c_prof != d_prof:
+        return False
+    if d_targets:
+        return d_targets.issubset(c_targets)
+    return not c_targets
 
 
 def source_digest(root, names=SOURCE_ROOTS):
@@ -151,46 +287,147 @@ def compile_snapshot(arguments):
         fcntl.flock(lock, fcntl.LOCK_EX)
         initialize_cache_tag(target)
         (target / LEGACY_MARKER).unlink(missing_ok=True)
-        current = source_digest(root)
+        # NGG-265
+        journal_file = target / RECOVERY_JOURNAL
+        raw_journal = validate_and_read_json(journal_file, 'Cargo recovery journal')
+        if raw_journal is not None:
+            validate_journal(raw_journal)
+            journal_data = raw_journal
+        else:
+            journal_data = None
+
         marker = target / MARKER
-        recorded = json.loads(marker.read_text()) if marker.exists() else {}
-        scopes = recorded.get('scopes', {})
-        previous = scopes.get(scope, {})
-        marker.unlink(missing_ok=True)
-        package_digests = previous.get('packages', {})
-        if previous.get('source') != current:
-            metadata = json.loads(subprocess.check_output([
-                'cargo', 'metadata', '--locked', '--format-version', '1',
-            ], text=True))
-            workspace = set(metadata['workspace_members'])
-            local = [package for package in metadata['packages'] if package['source'] is None]
-            if not local:
+        raw_marker = validate_and_read_json(marker, 'Cargo cache marker')
+        if raw_marker is not None:
+            validate_marker(raw_marker)
+            recorded_marker = raw_marker
+        else:
+            recorded_marker = {}
+
+        if journal_data is not None:
+            last_success = dict(journal_data['last_success'])
+            attempted_packages = dict(journal_data['attempted_packages'])
+            dirty_by_scope = dict(journal_data['dirty_by_scope'])
+            if recorded_marker.get('scopes'):
+                for m_scope, m_val in recorded_marker['scopes'].items():
+                    last_success[m_scope] = m_val
+        else:
+            last_success = dict(recorded_marker.get('scopes', {}))
+            attempted_packages = {}
+            dirty_by_scope = {}
+
+        if marker.exists():
+            atomic_write_json(journal_file, {
+                'version': 1,
+                'last_success': last_success,
+                'attempted_packages': attempted_packages,
+                'dirty_by_scope': dirty_by_scope,
+            })
+            marker.unlink(missing_ok=True)
+
+        current = source_digest(root)
+        previous_success = last_success.get(scope, {})
+        source_changed = (previous_success.get('source') != current)
+
+        current_configuration, current_env_target, _, _ = parse_scope_selectors(scope)
+
+        prior_dirty = {spec for dirty_list in dirty_by_scope.values() for spec in dirty_list}
+
+        needs_clean = source_changed or bool(prior_dirty)
+
+        metadata = json.loads(subprocess.check_output([
+            'cargo', 'metadata', '--locked', '--format-version', '1',
+        ], text=True))
+        workspace_members = set(metadata['workspace_members'])
+        local_packages = [package for package in metadata['packages'] if package['source'] is None]
+        if not local_packages:
+            raise ValueError('cargo metadata contains no local packages to invalidate')
+
+        workspace_specs = sorted([
+            f"{p['name']}@{p['version']}" for p in local_packages if p['id'] in workspace_members
+        ])
+
+        current_package_digests = {}
+        for package in local_packages:
+            spec = f"{package['name']}@{package['version']}"
+            directory = Path(package['manifest_path']).parent
+            content = source_digest(root, [directory.relative_to(root).as_posix()])
+            current_package_digests[spec] = content
+
+        previous_packages = dict(previous_success.get('packages', {}))
+        changed_packages = []
+        for package in local_packages:
+            spec = f"{package['name']}@{package['version']}"
+            content = current_package_digests[spec]
+            prev_content = previous_packages.get(spec)
+            if prev_content is None and package['id'] not in workspace_members:
+                for other_k, other_v in last_success.items():
+                    o_cfg, o_env, _, _ = parse_scope_selectors(other_k)
+                    if o_cfg == current_configuration and o_env == current_env_target:
+                        cand = other_v.get('packages', {}).get(spec)
+                        if cand is not None:
+                            prev_content = cand
+                            break
+                if prev_content is None and spec in attempted_packages:
+                    prev_content = attempted_packages[spec]
+            if prev_content != content:
+                changed_packages.append(spec)
+
+        attempted_packages.update(current_package_digests)
+
+        packages_to_clean = []
+        if needs_clean:
+            dirty_to_clean = set(changed_packages)
+            for dirty_spec in prior_dirty:
+                if any(f"{p['name']}@{p['version']}" == dirty_spec for p in local_packages):
+                    dirty_to_clean.add(dirty_spec)
+
+            if not dirty_to_clean:
+                packages_to_clean = list(workspace_specs)
+            else:
+                packages_to_clean = sorted(dirty_to_clean)
+
+            if not packages_to_clean:
                 raise ValueError('cargo metadata contains no local packages to invalidate')
-            package_digests = {}
-            packages = []
-            for package in local:
-                spec = f"{package['name']}@{package['version']}"
-                directory = Path(package['manifest_path']).parent
-                content = source_digest(root, [directory.relative_to(root).as_posix()])
-                package_digests[spec] = content
-                if previous.get('packages', {}).get(spec) != content:
-                    packages.append(spec)
-            if not packages:
-                packages = [
-                    f"{package['name']}@{package['version']}"
-                    for package in local if package['id'] in workspace
-                ]
-            packages.sort()
-            if not packages:
-                raise ValueError('cargo metadata contains no local packages to invalidate')
+
+        attempt_dirty = sorted(set(packages_to_clean) | set(workspace_specs))
+        dirty_by_scope[scope] = attempt_dirty
+
+        atomic_write_json(journal_file, {
+            'version': 1,
+            'last_success': last_success,
+            'attempted_packages': attempted_packages,
+            'dirty_by_scope': dirty_by_scope,
+        })
+
+        if needs_clean:
             clean = ['cargo', 'clean', '--target-dir', str(target), *selectors]
-            for package in packages:
+            for package in packages_to_clean:
                 clean.extend(['-p', package])
             subprocess.run(clean, check=True)
+
         subprocess.run(['cargo', *arguments], check=True)
-        scopes = {key: value for key, value in scopes.items() if value.get('source') == current}
-        scopes[scope] = {'source': current, 'packages': package_digests}
-        marker.write_text(json.dumps({'scopes': scopes}))
+
+        dirty_by_scope = {k: v for k, v in dirty_by_scope.items() if not scope_covers(scope, k)}
+
+        last_success = {key: value for key, value in last_success.items() if value.get('source') == current}
+        last_success[scope] = {
+            'source': current,
+            'packages': current_package_digests,
+            'workspace': workspace_specs,
+        }
+
+        atomic_write_json(marker, {'scopes': last_success})
+
+        if not dirty_by_scope:
+            journal_file.unlink(missing_ok=True)
+        else:
+            atomic_write_json(journal_file, {
+                'version': 1,
+                'last_success': last_success,
+                'attempted_packages': attempted_packages,
+                'dirty_by_scope': dirty_by_scope,
+            })
 
 
 if __name__ == '__main__':

@@ -81,6 +81,7 @@ export const SUBMODULE_COPY = {
   removeConfirmCancel: 'Cancel',
   removeConfirmConfirm: 'Remove submodule',
   subtreesHeading: 'Subtrees',
+  subtreesLoading: 'Loading subtree history…',
   subtreesEmpty: 'No subtree history detected.',
   subtreeSplit: 'Split commit',
   subtreeLastSync: 'Last synced commit',
@@ -212,7 +213,10 @@ export const SUBMODULE_MAX_NAME_LENGTH = 1024
 export const SUBMODULE_MAX_BRANCH_LENGTH = 1024
 export const SUBMODULE_CANCELLATION_REASON = 'requestedByUser' satisfies JobCancellationReason
 export const SUBMODULE_OPENABLE_CHECKOUT = 'available' satisfies SubmoduleCheckout['kind']
-export const SUBMODULE_ABSENT_PRESENCE = 'missing' satisfies SubmodulePresence['kind']
+// see NGG-193: git clone leaves a gitlink `empty`, never `missing`.
+export const SUBMODULE_UNINITIALIZED_PRESENCE_KINDS: ReadonlySet<SubmodulePresence['kind']> = new Set([
+  'missing', 'empty', 'notARepository',
+] satisfies SubmodulePresence['kind'][])
 
 export const SUBTREE_LIST_JOB_PREFIX = 'submodules-subtrees-'
 export const SUBTREE_MAX_ENTRIES = 512

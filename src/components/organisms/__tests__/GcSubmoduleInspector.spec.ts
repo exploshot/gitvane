@@ -252,11 +252,18 @@ describe('submodule inspector', () => {
     expect(wrapper.emitted('open')).toBeUndefined()
   })
 
-  it('offers init only for an absent submodule', () => {
-    const present = render({ entry: entry({ presence: { kind: 'present' } }) })
-    expect(hook(present, 'action-init').exists()).toBe(false)
-    const missing = render({ entry: entry({ presence: { kind: 'missing' } }) })
-    expect(hook(missing, 'action-init').exists()).toBe(true)
+  it.each([
+    ['missing', { kind: 'missing' } as const],
+    ['empty', { kind: 'empty' } as const],
+    ['notARepository', { kind: 'notARepository' } as const],
+  ] as const)('offers init for an uninitialized %s submodule', (_case, presence) => {
+    const wrapper = render({ entry: entry({ presence }) })
+    expect(hook(wrapper, 'action-init').exists()).toBe(true)
+  })
+
+  it('withholds init for an initialized submodule', () => {
+    const wrapper = render({ entry: entry({ presence: { kind: 'present' } }) })
+    expect(hook(wrapper, 'action-init').exists()).toBe(false)
   })
 
   it('emits sync-url and update with no confirmation', async () => {
@@ -326,5 +333,13 @@ describe('submodule inspector', () => {
     const wrapper = render({ subtreeError: { code: 'git', message: 'Subtree scan failed' } })
     expect(hook(wrapper, 'subtree-error').text()).toBe('Subtree scan failed')
     expect(hook(wrapper, 'subtrees-empty').exists()).toBe(false)
+    expect(hook(wrapper, 'subtrees-loading').exists()).toBe(false)
+  })
+
+  it.each(['loading', 'idle'] as const)('shows a loading state while the subtree listing is %s', (subtreeState) => {
+    const wrapper = render({ subtreeState, subtrees: [subtreeEntry()] })
+    expect(hook(wrapper, 'subtrees-loading').text()).toBe(SUBMODULE_COPY.subtreesLoading)
+    expect(hook(wrapper, 'subtrees-empty').exists()).toBe(false)
+    expect(wrapper.findAll('[data-ui="submodule-inspector.subtree"]')).toHaveLength(0)
   })
 })

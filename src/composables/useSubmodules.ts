@@ -448,10 +448,13 @@ export function useSubmodules() {
       return false
     }
     if (isActionPending(path)) return false
+    const context = scope()
+    const current = () => !disposed && context === scope()
     setActionPending(path, true)
     actionError.value = null
     try {
       const result = await action(repoPath, path)
+      if (!current()) return false
       if (result.status === 'error') {
         actionError.value = result.error
         return false
@@ -459,10 +462,11 @@ export function useSubmodules() {
       await reload()
       return true
     } catch (reason: unknown) {
+      if (!current()) return false
       actionError.value = submoduleError(reason)
       return false
     } finally {
-      setActionPending(path, false)
+      if (current()) setActionPending(path, false)
     }
   }
 

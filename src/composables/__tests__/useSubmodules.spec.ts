@@ -480,6 +480,20 @@ describe('submodule actions', () => {
     await first
   })
 
+  it('drops a stale action result after a repository switch', async () => {
+    const { store, submodules } = setup()
+    const pending = deferred<Result<null, IpcError>>()
+    initSubmodule.mockReturnValueOnce(pending.promise)
+    const call = submodules.initSubmodule(PATH)
+    expect(submodules.isActionPending(PATH)).toBe(true)
+    store.$patch({ repoPath: '/other-repo' })
+    pending.resolve({ status: 'error', error: { code: 'git', message: 'Init refused' } })
+    const succeeded = await call
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value).toBeNull()
+    expect(submodules.isActionPending(PATH)).toBe(false)
+  })
+
   it('refuses an action when no repository is open', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)

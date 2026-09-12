@@ -8,7 +8,7 @@ import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 
 const mocks = vi.hoisted(() => ({ subscribe: vi.fn(), acknowledge: vi.fn(), register: vi.fn(), close: vi.fn(), channels: [] as { onmessage: (value: unknown) => void }[] }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, Channel: class {
-  onmessage = (_value: unknown) => undefined
+  onmessage = () => undefined
   constructor() { mocks.channels.push(this) }
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands: {

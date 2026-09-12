@@ -19,7 +19,9 @@ fn lease_control_has_no_caller_path_authority_and_break_response_matches_exact_i
         serde_json::from_value::<LeaseControlOperation>(json!({"kind":"list"})).unwrap(),
         list
     );
-    let listed = LeaseControlResult::Listed { leases: RemoteLeaseList::try_from(vec![]).unwrap() };
+    let listed = LeaseControlResult::Listed {
+        leases: RemoteLeaseList::try_from(Vec::<shared_types::AgentWorktreeLease>::new()).unwrap(),
+    };
     assert!(listed.matches(&list));
 
     let operation: LeaseControlOperation =

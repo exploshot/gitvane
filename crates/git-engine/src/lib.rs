@@ -23,6 +23,7 @@ mod repository;
 mod reset;
 mod revert;
 mod staging;
+mod stash;
 mod status;
 mod submodules;
 mod subtrees;
@@ -76,6 +77,7 @@ pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{revert_commit, revert_commit_consequence};
 pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
+pub use stash::{apply_stash, drop_stash, list_stashes, pop_stash, save_stash};
 pub use status::get_repository_status;
 pub use submodules::{
     init_submodule, inspect_submodule, list_submodules, remove_submodule, sync_submodule_url,

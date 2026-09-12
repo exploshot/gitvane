@@ -4,6 +4,7 @@ pub mod remote_protocol;
 pub mod repository_configuration;
 pub mod review_anchor;
 pub mod stack;
+pub mod stash;
 pub mod submodule;
 pub mod subtree;
 
@@ -13,6 +14,7 @@ pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
 pub use stack::StackRejection;
+pub use stash::StashMutationRefusal;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
@@ -286,6 +288,9 @@ pub enum Error {
 
     #[error("submodule removal at '{path}' refused: {reason}")]
     SubmoduleRemovalRefused { path: String, reason: SubmoduleRemovalRefusal },
+
+    #[error("stash {operation} refused: {reason}")]
+    StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

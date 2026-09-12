@@ -1,0 +1,162 @@
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::rc::Rc;
+
+use git2::build::CheckoutBuilder;
+use git2::{
+    CheckoutNotificationType, ErrorCode, Repository, StashApplyOptions, StashFlags, StatusOptions,
+};
+use shared_errors::{Error, StashMutationRefusal};
+use shared_types::{
+    StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest,
+};
+
+use crate::repository::{git_err, open_repository};
+
+const SAVE_OPERATION: &str = "save_stash";
+const APPLY_OPERATION: &str = "apply_stash";
+const POP_OPERATION: &str = "pop_stash";
+const DROP_OPERATION: &str = "drop_stash";
+const NEWEST_STASH_MISSING: &str = "no stash entry found after a successful save";
+
+pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
+    let mut repository = open_repository(repo_path)?;
+    require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
+    let signature = repository
+        .signature()
+        .map_err(|_| refused(SAVE_OPERATION, StashMutationRefusal::MissingIdentity))?;
+
+    let mut flags = StashFlags::DEFAULT;
+    if request.include_untracked {
+        flags |= StashFlags::INCLUDE_UNTRACKED;
+    }
+    if request.keep_index {
+        flags |= StashFlags::KEEP_INDEX;
+    }
+    repository
+        .stash_save2(&signature, request.message.as_deref(), Some(flags))
+        .map_err(|err| git_err(SAVE_OPERATION, err))?;
+
+    newest_entry(SAVE_OPERATION, repo_path)
+}
+
+pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<StashListing, Error> {
+    let mut repository = open_repository(repo_path)?;
+    require_stash_index(APPLY_OPERATION, &mut repository, request.index)?;
+    let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
+    let mut options = apply_options(Rc::clone(&conflicts), request.reinstate_index);
+    match repository.stash_apply(request.index, Some(&mut options)) {
+        Ok(()) => {}
+        Err(err) if err.code() == ErrorCode::Conflict => {
+            return Err(conflict_refusal(APPLY_OPERATION, &conflicts));
+        }
+        Err(err) => return Err(git_err(APPLY_OPERATION, err)),
+    }
+    drop(repository);
+    crate::stash::list_stashes(repo_path)
+}
+
+pub fn pop_stash(repo_path: &str, request: &StashPopRequest) -> Result<StashListing, Error> {
+    let mut repository = open_repository(repo_path)?;
+    require_stash_index(POP_OPERATION, &mut repository, request.index)?;
+    let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
+    let mut options = apply_options(Rc::clone(&conflicts), request.reinstate_index);
+    match repository.stash_pop(request.index, Some(&mut options)) {
+        Ok(()) => {}
+        Err(err) if err.code() == ErrorCode::Conflict => {
+            return Err(conflict_refusal(POP_OPERATION, &conflicts));
+        }
+        Err(err) => return Err(git_err(POP_OPERATION, err)),
+    }
+    drop(repository);
+    crate::stash::list_stashes(repo_path)
+}
+
+pub fn drop_stash(repo_path: &str, request: &StashDropRequest) -> Result<StashListing, Error> {
+    let mut repository = open_repository(repo_path)?;
+    require_stash_index(DROP_OPERATION, &mut repository, request.index)?;
+    repository.stash_drop(request.index).map_err(|err| git_err(DROP_OPERATION, err))?;
+    drop(repository);
+    crate::stash::list_stashes(repo_path)
+}
+
+fn refused(operation: &'static str, reason: StashMutationRefusal) -> Error {
+    Error::StashMutationRefused { operation, reason }
+}
+
+fn conflict_refusal(operation: &'static str, conflicts: &Rc<RefCell<BTreeSet<String>>>) -> Error {
+    let paths = conflicts.borrow().iter().cloned().collect();
+    refused(operation, StashMutationRefusal::ConflictsOnApply { paths })
+}
+
+fn apply_options(
+    conflicts: Rc<RefCell<BTreeSet<String>>>,
+    reinstate_index: bool,
+) -> StashApplyOptions<'static> {
+    let mut checkout = CheckoutBuilder::new();
+    checkout.safe();
+    checkout.notify_on(CheckoutNotificationType::CONFLICT);
+    checkout.notify(move |_kind, path, _baseline, _target, _workdir| {
+        if let Some(path) = path.and_then(Path::to_str) {
+            conflicts.borrow_mut().insert(path.to_string());
+        }
+        true
+    });
+    let mut options = StashApplyOptions::new();
+    options.checkout_options(checkout);
+    if reinstate_index {
+        options.reinstantiate_index();
+    }
+    options
+}
+
+fn require_local_changes(
+    operation: &'static str,
+    repo: &Repository,
+    include_untracked: bool,
+) -> Result<(), Error> {
+    let mut status_options = StatusOptions::new();
+    status_options
+        .include_untracked(include_untracked)
+        .recurse_untracked_dirs(include_untracked)
+        .include_ignored(false);
+    let statuses =
+        repo.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
+    if statuses.is_empty() {
+        return Err(refused(operation, StashMutationRefusal::NoLocalChanges));
+    }
+    Ok(())
+}
+
+fn stash_count(operation: &'static str, repo: &mut Repository) -> Result<usize, Error> {
+    let mut count = 0usize;
+    repo.stash_foreach(|_, _, _| {
+        count += 1;
+        true
+    })
+    .map_err(|err| git_err(operation, err))?;
+    Ok(count)
+}
+
+fn require_stash_index(
+    operation: &'static str,
+    repo: &mut Repository,
+    index: usize,
+) -> Result<(), Error> {
+    let count = stash_count(operation, repo)?;
+    if index >= count {
+        return Err(refused(operation, StashMutationRefusal::IndexOutOfRange { index, count }));
+    }
+    Ok(())
+}
+
+fn newest_entry(operation: &'static str, repo_path: &str) -> Result<StashEntry, Error> {
+    let listing = crate::stash::list_stashes(repo_path)?;
+    listing
+        .entries
+        .into_iter()
+        .find(|entry| entry.index == 0)
+        .ok_or_else(|| Error::Git { operation, detail: NEWEST_STASH_MISSING.to_string() })
+}

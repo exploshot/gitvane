@@ -19,7 +19,8 @@ use shared_types::{
     MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
     PullRequest, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
     RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
-    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity,
+    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
+    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
     SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
     SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
@@ -1090,6 +1091,63 @@ pub async fn pull_subtree(
     run_repository_mutation(repo_path, MutationOperation::PullSubtree { request }, None)
         .await?
         .into_pull_subtree()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_stashes(repo_path: String, job: JobId) -> Result<StashListing, IpcError> {
+    run_repository_read(repo_path, ReadOperation::Stashes {}, ReadServices::default(), Some(job))
+        .await?
+        .into_list_stashes()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_stash(
+    repo_path: String,
+    request: StashSaveRequest,
+) -> Result<StashEntry, IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::SaveStash { request }, None)
+        .await?
+        .into_save_stash()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_stash(
+    repo_path: String,
+    request: StashApplyRequest,
+) -> Result<StashListing, IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::ApplyStash { request }, None)
+        .await?
+        .into_apply_stash()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn pop_stash(
+    repo_path: String,
+    request: StashPopRequest,
+) -> Result<StashListing, IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::PopStash { request }, None)
+        .await?
+        .into_pop_stash()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn drop_stash(
+    repo_path: String,
+    request: StashDropRequest,
+) -> Result<StashListing, IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::DropStash { request }, None)
+        .await?
+        .into_drop_stash()
         .map_err(IpcError::from)
 }
 

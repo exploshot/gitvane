@@ -78,6 +78,13 @@ pub mod subtree;
 
 pub use subtree::{SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest};
 
+pub mod stash;
+
+pub use stash::{
+    StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest,
+};
+
 pub mod durable;
 
 pub use durable::{

@@ -14,6 +14,10 @@ use shared_types::{
     HistoryEdit, RebaseExecution, ResetRequest, RevertRequest, TagCreateOutcome, TagCreateRequest,
 };
 use shared_types::{
+    StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest,
+};
+use shared_types::{
     SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, Worktree, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState,
 };
@@ -70,6 +74,11 @@ pub enum MutationOperation {
 
     AddSubtree { request: SubtreeAddRequest },
     PullSubtree { request: SubtreePullRequest },
+
+    SaveStash { request: StashSaveRequest },
+    ApplyStash { request: StashApplyRequest },
+    PopStash { request: StashPopRequest },
+    DropStash { request: StashDropRequest },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +122,11 @@ pub enum MutationResult {
 
     AddSubtree(SubtreeEntry),
     PullSubtree(SubtreeEntry),
+
+    SaveStash(StashEntry),
+    ApplyStash(StashListing),
+    PopStash(StashListing),
+    DropStash(StashListing),
 }
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
@@ -157,6 +171,10 @@ impl MutationOperation {
             Self::RemoveSubmodule { .. } => "remove_submodule",
             Self::AddSubtree { .. } => "add_subtree",
             Self::PullSubtree { .. } => "pull_subtree",
+            Self::SaveStash { .. } => "save_stash",
+            Self::ApplyStash { .. } => "apply_stash",
+            Self::PopStash { .. } => "pop_stash",
+            Self::DropStash { .. } => "drop_stash",
         }
     }
 }
@@ -309,6 +327,10 @@ impl MutationResult {
                 | (Self::RemoveSubmodule(_), MutationOperation::RemoveSubmodule { .. })
                 | (Self::AddSubtree(_), MutationOperation::AddSubtree { .. })
                 | (Self::PullSubtree(_), MutationOperation::PullSubtree { .. })
+                | (Self::SaveStash(_), MutationOperation::SaveStash { .. })
+                | (Self::ApplyStash(_), MutationOperation::ApplyStash { .. })
+                | (Self::PopStash(_), MutationOperation::PopStash { .. })
+                | (Self::DropStash(_), MutationOperation::DropStash { .. })
         )
     }
     pub fn into_stage_file(self) -> Result<(), Error> {
@@ -404,6 +426,30 @@ impl MutationResult {
     pub fn into_pull_subtree(self) -> Result<SubtreeEntry, Error> {
         match self {
             Self::PullSubtree(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_save_stash(self) -> Result<StashEntry, Error> {
+        match self {
+            Self::SaveStash(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_apply_stash(self) -> Result<StashListing, Error> {
+        match self {
+            Self::ApplyStash(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_pop_stash(self) -> Result<StashListing, Error> {
+        match self {
+            Self::PopStash(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_drop_stash(self) -> Result<StashListing, Error> {
+        match self {
+            Self::DropStash(value) => Ok(value),
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
@@ -650,5 +696,17 @@ fn dispatch_mutation(
             request.squash,
         )
         .map(MutationResult::PullSubtree),
+        MutationOperation::SaveStash { request } => {
+            git_engine::save_stash(path, &request).map(MutationResult::SaveStash)
+        }
+        MutationOperation::ApplyStash { request } => {
+            git_engine::apply_stash(path, &request).map(MutationResult::ApplyStash)
+        }
+        MutationOperation::PopStash { request } => {
+            git_engine::pop_stash(path, &request).map(MutationResult::PopStash)
+        }
+        MutationOperation::DropStash { request } => {
+            git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
+        }
     }
 }

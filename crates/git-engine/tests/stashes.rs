@@ -1,0 +1,242 @@
+use std::path::Path;
+use std::sync::Once;
+
+use git2::{ConfigLevel, Repository, Signature};
+use shared_errors::{Error, StashMutationRefusal};
+use shared_types::{StashApplyRequest, StashDropRequest, StashPopRequest, StashSaveRequest};
+
+const AUTHOR_NAME: &str = "Test Author";
+const AUTHOR_EMAIL: &str = "author@example.test";
+const HEAD_REF: &str = "HEAD";
+const README_FILE: &str = "README.md";
+const README_BODY: &str = "root\n";
+const UNTRACKED_FILE: &str = "untracked.txt";
+const UNTRACKED_BODY: &str = "untracked\n";
+const STASH_BODY: &str = "stash content\n";
+const WORKTREE_BODY: &str = "worktree content\n";
+const NO_CONFIG_SEARCH_PATH: &str = "";
+
+static ISOLATE_CONFIG: Once = Once::new();
+
+fn isolate_ambient_git_config() {
+    ISOLATE_CONFIG.call_once(|| {
+        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
+            unsafe {
+                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
+            }
+        }
+    });
+}
+
+fn signature() -> Signature<'static> {
+    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
+}
+
+fn commit(repository: &Repository, message: &str) -> git2::Oid {
+    let mut index = repository.index().unwrap();
+    index.read(true).unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = repository.find_tree(tree_oid).unwrap();
+    let author = signature();
+    let parents = match repository.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
+    repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+}
+
+fn write_file(root: &Path, relative: &str, body: &str) {
+    let target = root.join(relative);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(target, body).unwrap();
+}
+
+fn configure_identity(repository: &Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", AUTHOR_NAME).unwrap();
+    config.set_str("user.email", AUTHOR_EMAIL).unwrap();
+}
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    repository: Repository,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        isolate_ambient_git_config();
+        let directory = tempfile::tempdir().unwrap();
+        let repository = Repository::init(directory.path()).unwrap();
+        configure_identity(&repository);
+        write_file(directory.path(), README_FILE, README_BODY);
+        let mut index = repository.index().unwrap();
+        index.add_path(Path::new(README_FILE)).unwrap();
+        index.write().unwrap();
+        let fixture = Self { directory, repository };
+        commit(&fixture.repository, "root commit");
+        fixture
+    }
+
+    fn path_argument(&self) -> String {
+        self.directory.path().to_string_lossy().to_string()
+    }
+
+    fn overwrite_readme(&self, body: &str) {
+        write_file(self.directory.path(), README_FILE, body);
+    }
+
+    fn read_readme(&self) -> String {
+        std::fs::read_to_string(self.directory.path().join(README_FILE)).unwrap()
+    }
+
+    fn add_untracked_file(&self) {
+        write_file(self.directory.path(), UNTRACKED_FILE, UNTRACKED_BODY);
+    }
+
+    fn untracked_file_exists(&self) -> bool {
+        self.directory.path().join(UNTRACKED_FILE).exists()
+    }
+
+    fn head_oid(&self) -> git2::Oid {
+        self.repository.head().unwrap().peel_to_commit().unwrap().id()
+    }
+}
+
+fn save_request() -> StashSaveRequest {
+    StashSaveRequest { message: None, include_untracked: false, keep_index: false }
+}
+
+#[test]
+fn save_stash_lists_the_new_entry() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(STASH_BODY);
+
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    assert_eq!(entry.index, 0);
+    assert!(entry.branch_name.is_some(), "expected a branch name derived from the stash message");
+    assert_eq!(fixture.read_readme(), README_BODY, "working tree must revert to HEAD after stash");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].oid, entry.oid);
+}
+
+#[test]
+fn save_stash_with_untracked_removes_new_files() {
+    let fixture = Fixture::new();
+    fixture.add_untracked_file();
+
+    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+    git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
+
+    assert!(!fixture.untracked_file_exists(), "untracked file must be stashed away");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+}
+
+#[test]
+fn apply_stash_restores_changes_and_keeps_entry() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(STASH_BODY);
+    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    let request = StashApplyRequest { index: 0, reinstate_index: false };
+    let listing = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap();
+
+    assert_eq!(fixture.read_readme(), STASH_BODY);
+    assert_eq!(listing.entries.len(), 1, "apply must not drop the stash entry");
+}
+
+#[test]
+fn pop_stash_restores_changes_and_removes_entry() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(STASH_BODY);
+    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    let request = StashPopRequest { index: 0, reinstate_index: false };
+    let listing = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap();
+
+    assert_eq!(fixture.read_readme(), STASH_BODY);
+    assert!(listing.entries.is_empty(), "pop must remove the stash entry");
+}
+
+#[test]
+fn drop_stash_removes_entry_without_touching_worktree() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(STASH_BODY);
+    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    let request = StashDropRequest { index: 0 };
+    let listing = git_engine::drop_stash(&fixture.path_argument(), &request).unwrap();
+
+    assert!(listing.entries.is_empty());
+    assert_eq!(fixture.read_readme(), README_BODY, "drop must not touch the working tree");
+}
+
+#[test]
+fn apply_stash_rejects_out_of_range_index() {
+    let fixture = Fixture::new();
+
+    let request = StashApplyRequest { index: 3, reinstate_index: false };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::StashMutationRefused {
+                reason: StashMutationRefusal::IndexOutOfRange { index: 3, count: 0 },
+                ..
+            }
+        ),
+        "expected IndexOutOfRange, got {error:?}"
+    );
+}
+
+#[test]
+fn save_stash_rejects_when_nothing_to_stash() {
+    let fixture = Fixture::new();
+
+    let error = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::StashMutationRefused { reason: StashMutationRefusal::NoLocalChanges, .. }
+        ),
+        "expected NoLocalChanges, got {error:?}"
+    );
+}
+
+#[test]
+fn apply_stash_conflict_leaves_head_and_worktree_unchanged() {
+    let fixture = Fixture::new();
+    let head_before = fixture.head_oid();
+
+    fixture.overwrite_readme(STASH_BODY);
+    git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    fixture.overwrite_readme(WORKTREE_BODY);
+
+    let request = StashApplyRequest { index: 0, reinstate_index: false };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert!(paths.iter().any(|path| path == README_FILE), "paths were {paths:?}");
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    assert_eq!(fixture.read_readme(), WORKTREE_BODY, "worktree must be untouched on conflict");
+    assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
+}

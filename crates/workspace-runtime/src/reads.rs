@@ -1,3 +1,4 @@
+use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::{CommitIdentity, DestructiveOperation, OperationConsequence};
 use shared_types::{CommitRange, HistoryIndexStatus, RemoteEntry};
@@ -50,6 +51,7 @@ pub enum ReadOperation {
     Submodules {},
     SubmoduleInspection { submodule_path: String },
     Subtrees {},
+    Stashes {},
 
     CommitIdentity {},
     DestructivePreview { operation: DestructiveOperation },
@@ -85,6 +87,7 @@ pub enum ReadResult {
     Submodules(SubmoduleListing),
     SubmoduleInspection(SubmoduleInspection),
     Subtrees(SubtreeListing),
+    Stashes(StashListing),
 
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
@@ -125,6 +128,7 @@ impl ReadOperation {
             Self::Submodules { .. } => "list_submodules",
             Self::SubmoduleInspection { .. } => "inspect_submodule",
             Self::Subtrees { .. } => "list_subtrees",
+            Self::Stashes { .. } => "list_stashes",
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::CommitGraph { .. } => "get_commit_graph",
@@ -157,6 +161,7 @@ impl ReadOperation {
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::HeavyRead,
+            Self::Stashes { .. } => GitOperationKind::Read,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
@@ -261,6 +266,12 @@ impl ReadResult {
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
+    pub fn into_list_stashes(self) -> Result<StashListing, Error> {
+        match self {
+            Self::Stashes(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
 
     pub fn into_get_commit_identity(self) -> Result<Option<CommitIdentity>, Error> {
         match self {
@@ -292,6 +303,7 @@ impl ReadResult {
                 | (Self::Submodules(_), ReadOperation::Submodules { .. })
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
+                | (Self::Stashes(_), ReadOperation::Stashes { .. })
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
@@ -602,6 +614,7 @@ fn dispatch_read(
         ReadOperation::Subtrees {} => {
             git_engine::list_subtrees(path, checkpoint).map(ReadResult::Subtrees)
         }
+        ReadOperation::Stashes {} => git_engine::list_stashes(path).map(ReadResult::Stashes),
 
         ReadOperation::CommitIdentity {} => {
             git_engine::get_commit_identity(path).map(ReadResult::CommitIdentity)

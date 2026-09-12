@@ -35,8 +35,6 @@ const MAX_OBJECT_ID_HEX_LEN: usize = 40;
 const REF_UNSAFE_CHARS: [char; 6] = [':', '*', '?', '^', '~', '['];
 const REFS_PREFIX: &str = "refs/";
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
-const ROLLBACK_REFLOG_MESSAGE: &str = "rollback: subtree mutation checkout failed";
-const HEAD_NAME_NOT_UTF8: &str = "HEAD reference name is not valid UTF-8";
 
 pub fn add_subtree(
     repo_path: &str,
@@ -67,15 +65,13 @@ pub fn add_subtree(
     let mainline_oid = if squash { None } else { Some(head.id()) };
     let message = subtree_message(ADD_SUBJECT_PREFIX, prefix, fetched.id(), mainline_oid, &url);
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
-    let head_ref_name = current_head_ref_name(ADD_OPERATION, &repo)?;
-    let previous_head_oid = head.id();
+    // see NGG-193: checkout before commit; HEAD must stay at the
+    // pre-mutation tree while checking out, or libgit2 treats the
+    // untouched worktree as conflicting with the new baseline.
+    checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix)?;
     let commit_oid = repo
         .commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents)
         .map_err(|err| git_err(ADD_OPERATION, err))?;
-    if let Err(checkout_err) = checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix) {
-        rollback_head(ADD_OPERATION, &repo, &head_ref_name, previous_head_oid)?;
-        return Err(checkout_err);
-    }
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -143,15 +139,11 @@ pub fn pull_subtree(
     let mainline_oid = if squash { None } else { Some(head.id()) };
     let message = subtree_message(PULL_SUBJECT_PREFIX, prefix, fetched.id(), mainline_oid, &url);
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
-    let head_ref_name = current_head_ref_name(PULL_OPERATION, &repo)?;
-    let previous_head_oid = head.id();
+    // see NGG-193: checkout before commit, same reasoning as add_subtree.
+    checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix)?;
     let commit_oid = repo
         .commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
         .map_err(|err| git_err(PULL_OPERATION, err))?;
-    if let Err(checkout_err) = checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix) {
-        rollback_head(PULL_OPERATION, &repo, &head_ref_name, previous_head_oid)?;
-        return Err(checkout_err);
-    }
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -491,24 +483,6 @@ fn resolve_previous_split_tree<'repo>(
         }
         Err(err) => Err(git_err(operation, err)),
     }
-}
-
-fn current_head_ref_name(operation: &'static str, repo: &Repository) -> Result<String, Error> {
-    let head = repo.head().map_err(|err| git_err(operation, err))?;
-    head.name()
-        .map(str::to_string)
-        .map_err(|_| Error::Git { operation, detail: HEAD_NAME_NOT_UTF8.to_string() })
-}
-
-fn rollback_head(
-    operation: &'static str,
-    repo: &Repository,
-    head_ref_name: &str,
-    previous_oid: Oid,
-) -> Result<(), Error> {
-    repo.reference(head_ref_name, previous_oid, true, ROLLBACK_REFLOG_MESSAGE)
-        .map(|_| ())
-        .map_err(|err| git_err(operation, err))
 }
 
 fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {

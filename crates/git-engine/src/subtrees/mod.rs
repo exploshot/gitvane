@@ -50,25 +50,36 @@ where
     walk.push(head_oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
 
     let mut entries: BTreeMap<String, SubtreeEntry> = BTreeMap::new();
+    let mut skipped_malformed_trailers: usize = 0;
     for step in walk.take(MAX_SUBTREE_WALK_COMMITS) {
         checkpoint()?;
         let oid = step.map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let commit =
             repository.find_commit(oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let commit_oid = oid.to_string();
-        let Ok(message) = std::str::from_utf8(commit.message_bytes()) else {
-            continue;
-        };
-        let Some(parsed) = parse_subtree_trailers(&commit_oid, message)? else {
-            continue;
-        };
-        entries.entry(parsed.prefix.clone()).or_insert(SubtreeEntry {
-            prefix: parsed.prefix,
-            split_commit: parsed.split_commit,
-            mainline_commit: parsed.mainline_commit,
-            remote_hint: None,
-            last_sync_commit: commit_oid,
-        });
+        // see NGG-193: one malformed trailer must not abort the 5,000-commit walk.
+        match parse_subtree_trailers(&commit_oid, commit.message_bytes()) {
+            Ok(Some(parsed)) => {
+                entries.entry(parsed.prefix.clone()).or_insert(SubtreeEntry {
+                    prefix: parsed.prefix,
+                    split_commit: parsed.split_commit,
+                    mainline_commit: parsed.mainline_commit,
+                    remote_hint: None,
+                    last_sync_commit: commit_oid,
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                skipped_malformed_trailers += 1;
+                eprintln!("subtree discovery: skipping malformed trailer at {commit_oid}: {error}");
+            }
+        }
+    }
+    if skipped_malformed_trailers > 0 {
+        eprintln!(
+            "subtree discovery: skipped {skipped_malformed_trailers} \
+             commit(s) with malformed git-subtree-* trailers"
+        );
     }
 
     Ok(SubtreeListing { entries: entries.into_values().collect() })

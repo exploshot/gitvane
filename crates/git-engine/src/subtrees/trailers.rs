@@ -1,8 +1,8 @@
 use shared_errors::{Error, SubtreeTrailerRejection};
 
-const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
-const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
-const MAINLINE_TRAILER_PREFIX: &str = "git-subtree-mainline:";
+const DIR_TRAILER_PREFIX: &[u8] = b"git-subtree-dir:";
+const SPLIT_TRAILER_PREFIX: &[u8] = b"git-subtree-split:";
+const MAINLINE_TRAILER_PREFIX: &[u8] = b"git-subtree-mainline:";
 const PATH_SEPARATOR: char = '/';
 const CURRENT_COMPONENT: &str = ".";
 const PARENT_COMPONENT: &str = "..";
@@ -13,32 +13,44 @@ pub(super) struct SubtreeTrailers {
     pub(super) mainline_commit: Option<String>,
 }
 
+// see NGG-193: trailer keys are ASCII by construction, so the line/key
+// scan stays byte-wise; only matched values go through lossy decoding.
 pub(super) fn parse_subtree_trailers(
     commit_oid: &str,
-    message: &str,
+    message: &[u8],
 ) -> Result<Option<SubtreeTrailers>, Error> {
-    let mut dir_value: Option<&str> = None;
-    let mut split_value: Option<&str> = None;
-    let mut mainline_value: Option<&str> = None;
-    for line in message.lines() {
-        let trimmed = line.trim();
+    let mut dir_value: Option<String> = None;
+    let mut split_value: Option<String> = None;
+    let mut mainline_value: Option<String> = None;
+    for line in message.split(|byte| *byte == b'\n') {
+        let trimmed = line.trim_ascii();
         if let Some(value) = trimmed.strip_prefix(DIR_TRAILER_PREFIX) {
-            dir_value = Some(value.trim());
+            dir_value = Some(decode_trailer_value(value));
         } else if let Some(value) = trimmed.strip_prefix(SPLIT_TRAILER_PREFIX) {
-            split_value = Some(value.trim());
+            split_value = Some(decode_trailer_value(value));
         } else if let Some(value) = trimmed.strip_prefix(MAINLINE_TRAILER_PREFIX) {
-            mainline_value = Some(value.trim());
+            mainline_value = Some(decode_trailer_value(value));
         }
     }
     let Some(dir_value) = dir_value else {
         return Ok(None);
     };
-    let prefix = validate_prefix(commit_oid, dir_value)?;
-    let split_commit =
-        validate_oid(commit_oid, split_value, SubtreeTrailerRejection::SplitCommitInvalid)?;
-    let mainline_commit =
-        validate_oid(commit_oid, mainline_value, SubtreeTrailerRejection::MainlineCommitInvalid)?;
+    let prefix = validate_prefix(commit_oid, &dir_value)?;
+    let split_commit = validate_oid(
+        commit_oid,
+        split_value.as_deref(),
+        SubtreeTrailerRejection::SplitCommitInvalid,
+    )?;
+    let mainline_commit = validate_oid(
+        commit_oid,
+        mainline_value.as_deref(),
+        SubtreeTrailerRejection::MainlineCommitInvalid,
+    )?;
     Ok(Some(SubtreeTrailers { prefix, split_commit, mainline_commit }))
+}
+
+fn decode_trailer_value(value: &[u8]) -> String {
+    String::from_utf8_lossy(value.trim_ascii()).into_owned()
 }
 
 fn validate_prefix(commit_oid: &str, value: &str) -> Result<String, Error> {

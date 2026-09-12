@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Once;
 
 use git2::{ConfigLevel, Oid, Repository, Signature};
-use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
+use shared_errors::{Error, SubtreeMutationRefusal};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -153,31 +153,37 @@ fn discovers_prefixes_from_add_and_pull_trailers_in_recency_order() {
 }
 
 #[test]
-fn malformed_split_trailer_is_a_typed_error_not_a_silent_skip() {
+fn malformed_split_trailer_is_skipped_and_walk_continues() {
     let fixture = Fixture::new();
-    fixture.commit_with_message("root commit");
+    let root_oid = fixture.commit_with_message("root commit");
+
     fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
-    fixture.commit_with_message(
-        "Add 'vendor/lib-a/' from commit\n\n\
+    let split_a = split_oid(0xAA);
+    fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}'\n\n\
          git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    ));
+
+    fixture.add_file_under("vendor/lib-b", "b.txt", "b\n");
+    fixture.commit_with_message(
+        "Add 'vendor/lib-b/' from commit\n\n\
+         git-subtree-dir: vendor/lib-b\n\
          git-subtree-split: not-a-valid-oid\n",
     );
 
-    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            Error::SubtreeTrailerMalformed {
-                reason: SubtreeTrailerRejection::SplitCommitInvalid,
-                ..
-            }
-        ),
-        "expected a typed SplitCommitInvalid rejection, got {error:?}"
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(
+        listing.entries.len(),
+        1,
+        "the malformed trailer commit must be skipped, not fatal to the walk"
     );
+    assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
 }
 
 #[test]
-fn prefix_with_parent_traversal_is_rejected() {
+fn prefix_with_parent_traversal_is_skipped_not_fatal() {
     let fixture = Fixture::new();
     fixture.commit_with_message("root commit");
     fixture.commit_with_message(
@@ -185,21 +191,15 @@ fn prefix_with_parent_traversal_is_rejected() {
          git-subtree-dir: ../outside\n",
     );
 
-    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
     assert!(
-        matches!(
-            error,
-            Error::SubtreeTrailerMalformed {
-                reason: SubtreeTrailerRejection::PrefixEscapesRoot,
-                ..
-            }
-        ),
-        "expected a typed PrefixEscapesRoot rejection, got {error:?}"
+        listing.entries.is_empty(),
+        "a parent-traversal prefix must be skipped, not fatal to the walk"
     );
 }
 
 #[test]
-fn absolute_prefix_is_rejected() {
+fn absolute_prefix_is_skipped_not_fatal() {
     let fixture = Fixture::new();
     fixture.commit_with_message("root commit");
     fixture.commit_with_message(
@@ -207,13 +207,10 @@ fn absolute_prefix_is_rejected() {
          git-subtree-dir: /etc/passwd\n",
     );
 
-    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
     assert!(
-        matches!(
-            error,
-            Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::PrefixAbsolute, .. }
-        ),
-        "expected a typed PrefixAbsolute rejection, got {error:?}"
+        listing.entries.is_empty(),
+        "an absolute prefix must be skipped, not fatal to the walk"
     );
 }
 
@@ -255,6 +252,55 @@ fn non_utf8_commit_message_is_skipped_not_fatal() {
     assert_eq!(listing.entries.len(), 1, "the earlier valid subtree prefix must survive");
     assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
     assert_eq!(listing.entries[0].last_sync_commit, add_a_oid.to_string());
+}
+
+#[test]
+fn latin1_body_with_valid_trailers_is_discovered() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+
+    let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
+    let tree = fixture.repository.find_tree(tree_oid).unwrap();
+    let parent = fixture.repository.find_commit(root_oid).unwrap();
+    let author = signature();
+    let placeholder = "NOTE_PLACEHOLDER";
+    let summary = format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}' {placeholder}\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    );
+    let buffer = fixture
+        .repository
+        .commit_create_buffer(&author, &author, &summary, &tree, &[&parent])
+        .unwrap();
+    let mut bytes = buffer.as_ref().to_vec();
+    let marker = placeholder.as_bytes();
+    let marker_position = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .expect("summary carries the placeholder marker");
+    bytes.splice(marker_position..marker_position + marker.len(), [0xE9]);
+    assert!(
+        std::str::from_utf8(&bytes).is_err(),
+        "fixture population check: the corrupted buffer must not be valid UTF-8"
+    );
+    let corrupt_oid =
+        fixture.repository.odb().unwrap().write(git2::ObjectType::Commit, &bytes).unwrap();
+    let head_name = fixture.repository.head().unwrap().name().unwrap().to_string();
+    fixture.repository.reference(&head_name, corrupt_oid, true, "latin-1 summary").unwrap();
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(
+        listing.entries.len(),
+        1,
+        "a non-UTF-8 body must not hide its ASCII git-subtree-* trailers"
+    );
+    assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+    assert_eq!(listing.entries[0].split_commit.as_deref(), Some(split_a.to_string().as_str()));
+    assert_eq!(listing.entries[0].last_sync_commit, corrupt_oid.to_string());
 }
 
 #[test]

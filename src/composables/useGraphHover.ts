@@ -25,6 +25,39 @@ export function useGraphHover(nodes: Readonly<Ref<readonly Pick<CommitNode, 'sha
   })
   const ancestry = computed(() => traversal.value.members)
   const dimUnrelated = computed(() => traversal.value.complete)
+  const dimmed = computed<ReadonlySet<string>>(() => {
+    const result = new Set<string>()
+    const selected = target.value
+    if (selected === null || !parents.value.has(selected)) return result
+    if (traversal.value.complete) {
+      for (const sha of parents.value.keys()) if (!traversal.value.members?.has(sha)) result.add(sha)
+      return result
+    }
+    const children = new Map<string, string[]>()
+    for (const [sha, links] of parents.value) {
+      for (const parent of links) {
+        if (!parents.value.has(parent)) continue
+        const entries = children.get(parent)
+        if (entries === undefined) children.set(parent, [sha])
+        else entries.push(sha)
+      }
+    }
+    const pending = [selected]
+    const visited = new Set<string>()
+    const queued = new Set([selected])
+    while (pending.length > 0 && visited.size < GRAPH_HOVER_NODE_LIMIT) {
+      const sha = pending.pop()
+      if (sha === undefined || visited.has(sha)) continue
+      visited.add(sha)
+      if (sha !== selected && !traversal.value.members?.has(sha)) result.add(sha)
+      for (const child of children.get(sha) ?? []) {
+        if (queued.has(child)) continue
+        queued.add(child)
+        pending.push(child)
+      }
+    }
+    return result
+  })
   let pendingTarget: string | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   function leave(): void {
@@ -45,5 +78,5 @@ export function useGraphHover(nodes: Readonly<Ref<readonly Pick<CommitNode, 'sha
   }
   watch([context, nodes], leave, { flush: 'sync' })
   onScopeDispose(leave)
-  return { target, ancestry, dimUnrelated, enter, leave }
+  return { target, ancestry, dimUnrelated, dimmed, enter, leave }
 }

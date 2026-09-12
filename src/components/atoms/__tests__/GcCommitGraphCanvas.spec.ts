@@ -225,3 +225,28 @@ it('skips canvas motion for reduced motion and never dims unknown ancestry', asy
   expect(context.globalAlpha).toBe(1)
   expect(frames.size).toBe(0)
 })
+
+it('fades proven descendant nodes and edges while incomplete ancestry stays bright', async () => {
+  const rows: CommitGraphRow[] = [
+    { sha: 'newer', row: 0, lane: 0, edges: [{ parentSha: 'hovered', parentRow: 1, parentLane: 0 }] },
+    { sha: 'hovered', row: 1, lane: 0, edges: [{ parentSha: 'older', parentRow: 2, parentLane: 0 }] },
+    { sha: 'older', row: 2, lane: 0, edges: [] },
+    { sha: 'unknown', row: 3, lane: 1, edges: [] },
+  ]
+  const wrapper = mountCanvas(rows)
+  const nodes: number[] = []
+  const edges: number[] = []
+  context.fill.mockImplementation(() => { nodes.push(context.globalAlpha) })
+  context.stroke.mockImplementation(() => { edges.push(context.globalAlpha) })
+  await wrapper.setProps({ ancestry: new Set(['hovered', 'older']), dimUnrelated: false, dimmedShas: new Set(['newer']) })
+  flushFrames(0)
+  flushFrames(GRAPH_HOVER_TRANSITION_MS)
+  expect(nodes.at(-4)).toBeCloseTo(GRAPH_HOVER_DIM_OPACITY)
+  expect(nodes.slice(-3)).toEqual([1, 1, 1])
+  expect(edges.at(-2)).toBeCloseTo(GRAPH_HOVER_DIM_OPACITY)
+  expect(edges.at(-1)).toBe(1)
+  await wrapper.setProps({ ancestry: null, dimmedShas: new Set() })
+  flushFrames(GRAPH_HOVER_TRANSITION_MS)
+  expect(nodes.slice(-4)).toEqual([1, 1, 1, 1])
+  context.stroke.mockReset()
+})

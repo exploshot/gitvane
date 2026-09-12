@@ -127,3 +127,25 @@ it('does not flash ancestry while crossing rows before the dwell expires', () =>
   expect(hover.target.value).toBeNull()
   scope.stop()
 })
+
+it('dims proven descendants and WIPs when older ancestry leaves the loaded window', () => {
+  const scope = effectScope()
+  const nodes = ref([
+    { sha: 'unknown', parents: ['missing'] },
+    { sha: 'older', parents: ['missing'] },
+    { sha: 'worktree:/topic', parents: ['newer'] },
+    { sha: 'hovered', parents: ['older'] },
+    { sha: 'newer', parents: ['hovered'] },
+  ])
+  const hover = scope.run(() => useGraphHover(nodes, ref('repo')))!
+  hover.enter('hovered')
+  vi.advanceTimersByTime(GRAPH_HOVER_DELAY_MS - 1)
+  expect(hover.dimmed.value.size).toBe(0)
+  vi.advanceTimersByTime(1)
+  expect(hover.dimUnrelated.value).toBe(false)
+  expect(hover.ancestry.value).toEqual(new Set(['hovered', 'older']))
+  expect(hover.dimmed.value).toEqual(new Set(['newer', 'worktree:/topic']))
+  hover.leave()
+  expect(hover.dimmed.value.size).toBe(0)
+  scope.stop()
+})

@@ -574,3 +574,20 @@ it('preserves WIP keyboard inspection and clears hover when the WIP identity is 
   await wrapper.setProps({ worktrees: [{ ...worktree, headOid: commits[1]!.sha }] })
   expect(wrapper.getComponent(GcCommitGraphCanvas).props('ancestry')).toBeNull()
 })
+
+it('dims newer full rows and WIPs without dimming unknown older history', async () => {
+  vi.useFakeTimers()
+  const older = { ...makeCommit(201), parents: ['unloaded'] }
+  const hovered = { ...makeCommit(202), parents: [older.sha] }
+  const newer = { ...makeCommit(203), parents: [hovered.sha] }
+  const unknown = { ...makeCommit(204), parents: ['unloaded'] }
+  const wrapper = mountList([newer, hovered, older, unknown])
+  await wrapper.setProps({ worktrees: [{ path: '/topic', headOid: newer.sha, branchName: 'topic', changeCount: 1, isCurrent: true }] })
+  const rows = wrapper.findAllComponents(GcCommitGraphRow)
+  rows[1]!.vm.$emit('hover', hovered.sha)
+  await vi.advanceTimersByTimeAsync(GRAPH_HOVER_DELAY_MS)
+  expect(rows.map(row => row.props('dimmed'))).toEqual([true, false, false, false])
+  expect(wrapper.getComponent(GcUncommittedRow).props('dimmed')).toBe(true)
+  expect(wrapper.getComponent(GcCommitGraphCanvas).props('dimmedShas')).toEqual(new Set([newer.sha, 'worktree:/topic']))
+  expect(wrapper.getComponent(GcCommitGraphCanvas).props('dimUnrelated')).toBe(false)
+})

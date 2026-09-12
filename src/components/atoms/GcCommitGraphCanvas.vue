@@ -18,6 +18,7 @@ const props = defineProps<{
   laneCount: number
   dimUnrelated?: boolean
   ancestry?: ReadonlySet<string> | null
+  dimmedShas?: ReadonlySet<string>
 }>()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -86,7 +87,9 @@ function draw(): void {
       const key = `${fromX}:${y}:${toX}:${parentY}:${color}:${overflow}`
       if (paintedEdges.has(key)) return
       paintedEdges.add(key)
-      ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || (props.ancestry.has(row.sha) && props.ancestry.has(edge.parentSha)) ? 1 : dimOpacity
+      ctx.globalAlpha = props.dimmedShas !== undefined
+        ? (props.dimmedShas.has(row.sha) || props.dimmedShas.has(edge.parentSha) ? dimOpacity : 1)
+        : props.dimUnrelated === false || props.ancestry == null || (props.ancestry.has(row.sha) && props.ancestry.has(edge.parentSha)) ? 1 : dimOpacity
       ctx.setLineDash(row.worktree ? GRAPH_WIP_DASH : overflow ? COMMIT_GRAPH_OVERFLOW_DASH : [])
       ctx.strokeStyle = color
       ctx.lineWidth = COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX
@@ -105,7 +108,9 @@ function draw(): void {
   ctx.setLineDash([])
   props.rows.forEach((row) => {
     const y = rowY(row.row)
-    ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || props.ancestry.has(row.sha) ? 1 : dimOpacity
+    ctx.globalAlpha = props.dimmedShas !== undefined
+      ? (props.dimmedShas.has(row.sha) ? dimOpacity : 1)
+      : props.dimUnrelated === false || props.ancestry == null || props.ancestry.has(row.sha) ? 1 : dimOpacity
     ctx.fillStyle = laneColor(row.lane)
     ctx.strokeStyle = laneColor(row.lane)
     ctx.setLineDash(row.worktree ? GRAPH_WIP_DASH : [])
@@ -123,9 +128,9 @@ function draw(): void {
   })
 }
 
-watch(() => [props.ancestry, props.dimUnrelated], () => {
+watch(() => [props.ancestry, props.dimUnrelated, props.dimmedShas], () => {
   fadeStart = null
-  fadePending = props.ancestry != null && props.dimUnrelated !== false
+  fadePending = props.dimmedShas !== undefined ? props.dimmedShas.size > 0 : props.ancestry != null && props.dimUnrelated !== false
   dimOpacity = fadePending ? 1 : GRAPH_HOVER_DIM_OPACITY
   scheduleDraw()
 }, { flush: 'sync' })

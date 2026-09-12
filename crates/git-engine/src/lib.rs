@@ -86,7 +86,9 @@ pub use submodules::{
 };
 pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
 pub use tags::create_tag;
-pub use watch_paths::repository_watch_paths;
+pub use watch_paths::{
+    repository_recovery_ref_watch_root, repository_recovery_watch_roots, repository_watch_paths,
+};
 pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open, VerifiedWorkdirFile};
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{

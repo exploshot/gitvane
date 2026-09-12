@@ -3,6 +3,9 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use shared_errors::{Error, Result as EngineResult};
+use shared_types::{PullPolicy, PullRequest};
 use workspace_runtime::repository_watch::{RepositoryWatchService, MAX_SUBSCRIPTIONS};
 
 fn git(path: &Path, args: &[&str]) {
@@ -365,6 +368,197 @@ fn simulated_isolated_events_each_flush_after_settle_not_the_full_window() {
     assert_eq!(simulate_flushes(&events, settle, max_window), vec![10, 210, 410]);
 }
 
+// NGG-302: first fast-forward publication creates ngg-rebase-recoveries/
+// ngg-rebase-sequencers directly under the watched gitdir; the remote
+// profile must treat that folder churn like objects/logs, not new topology.
+
+fn recover_event(
+    receiver: &mpsc::Receiver<workspace_runtime::repository_watch::RepositoryWatchEvent>,
+) -> workspace_runtime::repository_watch::RepositoryWatchEvent {
+    receiver.recv_timeout(Duration::from_secs(10)).unwrap()
+}
+
+#[test]
+fn remote_profile_treats_rebase_recovery_metadata_like_objects_and_logs() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let repo_path = directory.path().to_str().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("recovery-session", "recovery-grant").unwrap();
+    let request = service.begin_subscription("recovery-grant").unwrap().unwrap();
+    let subscription = service.subscribe(request, repo_path, 1).unwrap();
+
+    let roots = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
+    let expected_roots = 2;
+    assert_eq!(roots.len(), expected_roots, "single main worktree recovery/sequencer roots");
+    for root in &roots {
+        assert!(!root.exists(), "recovery roots must not exist before the first fast-forward");
+    }
+    for root in &roots {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("entry.json"), b"{}").unwrap();
+    }
+    let event = recover_event(&receiver);
+    assert_eq!(event.subscription, subscription.subscription);
+    assert!(event.error.is_none(), "recovery metadata churn must not force a topology resync");
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn remote_profile_flags_a_recovery_prefix_sibling_as_topology_change() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let repo_path = directory.path().to_str().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("sibling-session", "sibling-grant").unwrap();
+    let request = service.begin_subscription("sibling-grant").unwrap().unwrap();
+    service.subscribe(request, repo_path, 1).unwrap();
+
+    let roots = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
+    let recovery_root = &roots[0];
+    let sibling_name = format!("{}-sibling", recovery_root.file_name().unwrap().to_str().unwrap());
+    let sibling = recovery_root.with_file_name(sibling_name);
+    std::fs::create_dir_all(&sibling).unwrap();
+
+    let event = recover_event(&receiver);
+    assert!(event.error.is_some(), "a same-prefix sibling directory must not be exempted");
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn remote_profile_flags_an_unknown_metadata_directory_as_topology_change() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let repo_path = directory.path().to_str().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("unknown-session", "unknown-grant").unwrap();
+    let request = service.begin_subscription("unknown-grant").unwrap().unwrap();
+    service.subscribe(request, repo_path, 1).unwrap();
+
+    let common = git_engine::repository_identity(repo_path).unwrap();
+    std::fs::create_dir_all(common.join("ngg-unknown-metadata")).unwrap();
+
+    let event = recover_event(&receiver);
+    assert!(event.error.is_some(), "an unrecognized gitdir child must force a topology resync");
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn remote_profile_flags_a_new_refs_heads_namespace_folder_as_topology_change() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    git(
+        directory.path(),
+        &[
+            "-c",
+            "user.name=Test Author",
+            "-c",
+            "user.email=author@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+    );
+    let repo_path = directory.path().to_str().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("refs-session", "refs-grant").unwrap();
+    let request = service.begin_subscription("refs-grant").unwrap().unwrap();
+    service.subscribe(request, repo_path, 1).unwrap();
+
+    let common = git_engine::repository_identity(repo_path).unwrap();
+    std::fs::create_dir_all(common.join("refs").join("heads").join("nested-namespace")).unwrap();
+
+    let event = recover_event(&receiver);
+    assert!(event.error.is_some(), "a new refs/heads namespace folder is real topology");
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn remote_profile_flags_a_new_linked_worktree_as_topology_change() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    git(
+        directory.path(),
+        &[
+            "-c",
+            "user.name=Test Author",
+            "-c",
+            "user.email=author@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+    );
+    let repo_path = directory.path().to_str().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("worktree-session", "worktree-grant").unwrap();
+    let request = service.begin_subscription("worktree-grant").unwrap().unwrap();
+    service.subscribe(request, repo_path, 1).unwrap();
+
+    let linked = directory.path().join("linked-worktree");
+    git(directory.path(), &["worktree", "add", "-b", "linked-branch", linked.to_str().unwrap()]);
+
+    let event = recover_event(&receiver);
+    assert!(event.error.is_some(), "a genuinely new linked worktree is real topology");
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn remote_profile_flags_a_new_worktree_directory_as_topology_change() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    git(
+        directory.path(),
+        &[
+            "-c",
+            "user.name=Test Author",
+            "-c",
+            "user.email=author@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+    );
+    let repo_path = directory.path().to_str().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("plain-dir-session", "plain-dir-grant").unwrap();
+    let request = service.begin_subscription("plain-dir-grant").unwrap().unwrap();
+    service.subscribe(request, repo_path, 1).unwrap();
+
+    std::fs::create_dir_all(directory.path().join("ordinary-folder")).unwrap();
+
+    let event = recover_event(&receiver);
+    assert!(event.error.is_some(), "a new worktree directory must force a topology resync");
+    service.shutdown().unwrap();
+}
+
 #[test]
 fn simulated_dense_burst_coalesces_far_below_one_flush_per_event() {
     let settle = Duration::from_millis(10);
@@ -388,4 +582,392 @@ fn simulated_dense_burst_coalesces_far_below_one_flush_per_event() {
             "consecutive flushes must stay within the max coalescing window plus settle"
         );
     }
+}
+
+#[derive(Default)]
+struct RefusingCredentials;
+impl CredentialSource for RefusingCredentials {
+    fn credential(&self, request: &CredentialRequest) -> EngineResult<GitCredential> {
+        Err(Error::MissingCredential { host: request.remote().host().into(), username: None })
+    }
+}
+
+const RECOVERY_SIBLING_NAME: &str = "unrelated-namespace";
+const RECOVERY_SENTINEL_FILE: &str = "sentinel.txt";
+const RECOVERY_SENTINEL_CONTENT: &str = "external sentinel\n";
+
+fn init_producer_consumer(scratch: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let producer = scratch.join("producer");
+    let consumer = scratch.join("consumer");
+    std::fs::create_dir_all(&producer).unwrap();
+    git(&producer, &["init"]);
+    std::fs::write(producer.join("file.txt"), "initial\n").unwrap();
+    git(&producer, &["add", "file.txt"]);
+    git(
+        &producer,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-m",
+            "initial",
+        ],
+    );
+    let clone = Command::new("git")
+        .args(["clone", producer.to_str().unwrap(), consumer.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(clone.status.success(), "{}", String::from_utf8_lossy(&clone.stderr));
+    (producer, consumer)
+}
+
+// NGG-302: the first fast-forward pull mints refs/ngg/rebase ancestors under
+// the common gitdir; the remote watcher must recover into that namespace
+// without losing the ability to flag a genuinely unrelated sibling.
+#[test]
+fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pull() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    const ADVANCED_CONTENT: &str = "advanced\n";
+    let scratch = tempfile::tempdir().unwrap();
+    let (producer, consumer) = init_producer_consumer(scratch.path());
+    let repo_path = consumer.to_str().unwrap();
+
+    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
+    let ref_parent = ref_root.parent().unwrap().to_path_buf();
+    assert!(!ref_root.exists(), "the ref namespace must not exist before the first fast-forward");
+    assert!(
+        !ref_parent.exists(),
+        "the ref root's parent must not exist before the first fast-forward"
+    );
+    let metadata_roots_before = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
+    let expected_metadata_roots = 2;
+    assert_eq!(metadata_roots_before.len(), expected_metadata_roots);
+    for root in &metadata_roots_before {
+        assert!(!root.exists(), "{root:?} must not exist before the first fast-forward");
+    }
+
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("recovery-ref-session", "recovery-ref-grant").unwrap();
+    let request = service.begin_subscription("recovery-ref-grant").unwrap().unwrap();
+    service.subscribe(request, repo_path, 1).unwrap();
+
+    std::fs::write(producer.join("file.txt"), ADVANCED_CONTENT).unwrap();
+    git(&producer, &["add", "file.txt"]);
+    git(
+        &producer,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-m",
+            "advance",
+        ],
+    );
+
+    let outcome = git_engine::pull_branch(
+        repo_path,
+        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &RefusingCredentials,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(outcome.status, shared_types::PullStatus::FastForwarded);
+
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        event.error.is_none(),
+        "the first fast-forward's own ref-namespace creation must not error"
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(consumer.join("file.txt")).unwrap(),
+        ADVANCED_CONTENT,
+        "the fast-forward must actually update the worktree file"
+    );
+    let reopened = git2::Repository::open(&consumer).unwrap();
+    assert_eq!(
+        reopened.head().unwrap().target().map(|oid| oid.to_string()),
+        outcome.head_oid,
+        "HEAD must match the pull outcome's reported head_oid"
+    );
+    assert!(
+        reopened.statuses(None).unwrap().is_empty(),
+        "the worktree must be clean after the fast-forward"
+    );
+
+    let metadata_roots = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
+    assert_eq!(metadata_roots.len(), expected_metadata_roots);
+    for root in &metadata_roots {
+        assert!(root.exists(), "{root:?} must exist after the first fast-forward");
+    }
+    assert!(
+        ref_root.exists(),
+        "the recovery ref namespace must exist after the first fast-forward"
+    );
+
+    while let Ok(drained) = receiver.try_recv() {
+        assert!(
+            drained.error.is_none(),
+            "draining pre-sibling events must not surface a resync error"
+        );
+    }
+    let sibling = ref_root.parent().unwrap().join(RECOVERY_SIBLING_NAME);
+    std::fs::create_dir_all(&sibling).unwrap();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let topology_message = "Native watch topology changed; resynchronization required";
+    let terminal = loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!remaining.is_zero(), "no topology-resync event arrived before the deadline");
+        let event = receiver.recv_timeout(remaining).unwrap();
+        if event.error.as_deref() == Some(topology_message) {
+            break event;
+        }
+    };
+    assert!(
+        terminal.error.is_some(),
+        "an unknown sibling under the ref root's parent must still force a topology resync"
+    );
+    service.shutdown().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn native_watcher_flags_a_symlinked_recovery_ref_ancestor_as_topology_change() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let repo_path = directory.path().to_str().unwrap();
+
+    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
+    let ancestor = ref_root.parent().unwrap().to_path_buf();
+    assert!(
+        !ancestor.exists(),
+        "the ref root's ancestor must be absent before the first fast-forward"
+    );
+
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+    service.reset_owner("symlink-session", "symlink-grant").unwrap();
+    let request = service.begin_subscription("symlink-grant").unwrap().unwrap();
+    service.subscribe(request, repo_path, 1).unwrap();
+
+    let external = tempfile::tempdir().unwrap();
+    std::fs::write(external.path().join(RECOVERY_SENTINEL_FILE), RECOVERY_SENTINEL_CONTENT)
+        .unwrap();
+    let entries_before = read_dir_names(external.path());
+    let expected_entries_before = 1;
+    assert_eq!(
+        entries_before.len(),
+        expected_entries_before,
+        "the fixture must seed exactly one entry"
+    );
+    std::os::unix::fs::symlink(external.path(), &ancestor).unwrap();
+
+    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        event.error.is_some(),
+        "a symlinked recovery-ref ancestor must force a topology resync"
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(external.path().join(RECOVERY_SENTINEL_FILE)).unwrap(),
+        RECOVERY_SENTINEL_CONTENT,
+        "the external symlink target must be untouched"
+    );
+    let entries_after = read_dir_names(external.path());
+    assert_eq!(entries_after, entries_before, "the external directory must gain no extra entries");
+    service.shutdown().unwrap();
+}
+
+fn read_dir_names(directory: &Path) -> std::collections::HashSet<std::ffi::OsString> {
+    std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().file_name()).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn native_watcher_refuses_a_preexisting_symlinked_recovery_ref_ancestor() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    let repo_path = directory.path().to_str().unwrap();
+
+    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
+    let ancestor = ref_root.parent().unwrap().to_path_buf();
+    let external = tempfile::tempdir().unwrap();
+    std::fs::write(external.path().join(RECOVERY_SENTINEL_FILE), RECOVERY_SENTINEL_CONTENT)
+        .unwrap();
+    std::os::unix::fs::symlink(external.path(), &ancestor).unwrap();
+
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, |_| Ok(()));
+    service.reset_owner("preexisting-symlink-session", "preexisting-symlink-grant").unwrap();
+    let request = service.begin_subscription("preexisting-symlink-grant").unwrap().unwrap();
+    let outcome = service.subscribe(request, repo_path, 1);
+    assert!(
+        outcome.is_err(),
+        "a preexisting symlinked ancestor must refuse the subscription up front"
+    );
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn subscription_dto_reports_the_actual_watched_population_and_releases_capacity() {
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    for child in ["alpha", "beta", "gamma"] {
+        std::fs::create_dir_all(directory.path().join(child)).unwrap();
+    }
+    let repo_path = directory.path().to_str().unwrap();
+    let expected_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
+    assert!(expected_directories >= 4, "the fixture must populate more than the bare gitdir");
+
+    let service = RepositoryWatchService::new(|_| Ok(()));
+    let subscribers = MAX_SUBSCRIPTIONS - 1;
+    assert!(subscribers < MAX_SUBSCRIPTIONS, "the loop must stop short of the owner capacity");
+    for index in 0..subscribers {
+        let owner = format!("tab-{index}");
+        service.reset_owner("main", &owner).unwrap();
+        let request = service.begin_subscription(&owner).unwrap().unwrap();
+        let subscription = service.subscribe(request, repo_path, 1).unwrap();
+        assert_eq!(
+            subscription.watched_directories as usize, expected_directories,
+            "the DTO must report the actual watched population, not a reserved constant"
+        );
+        assert!(service.unsubscribe(&owner, subscription.subscription).is_ok());
+    }
+    assert_eq!(service.owner_count().unwrap(), 0, "each unsubscribe must release its owner slot");
+
+    service.reset_owner("main", "tab-final").unwrap();
+    let request = service.begin_subscription("tab-final").unwrap().unwrap();
+    let subscription = service.subscribe(request, repo_path, 2).unwrap();
+    assert_eq!(subscription.watched_directories as usize, expected_directories);
+    service.shutdown().unwrap();
+}
+
+const REMOTE_CAPACITY_FIXTURE_DIRECTORIES: usize = 400;
+
+// NGG-302: a fixture large enough that the aggregate native-watch path
+// budget binds before the per-owner subscription count does.
+#[test]
+fn remote_aggregate_watch_capacity_binds_before_the_owner_subscription_limit() {
+    use workspace_runtime::repository_watch::WatchProfile;
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init"]);
+    for index in 0..REMOTE_CAPACITY_FIXTURE_DIRECTORIES {
+        std::fs::create_dir_all(directory.path().join(format!("dir-{index}"))).unwrap();
+    }
+    let repo_path = directory.path().to_str().unwrap();
+    let expected_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
+    assert!(
+        expected_directories > REMOTE_CAPACITY_FIXTURE_DIRECTORIES,
+        "the fixture must contribute more watched directories than the bare gitdir"
+    );
+
+    let (sender, receiver) = mpsc::channel();
+    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
+        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+    });
+
+    let mut admitted = Vec::new();
+    let refusal = loop {
+        assert!(
+            admitted.len() < MAX_SUBSCRIPTIONS,
+            "aggregate watch capacity must bind before the owner subscription limit"
+        );
+        let owner = format!("tab-{}", admitted.len());
+        service.reset_owner("main", &owner).unwrap();
+        let request = service.begin_subscription(&owner).unwrap().unwrap();
+        match service.subscribe(request, repo_path, 1) {
+            Ok(subscription) => {
+                assert_eq!(
+                    subscription.watched_directories as usize, expected_directories,
+                    "each admitted DTO must report the actual watched population"
+                );
+                admitted.push((owner, subscription));
+            }
+            Err(error) => break error,
+        }
+    };
+    match refusal {
+        Error::Ipc { detail } => assert!(
+            detail.contains("native watcher capacity"),
+            "unexpected refusal detail: {detail}"
+        ),
+        other => panic!("expected a typed capacity refusal, got {other:?}"),
+    }
+    let admitted_population = admitted.len();
+    assert!(admitted_population > 0, "at least one subscription must be admitted");
+    assert!(
+        admitted_population < MAX_SUBSCRIPTIONS,
+        "the aggregate cap must bind strictly below the owner limit"
+    );
+
+    let (first_owner, first_subscription) = admitted.remove(0);
+    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
+    std::fs::create_dir_all(&ref_root).unwrap();
+    std::fs::write(ref_root.join("entry.json"), b"{}").unwrap();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "no event for the first admitted subscription arrived before the deadline"
+        );
+        let event = receiver.recv_timeout(remaining).unwrap();
+        assert!(
+            event.error.is_none(),
+            "materializing the already-reserved ref root must not force a resync"
+        );
+        if event.subscription == first_subscription.subscription {
+            break;
+        }
+    }
+
+    let directories_after_ref_root = git_engine::repository_watch_paths(repo_path).unwrap().len();
+    assert!(
+        directories_after_ref_root > expected_directories,
+        "materializing the ref root must grow the watched directory population"
+    );
+
+    service.unsubscribe(&first_owner, first_subscription.subscription).unwrap();
+
+    assert_eq!(
+        service.owner_count().unwrap(),
+        admitted.len() + 1,
+        "the refused owner's registration must still occupy a slot after removing the first admitted owner"
+    );
+
+    service.reset_owner("main", "tab-replacement").unwrap();
+    let request = service.begin_subscription("tab-replacement").unwrap().unwrap();
+    let replacement = service.subscribe(request, repo_path, 2).unwrap();
+    assert_eq!(replacement.watched_directories as usize, directories_after_ref_root);
+    service.unsubscribe("tab-replacement", replacement.subscription).unwrap();
+
+    for (owner, subscription) in &admitted {
+        service.unsubscribe(owner, subscription.subscription).unwrap();
+    }
+    assert_eq!(
+        service.owner_count().unwrap(),
+        1,
+        "the refused owner's idle registration must remain until the window is released"
+    );
+    let released = service.release_window("main").unwrap();
+    assert!(released > 0, "releasing the window must clear the refused owner's idle registration");
+    assert_eq!(
+        service.owner_count().unwrap(),
+        0,
+        "release_window must clear the refused owner's slot"
+    );
+    assert_eq!(service.active_subscription_count().unwrap(), 0);
+    service.shutdown().unwrap();
 }

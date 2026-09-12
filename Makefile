@@ -73,6 +73,11 @@ generate-sql-schema:
 check-sql-schema:
 	$(DAGGER_RUN) sql-schema-check --source=.
 
+.PHONY: test-store-sql
+test-store-sql: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) store-sql-tests --source=.
+
 lint-musl:
 	$(DAGGER_RUN) musl-clippy --source=.
 
@@ -96,6 +101,11 @@ test-history-index:
 test-desktop-leases: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) desktop-leases --source=.
+
+.PHONY: test-watch-recovery
+test-watch-recovery: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) watch-recovery-tests --source=. --run-id="$(LANE_RUN_ID)"
 
 .PHONY: test-lease-contracts
 test-lease-contracts: gate-lock-acquire

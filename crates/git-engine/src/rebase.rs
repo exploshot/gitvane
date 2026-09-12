@@ -63,7 +63,7 @@ const SESSION_REPOSITORY_DETAIL: &str = "rebase session belongs to another repos
 const REBASE_CAS_STEP: &str = "compare_and_swap";
 const REBASE_CHECKOUT_STEP: &str = "checkout";
 const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
-const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase";
+pub(crate) const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase";
 const RECOVERY_OLD_SUFFIX: &str = "original";
 const RECOVERY_NEW_SUFFIX: &str = "result";
 const SQUASH_POSITION_DETAIL: &str = "squash and fixup steps require a preceding applied commit";
@@ -587,6 +587,13 @@ fn invalid_recovery() -> Error {
 
 fn recovery_directory(source: &Repository) -> Result<PathBuf, Error> {
     Ok(canonical_repository_path(source)?.join(RECOVERY_DIRECTORY))
+}
+
+// NGG-302: exact recovery/sequencer roots for the watcher's content_roots.
+pub(crate) fn rebase_recovery_metadata_roots(
+    source: &Repository,
+) -> Result<(PathBuf, PathBuf), Error> {
+    Ok((recovery_directory(source)?, sequencer_root(source)?))
 }
 
 fn validate_recovery_directory(path: &Path) -> Result<(), Error> {

@@ -13,8 +13,19 @@ use specta::Type;
 
 pub const MAX_SUBSCRIPTIONS: usize = 16;
 const MAX_WATCH_PATHS: usize = 4096;
+const MAX_RECOVERY_PARENT_ENTRIES: usize = MAX_WATCH_PATHS;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const TOPOLOGY_RESYNC: &str = "Native watch topology changed; resynchronization required";
+const ERR_RECOVERY_ROOT_NO_PARENT: &str = "repository recovery-ref root has no parent directory";
+const ERR_RECOVERY_PARENT_SCAN_BUDGET: &str =
+    "repository recovery-ref parent exceeds the watch scan budget";
+const ERR_ANCESTOR_SYMLINK: &str = "repository watch ancestor path must not be a symlink";
+const ERR_ANCESTOR_NOT_DIR: &str = "repository watch ancestor path must be a directory";
+#[cfg(not(unix))]
+const ERR_IDENTITY_UNSUPPORTED_PLATFORM: &str =
+    "repository recovery-ref watch identity is unsupported on this platform";
+const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
+const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
 // NGG-242/NGG-268: max span a burst may extend the flush by.
 const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(200);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(50);
@@ -91,10 +102,137 @@ pub struct RepositoryWatchEvent {
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
 
 struct Subscription {
-    _watcher: RecommendedWatcher,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<(), Error>>>,
     directories: usize,
+}
+
+// NGG-302: recovery-ref ancestor/root, materialized after subscribe; the
+// worker alone attaches watches for these, never the notify callback.
+struct RecoveryCoverage {
+    parent: PathBuf,
+    root: PathBuf,
+    baseline: HashSet<PathBuf>,
+    parent_attached: bool,
+    root_attached: bool,
+    parent_scanned: bool,
+    parent_identity: Option<DirectoryIdentity>,
+    root_identity: Option<DirectoryIdentity>,
+}
+
+impl RecoveryCoverage {
+    // Reconciles both ancestors every call: an already-attached path whose
+    // identity drifted (removed/replaced) is terminal, not skipped.
+    fn attempt_attach(&mut self, watcher: &mut RecommendedWatcher) -> Result<bool, Error> {
+        if self.parent_attached {
+            match dir_state(&self.parent)? {
+                Some(identity) if Some(identity) == self.parent_identity => {}
+                _ => return Ok(true),
+            }
+        }
+        if self.root_attached {
+            match dir_state(&self.root)? {
+                Some(identity) if Some(identity) == self.root_identity => {}
+                _ => return Ok(true),
+            }
+        }
+        if !self.parent_attached {
+            match dir_state(&self.parent)? {
+                Some(identity) => {
+                    watcher
+                        .watch(&self.parent, RecursiveMode::NonRecursive)
+                        .map_err(watch_error)?;
+                    match dir_state(&self.parent)? {
+                        Some(post) if post == identity => {}
+                        _ => return Ok(true),
+                    }
+                    self.parent_attached = true;
+                    self.parent_identity = Some(identity);
+                }
+                None => return Ok(false),
+            }
+        }
+        if self.parent_attached && !self.parent_scanned {
+            if self.parent_has_unknown_child()? {
+                return Ok(true);
+            }
+            match dir_state(&self.parent)? {
+                Some(post) if Some(post) == self.parent_identity => {}
+                _ => return Ok(true),
+            }
+            self.parent_scanned = true;
+        }
+        if self.parent_attached && !self.root_attached {
+            if let Some(identity) = dir_state(&self.root)? {
+                watcher.watch(&self.root, RecursiveMode::NonRecursive).map_err(watch_error)?;
+                match dir_state(&self.root)? {
+                    Some(post) if post == identity => {}
+                    _ => return Ok(true),
+                }
+                self.root_attached = true;
+                self.root_identity = Some(identity);
+            }
+        }
+        Ok(false)
+    }
+
+    // Bounded scan: an unknown directory or symlink child is new topology;
+    // a regular file is not. Reaching the bound is a typed refusal.
+    fn parent_has_unknown_child(&self) -> Result<bool, Error> {
+        let entries = std::fs::read_dir(&self.parent).map_err(io_error)?;
+        let mut scanned = 0usize;
+        for entry in entries {
+            scanned += 1;
+            if scanned > MAX_RECOVERY_PARENT_ENTRIES {
+                return Err(invalid(ERR_RECOVERY_PARENT_SCAN_BUDGET));
+            }
+            let entry = entry.map_err(io_error)?;
+            let path = entry.path();
+            let file_type = entry.file_type().map_err(io_error)?;
+            if file_type.is_symlink() {
+                return Ok(true);
+            }
+            if path == self.root || self.baseline.contains(&path) {
+                continue;
+            }
+            if file_type.is_dir() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DirectoryIdentity {
+    dev: u64,
+    ino: u64,
+}
+
+// `Ok(None)` is reserved for "not found"; a non-directory or symlink is a
+// typed error rather than a silent false, so callers cannot mistake it for
+// "not yet created".
+#[cfg(unix)]
+fn dir_state(path: &std::path::Path) -> Result<Option<DirectoryIdentity>, Error> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(invalid(ERR_ANCESTOR_SYMLINK));
+            }
+            if !metadata.is_dir() {
+                return Err(invalid(ERR_ANCESTOR_NOT_DIR));
+            }
+            Ok(Some(DirectoryIdentity { dev: metadata.dev(), ino: metadata.ino() }))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_error(error)),
+    }
+}
+
+#[cfg(not(unix))]
+fn dir_state(_path: &std::path::Path) -> Result<Option<DirectoryIdentity>, Error> {
+    Err(invalid(ERR_IDENTITY_UNSUPPORTED_PLATFORM))
 }
 
 impl Drop for Subscription {
@@ -238,6 +376,26 @@ impl RepositoryWatchService {
         let paths = git_engine::repository_watch_paths(repo_path)?;
         let mut state = lock(&self.state)?;
         validate_request(&state, &request)?;
+        let watched_paths: HashSet<PathBuf> = paths.iter().cloned().collect();
+        // NGG-302: recovery-ref ancestor coverage is remote-only; local
+        // profiles skip the extra IO and reservation entirely.
+        let remote = matches!(self.profile, WatchProfile::Remote);
+        let recovery_ancestors = if remote {
+            let recovery_root = git_engine::repository_recovery_ref_watch_root(repo_path)?;
+            let recovery_parent = recovery_root
+                .parent()
+                .ok_or_else(|| invalid(ERR_RECOVERY_ROOT_NO_PARENT))?
+                .to_path_buf();
+            Some((recovery_parent, recovery_root))
+        } else {
+            None
+        };
+        let reserved_recovery_paths = match &recovery_ancestors {
+            Some((parent, root)) => {
+                [parent, root].into_iter().filter(|path| !watched_paths.contains(*path)).count()
+            }
+            None => 0,
+        };
         let previous_id = state.owners.get(&request.owner).and_then(|owner| owner.subscription);
         let replaced_directories = previous_id
             .and_then(|id| state.subscriptions.get(&id))
@@ -246,6 +404,7 @@ impl RepositoryWatchService {
             || state.subscriptions.values().map(|value| value.directories).sum::<usize>()
                 - replaced_directories
                 + paths.len()
+                + reserved_recovery_paths
                 > MAX_WATCH_PATHS
         {
             return Err(invalid(
@@ -270,8 +429,6 @@ impl RepositoryWatchService {
         let callback_stop = Arc::clone(&stop);
         let topology_changed = Arc::new(AtomicBool::new(false));
         let callback_topology = Arc::clone(&topology_changed);
-        let remote = matches!(self.profile, WatchProfile::Remote);
-        let watched_paths: HashSet<PathBuf> = paths.iter().cloned().collect();
         let common = git_engine::repository_identity(repo_path)?;
         let mut content_roots = vec![common.join("objects"), common.join("logs")];
         let worktree_metadata = common.join("worktrees");
@@ -280,6 +437,41 @@ impl RepositoryWatchService {
                 content_roots.push(path.join("logs"));
             }
         }
+        let recovery_baseline = watched_paths.clone();
+        // NGG-302: recovery-ref ancestor topology is derived directly here,
+        // remote-only; local profiles get no extra IO or coverage struct.
+        let (expected_creation, recovery_ancestor_paths, recovery) = match recovery_ancestors {
+            Some((recovery_parent, recovery_root)) => {
+                // NGG-302: first fast-forward publication creates these
+                // under the watched gitdir; treat as content, not topology.
+                content_roots.extend(git_engine::repository_recovery_watch_roots(repo_path)?);
+                content_roots.push(recovery_root.clone());
+                // Baseline identity captured synchronously so a pre-existing
+                // symlink/error surfaces before the subscription completes.
+                let parent_already_watched = watched_paths.contains(&recovery_parent);
+                let root_already_watched = watched_paths.contains(&recovery_root);
+                let parent_identity = dir_state(&recovery_parent)?;
+                let root_identity = dir_state(&recovery_root)?;
+                let expected_creation = if parent_identity.is_none() {
+                    vec![recovery_parent.clone()]
+                } else {
+                    Vec::new()
+                };
+                let recovery_ancestor_paths = vec![recovery_parent.clone(), recovery_root.clone()];
+                let coverage = RecoveryCoverage {
+                    parent: recovery_parent,
+                    root: recovery_root,
+                    baseline: recovery_baseline,
+                    parent_attached: parent_already_watched && parent_identity.is_some(),
+                    root_attached: root_already_watched && root_identity.is_some(),
+                    parent_scanned: false,
+                    parent_identity,
+                    root_identity,
+                };
+                (expected_creation, recovery_ancestor_paths, Some(coverage))
+            }
+            None => (Vec::new(), Vec::new(), None),
+        };
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 if callback_stop.load(Ordering::Acquire)
@@ -290,7 +482,13 @@ impl RepositoryWatchService {
                 match result {
                     Ok(event)
                         if remote
-                            && topology_invalidated(&event, &watched_paths, &content_roots) =>
+                            && topology_invalidated(
+                                &event,
+                                &watched_paths,
+                                &content_roots,
+                                &expected_creation,
+                                &recovery_ancestor_paths,
+                            ) =>
                     {
                         callback_topology.store(true, Ordering::Release);
                     }
@@ -332,6 +530,7 @@ impl RepositoryWatchService {
             error: None,
         };
         let policy = self.profile.policy();
+        let worker_context = RecoveryWorker { policy, watcher, recovery };
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
@@ -342,7 +541,7 @@ impl RepositoryWatchService {
                     last_error,
                     emit,
                     event_template,
-                    policy,
+                    worker_context,
                 )
             })
             .map_err(|error| {
@@ -351,10 +550,9 @@ impl RepositoryWatchService {
         state.subscriptions.insert(
             subscription,
             Subscription {
-                _watcher: watcher,
                 stop,
                 worker: Some(worker),
-                directories: paths.len(),
+                directories: paths.len() + reserved_recovery_paths,
             },
         );
         let owner = state
@@ -455,8 +653,22 @@ fn topology_invalidated(
     event: &notify::Event,
     watched: &HashSet<PathBuf>,
     content_roots: &[PathBuf],
+    expected_creation: &[PathBuf],
+    recovery_ancestors: &[PathBuf],
 ) -> bool {
     if event.need_rescan() {
+        return true;
+    }
+    if matches!(event.kind, EventKind::Access(_)) {
+        return false;
+    }
+    // NGG-302: the recovery-ref parent/root are also content-root paths for
+    // filtering purposes, so their own topology must be checked first.
+    if matches!(
+        event.kind,
+        EventKind::Any | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    ) && event.paths.iter().any(|path| recovery_ancestors.contains(path))
+    {
         return true;
     }
     let relevant: Vec<_> = event
@@ -465,6 +677,14 @@ fn topology_invalidated(
         .filter(|path| !content_roots.iter().any(|root| path.starts_with(root)))
         .collect();
     if !event.paths.is_empty() && relevant.is_empty() {
+        return false;
+    }
+    // NGG-302: the recovery-ref ancestor's own arrival is expected, not new
+    // topology; other creations under it (siblings) fall through as usual.
+    if matches!(event.kind, EventKind::Create(CreateKind::Folder))
+        && !relevant.is_empty()
+        && relevant.iter().all(|path| expected_creation.contains(path))
+    {
         return false;
     }
     if matches!(
@@ -495,6 +715,74 @@ fn topology_invalidated(
     })
 }
 
+// NGG-302: bundles the sole watcher owner plus its coalesce policy and
+// optional recovery coverage so run_events stays under clippy's arg cap.
+struct RecoveryWorker {
+    policy: CoalescePolicy,
+    watcher: RecommendedWatcher,
+    recovery: Option<RecoveryCoverage>,
+}
+
+// Reconciles recovery coverage. An attach failure is the caller's to
+// propagate; it is never swallowed into an untyped diagnostic here.
+fn reconcile_recovery(
+    worker: &mut RecoveryWorker,
+    topology_changed: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    let Some(coverage) = worker.recovery.as_mut() else { return Ok(()) };
+    if coverage.attempt_attach(&mut worker.watcher)? {
+        topology_changed.store(true, Ordering::Release);
+    }
+    Ok(())
+}
+
+// A reconcile failure must reach the subscriber before the worker exits: the
+// terminal event is emitted here so SubscriptionDrop sees the actual cause,
+// not a generic "worker did not complete".
+fn reconcile_or_terminal(
+    worker: &mut RecoveryWorker,
+    topology_changed: &Arc<AtomicBool>,
+    emit: &EmitInvalidation,
+    event: &mut RepositoryWatchEvent,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if let Err(error) = reconcile_recovery(worker, topology_changed) {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        return match emit_terminal(emit, event, stop) {
+            Ok(()) => Err(error),
+            Err(emit_error) => {
+                Err(invalid(&format!("{error}{ERR_TERMINAL_EMIT_COMBINED_SUFFIX}{emit_error}")))
+            }
+        };
+    }
+    Ok(())
+}
+
+// A worker whose startup or mid-burst reconcile already went terminal must
+// never wait indefinitely for a filesystem event that may not arrive.
+fn emit_terminal(
+    emit: &EmitInvalidation,
+    event: &mut RepositoryWatchEvent,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    event.sequence = event
+        .sequence
+        .checked_add(1)
+        .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
+    event.error = Some(TOPOLOGY_RESYNC.to_string());
+    emit(event.clone())?;
+    stop.store(true, Ordering::Release);
+    Ok(())
+}
+
 fn run_events(
     receiver: mpsc::Receiver<()>,
     stop: Arc<AtomicBool>,
@@ -502,15 +790,30 @@ fn run_events(
     last_error: Arc<Mutex<Option<String>>>,
     emit: EmitInvalidation,
     mut event: RepositoryWatchEvent,
-    policy: CoalescePolicy,
+    mut worker: RecoveryWorker,
 ) -> Result<(), Error> {
+    // Validate a pre-existing symlink/error ancestor before the first
+    // subscribed event ever arrives.
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    if topology_changed.load(Ordering::Acquire) {
+        return emit_terminal(&emit, &mut event, &stop);
+    }
     while !stop.load(Ordering::Acquire) {
-        match receiver.recv_timeout(policy.max_window) {
+        match receiver.recv_timeout(worker.policy.max_window) {
             Ok(()) => {
+                reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 let started = std::time::Instant::now();
-                while let Some(wait) =
-                    next_wait_or_flush(started.elapsed(), policy.settle, policy.max_window)
-                {
+                while let Some(wait) = next_wait_or_flush(
+                    started.elapsed(),
+                    worker.policy.settle,
+                    worker.policy.max_window,
+                ) {
                     if stop.load(Ordering::Acquire) {
                         return Ok(());
                     }
@@ -520,6 +823,12 @@ fn run_events(
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
                 }
+                if stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                // NGG-302: reconcile again after the coalesce burst so an
+                // ancestor that appeared mid-burst is reflected before emit.
+                reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 if stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
@@ -556,4 +865,7 @@ fn watch_error(error: notify::Error) -> Error {
     invalid(&format!(
         "native repository watcher unavailable: {error}; token polling remains available"
     ))
+}
+fn io_error(error: std::io::Error) -> Error {
+    invalid(&format!("{ERR_IO_FAILURE_PREFIX}: {error}"))
 }

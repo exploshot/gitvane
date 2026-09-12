@@ -94,6 +94,28 @@ pub fn repository_watch_paths(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
     Ok(directories.into_iter().collect())
 }
 
+// NGG-302: canonical rebase recovery/sequencer roots for every registered
+// main and non-prunable linked worktree, for the remote watcher's content_roots.
+pub fn repository_recovery_watch_roots(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
+    let mut roots = BTreeSet::new();
+    for worktree in crate::list_worktrees(repo_path)? {
+        if worktree.prunable {
+            continue;
+        }
+        let repo = open_repository(&worktree.path)?;
+        let (recovery, sequencer) = crate::rebase::rebase_recovery_metadata_roots(&repo)?;
+        roots.insert(recovery);
+        roots.insert(sequencer);
+    }
+    Ok(roots.into_iter().collect())
+}
+
+// NGG-302: canonical recovery ref root under the common dir, for watchers.
+pub fn repository_recovery_ref_watch_root(repo_path: &str) -> Result<PathBuf, Error> {
+    let common = crate::repository_identity(repo_path)?;
+    Ok(common.join(crate::rebase::RECOVERY_REF_PREFIX))
+}
+
 fn insert(paths: &mut BTreeSet<PathBuf>, path: PathBuf) -> Result<(), Error> {
     paths.insert(path);
     if paths.len() > MAX_DIRECTORIES {

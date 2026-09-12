@@ -38,7 +38,7 @@ impl From<RemoteLeaseId> for String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum LeaseControlOperation {
-    List,
+    List {},
     Break {
         #[serde(rename = "leaseId")]
         lease_id: RemoteLeaseId,
@@ -125,7 +125,7 @@ pub enum LeaseControlResult {
 impl LeaseControlResult {
     pub fn matches(&self, operation: &LeaseControlOperation) -> bool {
         match (self, operation) {
-            (Self::Listed { .. }, LeaseControlOperation::List) => true,
+            (Self::Listed { .. }, LeaseControlOperation::List {}) => true,
             (
                 Self::BreakRequested { lease_id },
                 LeaseControlOperation::Break { lease_id: requested },

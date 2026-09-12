@@ -207,7 +207,7 @@ impl<'de> Deserialize<'de> for WorkerProfileList {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum WorkerControlOperation {
-    ListProfiles,
+    ListProfiles {},
     Launch {
         #[serde(rename = "profileId")]
         profile_id: WorkerProfileId,
@@ -240,7 +240,7 @@ pub enum WorkerControlResult {
 impl WorkerControlResult {
     pub fn matches(&self, operation: &WorkerControlOperation) -> bool {
         match (self, operation) {
-            (Self::ProfilesListed { .. }, WorkerControlOperation::ListProfiles) => true,
+            (Self::ProfilesListed { .. }, WorkerControlOperation::ListProfiles {}) => true,
             (
                 Self::Launched { profile_id, task_id, .. },
                 WorkerControlOperation::Launch {
@@ -347,8 +347,8 @@ impl From<WorkerSignal> for u8 {
 pub enum WorkerOutcome {
     Exited { code: u8 },
     Signaled { signal: WorkerSignal },
-    Fenced,
-    LaunchFailed,
+    Fenced {},
+    LaunchFailed {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,24 +12,38 @@ fn lease(status: &str) -> serde_json::Value {
 }
 #[test]
 fn lease_control_has_no_caller_path_authority_and_break_response_matches_exact_id() {
+    let list = LeaseControlOperation::List {};
+    assert_eq!(list.method(), RpcMethod::RepositoryLeaseControl);
+    assert_eq!(serde_json::to_value(&list).unwrap(), json!({"kind":"list"}));
+    assert_eq!(
+        serde_json::from_value::<LeaseControlOperation>(json!({"kind":"list"})).unwrap(),
+        list
+    );
+    let listed = LeaseControlResult::Listed { leases: RemoteLeaseList::try_from(vec![]).unwrap() };
+    assert!(listed.matches(&list));
+
     let operation: LeaseControlOperation =
         serde_json::from_value(json!({"kind":"break","leaseId":ID})).unwrap();
     assert_eq!(operation.method(), RpcMethod::RepositoryLeaseControl);
     assert_eq!(serde_json::to_value(&operation).unwrap(), json!({"kind":"break","leaseId":ID}));
+    assert!(!listed.matches(&operation));
     let result: LeaseControlResult =
         serde_json::from_value(json!({"kind":"breakRequested","leaseId":ID})).unwrap();
     assert!(result.matches(&operation));
-    assert!(!result.matches(&LeaseControlOperation::List));
+    assert!(!result.matches(&LeaseControlOperation::List {}));
     let wrong: LeaseControlOperation = serde_json::from_value(
         json!({"kind":"break","leaseId":"ffffffffffffffffffffffffffffffff"}),
     )
     .unwrap();
     assert!(!result.matches(&wrong));
-    for value in [
+    let invalid_operations = [
         json!({"kind":"list","worktreePath":"/other"}),
+        json!({"kind":"list","extra":"field"}),
         json!({"kind":"break","leaseId":ID,"owner":"claimed"}),
         json!({"kind":"break","leaseId":"bad"}),
-    ] {
+    ];
+    assert_eq!(invalid_operations.len(), 4);
+    for value in invalid_operations {
         assert!(serde_json::from_value::<LeaseControlOperation>(value).is_err());
     }
     assert!(RemoteLeaseId::try_from(ID.to_uppercase()).is_err());

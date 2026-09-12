@@ -143,10 +143,12 @@ fn worker_control_is_one_grant_scoped_method_and_launch_acknowledgement_matches_
     let launch: WorkerControlOperation = serde_json::from_value(launch_value()).unwrap();
     let listing: WorkerControlOperation =
         serde_json::from_value(json!({"kind": "listProfiles"})).unwrap();
+    assert_eq!(listing, WorkerControlOperation::ListProfiles {});
     for operation in [&launch, &listing] {
         assert_eq!(operation.method(), RpcMethod::RepositoryWorkerControl);
     }
     assert_eq!(serde_json::to_value(&launch).unwrap(), launch_value());
+    assert_eq!(serde_json::to_value(&listing).unwrap(), json!({"kind": "listProfiles"}));
     let launched: WorkerControlResult = serde_json::from_value(launched_value()).unwrap();
     assert_eq!(serde_json::to_value(&launched).unwrap(), launched_value());
     assert!(launched.matches(&launch));
@@ -308,7 +310,7 @@ fn profile_listings_are_bounded_unique_and_strict() {
     assert_eq!(serde_json::to_value(&list).unwrap(), json!(full));
     let listed: WorkerControlResult =
         serde_json::from_value(json!({"kind": "profilesListed", "profiles": full})).unwrap();
-    assert!(listed.matches(&WorkerControlOperation::ListProfiles));
+    assert!(listed.matches(&WorkerControlOperation::ListProfiles {}));
     let empty: WorkerProfileList = serde_json::from_value(json!([])).unwrap();
     assert!(empty.profiles().is_empty());
 
@@ -344,8 +346,8 @@ fn output_frames_round_trip_every_update_through_the_bounded_codec() {
         WorkerOutputUpdate::Truncated { dropped_bytes: WorkerDroppedBytes::new(4096).unwrap() },
         finished(WorkerOutcome::Exited { code: 0 }),
         finished(WorkerOutcome::Signaled { signal: WorkerSignal::try_from(9u8).unwrap() }),
-        finished(WorkerOutcome::Fenced),
-        finished(WorkerOutcome::LaunchFailed),
+        finished(WorkerOutcome::Fenced {}),
+        finished(WorkerOutcome::LaunchFailed {}),
     ];
     assert_eq!(updates.len(), 7);
     for (index, update) in updates.into_iter().enumerate() {
@@ -376,7 +378,7 @@ type FrameMutation = (&'static str, fn(&mut Value));
 #[test]
 fn malformed_output_frames_are_refused_by_type_not_by_consumer_checks() {
     let base = serde_json::to_value(frame(lease(1), 1, chunk("line"))).unwrap();
-    let mutations: [FrameMutation; 20] = [
+    let mutations: [FrameMutation; 21] = [
         ("unknown top-level field", |v| v["tail"] = json!("x")),
         ("missing grant", |v| {
             v.as_object_mut().unwrap().remove("grantId");
@@ -411,8 +413,12 @@ fn malformed_output_frames_are_refused_by_type_not_by_consumer_checks() {
         ("outcome field", |v| {
             v["update"] = json!({"kind": "finished", "outcome": {"kind": "fenced", "by": "x"}})
         }),
+        ("launch failed outcome field", |v| {
+            v["update"] =
+                json!({"kind": "finished", "outcome": {"kind": "launchFailed", "by": "x"}})
+        }),
     ];
-    assert_eq!(mutations.len(), 20);
+    assert_eq!(mutations.len(), 21);
     for (label, mutate) in mutations {
         let mut value = base.clone();
         mutate(&mut value);
@@ -525,7 +531,7 @@ fn output_requires_a_registered_lease_under_its_authorized_grant() {
     let truncated =
         WorkerOutputUpdate::Truncated { dropped_bytes: WorkerDroppedBytes::new(1).unwrap() };
     order.accept(&frame(lease(1), 2, truncated)).unwrap();
-    order.accept(&frame(lease(1), 3, finished(WorkerOutcome::Fenced))).unwrap();
+    order.accept(&frame(lease(1), 3, finished(WorkerOutcome::Fenced {}))).unwrap();
     assert_eq!(order.active_len(), 1);
     for sequence in [4, 1] {
         let replay = order.accept(&frame(lease(1), sequence, chunk("x"))).unwrap_err();
@@ -563,7 +569,7 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
     let mut wrong_method = request.clone();
     wrong_method.method = RpcMethod::RepositoryLeaseControl;
     let mut listing = request.clone();
-    listing.params = WorkerControlOperation::ListProfiles;
+    listing.params = WorkerControlOperation::ListProfiles {};
     for mismatched in [&wrong_method, &listing] {
         let refusal = order.register(mismatched, &valid).unwrap_err();
         assert_eq!(reason(refusal), WORKER_LAUNCH_NOT_ACKNOWLEDGED);
@@ -624,4 +630,60 @@ fn registrations_are_bounded_and_released_on_finish_without_tombstones() {
         assert_eq!(reason(replay), WORKER_OUTPUT_UNREGISTERED_LEASE, "{index}:{sequence}");
     }
     assert_eq!(churn.active_len(), 0);
+}
+
+#[test]
+fn empty_struct_variants_round_trip_and_reject_extra_fields() {
+    let list_profiles = WorkerControlOperation::ListProfiles {};
+    let list_profiles_json = json!({"kind": "listProfiles"});
+    assert_eq!(serde_json::to_value(&list_profiles).unwrap(), list_profiles_json);
+    assert_eq!(
+        serde_json::from_value::<WorkerControlOperation>(list_profiles_json).unwrap(),
+        list_profiles
+    );
+    assert!(serde_json::from_value::<WorkerControlOperation>(
+        json!({"kind": "listProfiles", "extra": "field"})
+    )
+    .is_err());
+
+    let fenced = WorkerOutcome::Fenced {};
+    let fenced_json = json!({"kind": "fenced"});
+    assert_eq!(serde_json::to_value(&fenced).unwrap(), fenced_json);
+    assert_eq!(serde_json::from_value::<WorkerOutcome>(fenced_json).unwrap(), fenced);
+    assert!(serde_json::from_value::<WorkerOutcome>(json!({"kind": "fenced", "extra": "field"}))
+        .is_err());
+
+    let finished_fenced = WorkerOutputUpdate::Finished { outcome: fenced };
+    let finished_fenced_json = json!({"kind": "finished", "outcome": {"kind": "fenced"}});
+    assert_eq!(serde_json::to_value(&finished_fenced).unwrap(), finished_fenced_json);
+    assert_eq!(
+        serde_json::from_value::<WorkerOutputUpdate>(finished_fenced_json).unwrap(),
+        finished_fenced
+    );
+    assert!(serde_json::from_value::<WorkerOutputUpdate>(
+        json!({"kind": "finished", "outcome": {"kind": "fenced", "extra": "field"}})
+    )
+    .is_err());
+
+    let launch_failed = WorkerOutcome::LaunchFailed {};
+    let launch_failed_json = json!({"kind": "launchFailed"});
+    assert_eq!(serde_json::to_value(&launch_failed).unwrap(), launch_failed_json);
+    assert_eq!(serde_json::from_value::<WorkerOutcome>(launch_failed_json).unwrap(), launch_failed);
+    assert!(serde_json::from_value::<WorkerOutcome>(
+        json!({"kind": "launchFailed", "extra": "field"})
+    )
+    .is_err());
+
+    let finished_launch_failed = WorkerOutputUpdate::Finished { outcome: launch_failed };
+    let finished_launch_failed_json =
+        json!({"kind": "finished", "outcome": {"kind": "launchFailed"}});
+    assert_eq!(serde_json::to_value(&finished_launch_failed).unwrap(), finished_launch_failed_json);
+    assert_eq!(
+        serde_json::from_value::<WorkerOutputUpdate>(finished_launch_failed_json).unwrap(),
+        finished_launch_failed
+    );
+    assert!(serde_json::from_value::<WorkerOutputUpdate>(
+        json!({"kind": "finished", "outcome": {"kind": "launchFailed", "extra": "field"}})
+    )
+    .is_err());
 }

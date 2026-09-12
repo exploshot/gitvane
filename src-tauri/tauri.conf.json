@@ -38,6 +38,14 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png"]
+    "icon": ["icons/icon.png"],
+    "linux": {
+      "deb": {
+        "depends": ["desktop-file-utils", "xdg-utils"]
+      },
+      "rpm": {
+        "depends": ["desktop-file-utils", "xdg-utils"]
+      }
+    }
   }
 }

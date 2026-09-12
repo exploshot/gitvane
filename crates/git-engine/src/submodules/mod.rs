@@ -60,6 +60,7 @@ const SUBMODULE_MODULES_DIR: &str = "modules";
 const SUBMODULE_CONFIG_PREFIX: &str = "submodule.";
 const SUBMODULE_GITMODULES_HEADER_PREFIX: &str = "[submodule \"";
 const SUBMODULE_GITMODULES_HEADER_SUFFIX: &str = "\"]";
+const SUBMODULE_GITMODULES_SECTION_MARKER: u8 = b'[';
 const SUBMODULE_GITMODULES_READ_REASON: &str = "gitmodules file could not be read";
 const SUBMODULE_GITMODULES_WRITE_REASON: &str = "gitmodules file could not be rewritten";
 const NAME_CURRENT_COMPONENT: &str = ".";
@@ -318,19 +319,14 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
     submodule.update(false, None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
 }
 
+// see NGG-193: pure byte-level removal; libgit2's Config writer normalises
+// line endings and trailing newlines, so .gitmodules is never opened via it.
 fn remove_gitmodules_section(workdir: &Path, name: &str) -> Result<(), Error> {
     let gitmodules_path = workdir.join(SUBMODULE_GITMODULES_FILE);
     if !gitmodules_path.exists() {
         return Ok(());
     }
-    let mut config = Config::open(&gitmodules_path)
-        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
-    let keys = matching_submodule_config_keys(&config, name)?;
-    for key in keys {
-        config.remove(&key).map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
-    }
-    drop(config);
-    remove_empty_gitmodules_header(&gitmodules_path, name)
+    remove_gitmodules_header_and_body(&gitmodules_path, name)
 }
 
 // see NGG-193: a name may itself contain '.' or '/'; peel the trailing
@@ -396,8 +392,9 @@ fn split_gitmodules_line(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
     }
 }
 
-// see NGG-193: git2's Config::remove drops a key but leaves an empty header.
-fn remove_empty_gitmodules_header(gitmodules_path: &Path, name: &str) -> Result<(), Error> {
+// see NGG-193: removes the header line and every body line under it, up
+// to (not including) the next section header or end of file.
+fn remove_gitmodules_header_and_body(gitmodules_path: &Path, name: &str) -> Result<(), Error> {
     let contents = std::fs::read(gitmodules_path).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_READ_REASON}: {error}"),
     })?;
@@ -407,13 +404,19 @@ fn remove_empty_gitmodules_header(gitmodules_path: &Path, name: &str) -> Result<
     );
     let header = header.as_bytes();
     let mut changed = false;
+    let mut in_target_section = false;
     let mut rewritten = Vec::with_capacity(contents.len());
     let mut remainder = contents.as_slice();
     while !remainder.is_empty() {
         let (line, terminator, rest) = split_gitmodules_line(remainder);
-        if trim_ascii_whitespace(line) == header {
-            changed = true;
-        } else {
+        let trimmed = trim_ascii_whitespace(line);
+        if trimmed.first() == Some(&SUBMODULE_GITMODULES_SECTION_MARKER) {
+            in_target_section = trimmed == header;
+            if in_target_section {
+                changed = true;
+            }
+        }
+        if !in_target_section {
             rewritten.extend_from_slice(line);
             rewritten.extend_from_slice(terminator);
         }

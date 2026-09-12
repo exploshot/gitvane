@@ -56,7 +56,9 @@ fn heartbeat_expiry_and_worker_drain_keep_exclusive_ownership() {
     let worker = service.acquire(&owner, &worktree, "task", ttl()).unwrap();
     assert!(matches!(
         service.acquire(&owner, &alias, "duplicate", ttl()),
-        Err(LeaseError::Occupied)
+        Err(LeaseError::OccupiedByAgent { worktree: occupied, owner, task_id })
+            if occupied == root.path().canonicalize().unwrap()
+                && owner == "agent" && task_id == "task"
     ));
     clock.set(5);
     worker.heartbeat(ttl()).unwrap();
@@ -72,7 +74,9 @@ fn heartbeat_expiry_and_worker_drain_keep_exclusive_ownership() {
     drop(worker);
     assert!(matches!(
         service.acquire(&owner, &worktree, "replacement", ttl()),
-        Err(LeaseError::Occupied)
+        Err(LeaseError::OccupiedByAgent { worktree: occupied, owner, task_id })
+            if occupied == root.path().canonicalize().unwrap()
+                && owner == "agent" && task_id == "task"
     ));
     drop(permit);
     assert!(service.snapshot().unwrap().is_empty());
@@ -104,7 +108,11 @@ fn takeover_waits_for_actual_job_permit_and_old_owner_cannot_renew() {
     assert!(matches!(worker.heartbeat(ttl()), Err(LeaseError::Fenced)));
     drop(worker);
     assert_eq!(service.snapshot().unwrap()[0].status, LeaseStatus::Broken);
-    assert!(matches!(service.acquire(&owner, &worktree, "new", ttl()), Err(LeaseError::Occupied)));
+    assert!(
+        matches!(service.acquire(&owner, &worktree, "new", ttl()), Err(LeaseError::OccupiedByAgent { worktree: occupied, owner, task_id })
+            if occupied == root.path().canonicalize().unwrap()
+                && owner == "agent" && task_id == "running")
+    );
     release.send(()).unwrap();
     job.join().unwrap();
     let new = service.acquire(&owner, &worktree, "new", ttl()).unwrap();

@@ -217,8 +217,12 @@ impl LeaseService {
         if state.repository_mutations.contains_key(&worktree.common) {
             return Err(LeaseError::Occupied);
         }
-        if state.entries.contains_key(&worktree.path) {
-            return Err(LeaseError::Occupied);
+        if let Some(entry) = state.entries.get(&worktree.path) {
+            return Err(LeaseError::OccupiedByAgent {
+                worktree: worktree.path.clone(),
+                owner: entry.owner.label.clone(),
+                task_id: entry.task.clone(),
+            });
         }
         if state.entries.len() >= self.core.capacity {
             return Err(LeaseError::Capacity);

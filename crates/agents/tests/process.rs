@@ -259,7 +259,9 @@ async fn active_process_blocks_repository_mutation_until_child_exits() {
     let owner = fixture.service.open_session("replacement").unwrap();
     assert!(matches!(
         fixture.service.acquire(&owner, &fixture.worktree(), "replacement", TTL),
-        Err(LeaseError::Occupied)
+        Err(LeaseError::OccupiedByAgent { worktree, owner, task_id })
+            if worktree == fixture.root.path().canonicalize().unwrap()
+                && owner == "fixture-owner" && task_id == "process-task"
     ));
     std::fs::write(fixture.root.path().join(RELEASE_FILE), b"").unwrap();
     let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();

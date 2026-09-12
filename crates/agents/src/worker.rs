@@ -171,6 +171,11 @@ where
     }
     let completion = retained.join();
     match (stopping, completion) {
+        (Some(cause), Err(completion))
+            if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
+        {
+            Err(cause)
+        }
         (Some(cause), Err(completion)) => Err(WorkerError::StoppingFailed {
             cause: Box::new(cause),
             completion: Box::new(completion),
@@ -178,6 +183,14 @@ where
         (Some(cause), Ok(())) => Err(cause),
         (None, completion) => completion,
     }
+}
+
+fn cancellation_refusal(error: &WorkerError) -> bool {
+    matches!(
+        error,
+        WorkerError::Cancelled
+            | WorkerError::Lease(crate::LeaseError::Fenced | crate::LeaseError::AuthorityRefused)
+    )
 }
 
 struct RetainedJob {

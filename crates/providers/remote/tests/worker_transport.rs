@@ -215,12 +215,24 @@ async fn assert_fails_closed(harness: Harness, reason: &str) -> TestResult {
         matches!(&ended, Err(Error::RemoteTransport { reason }) if *reason == closed),
         "worker output must end after the refusal, got {ended:?}"
     );
+    let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
+    assert!(
+        matches!(refused, Err(Error::RemoteTransport { reason: "remote connection closed" })),
+        "a refused session must not accept another launch: {refused:?}"
+    );
     let result = timeout(WAIT, client.shutdown()).await?;
     assert!(
         matches!(&result, Err(Error::Validation { reason: actual }) if actual == reason),
         "expected {reason}, got {result:?}"
     );
-    timeout(WAIT, serving).await???;
+    let served = timeout(WAIT, serving).await??;
+    assert!(
+        matches!(
+            served,
+            Err(Error::RemoteTransport { reason: "unsupported or failed WebSocket frame" })
+        ),
+        "the rejecting client drops the invalid session; expected peer EOF failure, got {served:?}"
+    );
     Ok(())
 }
 
@@ -279,13 +291,25 @@ async fn replayed_terminal_fails_closed() -> TestResult {
     let replay = timeout(WAIT, harness.output.next()).await?;
     assert!(replay.is_err(), "a replayed terminal must not be delivered: {replay:?}");
     let Harness { client, serving, .. } = harness;
+    let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
+    assert!(
+        matches!(refused, Err(Error::RemoteTransport { reason: "remote connection closed" })),
+        "a refused session must not accept another launch: {refused:?}"
+    );
     let result = timeout(WAIT, client.shutdown()).await?;
     let unregistered = WORKER_OUTPUT_UNREGISTERED_LEASE;
     assert!(
         matches!(&result, Err(Error::Validation { reason }) if reason == unregistered),
         "got {result:?}"
     );
-    timeout(WAIT, serving).await???;
+    let served = timeout(WAIT, serving).await??;
+    assert!(
+        matches!(
+            served,
+            Err(Error::RemoteTransport { reason: "unsupported or failed WebSocket frame" })
+        ),
+        "the rejecting client drops the invalid session; expected peer EOF failure, got {served:?}"
+    );
     Ok(())
 }
 

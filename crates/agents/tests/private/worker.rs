@@ -4,6 +4,62 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 
 struct Authority(PathBuf);
+
+#[test]
+fn concurrent_stop_and_checkpoint_refusal_preserve_real_completion_failures() {
+    let mut observed = 0;
+    for (completion, clean) in [
+        (Err(WorkerError::Cancelled), true),
+        (Err(WorkerError::Lease(crate::LeaseError::Fenced)), true),
+        (Err(WorkerError::Lease(crate::LeaseError::AuthorityRefused)), true),
+        (
+            Err(WorkerError::Operation(shared_errors::Error::Validation {
+                reason: "drain failed".to_owned(),
+            })),
+            false,
+        ),
+        (Err(WorkerError::JoinFailed), false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+        let owner = service.open_session("owner").unwrap();
+        let worktree = service
+            .register_worktree(Arc::new(Authority(root.path().canonicalize().unwrap())))
+            .unwrap();
+        let lease =
+            Arc::new(service.acquire(&owner, &worktree, "task", Duration::from_secs(20)).unwrap());
+        assert_eq!(service.snapshot().unwrap().len(), 1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&cancel);
+        let result = supervise(
+            lease,
+            cancel,
+            WorkerTiming {
+                ttl: Duration::from_secs(20),
+                heartbeat_interval: Duration::from_millis(5),
+            },
+            move |context| {
+                stopped.store(true, Ordering::Release);
+                thread::Builder::new().spawn(move || {
+                    assert!(matches!(context.checkpoint(), Err(WorkerError::Cancelled)));
+                    completion
+                })
+            },
+        );
+        if clean {
+            assert!(matches!(result, Err(WorkerError::Cancelled)));
+        } else {
+            let Err(WorkerError::StoppingFailed { cause, completion }) = result else {
+                panic!("real retained completion failure must remain visible");
+            };
+            assert!(matches!(*cause, WorkerError::Cancelled));
+            assert!(matches!(*completion, WorkerError::Operation(_) | WorkerError::JoinFailed));
+        }
+        assert!(service.snapshot().unwrap().is_empty());
+        observed += 1;
+    }
+    assert_eq!(observed, 5);
+}
 impl WorktreeAuthority for Authority {
     fn canonical_path(&self) -> &Path {
         &self.0

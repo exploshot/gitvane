@@ -81,7 +81,9 @@ impl Fixture {
         let owner = self.service.open_session("replacement").unwrap();
         assert!(matches!(
             self.service.acquire(&owner, &self.worktree(), "replacement", TTL),
-            Err(LeaseError::Occupied)
+            Err(LeaseError::OccupiedByAgent { worktree, owner, task_id })
+                if worktree == self._root.path().canonicalize().unwrap()
+                    && owner == "fixture-owner" && task_id == "finite-task"
         ));
         assert_eq!(self.service.snapshot().unwrap().len(), 1);
     }

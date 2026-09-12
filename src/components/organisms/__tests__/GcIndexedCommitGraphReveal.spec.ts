@@ -341,3 +341,36 @@ it('bounds provisional seed reads before layout and preserves scrolled absolute 
   expect(Math.min(...reads)).toBeGreaterThan(position - GRAPH_HOVER_NODE_LIMIT)
   expect(wrapper.get(`[data-index-row="${position}"]`).text()).toContain(commitAt(position).summary)
 })
+
+it('emits bounded railWidth of 144px with 18 WIP rows and aligns message boundary, shrinking without stale min', async () => {
+  const commits = [commitAt(0)]
+  const worktrees = Array.from({ length: 18 }, (_, index) => ({
+    path: `/work/${index}`,
+    headOid: commits[0]!.sha,
+    branchName: `feature-${index}`,
+    changeCount: index + 1,
+    isCurrent: index === 0,
+  }))
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'wip-18', seedFilter: null,
+      commits, refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  const emitted = wrapper.emitted('railWidth')
+  expect(emitted).toBeDefined()
+  expect(emitted?.at(-1)).toEqual([144])
+
+  const uncommittedRows = wrapper.findAll('[data-uncommitted-row]')
+  expect(uncommittedRows.length).toBe(worktrees.length)
+  for (const row of uncommittedRows) {
+    const style = (row.element as HTMLElement).style.gridTemplateColumns
+    expect(style.startsWith('160px 144px')).toBe(true)
+  }
+
+  await wrapper.setProps({ worktrees: [] })
+  expect(wrapper.emitted('railWidth')?.at(-1)).toEqual([80])
+})

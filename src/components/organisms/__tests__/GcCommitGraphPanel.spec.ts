@@ -160,6 +160,38 @@ describe('GcCommitGraphPanel', () => {
     expect(widths.refs).toBe(240)
     expect(wrapper.getComponent({ name: INDEXED_NAME }).props('widths')).toEqual(widths)
   })
+
+  it('wires railWidth from indexed graph to requiredRail and updates on mode switch without stale min', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [childCommit], loadState: 'ready' })
+    await nextTick()
+    const indexed = wrapper.getComponent({ name: INDEXED_NAME })
+    const header = wrapper.getComponent(GcCommitGraphHeader)
+    expect(header.props('requiredRail')).toBe(80)
+    expect(header.props('widths').graph).toBe(80)
+
+    indexed.vm.$emit('railWidth', 144)
+    await nextTick()
+    expect(header.props('requiredRail')).toBe(144)
+    expect(header.props('widths').graph).toBe(144)
+    expect(indexed.props('widths').graph).toBe(144)
+
+    await wrapper.setProps({ query: 'feature' })
+    expect(wrapper.findComponent({ name: INDEXED_NAME }).exists()).toBe(false)
+    const list = wrapper.getComponent({ name: LIST_NAME })
+    list.vm.$emit('railWidth', 80)
+    await nextTick()
+    expect(header.props('requiredRail')).toBe(80)
+    expect(header.props('widths').graph).toBe(80)
+
+    await wrapper.setProps({ query: '' })
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
+    const restored = wrapper.getComponent({ name: INDEXED_NAME })
+    restored.vm.$emit('railWidth', 80)
+    await nextTick()
+    expect(header.props('requiredRail')).toBe(80)
+    expect(header.props('widths').graph).toBe(80)
+  })
 })
 
 describe('graph ref actions', () => {

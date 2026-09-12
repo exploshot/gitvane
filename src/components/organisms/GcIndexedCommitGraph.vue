@@ -11,6 +11,7 @@ import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
+import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount } from '@/constants/graph'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import type { CommitActionRequest } from '@/constants/commitActions'
@@ -27,7 +28,7 @@ const props = defineProps<{
   now: number; widths: GraphColumnWidths; worktrees: readonly GraphWorktree[]; selectedWorktree: string | null
   worktreeBranches: readonly GraphRefWorktree[]; refActionPending: boolean; refActionError: string | null; pinnedRef: string | null; pinnedSha: string | null
 }>()
-const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number] }>()
+const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'))
 const toasts = useToastStore()
@@ -76,6 +77,8 @@ const graphRows = computed(() => {
 const worktreeLaneStart = computed(() => graphRows.value.find(row => row.worktree)?.lane ?? 0)
 const visibleGraphRows = computed(() => graphRows.value.filter(row => row.row >= first.value && row.row < first.value + visibleCount.value))
 const laneCount = computed(() => Math.max(1, countCommitGraphLanes(graphRows.value)))
+const railWidthPx = computed(() => Math.max(COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLaneCount(laneCount.value) * COMMIT_GRAPH_LANE_WIDTH_PX))
+const widths = computed(() => ({ ...props.widths, graph: Math.max(props.widths.graph, railWidthPx.value) }))
 let pendingKeyboardFocus = false
 watch(history.nodes, async () => {
   if (!pendingKeyboardFocus) return
@@ -86,6 +89,7 @@ watch(history.nodes, async () => {
 })
 const scrollbar = useScrollbarWidth(container, element => { viewport.value = element.clientHeight || 560 })
 watch(scrollbar, width => emit('scrollbarWidth', width), { immediate: true })
+watch(railWidthPx, width => emit('railWidth', width), { immediate: true })
 watch([first, visibleCount, () => history.indexedCount.value], () => history.request(Math.max(0, first.value - props.worktrees.length), visibleCount.value), { immediate: true })
 watch(() => props.contextKey, () => { scroll.value = 0; focused.value = 0; if (container.value !== null) container.value.scrollTop = 0 })
 const revealSha = computed(() => props.revealTarget?.kind === 'commit' ? props.revealTarget : null)

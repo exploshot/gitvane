@@ -168,12 +168,12 @@ describe('GcCommitGraphPanel', () => {
     const indexed = wrapper.getComponent({ name: INDEXED_NAME })
     const header = wrapper.getComponent(GcCommitGraphHeader)
     expect(header.props('requiredRail')).toBe(80)
-    expect(header.props('widths').graph).toBe(80)
+    expect(header.props('widths')?.graph).toBe(80)
 
     indexed.vm.$emit('railWidth', 144)
     await nextTick()
     expect(header.props('requiredRail')).toBe(144)
-    expect(header.props('widths').graph).toBe(144)
+    expect(header.props('widths')?.graph).toBe(144)
     expect(indexed.props('widths').graph).toBe(144)
 
     await wrapper.setProps({ query: 'feature' })
@@ -182,7 +182,7 @@ describe('GcCommitGraphPanel', () => {
     list.vm.$emit('railWidth', 80)
     await nextTick()
     expect(header.props('requiredRail')).toBe(80)
-    expect(header.props('widths').graph).toBe(80)
+    expect(header.props('widths')?.graph).toBe(80)
 
     await wrapper.setProps({ query: '' })
     expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
@@ -190,7 +190,7 @@ describe('GcCommitGraphPanel', () => {
     restored.vm.$emit('railWidth', 80)
     await nextTick()
     expect(header.props('requiredRail')).toBe(80)
-    expect(header.props('widths').graph).toBe(80)
+    expect(header.props('widths')?.graph).toBe(80)
   })
 })
 

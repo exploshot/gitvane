@@ -648,7 +648,7 @@ fn empty_struct_variants_round_trip_and_reject_extra_fields() {
 
     let fenced = WorkerOutcome::Fenced {};
     let fenced_json = json!({"kind": "fenced"});
-    assert_eq!(serde_json::to_value(&fenced).unwrap(), fenced_json);
+    assert_eq!(serde_json::to_value(fenced).unwrap(), fenced_json);
     assert_eq!(serde_json::from_value::<WorkerOutcome>(fenced_json).unwrap(), fenced);
     assert!(serde_json::from_value::<WorkerOutcome>(json!({"kind": "fenced", "extra": "field"}))
         .is_err());
@@ -667,7 +667,7 @@ fn empty_struct_variants_round_trip_and_reject_extra_fields() {
 
     let launch_failed = WorkerOutcome::LaunchFailed {};
     let launch_failed_json = json!({"kind": "launchFailed"});
-    assert_eq!(serde_json::to_value(&launch_failed).unwrap(), launch_failed_json);
+    assert_eq!(serde_json::to_value(launch_failed).unwrap(), launch_failed_json);
     assert_eq!(serde_json::from_value::<WorkerOutcome>(launch_failed_json).unwrap(), launch_failed);
     assert!(serde_json::from_value::<WorkerOutcome>(
         json!({"kind": "launchFailed", "extra": "field"})

@@ -18,6 +18,7 @@ const SHALLOW_CACHE_DISCRIMINATOR: &str = "shallow";
 type DiagnosticSink = Arc<dyn Fn(&Error) -> Result<(), Error> + Send + Sync>;
 
 struct MemoEntry {
+    sequence: u64,
     repository_id: String,
     cache_key: Vec<u8>,
     nodes: Arc<Vec<CommitNode>>,
@@ -32,6 +33,7 @@ struct WriteJob {
 }
 
 struct CacheState {
+    sequence: u64,
     memo: VecDeque<MemoEntry>,
     memo_bytes: usize,
     sender: Option<SyncSender<WriteJob>>,
@@ -41,6 +43,7 @@ struct CacheState {
 pub struct GraphCacheService {
     database: Arc<store::StoreHandle>,
     state: Mutex<CacheState>,
+    shutdown_lock: Mutex<()>,
     diagnostic: DiagnosticSink,
 }
 
@@ -66,7 +69,9 @@ impl GraphCacheService {
             .map_err(|error| cache_error("cache_writer_spawn", error))?;
         Ok(Self {
             database,
+            shutdown_lock: Mutex::new(()),
             state: Mutex::new(CacheState {
+                sequence: 0,
                 memo: VecDeque::new(),
                 memo_bytes: 0,
                 sender: Some(sender),
@@ -95,25 +100,37 @@ impl GraphCacheService {
         cache_key: &[u8],
         compute: impl FnOnce(Vec<CommitNode>) -> Result<git_engine::CommitGraphBuild, Error>,
     ) -> Result<Vec<CommitNode>, Error> {
-        let mut state =
-            self.state.lock().map_err(|error| cache_error("cache_service_lock", error))?;
-        if state.sender.is_none() {
-            return Err(cache_error("cache_service_closed", "graph cache service is shut down"));
-        }
-        if state.worker.as_ref().is_some_and(JoinHandle::is_finished) {
-            return Err(cache_error("cache_writer_stopped", "cache diagnostic writer stopped"));
-        }
-        let previous = state.memo.iter().find(|entry| entry.repository_id == repository_id);
-        if let Some(entry) = previous {
-            if entry.cache_key == cache_key {
-                return Ok(entry.nodes.as_ref().clone());
+        let (sequence, previous_nodes, memo_hit) = {
+            let mut state =
+                self.state.lock().map_err(|error| cache_error("cache_service_lock", error))?;
+            ensure_open(&state)?;
+            state.sequence = state.sequence.checked_add(1).ok_or_else(|| {
+                cache_error("cache_sequence_exhausted", "graph cache request sequence exhausted")
+            })?;
+            let sequence = state.sequence;
+            let mut previous =
+                state.memo.iter_mut().find(|entry| entry.repository_id == repository_id);
+            if let Some(entry) = previous.as_deref_mut() {
+                if entry.cache_key == cache_key {
+                    entry.sequence = sequence;
+                }
             }
+            (
+                sequence,
+                previous.as_ref().map(|entry| Arc::clone(&entry.nodes)),
+                previous.is_some_and(|entry| entry.cache_key == cache_key),
+            )
+        };
+        if memo_hit {
+            if let Some(nodes) = previous_nodes {
+                return Ok(nodes.as_ref().clone());
+            }
+            return Err(cache_error("cache_memo_invariant", "memo hit has no nodes"));
         }
-        let previous_nodes = previous.map(|entry| Arc::clone(&entry.nodes));
         match store::get_commit_graph(&self.database, cache_key) {
             Ok(Some(nodes)) => {
                 let nodes = Arc::new(nodes);
-                self.memoize(&mut state, repository_id, cache_key, Arc::clone(&nodes))?;
+                self.publish(repository_id, cache_key, sequence, Arc::clone(&nodes), None)?;
                 return Ok(nodes.as_ref().clone());
             }
             Ok(None) => {}
@@ -133,89 +150,124 @@ impl GraphCacheService {
         };
         let build = compute(cached)?;
         let nodes = Arc::new(build.nodes);
-        self.memoize(&mut state, repository_id, cache_key, Arc::clone(&nodes))?;
-        let bytes = nodes_bytes(&nodes)
-            + nodes_bytes(&build.new_nodes)
-            + repository_id.len()
-            + cache_key.len()
-            + size_of::<WriteJob>();
-        if bytes > WRITE_JOB_BYTE_LIMIT {
-            (self.diagnostic)(&cache_error("cache_queue_oversized", bytes))?;
-        } else {
-            let job = WriteJob {
-                repository_id: repository_id.to_string(),
-                cache_key: cache_key.to_vec(),
-                nodes: Arc::clone(&nodes),
-                new_nodes: build.new_nodes,
-            };
-            let sender = state.sender.as_ref().ok_or_else(|| {
-                cache_error("cache_service_closed", "graph cache service is shut down")
-            })?;
-            match sender.try_send(job) {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
-                    (self.diagnostic)(&cache_error("cache_queue_full", WRITE_QUEUE_CAPACITY))?;
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    (self.diagnostic)(&cache_error(
-                        "cache_writer_disconnected",
-                        "writer unavailable",
-                    ))?;
-                }
-            }
-        }
+        self.publish(
+            repository_id,
+            cache_key,
+            sequence,
+            Arc::clone(&nodes),
+            Some(build.new_nodes),
+        )?;
         Ok(nodes.as_ref().clone())
     }
 
     pub fn shutdown(&self) -> Result<(), Error> {
-        let mut state =
-            self.state.lock().map_err(|error| cache_error("cache_service_lock", error))?;
-        state.sender.take();
-        if let Some(worker) = state.worker.take() {
+        let _shutdown =
+            self.shutdown_lock.lock().map_err(|error| cache_error("cache_shutdown_lock", error))?;
+        let worker = {
+            let mut state =
+                self.state.lock().map_err(|error| cache_error("cache_service_lock", error))?;
+            state.sender.take();
+            state.memo.clear();
+            state.memo_bytes = 0;
+            state.worker.take()
+        };
+        if let Some(worker) = worker {
             worker
                 .join()
                 .map_err(|_| cache_error("cache_writer_join", "graph cache writer panicked"))??;
         }
-        state.memo.clear();
-        state.memo_bytes = 0;
         Ok(())
     }
 
-    fn memoize(
+    fn publish(
         &self,
-        state: &mut CacheState,
         repository_id: &str,
         cache_key: &[u8],
+        sequence: u64,
         nodes: Arc<Vec<CommitNode>>,
+        new_nodes: Option<Vec<CommitNode>>,
     ) -> Result<(), Error> {
-        if let Some(position) =
-            state.memo.iter().position(|entry| entry.repository_id == repository_id)
-        {
-            let removed = state
-                .memo
-                .remove(position)
-                .ok_or_else(|| cache_error("cache_memo_invariant", "memo entry disappeared"))?;
-            state.memo_bytes -= removed.bytes;
-        }
         let bytes =
             nodes_bytes(&nodes) + repository_id.len() + cache_key.len() + size_of::<MemoEntry>();
         if bytes > MEMO_REPOSITORY_BYTE_LIMIT {
             (self.diagnostic)(&cache_error("cache_memo_oversized", bytes))?;
-            return Ok(());
         }
-        while state.memo.len() >= MEMO_ENTRY_LIMIT || state.memo_bytes + bytes > MEMO_BYTE_LIMIT {
-            let removed = state.memo.pop_front().ok_or_else(|| {
-                cache_error("cache_memo_invariant", "memo byte accounting has no entry")
-            })?;
-            state.memo_bytes -= removed.bytes;
+        let job = match new_nodes {
+            Some(new_nodes) => {
+                let job_bytes = nodes_bytes(&nodes)
+                    + nodes_bytes(&new_nodes)
+                    + repository_id.len()
+                    + cache_key.len()
+                    + size_of::<WriteJob>();
+                if job_bytes > WRITE_JOB_BYTE_LIMIT {
+                    (self.diagnostic)(&cache_error("cache_queue_oversized", job_bytes))?;
+                    None
+                } else {
+                    Some(WriteJob {
+                        repository_id: repository_id.to_string(),
+                        cache_key: cache_key.to_vec(),
+                        nodes: Arc::clone(&nodes),
+                        new_nodes,
+                    })
+                }
+            }
+            None => None,
+        };
+        let diagnostic = {
+            let mut state =
+                self.state.lock().map_err(|error| cache_error("cache_service_lock", error))?;
+            ensure_open(&state)?;
+            let newer = state
+                .memo
+                .iter()
+                .any(|entry| entry.repository_id == repository_id && entry.sequence > sequence);
+            if !newer && bytes <= MEMO_REPOSITORY_BYTE_LIMIT {
+                if let Some(position) =
+                    state.memo.iter().position(|entry| entry.repository_id == repository_id)
+                {
+                    let removed = state.memo.remove(position).ok_or_else(|| {
+                        cache_error("cache_memo_invariant", "memo entry disappeared")
+                    })?;
+                    state.memo_bytes -= removed.bytes;
+                }
+                while state.memo.len() >= MEMO_ENTRY_LIMIT
+                    || state.memo_bytes + bytes > MEMO_BYTE_LIMIT
+                {
+                    let removed = state.memo.pop_front().ok_or_else(|| {
+                        cache_error("cache_memo_invariant", "memo byte accounting has no entry")
+                    })?;
+                    state.memo_bytes -= removed.bytes;
+                }
+                state.memo_bytes += bytes;
+                state.memo.push_back(MemoEntry {
+                    sequence,
+                    repository_id: repository_id.to_string(),
+                    cache_key: cache_key.to_vec(),
+                    nodes,
+                    bytes,
+                });
+            }
+            match job {
+                None => None,
+                Some(job) => {
+                    let sender = state.sender.as_ref().ok_or_else(|| {
+                        cache_error("cache_service_closed", "graph cache service is shut down")
+                    })?;
+                    match sender.try_send(job) {
+                        Ok(()) => None,
+                        Err(TrySendError::Full(_)) => {
+                            Some(cache_error("cache_queue_full", WRITE_QUEUE_CAPACITY))
+                        }
+                        Err(TrySendError::Disconnected(_)) => {
+                            Some(cache_error("cache_writer_disconnected", "writer unavailable"))
+                        }
+                    }
+                }
+            }
+        };
+        if let Some(error) = diagnostic {
+            (self.diagnostic)(&error)?;
         }
-        state.memo_bytes += bytes;
-        state.memo.push_back(MemoEntry {
-            repository_id: repository_id.to_string(),
-            cache_key: cache_key.to_vec(),
-            nodes,
-            bytes,
-        });
         Ok(())
     }
 }
@@ -238,6 +290,16 @@ impl Drop for GraphCacheService {
             }
         }
     }
+}
+
+fn ensure_open(state: &CacheState) -> Result<(), Error> {
+    if state.sender.is_none() {
+        return Err(cache_error("cache_service_closed", "graph cache service is shut down"));
+    }
+    if state.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+        return Err(cache_error("cache_writer_stopped", "cache diagnostic writer stopped"));
+    }
+    Ok(())
 }
 
 fn write_jobs(

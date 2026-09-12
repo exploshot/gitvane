@@ -67,8 +67,12 @@ async fn saturation_is_typed_and_queued_cancellation_never_executes_the_closure(
         ..SchedulerLimits::default()
     })
     .unwrap();
-    let (first, started, release) =
-        hold(scheduler.clone(), GitOperationKind::HeavyRead, None, job("first", 1));
+    let (first, started, release) = hold(
+        scheduler.clone(),
+        GitOperationKind::HeavyRead,
+        Some(PathBuf::from("repo")),
+        job("first", 1),
+    );
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
     let second_id = job("second", 1);
     let other = scheduler.clone();
@@ -77,7 +81,7 @@ async fn saturation_is_typed_and_queued_cancellation_never_executes_the_closure(
         other
             .run(
                 GitOperationKind::HeavyRead,
-                None,
+                Some(PathBuf::from("repo")),
                 Some(id),
                 |_| -> Result<(), shared_errors::Error> {
                     panic!("cancelled closure must not run")
@@ -134,14 +138,20 @@ async fn running_read_cancellation_is_observed_at_a_safe_checkpoint() {
 async fn newer_sequence_suppresses_old_read_and_mutations_finish_during_shutdown() {
     let scheduler = GitScheduler::default();
     let old = job("graph", 1);
-    let (first, started, release) =
-        hold(scheduler.clone(), GitOperationKind::HeavyRead, None, old.clone());
+    let (first, started, release) = hold(
+        scheduler.clone(),
+        GitOperationKind::HeavyRead,
+        Some(PathBuf::from("repo")),
+        old.clone(),
+    );
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
     let newer = job("graph", 2);
     let other = scheduler.clone();
     let id = newer.clone();
     let second = tokio::spawn(async move {
-        other.run(GitOperationKind::HeavyRead, None, Some(id), |_| Ok(())).await
+        other
+            .run(GitOperationKind::HeavyRead, Some(PathBuf::from("repo")), Some(id), |_| Ok(()))
+            .await
     });
     queued(&scheduler, &newer).await;
     release.send(()).unwrap();
@@ -270,14 +280,22 @@ async fn abandoning_a_queued_future_records_cancellation_and_releases_admission(
         ..SchedulerLimits::default()
     })
     .unwrap();
-    let (first, started, release) =
-        hold(scheduler.clone(), GitOperationKind::HeavyRead, None, job("first", 1));
+    let (first, started, release) = hold(
+        scheduler.clone(),
+        GitOperationKind::HeavyRead,
+        Some(PathBuf::from("repo")),
+        job("first", 1),
+    );
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
     let id = job("abandoned", 1);
     let other = scheduler.clone();
     let submitted = id.clone();
     let queued_task = tokio::spawn(async move {
-        other.run(GitOperationKind::HeavyRead, None, Some(submitted), |_| Ok(())).await
+        other
+            .run(GitOperationKind::HeavyRead, Some(PathBuf::from("repo")), Some(submitted), |_| {
+                Ok(())
+            })
+            .await
     });
     queued(&scheduler, &id).await;
     queued_task.abort();

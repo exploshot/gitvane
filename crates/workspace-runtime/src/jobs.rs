@@ -24,7 +24,8 @@ pub enum GitOperationKind {
 
 const READ_CAPACITY: usize = 2;
 const INDEXED_READ_CAPACITY: usize = 1;
-const HEAVY_READ_CAPACITY: usize = 1;
+const HEAVY_READ_CAPACITY: usize = 2;
+const REPOSITORY_READ_CAPACITY: usize = 1;
 const BACKGROUND_READ_CAPACITY: usize = 1;
 const MUTATION_CAPACITY: usize = 4;
 const ADMISSION_CAPACITY: usize = 32;
@@ -50,12 +51,19 @@ impl Default for SchedulerLimits {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ReadClass {
+    Ordinary,
+    Heavy,
+}
+
 struct State {
     closed: bool,
     anonymous_sequence: u32,
     records: HashMap<JobId, Arc<Record>>,
     order: VecDeque<JobId>,
     repository_slots: HashMap<PathBuf, Weak<Semaphore>>,
+    read_slots: HashMap<(PathBuf, ReadClass), Weak<Semaphore>>,
 }
 
 struct Inner {
@@ -96,6 +104,7 @@ struct Record {
 struct RegisteredJob {
     record: Arc<Record>,
     repository_slot: Option<Arc<Semaphore>>,
+    read_slot: Option<Arc<Semaphore>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +200,7 @@ impl GitScheduler {
                     records: HashMap::new(),
                     order: VecDeque::new(),
                     repository_slots: HashMap::new(),
+                    read_slots: HashMap::new(),
                 }),
                 limits,
             }),
@@ -282,9 +292,14 @@ impl GitScheduler {
                 }
             }
         })?;
-        let RegisteredJob { record, repository_slot } = self.register(kind, repository, job)?;
+        let RegisteredJob { record, repository_slot, read_slot } =
+            self.register(kind, repository, job)?;
         let mut guard = QueuedGuard { record: Arc::clone(&record), started: false };
         let repository_permit = match repository_slot {
+            Some(slot) => Some(acquire(slot, &record).await?),
+            None => None,
+        };
+        let read_permit = match read_slot {
             Some(slot) => Some(acquire(slot, &record).await?),
             None => None,
         };
@@ -322,7 +337,7 @@ impl GitScheduler {
         runtime
             .spawn_blocking(move || {
                 let _mutation = mutation;
-                let _permits = (admission, repository_permit, worker_permit);
+                let _permits = (admission, repository_permit, read_permit, worker_permit);
                 let context = JobContext { record: Arc::clone(&record) };
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     operation(context.clone())
@@ -424,6 +439,27 @@ impl GitScheduler {
         });
         state.order.push_back(job.clone());
         state.records.insert(job, Arc::clone(&record));
+        state.read_slots.retain(|_, slot| slot.strong_count() > 0);
+        let read_class = match kind {
+            GitOperationKind::Read | GitOperationKind::Refresh => Some(ReadClass::Ordinary),
+            GitOperationKind::HeavyRead => Some(ReadClass::Heavy),
+            _ => None,
+        };
+        let read_slot = match (repository.as_ref(), read_class) {
+            (Some(path), Some(class)) => {
+                let key = (path.clone(), class);
+                let slot = match state.read_slots.get(&key).and_then(Weak::upgrade) {
+                    Some(slot) => slot,
+                    None => {
+                        let slot = Arc::new(Semaphore::new(REPOSITORY_READ_CAPACITY));
+                        state.read_slots.insert(key, Arc::downgrade(&slot));
+                        slot
+                    }
+                };
+                Some(slot)
+            }
+            _ => None,
+        };
         let repository_slot = if matches!(
             kind,
             GitOperationKind::Mutation
@@ -448,7 +484,7 @@ impl GitScheduler {
         } else {
             None
         };
-        Ok(RegisteredJob { record, repository_slot })
+        Ok(RegisteredJob { record, repository_slot, read_slot })
     }
 }
 

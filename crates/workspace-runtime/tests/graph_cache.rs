@@ -341,3 +341,121 @@ fn narrowed_seed_snapshots_never_receive_all_ref_cached_pages() {
     assert_eq!(reopened.load(&full).unwrap().len(), 2);
     reopened.shutdown().unwrap();
 }
+
+#[test]
+fn blocked_repository_compute_does_not_block_other_cold_or_warm_graphs() {
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let service = Arc::new(GraphCacheService::new(database).unwrap());
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let blocked = Arc::clone(&service);
+    let first = std::thread::spawn(move || {
+        blocked.load_with("slow", &snapshot_key("slow", 1), |_| {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok(build(1))
+        })
+    });
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (done_tx, done_rx) = mpsc::channel();
+    let other = Arc::clone(&service);
+    let second = std::thread::spawn(move || {
+        let key = snapshot_key("fast", 2);
+        let cold = other.load_with("fast", &key, |_| Ok(build(2))).unwrap();
+        let warm =
+            other.load_with("fast", &key, |_| panic!("warm graph must be memoized")).unwrap();
+        done_tx.send((cold, warm)).unwrap();
+    });
+    let completed = done_rx.recv_timeout(Duration::from_secs(5));
+    release_tx.send(()).unwrap();
+    let slow = first.join().unwrap().unwrap();
+    second.join().unwrap();
+    let (cold, warm) = completed.expect("another repository must load while compute is blocked");
+    assert_eq!(slow.len(), 1);
+    assert_eq!(cold.len(), 1);
+    assert_eq!(warm.len(), 1);
+    assert_eq!(slow[0].sha, node(1).sha);
+    assert_eq!(cold[0].sha, node(2).sha);
+    assert_eq!(warm[0].sha, cold[0].sha);
+    service.shutdown().unwrap();
+}
+
+#[test]
+fn late_snapshot_completion_cannot_replace_newer_memo_or_mix_graph_keys() {
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let service = Arc::new(GraphCacheService::new(Arc::clone(&database)).unwrap());
+    let transaction = database.begin_write().unwrap();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let old_service = Arc::clone(&service);
+    let old = std::thread::spawn(move || {
+        old_service.load_with("repo", &snapshot_key("repo", 1), |_| {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok(build(1))
+        })
+    });
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (done_tx, done_rx) = mpsc::channel();
+    let new_service = Arc::clone(&service);
+    let new = std::thread::spawn(move || {
+        done_tx
+            .send(new_service.load_with("repo", &snapshot_key("repo", 2), |_| Ok(build(2))))
+            .unwrap();
+    });
+    let completed = done_rx.recv_timeout(Duration::from_secs(5));
+    release_tx.send(()).unwrap();
+    let old_nodes = old.join().unwrap().unwrap();
+    new.join().unwrap();
+    let new_nodes = completed.expect("new snapshot cannot wait for old compute").unwrap();
+    let memo = service
+        .load_with("repo", &snapshot_key("repo", 2), |_| {
+            panic!("late old snapshot replaced new memo")
+        })
+        .unwrap();
+    assert_eq!(old_nodes.len(), 1);
+    assert_eq!(new_nodes.len(), 1);
+    assert_eq!(memo.len(), 1);
+    assert_eq!(old_nodes[0].sha, node(1).sha);
+    assert_eq!(new_nodes[0].sha, node(2).sha);
+    assert_eq!(memo[0].sha, new_nodes[0].sha);
+    drop(transaction);
+    service.shutdown().unwrap();
+    for number in [1, 2] {
+        let nodes =
+            store::get_commit_graph(&database, &snapshot_key("repo", number)).unwrap().unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].sha, node(number).sha);
+    }
+}
+
+#[test]
+fn shutdown_finishes_without_waiting_for_compute_and_rejects_late_publication() {
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let service = Arc::new(GraphCacheService::new(Arc::clone(&database)).unwrap());
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let computing = Arc::clone(&service);
+    let load = std::thread::spawn(move || {
+        computing.load_with("repo", &snapshot_key("repo", 1), |_| {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok(build(1))
+        })
+    });
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (done_tx, done_rx) = mpsc::channel();
+    let closing = Arc::clone(&service);
+    let shutdown = std::thread::spawn(move || done_tx.send(closing.shutdown()).unwrap());
+    let closed = done_rx.recv_timeout(Duration::from_secs(5));
+    release_tx.send(()).unwrap();
+    let result = load.join().unwrap();
+    shutdown.join().unwrap();
+    closed.expect("shutdown must not wait for caller computation").unwrap();
+    assert!(matches!(result, Err(Error::Store { operation: "cache_service_closed", .. })));
+    assert!(store::get_commit_graph(&database, &snapshot_key("repo", 1)).unwrap().is_none());
+    assert!(matches!(
+        service.load_with("repo", &snapshot_key("repo", 1), |_| panic!("closed service computed")),
+        Err(Error::Store { operation: "cache_service_closed", .. })
+    ));
+}

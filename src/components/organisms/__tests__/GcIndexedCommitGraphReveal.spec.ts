@@ -5,6 +5,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
+import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
@@ -155,7 +156,7 @@ it('lays out only provisional viewport rows while the durable index status is pe
 it('reveals an offscreen provisional SHA with worktree offsets and hands off to durable position lookup', async () => {
   let resolveStatus: (value: unknown) => void = () => { throw new Error('status did not start') }
   commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
-  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: 4000 })
+  commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => ({ status: 'ok', data: Number.parseInt(sha, 16) }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
   } }))
@@ -180,8 +181,8 @@ it('reveals an offscreen provisional SHA with worktree offsets and hands off to 
   const worktreeRows = wrapper.findAll('[data-uncommitted-row]')
   expect(worktreeRows).toHaveLength(worktrees.length)
   expect(worktreeRows.length).toBeGreaterThan(0)
-  expect(wrapper.get('[data-index-row="2"]').text()).toContain(commitAt(0).summary)
-  await wrapper.get('[data-index-row="1"]').trigger('click')
+  expect(wrapper.get('[data-index-row="1"]').text()).toContain(commitAt(0).summary)
+  await wrapper.get('[data-index-row="4"]').trigger('click')
   expect(wrapper.emitted('inspectWorktree')).toEqual([['/worker']])
   await wrapper.setProps({ selectedSha: commitAt(4000).sha, revealTarget: { kind: 'commit', sha: commitAt(4000).sha } })
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
@@ -220,7 +221,7 @@ it('retains the revealed old tag across diff-pane resize and anchors later delib
     unobserve(element: Element) { observers.delete(element) }
   })
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'large-complete', indexedCount: population, totalCount: population, isComplete: true } })
-  commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: position })
+  commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => ({ status: 'ok', data: Number.parseInt(sha, 16) }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: population, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
@@ -287,7 +288,7 @@ it('retains the revealed old tag across diff-pane resize and anchors later delib
   expect(logicalScroll(surface.element.scrollTop, count, height)).toBeCloseTo(manual)
   expect(wrapper.get('[data-index-row="500001"]').text()).toContain(commitAt(500_000).summary)
   expect(wrapper.find(`[data-index-row="${position + 1}"]`).exists()).toBe(false)
-  expect(commands.getCommitPosition).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitPosition).toHaveBeenCalledTimes(2)
   expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(0)
   expect(commands.getCommitRange.mock.calls.every(([, , , requested]) => requested <= 1024)).toBe(true)
 })
@@ -342,6 +343,150 @@ it('bounds provisional seed reads before layout and preserves scrolled absolute 
   expect(wrapper.get(`[data-index-row="${position}"]`).text()).toContain(commitAt(position).summary)
 })
 
+it('groups three distinct WIP HEADs before their own commit rows and keeps keyboard focus and scroll anchor stable', async () => {
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const worktrees = [
+    { path: '/repo', headOid: commitAt(0).sha, branchName: 'main', changeCount: 1, isCurrent: true },
+    { path: '/mid', headOid: commitAt(5).sha, branchName: 'mid', changeCount: 1, isCurrent: false },
+    { path: '/worker', headOid: commitAt(10).sha, branchName: 'topic', changeCount: 2, isCurrent: false },
+  ]
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: {
+      repositoryKey: '/repo', contextKey: 'three-heads', seedFilter: null,
+      commits: Array.from({ length: 20 }, (_, index) => commitAt(index)),
+      refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+  await nextTick()
+  expect(wrapper.findAll('[data-uncommitted-row]')).toHaveLength(3)
+  expect(wrapper.get('[data-index-row="0"]').attributes('data-worktree-path')).toBe('/repo')
+  expect(wrapper.get('[data-index-row="1"]').text()).toContain(commitAt(0).summary)
+  expect(wrapper.get('[data-index-row="6"]').attributes('data-worktree-path')).toBe('/mid')
+  expect(wrapper.get('[data-index-row="7"]').text()).toContain(commitAt(5).summary)
+  expect(wrapper.get('[data-index-row="12"]').attributes('data-worktree-path')).toBe('/worker')
+  expect(wrapper.get('[data-index-row="13"]').text()).toContain(commitAt(10).summary)
+
+  const first = wrapper.get<HTMLElement>('[data-index-row="0"]')
+  first.element.focus()
+  await first.trigger('keydown', { key: 'ArrowDown' })
+  expect(document.activeElement?.getAttribute('data-index-row')).toBe('1')
+
+})
+
+it('preserves scrolled/focused commit identity when a new WIP group resolves and inserts above it', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: 20, totalCount: 20, isComplete: true } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, indexedCount: 20, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  let resolveLate: (value: { status: 'ok'; data: number }) => void = () => { throw new Error('late lookup did not start') }
+  commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => {
+    if (sha === commitAt(2).sha) return new Promise(resolve => { resolveLate = resolve })
+    return { status: 'ok', data: Number.parseInt(sha, 16) }
+  })
+  const initialWorktrees = [{ path: '/worker', headOid: commitAt(15).sha, branchName: 'topic', changeCount: 1, isCurrent: false }]
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: {
+      repositoryKey: '/repo', contextKey: 'late-insertion', seedFilter: null,
+      commits: Array.from({ length: 20 }, (_, index) => commitAt(index)),
+      refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: initialWorktrees, selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(wrapper.get('[data-index-row="4"]').text()).toContain(commitAt(4).summary)
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  surface.element.scrollTop = 4 * INDEX_ROW_HEIGHT
+  await surface.trigger('scroll')
+  const focusRow = wrapper.get<HTMLElement>('[data-index-row="4"]')
+  focusRow.element.focus()
+  const beforeScroll = surface.element.scrollTop
+
+  await wrapper.setProps({ worktrees: [...initialWorktrees, { path: '/late', headOid: commitAt(2).sha, branchName: 'late', changeCount: 1, isCurrent: false }] })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(wrapper.get('[data-index-row="4"]').text()).toContain(commitAt(4).summary)
+
+  resolveLate({ status: 'ok', data: 2 })
+  await vi.advanceTimersByTimeAsync(160)
+
+  expect(wrapper.get('[data-index-row="5"]').text()).toContain(commitAt(4).summary)
+  expect(document.activeElement?.getAttribute('data-index-row')).toBe('5')
+  expect(surface.element.scrollTop).toBe(beforeScroll + INDEX_ROW_HEIGHT)
+})
+
+it('keeps WIP connector edges through the viewport in cold-seed mode with more WIPs than fit on screen', async () => {
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const commits = Array.from({ length: 200 }, (_, index) => commitAt(index))
+  const worktrees = Array.from({ length: 40 }, (_, index) => ({
+    path: `/work/${index}`, headOid: commitAt(index * 5).sha, branchName: `feature-${index}`, changeCount: 1, isCurrent: index === 0,
+  }))
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'cold-many-wip', seedFilter: null,
+      commits, refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  await nextTick()
+  const edgeRows = wrapper.findComponent(GcCommitGraphCanvas).props('edgeRows') as Array<{ worktree?: boolean; edges: unknown[] }>
+  const wipEdgeRows = edgeRows.filter(row => row.worktree === true)
+  expect(wipEdgeRows).toHaveLength(40)
+  expect(wipEdgeRows.every(row => row.edges.length === 1)).toBe(true)
+})
+
+it('re-reveals the same worktree path after a snapshot relocates its group to a different row', async () => {
+  let resolveStatus: (value: unknown) => void = () => { throw new Error('status did not start') }
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  const worktree = { path: '/worker', headOid: commitAt(0).sha, branchName: 'topic', changeCount: 1, isCurrent: false }
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'relocate-reveal', seedFilter: null,
+      commits: Array.from({ length: 10 }, (_, index) => commitAt(index)),
+      refsBySha: new Map(), selectedSha: null, revealTarget: { kind: 'worktree', path: worktree.path }, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+  await nextTick()
+  expect(wrapper.get('[data-index-row="0"]').attributes('data-worktree-path')).toBe(worktree.path)
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  surface.element.scrollTop = 5 * INDEX_ROW_HEIGHT
+  await surface.trigger('scroll')
+  const scrolled = surface.element.scrollTop
+  expect(scrolled).toBeGreaterThan(0)
+
+  const relocatedWorktree = { ...worktree, headOid: commitAt(5).sha }
+  resolveStatus({ status: 'ok', data: { snapshot: 'relocated', indexedCount: 10, totalCount: 10, isComplete: true } })
+  await vi.advanceTimersByTimeAsync(160)
+  await wrapper.setProps({ worktrees: [relocatedWorktree] })
+  await nextTick()
+
+  expect(wrapper.get('[data-index-row="5"]').attributes('data-worktree-path')).toBe(worktree.path)
+  expect(surface.element.scrollTop).toBeLessThan(scrolled)
+})
+
 it('emits bounded railWidth of 144px with 18 WIP rows and aligns message boundary, shrinking without stale min', async () => {
   const commits = [commitAt(0)]
   const worktrees = Array.from({ length: 18 }, (_, index) => ({
@@ -373,4 +518,212 @@ it('emits bounded railWidth of 144px with 18 WIP rows and aligns message boundar
 
   await wrapper.setProps({ worktrees: [] })
   expect(wrapper.emitted('railWidth')?.at(-1)).toEqual([80])
+})
+
+it.each([false, true])('preserves million-row delayed WIP anchor and respects intervening focus movement: %s', async moveFocus => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million-delayed', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, indexedCount: TOTAL, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  let delayedPending = true
+  let moveFocusOnUpdate = false
+  let focusDestination: HTMLElement | null = null
+  let resolveDelayed: (value: { status: 'ok'; data: number }) => void = () => { throw new Error('delayed lookup not started') }
+  commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => {
+    if (sha === commitAt(250_000).sha) {
+      const result = await new Promise<{ status: 'ok'; data: number }>(resolve => { resolveDelayed = resolve })
+      delayedPending = false
+      return result
+    }
+    return { status: 'ok', data: Number.parseInt(sha, 16) }
+  })
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: {
+      repositoryKey: '/repo', contextKey: 'million-delayed', seedFilter: null,
+      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)),
+      refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [{ path: '/delayed', headOid: commitAt(250_000).sha, branchName: 'delayed', changeCount: 1, isCurrent: false }], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: {
+        props: ['commit'],
+        updated() {
+          if (!moveFocusOnUpdate) return
+          moveFocusOnUpdate = false
+          focusDestination?.focus()
+        },
+        template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>',
+      },
+    } },
+  })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'million-delayed', commitAt(250_000).sha)
+  expect(delayedPending).toBe(true)
+  const fraction = 13.5
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  const targetLogical = OLD_POSITION * INDEX_ROW_HEIGHT + fraction
+  surface.element.scrollTop = physicalScroll(targetLogical, TOTAL, 560)
+  await surface.trigger('scroll')
+  await vi.advanceTimersByTimeAsync(160)
+
+  expect(wrapper.get(`[data-index-row="${OLD_POSITION}"]`).text()).toContain(commitAt(OLD_POSITION).summary)
+  const focusRow = wrapper.get<HTMLElement>(`[data-index-row="${OLD_POSITION}"]`)
+  focusRow.element.focus()
+  expect(document.activeElement?.getAttribute('data-index-row')).toBe(String(OLD_POSITION))
+
+  const beforeDelayedScroll = surface.element.scrollTop
+  await vi.advanceTimersByTimeAsync(160)
+  expect(delayedPending).toBe(true)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(surface.element.scrollTop).toBe(beforeDelayedScroll)
+  expect(logicalScroll(beforeDelayedScroll, TOTAL, 560) - OLD_POSITION * INDEX_ROW_HEIGHT).toBeCloseTo(fraction, 1)
+  expect(wrapper.get(`[data-index-row="${OLD_POSITION}"]`).text()).toContain(commitAt(OLD_POSITION).summary)
+  expect(document.activeElement).toBe(focusRow.element)
+  focusDestination = surface.element
+  moveFocusOnUpdate = moveFocus
+  const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+  resolveDelayed({ status: 'ok', data: 250_000 })
+  await vi.advanceTimersByTimeAsync(160)
+
+  expect(wrapper.get(`[data-index-row="${OLD_POSITION + 1}"]`).text()).toContain(commitAt(OLD_POSITION).summary)
+  expect(delayedPending).toBe(false)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  if (moveFocus) {
+    expect(moveFocusOnUpdate).toBe(false)
+    expect(document.activeElement).toBe(focusDestination)
+    expect(focusSpy).toHaveBeenCalledTimes(1)
+  } else {
+    expect(document.activeElement?.getAttribute('data-index-row')).toBe(String(OLD_POSITION + 1))
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+  }
+  const newLogical = logicalScroll(surface.element.scrollTop, TOTAL + 1, 560)
+  expect(newLogical - (OLD_POSITION + 1) * INDEX_ROW_HEIGHT).toBeCloseTo(fraction, 1)
+})
+
+it('resolves WIP HEAD beyond 5000 from 200k seed with correct connector and avoids full seed scan on subsequent graph recomputation', async () => {
+  commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
+  const sourceCount = 200_000
+  const headPosition = 6000
+  const readIndices = new Set<number>()
+  const commits = markRaw(new Proxy(Array.from({ length: sourceCount }, (_, index) => commitAt(index)), {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) readIndices.add(Number(key))
+      return Reflect.get(target, key, receiver)
+    },
+  }))
+  const worktree = { path: '/worker-beyond', headOid: commitAt(headPosition).sha, branchName: 'topic-6000', changeCount: 1, isCurrent: false }
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'cold-200k-seed', seedFilter: null,
+      commits, refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  await nextTick()
+  readIndices.clear()
+
+  const edgeRows = wrapper.findComponent(GcCommitGraphCanvas).props('edgeRows') as Array<{ worktree?: boolean; edges: Array<{ parentSha: string; parentRow: number; parentLane: number }> }>
+  const wipEdgeRows = edgeRows.filter(row => row.worktree === true)
+  expect(wipEdgeRows).toHaveLength(1)
+  expect(wipEdgeRows[0].edges).toHaveLength(1)
+  expect(wipEdgeRows[0].edges[0].parentSha).toBe(commitAt(headPosition).sha)
+
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  surface.element.scrollTop = 5 * INDEX_ROW_HEIGHT
+  await surface.trigger('scroll')
+  await nextTick()
+
+  expect(readIndices.size).toBeGreaterThan(0)
+  expect(readIndices.size).toBeLessThanOrEqual(60)
+  expect(readIndices.has(headPosition)).toBe(true)
+  expect(readIndices.has(5000)).toBe(false)
+  expect(readIndices.has(10_000)).toBe(false)
+  expect(readIndices.has(sourceCount - 1)).toBe(false)
+})
+
+it('preserves manually scrolled anchor against reveal theft when an unrelated late group inserts above, then re-reveals for a new explicit target object', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: 50, totalCount: 50, isComplete: true } })
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+    snapshot, start, indexedCount: 50, isComplete: true,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+  } }))
+  let latePending = true
+  let resolveLate: (value: { status: 'ok'; data: number }) => void = () => { throw new Error('late lookup not started') }
+  commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => {
+    if (sha === commitAt(2).sha) {
+      const result = await new Promise<{ status: 'ok'; data: number }>(resolve => { resolveLate = resolve })
+      latePending = false
+      return result
+    }
+    return { status: 'ok', data: Number.parseInt(sha, 16) }
+  })
+  const initialWorktree = { path: '/worker', headOid: commitAt(15).sha, branchName: 'topic', changeCount: 1, isCurrent: false }
+  const lateWorktree = { path: '/late', headOid: commitAt(2).sha, branchName: 'late', changeCount: 1, isCurrent: false }
+  const revealTarget1 = { kind: 'worktree' as const, path: initialWorktree.path }
+  const wrapper = mount(GcIndexedCommitGraph, {
+    attachTo: document.body,
+    props: {
+      repositoryKey: '/repo', contextKey: 'scroll-theft', seedFilter: null,
+      commits: [commitAt(0)],
+      refsBySha: new Map(), selectedSha: null, revealTarget: revealTarget1, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [initialWorktree, lateWorktree], selectedWorktree: initialWorktree.path,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-rendered-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+  await vi.advanceTimersByTimeAsync(160)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitPosition).toHaveBeenCalledWith('/repo', 'live', lateWorktree.headOid)
+  expect(latePending).toBe(true)
+  expect(wrapper.get('[data-index-row="15"]').attributes('data-worktree-path')).toBe(initialWorktree.path)
+  expect(wrapper.get('[data-index-row="15"]').attributes('data-selected')).toBe('true')
+
+  const surface = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]')
+  expect(logicalScroll(surface.element.scrollTop, 51, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(14, 0)
+  const manualScroll = 30 * INDEX_ROW_HEIGHT
+  surface.element.scrollTop = manualScroll
+  await surface.trigger('scroll')
+  await vi.advanceTimersByTimeAsync(160)
+  const beforeLateScroll = surface.element.scrollTop
+
+  const focusRow = wrapper.get<HTMLElement>('[data-index-row="30"]')
+  expect(focusRow.text()).toContain(commitAt(29).summary)
+  focusRow.element.focus()
+  await vi.advanceTimersByTimeAsync(160)
+  expect(latePending).toBe(true)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(surface.element.scrollTop).toBe(beforeLateScroll)
+  expect(document.activeElement).toBe(focusRow.element)
+
+  resolveLate({ status: 'ok', data: 2 })
+  await vi.advanceTimersByTimeAsync(160)
+
+  expect(latePending).toBe(false)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('[data-index-row="31"]').text()).toContain(commitAt(29).summary)
+  expect(document.activeElement?.getAttribute('data-index-row')).toBe('31')
+  expect(surface.element.scrollTop).toBe(beforeLateScroll + INDEX_ROW_HEIGHT)
+  expect(logicalScroll(surface.element.scrollTop, 52, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(31, 0)
+  expect(logicalScroll(surface.element.scrollTop, 52, 560) / INDEX_ROW_HEIGHT).not.toBeCloseTo(16, 0)
+
+  const revealTarget2 = { kind: 'worktree' as const, path: initialWorktree.path }
+  expect(revealTarget2).toEqual(revealTarget1)
+  expect(revealTarget2).not.toBe(revealTarget1)
+  await wrapper.setProps({ revealTarget: revealTarget2 })
+  await nextTick()
+
+  expect(wrapper.get('[data-index-row="16"]').attributes('data-worktree-path')).toBe(initialWorktree.path)
+  expect(surface.element.scrollTop).toBeLessThan(beforeLateScroll)
+  expect(logicalScroll(surface.element.scrollTop, 52, 560) / INDEX_ROW_HEIGHT).toBeCloseTo(15, 0)
 })

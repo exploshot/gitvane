@@ -435,7 +435,53 @@ fn fetch_anonymous<'repo>(
     url: &str,
     git_ref: &str,
 ) -> Result<Commit<'repo>, Error> {
-    let fetched_oid = perform_fetch(operation, prefix, repo, url, git_ref)?;
+    let scheme = sanitized_url(url)
+        .map_err(|_| refused(operation, prefix, SubtreeMutationRefusal::UrlRejected))?
+        .scheme;
+    let fetched_oid = match scheme {
+        SubmoduleUrlScheme::Http | SubmoduleUrlScheme::Https | SubmoduleUrlScheme::Git => {
+            let scratch =
+                super::fetch_process::fetch(operation, prefix, url, git_ref, FETCH_TIME_BUDGET)?;
+            let imported = match scratch.path().to_str() {
+                Some(scratch_path) => perform_fetch(
+                    operation,
+                    prefix,
+                    repo,
+                    scratch_path,
+                    super::fetch_process::fetched_ref(),
+                    true,
+                ),
+                None => Err(Error::Validation {
+                    reason: "subtree scratch path is not UTF-8".to_string(),
+                }),
+            };
+            let cleanup = scratch.close();
+            match (imported, cleanup) {
+                (Ok(oid), Ok(())) => oid,
+                (Err(error), Ok(())) => return Err(error),
+                (Ok(_), Err(error)) => {
+                    return Err(Error::Git { operation, detail: error.to_string() })
+                }
+                (Err(error), Err(cleanup)) => {
+                    return Err(Error::SubtreeRollbackFailed {
+                        operation,
+                        prefix: prefix.to_string(),
+                        original: Box::new(error),
+                        rollback_detail: cleanup.to_string(),
+                    })
+                }
+            }
+        }
+        SubmoduleUrlScheme::Ssh | SubmoduleUrlScheme::ScpLike => {
+            return Err(Error::Git {
+                operation,
+                detail: NO_ANONYMOUS_CREDENTIALS_REASON.to_string(),
+            })
+        }
+        SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative => {
+            perform_fetch(operation, prefix, repo, url, git_ref, false)?
+        }
+    };
     repo.find_commit(fetched_oid).map_err(|err| git_err(operation, err))
 }
 
@@ -453,14 +499,28 @@ fn deadline_exceeded(deadline: Instant, timed_out: &Cell<bool>) -> bool {
     }
 }
 
-fn perform_fetch(
+pub(super) fn perform_fetch(
     operation: &'static str,
     prefix: &str,
     repo: &Repository,
     url: &str,
     git_ref: &str,
+    exact_url: bool,
 ) -> Result<Oid, Error> {
     let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
+    let resolved = remote.url().map_err(|error| git_err(operation, error))?;
+    let scheme = sanitized_url(resolved)
+        .map_err(|_| Error::Validation {
+            reason: "subtree local import URL is invalid".to_string(),
+        })?
+        .scheme;
+    if !matches!(scheme, SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative)
+        || exact_url && resolved != url
+    {
+        return Err(Error::Validation {
+            reason: "subtree local import URL was rewritten".to_string(),
+        });
+    }
     let mut options = FetchOptions::new();
     options.follow_redirects(RemoteRedirect::None);
     let deadline = Instant::now() + FETCH_TIME_BUDGET;

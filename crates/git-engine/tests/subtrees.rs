@@ -909,13 +909,13 @@ fn concurrent_add_subtree_across_linked_worktrees_does_not_race_on_fetch_ref() {
     main.commit_with_message("main root commit");
 
     let worktree_dir = tempfile::tempdir().unwrap();
-    let worktree =
-        main.repository.worktree("concurrent-subtree-wt", worktree_dir.path(), None).unwrap();
+    let linked_path = worktree_dir.path().join("linked");
+    let worktree = main.repository.worktree("concurrent-subtree-wt", &linked_path, None).unwrap();
     let worktree_repo = Repository::open_from_worktree(&worktree).unwrap();
     configure_identity(&worktree_repo);
 
     let main_path = main.path_argument();
-    let worktree_path = worktree_dir.path().to_string_lossy().to_string();
+    let worktree_path = linked_path.to_str().unwrap().to_string();
     let remote_a_path = remote_a.path_argument();
     let remote_b_path = remote_b.path_argument();
 
@@ -1002,10 +1002,16 @@ fn add_subtree_refuses_when_gitmodules_is_a_symlink() {
     configure_identity(&main.repository);
     let gitmodules_path = main.directory.path().join(".gitmodules");
     symlink("README.md", &gitmodules_path).unwrap();
-    let mut index = main.repository.index().unwrap();
-    index.add_path(Path::new(".gitmodules")).unwrap();
-    index.write().unwrap();
-    main.commit_with_message("add symlinked gitmodules");
+    let original_tree = main.repository.index().unwrap().write_tree().unwrap();
+    let original_tree = main.repository.find_tree(original_tree).unwrap();
+    let link_blob = main.repository.blob(b"README.md").unwrap();
+    let mut tree = main.repository.treebuilder(Some(&original_tree)).unwrap();
+    tree.insert(".gitmodules", link_blob, i32::from(FileMode::Link)).unwrap();
+    let tree = main.repository.find_tree(tree.write().unwrap()).unwrap();
+    let author = signature();
+    main.repository
+        .commit(Some(HEAD_REF), &author, &author, "add symlinked gitmodules", &tree, &[])
+        .unwrap();
 
     let committed_mode = main
         .repository

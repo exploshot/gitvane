@@ -1,0 +1,214 @@
+use std::io::Read;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use git2::{Repository, RepositoryInitOptions};
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::io::Errno;
+use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
+use shared_errors::Error;
+
+use crate::repository::git_err;
+
+const GIT: &str = "git";
+const FETCH_REF: &str = "refs/gitvane/fetched";
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const STDERR_LIMIT: usize = 8192;
+const READ_CHUNK: usize = 4096;
+const READS_PER_POLL: usize = 8;
+const TIMEOUT: &str = "subtree fetch exceeded its time budget";
+const CONFIGURATION: [&str; 11] = [
+    "credential.helper=",
+    "credential.interactive=false",
+    "core.hooksPath=/dev/null",
+    "http.followRedirects=false",
+    "http.sslVerify=true",
+    "http.proxy=",
+    "protocol.allow=never",
+    "protocol.http.allow=always",
+    "protocol.https.allow=always",
+    "protocol.git.allow=always",
+    "fetch.writeCommitGraph=false",
+];
+
+pub(super) fn fetch(
+    operation: &'static str,
+    prefix: &str,
+    url: &str,
+    git_ref: &str,
+    budget: Duration,
+) -> Result<tempfile::TempDir, Error> {
+    let directory = tempfile::tempdir().map_err(|error| fault(operation, error))?;
+    let outcome = Repository::init_opts(
+        directory.path(),
+        RepositoryInitOptions::new().bare(true).external_template(false),
+    )
+    .map_err(|error| git_err(operation, error))
+    .and_then(|_| run(operation, prefix, Path::new(GIT), directory.path(), url, git_ref, budget));
+    if let Err(error) = outcome {
+        return match directory.close() {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(Error::SubtreeRollbackFailed {
+                operation,
+                prefix: prefix.to_string(),
+                original: Box::new(error),
+                rollback_detail: cleanup.to_string(),
+            }),
+        };
+    }
+    Ok(directory)
+}
+
+pub(super) fn fetched_ref() -> &'static str {
+    FETCH_REF
+}
+
+fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {
+    Error::Git { operation, detail: detail.to_string() }
+}
+
+fn run(
+    operation: &'static str,
+    prefix: &str,
+    program: &Path,
+    directory: &Path,
+    url: &str,
+    git_ref: &str,
+    budget: Duration,
+) -> Result<(), Error> {
+    let executable_path = std::env::var_os("PATH")
+        .ok_or_else(|| fault(operation, "PATH is unavailable for subtree fetch"))?;
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env("PATH", executable_path)
+        .env("HOME", directory)
+        .env("XDG_CONFIG_HOME", directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "/usr/bin/false")
+        .env("SSH_ASKPASS", "/usr/bin/false")
+        .env("LC_ALL", "C");
+    command.arg("--git-dir").arg(directory);
+    for setting in CONFIGURATION {
+        command.arg("-c").arg(setting);
+    }
+    command
+        .arg("fetch")
+        .arg("--no-tags")
+        .arg("--no-recurse-submodules")
+        .arg("--no-write-fetch-head")
+        .arg("--no-auto-maintenance")
+        .arg("--")
+        .arg(url)
+        .arg(format!("+{git_ref}:{FETCH_REF}"));
+    command
+        .current_dir(directory)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let deadline = Instant::now() + budget;
+    let mut child = command.spawn().map_err(|error| fault(operation, error))?;
+    let result = drive(operation, &mut child, deadline);
+    let cleanup = terminate(operation, &mut child);
+    match (result, cleanup) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) => Err(Error::SubtreeRollbackFailed {
+            operation,
+            prefix: prefix.to_string(),
+            original: Box::new(error),
+            rollback_detail: cleanup.to_string(),
+        }),
+    }
+}
+
+fn drive(operation: &'static str, child: &mut Child, deadline: Instant) -> Result<(), Error> {
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| fault(operation, "subtree fetch stderr is unavailable"))?;
+    let flags = fcntl_getfl(&stderr).map_err(|error| fault(operation, error))?;
+    fcntl_setfl(&stderr, flags | OFlags::NONBLOCK).map_err(|error| fault(operation, error))?;
+    let pid = child_pid(operation, child)?;
+    let mut excerpt = Vec::new();
+    loop {
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: TIMEOUT.to_string() });
+        }
+        drain(operation, &mut stderr, &mut excerpt)?;
+        if let Some(status) = waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        )
+        .map_err(|error| fault(operation, error))?
+        {
+            drain(operation, &mut stderr, &mut excerpt)?;
+            if status.exit_status() == Some(0) {
+                return Ok(());
+            }
+            return Err(fault(
+                operation,
+                format!(
+                    "subtree fetch failed (exit {:?}, signal {:?}): {}",
+                    status.exit_status(),
+                    status.terminating_signal(),
+                    String::from_utf8_lossy(&excerpt)
+                ),
+            ));
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn drain(
+    operation: &'static str,
+    stderr: &mut ChildStderr,
+    excerpt: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let mut buffer = [0; READ_CHUNK];
+    for _ in 0..READS_PER_POLL {
+        match stderr.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(count) => {
+                let retained = count.min(STDERR_LIMIT.saturating_sub(excerpt.len()));
+                excerpt.extend_from_slice(&buffer[..retained]);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(fault(operation, error)),
+        }
+    }
+    Ok(())
+}
+
+fn child_pid(operation: &'static str, child: &Child) -> Result<Pid, Error> {
+    i32::try_from(child.id())
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| fault(operation, "subtree fetch process ID is invalid"))
+}
+
+fn terminate(operation: &'static str, child: &mut Child) -> Result<(), Error> {
+    let pid = child_pid(operation, child)?;
+    let signal = match kill_process_group(pid, Signal::KILL) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(error) => Err(fault(operation, error)),
+    };
+    if signal.is_err() {
+        child.kill().map_err(|error| fault(operation, error))?;
+    }
+    child.wait().map_err(|error| fault(operation, error))?;
+    signal
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/subtree_fetch_process.rs"]
+mod tests;

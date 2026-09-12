@@ -2,7 +2,7 @@
 import { GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { indexedGraphRows } from '@/composables/useIndexedGraphRows'
 import { useGraphHover } from '@/composables/useGraphHover'
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
 
 import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
@@ -58,13 +58,67 @@ let focusGeneration = 0
 const recordFocusChange = () => { focusGeneration += 1 }
 onMounted(() => document.addEventListener('focusin', recordFocusChange, true))
 onBeforeUnmount(() => document.removeEventListener('focusin', recordFocusChange, true))
+type PendingRowFocus = {
+  owner: Element; container: HTMLElement; generation: number
+  repository: string | null; context: string; indexContext: string; snapshot: string | null
+  revealTarget: GraphRevealTarget | null | undefined
+  commitSha: string | null
+  lookup: ReturnType<ReturnType<typeof buildIndexedRowMapping>['fromDisplayRow']>
+}
+const pendingRowFocus = shallowRef<PendingRowFocus | null>(null)
+watch([pendingRowFocus, mapping, history.snapshot, history.nodes], async () => {
+  const pending = pendingRowFocus.value
+  if (pending === null) return
+  await nextTick()
+  if (pendingRowFocus.value !== pending) return
+  const lostReplacedFocus = !pending.owner.isConnected && document.activeElement === document.body
+  if (container.value !== pending.container || focusGeneration !== pending.generation
+    || (document.activeElement !== pending.owner && !lostReplacedFocus)
+    || props.repositoryKey !== pending.repository || props.contextKey !== pending.context
+    || indexContext.value !== pending.indexContext || props.revealTarget !== pending.revealTarget) { pendingRowFocus.value = null; return }
+  if (history.snapshot.value === null && pending.snapshot !== null) return
+  if (history.snapshot.value !== pending.snapshot) { pendingRowFocus.value = null; return }
+  const lookup = pending.lookup
+  let targetRow: number
+  if (lookup.kind === 'commit') targetRow = mapping.value.toDisplayRow(lookup.commitIndex)
+  else {
+    const group = mapping.value.groups.findIndex(entry => entry.worktrees.some(tree => tree.path === lookup.worktree.path))
+    if (group < 0) return
+    targetRow = mapping.value.worktreeRow(group, mapping.value.groups[group].worktrees.findIndex(tree => tree.path === lookup.worktree.path))
+  }
+  const rendered = rows.value.find(row => row.index === targetRow)
+  if (lookup.kind === 'commit') {
+    if (pending.commitSha === null || rendered?.node?.sha !== pending.commitSha) return
+  } else if (rendered?.worktree?.path !== lookup.worktree.path
+    || rendered.worktree.headOid !== lookup.worktree.headOid) return
+  const target = pending.container.querySelector<HTMLElement>(`[data-index-row="${targetRow}"]`)
+  if (target === null) return
+  pendingRowFocus.value = null
+  focused.value = targetRow
+  target.focus({ preventScroll: true })
+}, { flush: 'post' })
 const activeRefSha = ref<string | null>(null)
 const count = computed(() => (history.totalCount.value ?? (history.indexedCount.value || props.commits.length)) + mapping.value.extraRows)
 watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextKey, history.snapshot],
   ([nextMapping, nextCount, nextViewport, nextRepository, nextContext, nextSnapshot], previous) => {
     if (previous === undefined) return
     const [previousMapping, previousCount, previousViewport, previousRepository, previousContext, previousSnapshot] = previous
-    if (nextRepository !== previousRepository || nextContext !== previousContext || nextSnapshot !== previousSnapshot) return
+    if (nextRepository !== previousRepository || nextContext !== previousContext) {
+      pendingRowFocus.value = null
+      return
+    }
+    const focusContainer = container.value
+    const focusOwner = document.activeElement
+    if (pendingRowFocus.value === null && focusContainer !== null && focusOwner !== null
+      && focusContainer.querySelector(`[data-index-row="${focused.value}"]`) === focusOwner) {
+      pendingRowFocus.value = {
+        owner: focusOwner, container: focusContainer, generation: focusGeneration,
+        repository: nextRepository, context: nextContext, indexContext: indexContext.value,
+        commitSha: focusOwner.getAttribute('data-index-commit-sha'),
+        snapshot: previousSnapshot, revealTarget: props.revealTarget, lookup: previousMapping.fromDisplayRow(focused.value),
+      }
+    }
+    if (nextSnapshot !== previousSnapshot) return
     const mappingChanged = nextMapping !== previousMapping
     if (!mappingChanged && nextCount === previousCount && nextViewport === previousViewport) return
     const relocate = (row: number): number | null => {
@@ -75,27 +129,7 @@ watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextK
       const offset = nextMapping.groups[groupIndex].worktrees.findIndex(tree => tree.path === lookup.worktree.path)
       return nextMapping.worktreeRow(groupIndex, offset)
     }
-    const focusContainer = container.value
-    const focusOwner = document.activeElement
-    const focusContext = indexContext.value
-    const ownedFocusGeneration = focusGeneration
-    const ownsRowFocus = focusContainer !== null && focusOwner !== null
-      && focusContainer.querySelector(`[data-index-row="${focused.value}"]`) === focusOwner
-    const focusedNext = mappingChanged ? relocate(focused.value) ?? focused.value : focused.value
-    if (focusedNext !== focused.value) {
-      focused.value = focusedNext
-      if (ownsRowFocus && focusOwner !== null) {
-        nextTick(() => {
-          const lostReplacedFocus = !focusOwner.isConnected && document.activeElement === document.body
-          if (container.value !== focusContainer || focusGeneration !== ownedFocusGeneration
-            || (document.activeElement !== focusOwner && !lostReplacedFocus)
-            || props.repositoryKey !== nextRepository || props.contextKey !== nextContext
-            || indexContext.value !== focusContext || history.snapshot.value !== nextSnapshot
-            || mapping.value !== nextMapping || focused.value !== focusedNext) return
-          focusContainer.querySelector<HTMLElement>(`[data-index-row="${focusedNext}"]`)?.focus({ preventScroll: true })
-        })
-      }
-    }
+    if (mappingChanged) focused.value = relocate(focused.value) ?? focused.value
     const oldLogical = logicalScroll(scroll.value, previousCount, previousViewport)
     const topRow = Math.floor(oldLogical / INDEX_ROW_HEIGHT)
     const topNext = mappingChanged ? relocate(topRow) ?? topRow : topRow
@@ -239,7 +273,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
         <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" class="absolute z-[1] pointer-events-none" :row-count="rows.length" :rows="visibleGraphRows" :edge-rows="graphRows" :row-offset="first" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + first * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />
         <template v-for="row in rows" :key="`${history.snapshot.value}:${row.index}`">
           <GcUncommittedRow :lane="worktreeLaneByPath.get(row.worktree.path) ?? 0" v-if="row.worktree !== undefined" :path="row.worktree.path" :branch-name="row.worktree.branchName" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount" :current="row.worktree.isCurrent" :selected="selectedWorktree === row.worktree.path" :widths="widths" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
-          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :refs="refsBySha.get(row.node.sha) ?? []" :selected="selectedWorktree === null && selectedSha === row.node.sha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
+          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :refs="refsBySha.get(row.node.sha) ?? []" :selected="selectedWorktree === null && selectedSha === row.node.sha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
           <div v-else class="absolute inset-x-0 border-b border-bd px-gc-14 text-gc-12 text-tx3" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px`, height: `${INDEX_ROW_HEIGHT}px` }" :aria-label="INDEX_COPY.loadingCommit">{{ INDEX_COPY.loadingCommit }} {{ row.commitIndex + 1 }}…</div>
         </template>
       </div>

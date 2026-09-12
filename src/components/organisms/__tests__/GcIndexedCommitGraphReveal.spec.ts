@@ -380,12 +380,18 @@ it('groups three distinct WIP HEADs before their own commit rows and keeps keybo
 
 })
 
-it('preserves scrolled/focused commit identity when a new WIP group resolves and inserts above it', async () => {
+it.each([false, true])('preserves scrolled/focused commit identity across catalog reset and late WIP insertion, delayed range: %s', async delayRange => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: 20, totalCount: 20, isComplete: true } })
-  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, indexedCount: 20, isComplete: true,
-    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
-  } }))
+  let holdRange = false
+  let resolveRange: (() => void) | null = null
+  commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => {
+    const result = { status: 'ok' as const, data: {
+      snapshot, start, indexedCount: 20, isComplete: true,
+      nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    } }
+    if (holdRange) return new Promise<typeof result>(resolve => { resolveRange = () => resolve(result) })
+    return result
+  })
   let resolveLate: (value: { status: 'ok'; data: number }) => void = () => { throw new Error('late lookup did not start') }
   commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => {
     if (sha === commitAt(2).sha) return new Promise(resolve => { resolveLate = resolve })
@@ -415,9 +421,21 @@ it('preserves scrolled/focused commit identity when a new WIP group resolves and
   focusRow.element.focus()
   const beforeScroll = surface.element.scrollTop
 
+  holdRange = delayRange
   await wrapper.setProps({ worktrees: [...initialWorktrees, { path: '/late', headOid: commitAt(2).sha, branchName: 'late', changeCount: 1, isCurrent: false }] })
   await vi.advanceTimersByTimeAsync(160)
+  if (delayRange) {
+    expect(resolveRange).not.toBeNull()
+    expect(wrapper.get('[data-index-row="4"]').attributes('aria-label')).toBe('Loading commit')
+    expect(document.activeElement).not.toBe(wrapper.get('[data-index-row="4"]').element)
+    holdRange = false
+    const finishRange = resolveRange as (() => void) | null
+    if (finishRange === null) throw new Error('reset range was not requested')
+    finishRange()
+    await vi.advanceTimersByTimeAsync(160)
+  }
   expect(wrapper.get('[data-index-row="4"]').text()).toContain(commitAt(4).summary)
+  expect(document.activeElement).toBe(wrapper.get('[data-index-row="4"]').element)
 
   resolveLate({ status: 'ok', data: 2 })
   await vi.advanceTimersByTimeAsync(160)
@@ -600,6 +618,7 @@ it.each([false, true])('preserves million-row delayed WIP anchor and respects in
     expect(moveFocusOnUpdate).toBe(false)
     expect(document.activeElement).toBe(focusDestination)
     expect(focusSpy).toHaveBeenCalledTimes(1)
+    expect(focusSpy.mock.contexts).toEqual([focusDestination])
   } else {
     expect(document.activeElement?.getAttribute('data-index-row')).toBe(String(OLD_POSITION + 1))
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })

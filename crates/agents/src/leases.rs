@@ -103,6 +103,11 @@ pub struct WorktreeHandle {
     common: PathBuf,
     authority: Arc<dyn WorktreeAuthority>,
 }
+impl WorktreeHandle {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
 
 struct Entry {
     id: LeaseId,

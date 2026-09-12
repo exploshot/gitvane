@@ -90,6 +90,22 @@ pub fn start_owned_worker<F>(
 where
     F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
 {
+    spawn_owned(service, worktree, owner, task, timing, job, || ())
+}
+
+pub(crate) fn spawn_owned<F, C>(
+    service: Arc<LeaseService>,
+    worktree: WorktreeHandle,
+    owner: &str,
+    task: &str,
+    timing: WorkerTiming,
+    job: F,
+    released: C,
+) -> WorkerResult<OwnedWorker>
+where
+    F: FnOnce(WorkerContext) -> WorkerResult<()> + Send + 'static,
+    C: FnOnce() + Send + 'static,
+{
     timing.validate()?;
     let session = service.open_session(owner)?;
     let lease = Arc::new(service.acquire(&session, &worktree, task, timing.ttl)?);
@@ -107,6 +123,7 @@ where
                 })
             });
             drop(session);
+            released();
             let _observed = sender.send(result);
         })
         .map_err(WorkerError::Spawn)?;

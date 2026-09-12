@@ -1,0 +1,555 @@
+use agents::{
+    start_owned_process, LeaseError, LeaseResult, LeaseService, OwnedProcess, SystemLeaseClock,
+    WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    WorkerTiming, WorktreeAuthority, WorktreeHandle, MAX_WORKER_PROCESS_STOP_WINDOW,
+    MIN_WORKER_OUTPUT_UPDATES, WORKER_PROCESS_OUTPUT_OPERATION, WORKER_PROCESS_RUNTIME_OPERATION,
+};
+use rustix::io::Errno;
+use rustix::process::{test_kill_process, test_kill_process_group, Pid, Signal};
+use shared_errors::{Error, WorkerError, WorkerResult};
+use shared_types::remote_workers::{
+    WorkerOutcome, WorkerOutputUpdate, WorkerStream, WorkerTaskInput, MAX_WORKER_TASK_INPUT_BYTES,
+};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const WAIT: Duration = Duration::from_secs(20);
+const TTL: Duration = Duration::from_secs(20);
+const HEARTBEAT: Duration = Duration::from_millis(5);
+const RUNTIME: Duration = Duration::from_secs(60);
+const SHORT_RUNTIME: Duration = Duration::from_millis(200);
+const GRACE: Duration = Duration::from_millis(400);
+const TERM_IGNORED_GRACE: Duration = Duration::from_millis(1500);
+const GRACE_PROBE: Duration = Duration::from_millis(300);
+const DRAIN: Duration = Duration::from_secs(10);
+const UPDATES: usize = 64;
+const FLOOD_BYTES: usize = 1024 * 1024;
+const NONZERO_EXIT: u8 = 7;
+const SHELL: &str = "/bin/sh";
+const MISSING_EXECUTABLE: &str = "/nonexistent/gitvane-worker-fixture";
+const SEARCH_PATH: &str = "/usr/bin:/bin";
+const INPUT: &str = "fixture task input\n";
+const RELEASE_FILE: &str = "release";
+const STDERR_TEXT: &str = "diagnostic";
+const LAUNCH_MARKER: &str = "launched";
+const REGISTER_AND_ACQUIRE_VALIDATIONS: usize = 2;
+
+struct Authority(PathBuf);
+impl WorktreeAuthority for Authority {
+    fn canonical_path(&self) -> &Path {
+        &self.0
+    }
+    fn common_repository_path(&self) -> &Path {
+        &self.0
+    }
+    fn validate(&self) -> LeaseResult<()> {
+        Ok(())
+    }
+}
+
+struct Fixture {
+    root: tempfile::TempDir,
+    authority: Arc<Authority>,
+    service: Arc<LeaseService>,
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let authority = Arc::new(Authority(root.path().canonicalize().unwrap()));
+        let clock = Arc::new(SystemLeaseClock::default());
+        let service = Arc::new(LeaseService::new(1, clock).unwrap());
+        Self { root, authority, service }
+    }
+    fn worktree(&self) -> WorktreeHandle {
+        self.service.register_worktree(self.authority.clone()).unwrap()
+    }
+    fn launch(
+        &self,
+        profile: WorkerProcessProfile,
+        input: &str,
+        limits: WorkerProcessLimits,
+    ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
+        start_owned_process(
+            self.service.clone(),
+            self.worktree(),
+            "fixture-owner",
+            "process-task",
+            WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+            WorkerProcessLaunch {
+                profile: Arc::new(profile),
+                input: WorkerTaskInput::try_from(input.to_owned()).unwrap(),
+                limits,
+            },
+        )
+    }
+    fn start(
+        &self,
+        script: &str,
+        limits: WorkerProcessLimits,
+    ) -> (OwnedProcess, WorkerOutputReceiver) {
+        self.launch(shell(script), INPUT, limits).unwrap()
+    }
+    fn occupied(&self) -> bool {
+        matches!(
+            self.service.reserve_repository(&self.worktree()),
+            Err(LeaseError::OccupiedByAgent { .. })
+        )
+    }
+    fn released(&self) -> bool {
+        self.service.snapshot().unwrap().is_empty()
+            && self.service.reserve_repository(&self.worktree()).is_ok()
+    }
+}
+
+enum Gate {
+    Hold(Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>),
+    Refuse,
+}
+struct GatedAuthority {
+    path: PathBuf,
+    validations: AtomicUsize,
+    gate: Gate,
+}
+impl WorktreeAuthority for GatedAuthority {
+    fn canonical_path(&self) -> &Path {
+        &self.path
+    }
+    fn common_repository_path(&self) -> &Path {
+        &self.path
+    }
+    fn validate(&self) -> LeaseResult<()> {
+        if self.validations.fetch_add(1, Ordering::AcqRel) < REGISTER_AND_ACQUIRE_VALIDATIONS {
+            return Ok(());
+        }
+        match &self.gate {
+            Gate::Hold(held) => {
+                let gate = held.lock().unwrap().take();
+                if let Some((entered, release)) = gate {
+                    entered.send(()).unwrap();
+                    release.recv().unwrap();
+                }
+                Ok(())
+            }
+            Gate::Refuse => Err(LeaseError::AuthorityRefused),
+        }
+    }
+}
+
+fn cancelled(error: &WorkerError) -> bool {
+    match error {
+        WorkerError::Cancelled => true,
+        WorkerError::StoppingFailed { cause, completion } => {
+            cancelled(cause) && cancelled(completion)
+        }
+        _ => false,
+    }
+}
+
+fn shell(script: &str) -> WorkerProcessProfile {
+    WorkerProcessProfile::new(
+        PathBuf::from(SHELL),
+        vec![OsString::from("-c"), OsString::from(script)],
+        vec![(OsString::from("PATH"), OsString::from(SEARCH_PATH))],
+    )
+    .unwrap()
+}
+
+fn limits() -> WorkerProcessLimits {
+    WorkerProcessLimits {
+        max_runtime: RUNTIME,
+        termination_grace: GRACE,
+        drain_deadline: DRAIN,
+        output_updates: UPDATES,
+    }
+}
+
+async fn next(output: &mut WorkerOutputReceiver) -> Option<WorkerOutputUpdate> {
+    tokio::time::timeout(WAIT, output.recv()).await.unwrap()
+}
+
+async fn collect(
+    service: &LeaseService,
+    output: &mut WorkerOutputReceiver,
+) -> Vec<WorkerOutputUpdate> {
+    let mut updates = Vec::new();
+    while let Some(update) = next(output).await {
+        if update.is_terminal() {
+            assert!(service.snapshot().unwrap().is_empty());
+        }
+        updates.push(update);
+    }
+    updates
+}
+
+async fn first_line(output: &mut WorkerOutputReceiver) -> (Vec<i32>, Vec<WorkerOutputUpdate>) {
+    let mut updates = Vec::new();
+    while !text(&updates, WorkerStream::Stdout).contains('\n') {
+        updates.push(next(output).await.unwrap());
+    }
+    let stdout = text(&updates, WorkerStream::Stdout);
+    let line = stdout.lines().next().unwrap();
+    (line.split_whitespace().map(|id| id.parse().unwrap()).collect(), updates)
+}
+
+fn text(updates: &[WorkerOutputUpdate], wanted: WorkerStream) -> String {
+    updates
+        .iter()
+        .filter_map(|update| match update {
+            WorkerOutputUpdate::Chunk { stream, text: chunk } if *stream == wanted => {
+                Some(chunk.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn terminal(updates: &[WorkerOutputUpdate]) -> WorkerOutcome {
+    assert!(!updates.is_empty());
+    assert_eq!(updates.iter().filter(|update| update.is_terminal()).count(), 1);
+    match updates.last().unwrap() {
+        WorkerOutputUpdate::Finished { outcome } => *outcome,
+        other => panic!("terminal update must be last: {other:?}"),
+    }
+}
+
+fn group_gone(group: i32) -> bool {
+    matches!(test_kill_process_group(Pid::from_raw(group).unwrap()), Err(Errno::SRCH))
+}
+
+fn process_gone(process: i32) -> bool {
+    matches!(test_kill_process(Pid::from_raw(process).unwrap()), Err(Errno::SRCH))
+}
+
+fn terminated() -> WorkerOutcome {
+    let signal = u8::try_from(Signal::TERM.as_raw()).unwrap();
+    WorkerOutcome::Signaled { signal: signal.try_into().unwrap() }
+}
+
+#[tokio::test]
+async fn natural_exit_kills_leftover_members_and_finishes_after_release() {
+    let fixture = Fixture::new();
+    let script = format!("sleep 60 & echo \"$$ $!\"; printf {STDERR_TEXT} >&2; exit 0");
+    let (process, mut output) = fixture.start(&script, limits());
+    let (ids, mut updates) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 2);
+    updates.extend(collect(&fixture.service, &mut output).await);
+    assert_eq!(terminal(&updates), WorkerOutcome::Exited { code: 0 });
+    assert_eq!(text(&updates, WorkerStream::Stderr), STDERR_TEXT);
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
+    assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
+    assert!(group_gone(ids[0]));
+    assert!(process_gone(ids[1]));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn active_process_blocks_repository_mutation_until_child_exits() {
+    let fixture = Fixture::new();
+    let script = format!("echo \"$$\"; while [ ! -e {RELEASE_FILE} ]; do sleep 0.01; done");
+    let (process, mut output) = fixture.start(&script, limits());
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    let snapshot = fixture.service.snapshot().unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].lease_id, process.id());
+    assert!(fixture.occupied());
+    let owner = fixture.service.open_session("replacement").unwrap();
+    assert!(matches!(
+        fixture.service.acquire(&owner, &fixture.worktree(), "replacement", TTL),
+        Err(LeaseError::Occupied)
+    ));
+    std::fs::write(fixture.root.path().join(RELEASE_FILE), b"").unwrap();
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
+    assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
+    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), outcome);
+    assert!(group_gone(ids[0]));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn broken_lease_stays_fenced_while_term_ignoring_group_drains() {
+    let fixture = Fixture::new();
+    let limits = WorkerProcessLimits { termination_grace: TERM_IGNORED_GRACE, ..limits() };
+    let (process, mut output) =
+        fixture.start("trap '' TERM; sleep 60 & echo \"$$ $!\"; wait", limits);
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 2);
+    let broken = Instant::now();
+    fixture.service.break_lease(process.id()).unwrap();
+    assert!(fixture.occupied());
+    std::thread::sleep(GRACE_PROBE);
+    assert!(test_kill_process_group(Pid::from_raw(ids[0]).unwrap()).is_ok());
+    assert!(fixture.occupied());
+    let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
+    assert!(matches!(result, Err(WorkerError::Lease(LeaseError::Fenced))));
+    assert!(broken.elapsed() >= TERM_IGNORED_GRACE);
+    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), WorkerOutcome::Fenced {});
+    assert!(group_gone(ids[0]));
+    assert!(process_gone(ids[1]));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn cancel_terminates_group_then_releases() {
+    let fixture = Fixture::new();
+    let (process, mut output) = fixture.start("echo \"$$\"; sleep 60", limits());
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    process.cancel();
+    let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
+    assert!(matches!(result, Err(WorkerError::Cancelled)));
+    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
+    assert!(group_gone(ids[0]));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn dropped_handle_stops_group_and_still_delivers_terminal_update() {
+    let fixture = Fixture::new();
+    let (process, mut output) = fixture.start("echo \"$$\"; sleep 60", limits());
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    drop(process);
+    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
+    assert!(group_gone(ids[0]));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn dropped_receiver_stops_group_with_typed_transport_failure() {
+    let fixture = Fixture::new();
+    let script = "echo \"$$\"; while :; do echo tick; sleep 0.01; done";
+    let (process, mut output) = fixture.start(script, limits());
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    drop(output);
+    let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
+    assert!(matches!(
+        result,
+        Err(WorkerError::Operation(Error::Agent {
+            operation: WORKER_PROCESS_OUTPUT_OPERATION,
+            ..
+        }))
+    ));
+    assert!(group_gone(ids[0]));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn runtime_limit_stops_group_with_typed_failure() {
+    let fixture = Fixture::new();
+    let limits = WorkerProcessLimits { max_runtime: SHORT_RUNTIME, ..limits() };
+    let (process, mut output) = fixture.start("echo \"$$\"; sleep 60", limits);
+    let (ids, _) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 1);
+    let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
+    assert!(matches!(
+        result,
+        Err(WorkerError::Operation(Error::Agent {
+            operation: WORKER_PROCESS_RUNTIME_OPERATION,
+            ..
+        }))
+    ));
+    assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
+    assert!(group_gone(ids[0]));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn nonzero_exit_is_reported_with_its_code() {
+    let fixture = Fixture::new();
+    let (process, mut output) = fixture.start(&format!("exit {NONZERO_EXIT}"), limits());
+    let expected = WorkerOutcome::Exited { code: NONZERO_EXIT };
+    assert_eq!(tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap(), expected);
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(terminal(&updates), expected);
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn spawn_failure_reports_launch_failed_and_releases() {
+    let fixture = Fixture::new();
+    let profile =
+        WorkerProcessProfile::new(PathBuf::from(MISSING_EXECUTABLE), Vec::new(), Vec::new())
+            .unwrap();
+    let (process, mut output) = fixture.launch(profile, INPUT, limits()).unwrap();
+    let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
+    assert!(
+        matches!(result, Err(WorkerError::Spawn(ref source)) if source.kind() == std::io::ErrorKind::NotFound)
+    );
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn prestart_cancel_or_revocation_delivers_launch_failed_after_release() {
+    let (entered, gated) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let gates = [Gate::Hold(Mutex::new(Some((entered, held)))), Gate::Refuse];
+    let offered = gates.len();
+    let mut observed = 0;
+    for gate in gates {
+        let root = tempfile::tempdir().unwrap();
+        let clock = Arc::new(SystemLeaseClock::default());
+        let service = Arc::new(LeaseService::new(1, clock).unwrap());
+        let refusing = matches!(gate, Gate::Refuse);
+        let path = root.path().canonicalize().unwrap();
+        let authority = Arc::new(GatedAuthority { path, validations: AtomicUsize::new(0), gate });
+        let worktree = service.register_worktree(authority).unwrap();
+        let (process, mut output) = start_owned_process(
+            service.clone(),
+            worktree,
+            "fixture-owner",
+            "prestart-task",
+            WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+            WorkerProcessLaunch {
+                profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
+                input: WorkerTaskInput::try_from(INPUT.to_owned()).unwrap(),
+                limits: limits(),
+            },
+        )
+        .unwrap();
+        if !refusing {
+            gated.recv_timeout(WAIT).unwrap();
+            process.cancel();
+            release.send(()).unwrap();
+        }
+        let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+        if refusing {
+            assert!(matches!(error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+        } else {
+            assert!(cancelled(&error));
+        }
+        let updates = collect(&service, &mut output).await;
+        assert_eq!(updates.len(), 1);
+        assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
+        assert!(!root.path().join(LAUNCH_MARKER).exists());
+        assert!(service.snapshot().unwrap().is_empty());
+        observed += 1;
+    }
+    assert_eq!(observed, offered);
+}
+
+// Linux keeps zombie-only groups signalable; XNU skips zombies. See NGG-243.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn delayed_drain_keeps_ownership_until_group_dies_then_finishes_once() {
+    const DRAIN_DEADLINE: Duration = Duration::from_millis(200);
+    const ESCAPEE_SECONDS: u64 = 3;
+    let fixture = Fixture::new();
+    let limits = WorkerProcessLimits { drain_deadline: DRAIN_DEADLINE, ..limits() };
+    let script = format!(
+        "perl -MPOSIX -e '$g = getpgrp; setpgid(0, 0) or die; $c = fork; defined $c or die; \
+         if (!$c) {{ setpgid(0, $g) or die; exec \"sleep\", \"60\" }} \
+         select(undef, undef, undef, 0.01) until getpgrp($c) == $g; \
+         $| = 1; print \"$g $$ $c\\n\"; close STDOUT; close STDERR; sleep {ESCAPEE_SECONDS}' & wait"
+    );
+    let (process, mut output) = fixture.start(&script, limits);
+    let (ids, mut updates) = first_line(&mut output).await;
+    assert_eq!(ids.len(), 3);
+    let (group, escapee, member) = (ids[0], ids[1], ids[2]);
+    process.cancel();
+    std::thread::sleep(GRACE + DRAIN_DEADLINE + GRACE_PROBE);
+    assert!(test_kill_process_group(Pid::from_raw(group).unwrap()).is_ok());
+    assert!(test_kill_process(Pid::from_raw(escapee).unwrap()).is_ok());
+    assert_eq!(fixture.service.snapshot().unwrap().len(), 1);
+    assert!(fixture.occupied());
+    assert!(tokio::time::timeout(GRACE_PROBE, process.wait()).await.is_err());
+    while let Ok(update) = output.try_recv() {
+        assert!(!update.is_terminal());
+        updates.push(update);
+    }
+    let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
+    assert!(matches!(
+        error,
+        WorkerError::StoppingFailed { ref cause, ref completion }
+            if matches!(**cause, WorkerError::Cancelled)
+                && matches!(**completion, WorkerError::Operation(Error::Agent {
+                    operation: agents::WORKER_PROCESS_DRAIN_OPERATION,
+                    ..
+                }))
+    ));
+    updates.extend(collect(&fixture.service, &mut output).await);
+    assert_eq!(terminal(&updates), terminated());
+    assert!(group_gone(group));
+    assert!(process_gone(member));
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn maximum_task_input_reaches_stdin_whole_and_is_closed() {
+    let fixture = Fixture::new();
+    assert!(WorkerTaskInput::try_from("a".repeat(MAX_WORKER_TASK_INPUT_BYTES + 1)).is_err());
+    let input = "a".repeat(MAX_WORKER_TASK_INPUT_BYTES);
+    let (process, mut output) = fixture.launch(shell("wc -c"), &input, limits()).unwrap();
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
+    assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(terminal(&updates), outcome);
+    let counted: usize = text(&updates, WorkerStream::Stdout).trim().parse().unwrap();
+    assert_eq!(counted, MAX_WORKER_TASK_INPUT_BYTES);
+    assert!(fixture.released());
+}
+
+#[tokio::test]
+async fn output_flood_is_truncated_explicitly_without_blocking_child() {
+    let fixture = Fixture::new();
+    let limits = WorkerProcessLimits { output_updates: MIN_WORKER_OUTPUT_UPDATES, ..limits() };
+    let (process, mut output) = fixture.start(&format!("yes a | head -c {FLOOD_BYTES}"), limits);
+    let outcome = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap();
+    assert_eq!(outcome, WorkerOutcome::Exited { code: 0 });
+    let updates = collect(&fixture.service, &mut output).await;
+    assert_eq!(updates.len(), MIN_WORKER_OUTPUT_UPDATES);
+    assert!(matches!(updates[0], WorkerOutputUpdate::Chunk { stream: WorkerStream::Stdout, .. }));
+    let dropped = match &updates[1] {
+        WorkerOutputUpdate::Truncated { dropped_bytes } => dropped_bytes.value(),
+        other => panic!("explicit truncation required: {other:?}"),
+    };
+    assert_eq!(terminal(&updates), outcome);
+    let delivered = text(&updates, WorkerStream::Stdout).len();
+    assert_eq!(delivered as u64 + dropped, FLOOD_BYTES as u64);
+    assert!(fixture.released());
+}
+
+#[test]
+fn invalid_profile_or_limits_never_acquire_the_lease() {
+    let fixture = Fixture::new();
+    let profiles = [
+        WorkerProcessProfile::new(PathBuf::from("sh"), Vec::new(), Vec::new()),
+        WorkerProcessProfile::new(PathBuf::from("/bin/../bin/sh"), Vec::new(), Vec::new()),
+        WorkerProcessProfile::new(
+            PathBuf::from(SHELL),
+            Vec::new(),
+            vec![(OsString::from("A=B"), OsString::from("value"))],
+        ),
+    ];
+    let offered = profiles.len();
+    let rejected = profiles
+        .into_iter()
+        .filter(|profile| matches!(profile, Err(WorkerError::Operation(Error::Validation { .. }))))
+        .count();
+    assert_eq!(rejected, offered);
+    let refused = [
+        WorkerProcessLimits { output_updates: MIN_WORKER_OUTPUT_UPDATES - 1, ..limits() },
+        WorkerProcessLimits { drain_deadline: Duration::ZERO, ..limits() },
+        WorkerProcessLimits {
+            termination_grace: MAX_WORKER_PROCESS_STOP_WINDOW + GRACE,
+            ..limits()
+        },
+        WorkerProcessLimits { max_runtime: Duration::ZERO, ..limits() },
+    ];
+    let offered = refused.len();
+    let rejected = refused
+        .into_iter()
+        .map(|limits| fixture.launch(shell("exit 0"), INPUT, limits))
+        .filter(|result| matches!(result, Err(WorkerError::Operation(Error::Validation { .. }))))
+        .count();
+    assert_eq!(rejected, offered);
+    assert!(fixture.service.snapshot().unwrap().is_empty());
+}

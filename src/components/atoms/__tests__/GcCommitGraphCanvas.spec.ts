@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS } from '@/constants/graphWorkspace'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { computeCommitGraphLayout, countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, COMMIT_GRAPH_LANE_COLORS } from '@/constants/graph'
@@ -12,10 +13,10 @@ const FORMER_LANE_LIMIT = 24
 const PIXEL_RATIO = 2
 let nextFrame = 0
 const frames = new Map<number, FrameRequestCallback>()
-function flushFrames(): void {
+function flushFrames(timestamp = 0): void {
   const pending = [...frames.values()]
   frames.clear()
-  pending.forEach(callback => callback(0))
+  pending.forEach(callback => callback(timestamp))
 }
 const context = {
   setTransform: vi.fn<CanvasRenderingContext2D['setTransform']>(),
@@ -29,6 +30,7 @@ const context = {
   stroke: vi.fn<CanvasRenderingContext2D['stroke']>(),
   arc: vi.fn<CanvasRenderingContext2D['arc']>(),
   fill: vi.fn<CanvasRenderingContext2D['fill']>(),
+  globalAlpha: 1,
   strokeStyle: '',
   fillStyle: '',
   lineWidth: 0,
@@ -44,6 +46,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  context.fill.mockReset()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -184,4 +187,41 @@ describe('GcCommitGraphCanvas', () => {
     expect(() => mountCanvas(rows)).toThrow(COMMIT_GRAPH_INVALID_LANE)
     expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith('2d')
   })
+})
+
+it('fades classified unrelated canvas nodes and leaves known ancestry bright', async () => {
+  const rows: CommitGraphRow[] = [
+    { sha: 'hovered', row: 0, lane: 0, edges: [] },
+    { sha: 'other', row: 1, lane: 1, edges: [] },
+  ]
+  const wrapper = mountCanvas(rows)
+  const painted: number[] = []
+  context.fill.mockImplementation(() => { painted.push(context.globalAlpha) })
+  await wrapper.setProps({ ancestry: new Set(['hovered']), dimUnrelated: true })
+  flushFrames(0)
+  expect(painted.slice(-2)).toEqual([1, 1])
+  flushFrames(GRAPH_HOVER_TRANSITION_MS / 2)
+  expect(painted.at(-2)).toBe(1)
+  expect(painted.at(-1)).toBeCloseTo((1 + GRAPH_HOVER_DIM_OPACITY) / 2)
+  flushFrames(GRAPH_HOVER_TRANSITION_MS)
+  expect(painted.at(-2)).toBe(1)
+  expect(painted.at(-1)).toBeCloseTo(GRAPH_HOVER_DIM_OPACITY)
+  expect(frames.size).toBe(0)
+  await wrapper.setProps({ ancestry: null })
+  flushFrames(GRAPH_HOVER_TRANSITION_MS)
+  expect(painted.slice(-2)).toEqual([1, 1])
+})
+
+it('skips canvas motion for reduced motion and never dims unknown ancestry', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const rows: CommitGraphRow[] = [{ sha: 'other', row: 0, lane: 0, edges: [] }]
+  const wrapper = mountCanvas(rows)
+  await wrapper.setProps({ ancestry: new Set(['hovered']), dimUnrelated: true })
+  flushFrames()
+  expect(context.globalAlpha).toBeCloseTo(GRAPH_HOVER_DIM_OPACITY)
+  expect(frames.size).toBe(0)
+  await wrapper.setProps({ dimUnrelated: false })
+  flushFrames()
+  expect(context.globalAlpha).toBe(1)
+  expect(frames.size).toBe(0)
 })

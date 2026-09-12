@@ -22,8 +22,8 @@ const emit = defineEmits<{ select: []; open: []; hover: [active: boolean] }>()
 </script>
 
 <template>
-  <div data-uncommitted-row :data-worktree-path="path" :data-selected="selected" :class="[dimmed ? 'opacity-30' : '', selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
-    :aria-label="GRAPH_WORKSPACE_COPY.inspect(path)" tabindex="0" role="group" @keydown.enter.self.stop.prevent="emit('select')" @keydown.space.self.stop.prevent="emit('select')" :data-hover-dimmed="dimmed" class="group grid w-full items-center border-b border-bd2 text-left text-gc-12 focus-visible:outline focus-visible:outline-ac"
+  <div data-uncommitted-row :data-worktree-path="path" :data-selected="selected" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
+    :aria-label="GRAPH_WORKSPACE_COPY.inspect(path)" tabindex="0" role="group" @keydown.enter.self.stop.prevent="emit('select')" @keydown.space.self.stop.prevent="emit('select')" :data-hover-dimmed="dimmed" class="graph-hover-row group grid w-full items-center border-b border-bd2 text-left text-gc-12 focus-visible:outline focus-visible:outline-ac"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px`, '--wip-lane-color': laneColor, backgroundColor: highlighted ? GRAPH_WIP_HOVER_TINT : undefined }" @mouseenter="emit('hover', true)" @mouseleave="emit('hover', false)" @click="emit('select')">
     <span :title="path" class="flex min-w-0 items-center gap-gc-5 overflow-hidden whitespace-nowrap px-gc-8 text-teal">
       <GcIcon name="worktree" size="tiny" /><span class="min-w-0 truncate text-gc-11">{{ branchName ?? GRAPH_WORKSPACE_COPY.workingTree }}</span>

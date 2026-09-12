@@ -42,3 +42,5 @@ export const GRAPH_HOVER_NODE_LIMIT = 5000
 export const GRAPH_WIP_HOVER_TINT = 'color-mix(in srgb, var(--wip-lane-color) 14%, transparent)'
 
 export const GRAPH_HOVER_DELAY_MS = 500
+
+export const GRAPH_HOVER_TRANSITION_MS = 150

@@ -4,7 +4,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_COLORS, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, renderedGraphLaneCount, projectedGraphLane } from '@/constants/graph'
 
-import { GRAPH_HOVER_DIM_OPACITY, GRAPH_WIP_DASH } from '@/constants/graphWorkspace'
+import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS, GRAPH_WIP_DASH } from '@/constants/graphWorkspace'
 
 const MINIMUM_CANVAS_DIMENSION_PX = 1
 const COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX = 2
@@ -22,10 +22,24 @@ const props = defineProps<{
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let frame: number | null = null
+let fadeStart: number | null = null
+let fadePending = false
+let dimOpacity = GRAPH_HOVER_DIM_OPACITY
 
 function scheduleDraw(): void {
   if (frame !== null) return
-  frame = requestAnimationFrame(() => { frame = null; draw() })
+  frame = requestAnimationFrame(timestamp => {
+    frame = null
+    if (fadePending) {
+      if (fadeStart === null) fadeStart = timestamp
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+      const progress = reduced ? 1 : Math.min(1, (timestamp - fadeStart) / GRAPH_HOVER_TRANSITION_MS)
+      dimOpacity = 1 + (GRAPH_HOVER_DIM_OPACITY - 1) * progress
+      fadePending = progress < 1
+    }
+    draw()
+    if (fadePending) scheduleDraw()
+  })
 }
 
 function laneColor(lane: number): string {
@@ -72,7 +86,7 @@ function draw(): void {
       const key = `${fromX}:${y}:${toX}:${parentY}:${color}:${overflow}`
       if (paintedEdges.has(key)) return
       paintedEdges.add(key)
-      ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || (props.ancestry.has(row.sha) && props.ancestry.has(edge.parentSha)) ? 1 : GRAPH_HOVER_DIM_OPACITY
+      ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || (props.ancestry.has(row.sha) && props.ancestry.has(edge.parentSha)) ? 1 : dimOpacity
       ctx.setLineDash(row.worktree ? GRAPH_WIP_DASH : overflow ? COMMIT_GRAPH_OVERFLOW_DASH : [])
       ctx.strokeStyle = color
       ctx.lineWidth = COMMIT_GRAPH_EDGE_STROKE_WIDTH_PX
@@ -91,7 +105,7 @@ function draw(): void {
   ctx.setLineDash([])
   props.rows.forEach((row) => {
     const y = rowY(row.row)
-    ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || props.ancestry.has(row.sha) ? 1 : GRAPH_HOVER_DIM_OPACITY
+    ctx.globalAlpha = props.dimUnrelated === false || props.ancestry == null || props.ancestry.has(row.sha) ? 1 : dimOpacity
     ctx.fillStyle = laneColor(row.lane)
     ctx.strokeStyle = laneColor(row.lane)
     ctx.setLineDash(row.worktree ? GRAPH_WIP_DASH : [])
@@ -109,6 +123,12 @@ function draw(): void {
   })
 }
 
+watch(() => [props.ancestry, props.dimUnrelated], () => {
+  fadeStart = null
+  fadePending = props.ancestry != null && props.dimUnrelated !== false
+  dimOpacity = fadePending ? 1 : GRAPH_HOVER_DIM_OPACITY
+  scheduleDraw()
+}, { flush: 'sync' })
 onMounted(draw)
 watch(() => [props.rows, props.edgeRows, props.rowOffset, props.rowHeight, props.laneCount, props.ancestry, props.rowCount, props.dimUnrelated], scheduleDraw)
 onBeforeUnmount(() => { if (frame !== null) cancelAnimationFrame(frame) })

@@ -1,0 +1,82 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import { useGlobalSearch } from '@/composables/useGlobalSearch'
+import { SHELL_COPY } from '@/constants/copy'
+import { GLOBAL_SEARCH_COPY, GLOBAL_SEARCH_SHORTCUT_KEY } from '@/constants/globalSearch'
+
+const open = ref(false)
+const input = ref<HTMLInputElement | null>(null)
+const {
+  query, activeIndex, sections, flatResults, activeResult, reset, moveActive, activateCurrent,
+} = useGlobalSearch()
+
+function show(): void { open.value = true }
+function close(): void { open.value = false }
+
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key.toLocaleLowerCase() !== GLOBAL_SEARCH_SHORTCUT_KEY || !(event.metaKey || event.ctrlKey)) return
+  event.preventDefault()
+  show()
+}
+
+function onListKeydown(event: KeyboardEvent): void {
+  if (event.key === 'ArrowDown') { event.preventDefault(); moveActive(1); return }
+  if (event.key === 'ArrowUp') { event.preventDefault(); moveActive(-1); return }
+  if (event.key !== 'Enter') return
+  event.preventDefault()
+  if (activateCurrent()) close()
+}
+
+function activate(id: string): void {
+  const target = flatResults.value.find((result) => result.id === id)
+  if (target === undefined) return
+  target.activate()
+  close()
+}
+
+watch(open, (value) => { if (!value) reset() })
+
+onMounted(() => document.addEventListener('keydown', onGlobalKeydown))
+onBeforeUnmount(() => document.removeEventListener('keydown', onGlobalKeydown))
+
+defineExpose({ show, close })
+</script>
+
+<template>
+  <button
+    type="button" data-ui="global-search.trigger"
+    class="flex h-gc-34 w-gc-300 items-center gap-gc-9 rounded-gc-9 border border-bd bg-panel px-gc-12 text-tx3 hover:bg-elev"
+    @click="show"
+  >
+    <GcIcon name="search" size="control" />
+    <span class="text-gc-12_5">{{ SHELL_COPY.search }}</span>
+    <kbd class="ml-auto font-mono text-gc-11">{{ SHELL_COPY.shortcut }}</kbd>
+  </button>
+  <GcModal :open="open" :title="GLOBAL_SEARCH_COPY.title" @close="close">
+    <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8" @keydown="onListKeydown">
+      <input
+        ref="input" v-model="query" type="search" data-ui="global-search.input"
+        :aria-label="GLOBAL_SEARCH_COPY.title" :placeholder="SHELL_COPY.search"
+        class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
+      >
+      <p v-if="flatResults.length === 0" data-ui="global-search.empty" class="px-gc-4 py-gc-8 text-gc-12 text-tx2">
+        {{ GLOBAL_SEARCH_COPY.noMatches }}
+      </p>
+      <div v-for="section in sections" :key="section.id" data-ui="global-search.section" :data-section="section.id">
+        <h3 class="px-gc-4 py-gc-4 text-gc-11 font-semibold uppercase text-tx3">{{ section.label }}</h3>
+        <button
+          v-for="result in section.results" :key="result.id" type="button" data-ui="global-search.result"
+          :data-active="activeResult?.id === result.id" :aria-selected="activeResult?.id === result.id"
+          class="flex w-full flex-col items-start gap-gc-2 rounded-gc-6 px-gc-9 py-gc-6 text-left hover:bg-elev aria-selected:bg-elev"
+          @click="activate(result.id)" @mouseenter="activeIndex = flatResults.findIndex((entry) => entry.id === result.id)"
+        >
+          <span class="text-gc-13 text-tx">{{ result.label }}</span>
+          <small class="text-gc-11 text-tx3">{{ result.detail }}</small>
+        </button>
+      </div>
+    </div>
+  </GcModal>
+</template>

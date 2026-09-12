@@ -6,8 +6,8 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import GcNavigationHistory from '@/components/molecules/GcNavigationHistory.vue'
-import GcSearchField from '@/components/molecules/GcSearchField.vue'
 import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
+import GcGlobalSearch from '@/components/organisms/GcGlobalSearch.vue'
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
 import GcWorkspaceTabs from '@/components/organisms/GcWorkspaceTabs.vue'
 import { useOpenRepository } from '@/composables/useOpenRepository'
@@ -41,7 +41,7 @@ function reopenCloneOnRemoteTab(): void {
     <GcNavigationHistory />
     <GcWorkspaceTabs />
     <div data-tauri-drag-region :class="TOPBAR_DRAG_REGION_CLASSES" />
-    <GcSearchField class="hidden lg:flex" />
+    <GcGlobalSearch class="hidden lg:flex" />
     <span v-if="error" role="alert" class="text-gc-12 text-red">{{ error }}</span>
     <div role="group" :aria-label="SHELL_COPY.openRepositoryGroup" data-ui="repo-source.group" class="inline-flex h-gc-36 divide-x divide-bd overflow-hidden rounded-gc-9 border border-bd">
       <GcButton ref="openButton" data-ui="repo-source.open" class="!h-full !rounded-none !border-0" :disabled="opening" @click="openRepository">

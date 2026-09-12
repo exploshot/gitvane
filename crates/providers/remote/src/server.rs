@@ -317,7 +317,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id: request.id, grant_id: request.grant_id.clone(),
-                                                    error: RpcFailure { code: RpcFailureCode::ExecutionFailed, message: ProtocolText::try_from(REQUEST_CAPACITY_BUSY.to_owned())? },
+                                                    error: RpcFailure { data: None, code: RpcFailureCode::ExecutionFailed, message: ProtocolText::try_from(REQUEST_CAPACITY_BUSY.to_owned())? },
                                                 });
                                                 send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
                                                 continue;
@@ -348,6 +348,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id, grant_id: request.grant_id.clone(),
                                                     error: RpcFailure {
+                                                        data: None,
                                                         code: if request.method == RpcMethod::RepositoryMutation { RpcFailureCode::OutcomeUnknown } else { RpcFailureCode::ExecutionFailed },
                                                         message: ProtocolText::try_from("Remote operation did not complete; inspect its outcome before retrying".to_owned())?,
                                                     },

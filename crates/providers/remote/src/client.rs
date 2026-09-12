@@ -388,6 +388,7 @@ fn unavailable_response<P, R>(
         id: request.id,
         grant_id: request.grant_id.clone(),
         error: RpcFailure {
+            data: None,
             code: RpcFailureCode::OutcomeUnknown,
             message: ProtocolText::try_from(
                 "Request outcome is unknown; inspect repository state before retrying".to_owned(),

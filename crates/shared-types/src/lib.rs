@@ -24,6 +24,7 @@ pub mod remote_consent;
 pub mod remote_events;
 pub mod remote_host_specs;
 pub mod remote_protocol;
+pub mod remote_leases;
 
 pub mod endpoint;
 

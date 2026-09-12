@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 2;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 3;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
@@ -15,6 +15,7 @@ const INVALID_PARAMETERS_CODE: i32 = -32602;
 const EXECUTION_FAILED_CODE: i32 = -32000;
 const UNAUTHORIZED_CODE: i32 = -32001;
 const OUTCOME_UNKNOWN_CODE: i32 = -32002;
+const WORKTREE_OCCUPIED_CODE: i32 = -32003;
 
 fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
@@ -148,6 +149,8 @@ pub enum RpcMethod {
     RepositoryMutation,
     #[serde(rename = "host.clone")]
     HostClone,
+    #[serde(rename = "repository.leaseControl")]
+    RepositoryLeaseControl,
 }
 
 pub trait RpcOperation {
@@ -208,6 +211,7 @@ pub enum RpcFailureCode {
     ExecutionFailed,
     Unauthorized,
     OutcomeUnknown,
+    WorktreeOccupiedByAgent,
 }
 
 impl From<RpcFailureCode> for i32 {
@@ -219,6 +223,7 @@ impl From<RpcFailureCode> for i32 {
             RpcFailureCode::ExecutionFailed => EXECUTION_FAILED_CODE,
             RpcFailureCode::Unauthorized => UNAUTHORIZED_CODE,
             RpcFailureCode::OutcomeUnknown => OUTCOME_UNKNOWN_CODE,
+            RpcFailureCode::WorktreeOccupiedByAgent => WORKTREE_OCCUPIED_CODE,
         }
     }
 }
@@ -234,16 +239,50 @@ impl TryFrom<i32> for RpcFailureCode {
             EXECUTION_FAILED_CODE => Ok(Self::ExecutionFailed),
             UNAUTHORIZED_CODE => Ok(Self::Unauthorized),
             OUTCOME_UNKNOWN_CODE => Ok(Self::OutcomeUnknown),
+            WORKTREE_OCCUPIED_CODE => Ok(Self::WorktreeOccupiedByAgent),
             _ => Err(refusal(RemoteProtocolRefusal::InvalidEnvelope)),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RpcFailureWire")]
 pub struct RpcFailure {
     pub code: RpcFailureCode,
     pub message: ProtocolText,
+    pub data: Option<crate::remote_leases::RemoteOccupiedRefusal>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RpcFailureWire {
+    code: RpcFailureCode,
+    message: ProtocolText,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<crate::remote_leases::RemoteOccupiedRefusal>,
+}
+impl TryFrom<RpcFailureWire> for RpcFailure {
+    type Error = Error;
+    fn try_from(value: RpcFailureWire) -> Result<Self> {
+        if (value.code == RpcFailureCode::WorktreeOccupiedByAgent) != value.data.is_some() {
+            return Err(refusal(RemoteProtocolRefusal::InvalidEnvelope));
+        }
+        Ok(Self { code: value.code, message: value.message, data: value.data })
+    }
+}
+impl Serialize for RpcFailure {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let wire = RpcFailureWire::from(self.clone());
+        Self::try_from(wire.clone()).map_err(serde::ser::Error::custom)?;
+        wire.serialize(serializer)
+    }
+}
+impl From<RpcFailure> for RpcFailureWire {
+    fn from(value: RpcFailure) -> Self {
+        Self { code: value.code, message: value.message, data: value.data }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

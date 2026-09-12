@@ -84,14 +84,14 @@ fn handshake(
         ClientHello {
             protocol_version: REMOTE_PROTOCOL_VERSION,
             client_nonce: nonce.clone(),
-            client_version: ProtocolText::try_from("test".into()).unwrap(),
+            client_version: ProtocolText::try_from("test".to_owned()).unwrap(),
         },
         ServerWelcome {
             protocol_version: REMOTE_PROTOCOL_VERSION,
             client_nonce: nonce,
-            session_id: RemoteSessionId::try_from("session-fixture-one".into()).unwrap(),
-            incarnation: RemoteIncarnationId::try_from("daemon-fixture-one".into()).unwrap(),
-            daemon_version: ProtocolText::try_from("test".into()).unwrap(),
+            session_id: RemoteSessionId::try_from("session-fixture-one".to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from("daemon-fixture-one".to_owned()).unwrap(),
+            daemon_version: ProtocolText::try_from("test".to_owned()).unwrap(),
             request_bytes: MAX_REQUEST_BYTES,
             response_bytes: MAX_RESPONSE_BYTES,
         },
@@ -153,7 +153,7 @@ fn outbound_codec_rejects_invalid_failure_pairings_and_occupied_text() {
         session_id: welcome.session_id.clone(),
         incarnation: welcome.incarnation.clone(),
         id: RequestId::new(1).unwrap(),
-        grant_id: RemoteGrantId::try_from("grant-fixture-one".into()).unwrap(),
+        grant_id: RemoteGrantId::try_from("grant-fixture-one".to_owned()).unwrap(),
         method: RpcMethod::RepositoryMutation,
         params: (),
     };
@@ -185,7 +185,7 @@ fn outbound_codec_rejects_invalid_failure_pairings_and_occupied_text() {
             grant_id: request.grant_id.clone(),
             error: RpcFailure {
                 code,
-                message: ProtocolText::try_from("test".into()).unwrap(),
+                message: ProtocolText::try_from("test".to_owned()).unwrap(),
                 data,
             },
         });

@@ -371,10 +371,12 @@ fn output_frames_round_trip_every_update_through_the_bounded_codec() {
     assert!(WorkerOutputText::try_from("é".repeat(MAX_WORKER_OUTPUT_CHUNK_BYTES / 2 + 1)).is_err());
 }
 
+type FrameMutation = (&'static str, fn(&mut Value));
+
 #[test]
 fn malformed_output_frames_are_refused_by_type_not_by_consumer_checks() {
     let base = serde_json::to_value(frame(lease(1), 1, chunk("line"))).unwrap();
-    let mutations: [(&str, fn(&mut Value)); 20] = [
+    let mutations: [FrameMutation; 20] = [
         ("unknown top-level field", |v| v["tail"] = json!("x")),
         ("missing grant", |v| {
             v.as_object_mut().unwrap().remove("grantId");

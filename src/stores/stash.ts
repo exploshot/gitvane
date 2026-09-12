@@ -1,8 +1,10 @@
 import { defineStore } from 'pinia'
+import { toRaw } from 'vue'
 
 import { SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY, STASH_ENTRY_MOVED_MESSAGE_FRAGMENT, STASH_FIRST_JOB_SEQUENCE, STASH_JOB_SEQUENCE_STEP, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
 import { useRepositoryStore } from '@/stores/repository'
+import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { IpcError, JobId, StashEntry, StashListing } from '@/types/generated/bindings'
 
@@ -122,44 +124,81 @@ export const useStashStore = defineStore('stash', {
       await this.load(repoPath)
       return { ...error, message: STASH_COPY.entryMoved }
     },
+    async refreshRefusedMutation(repoPath: string, state: StashRepoState, tabId: TabId | null, loadGeneration: number | undefined, error: IpcError): Promise<void> {
+      if (isEntryMovedRefusal(error)) return
+      const repository = useRepositoryStore()
+      const current = () => {
+        if (toRaw(this.repos[repoPath]) !== toRaw(state) || (tabId === null && repository.activeTabId !== null)) return null
+        const tab = repository.resolveTab(tabId)
+        return tab?.state.repoPath === repoPath && tab.handles.loadGeneration === loadGeneration ? tab : null
+      }
+      if (current() === null) return
+      try {
+        await repository.refreshRepository(tabId)
+      } catch (reason: unknown) {
+        const tab = current()
+        if (tab !== null) {
+          tab.state.refreshError = rejectedIpcError(reason)
+          tab.state.refreshState = 'error'
+        }
+      }
+    },
     async apply(repoPath: string, index: number, oid: string, reinstateIndex: boolean): Promise<boolean> {
       const state = this.repoState(repoPath)
+      const repository = useRepositoryStore()
+      const tabId = repository.activeTabId
+      const loadGeneration = repository.resolveTab(tabId)?.handles.loadGeneration
       this.setPending(repoPath, index, true)
       state.mutationError = null
       try {
         const result = await commands.applyStash(repoPath, { index, oid, reinstateIndex })
+        if (toRaw(this.repos[repoPath]) !== toRaw(state)) return false
         if (result.status === 'error') {
           state.mutationError = await this.handleMutationRefusal(repoPath, result.error)
+          await this.refreshRefusedMutation(repoPath, state, tabId, loadGeneration, result.error)
           return false
         }
         this.applyListing(repoPath, result.data)
         await this.afterMutation()
         return true
       } catch (reason: unknown) {
-        state.mutationError = rejectedIpcError(reason)
+        if (toRaw(this.repos[repoPath]) === toRaw(state)) {
+          const error = rejectedIpcError(reason)
+          state.mutationError = error
+          await this.refreshRefusedMutation(repoPath, state, tabId, loadGeneration, error)
+        }
         return false
       } finally {
-        this.setPending(repoPath, index, false)
+        if (toRaw(this.repos[repoPath]) === toRaw(state)) this.setPending(repoPath, index, false)
       }
     },
     async pop(repoPath: string, index: number, oid: string, reinstateIndex: boolean): Promise<boolean> {
       const state = this.repoState(repoPath)
+      const repository = useRepositoryStore()
+      const tabId = repository.activeTabId
+      const loadGeneration = repository.resolveTab(tabId)?.handles.loadGeneration
       this.setPending(repoPath, index, true)
       state.mutationError = null
       try {
         const result = await commands.popStash(repoPath, { index, oid, reinstateIndex })
+        if (toRaw(this.repos[repoPath]) !== toRaw(state)) return false
         if (result.status === 'error') {
           state.mutationError = await this.handleMutationRefusal(repoPath, result.error)
+          await this.refreshRefusedMutation(repoPath, state, tabId, loadGeneration, result.error)
           return false
         }
         this.applyListing(repoPath, result.data)
         await this.afterMutation()
         return true
       } catch (reason: unknown) {
-        state.mutationError = rejectedIpcError(reason)
+        if (toRaw(this.repos[repoPath]) === toRaw(state)) {
+          const error = rejectedIpcError(reason)
+          state.mutationError = error
+          await this.refreshRefusedMutation(repoPath, state, tabId, loadGeneration, error)
+        }
         return false
       } finally {
-        this.setPending(repoPath, index, false)
+        if (toRaw(this.repos[repoPath]) === toRaw(state)) this.setPending(repoPath, index, false)
       }
     },
     async drop(repoPath: string, index: number, oid: string): Promise<boolean> {

@@ -165,3 +165,129 @@ describe('useStashStore apply/pop/drop', () => {
     expect(store.stateFor(REPO_PATH).mutationError?.message).toBe('bridge down')
   })
 })
+
+
+describe.each(['apply', 'pop'] as const)('useStashStore %s refusal refresh', operation => {
+  const conflict = { code: 'git', message: 'stash operation refused: conflicts in tracked.txt' }
+  const command = () => operation === 'apply' ? commands.applyStash : commands.popStash
+
+  it('refreshes the changed repository and preserves the conflict error', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    command().mockResolvedValue({ status: 'error', error: conflict })
+    const store = useStashStore()
+    expect(await store[operation](REPO_PATH, 0, entry().oid, false)).toBe(false)
+    expect(repository.refreshRepository).toHaveBeenCalledExactlyOnceWith(null)
+    expect(store.stateFor(REPO_PATH).mutationError).toEqual(conflict)
+    expect(store.isPendingFor(REPO_PATH, 0)).toBe(false)
+  })
+
+  it('preserves the operation error when refreshing also rejects', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    vi.mocked(repository.refreshRepository).mockRejectedValue(new Error('refresh unavailable'))
+    command().mockResolvedValue({ status: 'error', error: conflict })
+    const store = useStashStore()
+    expect(await store[operation](REPO_PATH, 0, entry().oid, false)).toBe(false)
+    expect(repository.refreshRepository).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(REPO_PATH).mutationError).toEqual(conflict)
+    expect(repository.refreshError).toEqual({ code: 'ipc', message: 'refresh unavailable' })
+    expect(repository.refreshState).toBe('error')
+  })
+
+  it('refreshes after a lost mutation reply without retrying or masking the operation error', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    vi.mocked(repository.refreshRepository).mockRejectedValue(new Error('refresh unavailable'))
+    command().mockRejectedValue(new Error('mutation reply lost'))
+    const store = useStashStore()
+    expect(await store[operation](REPO_PATH, 0, entry().oid, false)).toBe(false)
+    expect(command()).toHaveBeenCalledTimes(1)
+    expect(repository.refreshRepository).toHaveBeenCalledExactlyOnceWith(null)
+    expect(store.stateFor(REPO_PATH).mutationError).toEqual({ code: 'ipc', message: 'mutation reply lost' })
+    expect(store.isPendingFor(REPO_PATH, 0)).toBe(false)
+    expect(repository.refreshError).toEqual({ code: 'ipc', message: 'refresh unavailable' })
+  })
+
+  it.each(['reset', 'replacement'] as const)('does not refresh after a lost reply following %s', async change => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    let reject: ((reason: Error) => void) | undefined
+    command().mockImplementation(() => new Promise((_resolve, fail) => { reject = fail }))
+    const store = useStashStore()
+    const pending = store[operation](REPO_PATH, 0, entry().oid, false)
+    expect(store.isPendingFor(REPO_PATH, 0)).toBe(true)
+    if (change === 'reset') store.reset(REPO_PATH)
+    else {
+      repository.repoPath = '/tmp/another-repository'
+      repository.loadGeneration += 1
+    }
+    reject?.(new Error('mutation reply lost'))
+    expect(await pending).toBe(false)
+    expect(command()).toHaveBeenCalledTimes(1)
+    expect(repository.refreshRepository).not.toHaveBeenCalled()
+    expect(store.isPendingFor(REPO_PATH, 0)).toBe(false)
+    expect(store.stateFor(REPO_PATH).mutationError).toEqual(change === 'reset' ? null : { code: 'ipc', message: 'mutation reply lost' })
+  })
+
+  it('does not refresh a replacement repository while a refusal is in flight', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    let resolve: ((value: unknown) => void) | undefined
+    command().mockImplementation(() => new Promise(done => { resolve = done }))
+    const store = useStashStore()
+    const pending = store[operation](REPO_PATH, 0, entry().oid, false)
+    repository.repoPath = '/tmp/another-repository'
+    repository.loadGeneration += 1
+    resolve?.({ status: 'error', error: conflict })
+    expect(await pending).toBe(false)
+    expect(repository.refreshRepository).not.toHaveBeenCalled()
+    expect(store.stateFor(REPO_PATH).mutationError).toEqual(conflict)
+  })
+
+  it('refreshes the originating tab after the user switches to another repository', async () => {
+    const repository = useRepositoryStore()
+    repository.registerTab('stash-origin')
+    repository.repoPath = REPO_PATH
+    repository.registerTab('other-tab')
+    let resolve: ((value: unknown) => void) | undefined
+    command().mockImplementation(() => new Promise(done => { resolve = done }))
+    const store = useStashStore()
+    const pending = store[operation](REPO_PATH, 0, entry().oid, false)
+    expect(repository.activateTab('other-tab')).toBe(true)
+    repository.repoPath = '/tmp/another-repository'
+    resolve?.({ status: 'error', error: conflict })
+    expect(await pending).toBe(false)
+    expect(repository.refreshRepository).toHaveBeenCalledExactlyOnceWith('stash-origin')
+    expect(store.stateFor(REPO_PATH).mutationError).toEqual(conflict)
+    expect(repository.repoPath).toBe('/tmp/another-repository')
+  })
+
+  it('does not refresh a reopened lifetime of the same repository', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    let resolve: ((value: unknown) => void) | undefined
+    command().mockImplementation(() => new Promise(done => { resolve = done }))
+    const store = useStashStore()
+    const pending = store[operation](REPO_PATH, 0, entry().oid, false)
+    repository.loadGeneration += 1
+    resolve?.({ status: 'error', error: conflict })
+    expect(await pending).toBe(false)
+    expect(repository.refreshRepository).not.toHaveBeenCalled()
+  })
+
+  it('leaves a reset stash lifetime untouched by a late refusal', async () => {
+    const repository = useRepositoryStore()
+    repository.repoPath = REPO_PATH
+    let resolve: ((value: unknown) => void) | undefined
+    command().mockImplementation(() => new Promise(done => { resolve = done }))
+    const store = useStashStore()
+    const pending = store[operation](REPO_PATH, 0, entry().oid, false)
+    store.reset(REPO_PATH)
+    resolve?.({ status: 'error', error: conflict })
+    expect(await pending).toBe(false)
+    expect(repository.refreshRepository).not.toHaveBeenCalled()
+    expect(store.stateFor(REPO_PATH).mutationError).toBeNull()
+    expect(store.stateFor(REPO_PATH).loadState).toBe('idle')
+  })
+})

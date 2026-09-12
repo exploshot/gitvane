@@ -70,7 +70,7 @@ describe('GcStashSidebarGroup', () => {
   })
 
   it('renders one row per entry with message, branch and relative time', async () => {
-    const entries = [stashEntry({ index: 0, message: 'wip: a', branchName: 'feature/x' }), stashEntry({ index: 1, message: '', branchName: null, createdAt: null })]
+    const entries = [stashEntry({ index: 0, message: 'wip: a', branchName: 'feature/x' }), stashEntry({ index: 1, oid: 'b'.repeat(40), message: '', branchName: null, createdAt: null })]
     const wrapper = mountGroup({ stashes: entries })
     await wrapper.get(`[data-ui="${NAMESPACE}.toggle"]`).trigger('click')
     const rows = wrapper.findAll(`[data-ui="${NAMESPACE}.row"]`)
@@ -137,6 +137,37 @@ describe('GcStashSidebarGroup', () => {
     await wrapper.get(`[data-ui="${NAMESPACE}.row.drop-confirm-yes"]`).trigger('click')
     expect(wrapper.emitted('drop')).toEqual([[3, 'd'.repeat(40)]])
     expect(wrapper.find(`[data-ui="${NAMESPACE}.row.drop-confirm"]`).exists()).toBe(false)
+  })
+
+  it('confirms only the intended reflog index when two entries share an oid', async () => {
+    const oid = 'd'.repeat(40)
+    const wrapper = mountGroup({ stashes: [stashEntry({ index: 0, oid }), stashEntry({ index: 1, oid })] })
+    await hook(wrapper, 'toggle').trigger('click')
+    const rows = wrapper.findAll(`[data-ui="${NAMESPACE}.row"]`)
+    expect(rows).toHaveLength(2)
+    await rows[1]!.get(`[data-ui="${NAMESPACE}.row.drop"]`).trigger('click')
+    expect(rows[0]!.find(`[data-ui="${NAMESPACE}.row.drop-confirm"]`).exists()).toBe(false)
+    expect(rows[1]!.find(`[data-ui="${NAMESPACE}.row.drop-confirm"]`).exists()).toBe(true)
+    await rows[1]!.get(`[data-ui="${NAMESPACE}.row.drop-confirm-yes"]`).trigger('click')
+    expect(wrapper.emitted('drop')).toEqual([[1, oid]])
+  })
+
+  it('invalidates drop confirmation when another stash takes the confirmed index', async () => {
+    const original = stashEntry()
+    const wrapper = mountGroup({ stashes: [original] })
+    await hook(wrapper, 'toggle').trigger('click')
+    await hook(wrapper, 'row.drop').trigger('click')
+    const staleConfirmation = hook(wrapper, 'row.drop-confirm-yes')
+    expect(staleConfirmation.exists()).toBe(true)
+    await wrapper.setProps({ stashes: [stashEntry({ oid: 'b'.repeat(40) }), { ...original, index: 1 }] })
+    expect(wrapper.findAll(`[data-ui="${NAMESPACE}.row"]`)).toHaveLength(2)
+    expect(hook(wrapper, 'row.drop-confirm').exists()).toBe(false)
+    await staleConfirmation.trigger('click')
+    expect(wrapper.emitted('drop')).toBeUndefined()
+    const rows = wrapper.findAll(`[data-ui="${NAMESPACE}.row"]`)
+    await rows[1]!.get(`[data-ui="${NAMESPACE}.row.drop"]`).trigger('click')
+    await rows[1]!.get(`[data-ui="${NAMESPACE}.row.drop-confirm-yes"]`).trigger('click')
+    expect(wrapper.emitted('drop')).toEqual([[1, original.oid]])
   })
 
   it('cancels the drop confirmation without emitting drop', async () => {

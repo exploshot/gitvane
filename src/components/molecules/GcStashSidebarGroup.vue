@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -32,7 +32,7 @@ const NAMESPACE = 'explorer-stashes'
 const open = ref(false)
 const modalOpen = ref(false)
 const saveForm = ref<InstanceType<typeof GcSaveStashForm> | null>(null)
-const confirmingDrop = ref<number | null>(null)
+const confirmingDrop = ref<Pick<StashEntry, 'index' | 'oid'> | null>(null)
 const count = computed(() => props.stashes.length)
 
 function toggleOpen(): void { open.value = !open.value }
@@ -42,13 +42,21 @@ function submitSave(message: string, includeUntracked: boolean): void {
   emit('save', message, includeUntracked)
   closeModal()
 }
-function requestDrop(index: number): void {
-  confirmingDrop.value = index
+watch(() => props.stashes.map(entry => [entry.index, entry.oid] as const), () => {
+  const pending = confirmingDrop.value
+  if (pending !== null && !props.stashes.some(entry => entry.index === pending.index && entry.oid === pending.oid)) cancelDrop()
+}, { flush: 'sync' })
+function isConfirmingDrop(entry: StashEntry): boolean {
+  return confirmingDrop.value?.index === entry.index && confirmingDrop.value.oid === entry.oid
+}
+function requestDrop(entry: StashEntry): void {
+  confirmingDrop.value = { index: entry.index, oid: entry.oid }
 }
 function cancelDrop(): void {
   confirmingDrop.value = null
 }
 function confirmDrop(entry: StashEntry): void {
+  if (!isConfirmingDrop(entry) || !props.stashes.some(current => current.index === entry.index && current.oid === entry.oid)) return
   confirmingDrop.value = null
   emit('drop', entry.index, entry.oid)
 }
@@ -74,12 +82,12 @@ function createdAtLabel(entry: StashEntry): string | null {
       <p v-if="stashState === 'loading'" role="status" class="stash-group-note">{{ STASH_COPY.loading }}</p>
       <p v-else-if="stashError" role="alert" :data-ui="`${NAMESPACE}.error`" class="stash-group-note text-red">{{ stashError.message }}</p>
       <p v-else-if="stashes.length === 0" :data-ui="`${NAMESPACE}.empty`" class="stash-group-note">{{ STASH_COPY.empty }}</p>
-      <div v-for="entry in stashes" :key="entry.index" :data-ui="`${NAMESPACE}.row`" class="stash-group-row">
+      <div v-for="entry in stashes" :key="`${entry.index}:${entry.oid}`" :data-ui="`${NAMESPACE}.row`" class="stash-group-row">
         <button type="button" :data-ui="`${NAMESPACE}.row.select`" class="stash-group-row-select" @click="emit('select', entry.oid, entry.parentOid)">
           <span :data-ui="`${NAMESPACE}.row.message`" class="stash-group-row-message">{{ entry.message.length === 0 ? STASH_COPY.noMessage : entry.message }}</span>
           <span class="stash-group-row-detail">{{ branchLabel(entry) }}<template v-if="createdAtLabel(entry) !== null"> · {{ createdAtLabel(entry) }}</template></span>
         </button>
-        <div v-if="confirmingDrop === entry.index" :data-ui="`${NAMESPACE}.row.drop-confirm`" class="stash-group-row-confirm">
+        <div v-if="isConfirmingDrop(entry)" :data-ui="`${NAMESPACE}.row.drop-confirm`" class="stash-group-row-confirm">
           <span>{{ STASH_COPY.dropConfirm }}</span>
           <GcButton :data-ui="`${NAMESPACE}.row.drop-confirm-yes`" :disabled="isActionPending(entry.index)" @click="confirmDrop(entry)">{{ STASH_COPY.dropConfirmYes }}</GcButton>
           <GcButton :data-ui="`${NAMESPACE}.row.drop-confirm-cancel`" @click="cancelDrop">{{ STASH_COPY.dropConfirmCancel }}</GcButton>
@@ -87,7 +95,7 @@ function createdAtLabel(entry: StashEntry): string | null {
         <div v-else class="stash-group-row-actions">
           <GcButton :data-ui="`${NAMESPACE}.row.apply`" :disabled="isActionPending(entry.index)" @click="emit('apply', entry.index, entry.oid)">{{ STASH_COPY.apply }}</GcButton>
           <GcButton :data-ui="`${NAMESPACE}.row.pop`" :disabled="isActionPending(entry.index)" @click="emit('pop', entry.index, entry.oid)">{{ STASH_COPY.pop }}</GcButton>
-          <GcButton :data-ui="`${NAMESPACE}.row.drop`" :disabled="isActionPending(entry.index)" @click="requestDrop(entry.index)">{{ STASH_COPY.drop }}</GcButton>
+          <GcButton :data-ui="`${NAMESPACE}.row.drop`" :disabled="isActionPending(entry.index)" @click="requestDrop(entry)">{{ STASH_COPY.drop }}</GcButton>
         </div>
       </div>
       <p v-if="actionError" role="alert" :data-ui="`${NAMESPACE}.action-error`" class="stash-group-note text-red">{{ actionError.message }}</p>

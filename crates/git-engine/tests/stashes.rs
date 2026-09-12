@@ -358,3 +358,39 @@ fn pop_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
         "worktree must carry conflict markers, got {worktree:?}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn pop_stash_non_utf8_conflict_refuses_and_retains_the_exact_entry() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let relative = Path::new(OsStr::from_bytes(b"conflict-\xff.txt"));
+    let absolute = fixture.directory.path().join(relative);
+    let stage = || {
+        let mut index = fixture.repository.index().unwrap();
+        index.add_path(relative).unwrap();
+        index.write().unwrap();
+    };
+    std::fs::write(&absolute, MERGE_BASE_BODY).unwrap();
+    stage();
+    commit(&fixture.repository, "non UTF-8 base");
+    std::fs::write(&absolute, STASH_LINE_BODY).unwrap();
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    std::fs::write(&absolute, HEAD_LINE_BODY).unwrap();
+    stage();
+    commit(&fixture.repository, "advance non UTF-8 head");
+
+    let request =
+        StashPopRequest { index: entry.index, oid: entry.oid.clone(), reinstate_index: false };
+    let error = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap_err();
+    assert!(
+        matches!(&error, Error::Validation { reason } if reason.starts_with("stash conflict path is not valid UTF-8")),
+        "unexpected refusal: {error:?}"
+    );
+    assert!(fixture.repository.index().unwrap().has_conflicts());
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].oid, entry.oid);
+}

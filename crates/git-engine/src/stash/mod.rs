@@ -1,3 +1,4 @@
+mod locked;
 mod mutation;
 
 pub use mutation::{apply_stash, drop_stash, pop_stash, save_stash};

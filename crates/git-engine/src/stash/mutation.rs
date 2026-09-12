@@ -15,10 +15,13 @@ use shared_types::{
 
 use crate::repository::{git_err, open_repository};
 
+use super::locked::LockedStash;
+
 const SAVE_OPERATION: &str = "save_stash";
 const APPLY_OPERATION: &str = "apply_stash";
 const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
+const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
 const NEWEST_STASH_MISSING: &str = "no stash entry found after a successful save";
 
 pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
@@ -44,22 +47,25 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
 
 pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
-    require_stash_entry(APPLY_OPERATION, &mut repository, request.index, &request.oid)?;
+    let lock_repository = open_repository(repo_path)?;
+    let stash = LockedStash::new(APPLY_OPERATION, &lock_repository, request.index, &request.oid)?;
     apply_without_conflict(
         APPLY_OPERATION,
         &mut repository,
         request.index,
         request.reinstate_index,
     )?;
+    drop(stash);
     drop(repository);
     crate::stash::list_stashes(repo_path)
 }
 
 pub fn pop_stash(repo_path: &str, request: &StashPopRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
-    require_stash_entry(POP_OPERATION, &mut repository, request.index, &request.oid)?;
+    let lock_repository = open_repository(repo_path)?;
+    let stash = LockedStash::new(POP_OPERATION, &lock_repository, request.index, &request.oid)?;
     apply_without_conflict(POP_OPERATION, &mut repository, request.index, request.reinstate_index)?;
-    repository.stash_drop(request.index).map_err(|err| git_err(POP_OPERATION, err))?;
+    stash.remove()?;
     drop(repository);
     crate::stash::list_stashes(repo_path)
 }
@@ -98,18 +104,18 @@ fn conflicts_from_index(
     for conflict in index.conflicts().map_err(|err| git_err(operation, err))? {
         let conflict = conflict.map_err(|err| git_err(operation, err))?;
         for entry in [conflict.ancestor, conflict.our, conflict.their].into_iter().flatten() {
-            if let Ok(path) = std::str::from_utf8(&entry.path) {
-                paths.insert(path.to_string());
-            }
+            let path = std::str::from_utf8(&entry.path).map_err(|err| Error::Validation {
+                reason: format!("{INVALID_CONFLICT_PATH}: {err}"),
+            })?;
+            paths.insert(path.to_string());
         }
     }
     Ok(paths)
 }
 
 pub fn drop_stash(repo_path: &str, request: &StashDropRequest) -> Result<StashListing, Error> {
-    let mut repository = open_repository(repo_path)?;
-    require_stash_entry(DROP_OPERATION, &mut repository, request.index, &request.oid)?;
-    repository.stash_drop(request.index).map_err(|err| git_err(DROP_OPERATION, err))?;
+    let repository = open_repository(repo_path)?;
+    LockedStash::new(DROP_OPERATION, &repository, request.index, &request.oid)?.remove()?;
     drop(repository);
     crate::stash::list_stashes(repo_path)
 }
@@ -119,7 +125,10 @@ fn refused(operation: &'static str, reason: StashMutationRefusal) -> Error {
 }
 
 fn conflict_refusal(operation: &'static str, paths: BTreeSet<String>) -> Error {
-    refused(operation, StashMutationRefusal::ConflictsOnApply { paths })
+    refused(
+        operation,
+        StashMutationRefusal::ConflictsOnApply { paths: paths.into_iter().collect() },
+    )
 }
 
 fn apply_options(
@@ -157,41 +166,6 @@ fn require_local_changes(
         repo.statuses(Some(&mut status_options)).map_err(|err| git_err(operation, err))?;
     if statuses.is_empty() {
         return Err(refused(operation, StashMutationRefusal::NoLocalChanges));
-    }
-    Ok(())
-}
-
-// see NGG-296: resolves the entry at `index` and confirms its oid still
-// matches what the caller last observed, refusing a stash prepended by
-// another tab or the CLI before it can destroy the wrong entry.
-fn require_stash_entry(
-    operation: &'static str,
-    repo: &mut Repository,
-    index: usize,
-    expected_oid: &str,
-) -> Result<(), Error> {
-    let mut actual_oid: Option<String> = None;
-    let mut count = 0usize;
-    repo.stash_foreach(|stash_index, _message, oid| {
-        count += 1;
-        if stash_index == index {
-            actual_oid = Some(oid.to_string());
-        }
-        true
-    })
-    .map_err(|err| git_err(operation, err))?;
-    let Some(actual_oid) = actual_oid else {
-        return Err(refused(operation, StashMutationRefusal::IndexOutOfRange { index, count }));
-    };
-    if actual_oid != expected_oid {
-        return Err(refused(
-            operation,
-            StashMutationRefusal::EntryMoved {
-                index,
-                expected_oid: expected_oid.to_string(),
-                actual_oid,
-            },
-        ));
     }
     Ok(())
 }

@@ -185,11 +185,14 @@ export function isValidSubtreePrefix(prefix: string): boolean {
   return prefix.split('/').every(component => component !== '..')
 }
 
+export function validateSubtreeRemoteUrl(remoteUrl: string): string | null {
+  return remoteUrl.length === 0 ? SUBMODULE_COPY.addSubtreeUrlRequired : null
+}
+
 export function validateAddSubtreeInput(prefix: string, remoteUrl: string): string | null {
   if (prefix.length === 0) return SUBMODULE_COPY.addSubtreePrefixRequired
   if (!isValidSubtreePrefix(prefix)) return SUBMODULE_COPY.addSubtreePrefixInvalid
-  if (remoteUrl.length === 0) return SUBMODULE_COPY.addSubtreeUrlRequired
-  return null
+  return validateSubtreeRemoteUrl(remoteUrl)
 }
 
 export function submoduleCheckoutDetail(checkout: SubmoduleCheckout): SubmoduleCheckoutDetail | null {
@@ -455,7 +458,11 @@ export function useSubmodules() {
     await inspect(path, true)
   }
 
-  async function mutate<T>(path: string, action: (repoPath: string, submodulePath: string) => Promise<Result<T, IpcError>>): Promise<boolean> {
+  async function mutate<T>(
+    path: string,
+    action: (repoPath: string, submodulePath: string) => Promise<Result<T, IpcError>>,
+    onSuccess?: (data: T) => void,
+  ): Promise<boolean> {
     const repoPath = repository.repoPath
     if (repoPath === null) {
       actionError.value = { code: 'validation', message: SUBMODULE_COPY.actionNoRepository }
@@ -473,6 +480,7 @@ export function useSubmodules() {
         actionError.value = result.error
         return false
       }
+      onSuccess?.(result.data)
       await reload()
       return true
     } catch (reason: unknown) {
@@ -500,12 +508,16 @@ export function useSubmodules() {
     return mutate(path, commands.removeSubmodule)
   }
 
+  function mergeSubtreeEntry(next: SubtreeEntry): void {
+    subtrees.value = [...subtrees.value.filter(existing => existing.prefix !== next.prefix), next]
+  }
+
   function addSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): Promise<boolean> {
-    return mutate(SUBTREE_ADD_ACTION_KEY, repoPath => commands.addSubtree(repoPath, { prefix, remoteUrl, gitRef, squash }))
+    return mutate(SUBTREE_ADD_ACTION_KEY, repoPath => commands.addSubtree(repoPath, { prefix, remoteUrl, gitRef, squash }), mergeSubtreeEntry)
   }
 
   function pullSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): Promise<boolean> {
-    return mutate(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`, repoPath => commands.pullSubtree(repoPath, { prefix, remoteUrl, gitRef, squash }))
+    return mutate(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`, repoPath => commands.pullSubtree(repoPath, { prefix, remoteUrl, gitRef, squash }), mergeSubtreeEntry)
   }
 
   watch(() => scope(), (current, previous) => {

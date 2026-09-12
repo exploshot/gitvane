@@ -532,6 +532,19 @@ describe('subtree actions', () => {
     expect(submodules.actionError.value).toBeNull()
   })
 
+  it('merges the returned entry into the listing before the reload fetch resolves', async () => {
+    const { submodules } = setup()
+    const addedEntry = subtreeEntry({ prefix: PREFIX, remoteHint: REMOTE_URL })
+    addSubtree.mockResolvedValue({ status: 'ok', data: addedEntry })
+    const pendingList = subtreesPromise()
+    listSubtrees.mockReturnValueOnce(pendingList.promise)
+    const call = submodules.addSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    await flushPromises()
+    expect(submodules.subtrees.value).toContainEqual(addedEntry)
+    pendingList.resolve({ status: 'ok', data: subtreeListing({ entries: [addedEntry] }) })
+    expect(await call).toBe(true)
+  })
+
   it('pulls a subtree with the right args and refreshes the listing on success', async () => {
     const { submodules } = setup()
     pullSubtree.mockResolvedValue({ status: 'ok', data: subtreeEntry({ prefix: PREFIX }) })

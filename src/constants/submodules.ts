@@ -86,7 +86,7 @@ export const SUBMODULE_COPY = {
   subtreeSplit: 'Split commit',
   subtreeLastSync: 'Last synced commit',
   subtreeNone: 'None recorded',
-  subtreeNoRemoteHint: 'No remote recorded for this subtree.',
+  subtreePullRemoteLabel: 'Remote URL',
   subtreePullRefLabel: 'Ref',
   subtreePullSquashLabel: 'Squash',
   subtreePull: 'Pull',

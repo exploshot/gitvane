@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import { SUBMODULE_COPY as copy, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
+import { validateSubtreeRemoteUrl } from '@/composables/useSubmodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
 
@@ -17,8 +18,16 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ pull: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
 
+const remoteUrlByPrefix = reactive<Record<string, string>>({})
 const refByPrefix = reactive<Record<string, string>>({})
 const squashByPrefix = reactive<Record<string, boolean>>({})
+const pullValidationErrorByPrefix = reactive<Record<string, string | null>>({})
+
+watch(() => props.subtrees, list => {
+  for (const subtree of list) {
+    if (!(subtree.prefix in remoteUrlByPrefix)) remoteUrlByPrefix[subtree.prefix] = subtree.remoteHint ?? ''
+  }
+}, { immediate: true })
 
 function refFor(prefix: string): string {
   return refByPrefix[prefix] ?? SUBTREE_DEFAULT_REF
@@ -29,8 +38,12 @@ function squashFor(prefix: string): boolean {
 }
 
 function pull(subtree: SubtreeEntry): void {
-  if (subtree.remoteHint === null || props.isPullPending(subtree.prefix)) return
-  emit('pull', subtree.prefix, subtree.remoteHint, refFor(subtree.prefix), squashFor(subtree.prefix))
+  if (props.isPullPending(subtree.prefix)) return
+  const remoteUrl = remoteUrlByPrefix[subtree.prefix] ?? ''
+  const validation = validateSubtreeRemoteUrl(remoteUrl)
+  pullValidationErrorByPrefix[subtree.prefix] = validation
+  if (validation !== null) return
+  emit('pull', subtree.prefix, remoteUrl, refFor(subtree.prefix), squashFor(subtree.prefix))
 }
 </script>
 
@@ -53,8 +66,16 @@ function pull(subtree: SubtreeEntry): void {
             {{ copy.subtreeLastSync }}:
             <GcOidToken :data-ui="`${namespace}.subtree-last-sync`" :oid="subtree.lastSyncCommit" />
           </span>
-          <span v-if="subtree.remoteHint === null" :data-ui="`${namespace}.subtree-no-remote`" class="text-tx3">{{ copy.subtreeNoRemoteHint }}</span>
-          <div v-else class="flex flex-wrap items-center gap-gc-4">
+          <div class="flex flex-wrap items-center gap-gc-4">
+            <label :data-ui="`${namespace}.subtree-pull-remote-label`" class="text-tx3">
+              {{ copy.subtreePullRemoteLabel }}
+              <input
+                v-model="remoteUrlByPrefix[subtree.prefix]"
+                type="text"
+                :disabled="isPullPending(subtree.prefix)"
+                :data-ui="`${namespace}.subtree-pull-remote`"
+              >
+            </label>
             <label :data-ui="`${namespace}.subtree-pull-ref-label`" class="text-tx3">
               {{ copy.subtreePullRefLabel }}
               <input
@@ -80,6 +101,7 @@ function pull(subtree: SubtreeEntry): void {
               @click="pull(subtree)"
             >{{ copy.subtreePull }}</GcButton>
           </div>
+          <p v-if="pullValidationErrorByPrefix[subtree.prefix]" role="alert" :data-ui="`${namespace}.subtree-pull-validation-error`" class="break-words text-red">{{ pullValidationErrorByPrefix[subtree.prefix] }}</p>
         </li>
       </ul>
     </template>

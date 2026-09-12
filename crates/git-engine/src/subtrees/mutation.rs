@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
@@ -432,11 +434,12 @@ fn perform_fetch(
     let mut options = FetchOptions::new();
     options.follow_redirects(RemoteRedirect::None);
     let deadline = Instant::now() + FETCH_TIME_BUDGET;
-    let timed_out = std::cell::Cell::new(false);
+    let timed_out = Rc::new(Cell::new(false));
+    let timed_out_writer = Rc::clone(&timed_out);
     let mut callbacks = RemoteCallbacks::new();
-    callbacks.transfer_progress(|_progress| {
+    callbacks.transfer_progress(move |_progress| {
         if Instant::now() >= deadline {
-            timed_out.set(true);
+            timed_out_writer.set(true);
             false
         } else {
             true

@@ -142,7 +142,7 @@ function compareWithWorkingDirectory(sha: string): void {
 async function resetCurrentBranch(sha: string, action: ResetActionId): Promise<void> {
   const branch = store.currentBranch
   if (branch === undefined) { commits.error.value = HISTORY_ACTION_COPY.refusals.detachedHead; return }
-  if (action === COMMIT_ACTION_IDS.resetHard) { confirmation.request({ kind: 'resetHard', branch_name: branch.name, target_oid: sha }); return }
+  if (action === COMMIT_ACTION_IDS.resetHard) { confirmation.request({ kind: 'resetHard', branchName: branch.name, targetOid: sha }); return }
   await commits.resetBranchTo(branch.name, sha, RESET_MODE_BY_ACTION[action])
 }
 async function actOnCommit(request: CommitActionRequest): Promise<void> {
@@ -158,11 +158,11 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
     case COMMIT_ACTION_IDS.resetSoft:
     case COMMIT_ACTION_IDS.resetMixed:
     case COMMIT_ACTION_IDS.resetHard: return resetCurrentBranch(request.sha, request.action)
-    case COMMIT_ACTION_IDS.drop: return confirmation.request({ kind: 'dropCommit', commit_oid: request.sha })
+    case COMMIT_ACTION_IDS.drop: return confirmation.request({ kind: 'dropCommit', commitOid: request.sha })
     case COMMIT_ACTION_IDS.revert: {
       const candidates = mainlineCandidates(request.sha)
       if (candidates.length === 0) { commits.error.value = HISTORY_ACTION_COPY.refusals.commitNotLoaded; return }
-      return confirmation.request({ kind: 'revertCommit', commit_oid: request.sha, mainline_parent_index: FIRST_MAINLINE_PARENT_INDEX }, candidates)
+      return confirmation.request({ kind: 'revertCommit', commitOid: request.sha, mainlineParentIndex: FIRST_MAINLINE_PARENT_INDEX }, candidates)
     }
     case COMMIT_ACTION_IDS.moveDown: { await commits.moveCommitDown(request.sha); return }
     case COMMIT_ACTION_IDS.compare: return compareWithWorkingDirectory(request.sha)
@@ -175,9 +175,9 @@ async function actOnCommit(request: CommitActionRequest): Promise<void> {
 confirmation.onConfirmed(async (operation) => {
   const succeeded = await (async () => {
     switch (operation.kind) {
-      case 'resetHard': return commits.resetBranchTo(operation.branch_name, operation.target_oid, CONFIRMED_RESET_MODE)
-      case 'dropCommit': return commits.dropCommit(operation.commit_oid)
-      case 'revertCommit': return commits.revertCommit(operation.commit_oid, operation.mainline_parent_index)
+      case 'resetHard': return commits.resetBranchTo(operation.branchName, operation.targetOid, CONFIRMED_RESET_MODE)
+      case 'dropCommit': return commits.dropCommit(operation.commitOid)
+      case 'revertCommit': return commits.revertCommit(operation.commitOid, operation.mainlineParentIndex)
       case 'removeWorktreeWithBranch': throw new Error(COMMIT_ACTION_COPY.refusals.unsupportedOperation)
     }
   })()

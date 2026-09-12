@@ -285,7 +285,7 @@ describe('graph commit actions', () => {
 
   function consequence(blockers: ConsequenceBlocker[] = []): OperationConsequence {
     return {
-      operation: { kind: 'dropCommit', commit_oid: childCommit.sha },
+      operation: { kind: 'dropCommit', commitOid: childCommit.sha },
       discardedCommits: [], deletedRefs: [], discardedPaths: [], changedPaths: [], removedWorktreePaths: [],
       truncated: false, blockers,
     }
@@ -320,7 +320,7 @@ describe('graph commit actions', () => {
     act(COMMIT_ACTION_IDS.resetHard)
     await flushPromises()
     expect(commands.previewDestructiveOperation).toHaveBeenCalledTimes(1)
-    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'resetHard', branch_name: headBranch.name, target_oid: childCommit.sha })
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'resetHard', branchName: headBranch.name, targetOid: childCommit.sha })
     expect(commands.resetBranch).not.toHaveBeenCalled()
 
     confirmationOf(wrapper).vm.$emit('confirm')
@@ -337,7 +337,7 @@ describe('graph commit actions', () => {
     act(COMMIT_ACTION_IDS.drop)
     await flushPromises()
     expect(blockers.length).toBeGreaterThan(0)
-    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'dropCommit', commit_oid: childCommit.sha })
+    expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, { kind: 'dropCommit', commitOid: childCommit.sha })
     const modal = confirmationOf(wrapper)
     expect(modal.props('consequence')?.blockers).toEqual(blockers)
     modal.vm.$emit('confirm')
@@ -354,7 +354,7 @@ describe('graph commit actions', () => {
     expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
     confirmationOf(wrapper).vm.$emit('confirm')
     await flushPromises()
-    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'drop', commit_oid: childCommit.sha })
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'drop', commitOid: childCommit.sha })
   })
 
   it('builds revert mainline candidates from the loaded graph parents without extra IPC', async () => {
@@ -394,7 +394,7 @@ describe('graph commit actions', () => {
     expect(commands.resetBranch).toHaveBeenCalledTimes(2)
     expect(commands.resetBranch).toHaveBeenNthCalledWith(1, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'soft' })
     expect(commands.resetBranch).toHaveBeenNthCalledWith(2, REPO_PATH, { branchName: headBranch.name, targetOid: childCommit.sha, mode: 'mixed' })
-    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'move', commit_oid: childCommit.sha, direction: MOVE_COMMIT_DOWN_DIRECTION })
+    expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, { kind: 'move', commitOid: childCommit.sha, direction: MOVE_COMMIT_DOWN_DIRECTION })
     expect(MOVE_COMMIT_DOWN_DIRECTION).toBe('older')
   })
 

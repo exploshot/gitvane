@@ -57,16 +57,16 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
   }
 
   async function dropCommit(commitOid: string): Promise<boolean> {
-    return run(repo => commands.applyHistoryEdit(repo, { kind: 'drop', commit_oid: commitOid }), historyEditSummary(HISTORY_ACTION_COPY.outcomes.dropped))
+    return run(repo => commands.applyHistoryEdit(repo, { kind: 'drop', commitOid }), historyEditSummary(HISTORY_ACTION_COPY.outcomes.dropped))
   }
 
   async function rewordCommit(commitOid: string, message: string): Promise<boolean> {
-    return run(repo => commands.applyHistoryEdit(repo, { kind: 'reword', commit_oid: commitOid, message }), historyEditSummary(HISTORY_ACTION_COPY.outcomes.reworded))
+    return run(repo => commands.applyHistoryEdit(repo, { kind: 'reword', commitOid, message }), historyEditSummary(HISTORY_ACTION_COPY.outcomes.reworded))
   }
 
   async function moveCommitDown(commitOid: string): Promise<boolean> {
     return run(
-      repo => commands.applyHistoryEdit(repo, { kind: 'move', commit_oid: commitOid, direction: MOVE_COMMIT_DOWN_DIRECTION }),
+      repo => commands.applyHistoryEdit(repo, { kind: 'move', commitOid, direction: MOVE_COMMIT_DOWN_DIRECTION }),
       historyEditSummary(HISTORY_ACTION_COPY.outcomes.moved),
     )
   }

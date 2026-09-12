@@ -34,6 +34,16 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  listIssueTrackerConnections: notFixtured('listIssueTrackerConnections'),
+  connectIssueTracker: notFixtured('connectIssueTracker'),
+  disconnectIssueTracker: notFixtured('disconnectIssueTracker'),
+  getIssueTrackerBindings: notFixtured('getIssueTrackerBindings'),
+  putIssueTrackerBinding: notFixtured('putIssueTrackerBinding'),
+  removeIssueTrackerBinding: notFixtured('removeIssueTrackerBinding'),
+  getIssueTrackerPreview: notFixtured('getIssueTrackerPreview'),
+  getIssueTrackerAsset: notFixtured('getIssueTrackerAsset'),
+  openIssueTrackerIssue: notFixtured('openIssueTrackerIssue'),
+
   connectProvider: notFixtured('connectProvider'),
   listProviderAccounts: notFixtured('listProviderAccounts'),
   disconnectProvider: notFixtured('disconnectProvider'),

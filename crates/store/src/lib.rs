@@ -117,3 +117,13 @@ pub use sql::{
     SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, SQL_WORKER_QUEUE_CAPACITY, WAL_AUTOCHECKPOINT_PAGES,
     WAL_SIDECAR_SUFFIX, WORKTREE_LIST_LIMIT, WORKTREE_TABLE,
 };
+
+mod issue_tracker;
+pub use issue_tracker::{
+    get_repository_tracker_bindings, get_tracker_connection, list_tracker_connections,
+    put_repository_tracker_binding, put_tracker_connection, remove_repository_tracker_binding,
+    remove_tracker_connection, validate_tracker_connection, TRACKER_BINDING_LIMIT,
+    TRACKER_CONNECTION_LIMIT, TRACKER_ENCODING_VERSION, TRACKER_PREFIX_LIMIT,
+    TRACKER_RECORD_BUDGET_BYTES,
+};
+pub use schema::{TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE};

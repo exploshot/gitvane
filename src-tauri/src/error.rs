@@ -84,9 +84,15 @@ pub struct IpcError {
 
 impl From<shared_errors::Error> for IpcError {
     fn from(err: shared_errors::Error) -> Self {
+        Self::from(&err)
+    }
+}
+
+impl From<&shared_errors::Error> for IpcError {
+    fn from(err: &shared_errors::Error) -> Self {
         let message = err.to_string();
-        let refusal = refusal::refusal(&err);
-        let remote_clone = match &err {
+        let refusal = refusal::refusal(err);
+        let remote_clone = match err {
             shared_errors::Error::RemoteClone { reason } => {
                 Some(shared_types::remote_clone::RemoteCloneFailure::from_reason(*reason))
             }

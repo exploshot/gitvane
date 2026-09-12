@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { storeToRefs } from 'pinia'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
@@ -107,7 +108,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
     <GcEmptyState v-if="selectedCommit === undefined" icon="clock" :line="REPOSITORY_COPY.noSelection" />
     <template v-else>
       <div class="px-gc-16 pt-gc-16">
-        <h2 class="text-gc-14_5 font-semibold leading-gc-subject text-tx">{{ selectedCommit.summary }}</h2>
+        <h2 class="text-gc-14_5 font-semibold leading-gc-subject text-tx"><GcIssueText :text="selectedCommit.summary" /></h2>
         <GcCommitIdentity class="mt-gc-12" :signature="selectedCommit.author" :now="now" />
         <dl class="mt-gc-12 flex flex-col gap-gc-4 font-mono text-gc-11_5">
           <div class="flex items-center gap-gc-8">
@@ -134,7 +135,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
           {{ COMMIT_HASH_COPY.mergeExplanation }}
         </p>
         <p class="my-gc-12 whitespace-pre-wrap text-gc-12_5 leading-gc-commit-body text-tx2">
-          {{ selectedCommit.body ?? REPOSITORY_COPY.noBody }}
+          <GcIssueText :text="selectedCommit.body ?? REPOSITORY_COPY.noBody" />
         </p>
       </div>
 

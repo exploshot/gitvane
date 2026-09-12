@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, useId, watch } from 'vue'
 
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   commitAction: [request: CommitActionRequest]
 }>()
 
+const issueText = ref<InstanceType<typeof GcIssueText> | null>(null)
 const attrs = useAttrs()
 const rootAttrs = () => ({ class: attrs.class, style: attrs.style })
 const selectionAttrs = () => Object.fromEntries(
@@ -235,6 +237,7 @@ function onAct(entry: GraphRefEntry): void {
   else if (entry.action === 'openWorktree') emit('openRefWorktree', request)
 }
 
+watch(menuOpen, open => { if (open) issueText.value?.dismiss() })
 watch(identity, () => closeMenu())
 watch(() => props.activeRefSha, sha => { if (sha !== undefined && sha !== props.commit.sha) closeMenu() })
 onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() })
@@ -245,8 +248,8 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     :actions="commitActions()" :class="[dimmed ? 'opacity-30' : '', selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     class="grid items-center border-b border-bd2 text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
-    @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null)" @click="onRowClick" @select="chooseCommitAction">
-    <span data-ref-column :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
+    @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">
+    <span data-ref-column @mouseenter="issueText?.dismiss()" @focusin="issueText?.dismiss()" :title="labels" class="flex min-w-0 items-center gap-gc-4 overflow-hidden whitespace-nowrap px-gc-8">
       <span v-if="worktreePaths.length > 0" :title="worktreePaths.join(', ')" data-worktree-marker class="shrink-0 text-teal"><GcIcon name="worktree" size="tiny" /></span>
       <button v-if="entries.length > 0" ref="triggerRef" type="button" :[GRAPH_REF_MENU_TRIGGER_ATTRIBUTE]="commit.sha"
         :tabindex="triggerTabindex()" aria-haspopup="dialog" :aria-expanded="menuOpen" :aria-controls="menuOpen ? menuId : undefined"
@@ -258,14 +261,17 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
       </button>
     </span>
     <button v-bind="selectionAttrs()" type="button" :[COMMIT_ROW_SELECT_ATTRIBUTE]="commit.sha"
-      class="col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
+      :aria-label="commit.summary" @mouseenter="issueText?.enter($event)" @keydown="issueText?.focusCard($event)" @focus="issueText?.enter($event)" @blur="issueText?.leave($event)"
+      class="row-start-1 col-start-2 -col-end-1 grid h-full items-center text-left focus-visible:outline focus-visible:outline-ac"
       :style="{ gridTemplateColumns: selectionTemplate }" @click="emit('select', commit.sha)">
       <span aria-hidden="true" />
-      <span :title="commit.summary" :class="selected ? 'font-semibold' : ''" class="min-w-0 truncate px-gc-8 text-tx">{{ commit.summary }}</span>
+      <span aria-hidden="true" class="invisible min-w-0 truncate px-gc-8">{{ commit.summary }}</span>
       <span :title="author" class="min-w-0 truncate px-gc-8 text-gc-11 text-tx2">{{ author }}</span>
       <span class="min-w-0 truncate px-gc-8 text-gc-11 text-tx3">{{ when }}</span>
       <span :title="commit.sha" :class="selected ? 'text-ac2' : 'text-tx3'" class="min-w-0 truncate px-gc-8 font-mono text-gc-10_5">{{ shortSha }}</span>
     </button>
+    <GcIssueText ref="issueText" :text="commit.summary" :class="selected ? 'font-semibold' : ''"
+      class="pointer-events-none relative z-10 col-start-3 row-start-1 min-w-0 truncate px-gc-8 text-tx" />
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
       @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />

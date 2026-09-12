@@ -281,3 +281,19 @@ fn generated_ipc_error_exposes_optional_typed_refusal() {
         bindings.lines().find(|line| line.starts_with("export type IpcStashRefusal = ")).unwrap();
     assert!(stash.contains("\"entryMoved\""), "{stash}");
 }
+
+#[test]
+fn borrowed_errors_preserve_the_owned_wire_contract() {
+    let error = Error::StashMutationRefused {
+        operation: "apply_stash",
+        reason: StashMutationRefusal::EntryMoved {
+            index: 0,
+            expected_oid: "old".into(),
+            actual_oid: "new".into(),
+        },
+    };
+    let borrowed = serde_json::to_value(IpcError::from(&error)).unwrap();
+    let owned = serde_json::to_value(IpcError::from(error)).unwrap();
+    assert_eq!(borrowed, owned);
+    assert_eq!(borrowed["refusal"]["reason"], "entryMoved");
+}

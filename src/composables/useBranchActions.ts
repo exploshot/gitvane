@@ -132,17 +132,17 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     switch (operation.kind) {
       case 'resetHard':
         return runConfirmed(
-          path => commands.resetBranch(path, { branchName: operation.branch_name, targetOid: operation.target_oid, mode: CONFIRMED_RESET_MODE }),
+          path => commands.resetBranch(path, { branchName: operation.branchName, targetOid: operation.targetOid, mode: CONFIRMED_RESET_MODE }),
           () => history.outcomes.reset,
         )
       case 'dropCommit':
         return runConfirmed(
-          path => commands.applyHistoryEdit(path, { kind: 'drop', commit_oid: operation.commit_oid }),
+          path => commands.applyHistoryEdit(path, { kind: 'drop', commitOid: operation.commitOid }),
           historyEditSummary(history.outcomes.dropped),
         )
       case 'revertCommit':
         return runConfirmed(
-          path => commands.revertCommit(path, { commitOid: operation.commit_oid, mainlineParentIndex: operation.mainline_parent_index }),
+          path => commands.revertCommit(path, { commitOid: operation.commitOid, mainlineParentIndex: operation.mainlineParentIndex }),
           () => history.outcomes.reverted,
         )
       case 'removeWorktreeWithBranch':
@@ -162,23 +162,23 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   function requestResetHard(): void {
     const branchName = currentBranchName.value
     if (branchName === null) { error.value = history.refusals.detachedHead; return }
-    confirmation.request({ kind: 'resetHard', branch_name: branchName, target_oid: branch.value.targetSha })
+    confirmation.request({ kind: 'resetHard', branchName, targetOid: branch.value.targetSha })
   }
 
   function requestDropCommit(): void {
-    confirmation.request({ kind: 'dropCommit', commit_oid: branch.value.targetSha })
+    confirmation.request({ kind: 'dropCommit', commitOid: branch.value.targetSha })
   }
 
   function requestRevertCommit(): void {
     const candidates = mainlineCandidates.value
     const first = candidates[0]
     if (first === undefined) { error.value = CONTEXT_MENU_COPY.unavailable.revertRootCommit; return }
-    confirmation.request({ kind: 'revertCommit', commit_oid: branch.value.targetSha, mainline_parent_index: first.index }, candidates)
+    confirmation.request({ kind: 'revertCommit', commitOid: branch.value.targetSha, mainlineParentIndex: first.index }, candidates)
   }
 
   function moveCommitDown(): void {
     void run(
-      path => commands.applyHistoryEdit(path, { kind: 'move', commit_oid: branch.value.targetSha, direction: MOVE_COMMIT_DOWN_DIRECTION }),
+      path => commands.applyHistoryEdit(path, { kind: 'move', commitOid: branch.value.targetSha, direction: MOVE_COMMIT_DOWN_DIRECTION }),
       historyEditSummary(history.outcomes.moved),
     )
   }
@@ -225,7 +225,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
       case 'rename':
         return run(path => commands.renameBranch(path, { currentName: branch.value.name, newName: value }), () => copy.renamed(value))
       case 'reword':
-        return run(path => commands.applyHistoryEdit(path, { kind: 'reword', commit_oid: targetOid, message: value }), historyEditSummary(history.outcomes.reworded))
+        return run(path => commands.applyHistoryEdit(path, { kind: 'reword', commitOid: targetOid, message: value }), historyEditSummary(history.outcomes.reworded))
       case 'tag':
         return run(path => commands.createTag(path, { tagName: value, targetOid, annotation: null }), outcome => history.outcomes.tagCreated(outcome.tagName))
       case 'annotatedTag':

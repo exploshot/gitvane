@@ -1,0 +1,38 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
+const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  setActivePinia(createPinia()); vi.resetAllMocks()
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
+  ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: [] })
+})
+it('clears the password before awaiting IPC and renders partial setup as a recoverable warning', async () => {
+  let resolve!: (value: unknown) => void
+  ipc.connectIssueTracker.mockImplementation(() => new Promise(done => { resolve = done }))
+  const wrapper = mount(GcIssueTrackerSettings)
+  const fields = wrapper.findAll('form input')
+  expect(fields).toHaveLength(3)
+  await fields[0].setValue('Work'); await fields[1].setValue('https://tracker.example/')
+  await fields[2].setValue('private-test-token'); await wrapper.get('form').trigger('submit')
+  expect((fields[2].element as HTMLInputElement).value).toBe('')
+  expect(ipc.connectIssueTracker).toHaveBeenCalledWith(expect.objectContaining({ label: 'Work' }), 'private-test-token')
+  const connection = ipc.connectIssueTracker.mock.calls[0][0]
+  resolve({ status: 'ok', data: { kind: 'partial', connection, credentials: 'saved', metadataError: { code: 'store', message: 'Disk full' }, cleanupError: null } })
+  await flushPromises()
+  expect(wrapper.get('.partial').text()).toContain(copy.partial)
+  expect(wrapper.text()).not.toContain(copy.connected)
+  expect(wrapper.get('.partial').text()).toContain(copy.cleanup)
+  expect(JSON.stringify(useIssueTrackerStore().$state)).not.toContain('private-test-token')
+})
+it('clears a typed token when repository context changes', async () => {
+  const wrapper = mount(GcIssueTrackerSettings)
+  await wrapper.get('input[type=password]').setValue('secret')
+  useIssueTrackerStore().setRepository('/different'); await flushPromises()
+  expect((wrapper.get('input[type=password]').element as HTMLInputElement).value).toBe('')
+})

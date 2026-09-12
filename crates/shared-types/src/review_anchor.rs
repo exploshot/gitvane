@@ -63,7 +63,18 @@ pub struct AnchorSnippet {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum AnchorResolution {
-    Exact { anchor: ReviewAnchor },
-    Relocated { anchor: ReviewAnchor, confidence: AnchorConfidence, line_shift: i64 },
-    Orphaned { previous: ReviewAnchor, reason: AnchorOrphanReason, snippet: AnchorSnippet },
+    Exact {
+        anchor: ReviewAnchor,
+    },
+    Relocated {
+        anchor: ReviewAnchor,
+        confidence: AnchorConfidence,
+        #[serde(rename = "lineShift")]
+        line_shift: i64,
+    },
+    Orphaned {
+        previous: ReviewAnchor,
+        reason: AnchorOrphanReason,
+        snippet: AnchorSnippet,
+    },
 }

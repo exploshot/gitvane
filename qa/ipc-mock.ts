@@ -64,6 +64,10 @@ import type {
   SubtreeEntry,
   SubtreeListing,
   TagCreateOutcome,
+  TrackerConnection,
+  TrackerConnectOutcome,
+  RepositoryTrackerBinding,
+  TrackerIssueOutcome,
   Worktree,
   WorktreeState,
   WorktreeViewRead,
@@ -76,8 +80,11 @@ const DEFAULT_PATH = '/qa/gitvane'
 const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const MAIN_BRANCH = 'main'
+const TRACKER_CONNECTION: TrackerConnection = { connectionId: 'qa-youtrack', baseUrl: 'https://tracker.example.invalid/', label: 'QA tracker' }
+const TRACKER_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='
 const NO_FIXTURE = 'NGG-62: no fixture for command'
 const FORCED_FAILURE = 'NGG-62: forced failure for command'
+const CREDENTIAL_COMMANDS = new Set(['connect_provider', 'connect_issue_tracker'])
 const signature = {
   name: 'QA Author',
   email: 'qa@example.invalid',
@@ -236,6 +243,15 @@ export function noFixtureMessage(command: string): string {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  list_issue_tracker_connections: (): TrackerConnection[] => [],
+  connect_issue_tracker: (): TrackerConnectOutcome => ({ kind: 'connected', connection: TRACKER_CONNECTION }),
+  disconnect_issue_tracker: (): null => null,
+  get_issue_tracker_bindings: (): RepositoryTrackerBinding[] => [],
+  put_issue_tracker_binding: (): null => null,
+  remove_issue_tracker_binding: (): null => null,
+  get_issue_tracker_preview: (): TrackerIssueOutcome => ({ kind: 'notFound', connectionId: TRACKER_CONNECTION.connectionId, issueId: 'NGG-303' }),
+  get_issue_tracker_asset: (): number[] => Array.from(atob(TRACKER_PNG), character => character.charCodeAt(0)),
+  open_issue_tracker_issue: (): null => null,
   connect_provider: (): ProviderAccount => ({
     connectionId: '', kind: 'gitHub', deployment: 'cloud', accountId: '', login: '',
     apiOrigin: '', webOrigin: '', serverVersion: null,
@@ -301,7 +317,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   revert_commit: commitOutcome,
   apply_history_edit: rebaseExecution,
   preview_destructive_operation: (): OperationConsequence => ({
-    operation: { kind: 'resetHard', branch_name: MAIN_BRANCH, target_oid: HEAD_SHA },
+    operation: { kind: 'resetHard', branchName: MAIN_BRANCH, targetOid: HEAD_SHA },
     discardedCommits: [], deletedRefs: [], discardedPaths: [], changedPaths: [],
     removedWorktreePaths: [], truncated: false, blockers: [],
   }),
@@ -433,7 +449,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
 
 export const internals = {
   async invoke(command: string, args?: Record<string, unknown>) {
-    log.push({ command, args: structuredClone(args) })
+    log.push({ command, args: CREDENTIAL_COMMANDS.has(command) ? { credentialsRedacted: true } : structuredClone(args) })
     const failure = failures.get(command)
     if (failure) throw structuredClone(failure)
     if (!Object.hasOwn(fixtures, command)) {

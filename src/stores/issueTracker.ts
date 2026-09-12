@@ -1,0 +1,103 @@
+import { defineStore } from 'pinia'
+import { ref, shallowRef } from 'vue'
+import { issueReferences } from '@/composables/issueReferences'
+import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
+import { commands } from '@/types/generated/bindings'
+import type { IpcError, RepositoryTrackerBinding, TrackerConnection, TrackerConnectOutcome } from '@/types/generated/bindings'
+
+type PartialConnection = Extract<TrackerConnectOutcome, { kind: 'partial' }>
+export const useIssueTrackerStore = defineStore('issueTracker', () => {
+  const repoPath = ref<string | null>(null)
+  const connections = shallowRef<TrackerConnection[]>([])
+  const bindings = shallowRef<RepositoryTrackerBinding[]>([])
+  const recovery = shallowRef<PartialConnection | null>(null)
+  const loading = ref(false)
+  const pending = ref(false)
+  const error = ref<string | null>(null)
+  const notice = ref<string | null>(null)
+  const revision = ref(0)
+  let request = 0
+  const message = (failure: IpcError) => `${failure.code}: ${failure.message}`
+  function invalidate(): void { revision.value += 1; bindings.value = [] }
+  async function load(): Promise<void> {
+    const token = ++request
+    revision.value += 1
+    const path = repoPath.value
+    loading.value = true; error.value = null; bindings.value = []
+    try {
+      const [listed, configured] = await Promise.all([
+        commands.listIssueTrackerConnections(),
+        path === null ? Promise.resolve(null) : commands.getIssueTrackerBindings(path),
+      ])
+      if (token !== request) return
+      if (listed.status === 'error') { error.value = message(listed.error); return }
+      connections.value = listed.data
+      if (configured?.status === 'error') { error.value = message(configured.error); return }
+      const next = configured?.data ?? []
+      issueReferences('', next)
+      bindings.value = next
+    } catch { if (token === request) error.value = copy.unavailable }
+    finally { if (token === request) loading.value = false }
+  }
+  function setRepository(path: string | null): void {
+    repoPath.value = path; notice.value = null; invalidate(); void load()
+  }
+  async function mutate(action: () => Promise<void>): Promise<void> {
+    if (pending.value) return
+    const owner = repoPath.value
+    pending.value = true; error.value = null; notice.value = null; invalidate(); request += 1
+    try { await action() }
+    catch { error.value = copy.failed }
+    finally {
+      const actionError = owner === repoPath.value ? error.value : null
+      if (owner !== repoPath.value) notice.value = null
+      await load()
+      if (actionError !== null && owner === repoPath.value) error.value = actionError
+      revision.value += 1; pending.value = false
+    }
+  }
+  async function connect(connection: TrackerConnection, token: string): Promise<void> {
+    if (recovery.value !== null && (recovery.value.connection.connectionId !== connection.connectionId || recovery.value.connection.baseUrl !== connection.baseUrl)) { error.value = copy.partial; return }
+    await mutate(async () => {
+      const result = await commands.connectIssueTracker(connection, token)
+      if (result.status === 'error') { error.value = message(result.error); return }
+      if (result.data.kind === 'partial') { recovery.value = result.data; return }
+      if (recovery.value?.connection.connectionId === connection.connectionId) recovery.value = null
+      notice.value = copy.connected
+    })
+  }
+  async function disconnect(connection: TrackerConnection): Promise<void> {
+    await mutate(async () => {
+      const result = await commands.disconnectIssueTracker(connection)
+      if (result.status === 'error') { error.value = message(result.error); return }
+      if (recovery.value?.connection.connectionId === connection.connectionId) recovery.value = null
+      notice.value = copy.disconnected
+    })
+  }
+  async function savePrefixes(connectionId: string, prefixes: string[]): Promise<void> {
+    const path = repoPath.value
+    if (path === null) { error.value = copy.noRepository; return }
+    const binding: RepositoryTrackerBinding = { repositoryPath: path, connectionId, prefixes }
+    try {
+      if (prefixes.length === 0 || new Set(prefixes).size !== prefixes.length) throw new RangeError(copy.invalidPrefixes)
+      issueReferences('', [...bindings.value.filter(item => item.connectionId !== connectionId), binding])
+    }
+    catch { error.value = copy.invalidPrefixes; return }
+    await mutate(async () => {
+      const result = await commands.putIssueTrackerBinding(binding)
+      if (result.status === 'error') error.value = message(result.error)
+      else if (repoPath.value === path) notice.value = copy.bound
+    })
+  }
+  async function removePrefixes(connectionId: string): Promise<void> {
+    const path = repoPath.value
+    if (path === null) return
+    await mutate(async () => {
+      const result = await commands.removeIssueTrackerBinding(path, connectionId)
+      if (result.status === 'error') error.value = message(result.error)
+      else if (repoPath.value === path) notice.value = copy.unbound
+    })
+  }
+  return { repoPath, connections, bindings, recovery, loading, pending, error, notice, revision,
+    setRepository, load, connect, disconnect, savePrefixes, removePrefixes }
+})

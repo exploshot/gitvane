@@ -22,7 +22,7 @@ function destructiveError(reason: unknown, fallback: string): IpcError {
 
 function withMainline(operation: DestructiveOperation, index: number | null): DestructiveOperation {
   if (operation.kind !== 'revertCommit' || index === null) return operation
-  return { ...operation, mainline_parent_index: index }
+  return { ...operation, mainlineParentIndex: index }
 }
 
 export function useDestructiveConfirmation(repoPath: Ref<string>) {

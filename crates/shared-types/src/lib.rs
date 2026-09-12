@@ -757,9 +757,20 @@ pub enum CommitMoveDirection {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum HistoryEdit {
-    Reword { commit_oid: String, message: String },
-    Drop { commit_oid: String },
-    Move { commit_oid: String, direction: CommitMoveDirection },
+    Reword {
+        #[serde(rename = "commitOid")]
+        commit_oid: String,
+        message: String,
+    },
+    Drop {
+        #[serde(rename = "commitOid")]
+        commit_oid: String,
+    },
+    Move {
+        #[serde(rename = "commitOid")]
+        commit_oid: String,
+        direction: CommitMoveDirection,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -830,22 +841,52 @@ pub struct WorktreeRemoveWithBranchRequest {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum DestructiveOperation {
-    ResetHard { branch_name: String, target_oid: String },
-    DropCommit { commit_oid: String },
-    RevertCommit { commit_oid: String, mainline_parent_index: u32 },
-    RemoveWorktreeWithBranch { worktree_path: String, branch_name: String },
+    ResetHard {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+        #[serde(rename = "targetOid")]
+        target_oid: String,
+    },
+    DropCommit {
+        #[serde(rename = "commitOid")]
+        commit_oid: String,
+    },
+    RevertCommit {
+        #[serde(rename = "commitOid")]
+        commit_oid: String,
+        #[serde(rename = "mainlineParentIndex")]
+        mainline_parent_index: u32,
+    },
+    RemoveWorktreeWithBranch {
+        #[serde(rename = "worktreePath")]
+        worktree_path: String,
+        #[serde(rename = "branchName")]
+        branch_name: String,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum ConsequenceBlocker {
-    BranchCheckedOutElsewhere { worktree_path: String },
+    BranchCheckedOutElsewhere {
+        #[serde(rename = "worktreePath")]
+        worktree_path: String,
+    },
     WorktreeIsCurrent,
     WorktreeLocked,
-    BranchUnmerged { branch_name: String },
+    BranchUnmerged {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+    },
     DirtyWorktree,
-    CommitOutsideRewritableRange { commit_oid: String },
-    MergeCommitUnsupported { commit_oid: String },
+    CommitOutsideRewritableRange {
+        #[serde(rename = "commitOid")]
+        commit_oid: String,
+    },
+    MergeCommitUnsupported {
+        #[serde(rename = "commitOid")]
+        commit_oid: String,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -3,6 +3,7 @@ pub mod error;
 pub mod graph_cache;
 pub mod history_index;
 pub mod ipc;
+pub mod issue_tracker_commands;
 #[cfg(target_os = "linux")]
 pub mod linux_display;
 pub mod oauth_commands;
@@ -18,6 +19,15 @@ pub fn specta_typescript_config() -> specta_typescript::Typescript {
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            issue_tracker_commands::list_issue_tracker_connections,
+            issue_tracker_commands::connect_issue_tracker,
+            issue_tracker_commands::disconnect_issue_tracker,
+            issue_tracker_commands::get_issue_tracker_bindings,
+            issue_tracker_commands::put_issue_tracker_binding,
+            issue_tracker_commands::remove_issue_tracker_binding,
+            issue_tracker_commands::get_issue_tracker_preview,
+            issue_tracker_commands::get_issue_tracker_asset,
+            issue_tracker_commands::open_issue_tracker_issue,
             provider_commands::connect_provider,
             provider_commands::list_provider_accounts,
             provider_commands::disconnect_provider,
@@ -153,6 +163,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_connect::RemoteDirectoryRequest>()
         .typ::<shared_types::remote_connect::RemoteDirectoryListing>()
         .typ::<shared_types::AgentWorktreeLease>()
+        .typ::<shared_types::AnchorResolution>()
         .typ::<shared_types::TrackerConnection>()
         .typ::<shared_types::RepositoryTrackerBinding>()
         .typ::<shared_types::TrackerIssueOutcome>()

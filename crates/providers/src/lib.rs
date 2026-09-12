@@ -5,6 +5,7 @@ pub mod contract;
 pub mod feedback;
 pub mod github;
 pub mod gitlab;
+pub mod issue_tracker;
 pub mod oauth;
 pub mod transport;
 mod wire;

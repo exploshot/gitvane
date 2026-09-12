@@ -1,0 +1,85 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { h, nextTick } from 'vue'
+import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
+import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
+import { childCommit, FIXTURE_NOW_MS } from '@/components/molecules/__tests__/repositoryFixtures'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useIssueTrackerStore } from '@/stores/issueTracker'
+import { ISSUE_HOVER } from '@/constants/issueHover'
+import type { TrackerIssueOutcome } from '@/types/generated/bindings'
+const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  vi.useFakeTimers(); setActivePinia(createPinia()); vi.resetAllMocks()
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [{ connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' }] })
+  ipc.getIssueTrackerBindings.mockImplementation((repoPath: string) => Promise.resolve({ status: 'ok', data: [{ repositoryPath: repoPath, connectionId: 'work', prefixes: ['NGG'] }] }))
+  ipc.getIssueTrackerPreview.mockImplementation((_repo: string, connectionId: string, issueId: string) => Promise.resolve({ status: 'ok', data: { kind: 'notFound', connectionId, issueId } }))
+  const workspace = useWorkspaceStore()
+  workspace.tabs = [{ id: 'one', kind: 'repository', repoPath: '/one', label: 'One', available: true }, { id: 'two', kind: 'repository', repoPath: '/two', label: 'Two', available: true }]
+  workspace.activeTabId = 'one'
+})
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+function render() { return mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcIssueText, { text: 'Fix NGG-1 then NGG-2' }) } }) }
+describe('workspace issue integration', () => {
+  it('shares one card across references and uses scoped IPC after the delay', async () => {
+    const wrapper = render(); await flushPromises()
+    const pills = wrapper.findAll('.issue-pill'); expect(pills).toHaveLength(2)
+    await pills[0].trigger('mouseenter'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs - 1)
+    expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1); await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', 'work', 'NGG-1')
+    await pills[1].trigger('focus'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(document.querySelectorAll('[data-issue-hovercard]')).toHaveLength(1)
+    expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('NGG-2')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await nextTick()
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+  })
+  it('discards a pending preview on repository and configuration changes', async () => {
+    let resolve!: (value: { status: 'ok'; data: TrackerIssueOutcome }) => void
+    ipc.getIssueTrackerPreview.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('.issue-pill').trigger('focus'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+    useWorkspaceStore().activeTabId = 'two'; await flushPromises()
+    resolve({ status: 'ok', data: { kind: 'notFound', connectionId: 'work', issueId: 'NGG-1' } }); await flushPromises()
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    await wrapper.get('.issue-pill').trigger('focus'); await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenLastCalledWith('/two', 'work', 'NGG-1')
+    useIssueTrackerStore().revision += 1; await nextTick()
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+  })
+  it('requires explicit PR repository association and clears it on another review tab', async () => {
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ id: 'review1', kind: 'review', repoPath: null, label: 'PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.tabs.push({ id: 'review2', kind: 'review', repoPath: null, label: 'Other PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 2 } })
+    workspace.activeTabId = 'review1'
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
+    await flushPromises(); expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
+    await wrapper.get('select').setValue('/one'); await flushPromises()
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
+    workspace.activeTabId = 'review2'; await flushPromises()
+    expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('')
+    expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
+  })
+  it('keeps issue controls outside the row selection button and preserves row selection', async () => {
+    const selected = vi.fn()
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' }, slots: { default: () => h(GcCommitGraphRow, { commit: { ...childCommit, summary: 'Fix NGG-1' }, refs: [], selected: false, now: FIXTURE_NOW_MS, onSelect: selected }) } })
+    await flushPromises()
+    const pill = wrapper.get('.issue-pill')
+    expect(pill.element.parentElement?.closest('button')).toBeNull()
+    await pill.trigger('keydown', { key: 'Enter' }); expect(selected).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledWith('/one', 'work', 'NGG-1')
+    await wrapper.get('[data-ref-column]').trigger('mouseenter'); await nextTick()
+    expect(document.querySelector('[data-issue-hovercard]')).toBeNull()
+    await wrapper.get('[data-commit-row-select]').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs); await flushPromises()
+    expect(document.querySelector('[data-issue-hovercard]')).not.toBeNull()
+    await wrapper.get('[data-commit-row-select]').trigger('click')
+    expect(selected).toHaveBeenCalledWith(childCommit.sha)
+  })
+})

@@ -761,7 +761,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     expect(commands.previewDestructiveOperation).toHaveBeenCalledTimes(1)
     expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'removeWorktreeWithBranch', worktree_path: LINKED_PATH, branch_name: LINKED_BRANCH,
+      kind: 'removeWorktreeWithBranch', worktreePath: LINKED_PATH, branchName: LINKED_BRANCH,
     })
     expect(commands.removeWorktreeWithBranch).not.toHaveBeenCalled()
     expect(wrapper.get('[data-ui="destructive-confirmation.description"]').text()).toContain(LINKED_PATH)

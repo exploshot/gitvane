@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { ref } from 'vue'
 
+import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
 import GcRepositoryGrantsPanel from '@/components/organisms/GcRepositoryGrantsPanel.vue'
 import GcRepositorySubmoduleSettings from '@/components/organisms/GcRepositorySubmoduleSettings.vue'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
@@ -69,7 +70,7 @@ const tab = ref<RepoSettingsTab>('general')
       </dl>
       <template v-else-if="tab === 'integrations'">
         <dl v-if="remoteNames.length"><template v-for="remote in remoteNames" :key="remote"><dt>{{ remote }}</dt><dd>{{ copy.providerUnknown }}</dd></template></dl>
-        <p>{{ copy.integrationUnavailable }}</p>
+        <GcIssueTrackerSettings />
       </template>
       <p v-else-if="tab === 'agents'">{{ copy.agentUnavailable }}</p>
       <GcRepositorySubmoduleSettings

@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
+import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
 import GcKeyboardShortcutsModal from '@/components/organisms/GcKeyboardShortcutsModal.vue'
 import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
 import GcToastHost from '@/components/organisms/GcToastHost.vue'
@@ -79,7 +80,7 @@ onBeforeUnmount(() => {
   <GcAppShell :edge-to-edge="activeView !== 'agents' && activeView !== 'settings'">
     <template #rail><GcNavigationRail /></template>
     <template #topbar><GcTopBar /></template>
-    <component :is="views[activeView]" />
+    <GcIssueHoverWorkspace :view="activeView"><component :is="views[activeView]" /></GcIssueHoverWorkspace>
     <template #statusbar><GcStatusBar /></template>
   </GcAppShell>
   <GcToastHost />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { computed, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -51,7 +52,7 @@ function updateAction(event: Event): void {
         <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
       </p>
       <p class="review-head">{{ copy.head }} <code>{{ detail.request.headOid }}</code></p>
-      <p v-if="detail.request.body" class="review-description">{{ detail.request.body }}</p>
+      <p v-if="detail.request.body" class="review-description"><GcIssueText :text="detail.request.body" /></p>
     </header>
     <div v-if="detail.diagnostics.length" class="review-diagnostics" role="status">
       <p>{{ copy.partial }}</p><ul><li v-for="diagnostic in detail.diagnostics" :key="diagnostic">{{ diagnostic }}</li></ul>

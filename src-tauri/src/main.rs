@@ -151,6 +151,9 @@ fn main() {
             let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
             app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
             let store_handle = Arc::new(store::open_app_store(&app_data_dir)?);
+            app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(
+                &store_handle,
+            ))));
             let providers =
                 Arc::new(ngg::provider_commands::ProviderService::new(Arc::clone(&store_handle))?);
             let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;

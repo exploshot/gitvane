@@ -8,7 +8,8 @@ use crate::schema::{
     ACCOUNT_REGISTRY_TABLE, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, PROVIDER_PROFILES_TABLE,
     REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION,
-    SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
+    SCHEMA_VERSION_KEY, STORE_FILE_NAME, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE,
+    WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 
 pub type StoreHandle = Database;
@@ -23,6 +24,7 @@ const SCHEMA_VERSION_AUTHORIZED_REPOSITORIES: u32 = 7;
 const SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT: u32 = 8;
 const SCHEMA_VERSION_REPOSITORY_CONFIGURATION: u32 = 9;
 const SCHEMA_VERSION_ACCOUNT_REGISTRY: u32 = 10;
+const SCHEMA_VERSION_ISSUE_TRACKERS: u32 = 11;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
@@ -114,6 +116,7 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(ACCOUNT_REGISTRY_TABLE)
         .map_err(store_err("open_table", ACCOUNT_REGISTRY_TABLE.name()))?;
+    create_tracker_tables(&write_txn)?;
     crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())
@@ -136,6 +139,10 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                 migrate_to_repository_configuration(write_txn)?
             }
             SCHEMA_VERSION_REPOSITORY_CONFIGURATION => migrate_to_account_registry(write_txn)?,
+            SCHEMA_VERSION_ACCOUNT_REGISTRY => {
+                create_tracker_tables(write_txn)?;
+                SCHEMA_VERSION_ISSUE_TRACKERS
+            }
             _ => return Err(Error::Migration { version_found: from, version_expected: to }),
         };
     }
@@ -231,4 +238,14 @@ fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), 
 fn store_err<E: Display>(operation: &'static str, table: &str) -> impl FnOnce(E) -> Error {
     let table = table.to_string();
     move |err| Error::Store { operation, table, detail: err.to_string() }
+}
+
+fn create_tracker_tables(write_txn: &WriteTransaction) -> Result<(), Error> {
+    write_txn
+        .open_table(TRACKER_CONNECTIONS_TABLE)
+        .map_err(store_err("open_table", TRACKER_CONNECTIONS_TABLE.name()))?;
+    write_txn
+        .open_table(TRACKER_BINDINGS_TABLE)
+        .map_err(store_err("open_table", TRACKER_BINDINGS_TABLE.name()))?;
+    Ok(())
 }

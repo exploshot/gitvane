@@ -281,7 +281,7 @@ describe('GcExplorerRefRow', () => {
     const wrapper = await chooseFromMenu(localBranch, labels.resetCurrentBranchHard)
     expect(commands.resetBranch).not.toHaveBeenCalled()
     expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'resetHard', branch_name: headBranch.name, target_oid: localBranch.targetSha,
+      kind: 'resetHard', branchName: headBranch.name, targetOid: localBranch.targetSha,
     })
     expect(wrapper.find('[data-ui="destructive-confirmation.description"]').exists()).toBe(true)
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
@@ -296,13 +296,13 @@ describe('GcExplorerRefRow', () => {
     const wrapper = await chooseFromMenu(localBranch, labels.dropCommit)
     expect(commands.applyHistoryEdit).not.toHaveBeenCalled()
     expect(commands.previewDestructiveOperation).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'dropCommit', commit_oid: localBranch.targetSha,
+      kind: 'dropCommit', commitOid: localBranch.targetSha,
     })
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
     expect(commands.applyHistoryEdit).toHaveBeenCalledTimes(1)
     expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'drop', commit_oid: localBranch.targetSha,
+      kind: 'drop', commitOid: localBranch.targetSha,
     })
   })
 
@@ -323,12 +323,12 @@ describe('GcExplorerRefRow', () => {
     const options = wrapper.findAll('[data-ui="destructive-confirmation.mainline-option"]')
     expect(options.length).toBe(2)
     expect(commands.previewDestructiveOperation).toHaveBeenLastCalledWith(REPO_PATH, {
-      kind: 'revertCommit', commit_oid: mergeBranch.targetSha, mainline_parent_index: 1,
+      kind: 'revertCommit', commitOid: mergeBranch.targetSha, mainlineParentIndex: 1,
     })
     await options[1]!.setValue(true)
     await flushPromises()
     expect(commands.previewDestructiveOperation).toHaveBeenLastCalledWith(REPO_PATH, {
-      kind: 'revertCommit', commit_oid: mergeBranch.targetSha, mainline_parent_index: 2,
+      kind: 'revertCommit', commitOid: mergeBranch.targetSha, mainlineParentIndex: 2,
     })
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
@@ -375,7 +375,7 @@ describe('GcExplorerRefRow', () => {
     const wrapper = await chooseFromMenu(localBranch, labels.editCommitMessage)
     await submitPrompt(wrapper, 'a better summary')
     expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'reword', commit_oid: localBranch.targetSha, message: 'a better summary',
+      kind: 'reword', commitOid: localBranch.targetSha, message: 'a better summary',
     })
   })
 
@@ -391,7 +391,7 @@ describe('GcExplorerRefRow', () => {
   it('moves the commit toward the older side of the history', async () => {
     await chooseFromMenu(localBranch, labels.moveCommitDown)
     expect(commands.applyHistoryEdit).toHaveBeenCalledWith(REPO_PATH, {
-      kind: 'move', commit_oid: localBranch.targetSha, direction: 'older',
+      kind: 'move', commitOid: localBranch.targetSha, direction: 'older',
     })
   })
 

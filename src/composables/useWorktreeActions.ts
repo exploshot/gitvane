@@ -71,7 +71,7 @@ export function useWorktreeActions() {
 
   function requestRemovalWithBranch(worktreePath: string, branchName: string): void {
     dismissOutcome()
-    confirmation.request({ kind: 'removeWorktreeWithBranch', worktree_path: worktreePath, branch_name: branchName })
+    confirmation.request({ kind: 'removeWorktreeWithBranch', worktreePath: worktreePath, branchName: branchName })
   }
 
   async function removeWithBranch(worktreePath: string, branchName: string): Promise<void> {
@@ -95,7 +95,7 @@ export function useWorktreeActions() {
     if (operation.kind !== 'removeWorktreeWithBranch') {
       throw new WorktreeActionFailure({ code: 'validation', message: WORKTREE_COPY.unsupportedOperation })
     }
-    await removeWithBranch(operation.worktree_path, operation.branch_name)
+    await removeWithBranch(operation.worktreePath, operation.branchName)
   })
 
   return { pending, actionError, notice, partialRemoval, confirmation, setLock, requestRemovalWithBranch, dismissOutcome }

@@ -83,13 +83,13 @@ void operationCopyMatchesEngine
 export function consequenceBlockerSentence(blocker: ConsequenceBlocker): string {
   const copy = DESTRUCTIVE_CONFIRMATION_COPY.blockers
   switch (blocker.kind) {
-    case 'branchCheckedOutElsewhere': return copy.branchCheckedOutElsewhere(blocker.worktree_path)
+    case 'branchCheckedOutElsewhere': return copy.branchCheckedOutElsewhere(blocker.worktreePath)
     case 'worktreeIsCurrent': return copy.worktreeIsCurrent()
     case 'worktreeLocked': return copy.worktreeLocked()
-    case 'branchUnmerged': return copy.branchUnmerged(blocker.branch_name)
+    case 'branchUnmerged': return copy.branchUnmerged(blocker.branchName)
     case 'dirtyWorktree': return copy.dirtyWorktree()
-    case 'commitOutsideRewritableRange': return copy.commitOutsideRewritableRange(blocker.commit_oid)
-    case 'mergeCommitUnsupported': return copy.mergeCommitUnsupported(blocker.commit_oid)
+    case 'commitOutsideRewritableRange': return copy.commitOutsideRewritableRange(blocker.commitOid)
+    case 'mergeCommitUnsupported': return copy.mergeCommitUnsupported(blocker.commitOid)
   }
 }
 
@@ -100,10 +100,10 @@ export function destructiveOperationTitle(operation: DestructiveOperation): stri
 export function destructiveOperationDescription(operation: DestructiveOperation): string {
   const copy = DESTRUCTIVE_CONFIRMATION_COPY.descriptions
   switch (operation.kind) {
-    case 'resetHard': return copy.resetHard(operation.branch_name, operation.target_oid)
-    case 'dropCommit': return copy.dropCommit(operation.commit_oid)
-    case 'revertCommit': return copy.revertCommit(operation.commit_oid)
-    case 'removeWorktreeWithBranch': return copy.removeWorktreeWithBranch(operation.worktree_path, operation.branch_name)
+    case 'resetHard': return copy.resetHard(operation.branchName, operation.targetOid)
+    case 'dropCommit': return copy.dropCommit(operation.commitOid)
+    case 'revertCommit': return copy.revertCommit(operation.commitOid)
+    case 'removeWorktreeWithBranch': return copy.removeWorktreeWithBranch(operation.worktreePath, operation.branchName)
   }
 }
 

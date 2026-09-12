@@ -220,3 +220,15 @@ describe('the QA IPC mock is unreachable from a production build', () => {
     expect(pluginNames(serveDev)).not.toContain(QA_PLUGIN_NAME)
   })
 })
+
+describe('QA credential logging', () => {
+  beforeEach(() => control.reset())
+  it.each([
+    ['connect_provider', { request: { token: 'private-provider-test-token' } }],
+    ['connect_issue_tracker', { accessToken: 'private-tracker-test-token' }],
+  ] as const)('redacts credential arguments for %s', async (command, args) => {
+    await internals.invoke(command, args)
+    expect(control.log).toEqual([{ command, args: { credentialsRedacted: true } }])
+    expect(JSON.stringify(control.log)).not.toContain('private-')
+  })
+})

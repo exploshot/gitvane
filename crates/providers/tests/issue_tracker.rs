@@ -1,0 +1,208 @@
+use providers::issue_tracker::{parse_issue_preview, validate_prefix, ValidatedTrackerConnection};
+use serde_json::{json, Value};
+use shared_types::TrackerConnection;
+
+fn connection(base: &str) -> TrackerConnection {
+    TrackerConnection {
+        connection_id: "tracker-1".into(),
+        base_url: base.into(),
+        label: "Work".into(),
+    }
+}
+
+fn configured() -> ValidatedTrackerConnection {
+    ValidatedTrackerConnection::new(&connection("https://tracker.example/youtrack/")).unwrap()
+}
+
+fn issue() -> Value {
+    json!({
+        "idReadable": "PROJECT_KEY-239",
+        "summary": "Render <script> as text",
+        "resolved": null,
+        "project": {"shortName": "PROJECT_KEY", "name": "Project", "iconUrl": "https://evil.example/icon.svg"},
+        "customFields": [
+            {"name": "State", "$type": "StateIssueCustomField", "value": {"name": "Open", "color": {"background": "#aAbBcC"}}},
+            {"name": "Priority", "value": null},
+            {"name": "Type", "value": {"name": "Bug", "color": null}},
+            {"name": "Assignee", "$type": "MultiUserIssueCustomField", "value": [
+                {"login": "alice", "fullName": "Alice", "avatarUrl": "https://evil.example/avatar.svg"},
+                {"login": "bob", "fullName": null}
+            ]},
+            {"name": "Due Date", "$type": "DateIssueCustomField", "value": 1_800_000_000_000_i64},
+            {"name": "Estimate", "value": 5}
+        ]
+    })
+}
+
+#[test]
+fn real_issue_shape_preserves_optional_fields_assignees_and_dates_without_asset_urls() {
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &issue()).unwrap();
+    assert_eq!(preview.connection_id, "tracker-1");
+    assert_eq!(preview.summary, "Render <script> as text");
+    assert_eq!(preview.assignees.len(), 2);
+    assert_eq!(preview.assignees[0].name.as_deref(), Some("Alice"));
+    assert_eq!(preview.assignees[1].name, None);
+    assert_eq!(preview.assignees[0].avatar, None);
+    assert_eq!(preview.project.icon, None);
+    assert_eq!(preview.priority, None);
+    assert_eq!(preview.issue_type.unwrap().name, "Bug");
+    let color = preview.state.unwrap().color.unwrap();
+    assert_eq!((color.red, color.green, color.blue), (170, 187, 204));
+    assert_eq!(preview.due_date_millis, Some(1_800_000_000_000));
+    assert_eq!(preview.resolved_at_millis, None);
+}
+
+#[test]
+fn missing_optional_custom_fields_and_single_or_null_assignee_are_valid() {
+    let mut value = issue();
+    value["customFields"] = json!([]);
+    let preview = parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap();
+    assert!(preview.assignees.is_empty());
+    assert_eq!(preview.state, None);
+    assert_eq!(preview.priority, None);
+    assert_eq!(preview.issue_type, None);
+    assert_eq!(preview.due_date_millis, None);
+    value["customFields"] = json!([{"name": "Assignee", "value": {"login": "alice"}}]);
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().assignees.len(),
+        1
+    );
+    value["customFields"] = json!([{"name": "Assignee", "value": null}]);
+    assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+        .unwrap()
+        .assignees
+        .is_empty());
+}
+
+#[test]
+fn issue_identity_and_project_cannot_be_substituted_by_server() {
+    let mut value = issue();
+    value["idReadable"] = json!("PROJECT_KEY-240");
+    assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).is_err());
+    value = issue();
+    value["project"]["shortName"] = json!("OTHER");
+    assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).is_err());
+    assert!(parse_issue_preview(&configured(), "../secret", &issue()).is_err());
+}
+
+#[test]
+fn rejects_malformed_or_unsafe_optional_field_values_instead_of_silently_defaulting() {
+    let cases = [
+        json!([{"name": "State", "value": {"name": "Open", "color": {"background": "url(https://evil.example)"}}}]),
+        json!([{"name": "State", "value": {"name": "Open", "color": {"background": "#fff"}}}]),
+        json!([{"name": "State", "value": []}]),
+        json!([{"name": "Assignee", "value": null}, {"name": "Assignee", "value": null}]),
+        json!([{"name": "Assignee", "value": [{"login": "alice"}, {"login": "alice"}]}]),
+        json!([{"name": "Assignee", "value": {"fullName": "Missing login"}}]),
+        json!([{"name": "Due Date", "value": false}]),
+        json!([{"name": "Due Date", "value": 8_640_000_000_000_001_i64}]),
+        json!([{"name": "Priority"}]),
+    ];
+    assert_eq!(cases.len(), 9);
+    for custom_fields in cases {
+        let mut value = issue();
+        value["customFields"] = custom_fields;
+        assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).is_err());
+    }
+}
+
+#[test]
+fn resolution_timestamps_are_nullable_safe_date_integers() {
+    for millis in [-8_640_000_000_000_000_i64, 0, 1_800_000_000_000, 8_640_000_000_000_000] {
+        let mut value = issue();
+        value["resolved"] = json!(millis);
+        assert_eq!(
+            parse_issue_preview(&configured(), "PROJECT_KEY-239", &value)
+                .unwrap()
+                .resolved_at_millis,
+            Some(millis)
+        );
+    }
+    let malformed =
+        [json!(false), json!("1800000000000"), json!(0.5), json!(i64::MIN), json!(i64::MAX)];
+    assert_eq!(malformed.len(), 5);
+    for resolved in malformed {
+        let mut value = issue();
+        value["resolved"] = resolved;
+        assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).is_err());
+    }
+    let mut value = issue();
+    value.as_object_mut().unwrap().remove("resolved");
+    assert!(parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).is_err());
+}
+
+#[test]
+fn canonical_base_retains_context_path_and_binds_credentials_to_connection_and_origin() {
+    let first =
+        ValidatedTrackerConnection::new(&connection("https://TRACKER.example:443/youtrack"))
+            .unwrap();
+    assert_eq!(first.connection().base_url, "https://tracker.example/youtrack/");
+    assert_eq!(
+        first.issue_url("PROJECT_KEY-239").unwrap(),
+        "https://tracker.example/youtrack/issue/PROJECT_KEY-239"
+    );
+    let same = configured();
+    assert_eq!(first.credential_account(), same.credential_account());
+    let mut renamed = connection("https://tracker.example/youtrack/");
+    renamed.label = "Renamed".into();
+    assert_eq!(
+        first.credential_account(),
+        ValidatedTrackerConnection::new(&renamed).unwrap().credential_account()
+    );
+    renamed.connection_id = "tracker-2".into();
+    assert_ne!(
+        first.credential_account(),
+        ValidatedTrackerConnection::new(&renamed).unwrap().credential_account()
+    );
+    for base in [
+        "https://other.example/youtrack/",
+        "https://tracker.example/another/",
+        "https://tracker.example:8443/youtrack/",
+    ] {
+        assert_ne!(
+            first.credential_account(),
+            ValidatedTrackerConnection::new(&connection(base)).unwrap().credential_account()
+        );
+    }
+}
+
+#[test]
+fn rejects_credential_and_path_smuggling_urls() {
+    let bases = [
+        "http://tracker.example/",
+        "https://user:password@tracker.example/",
+        "https://tracker.example/?token=secret",
+        "https://tracker.example/#secret",
+        "https://tracker.example/../admin",
+        "https://tracker.example/%2e%2e/admin",
+        "https://tracker.example/one//two/",
+        "https://tracker.example/one/./two/",
+        "https://tracker.example/one\\two",
+        "https://tracker.example/one two",
+        "https://tracker.example/ü/",
+    ];
+    assert_eq!(bases.len(), 11);
+    for base in bases {
+        assert!(ValidatedTrackerConnection::new(&connection(base)).is_err(), "{base}");
+    }
+}
+
+#[test]
+fn prefixes_and_connection_identity_have_explicit_bounds() {
+    for prefix in ["PROJECT_KEY", "A", "A123456789012345"] {
+        assert!(validate_prefix(prefix).is_ok());
+    }
+    for prefix in ["", "_KEY", "key", "A-B", "A1234567890123456"] {
+        assert!(validate_prefix(prefix).is_err());
+    }
+    for id in ["", "_leading", "space id", &"a".repeat(65)] {
+        let mut value = connection("https://tracker.example/");
+        value.connection_id = id.into();
+        assert!(ValidatedTrackerConnection::new(&value).is_err());
+    }
+    for label in ["", " padded", "line\nbreak", &"a".repeat(129)] {
+        let mut value = connection("https://tracker.example/");
+        value.label = label.into();
+        assert!(ValidatedTrackerConnection::new(&value).is_err());
+    }
+}

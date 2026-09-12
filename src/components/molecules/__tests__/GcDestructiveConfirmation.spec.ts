@@ -50,10 +50,10 @@ function makeConsequence(operation: DestructiveOperation, overrides: Partial<Ope
 }
 
 const OPERATIONS = {
-  resetHard: { kind: 'resetHard', branch_name: BRANCH_NAME, target_oid: parentSha },
-  dropCommit: { kind: 'dropCommit', commit_oid: commitSha },
-  revertCommit: { kind: 'revertCommit', commit_oid: commitSha, mainline_parent_index: 1 },
-  removeWorktreeWithBranch: { kind: 'removeWorktreeWithBranch', worktree_path: WORKTREE_PATH, branch_name: BRANCH_NAME },
+  resetHard: { kind: 'resetHard', branchName: BRANCH_NAME, targetOid: parentSha },
+  dropCommit: { kind: 'dropCommit', commitOid: commitSha },
+  revertCommit: { kind: 'revertCommit', commitOid: commitSha, mainlineParentIndex: 1 },
+  removeWorktreeWithBranch: { kind: 'removeWorktreeWithBranch', worktreePath: WORKTREE_PATH, branchName: BRANCH_NAME },
 } as const satisfies Record<DestructiveOperation['kind'], DestructiveOperation>
 
 const CONSEQUENCES: Record<DestructiveOperation['kind'], OperationConsequence> = {
@@ -148,8 +148,8 @@ describe('GcDestructiveConfirmation', () => {
   it('disables confirm and names every blocker the engine reported', () => {
     const blockers = [
       { kind: 'worktreeIsCurrent' },
-      { kind: 'branchUnmerged', branch_name: BRANCH_NAME },
-      { kind: 'branchCheckedOutElsewhere', worktree_path: WORKTREE_PATH },
+      { kind: 'branchUnmerged', branchName: BRANCH_NAME },
+      { kind: 'branchCheckedOutElsewhere', worktreePath: WORKTREE_PATH },
     ] as const
     const wrapper = mountConfirmation(OPERATIONS.removeWorktreeWithBranch, {
       consequence: makeConsequence(OPERATIONS.removeWorktreeWithBranch, { removedWorktreePaths: [WORKTREE_PATH], blockers: [...blockers] }),
@@ -304,7 +304,7 @@ describe('useDestructiveConfirmation', () => {
   it('re-previews a merge revert per mainline and ignores an out-of-order response', async () => {
     const first = deferred()
     const second = deferred()
-    const forSecondParent = makeConsequence({ ...OPERATIONS.revertCommit, mainline_parent_index: 2 }, { discardedPaths: ['src/second.ts'] })
+    const forSecondParent = makeConsequence({ ...OPERATIONS.revertCommit, mainlineParentIndex: 2 }, { discardedPaths: ['src/second.ts'] })
     previewDestructiveOperation.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     const confirmation = useDestructiveConfirmation(ref(REPO_PATH))
 
@@ -313,8 +313,8 @@ describe('useDestructiveConfirmation', () => {
     confirmation.selectMainline(MERGE_CANDIDATES[1].index)
     expect(confirmation.state.value?.selectedMainlineIndex).toBe(MERGE_CANDIDATES[1].index)
     expect(previewDestructiveOperation).toHaveBeenCalledTimes(2)
-    expect(previewDestructiveOperation).toHaveBeenNthCalledWith(1, REPO_PATH, { ...OPERATIONS.revertCommit, mainline_parent_index: 1 })
-    expect(previewDestructiveOperation).toHaveBeenNthCalledWith(2, REPO_PATH, { ...OPERATIONS.revertCommit, mainline_parent_index: 2 })
+    expect(previewDestructiveOperation).toHaveBeenNthCalledWith(1, REPO_PATH, { ...OPERATIONS.revertCommit, mainlineParentIndex: 1 })
+    expect(previewDestructiveOperation).toHaveBeenNthCalledWith(2, REPO_PATH, { ...OPERATIONS.revertCommit, mainlineParentIndex: 2 })
 
     second.resolve({ status: 'ok', data: forSecondParent })
     await flushPromises()

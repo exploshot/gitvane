@@ -1,0 +1,198 @@
+mod assets;
+mod cache;
+mod config;
+mod credentials;
+mod parser;
+
+pub use assets::TrackerAssets;
+
+pub use cache::{
+    PreviewCache, PreviewClock, PreviewFetch, PreviewFetcher, PreviewGeneration, PreviewResult,
+    PREVIEW_CACHE_CAPACITY, PREVIEW_CACHE_TTL, PREVIEW_CONNECTION_CAPACITY,
+    PREVIEW_PENDING_CAPACITY,
+};
+
+pub use config::{
+    validate_issue_id, validate_prefix, ValidatedTrackerConnection, MAX_PROJECT_KEY_BYTES,
+};
+pub use parser::parse_issue_preview;
+
+use crate::contract::auth::ApiToken;
+use crate::wire;
+use reqwest::{header::AUTHORIZATION, redirect::Policy, Client, Response, StatusCode};
+use serde_json::Value;
+use shared_errors::{Error, Result};
+use shared_types::{TrackerConnection, TrackerIssueOutcome, TrackerUnavailableReason};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+
+const PROVIDER: &str = "YouTrack issue tracker";
+const MAX_RESPONSE_BYTES: usize = 262_144;
+const TIMEOUT_SECONDS: u64 = 15;
+const CONCURRENT_REQUEST_LIMIT: usize = 3;
+const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT);
+
+pub struct TrackerClient {
+    connection: ValidatedTrackerConnection,
+    token: ApiToken,
+    client: Client,
+    assets: Arc<TrackerAssets>,
+    asset_generation: assets::AssetGeneration,
+}
+
+impl TrackerClient {
+    pub fn new(connection: ValidatedTrackerConnection, token: ApiToken) -> Result<Self> {
+        let client = transport_builder()
+            .build()
+            .map_err(|_| failure("could not initialize issue tracker transport"))?;
+        Self::with_transport(connection, token, client)
+    }
+
+    fn with_transport(
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+        client: Client,
+    ) -> Result<Self> {
+        let assets = Arc::new(TrackerAssets::default());
+        let asset_generation = assets.snapshot(&connection)?;
+        Ok(Self { connection, token, client, assets, asset_generation })
+    }
+
+    pub fn from_keychain(connection: &TrackerConnection) -> Result<Option<Self>> {
+        let connection = ValidatedTrackerConnection::new(connection)?;
+        credentials::load(&connection)?.map(|token| Self::new(connection, token)).transpose()
+    }
+
+    pub async fn issue_preview(&self, issue_id: &str) -> Result<TrackerIssueOutcome> {
+        validate_issue_id(issue_id)?;
+        let _permit = REQUEST_LIMIT
+            .acquire()
+            .await
+            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let url = self.connection.endpoint(&format!("api/issues/{issue_id}"))?;
+        let header = self.token.bearer_header_value()?;
+        let response = match self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, header)
+            .query(&[("fields", ISSUE_FIELDS)])
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => return Ok(self.unavailable(issue_id, TrackerUnavailableReason::Network)),
+        };
+        match response.status() {
+            StatusCode::NOT_FOUND => {
+                return Ok(TrackerIssueOutcome::NotFound {
+                    connection_id: self.connection.connection().connection_id.clone(),
+                    issue_id: issue_id.to_owned(),
+                })
+            }
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Ok(TrackerIssueOutcome::SignInRequired {
+                    connection_id: self.connection.connection().connection_id.clone(),
+                    issue_id: issue_id.to_owned(),
+                })
+            }
+            StatusCode::TOO_MANY_REQUESTS => {
+                return Ok(self.unavailable(issue_id, TrackerUnavailableReason::RateLimited))
+            }
+            StatusCode::OK => {}
+            _ => {
+                return Ok(
+                    self.unavailable(issue_id, TrackerUnavailableReason::ConnectionUnavailable)
+                )
+            }
+        }
+        let value = match read_body(response).await {
+            Ok(value) => value,
+            Err(reason) => return Ok(self.unavailable(issue_id, reason)),
+        };
+        match parse_issue_preview(&self.connection, issue_id, &value) {
+            Ok(mut issue) => {
+                self.assets.attach(&self.connection, &self.asset_generation, &mut issue, &value)?;
+                Ok(TrackerIssueOutcome::Found { issue: Box::new(issue) })
+            }
+            Err(_) => Ok(self.unavailable(issue_id, TrackerUnavailableReason::InvalidResponse)),
+        }
+    }
+
+    fn unavailable(&self, issue_id: &str, reason: TrackerUnavailableReason) -> TrackerIssueOutcome {
+        TrackerIssueOutcome::Unavailable {
+            connection_id: self.connection.connection().connection_id.clone(),
+            issue_id: issue_id.to_owned(),
+            reason,
+        }
+    }
+
+    async fn verify_account(&self) -> Result<()> {
+        let _permit = REQUEST_LIMIT
+            .acquire()
+            .await
+            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let url = self.connection.endpoint("api/users/me")?;
+        let response = self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .query(&[("fields", "login")])
+            .send()
+            .await
+            .map_err(|_| failure("could not reach issue tracker"))?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Err(Error::Authentication { host: self.connection.host()?, username: None })
+            }
+            _ => return Err(failure("could not verify issue tracker account")),
+        }
+        let value = read_body(response)
+            .await
+            .map_err(|_| failure("invalid issue tracker account response"))?;
+        wire::text(&value, "login")?;
+        Ok(())
+    }
+}
+
+pub async fn connect(connection: &TrackerConnection, token: ApiToken) -> Result<()> {
+    let client = TrackerClient::new(ValidatedTrackerConnection::new(connection)?, token)?;
+    client.verify_account().await?;
+    credentials::save(&client.connection, &client.token)
+}
+
+pub fn disconnect(connection: &TrackerConnection) -> Result<()> {
+    credentials::disconnect(&ValidatedTrackerConnection::new(connection)?)
+}
+
+async fn read_body(mut response: Response) -> std::result::Result<Value, TrackerUnavailableReason> {
+    if response.content_length().is_some_and(|length| length > MAX_RESPONSE_BYTES as u64) {
+        return Err(TrackerUnavailableReason::InvalidResponse);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| TrackerUnavailableReason::Network)? {
+        if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
+            return Err(TrackerUnavailableReason::InvalidResponse);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| TrackerUnavailableReason::InvalidResponse)
+}
+
+fn failure(detail: &str) -> Error {
+    Error::Provider { provider: PROVIDER.to_owned(), detail: detail.to_owned() }
+}
+
+#[cfg(test)]
+#[path = "../../tests/private/issue_tracker_http.rs"]
+mod tests;
+
+fn transport_builder() -> reqwest::ClientBuilder {
+    Client::builder().redirect(Policy::none()).timeout(Duration::from_secs(TIMEOUT_SECONDS))
+}
+
+#[cfg(test)]
+#[path = "../../tests/private/issue_tracker_https.rs"]
+mod transport_tests;

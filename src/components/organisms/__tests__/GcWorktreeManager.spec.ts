@@ -490,7 +490,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     expect(commands.previewDestructiveOperation).toHaveBeenCalledTimes(1)
     expect(commands.previewDestructiveOperation).toHaveBeenCalledWith('/repo', {
-      kind: 'removeWorktreeWithBranch', worktree_path: linked.path, branch_name: linked.branchName,
+      kind: 'removeWorktreeWithBranch', worktreePath: linked.path, branchName: linked.branchName,
     })
     expect(commands.removeWorktreeWithBranch).not.toHaveBeenCalled()
     expect(wrapper.get('[data-ui="destructive-confirmation.description"]').text()).toContain(linked.path)

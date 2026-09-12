@@ -9,6 +9,7 @@ name = "providers"
 path = "src/lib.rs"
 
 [dependencies]
+image = { workspace = true }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
 keyring = { workspace = true }
@@ -21,5 +22,6 @@ reqwest = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
 
 [dev-dependencies]
+openssl = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
 tempfile = { workspace = true }

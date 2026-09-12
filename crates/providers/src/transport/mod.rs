@@ -64,6 +64,87 @@ const MALFORMED_REDIRECT_LOCATION: &str =
 const UNTRUSTED_REDIRECT_HOST: &str =
     "provider job log redirect targets a host outside the trusted allowlist";
 const GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX: &str = ".blob.core.windows.net";
+pub const CLOUD_GITHUB_API_ORIGIN: &str = "https://api.github.com:443";
+const MALFORMED_GRAPHQL_ENVELOPE: &str = "the provider GraphQL response envelope is malformed";
+const GRAPHQL_ERRORS: &str = "the provider returned GraphQL errors for the pull request sync page";
+const INVALID_OWNER: &str = "invalid repository owner";
+const INVALID_NAME: &str = "invalid repository name";
+const INVALID_SYNC_CURSOR: &str = "invalid sync cursor";
+
+pub fn is_cloud_github_api(origin: &crate::transport::origin::InstanceOrigin) -> bool {
+    origin.canonical() == CLOUD_GITHUB_API_ORIGIN
+}
+
+// see NGG-226: unforgeable parameters for fixed GraphQL PR sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GitHubSyncRequest {
+    owner: String,
+    name: String,
+    cursor: Option<String>,
+}
+
+impl GitHubSyncRequest {
+    pub(crate) fn new(owner: &str, name: &str, cursor: Option<&str>) -> Result<Self> {
+        let max_segment = crate::contract::identity::MAX_LOCATOR_SEGMENT_BYTES;
+        if owner.is_empty() || owner.len() > max_segment || owner.chars().any(char::is_control) {
+            return Err(invalid(INVALID_OWNER));
+        }
+        if name.is_empty() || name.len() > max_segment || name.chars().any(char::is_control) {
+            return Err(invalid(INVALID_NAME));
+        }
+        let cursor = match cursor {
+            Some(c) => {
+                if c.is_empty()
+                    || c.len() > crate::contract::sync::MAX_SYNC_CURSOR_BYTES
+                    || !c.is_ascii()
+                    || c.chars().any(char::is_control)
+                {
+                    return Err(invalid(INVALID_SYNC_CURSOR));
+                }
+                Some(c.to_owned())
+            }
+            None => None,
+        };
+        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor })
+    }
+
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+}
+
+const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequests(first: $pageSize, states: [OPEN, MERGED, CLOSED], after: $cursor) {
+      nodes {
+        fullDatabaseId
+        number
+        title
+        state
+        headRefOid
+        baseRefOid
+        author { login }
+        reviewDecision
+        updatedAt
+        labels(first: $labelSize) {
+          nodes { name }
+          pageInfo { hasNextPage }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"#;
 
 pub struct TransportConfig {
     pub timeout: Duration,
@@ -110,6 +191,11 @@ impl Attempted {
     fn clean(response: HttpResponse) -> Self {
         Self { response, post_commit_fault: None }
     }
+}
+
+pub(crate) struct GraphQlResponse {
+    pub value: Value,
+    pub rate_limit: RateLimit,
 }
 
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
@@ -391,6 +477,45 @@ impl ApiClient {
         }
     }
 
+    // see NGG-226: narrow fixed query seam for cloud GitHub PR sync.
+    pub(crate) async fn execute_github_sync(
+        &self,
+        request: &GitHubSyncRequest,
+    ) -> Result<GraphQlResponse> {
+        let url = self.credential.origin().resolve(&["graphql"], &[])?;
+        let payload = serde_json::json!({
+            "query": SYNC_QUERY,
+            "variables": {
+                "owner": request.owner(),
+                "name": request.name(),
+                "cursor": request.cursor(),
+                "pageSize": crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
+                "labelSize": crate::contract::sync::MAX_SYNC_LABELS,
+            }
+        });
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|_| invalid("provider request could not be encoded"))?;
+        if bytes.len() > MAX_REQUEST_BYTES {
+            return Err(invalid("provider request exceeds its size limit"));
+        }
+        let attempted = self
+            .attempt_classified(Method::POST, Method::GET, url, Some(bytes))
+            .await
+            .map_err(|refused| refused.error)?;
+        match attempted.post_commit_fault {
+            Some(fault) => {
+                Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault))
+            }
+            None => {
+                self.check_status(&attempted.response)?;
+                let rate_limit = RateLimit::from_headers(&attempted.response.headers)?;
+                let value = decode_response(&attempted.response)?;
+                validate_graphql_envelope(&value)?;
+                Ok(GraphQlResponse { value, rate_limit })
+            }
+        }
+    }
+
     async fn request(
         &self,
         method: Method,
@@ -409,6 +534,19 @@ impl ApiClient {
     async fn attempt(
         &self,
         method: Method,
+        url: Url,
+        body: Option<Vec<u8>>,
+    ) -> std::result::Result<Attempted, RefusedCall> {
+        let classify = method.clone();
+        self.attempt_classified(method, classify, url, body).await
+    }
+
+    // see NGG-226: classify drives retry safety (backoff::idempotent_method);
+    // wire method stays POST while read queries retry like GET.
+    async fn attempt_classified(
+        &self,
+        method: Method,
+        classify: Method,
         url: Url,
         body: Option<Vec<u8>>,
     ) -> std::result::Result<Attempted, RefusedCall> {
@@ -445,7 +583,7 @@ impl ApiClient {
                 Err(fault) => {
                     delivery = fault.failure.delivery();
                     let context = RetryContext {
-                        method: &method,
+                        method: &classify,
                         failure: fault.failure,
                         delivery,
                         advice: RetryAdvice::Absent,
@@ -483,7 +621,7 @@ impl ApiClient {
                 }
                 RateLimitStatus::Available { .. } => RetryAdvice::Absent,
             };
-            let context = RetryContext { method: &method, failure, delivery, advice, budget };
+            let context = RetryContext { method: &classify, failure, delivery, advice, budget };
             match schedule.wait_for_retry(context).await {
                 Err(error) => return Err(refused(error, delivery)),
                 Ok(RetryDecision::Retry { .. }) => continue,
@@ -710,4 +848,24 @@ fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {
         }
         detail.push_str(fault.label());
     }
+}
+
+fn validate_graphql_envelope(value: &Value) -> Result<()> {
+    if !value.is_object() {
+        return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
+    }
+    if let Some(errors) = value.get("errors") {
+        let errors_array = errors.as_array().ok_or_else(|| invalid(MALFORMED_GRAPHQL_ENVELOPE))?;
+        if !errors_array.is_empty() {
+            return Err(Error::Provider {
+                provider: ProviderKind::GitHub.label().to_string(),
+                detail: GRAPHQL_ERRORS.to_string(),
+            });
+        }
+    }
+    let data = value.get("data").ok_or_else(|| invalid(MALFORMED_GRAPHQL_ENVELOPE))?;
+    if !data.is_object() {
+        return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
+    }
+    Ok(())
 }

@@ -6,6 +6,7 @@ use shared_errors::{Error, Result};
 pub enum Capability {
     RepositoryDiscovery,
     ChangeRequestList,
+    ChangeRequestSync,
     ChangeRequestDetail,
     ChangeRequestDiff,
     ForkRelationship,
@@ -27,6 +28,7 @@ impl Capability {
         match self {
             Self::RepositoryDiscovery => "repository discovery",
             Self::ChangeRequestList => "pull or merge request listing",
+            Self::ChangeRequestSync => "pull or merge request cloud sync page",
             Self::ChangeRequestDetail => "pull or merge request detail",
             Self::ChangeRequestDiff => "pull or merge request diff",
             Self::ForkRelationship => "fork relationship",

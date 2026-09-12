@@ -38,8 +38,12 @@ impl GithubAdapter {
         self.client.scope()
     }
 
+    pub(crate) fn client(&self) -> &ApiClient {
+        &self.client
+    }
+
     pub fn capabilities(&self) -> CapabilitySet {
-        CapabilitySet::from_supported(&[
+        let mut supported = vec![
             Capability::RepositoryDiscovery,
             Capability::ChangeRequestList,
             Capability::ChangeRequestDetail,
@@ -53,7 +57,13 @@ impl GithubAdapter {
             Capability::CommitStatuses,
             Capability::ServerVersionReport,
             Capability::JobLogs,
-        ])
+        ];
+        if self.scope().instance().deployment() == Deployment::Cloud
+            && crate::transport::is_cloud_github_api(self.scope().instance().origin())
+        {
+            supported.push(Capability::ChangeRequestSync);
+        }
+        CapabilitySet::from_supported(&supported)
     }
 
     pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
@@ -89,7 +99,10 @@ impl GithubAdapter {
         parse_repository(&self.client.get(&["repos", owner, name]).await?, self.scope().instance())
     }
 
-    async fn repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+    pub(crate) async fn repository_path(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Result<Vec<String>> {
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
         }

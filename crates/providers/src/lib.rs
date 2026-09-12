@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod contract;
 pub mod feedback;
 pub mod github;
+mod github_sync;
 pub mod gitlab;
 pub mod issue_tracker;
 pub mod oauth;

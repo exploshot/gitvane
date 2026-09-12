@@ -1,0 +1,216 @@
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use shared_errors::{Error, Result};
+
+use crate::contract::{
+    identity::{AccountScope, RemoteRepositoryId},
+    time::Timestamp,
+};
+use crate::transport::pagination::RateLimit;
+
+pub const MAX_SYNC_LABELS: usize = 100;
+pub const MAX_LABEL_BYTES: usize = 256;
+pub const MAX_LABELS_SERIALIZED_BYTES: usize = 16_384;
+pub const MAX_TITLE_BYTES: usize = 4_096;
+pub const MAX_SYNC_CURSOR_BYTES: usize = 2_048;
+pub const MAX_PULL_REQUESTS_PER_PAGE: usize = 100;
+const MAX_FULL_DATABASE_ID_DIGITS: usize = 19;
+
+const INVALID_FULL_DATABASE_ID: &str = "pull request fullDatabaseId is invalid";
+const INVALID_PR_NUMBER: &str = "pull request number is invalid";
+const INVALID_TITLE: &str = "pull request title is invalid";
+const INVALID_LABEL: &str = "pull request label is invalid";
+const INVALID_LABELS: &str = "pull request labels are invalid";
+const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
+const CURSOR_SCOPE_MISMATCH: &str = "pull request sync cursor does not match the current account";
+const CURSOR_REPOSITORY_MISMATCH: &str =
+    "pull request sync cursor does not match the current repository";
+
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
+/// GitHub's fullDatabaseId is a BigInt scalar; the wire form may be a JSON
+/// number or a decimal string. This is the REST natural key, not a node ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FullDatabaseId(i64);
+
+impl FullDatabaseId {
+    pub fn parse(value: &Value) -> Result<Self> {
+        let parsed = match value {
+            Value::Number(number) => {
+                number.as_i64().ok_or_else(|| invalid(INVALID_FULL_DATABASE_ID))?
+            }
+            Value::String(raw) => {
+                let acceptable = !raw.is_empty()
+                    && raw.len() <= MAX_FULL_DATABASE_ID_DIGITS
+                    && raw.bytes().all(|byte| byte.is_ascii_digit());
+                if !acceptable {
+                    return Err(invalid(INVALID_FULL_DATABASE_ID));
+                }
+                let parsed = raw.parse::<i64>().map_err(|_| invalid(INVALID_FULL_DATABASE_ID))?;
+                if parsed.to_string() != *raw {
+                    return Err(invalid(INVALID_FULL_DATABASE_ID));
+                }
+                parsed
+            }
+            _ => return Err(invalid(INVALID_FULL_DATABASE_ID)),
+        };
+        if parsed <= 0 {
+            return Err(invalid(INVALID_FULL_DATABASE_ID));
+        }
+        Ok(Self(parsed))
+    }
+
+    pub fn as_i64(&self) -> i64 {
+        self.0
+    }
+
+    pub fn to_canonical_decimal(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestSyncState {
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PullRequestLabel(String);
+
+impl PullRequestLabel {
+    pub fn new(raw: &str) -> Result<Self> {
+        if raw.is_empty() || raw.len() > MAX_LABEL_BYTES || raw.chars().any(char::is_control) {
+            return Err(invalid(INVALID_LABEL));
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub fn checked_pr_number(raw: u64) -> Result<u32> {
+    if raw == 0 || raw > i32::MAX as u64 {
+        return Err(invalid(INVALID_PR_NUMBER));
+    }
+    Ok(raw as u32)
+}
+
+pub fn bounded_title(raw: &str) -> Result<String> {
+    if raw.is_empty() || raw.len() > MAX_TITLE_BYTES || raw.chars().any(char::is_control) {
+        return Err(invalid(INVALID_TITLE));
+    }
+    Ok(raw.to_owned())
+}
+
+pub fn checked_labels(labels: Vec<PullRequestLabel>) -> Result<Vec<PullRequestLabel>> {
+    if labels.len() > MAX_SYNC_LABELS {
+        return Err(invalid(INVALID_LABELS));
+    }
+    let label_strs: Vec<&str> = labels.iter().map(|label| label.as_str()).collect();
+    let encoded = serde_json::to_string(&label_strs).map_err(|_| invalid(INVALID_LABELS))?;
+    if encoded.len() > MAX_LABELS_SERIALIZED_BYTES {
+        return Err(invalid(INVALID_LABELS));
+    }
+    let mut seen = BTreeSet::new();
+    for label in &labels {
+        if !seen.insert(label.as_str()) {
+            return Err(invalid(INVALID_LABELS));
+        }
+    }
+    Ok(labels)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestSyncItem {
+    pub full_database_id: FullDatabaseId,
+    pub number: u32,
+    pub title: String,
+    pub state: PullRequestSyncState,
+    pub head_oid: String,
+    pub base_oid: String,
+    pub author: Option<String>,
+    pub review_decision: Option<PullRequestReviewDecision>,
+    pub labels: Vec<PullRequestLabel>,
+    pub updated_at: Timestamp,
+}
+
+// see NGG-226: bound to exact account scope and remote repository ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestSyncToken {
+    scope: AccountScope,
+    repository_id: RemoteRepositoryId,
+    end_cursor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestSyncCursor {
+    First { scope: AccountScope, repository_id: RemoteRepositoryId },
+    Next(PullRequestSyncToken),
+}
+
+impl PullRequestSyncCursor {
+    pub fn first(scope: &AccountScope, repository_id: &RemoteRepositoryId) -> Self {
+        Self::First { scope: scope.clone(), repository_id: repository_id.clone() }
+    }
+
+    pub(crate) fn next(
+        scope: &AccountScope,
+        repository_id: &RemoteRepositoryId,
+        end_cursor: &str,
+    ) -> Result<Self> {
+        let acceptable = !end_cursor.is_empty()
+            && end_cursor.len() <= MAX_SYNC_CURSOR_BYTES
+            && end_cursor.is_ascii()
+            && !end_cursor.chars().any(char::is_control);
+        if !acceptable {
+            return Err(invalid(INVALID_CURSOR));
+        }
+        Ok(Self::Next(PullRequestSyncToken {
+            scope: scope.clone(),
+            repository_id: repository_id.clone(),
+            end_cursor: end_cursor.to_owned(),
+        }))
+    }
+
+    pub(crate) fn end_cursor(&self) -> Option<&str> {
+        match self {
+            Self::First { .. } => None,
+            Self::Next(token) => Some(&token.end_cursor),
+        }
+    }
+
+    pub fn verify(&self, scope: &AccountScope, repository_id: &RemoteRepositoryId) -> Result<()> {
+        let (bound_scope, bound_repository_id) = match self {
+            Self::First { scope, repository_id } => (scope, repository_id),
+            Self::Next(token) => (&token.scope, &token.repository_id),
+        };
+        if bound_scope != scope {
+            return Err(invalid(CURSOR_SCOPE_MISMATCH));
+        }
+        if bound_repository_id != repository_id {
+            return Err(invalid(CURSOR_REPOSITORY_MISMATCH));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestSyncPage {
+    pub items: Vec<PullRequestSyncItem>,
+    pub next: Option<PullRequestSyncCursor>,
+    pub rate_limit: RateLimit,
+}

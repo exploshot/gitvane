@@ -59,7 +59,7 @@ defineExpose({ show, close })
   <GcModal :open="open" :title="GLOBAL_SEARCH_COPY.title" @close="close">
     <div data-ui="global-search.body" class="flex w-gc-420 flex-col gap-gc-8" @keydown="onListKeydown">
       <input
-        ref="input" v-model="query" type="search" data-ui="global-search.input"
+        ref="input" v-model="query" type="search" data-ui="global-search.input" autofocus
         :aria-label="GLOBAL_SEARCH_COPY.title" :placeholder="SHELL_COPY.search"
         class="rounded-gc-6 border border-bd bg-elev px-gc-9 py-gc-8 text-gc-13 text-tx focus-visible:outline-ac"
       >

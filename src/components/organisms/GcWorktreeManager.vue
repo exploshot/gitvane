@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -22,7 +22,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorktreeActions } from '@/composables/useWorktreeActions'
 import type { TabId } from '@/stores/workspace'
 import type { WorktreeRow } from '@/composables/useWorktrees'
-import type { AgentWorktreeLease } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, IpcError } from '@/types/generated/bindings'
 
 
 const store = useRepositoryStore()
@@ -80,6 +80,7 @@ function worktreeActions(row: WorktreeRow, blockedReason: string | null): Contex
       blockedReason ?? (busy.value ? menuUnavailable.worktreeBusy : !removable ? menuUnavailable.worktreeRemoval : WORKTREE_COPY.noBranch), true),
   ]
 }
+const worktreeOpenError = ref<IpcError | null>(null)
 const loadedGeneration = new Map<TabId, number>()
 watch(() => props.initialBranch, branch => { if (branch.trim()) store.setWorktreeDraftBranch(branch) }, { immediate: true })
 
@@ -109,7 +110,10 @@ async function createWorktree(): Promise<void> {
 async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
   const path = row.worktree.path
   const branchName = row.worktree.branchName
-  if (action === 'open') await navigation.openPath(path)
+  if (action === 'open') {
+    worktreeOpenError.value = null
+    if (repoPath.value !== null) worktreeOpenError.value = await navigation.openWorktree(repoPath.value, path)
+  }
   else if (action === 'remove') store.requestWorktreeRemoval(path)
   else if (action === 'lock') await actions.setLock(path, true)
   else if (action === 'unlock') await actions.setLock(path, false)
@@ -156,6 +160,10 @@ function requestBreakLease(leaseId: string): void {
         <div v-if="actionError" role="alert" data-ui="worktree-action.error" class="text-red">
           <p>{{ actionError.message }}</p>
           <p class="font-mono">{{ actionError.code }}</p>
+        </div>
+        <div v-if="worktreeOpenError" role="alert" data-ui="worktree-open.error" class="text-red">
+          <p>{{ worktreeOpenError.message }}</p>
+          <p class="font-mono">{{ worktreeOpenError.code }}</p>
         </div>
         <div v-if="partialRemoval" role="alert" data-ui="worktree-action.partial" class="text-amber">
           <p>{{ WORKTREE_COPY.branchSurvives(partialRemoval.worktreePath, partialRemoval.branchName) }}</p>

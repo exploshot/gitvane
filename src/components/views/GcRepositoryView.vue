@@ -82,6 +82,7 @@ const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
 const worktreeInitialBranch = ref('')
+const inspectedWorktreeOpenError = ref<string | null>(null)
 const inspectionStatsViewport = useDiffStatsViewport(inspectorContent, inspection.counts.prioritize)
 watch(inspectionFiles, inspectionStatsViewport.refresh, { flush: 'post' })
 const now = useClock()
@@ -272,6 +273,13 @@ async function openSubmodule(workdirPath: string): Promise<void> {
   if (parentTabId === null || submodulePath.value === null || !submodules.openable.value
     || submodules.checkout.value?.workdirPath !== workdirPath) return
   await navigation.openPath(workdirPath, parentTabId)
+}
+async function openInspectedWorktree(): Promise<void> {
+  const worktreePath = inspectionPath.value
+  if (worktreePath === null || repoPath.value === null) return
+  inspectedWorktreeOpenError.value = null
+  const failure = await navigation.openWorktree(repoPath.value, worktreePath)
+  if (failure !== null) inspectedWorktreeOpenError.value = failure.message
 }
 function initSubmodule(): void {
   if (submodulePath.value !== null) void submodules.initSubmodule(submodulePath.value)
@@ -618,7 +626,7 @@ watch(tab, async value => {
           </div>
           <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
             <template v-if="inspectionPath !== null">
-              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button @click="navigation.openPath(inspectionPath)">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small></template></div>
+              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" @click="openInspectedWorktree()">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
             </template>
             <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">

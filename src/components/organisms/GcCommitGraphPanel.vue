@@ -75,7 +75,10 @@ async function actOnRef(request: GraphRefRequest, action: 'switch' | 'openWorktr
   refOperationError.value = null
   try {
     if (action === 'openWorktree' && entry.worktreePath !== null) {
-      await navigation.openPath(entry.worktreePath)
+      const parentRepoPath = store.repoPath
+      if (parentRepoPath === null) { refOperationError.value = GRAPH_REF_MENU_COPY.unavailable; return }
+      const failure = await navigation.openWorktree(parentRepoPath, entry.worktreePath)
+      if (epoch === refScopeEpoch && failure !== null) refOperationError.value = failure.message
     } else if (action === 'switch' && await store.checkoutBranch(entry.fullName)) {
       if (epoch !== refScopeEpoch || store.currentBranch?.fullName !== entry.fullName) return
       onSelect(store.currentBranch.targetSha)

@@ -209,6 +209,32 @@ describe('GcWorktreeManager', () => {
     expect(wrapper.findAll('[role="menu"]')).toHaveLength(0)
   })
 
+  it('grants session admission through getWorktreeState before opening a linked worktree', async () => {
+    const { wrapper, workspace } = await mountManager()
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, WORKTREE_COPY.open).trigger('click')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith(current.path, linked.path)
+    expect(workspace.repositoryTabFor(linked.path)).not.toBeNull()
+  })
+
+  it('surfaces the admission refusal and never opens a tab for a refused linked worktree', async () => {
+    const { wrapper, workspace } = await mountManager()
+    commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+      if (path === linked.path) return { status: 'error', error: failure }
+      const worktree = records.find((record) => record.path === path)
+      if (worktree === undefined) throw new Error('Missing test record')
+      return { status: 'ok', data: { worktree, isCurrent: path === current.path, status } }
+    })
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, WORKTREE_COPY.open).trigger('click')
+    await flushPromises()
+    const alert = wrapper.get('[data-ui="worktree-open.error"]')
+    expect(alert.text()).toContain(failure.message)
+    expect(alert.text()).toContain(failure.code)
+    expect(workspace.repositoryTabFor(linked.path)).toBeNull()
+  })
+
   it('keeps every worktree row a direct list item of its list', async () => {
     const { wrapper } = await mountManager()
     const list = wrapper.get(`[data-worktree-path="${current.path}"]`).element.closest('ul')

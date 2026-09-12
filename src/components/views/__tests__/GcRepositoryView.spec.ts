@@ -220,6 +220,44 @@ describe('GcRepositoryView', () => {
     expect(graph.props('revealTarget')).toBeNull()
   })
 
+  it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
+      worktree: { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, prunable: false },
+      isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
+    } })
+    const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
+    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', '/linked')
+    const opened = workspace.repositoryTabFor('/linked')
+    expect(opened).not.toBeNull()
+    expect(load).toHaveBeenCalledWith('/linked', opened?.id)
+  })
+
+  it('surfaces the admission refusal and never opens a tab for a refused inspected worktree', async () => {
+    const { store, wrapper } = mountView()
+    const workspace = useWorkspaceStore()
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit] })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const failure = { code: 'repo', message: 'repository validate_repository_directory failed' }
+    commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
+    const load = vi.spyOn(store, 'loadRepository')
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+    await flushPromises()
+    await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
+    await flushPromises()
+    expect(load).not.toHaveBeenCalled()
+    expect(workspace.repositoryTabFor('/linked')).toBeNull()
+    const alert = wrapper.get('[data-ui="inspection.open-worktree-error"]')
+    expect(alert.text()).toContain(failure.message)
+  })
+
   it('reveals the current hash without discarding its diff and navigates to a parent', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha,

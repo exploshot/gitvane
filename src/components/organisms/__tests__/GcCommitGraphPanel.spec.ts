@@ -19,7 +19,7 @@ const commands = vi.hoisted(() => ({
   applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
-const navigation = vi.hoisted(() => ({ openPath: vi.fn() }))
+const navigation = vi.hoisted(() => ({ openPath: vi.fn(), openWorktree: vi.fn() }))
 vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -40,6 +40,7 @@ const branch = makeBranch('main', childCommit.sha)
 beforeEach(() => {
   vi.resetAllMocks()
   navigation.openPath.mockResolvedValue(undefined)
+  navigation.openWorktree.mockResolvedValue(null)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
   localStorage.clear()
 })
@@ -197,9 +198,21 @@ describe('graph ref actions', () => {
     expect(checkout).not.toHaveBeenCalled()
     list.vm.$emit('openRefWorktree', occupied)
     await flushPromises()
-    expect(navigation.openPath).toHaveBeenCalledTimes(1)
-    expect(navigation.openPath).toHaveBeenCalledWith('/linked')
+    expect(navigation.openWorktree).toHaveBeenCalledTimes(1)
+    expect(navigation.openWorktree).toHaveBeenCalledWith(REPO_PATH, '/linked')
     expect(checkout).not.toHaveBeenCalled()
+  })
+
+  it('surfaces the admission refusal for an occupied worktree without navigating', async () => {
+    const { store, list, request, candidate } = await ready()
+    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]
+    await nextTick()
+    navigation.openWorktree.mockResolvedValue({ code: 'repo', message: 'repository validate_repository_directory failed' })
+    const occupied = { ...request, worktreePath: '/linked' }
+    list.vm.$emit('openRefWorktree', occupied)
+    await flushPromises()
+    expect(navigation.openWorktree).toHaveBeenCalledWith(REPO_PATH, '/linked')
+    expect(list.props('refActionError')).toBe('repository validate_repository_directory failed')
   })
 
   it('rejects old generation, moved ref, mismatched worktree and busy requests', async () => {
@@ -217,7 +230,7 @@ describe('graph ref actions', () => {
     list.vm.$emit('switchRef', current)
     await flushPromises()
     expect(checkout).not.toHaveBeenCalled()
-    expect(navigation.openPath).not.toHaveBeenCalled()
+    expect(navigation.openWorktree).not.toHaveBeenCalled()
   })
 
   it('keeps dirty refusal visible and prevents a second pending action', async () => {

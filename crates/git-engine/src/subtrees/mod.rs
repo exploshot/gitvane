@@ -54,9 +54,7 @@ where
         let commit =
             repository.find_commit(oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let commit_oid = oid.to_string();
-        let Some(message) = commit.message() else {
-            continue;
-        };
+        let message = commit.message().map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let Some(parsed) = parse_subtree_trailers(&commit_oid, message)? else {
             continue;
         };

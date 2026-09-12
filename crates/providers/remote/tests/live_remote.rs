@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 // Live-host acceptance for NGG-241/NGG-242 (guest fixture: NGG-267).
-// Every test is #[ignore]; the normal gate never runs this file.
+// Live SSH cases are ignored; timing regressions run without a host.
 
 use providers_remote::{
     connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle, RemoteClient,
@@ -14,6 +14,7 @@ use shared_types::remote_events::{InvalidationKind, RepositoryInvalidation};
 use shared_types::remote_protocol::{ProtocolText, RemoteGrantId, RpcResponse};
 use shared_types::{BranchRef, CommitNode, RepositoryStatus};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -162,6 +163,7 @@ async fn ssh_output(
     remote_command: &str,
 ) -> std::process::Output {
     let mut command = tokio::process::Command::new(ssh_binary);
+    command.kill_on_drop(true);
     command.args([
         "-F",
         "/dev/null",
@@ -387,6 +389,75 @@ async fn typed_read(
         }
         Err(error) => panic!("live_remote: {label} transport failed: {error:?}"),
     }
+}
+
+// NGG-268: timestamp stream observation without waiting for SSH exit.
+async fn measure_command_and_event<C, E>(
+    command: impl Future<Output = C>,
+    event: impl Future<Output = E>,
+) -> Result<((C, Duration), (E, Duration)), tokio::time::error::Elapsed> {
+    let started = Instant::now();
+    tokio::time::timeout(INVALIDATION_WAIT, async {
+        let (event, command) = tokio::join!(
+            biased;
+            async {
+                let result = event.await;
+                (result, started.elapsed())
+            },
+            async {
+                let result = command.await;
+                (result, started.elapsed())
+            },
+        );
+        (command, event)
+    })
+    .await
+}
+
+fn matches_commit_event(
+    kind: &InvalidationKind,
+    head: Option<&str>,
+    updated_refs: &[String],
+    previous_head: &str,
+    expected_ref: &str,
+) -> Result<bool, &'static str> {
+    if *kind == InvalidationKind::ResyncRequired {
+        return Err("live_remote: terminal resync invalidation cannot prove push delivery");
+    }
+    Ok(head.is_some_and(|head| head != previous_head)
+        && updated_refs.iter().any(|reference| reference == expected_ref))
+}
+
+#[tokio::test]
+async fn event_observation_does_not_wait_for_command_completion() {
+    let (event_observed, wait_for_event) = tokio::sync::oneshot::channel();
+    let (command_finished, event_arrived) = tokio::time::timeout(
+        INVALIDATION_WAIT,
+        measure_command_and_event(
+            async { wait_for_event.await.expect("event observation releases command") },
+            async { event_observed.send(()).expect("command still waits for event") },
+        ),
+    )
+    .await
+    .expect("event and command must be polled concurrently")
+    .expect("paired measurement must finish before deadline");
+    assert!(event_arrived.1 <= command_finished.1);
+}
+
+#[tokio::test]
+async fn event_observation_can_follow_command_completion() {
+    let (command_finished, wait_for_command) = tokio::sync::oneshot::channel();
+    let (command_finished, event_arrived) = tokio::time::timeout(
+        INVALIDATION_WAIT,
+        measure_command_and_event(
+            async { command_finished.send(()).expect("event still waits for command") },
+            async { wait_for_command.await.expect("command completion releases event") },
+        ),
+    )
+    .await
+    .expect("event and command must be polled concurrently")
+    .expect("paired measurement must finish before deadline");
+    assert!(command_finished.1 <= event_arrived.1);
 }
 
 async fn drain_initial_invalidation(invalidations: &mut providers_remote::ClientInvalidations) {
@@ -808,21 +879,40 @@ async fn external_git_commit_over_ssh_surfaces_a_repository_invalidation_and_pri
     let branch = ssh_git(&env, &ssh_binary, "symbolic-ref --short HEAD").await;
     let expected_ref = format!("refs/heads/{branch}");
 
-    let started = Instant::now();
-    ssh_git(&env, &ssh_binary, "commit --allow-empty -m gitvane-live-acceptance-commit").await;
-    let event = match tokio::time::timeout(INVALIDATION_WAIT, invalidations.next()).await {
-        Ok(Ok(event)) => event,
-        Ok(Err(error)) => {
-            panic!("live_remote: invalidation stream failed after the commit: {error:?}")
+    let previous_head = ssh_git(&env, &ssh_binary, "rev-parse HEAD").await;
+    let commit =
+        ssh_git(&env, &ssh_binary, "commit --allow-empty -m gitvane-live-acceptance-commit");
+    let next_commit_event = async {
+        loop {
+            let event =
+                invalidations.next().await.expect("live_remote: invalidation stream failed");
+            if matches_commit_event(
+                &event.kind,
+                event.head_oid.as_deref(),
+                &event.updated_refs,
+                &previous_head,
+                &expected_ref,
+            )
+            .expect("live_remote: stream requires resynchronization")
+            {
+                break event;
+            }
         }
-        Err(_) => panic!(
-            "live_remote: no invalidation arrived within {INVALIDATION_WAIT:?} of the commit"
-        ),
     };
-    let latency = started.elapsed();
+    let ((_, command_roundtrip), (event, event_arrival)) =
+        measure_command_and_event(commit, next_commit_event).await.expect(
+            "live_remote: command and committed-head invalidation must finish before timeout",
+        );
+    let (arrival_order, completion_gap) = if event_arrival <= command_roundtrip {
+        ("before", command_roundtrip - event_arrival)
+    } else {
+        ("after", event_arrival - command_roundtrip)
+    };
     println!(
-        "live_remote: git commit -> RepositoryChangeEvent delivery latency={latency:?} \
-         target={INVALIDATION_TARGET_MS}ms (NGG-242)"
+        "live_remote: SSH dispatch -> matching invalidation observed={event_arrival:?}; \
+         SSH command roundtrip={command_roundtrip:?}; event observed {arrival_order} SSH completion \
+         by {completion_gap:?}; server commit -> desktop graph render target={INVALIDATION_TARGET_MS}ms \
+         remains unmeasured (NGG-268); dispatch interval includes SSH launch/auth and git execution"
     );
 
     let expected_head = ssh_git(&env, &ssh_binary, "rev-parse HEAD").await;
@@ -924,4 +1014,139 @@ async fn burst_of_working_tree_edits_coalesces_into_a_bounded_number_of_invalida
 
     ssh_git(&env, &ssh_binary, "checkout -- .").await;
     shutdown_parts(RemoteConnectionParts { client, tunnel, daemon }).await;
+}
+
+#[test]
+fn terminal_resync_is_rejected_even_with_the_matching_commit_and_branch() {
+    let refs = vec!["refs/heads/main".to_owned()];
+    assert_eq!(
+        matches_commit_event(
+            &InvalidationKind::Changed,
+            Some("new"),
+            &refs,
+            "old",
+            "refs/heads/main"
+        ),
+        Ok(true)
+    );
+    assert!(matches_commit_event(
+        &InvalidationKind::ResyncRequired,
+        Some("new"),
+        &refs,
+        "old",
+        "refs/heads/main"
+    )
+    .is_err());
+    assert_eq!(
+        matches_commit_event(
+            &InvalidationKind::Changed,
+            Some("old"),
+            &refs,
+            "old",
+            "refs/heads/main"
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        matches_commit_event(
+            &InvalidationKind::Changed,
+            Some("new"),
+            &refs,
+            "old",
+            "refs/heads/other"
+        ),
+        Ok(false)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn paired_deadline_cancels_a_hung_command_even_after_the_event_arrives() {
+    struct RetainedCommand(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for RetainedCommand {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let event_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let command_cancelled = cancelled.clone();
+    let event_observed = event_seen.clone();
+    let result = measure_command_and_event(
+        async move {
+            let _retained = RetainedCommand(command_cancelled);
+            std::future::pending::<()>().await;
+        },
+        async move {
+            event_observed.store(true, std::sync::atomic::Ordering::Release);
+        },
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(event_seen.load(std::sync::atomic::Ordering::Acquire));
+    assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn cancelling_ssh_output_terminates_its_actual_child() {
+    const PROCESS_WAIT: Duration = Duration::from_secs(5);
+    const PROCESS_POLL: Duration = Duration::from_millis(10);
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join("ssh-fixture");
+    let pidfile = root.path().join("pid");
+    let readyfile = root.path().join("ready");
+    std::fs::write(
+        &executable,
+        format!(
+            r#"#!/bin/sh
+printf '%s' "$$" > {}
+: > {}
+exec sleep 60
+"#,
+            shell_quote(pidfile.to_str().unwrap()),
+            shell_quote(readyfile.to_str().unwrap()),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let env = LiveEnv {
+        host: "fixture.invalid".into(),
+        port: 2222,
+        user: "fixture".into(),
+        ssh_key: root.path().join("unused-key"),
+        known_hosts: root.path().join("unused-hosts"),
+        repo_path: root.path().join("unused-repo").to_str().unwrap().to_owned(),
+        daemon_bundle: root.path().join("unused-bundle"),
+    };
+    struct AbortTask(tokio::task::AbortHandle);
+    impl Drop for AbortTask {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = tokio::spawn(async move { ssh_output(&env, &executable, "fixture-command").await });
+    let _abort = AbortTask(task.abort_handle());
+    tokio::time::timeout(PROCESS_WAIT, async {
+        while !readyfile.exists() {
+            tokio::time::sleep(PROCESS_POLL).await;
+        }
+    })
+    .await
+    .expect("fixture child must start before cancellation");
+    let pid =
+        rustix::process::Pid::from_raw(std::fs::read_to_string(&pidfile).unwrap().parse().unwrap())
+            .unwrap();
+    assert!(rustix::process::test_kill_process(pid).is_ok());
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(PROCESS_WAIT, async {
+        loop {
+            match rustix::process::test_kill_process(pid) {
+                Err(error) if error == rustix::io::Errno::SRCH => break,
+                Ok(()) => tokio::time::sleep(PROCESS_POLL).await,
+                Err(error) => panic!("fixture child inspection failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("cancelled SSH fixture must be killed and reaped");
 }

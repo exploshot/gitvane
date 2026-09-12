@@ -48,14 +48,7 @@ pub fn load(path: &Path) -> Result<PrivateConfig> {
         return Err(invalid());
     }
     let mut config_file = private_file(&directory, CONFIG_NAME)?;
-    if config_file.metadata().map_err(|_| invalid())?.len() > CONFIG_LIMIT {
-        return Err(invalid());
-    }
-    let mut bytes = Vec::new();
-    (&mut config_file).take(CONFIG_LIMIT + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
-    if bytes.len() as u64 > CONFIG_LIMIT {
-        return Err(invalid());
-    }
+    let bytes = read_bounded(&mut config_file, CONFIG_LIMIT)?;
     let config: Config = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if config.version != CONFIG_VERSION
         || config.repositories.is_empty()
@@ -82,7 +75,18 @@ pub fn load(path: &Path) -> Result<PrivateConfig> {
         token,
     })
 }
-fn private_file(directory: &File, name: &str) -> Result<File> {
+pub(crate) fn read_bounded(file: &mut File, limit: u64) -> Result<Vec<u8>> {
+    if file.metadata().map_err(|_| invalid())?.len() > limit {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+pub(crate) fn private_file(directory: &File, name: &str) -> Result<File> {
     let file = File::from(
         openat(
             directory,

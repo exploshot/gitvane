@@ -42,3 +42,40 @@ A permanent installation lock refuses concurrent preparation immediately. The ev
 Both serving modes hold an exclusive lock on the retained token inode, so competing launches refuse without deleting the active runtime. Owned mode requires private ancestry and exactly the original config and token before claiming the directory. It retains ownership through backend drain and executor shutdown, then removes only the matching socket, config, token and empty runtime. Replaced files, unexpected children or uncertain drain preserve recovery state and report failure. A retained socket prevents automatic reuse of that runtime; recovery must first establish that its previous owner is gone. Standalone serving retains its supplied config, token and directory.
 
 This does not provide SSH deployment or a desktop connection owner. Shutdown has no whole-operation deadline for stalled filesystem or backend work; the provider launcher reports cleanup uncertainty if it forcibly terminates the process.
+
+## Worker profiles
+
+Both serving modes load one operator-provisioned catalog at startup, before the runtime is claimed: `$HOME/.config/gitvane/worker-profiles.json`. `HOME` comes only from the daemon's inherited process environment. Requests, `config.json`, bootstrap input and the managed home never name, create or write the catalog. The catalog is an application protocol boundary between clients and installed commands; it is not a defense against the SSH account itself.
+
+An unset `HOME`, or a missing `.config`, `gitvane` directory or catalog, means no configured profiles: profile lists are empty, launches are refused, and repository reads, mutations and lease control keep working. A relative `HOME` or an existing unsafe or malformed catalog refuses startup. Changes take effect on the next daemon start.
+
+Every component is opened without following symlinks. Ancestors follow the owned-runtime rules: owned by root or the daemon user, and a group- or other-writable ancestor must be a root-owned sticky directory whose child is private to the daemon user. Ordinary `0755` home and `.config` directories are accepted. `gitvane` must belong to the daemon user with mode `0700`. The catalog must be an owned regular file with mode `0600`, one hard link and at most 64 KiB.
+
+Catalog version 1 rejects unknown fields. It holds at most 32 profiles with unique IDs; each has at most 64 arguments and 64 uniquely named environment variables. IDs use lowercase ASCII letters, digits and `-`. Only the ID and label are sent to clients. The executable must be an absolute, normalized path; arguments and environment stay private to the daemon.
+
+A launched worker gets a cleared environment plus only the listed variables, runs in the admitted worktree, and receives task input on stdin only. Nothing is interpolated by a shell. Launches take a lease from the same service that guards mutations, so a running worker occupies its repository. Breaking the lease, or the owner disconnecting, only requests cancellation: the occupation remains until the worker's process group has been stopped and drained, and the terminal output frame follows that drain. Do not put secrets in arguments or environment values.
+
+Installed worker commands are operator choices and are not shipped with the daemon. This harmless entry is suitable only for smoke tests; it echoes the task input back as output:
+
+```json
+{
+  "version": 1,
+  "profiles": [
+    {
+      "id": "echo-test",
+      "label": "Echo test helper",
+      "executable": "/bin/cat",
+      "arguments": [],
+      "environment": [{ "name": "PATH", "value": "/usr/bin:/bin" }]
+    }
+  ]
+}
+```
+
+Create `.config` only when it is missing, with an explicit mode, so a group-writable umask cannot make it unsafe; an existing `.config` is left as it is. Then create the private directory and install the catalog:
+
+```sh
+[ -d "$HOME/.config" ] || mkdir -m 0755 "$HOME/.config"
+mkdir -m 0700 "$HOME/.config/gitvane"
+install -m 0600 worker-profiles.json "$HOME/.config/gitvane/worker-profiles.json"
+```

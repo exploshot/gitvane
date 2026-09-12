@@ -122,7 +122,7 @@ impl Runtime {
         Ok(())
     }
 }
-fn private_parent(path: &Path) -> Result<File> {
+pub(crate) fn private_parent(path: &Path) -> Result<File> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut directory = File::from(
         open("/", flags, Mode::empty()).map_err(|error| io("open_owner_root", error.into()))?,

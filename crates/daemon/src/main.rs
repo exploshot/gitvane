@@ -3,8 +3,9 @@ mod config;
 mod owned_runtime;
 mod owner_channel;
 mod prepare_bootstrap;
+mod worker_catalog;
 
-use daemon_binding::DaemonReadBinding;
+use daemon_binding::{DaemonReadBinding, WorkerHost};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_errors::{Error, Result};
 use shared_types::daemon_probe::{
@@ -104,6 +105,7 @@ fn write_probe() -> Result<()> {
 }
 fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let input = if owned { Some(owner_channel::OwnerChannel::retain()?) } else { None };
+    let workers = worker_catalog::host()?;
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -113,7 +115,7 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
         owner_channel::Stop::open(input)?
     };
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
-    let outcome = executor.block_on(serve_claimed(&mut runtime, &mut stop, owned));
+    let outcome = executor.block_on(serve_claimed(&mut runtime, &mut stop, owned, workers));
     drop(stop);
     finish_serving(runtime, executor, outcome)
 }
@@ -129,6 +131,7 @@ async fn serve_claimed(
     runtime: &mut owned_runtime::Runtime,
     stop: &mut owner_channel::Stop,
     owned: bool,
+    workers: WorkerHost,
 ) -> owned_runtime::Result<()> {
     if stop.checkpoint().await? {
         return Ok(());
@@ -188,7 +191,7 @@ async fn serve_claimed(
         leases,
         repositories,
     ) {
-        Ok(binding) => binding,
+        Ok(binding) => binding.with_worker_host(workers),
         Err(primary) => {
             let stopped = join_history_index(&history_index).await;
             return owned_runtime::combine(

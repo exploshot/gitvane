@@ -36,12 +36,14 @@ const props = defineProps<{
   subtrees: SubtreeEntry[]
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
+  isSubtreePullPending: (prefix: string) => boolean
   actionPending: boolean
   actionError: IpcError | null
 }>()
 const emit = defineEmits<{
   close: []; retry: []; open: [workdirPath: string]
   init: []; syncUrl: []; update: []; remove: []
+  pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
 }>()
 
 const entry = computed(() => props.inspection?.entry ?? props.entry)
@@ -201,7 +203,15 @@ function confirmRemove(): void {
 
     <section data-ui="submodule-inspector.subtrees" :aria-label="copy.subtreesHeading" class="flex flex-col gap-gc-4">
       <h3 class="text-tx3">{{ copy.subtreesHeading }}</h3>
-      <GcSubtreeList namespace="submodule-inspector" :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError" />
+      <GcSubtreeList
+        namespace="submodule-inspector"
+        :subtrees="subtrees"
+        :subtree-state="subtreeState"
+        :subtree-error="subtreeError"
+        :is-pull-pending="isSubtreePullPending"
+        :action-error="actionError"
+        @pull="(...args) => emit('pullSubtree', ...args)"
+      />
     </section>
 
     <footer class="flex flex-col gap-gc-4">

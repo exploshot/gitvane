@@ -3,29 +3,34 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
-import { useSubmodules } from '@/composables/useSubmodules'
+import { isValidSubtreePrefix, useSubmodules, validateAddSubtreeInput } from '@/composables/useSubmodules'
 import {
   SUBMODULE_CANCELLATION_REASON,
   SUBMODULE_COPY,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_LIST_JOB_PREFIX,
+  SUBTREE_ADD_ACTION_KEY,
   SUBTREE_LIST_JOB_PREFIX,
+  SUBTREE_PULL_ACTION_KEY_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
 import { available, entry, inspection, listing, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
-import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
+import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeEntry, SubtreeListing } from '@/types/generated/bindings'
 
 const {
   listSubmodules, inspectSubmodule, cancelJob, listSubtrees,
   initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
+  addSubtree, pullSubtree,
 } = vi.hoisted(() => ({
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
   initSubmodule: vi.fn(), syncSubmoduleUrl: vi.fn(), updateSubmoduleToRecordedCommit: vi.fn(), removeSubmodule: vi.fn(),
+  addSubtree: vi.fn(), pullSubtree: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
     listSubmodules, inspectSubmodule, cancelJob, listSubtrees,
     initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
+    addSubtree, pullSubtree,
   },
 }))
 enableAutoUnmount(afterEach)
@@ -38,6 +43,8 @@ beforeEach(() => {
   syncSubmoduleUrl.mockReset()
   updateSubmoduleToRecordedCommit.mockReset()
   removeSubmodule.mockReset()
+  addSubtree.mockReset()
+  pullSubtree.mockReset()
   cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
   listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
 })
@@ -503,5 +510,141 @@ describe('submodule actions', () => {
     expect(succeeded).toBe(false)
     expect(submodules.actionError.value?.message).toBe(SUBMODULE_COPY.actionNoRepository)
     expect(initSubmodule).not.toHaveBeenCalled()
+  })
+})
+
+describe('subtree actions', () => {
+  const PREFIX = 'vendor/lib'
+  const REMOTE_URL = 'https://example.test/lib.git'
+  const GIT_REF = 'main'
+
+  it('adds a subtree and refreshes the listing on success', async () => {
+    const { submodules } = setup()
+    addSubtree.mockResolvedValue({ status: 'ok', data: subtreeEntry({ prefix: PREFIX }) })
+    listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry({ prefix: PREFIX })] }) })
+    const pending = submodules.addSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    expect(submodules.isActionPending(SUBTREE_ADD_ACTION_KEY)).toBe(true)
+    const succeeded = await pending
+    expect(succeeded).toBe(true)
+    expect(addSubtree).toHaveBeenCalledWith(REPO, { prefix: PREFIX, remoteUrl: REMOTE_URL, gitRef: GIT_REF, squash: false })
+    expect(submodules.isActionPending(SUBTREE_ADD_ACTION_KEY)).toBe(false)
+    expect(listSubtrees).toHaveBeenCalledOnce()
+    expect(submodules.actionError.value).toBeNull()
+  })
+
+  it('pulls a subtree with the right args and refreshes the listing on success', async () => {
+    const { submodules } = setup()
+    pullSubtree.mockResolvedValue({ status: 'ok', data: subtreeEntry({ prefix: PREFIX }) })
+    listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry({ prefix: PREFIX })] }) })
+    const pending = submodules.pullSubtree(PREFIX, REMOTE_URL, GIT_REF, true)
+    expect(submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${PREFIX}`)).toBe(true)
+    const succeeded = await pending
+    expect(succeeded).toBe(true)
+    expect(pullSubtree).toHaveBeenCalledWith(REPO, { prefix: PREFIX, remoteUrl: REMOTE_URL, gitRef: GIT_REF, squash: true })
+    expect(submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${PREFIX}`)).toBe(false)
+    expect(listSubtrees).toHaveBeenCalledOnce()
+    expect(submodules.actionError.value).toBeNull()
+  })
+
+  it('surfaces a typed IpcError from a failed add without refreshing', async () => {
+    const { submodules } = setup()
+    addSubtree.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Add refused' } })
+    const succeeded = await submodules.addSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value?.message).toBe('Add refused')
+    expect(submodules.isActionPending(SUBTREE_ADD_ACTION_KEY)).toBe(false)
+    expect(listSubtrees).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a typed IpcError from a failed pull without refreshing', async () => {
+    const { submodules } = setup()
+    pullSubtree.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Pull refused' } })
+    const succeeded = await submodules.pullSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value?.message).toBe('Pull refused')
+    expect(submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${PREFIX}`)).toBe(false)
+    expect(listSubtrees).not.toHaveBeenCalled()
+  })
+
+  it('drops a stale addSubtree result after a repository switch', async () => {
+    const { store, submodules } = setup()
+    const pending = deferred<Result<SubtreeEntry, IpcError>>()
+    addSubtree.mockReturnValueOnce(pending.promise)
+    const call = submodules.addSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    expect(submodules.isActionPending(SUBTREE_ADD_ACTION_KEY)).toBe(true)
+    store.$patch({ repoPath: '/other-repo' })
+    pending.resolve({ status: 'error', error: { code: 'git', message: 'Add refused' } })
+    const succeeded = await call
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value).toBeNull()
+    expect(submodules.isActionPending(SUBTREE_ADD_ACTION_KEY)).toBe(false)
+  })
+
+  it('drops a stale pullSubtree result after a repository switch', async () => {
+    const { store, submodules } = setup()
+    const pending = deferred<Result<SubtreeEntry, IpcError>>()
+    pullSubtree.mockReturnValueOnce(pending.promise)
+    const call = submodules.pullSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    expect(submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${PREFIX}`)).toBe(true)
+    store.$patch({ repoPath: '/other-repo' })
+    pending.resolve({ status: 'error', error: { code: 'git', message: 'Pull refused' } })
+    const succeeded = await call
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value).toBeNull()
+    expect(submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${PREFIX}`)).toBe(false)
+  })
+
+  it('refuses a second concurrent pull on the same prefix', async () => {
+    const { submodules } = setup()
+    const pending = deferred<Result<SubtreeEntry, IpcError>>()
+    pullSubtree.mockReturnValueOnce(pending.promise)
+    listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
+    const first = submodules.pullSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    const second = await submodules.pullSubtree(PREFIX, REMOTE_URL, GIT_REF, false)
+    expect(second).toBe(false)
+    expect(pullSubtree).toHaveBeenCalledOnce()
+    pending.resolve({ status: 'ok', data: subtreeEntry({ prefix: PREFIX }) })
+    await first
+  })
+})
+
+describe('subtree input validation', () => {
+  it('accepts a well-formed prefix', () => {
+    expect(isValidSubtreePrefix('vendor/lib')).toBe(true)
+  })
+
+  it('rejects an empty prefix', () => {
+    expect(isValidSubtreePrefix('')).toBe(false)
+  })
+
+  it('rejects a leading-slash prefix', () => {
+    expect(isValidSubtreePrefix('/vendor/lib')).toBe(false)
+  })
+
+  it('rejects a prefix with a .. component', () => {
+    expect(isValidSubtreePrefix('vendor/../lib')).toBe(false)
+  })
+
+  it('requires a non-empty prefix before dispatch', () => {
+    expect(validateAddSubtreeInput('', 'https://example.test/lib.git')).toBe(SUBMODULE_COPY.addSubtreePrefixRequired)
+  })
+
+  it('rejects an invalid prefix before dispatch', () => {
+    expect(validateAddSubtreeInput('/vendor/lib', 'https://example.test/lib.git')).toBe(SUBMODULE_COPY.addSubtreePrefixInvalid)
+    expect(validateAddSubtreeInput('vendor/../lib', 'https://example.test/lib.git')).toBe(SUBMODULE_COPY.addSubtreePrefixInvalid)
+  })
+
+  it('requires a non-empty remote url before dispatch', () => {
+    expect(validateAddSubtreeInput('vendor/lib', '')).toBe(SUBMODULE_COPY.addSubtreeUrlRequired)
+  })
+
+  it('accepts valid add-subtree input', () => {
+    expect(validateAddSubtreeInput('vendor/lib', 'https://example.test/lib.git')).toBeNull()
+  })
+
+  it('never dispatches addSubtree when validation fails', () => {
+    const validation = validateAddSubtreeInput('', 'https://example.test/lib.git')
+    expect(validation).not.toBeNull()
+    expect(addSubtree).not.toHaveBeenCalled()
   })
 })

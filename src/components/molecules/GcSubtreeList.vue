@@ -1,15 +1,37 @@
 <script setup lang="ts">
+import { reactive } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
-import { SUBMODULE_COPY as copy } from '@/constants/submodules'
+import { SUBMODULE_COPY as copy, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
 
-defineProps<{
+const props = defineProps<{
   namespace: string
   subtrees: SubtreeEntry[]
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
+  isPullPending: (prefix: string) => boolean
+  actionError: IpcError | null
 }>()
+const emit = defineEmits<{ pull: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
+
+const refByPrefix = reactive<Record<string, string>>({})
+const squashByPrefix = reactive<Record<string, boolean>>({})
+
+function refFor(prefix: string): string {
+  return refByPrefix[prefix] ?? SUBTREE_DEFAULT_REF
+}
+
+function squashFor(prefix: string): boolean {
+  return squashByPrefix[prefix] ?? false
+}
+
+function pull(subtree: SubtreeEntry): void {
+  if (subtree.remoteHint === null || props.isPullPending(subtree.prefix)) return
+  emit('pull', subtree.prefix, subtree.remoteHint, refFor(subtree.prefix), squashFor(subtree.prefix))
+}
 </script>
 
 <template>
@@ -17,20 +39,50 @@ defineProps<{
   <template v-else>
     <p v-if="subtreeError" role="alert" :data-ui="`${namespace}.subtree-error`" class="break-words text-red">{{ subtreeError.message }}</p>
     <p v-else-if="subtrees.length === 0" :data-ui="`${namespace}.subtrees-empty`" class="text-tx3">{{ copy.subtreesEmpty }}</p>
-    <ul v-else>
-      <li v-for="subtree in subtrees" :key="subtree.prefix" :data-ui="`${namespace}.subtree`" class="flex flex-col gap-gc-2 py-gc-2">
-        <span :data-ui="`${namespace}.subtree-prefix`" class="overflow-wrap-anywhere text-tx">{{ subtree.prefix }}</span>
-        <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
-          {{ copy.subtreeSplit }}:
-          <GcOidToken v-if="subtree.splitCommit" :data-ui="`${namespace}.subtree-split`" :oid="subtree.splitCommit" />
-          <span v-else :data-ui="`${namespace}.subtree-split-none`">{{ copy.subtreeNone }}</span>
-        </span>
-        <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
-          {{ copy.subtreeLastSync }}:
-          <GcOidToken :data-ui="`${namespace}.subtree-last-sync`" :oid="subtree.lastSyncCommit" />
-        </span>
-      </li>
-    </ul>
+    <template v-else>
+      <p v-if="actionError" role="alert" :data-ui="`${namespace}.subtree-action-error`" class="break-words text-red">{{ actionError.message }}</p>
+      <ul>
+        <li v-for="subtree in subtrees" :key="subtree.prefix" :data-ui="`${namespace}.subtree`" class="flex flex-col gap-gc-2 py-gc-2">
+          <span :data-ui="`${namespace}.subtree-prefix`" class="overflow-wrap-anywhere text-tx">{{ subtree.prefix }}</span>
+          <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
+            {{ copy.subtreeSplit }}:
+            <GcOidToken v-if="subtree.splitCommit" :data-ui="`${namespace}.subtree-split`" :oid="subtree.splitCommit" />
+            <span v-else :data-ui="`${namespace}.subtree-split-none`">{{ copy.subtreeNone }}</span>
+          </span>
+          <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
+            {{ copy.subtreeLastSync }}:
+            <GcOidToken :data-ui="`${namespace}.subtree-last-sync`" :oid="subtree.lastSyncCommit" />
+          </span>
+          <span v-if="subtree.remoteHint === null" :data-ui="`${namespace}.subtree-no-remote`" class="text-tx3">{{ copy.subtreeNoRemoteHint }}</span>
+          <div v-else class="flex flex-wrap items-center gap-gc-4">
+            <label :data-ui="`${namespace}.subtree-pull-ref-label`" class="text-tx3">
+              {{ copy.subtreePullRefLabel }}
+              <input
+                v-model="refByPrefix[subtree.prefix]"
+                type="text"
+                :placeholder="SUBTREE_DEFAULT_REF"
+                :disabled="isPullPending(subtree.prefix)"
+                :data-ui="`${namespace}.subtree-pull-ref`"
+              >
+            </label>
+            <label :data-ui="`${namespace}.subtree-pull-squash-label`" class="text-tx3">
+              <input
+                v-model="squashByPrefix[subtree.prefix]"
+                type="checkbox"
+                :disabled="isPullPending(subtree.prefix)"
+                :data-ui="`${namespace}.subtree-pull-squash`"
+              >
+              {{ copy.subtreePullSquashLabel }}
+            </label>
+            <GcButton
+              :disabled="isPullPending(subtree.prefix)"
+              :data-ui="`${namespace}.subtree-pull-action`"
+              @click="pull(subtree)"
+            >{{ copy.subtreePull }}</GcButton>
+          </div>
+        </li>
+      </ul>
+    </template>
   </template>
 </template>
 

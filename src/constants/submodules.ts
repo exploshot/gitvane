@@ -86,6 +86,19 @@ export const SUBMODULE_COPY = {
   subtreeSplit: 'Split commit',
   subtreeLastSync: 'Last synced commit',
   subtreeNone: 'None recorded',
+  subtreeNoRemoteHint: 'No remote recorded for this subtree.',
+  subtreePullRefLabel: 'Ref',
+  subtreePullSquashLabel: 'Squash',
+  subtreePull: 'Pull',
+  addSubtreeHeading: 'Add subtree',
+  addSubtreePrefixLabel: 'Prefix',
+  addSubtreeRemoteLabel: 'Remote URL',
+  addSubtreeRefLabel: 'Ref',
+  addSubtreeSquashLabel: 'Squash',
+  addSubtreeSubmit: 'Add subtree',
+  addSubtreePrefixRequired: 'Enter a prefix.',
+  addSubtreePrefixInvalid: 'The prefix cannot start with / or contain a .. component.',
+  addSubtreeUrlRequired: 'Enter a remote URL.',
 } as const
 
 export const SUBMODULE_PRESENCE_LABELS = {
@@ -222,3 +235,6 @@ export const SUBTREE_LIST_JOB_PREFIX = 'submodules-subtrees-'
 export const SUBTREE_MAX_ENTRIES = 512
 export const SUBTREE_MAX_PREFIX_LENGTH = 1024
 export const SUBTREE_MAX_REMOTE_HINT_LENGTH = 2048
+export const SUBTREE_DEFAULT_REF = 'HEAD'
+export const SUBTREE_ADD_ACTION_KEY = 'subtree-add'
+export const SUBTREE_PULL_ACTION_KEY_PREFIX = 'subtree-pull:'

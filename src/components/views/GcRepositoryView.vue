@@ -38,8 +38,8 @@ import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
-import { useSubmodules } from '@/composables/useSubmodules'
-import { SUBMODULE_COPY } from '@/constants/submodules'
+import { useSubmodules, validateAddSubtreeInput } from '@/composables/useSubmodules'
+import { SUBMODULE_COPY, SUBTREE_ADD_ACTION_KEY, SUBTREE_DEFAULT_REF, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
 import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersistence'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
@@ -76,6 +76,13 @@ const { entries: submoduleEntries, issues: submoduleIssues, truncation: submodul
   openable: submoduleOpenable, subtrees: submoduleSubtrees, subtreeState: submoduleSubtreeState,
   subtreeError: submoduleSubtreeError, actionError: submoduleActionError } = submodules
 const submoduleActionPending = computed(() => submodulePath.value !== null && submodules.isActionPending(submodulePath.value))
+const isSubtreePullPending = (prefix: string): boolean => submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`)
+const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_ADD_ACTION_KEY))
+const addSubtreePrefix = ref('')
+const addSubtreeRemoteUrl = ref('')
+const addSubtreeGitRef = ref(SUBTREE_DEFAULT_REF)
+const addSubtreeSquash = ref(false)
+const addSubtreeValidationError = ref<string | null>(null)
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
@@ -281,6 +288,21 @@ function updateSubmodule(): void {
 }
 function removeSubmodule(): void {
   if (submodulePath.value !== null) void submodules.removeSubmodule(submodulePath.value)
+}
+function pullSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): void {
+  void submodules.pullSubtree(prefix, remoteUrl, gitRef, squash)
+}
+async function submitAddSubtree(): Promise<void> {
+  const validation = validateAddSubtreeInput(addSubtreePrefix.value, addSubtreeRemoteUrl.value)
+  addSubtreeValidationError.value = validation
+  if (validation !== null) return
+  const gitRef = addSubtreeGitRef.value.length === 0 ? SUBTREE_DEFAULT_REF : addSubtreeGitRef.value
+  const succeeded = await submodules.addSubtree(addSubtreePrefix.value, addSubtreeRemoteUrl.value, gitRef, addSubtreeSquash.value)
+  if (!succeeded) return
+  addSubtreePrefix.value = ''
+  addSubtreeRemoteUrl.value = ''
+  addSubtreeGitRef.value = SUBTREE_DEFAULT_REF
+  addSubtreeSquash.value = false
 }
 const parentTab = computed(() => workspace.activeTabId === null ? null : workspace.parentTabFor(workspace.activeTabId))
 function backToParent(): void {
@@ -584,14 +606,45 @@ watch(tab, async value => {
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
               :state="submoduleInspectState" :error="submoduleInspectError" :issues="submodules.issuesFor(submodulePath)" :openable="submoduleOpenable"
               :subtrees="submoduleSubtrees" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
+              :is-subtree-pull-pending="isSubtreePullPending"
               :action-pending="submoduleActionPending" :action-error="submoduleActionError"
               @close="submodules.clearInspection()" @retry="retrySubmodule" @open="openSubmodule"
-              @init="initSubmodule" @sync-url="syncSubmoduleUrl" @update="updateSubmodule" @remove="removeSubmodule" />
+              @init="initSubmodule" @sync-url="syncSubmoduleUrl" @update="updateSubmodule" @remove="removeSubmodule"
+              @pull-subtree="pullSubtree" />
           </div>
           <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
             <section v-if="repoPath !== null" data-ui="repo.subtrees" :aria-label="SUBMODULE_COPY.subtreesHeading" class="repo-subtrees">
               <h3>{{ SUBMODULE_COPY.subtreesHeading }}</h3>
-              <GcSubtreeList namespace="repo.subtrees" :subtrees="submoduleSubtrees" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError" />
+              <GcSubtreeList
+                namespace="repo.subtrees"
+                :subtrees="submoduleSubtrees"
+                :subtree-state="submoduleSubtreeState"
+                :subtree-error="submoduleSubtreeError"
+                :is-pull-pending="isSubtreePullPending"
+                :action-error="submoduleActionError"
+                @pull="pullSubtree"
+              />
+              <form data-ui="repo.subtrees.add-form" :aria-label="SUBMODULE_COPY.addSubtreeHeading" class="repo-add-subtree" @submit.prevent="submitAddSubtree">
+                <h4>{{ SUBMODULE_COPY.addSubtreeHeading }}</h4>
+                <p v-if="addSubtreeValidationError" role="alert" data-ui="repo.subtrees.add-form.validation-error" class="text-red">{{ addSubtreeValidationError }}</p>
+                <label>
+                  {{ SUBMODULE_COPY.addSubtreePrefixLabel }}
+                  <input v-model="addSubtreePrefix" type="text" data-ui="repo.subtrees.add-form.prefix" :disabled="isAddSubtreePending">
+                </label>
+                <label>
+                  {{ SUBMODULE_COPY.addSubtreeRemoteLabel }}
+                  <input v-model="addSubtreeRemoteUrl" type="text" data-ui="repo.subtrees.add-form.remote-url" :disabled="isAddSubtreePending">
+                </label>
+                <label>
+                  {{ SUBMODULE_COPY.addSubtreeRefLabel }}
+                  <input v-model="addSubtreeGitRef" type="text" :placeholder="SUBTREE_DEFAULT_REF" data-ui="repo.subtrees.add-form.ref" :disabled="isAddSubtreePending">
+                </label>
+                <label>
+                  <input v-model="addSubtreeSquash" type="checkbox" data-ui="repo.subtrees.add-form.squash" :disabled="isAddSubtreePending">
+                  {{ SUBMODULE_COPY.addSubtreeSquashLabel }}
+                </label>
+                <GcButton type="submit" data-ui="repo.subtrees.add-form.submit" :disabled="isAddSubtreePending">{{ SUBMODULE_COPY.addSubtreeSubmit }}</GcButton>
+              </form>
             </section>
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button @click="navigation.openPath(inspectionPath)">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small></template></div>
@@ -659,6 +712,7 @@ button:disabled { opacity: .4; cursor: default; }
 .inspector-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-content :deep(aside) { width: 100%; border: 0; background: transparent; }
 .repo-subtrees { flex: none; padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); font-size: var(--gc-size-11); color: var(--gc-tx2); }
+.repo-add-subtree { display: flex; flex-direction: column; gap: var(--gc-size-6); margin-top: var(--gc-size-8); }
 .inspection-summary { padding: var(--gc-size-14) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .inspection-summary p { overflow-wrap: anywhere; font-size: var(--gc-size-11); color: var(--gc-tx2); margin: var(--gc-size-8) 0; }
 .inspection-summary small { display: block; color: var(--gc-tx2); margin-top: var(--gc-size-12); }

@@ -59,6 +59,7 @@ import type {
   SubmoduleEntry,
   SubmoduleInspection,
   SubmoduleListing,
+  SubtreeEntry,
   SubtreeListing,
   TagCreateOutcome,
   Worktree,
@@ -137,6 +138,11 @@ function submoduleEntry(): SubmoduleEntry {
   return {
     path: '', metadata: { kind: 'undeclared' }, headPin: { kind: 'unborn' },
     indexPin: { kind: 'absent' }, presence: { kind: 'missing' },
+  }
+}
+function subtreeEntry(): SubtreeEntry {
+  return {
+    prefix: '', splitCommit: null, mainlineCommit: null, remoteHint: null, lastSyncCommit: ROOT_SHA,
   }
 }
 
@@ -258,6 +264,8 @@ export const fixtures: Record<string, () => unknown> = {
   update_submodule_to_recorded_commit: (): null => null,
   remove_submodule: (): null => null,
   list_subtrees: (): SubtreeListing => ({ entries: [] }),
+  add_subtree: (): SubtreeEntry => subtreeEntry(),
+  pull_subtree: (): SubtreeEntry => subtreeEntry(),
   get_diff: (): DiffFile[] => [],
   list_diff_files: (): DiffFileSummary[] => [],
   get_diff_file: (): DiffFile => ({

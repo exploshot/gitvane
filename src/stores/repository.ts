@@ -1469,6 +1469,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       tab.state.branchCheckoutError = null
       this.cancelRepositoryRefresh(scope)
+      const startupRefreshGeneration = tab.handles.refreshGeneration
       tab.state.refreshState = 'idle'
       tab.state.refreshError = null
       tab.state.stagingPending = {}
@@ -1499,64 +1500,63 @@ export const useRepositoryStore = defineStore('repository', {
       const seeded = this.resolveTab(scope)
       if (seeded === null || generation !== seeded.handles.loadGeneration) return
 
-      let graphResult: Result<CommitNode[], IpcError>
-      let branchesResult: Result<BranchRef[], IpcError>
-      const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath)).catch((reason: unknown): Result<RepositoryStatus, IpcError> => ({ status: 'error', error: rejectedIpcError(reason) }))
-
-      try {
-        [graphResult, branchesResult] = await Promise.all([
-          fetchCommitGraph(repoPath),
-          fetchBranches(repoPath),
-        ])
-      } catch (reason: unknown) {
-        const failed = this.resolveTab(scope)
-        if (failed === null || generation !== failed.handles.loadGeneration) return
-        failed.state.loadState = 'error'
-        failed.state.error = rejectedIpcError(reason)
-        return
+      const current = () => {
+        const live = this.resolveTab(scope)
+        return live !== null && generation === live.handles.loadGeneration
+          && live.state.repoPath === repoPath ? live : null
       }
-
-      const live = this.resolveTab(scope)
-      if (live === null || generation !== live.handles.loadGeneration) return
-
-      if (graphResult.status === 'error') {
+      const fail = (error: IpcError) => {
+        const live = current()
+        if (live === null) return
         live.state.loadState = 'error'
-        live.state.error = graphResult.error
-        return
+        live.state.error = error
       }
-      if (branchesResult.status === 'error') {
-        live.state.loadState = 'error'
-        live.state.error = branchesResult.error
-        return
-      }
-      if (
-        !isCommitNodeArray(graphResult.data) ||
-        !isBranchRefArray(branchesResult.data)
-      ) {
-        live.state.loadState = 'error'
-        live.state.error = { code: 'validation', message: SHELL_COPY.invalidDto }
-        return
-      }
-
-      live.state.commitGraph = graphResult.data
-      live.state.branches = branchesResult.data
-      live.state.loadChangeToken = changeToken
-      live.state.loadState = 'ready'
+      const statusPromise = Promise.resolve().then(() => fetchRepositoryStatus(repoPath)).then(result => {
+        const live = current()
+        if (live === null || startupStatusGeneration !== live.handles.statusGeneration) return
+        if (result.status === 'error') {
+          live.state.stagingError = result.error
+        } else if (!isRepositoryStatus(result.data)) {
+          live.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
+        } else {
+          live.state.status = result.data
+          live.state.worktreeRows = live.state.worktreeRows.map(row => row.worktree.path === repoPath
+            ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: result.data }, error: null }
+            : row)
+        }
+      }).catch((reason: unknown) => {
+        const live = current()
+        if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
+          live.state.stagingError = rejectedIpcError(reason)
+        }
+      })
+      const graphPromise = Promise.resolve().then(() => fetchCommitGraph(repoPath)).then(result => {
+        const live = current()
+        if (live === null) return
+        if (result.status === 'error') { fail(result.error); return }
+        if (!isCommitNodeArray(result.data)) {
+          fail({ code: 'validation', message: SHELL_COPY.invalidDto }); return
+        }
+        live.state.commitGraph = result.data
+        live.state.loadChangeToken = changeToken
+        if (live.state.error === null) live.state.loadState = 'ready'
+      }).catch((reason: unknown) => fail(rejectedIpcError(reason)))
+      const branchesPromise = Promise.resolve().then(() => fetchBranches(repoPath)).then(result => {
+        const live = current()
+        if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
+        if (result.status === 'error') { fail(result.error); return }
+        if (!isBranchRefArray(result.data)) {
+          fail({ code: 'validation', message: SHELL_COPY.invalidDto }); return
+        }
+        live.state.branches = result.data
+      }).catch((reason: unknown) => {
+        const live = current()
+        if (live !== null && startupRefreshGeneration === live.handles.refreshGeneration) fail(rejectedIpcError(reason))
+      })
       void this.loadRemoteEntries(scope)
-      const statusResult = await statusPromise
-      const statusOwner = this.resolveTab(scope)
-      if (statusOwner === null || generation !== statusOwner.handles.loadGeneration
-        || startupStatusGeneration !== statusOwner.handles.statusGeneration) return
-      if (statusResult.status === 'error') {
-        statusOwner.state.stagingError = statusResult.error
-      } else if (!isRepositoryStatus(statusResult.data)) {
-        statusOwner.state.stagingError = { code: 'validation', message: SHELL_COPY.invalidDto }
-      } else {
-        statusOwner.state.status = statusResult.data
-        statusOwner.state.worktreeRows = statusOwner.state.worktreeRows.map(row => row.worktree.path === repoPath
-          ? { ...row, state: { worktree: row.worktree, isCurrent: true, status: statusResult.data }, error: null }
-          : row)
-      }
+      await Promise.all([graphPromise, branchesPromise, statusPromise])
+      const live = current()
+      if (live === null || live.state.loadState !== 'ready') return
       useRecentRepositories().recordRepository(repoPath)
     },
   },

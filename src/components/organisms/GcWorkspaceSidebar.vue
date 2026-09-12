@@ -77,6 +77,7 @@ const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmRemoval, selectMainline,
 } = actions.confirmation
 const preparingRemoval = ref(false)
+const worktreeOpenFailure = ref<string | null>(null)
 const worktreeBusy = computed(() => preparingRemoval.value || worktreeLoadState.value === 'loading' || worktreeMutationPending.value
   || actionPending.value || confirmationState.value !== null)
 const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
@@ -140,11 +141,25 @@ function worktreeContextActions(tree: typeof trees.value[number]): ContextMenuAc
   ]
 }
 
+async function openWorktreeInNewTab(path: string): Promise<void> {
+  worktreeOpenFailure.value = null
+  if (repoPath.value === null) return
+  const failure = await navigation.openWorktree(repoPath.value, path)
+  if (failure !== null) worktreeOpenFailure.value = failure.message
+}
+
+async function openSiblingWorktree(endpoint: string): Promise<void> {
+  worktreeOpenFailure.value = null
+  if (repoPath.value === null) return
+  const failure = await navigation.openWorktree(repoPath.value, endpoint)
+  if (failure !== null) worktreeOpenFailure.value = failure.message
+}
+
 async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<void> {
   const path = row.worktree.path
   const branchName = row.worktree.branchName
   if (action === 'inspect') emit('inspectWorktree', path)
-  else if (action === 'open-new-tab') await navigation.openPath(path)
+  else if (action === 'open-new-tab') await openWorktreeInNewTab(path)
   else if (action === 'remove') {
     if (worktreeBusy.value) return
     preparingRemoval.value = true
@@ -158,7 +173,7 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
 
 watch(repoPath, () => {
   issuesOpen.value = false
-  void store.loadWorktrees(null, true)
+  void store.loadWorktrees(null, true).then(() => store.loadLazyWorktreeStatuses())
 }, { immediate: true })
 
 const remoteHostRecord = computed(() => (
@@ -336,6 +351,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
               </div>
             </GcContextMenu>
           </slot>
+          <p v-if="worktreeOpenFailure" role="alert" data-ui="explorer-worktree-open-error" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ worktreeOpenFailure }}</p>
           <div v-if="actionError" role="alert" data-ui="explorer-worktree-action.error" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">
             <p>{{ actionError.message }}</p>
             <p class="font-mono">{{ actionError.code }}</p>
@@ -432,7 +448,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
               :label="EXPLORER_COPY.switchToRepository(sibling.label)"
               icon="repository"
               data-ui="explorer-remote-switch"
-              @click="navigation.openPath(sibling.endpoint)"
+              @click="openSiblingWorktree(sibling.endpoint)"
             />
           </li>
         </ul>

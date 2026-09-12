@@ -21,7 +21,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const navigation = vi.hoisted(() => ({ openPath: vi.fn(), activateTab: vi.fn(), closeTab: vi.fn() }))
+const navigation = vi.hoisted(() => ({ openPath: vi.fn(), openWorktree: vi.fn(), activateTab: vi.fn(), closeTab: vi.fn() }))
 vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigation }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
@@ -96,6 +96,7 @@ function seedWorktrees(records: readonly Worktree[]): void {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  navigation.openWorktree.mockResolvedValue(null)
   seedWorktrees(worktrees)
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: { ...linkedStatus, entries: [] } } })
   commands.setWorktreeLock.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
@@ -271,11 +272,7 @@ describe('GcWorkspaceSidebar Explorer', () => {
     const { store, wrapper } = mountSidebar(true)
     await flushPromises()
     expect(commands.listWorktrees).toHaveBeenCalledWith(REPO_PATH)
-    expect(commands.getWorktreeState).not.toHaveBeenCalled()
-    expect(wrapper.get(`${ui('explorer-ref')} [data-worktree-path="${LINKED_PATH}"]`).attributes('aria-label')).toContain(EXPLORER_COPY.inspectUnloaded)
-    await store.loadWorktrees()
-    await flushPromises()
-    expect(commands.getWorktreeState).toHaveBeenCalledTimes(worktrees.length)
+    expect(commands.getWorktreeState).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH)
     const badges = wrapper.findAll(ui('explorer-worktree-badge'))
     expect(badges.length).toBeGreaterThan(0)
     expect(badges).toHaveLength(worktrees.length * 2)
@@ -294,19 +291,17 @@ describe('GcWorkspaceSidebar Explorer', () => {
 
   it('does not call a failed worktree status clean', async () => {
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: { code: 'worktree', message: 'Permission denied' } })
-    const { store, wrapper } = mountSidebar(true)
+    const { wrapper } = mountSidebar(true)
     await flushPromises()
-    expect(commands.getWorktreeState).not.toHaveBeenCalled()
-    await store.loadWorktrees()
-    await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH)
     const rows = wrapper.findAll(ui('explorer-worktree'))
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(worktrees.length)
-    for (const row of rows) {
-      expect(row.text()).toContain(EXPLORER_COPY.statusUnknown)
-      expect(row.text()).toContain('Permission denied')
-      expect(row.text()).not.toContain(EXPLORER_COPY.clean)
-    }
+    const linkedRow = rows.find((row) => row.text().includes(LINKED_BRANCH))
+    expect(linkedRow).toBeDefined()
+    expect(linkedRow!.text()).toContain(EXPLORER_COPY.statusUnknown)
+    expect(linkedRow!.text()).toContain('Permission denied')
+    for (const row of rows) expect(row.text()).not.toContain(EXPLORER_COPY.clean)
   })
 
   it('renders a listing failure as an error instead of claiming no worktrees', async () => {
@@ -542,6 +537,24 @@ describe('GcWorkspaceSidebar worktree actions', () => {
       WORKTREE_COPY.remove, menuLabels.removeWorktreeAndBranch, menuLabels.lockWorktree,
     ])
     for (const entry of entries) expect(entry.attributes('disabled')).toBeUndefined()
+  })
+
+  it('opens the linked worktree in a new tab once the admission grant succeeds', async () => {
+    const { wrapper } = await mountLoaded()
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.openWorktreeInNewTab).trigger('click')
+    await flushPromises()
+    expect(navigation.openWorktree).toHaveBeenCalledWith(REPO_PATH, LINKED_PATH)
+    expect(wrapper.find(ui('explorer-worktree-open-error')).exists()).toBe(false)
+  })
+
+  it('surfaces the admission refusal and never opens a tab for the linked worktree', async () => {
+    navigation.openWorktree.mockResolvedValueOnce({ code: 'repo', message: 'validate_repository_directory: No such file or directory' })
+    const { wrapper } = await mountLoaded()
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, menuLabels.openWorktreeInNewTab).trigger('click')
+    await flushPromises()
+    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('validate_repository_directory: No such file or directory')
   })
 
   it('shows sidebar removal confirmation and cancels without invoking removal', async () => {
@@ -802,11 +815,21 @@ describe('GcWorkspaceSidebar remote host footer', () => {
     ])
   })
 
-  it('switches to a sibling repository through real repository navigation', async () => {
+  it('switches to a sibling repository through the linked-worktree admission grant', async () => {
     const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
     seedRemoteConnections(pinia)
     await flushPromises()
     await wrapper.findAll(ui('explorer-remote-switch'))[0]!.trigger('click')
-    expect(navigation.openPath).toHaveBeenCalledWith(SIBLING_ONE)
+    expect(navigation.openWorktree).toHaveBeenCalledWith(PRIMARY_ENDPOINT, SIBLING_ONE)
+  })
+
+  it('shows the refusal message and does not clear it on the next click when the sibling grant is refused', async () => {
+    navigation.openWorktree.mockResolvedValueOnce({ code: 'repo', message: 'validate_repository_directory: No such file or directory' })
+    const { pinia, wrapper } = mountSidebar(true, { repoPath: PRIMARY_ENDPOINT })
+    seedRemoteConnections(pinia)
+    await flushPromises()
+    await wrapper.findAll(ui('explorer-remote-switch'))[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get(ui('explorer-worktree-open-error')).text()).toBe('validate_repository_directory: No such file or directory')
   })
 })

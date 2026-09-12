@@ -23,6 +23,13 @@ const DANGLING_TARGET: &str = "dangling-target";
 const UNRESOLVABLE_ANCESTOR_FRAGMENT: &str = "ancestor cannot be canonicalized";
 const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
 const MINIMUM_LINKED_WORKTREE_POPULATION: usize = 1;
+const EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS: usize = 3;
+const ORDER_FIRST_WORKTREE_NAME: &str = "aaa-created-first";
+const ORDER_FIRST_WORKTREE_PATH: &str = "aaa-created-first";
+const ORDER_FIRST_BRANCH: &str = "zzz-branch";
+const ORDER_SECOND_WORKTREE_NAME: &str = "zzz-created-second";
+const ORDER_SECOND_WORKTREE_PATH: &str = "zzz-created-second";
+const ORDER_SECOND_BRANCH: &str = "aaa-branch";
 
 struct Fixture {
     path: PathBuf,
@@ -186,6 +193,45 @@ fn add_list_and_get_state_report_the_created_worktree() {
         .expect("worktree state must be available");
     assert_eq!(selected.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!selected.is_current, "selected linked worktree must not be current");
+}
+
+#[test]
+fn list_worktrees_orders_main_first_then_linked_worktrees_alphabetically_by_branch() {
+    let fixture = build_fixture("order");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_FIRST_WORKTREE_NAME,
+        ORDER_FIRST_WORKTREE_PATH,
+        ORDER_FIRST_BRANCH,
+    )
+    .expect("first worktree must be created");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        ORDER_SECOND_WORKTREE_NAME,
+        ORDER_SECOND_WORKTREE_PATH,
+        ORDER_SECOND_BRANCH,
+    )
+    .expect("second worktree must be created");
+
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        worktrees.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS,
+        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
+    );
+
+    assert_eq!(
+        worktrees[0].path,
+        repo_path(&fixture),
+        "the repository's own worktree must remain first"
+    );
+    let branch_order: Vec<Option<&str>> =
+        worktrees[1..].iter().map(|worktree| worktree.branch_name.as_deref()).collect();
+    assert_eq!(
+        branch_order,
+        vec![Some(ORDER_SECOND_BRANCH), Some(ORDER_FIRST_BRANCH)],
+        "linked worktrees must be ordered alphabetically by branch name"
+    );
 }
 
 #[test]

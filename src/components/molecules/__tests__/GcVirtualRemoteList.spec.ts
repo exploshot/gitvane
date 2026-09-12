@@ -11,7 +11,7 @@ enableAutoUnmount(afterEach)
 
 describe('virtual remote navigation', () => {
   it('mounts and focuses the last remote branch and skips headers when crossing groups', async () => {
-    const remotes = Array.from({ length: 100 }, (_, index) => ({ name: `remote-${index}`, branches: [makeBranch(`remote-${index}/main`, String(index), 'remoteBranch')] }))
+    const remotes = Array.from({ length: 100 }, (_, index) => ({ name: `remote-${index}`, url: null, branches: [makeBranch(`remote-${index}/main`, String(index), 'remoteBranch')] }))
     const wrapper = mount(GcVirtualRemoteList, { props: { remotes }, attachTo: document.body, global: { plugins: [createPinia()] } })
     await nextTick()
     const list = wrapper.get('[data-ui="explorer-remote-list"]')

@@ -4,16 +4,24 @@ import { computed, nextTick } from 'vue'
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import type { ExplorerRemote } from '@/composables/useExplorer'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
+import { classifyRemoteProvider } from '@/composables/useRemoteProvider'
 import { EXPLORER_COPY, EXPLORER_LIST_MAX_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX } from '@/constants/explorer'
 import type { BranchRef } from '@/types/generated/bindings'
 
-type RemoteRow = { kind: 'remote'; key: string; name: string } | { kind: 'branch'; key: string; branch: BranchRef }
+type RemoteRow = { kind: 'remote'; key: string; name: string; url: string | null } | { kind: 'branch'; key: string; branch: BranchRef }
 const props = defineProps<{ remotes: readonly ExplorerRemote[] }>()
 const emit = defineEmits<{ select: [sha: string]; createBranch: [sha: string]; checkoutBranch: [target: string]; createWorktree: [branch: string] }>()
 const items = computed<RemoteRow[]>(() => props.remotes.flatMap(remote => [
-  { kind: 'remote' as const, key: `remote:${remote.name}`, name: remote.name },
+  { kind: 'remote' as const, key: `remote:${remote.name}`, name: remote.name, url: remote.url },
   ...remote.branches.map(branch => ({ kind: 'branch' as const, key: `ref:${branch.fullName}`, branch })),
 ]))
+function providerLabel(url: string | null): string {
+  return classifyRemoteProvider(url).kind === 'github' ? EXPLORER_COPY.providerGitHub : EXPLORER_COPY.providerUnknown
+}
+function detailLabel(url: string | null): string {
+  const { host } = classifyRemoteProvider(url)
+  return host === null || url === null ? EXPLORER_COPY.remoteDetailsUnavailable : EXPLORER_COPY.remoteDetails(host, url)
+}
 const indices = computed(() => new Map(items.value.flatMap((row, index) => row.kind === 'branch' ? [[row.branch.fullName, index] as const] : [])))
 const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedRowVirtualizer(
   items, EXPLORER_REF_ROW_HEIGHT_PX, EXPLORER_LIST_OVERSCAN_ROWS,
@@ -49,8 +57,8 @@ async function navigate(event: KeyboardEvent): Promise<void> {
     <div class="relative" :style="{ height: `${totalHeightPx}px` }">
       <div v-for="(row, index) in visibleItems" :key="row.key" data-virtual-remote-row class="absolute inset-x-0" :style="{ top: `${(range.first + index) * EXPLORER_REF_ROW_HEIGHT_PX}px`, height: `${EXPLORER_REF_ROW_HEIGHT_PX}px` }">
         <div v-if="row.kind === 'remote'" data-ui="explorer-remote-group" class="remote-heading px-gc-12 text-gc-10">
-          <p class="truncate text-tx2" :title="row.name">{{ row.name }} · {{ EXPLORER_COPY.providerUnknown }}</p>
-          <p class="truncate text-tx3" :title="EXPLORER_COPY.remoteDetailsUnavailable">{{ EXPLORER_COPY.remoteDetailsUnavailable }}</p>
+          <p class="truncate text-tx2" :title="row.name">{{ row.name }} · {{ providerLabel(row.url) }}</p>
+          <p class="truncate text-tx3" :title="detailLabel(row.url)">{{ detailLabel(row.url) }}</p>
         </div>
         <GcExplorerRefRow v-else :branch="row.branch" compact class="h-full" @select="emit('select', $event)" @create-branch="emit('createBranch', $event)" @checkout-branch="emit('checkoutBranch', $event)" @create-worktree="emit('createWorktree', $event)" />
       </div>

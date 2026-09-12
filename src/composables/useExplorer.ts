@@ -10,6 +10,7 @@ import type { BranchRef, RepositoryStatus } from '@/types/generated/bindings'
 
 export interface ExplorerRemote {
   name: string
+  url: string | null
   branches: BranchRef[]
 }
 
@@ -27,7 +28,7 @@ export function explorerDirtyCount(status: RepositoryStatus): number {
 
 export function useExplorer() {
   const store = useRepositoryStore()
-  const { localBranches, remoteBranches, tags, worktreeRows, worktreeLoadState } = storeToRefs(store)
+  const { localBranches, remoteBranches, remoteEntries, tags, worktreeRows, worktreeLoadState } = storeToRefs(store)
   const { valid, groups } = useRepositoryStatusGroups()
   const query = ref('')
   const matches = (branch: BranchRef): boolean => branch.name.toLocaleLowerCase()
@@ -41,7 +42,11 @@ export function useExplorer() {
       const name = remoteNameOf(branch)
       if (name === null) continue
       let group = groups.get(name)
-      if (group === undefined) { group = { name, branches: [] }; groups.set(name, group) }
+      if (group === undefined) {
+        const url = remoteEntries.value.find((entry) => entry.name === name)?.sanitizedUrl ?? null
+        group = { name, url, branches: [] }
+        groups.set(name, group)
+      }
       if (matches(branch)) group.branches.push(branch)
     }
     return [...groups.values()].filter(group => group.branches.length > 0)

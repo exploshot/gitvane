@@ -42,6 +42,7 @@ const REMOVAL_BLOCKED: &str = "worktree removal with branch deletion is blocked"
 const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
 const UNLOCK_CARRIES_REASON: &str = "an unlock request must not carry a lock reason";
+const DETACHED_WORKTREE_SORT_KEY: &str = "";
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
@@ -61,15 +62,30 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
     }
 
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
+    let mut linked = Vec::new();
     for name in names.iter() {
         let name = name
             .map_err(|err| git_err(LIST_OPERATION, err))?
             .ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is missing"))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
-        push_worktree_record(&mut worktrees, &worktree)?;
+        push_worktree_record(&mut linked, &worktree)?;
+    }
+    linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
+    for record in linked {
+        if !worktrees.iter().any(|listed| listed.path == record.path) {
+            worktrees.push(record);
+        }
     }
 
     Ok(worktrees)
+}
+
+fn worktree_sort_key(worktree: &Worktree) -> (&str, &str) {
+    let branch_name = match worktree.branch_name.as_deref() {
+        Some(name) => name,
+        None => DETACHED_WORKTREE_SORT_KEY,
+    };
+    (branch_name, worktree.path.as_str())
 }
 
 pub fn add_worktree(

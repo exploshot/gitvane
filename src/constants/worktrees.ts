@@ -1,3 +1,7 @@
+// see NGG-295: bounds the automatic background worktree-status fill so
+// opening a repository with many worktrees cannot fan out unboundedly.
+export const WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT = 32
+
 export const WORKTREE_COPY = {
   heading: 'Worktrees',
   idle: 'Open a repository to manage its worktrees.',

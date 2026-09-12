@@ -11,7 +11,7 @@ import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
 import { commands } from '@/types/generated/bindings'
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT, WORKTREE_COPY } from '@/constants/worktrees'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import type { WorktreeConfirmation, WorktreeRow } from '@/composables/useWorktrees'
 
@@ -31,7 +31,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX, NO_STASHES } from '@/constants/repositoryView'
-import type { AgentWorktreeLease, BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RemoteEntry, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -107,6 +107,7 @@ export interface RepositoryTabState {
   commitGraph: CommitNode[]
   indexedCommits: CommitNode[]
   branches: BranchRef[]
+  remoteEntries: RemoteEntry[]
   status: RepositoryStatus | null
   watchStatus: RepositoryWatchStatus
 }
@@ -177,6 +178,7 @@ function initialTabState(): RepositoryTabState {
     commitGraph: [],
     indexedCommits: [],
     branches: [],
+    remoteEntries: [],
     status: null,
     watchStatus: idleWatchStatus(),
   }
@@ -233,6 +235,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     commitGraph: source.commitGraph,
     indexedCommits: source.indexedCommits,
     branches: source.branches,
+    remoteEntries: source.remoteEntries,
     status: source.status,
     watchStatus: source.watchStatus,
   }
@@ -356,6 +359,14 @@ export function isCommitNodeArray(value: unknown): value is CommitNode[] {
 
 function isBranchRefArray(value: unknown): value is BranchRef[] {
   return Array.isArray(value) && value.every(isBranchRef)
+}
+
+function isRemoteEntry(value: unknown): value is RemoteEntry {
+  return isRecord(value) && typeof value.name === 'string' && typeof value.sanitizedUrl === 'string'
+}
+
+function isRemoteEntryArray(value: unknown): value is RemoteEntry[] {
+  return Array.isArray(value) && value.every(isRemoteEntry)
 }
 
 function rejectedIpcError(reason: unknown): IpcError {
@@ -927,6 +938,59 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.worktreeLoadState = 'error'
       }
     },
+    // see NGG-295: fills worktree status for rows the lazy load left null,
+    // bounded and generation-guarded so a repo/worktree switch cancels it.
+    async loadLazyWorktreeStatuses(tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const repoPath = tab.state.repoPath
+      if (repoPath === null) return
+      const generation = tab.handles.worktreeGeneration
+      const pendingPaths = tab.state.worktreeRows
+        .filter((row) => row.state === null && row.error === null)
+        .slice(0, WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT)
+        .map((row) => row.worktree.path)
+      for (const path of pendingPaths) {
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath
+          || live.state.worktreeMutationPending) return
+        const target = live.state.worktreeRows.find((row) => row.worktree.path === path)
+        if (target === undefined || target.state !== null) continue
+        try {
+          const result = await commands.getWorktreeState(repoPath, path)
+          const settled = this.resolveTab(scope)
+          if (settled === null || generation !== settled.handles.worktreeGeneration || repoPath !== settled.state.repoPath) return
+          const index = settled.state.worktreeRows.findIndex((row) => row.worktree.path === path)
+          if (index === -1 || settled.state.worktreeRows[index]!.state !== null) continue
+          const previous = settled.state.worktreeRows[index]!
+          if (result.status === 'error') {
+            settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
+              { worktree: previous.worktree, state: null, error: result.error },
+              ...settled.state.worktreeRows.slice(index + 1)]
+            continue
+          }
+          if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
+            settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
+              { worktree: previous.worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } },
+              ...settled.state.worktreeRows.slice(index + 1)]
+            continue
+          }
+          settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
+            { worktree: previous.worktree, state: result.data, error: null },
+            ...settled.state.worktreeRows.slice(index + 1)]
+        } catch (reason: unknown) {
+          const settled = this.resolveTab(scope)
+          if (settled === null || generation !== settled.handles.worktreeGeneration || repoPath !== settled.state.repoPath) return
+          const index = settled.state.worktreeRows.findIndex((row) => row.worktree.path === path)
+          if (index === -1 || settled.state.worktreeRows[index]!.state !== null) continue
+          const previous = settled.state.worktreeRows[index]!
+          settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
+            { worktree: previous.worktree, state: null, error: worktreeError(reason) },
+            ...settled.state.worktreeRows.slice(index + 1)]
+        }
+      }
+    },
     async prepareWorktreeRemoval(path: string): Promise<void> {
       const scope = this.activeTabId
       const epoch = this.activeTabEpoch
@@ -1371,6 +1435,25 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.diffLoadState = 'error'; live.state.diffError = rejectedIpcError(reason)
       }
     },
+    // see NGG-294: non-blocking so a slow or failing remote listing never
+    // gates load/refresh; the explorer falls back to unknown provider copy.
+    async loadRemoteEntries(tabId: TabId | null = null): Promise<void> {
+      const scope = tabId ?? this.activeTabId
+      const tab = this.resolveTab(scope)
+      if (tab === null) return
+      const repoPath = tab.state.repoPath
+      if (repoPath === null) return
+      const generation = tab.handles.loadGeneration
+      try {
+        const result = await commands.listRemotes(repoPath)
+        const live = this.resolveTab(scope)
+        if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return
+        if (result.status === 'error' || !isRemoteEntryArray(result.data)) return
+        live.state.remoteEntries = result.data
+      } catch {
+        return
+      }
+    },
     async loadRepository(repoPath: string, tabId: TabId | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
@@ -1394,6 +1477,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.commitGraph = []
       tab.state.indexedCommits = []
       tab.state.branches = []
+      tab.state.remoteEntries = []
       tab.state.status = null
 
       // Start the durable index independently of the History view and status scan.
@@ -1449,6 +1533,7 @@ export const useRepositoryStore = defineStore('repository', {
       live.state.branches = branchesResult.data
       live.state.loadChangeToken = changeToken
       live.state.loadState = 'ready'
+      void this.loadRemoteEntries(scope)
       const statusResult = await statusPromise
       const statusOwner = this.resolveTab(scope)
       if (statusOwner === null || generation !== statusOwner.handles.loadGeneration

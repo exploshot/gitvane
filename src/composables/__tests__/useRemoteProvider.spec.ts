@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+
+import { classifyRemoteProvider, hostFromSanitizedRemoteUrl } from '@/composables/useRemoteProvider'
+
+describe('classifyRemoteProvider', () => {
+  it('classifies a GitHub HTTPS origin with URL and host populated', () => {
+    const url = 'https://github.com/exploshot/next-git-gui.git'
+    expect(classifyRemoteProvider(url)).toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('classifies a GitHub scp-like SSH origin with URL and host populated', () => {
+    const url = 'git@github.com:exploshot/next-git-gui.git'
+    expect(classifyRemoteProvider(url)).toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('classifies a GitHub ssh:// origin with URL and host populated', () => {
+    const url = 'ssh://git@github.com/exploshot/next-git-gui.git'
+    expect(classifyRemoteProvider(url)).toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('falls back to unknown with no host for a null remote URL', () => {
+    expect(classifyRemoteProvider(null)).toEqual({ kind: 'unknown', host: null })
+  })
+
+  it('classifies a non-GitHub host as unknown but still reports the host', () => {
+    expect(classifyRemoteProvider('https://gitlab.example.test/team/project.git'))
+      .toEqual({ kind: 'unknown', host: 'gitlab.example.test' })
+  })
+})
+
+describe('hostFromSanitizedRemoteUrl', () => {
+  it('extracts the host from an https URL', () => {
+    expect(hostFromSanitizedRemoteUrl('https://github.com/exploshot/next-git-gui.git')).toBe('github.com')
+  })
+
+  it('extracts the host from a scp-like SSH remote', () => {
+    expect(hostFromSanitizedRemoteUrl('git@github.com:exploshot/next-git-gui.git')).toBe('github.com')
+  })
+
+  it('returns null for an unparsable remote URL', () => {
+    expect(hostFromSanitizedRemoteUrl('not-a-remote-url')).toBeNull()
+  })
+})

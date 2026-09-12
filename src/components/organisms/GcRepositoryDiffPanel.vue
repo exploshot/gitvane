@@ -14,7 +14,7 @@ import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffFile, DiffHunk, HunkSelection, IpcError, WorkingFileVersion } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile; path: string; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
+const props = defineProps<{ file?: DiffFile; path: string; loading?: boolean; error?: IpcError | null; comparison: string; focused: boolean; contextKey?: string; repoPath?: string | null; selectable?: boolean; selectionDisabled?: boolean; editable?: boolean; editPending?: boolean; save?: SaveWorkingFile }>()
 const diffContextKey = computed(() => JSON.stringify([props.contextKey ?? props.comparison, props.path]))
 const emit = defineEmits<{ close: []; focus: [] }>()
 const mode = ref<DiffMode>('unified')
@@ -25,7 +25,9 @@ defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; 
 const editorId = useId()
 const editorRef = ref<HTMLTextAreaElement | null>(null)
 const editButtonRef = ref<HTMLButtonElement | null>(null)
-const canEdit = computed(() => props.editable === true && props.save !== undefined && !props.file.binary)
+const editableFile = computed<boolean>(previous => props.file === undefined
+  ? previous === true : !props.file.binary)
+const canEdit = computed(() => props.editable === true && props.save !== undefined && editableFile.value)
 
 async function persist(path: string, content: string, version: WorkingFileVersion): Promise<IpcError | null> {
   const handler = props.save
@@ -39,10 +41,12 @@ const editor = useWorkingFileEditor(
   canEdit,
   persist,
 )
+watch(() => props.contextKey ?? props.comparison, () => editor.detach(), { flush: 'sync' })
 const { phase: editorPhase, content: editorContent, error: editorError, dirty, busy, stale } = editor
 const textareaContent = computed(() => editorContent.value.replace(/\r\n?/g, '\n'))
-const editorBlocked = computed(() => busy.value || props.editPending === true)
-const editorTitle = computed(() => props.file.binary ? SOURCE_UNAVAILABLE_COPY.binary : SOURCE_EDIT_COPY.edit)
+const editorBlocked = computed(() => busy.value || props.file === undefined || props.editPending === true || props.loading === true || props.error != null)
+const inputBlocked = computed(() => busy.value || props.editPending === true && props.loading !== true)
+const editorTitle = computed(() => props.file?.binary ? SOURCE_UNAVAILABLE_COPY.binary : SOURCE_EDIT_COPY.edit)
 
 watch(editorPhase, (next, previous) => {
   if (previous === next) return
@@ -59,7 +63,7 @@ function onInput(event: Event): void {
 </script>
 
 <template>
-  <section class="repo-diff" data-ui="repo.diff" :aria-label="path">
+  <section class="repo-diff" data-ui="repo.diff" :aria-label="path" :aria-busy="loading === true">
     <header>
       <button data-ui="repo.diff.close" :aria-label="copy.closeDiff" @click="emit('close')">×</button>
       <span class="path" :title="path">{{ path }}</span>
@@ -72,13 +76,15 @@ function onInput(event: Event): void {
       <GcTooltip v-if="hasExpanded" :text="DIFF_CONTEXT_COPY.less" v-slot="{ describedBy }">
         <button data-ui="repo.diff.less-context" :aria-describedby="describedBy" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</button>
       </GcTooltip><button @click="emit('focus')">{{ focused ? copy.restoreDiff : copy.focusDiff }}</button></div></div>
-    <p v-if="unavailableReason" class="context-unavailable">{{ unavailableReason }}</p>
+    <p v-if="!loading && !error && unavailableReason" class="context-unavailable">{{ unavailableReason }}</p>
     <section v-if="editorPhase !== 'closed'" class="source-edit" data-ui="repo.diff.editor" :aria-label="SOURCE_EDIT_COPY.label">
       <label class="editor-label" :for="editorId">{{ SOURCE_EDIT_COPY.label }} — {{ path }}</label>
+      <p v-if="loading" role="status" data-ui="repo.diff.loading" class="editor-note">{{ DIFF_COPY.loading }}</p>
+      <p v-else-if="error" role="alert" data-ui="repo.diff.error" class="editor-error">{{ error.message }}</p>
       <p v-if="editorError" class="editor-error" role="alert" data-ui="repo.diff.editor-error">{{ editorError }}</p>
       <p v-if="editorPhase === 'loading'" class="editor-note">{{ SOURCE_EDIT_COPY.loading }}</p>
       <textarea v-if="editorPhase !== 'unavailable' && editorPhase !== 'loading'" :id="editorId" ref="editorRef" data-ui="repo.diff.editor-input"
-        :rows="SOURCE_EDIT.editorRows" :value="textareaContent" :disabled="editorBlocked" :aria-busy="editorBlocked" spellcheck="false" @input="onInput" />
+        :rows="SOURCE_EDIT.editorRows" :value="textareaContent" :disabled="inputBlocked" :readonly="loading === true || error != null" :aria-busy="editorBlocked" spellcheck="false" @input="onInput" />
       <div class="editor-actions">
         <span v-if="dirty" class="editor-note" data-ui="repo.diff.editor-dirty">{{ SOURCE_EDIT_COPY.dirty }}</span>
         <span v-if="editorPhase === 'saving'" class="editor-note">{{ SOURCE_EDIT_COPY.saving }}</span>
@@ -87,6 +93,11 @@ function onInput(event: Event): void {
         <button data-ui="repo.diff.editor-cancel" :disabled="editorPhase === 'saving'" @click="editorPhase === 'unavailable' ? editor.dismiss() : editor.cancelEditor()">{{ SOURCE_EDIT_COPY.cancel }}</button>
       </div>
     </section>
+    <div v-else-if="loading || error || file === undefined" class="code-scroll">
+      <p v-if="loading" role="status" data-ui="repo.diff.loading" class="p-gc-12 text-tx3">{{ DIFF_COPY.loading }}</p>
+      <p v-else-if="error" role="alert" data-ui="repo.diff.error" class="p-gc-12 text-red">{{ error.message }}</p>
+      <p v-else class="p-gc-12 text-tx3">{{ DIFF_COPY.empty }}</p>
+    </div>
     <div v-else class="code-scroll">
       <p v-if="file.binary" class="p-gc-12 text-tx3">{{ DIFF_COPY.binary }}</p>
       <p v-else-if="file.hunks.length === 0" class="p-gc-12 text-tx3">{{ DIFF_COPY.noHunks }}</p>

@@ -25,7 +25,7 @@ import { useRepositoryStore } from '@/stores/repository'
 
 const props = withDefaults(defineProps<{ now: number; inlineDiff?: boolean; scrollContainer?: HTMLElement | null }>(), { inlineDiff: true })
 
-const emit = defineEmits<{ navigate: [sha: string] }>()
+const emit = defineEmits<{ navigate: [sha: string]; selectFile: [path: string] }>()
 
 const store = useRepositoryStore()
 const {
@@ -95,8 +95,13 @@ function fileActions(path: string): ContextMenuAction[] {
   ]
 }
 
+async function selectFile(path: string): Promise<void> {
+  emit('selectFile', path)
+  await store.selectPath(path)
+}
+
 async function chooseFileAction(action: string, path: string): Promise<void> {
-  if (action === 'inspect') await store.selectPath(path)
+  if (action === 'inspect') await selectFile(path)
   else if (action === 'copy-path') await navigator.clipboard.writeText(path)
   else if (action === 'default-program' && store.repoPath !== null) await openWorkdirFile(store.repoPath, path)
   else if (action === 'finder' && store.repoPath !== null) await revealWorkdirFile(store.repoPath, path)
@@ -163,7 +168,7 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
               :path="entry.path"
               :stats="counts[entry.path]" :updating="fileStats.updating.value.has(entry.path)"
               :selected="entry.path === selectedPath"
-              @select="store.selectPath($event)"
+              @select="selectFile"
             />
           </GcContextMenu>
         </div>

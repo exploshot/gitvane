@@ -1404,6 +1404,7 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const target = { ...tab.state.diffTarget }
       const previousPath = preferredPath ?? tab.state.workingDiffPath
+      if (preferredPath !== null) tab.state.workingDiffPath = preferredPath
       if (!preserve) { tab.state.diffFiles = []; tab.state.diffFileSummaries = [] }
       tab.state.diffError = null
       tab.state.diffLoadState = 'loading'

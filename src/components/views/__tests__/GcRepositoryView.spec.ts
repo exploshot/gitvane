@@ -25,7 +25,7 @@ import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
-import type { DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
+import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -767,4 +767,145 @@ it('routes view restoration failure to a retry toast and reports explicit recove
   expect(toasts.items[0]?.message).toBe(TOAST_COPY.recovered)
   wrapper.unmount()
   expect(toasts.items).toHaveLength(0)
+})
+
+
+function pendingFile() {
+  let resolve!: (value: { status: 'ok'; data: DiffFile } | { status: 'error'; error: { code: 'git'; message: string } }) => void
+  const promise = new Promise<Parameters<typeof resolve>[0]>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through file loads, stale replies, errors and close', async kind => {
+  const first = diffFile
+  const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts' }
+  const third = { ...diffFile, oldPath: 'third.ts', newPath: 'third.ts', binary: true, hunks: [] }
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit],
+    selectedSha: kind === 'commit' ? childCommit.sha : null,
+    selectedPath: kind === 'commit' ? first.newPath : null,
+    commitDiffFiles: kind === 'commit' ? [first] : [],
+    commitDiffFileSummaries: summaries([first, second, third]), commitDiffLoadState: 'ready',
+    workingDiffPath: kind === 'working' ? first.newPath : null,
+    diffFiles: kind === 'working' ? [first] : [],
+    diffFileSummaries: summaries([first, second, third]), diffLoadState: 'ready' })
+  await flushPromises()
+  const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+  const element = panel.element
+  const slot = wrapper.get('.repo-diff-slot').element
+  const height = wrapper.get('.repo-diff-slot').attributes('style')
+  const secondLoad = pendingFile()
+  const thirdLoad = pendingFile()
+  commands.getDiffFile.mockImplementation((_repo: string, _target: DiffTarget, path: string) => path === second.newPath ? secondLoad.promise : thirdLoad.promise)
+  const select = (path: string) => kind === 'commit' ? store.selectPath(path) : store.selectDiffPath(path)
+  const secondRequest = select(second.newPath)
+  await nextTick()
+  expect(wrapper.getComponent(GcRepositoryDiffPanel).element).toBe(element)
+  expect(wrapper.get('.repo-diff-slot').element).toBe(slot)
+  expect(wrapper.get('.repo-diff-slot').attributes('style')).toBe(height)
+  expect(panel.props('path')).toBe(second.newPath)
+  expect(panel.get('[data-ui="repo.diff.loading"]').text()).toBe(DIFF_COPY.loading)
+  expect(panel.findComponent({ name: 'GcVirtualDiff' }).exists()).toBe(false)
+  const thirdRequest = select(third.newPath)
+  await nextTick()
+  thirdLoad.resolve({ status: 'ok', data: third })
+  await thirdRequest
+  await flushPromises()
+  expect(panel.props('file')).toEqual(third)
+  secondLoad.resolve({ status: 'ok', data: second })
+  await secondRequest
+  await flushPromises()
+  expect(panel.props('path')).toBe(third.newPath)
+  expect(panel.props('file')).toEqual(third)
+  expect(panel.element).toBe(element)
+  const failed = pendingFile()
+  commands.getDiffFile.mockReturnValue(failed.promise)
+  const failedRequest = select(second.newPath)
+  await nextTick()
+  failed.resolve({ status: 'error', error: { code: 'git', message: 'selected file unavailable' } })
+  await failedRequest
+  await flushPromises()
+  expect(panel.props('path')).toBe(second.newPath)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(false)
+  expect(panel.get('[data-ui="repo.diff.error"]').text()).toContain('selected file unavailable')
+  expect(panel.props('file')).toBeUndefined()
+  expect(wrapper.get('.repo-diff-slot').element).toBe(slot)
+  const retry = pendingFile()
+  commands.getDiffFile.mockReturnValue(retry.promise)
+  const retryRequest = select(second.newPath)
+  await nextTick()
+  await panel.get('[data-ui="repo.diff.close"]').trigger('click')
+  retry.resolve({ status: 'ok', data: second })
+  await retryRequest
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+})
+
+it('retains diff geometry while another revision lists files, and removes it for an empty comparison', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha,
+    selectedPath: diffFile.newPath, commitDiffFiles: [diffFile],
+    commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
+  await flushPromises()
+  const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+  const element = panel.element
+  let finish!: (value: { status: 'ok'; data: [] }) => void
+  commands.listDiffFiles.mockReturnValue(new Promise(done => { finish = done }))
+  const request = store.selectCommit(rootCommit.sha)
+  await nextTick()
+  expect(wrapper.getComponent(GcRepositoryDiffPanel).element).toBe(element)
+  expect(panel.props('path')).toBe(DIFF_COPY.heading)
+  expect(panel.props('comparison')).toContain(rootCommit.sha)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(true)
+  expect(panel.props('file')).toBeUndefined()
+  finish({ status: 'ok', data: [] })
+  await request
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+  store.$patch({ repoPath: null })
+  await nextTick()
+  expect(wrapper.find('.repo-diff-slot').exists()).toBe(false)
+})
+
+
+it('does not reopen an intentionally closed pane when a revision listing completes', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha,
+    selectedPath: diffFile.newPath, commitDiffFiles: [diffFile],
+    commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
+  await flushPromises()
+  let finish!: (value: { status: 'ok'; data: ReturnType<typeof summaries> }) => void
+  commands.listDiffFiles.mockReturnValue(new Promise(done => { finish = done }))
+  commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+  const request = store.selectCommit(rootCommit.sha)
+  await nextTick()
+  await wrapper.get('[data-ui="repo.diff.close"]').trigger('click')
+  finish({ status: 'ok', data: summaries([diffFile]) })
+  await request
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
+  wrapper.getComponent(GcCommitDetailPanel).vm.$emit('selectFile', diffFile.newPath)
+  await nextTick()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(true)
+})
+
+it('shows the requested working file while the status selection is still listing its comparison', async () => {
+  const { store, wrapper } = mountView()
+  store.$patch({ repoPath: '/repo', workingDiffPath: diffFile.newPath, diffFiles: [diffFile],
+    diffFileSummaries: summaries([diffFile]), diffLoadState: 'ready' })
+  await flushPromises()
+  const element = wrapper.getComponent(GcRepositoryDiffPanel).element
+  let finish!: (value: { status: 'ok'; data: ReturnType<typeof summaries> }) => void
+  commands.listDiffFiles.mockReturnValue(new Promise(done => { finish = done }))
+  wrapper.getComponent(GcRepositoryStatusPanel).vm.$emit('select', 'pending.ts', 'staged')
+  await nextTick()
+  const panel = wrapper.getComponent(GcRepositoryDiffPanel)
+  expect(panel.element).toBe(element)
+  expect(panel.props('path')).toBe('pending.ts')
+  expect(panel.props('comparison')).toBe(DIFF_COPY.indexToHead)
+  expect(panel.find('[data-ui="repo.diff.loading"]').exists()).toBe(true)
+  expect(panel.props('file')).toBeUndefined()
+  finish({ status: 'ok', data: [] })
+  await flushPromises()
+  expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(false)
 })

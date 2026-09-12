@@ -62,7 +62,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
-const { repoPath, selectedSha, selectedPath, selectedDiffFile, remoteNames, status,
+const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, remoteNames, status,
   diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
@@ -132,8 +132,15 @@ watch(workingDiffPath, path => { if (path !== null) workingCounts.prioritize([pa
 const workingFile = computed(() => diffFiles.value.find(file => diffFilePath(file) === workingDiffPath.value))
 watch(workingDiffPath, path => { workingPath.value = path })
 const file = computed(() => inspectionPath.value !== null ? inspection.selectedFile.value : selectedSha.value !== null ? selectedDiffFile.value : workingFile.value)
-const filePath = computed(() => file.value === undefined ? null : diffFilePath(file.value))
-const showDiff = computed(() => !diffClosed.value && file.value !== undefined && filePath.value !== null)
+const filePath = computed(() => (inspectionPath.value !== null ? inspectionSelectedPath.value
+  : selectedSha.value !== null ? selectedPath.value : workingDiffPath.value)
+  ?? (file.value === undefined ? null : diffFilePath(file.value)))
+const paneLoading = computed(() => inspectionPath.value !== null ? inspectionLoading.value
+  : (selectedSha.value !== null ? commitDiffLoadState.value : diffLoadState.value) === 'loading')
+const paneError = computed(() => inspectionPath.value !== null ? inspectionError.value
+  : selectedSha.value !== null ? commitDiffError.value : diffError.value)
+const showDiff = computed(() => repoPath.value !== null && !diffClosed.value && (filePath.value !== null
+  || (selectedSha.value !== null || inspectionPath.value !== null) && (paneLoading.value || paneError.value !== null)))
 const canStage = computed(() => inspectionPath.value === null && selectedSha.value === null && isWorkingDiffTarget(diffTarget.value))
 const canEditSource = computed(() => canStage.value && diffTarget.value.kind === 'workdirToIndex')
 const saveWorkingFile: SaveWorkingFile = (path, content, version) => repository.saveWorkingFile(path, content, version)
@@ -408,7 +415,7 @@ watch(
 let viewOwnerTab = repository.activeTabId
 let viewRestoreGeneration = 0
 watch(() => [repository.activeTabId, selectedPath.value] as const, ([owner, path], [previousOwner, previousPath]) => {
-  if (owner === previousOwner && path !== previousPath) diffClosed.value = false
+  if (owner === previousOwner && path !== null && previousPath !== null && path !== previousPath) diffClosed.value = false
 })
 function snapshotRepositoryView(): RepositoryTabViewRecord {
   return {
@@ -686,8 +693,8 @@ watch(tab, async value => {
           </div>
           <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" v-model="diffHeight" axis="y" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="REPO_LAYOUT.maxDiff" :label="copy.resizeDiff" />
-          <div v-if="showDiff && file !== undefined && filePath !== null" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
-            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
+          <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${diffHeight}px` }">
+            <GcRepositoryDiffPanel :repo-path="inspectionPath ?? repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
               <template #actions="{ selection, selectedCount }">
                 <div v-if="canStage && selection !== null" class="hunk-actions">
                   <GcButton :disabled="diffLoadState !== 'ready' || stagingPending[stagingKey('hunk', selection.id)]" @click="repository.mutateHunk(selection.id, diffTarget.kind === 'indexToHead' ? 'unstage' : 'stage', null, selection.lines)">{{ diffTarget.kind === 'indexToHead' ? (selectedCount ? LINE_SELECTION_COPY.unstage : STAGING_COPY.unstage) : (selectedCount ? LINE_SELECTION_COPY.stage : STAGING_COPY.stage) }}</GcButton>
@@ -715,7 +722,7 @@ watch(tab, async value => {
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" @click="openInspectedWorktree()">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
             </template>
-            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @navigate="selectRef" />
+            <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
               <p v-if="inspectionError || inspectionPath === null && diffError" role="alert" class="inspection-note text-red">{{ (inspectionError ?? diffError)?.message }}<button @click="inspectionPath ? inspectionSelectedPath ? inspection.selectFile(inspectionSelectedPath) : inspection.load() : repository.loadDiff(true)">{{ copy.retry }}</button></p>
               <p v-if="stagingError && inspectionPath === null" role="alert" class="inspection-note text-red">{{ stagingError.message }}</p>

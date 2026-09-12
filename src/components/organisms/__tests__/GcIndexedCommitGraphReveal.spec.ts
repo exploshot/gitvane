@@ -443,7 +443,7 @@ it('keeps WIP connector edges through the viewport in cold-seed mode with more W
     global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
   })
   await nextTick()
-  const edgeRows = wrapper.findComponent(GcCommitGraphCanvas).props('edgeRows') as Array<{ worktree?: boolean; edges: unknown[] }>
+  const edgeRows = wrapper.findComponent(GcCommitGraphCanvas).props('edgeRows')
   const wipEdgeRows = edgeRows.filter(row => row.worktree === true)
   expect(wipEdgeRows).toHaveLength(40)
   expect(wipEdgeRows.every(row => row.edges.length === 1)).toBe(true)
@@ -630,7 +630,7 @@ it('resolves WIP HEAD beyond 5000 from 200k seed with correct connector and avoi
   await nextTick()
   readIndices.clear()
 
-  const edgeRows = wrapper.findComponent(GcCommitGraphCanvas).props('edgeRows') as Array<{ worktree?: boolean; edges: Array<{ parentSha: string; parentRow: number; parentLane: number }> }>
+  const edgeRows = wrapper.findComponent(GcCommitGraphCanvas).props('edgeRows')
   const wipEdgeRows = edgeRows.filter(row => row.worktree === true)
   expect(wipEdgeRows).toHaveLength(1)
   expect(wipEdgeRows[0].edges).toHaveLength(1)

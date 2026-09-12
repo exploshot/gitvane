@@ -19,6 +19,7 @@ const navigation = useRepositoryNavigation()
 const picker = useOpenRepository()
 const active = ref<'repositories' | 'branches' | null>(null)
 const query = ref('')
+const worktreeOpenError = ref<string | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const search = ref<HTMLInputElement | null>(null)
 const repositoryButton = ref<HTMLButtonElement | null>(null)
@@ -34,7 +35,7 @@ const repositoryBusy = computed(() => picker.opening.value)
 const entries = computed(() => recent.repositories.filter(entry => entry.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
 const branches = computed(() => repository.localBranches.filter(branch => branch.name.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
   .sort((a, b) => Number(b.isHead) - Number(a.isHead) || a.name.localeCompare(b.name)))
-const error = computed(() => active.value === 'branches' ? repository.branchCheckoutError?.message : picker.error.value ?? repository.error?.message)
+const error = computed(() => active.value === 'branches' ? worktreeOpenError.value ?? repository.branchCheckoutError?.message : picker.error.value ?? repository.error?.message)
 function name(path: string): string { return repositoryPathSegment(path) ?? path }
 function occupiedPath(branch: BranchRef): string | null {
   if (branch.isHead) return null
@@ -70,6 +71,7 @@ async function toggle(kind: 'repositories' | 'branches'): Promise<void> {
   top.value = bounds.bottom + geometry.gap
   maxHeight.value = Math.max(0, Math.min(geometry.maximumHeight, window.innerHeight - top.value - geometry.margin))
   query.value = ''
+  worktreeOpenError.value = null
   active.value = kind
   document.addEventListener('pointerdown', outside)
   document.addEventListener('focusin', outside)
@@ -98,10 +100,17 @@ async function openFolder(): Promise<void> {
   close()
   await picker.openRepository()
 }
+async function openOccupiedWorktree(occupied: string): Promise<void> {
+  if (repository.repoPath === null) return
+  worktreeOpenError.value = null
+  const failure = await navigation.openWorktree(repository.repoPath, occupied)
+  if (failure !== null) { worktreeOpenError.value = failure.message; return }
+  close(true)
+}
 async function chooseBranch(branch: BranchRef): Promise<void> {
   if (branchBusy.value) return
   const occupied = occupiedPath(branch)
-  if (occupied !== null) { await openPath(occupied); return }
+  if (occupied !== null) { await openOccupiedWorktree(occupied); return }
   if (branch.isHead) { close(true); return }
   if (await repository.checkoutBranch(branch.fullName)) {
     emit('switched', repository.currentBranch?.targetSha ?? null)

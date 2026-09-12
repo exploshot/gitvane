@@ -1,14 +1,33 @@
+import { isWorktreeState, worktreeError } from '@/composables/useWorktrees'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
+import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { commands } from '@/types/generated/bindings'
+import type { IpcError } from '@/types/generated/bindings'
 
 export function useRepositoryNavigation() {
   const repository = useRepositoryStore()
   const shell = useShellStore()
   const workspace = useWorkspaceStore()
+
+  // see NGG-298: a linked worktree earns its own admission only as a
+  // side effect of a WorktreeState read of its already-admitted parent.
+  async function openWorktree(parentRepoPath: string, worktreePath: string, parent: TabId | null = null): Promise<IpcError | null> {
+    let grant: Awaited<ReturnType<typeof commands.getWorktreeState>>
+    try {
+      grant = await commands.getWorktreeState(parentRepoPath, worktreePath)
+    } catch (reason: unknown) {
+      return worktreeError(reason)
+    }
+    if (grant.status === 'error') return grant.error
+    if (!isWorktreeState(grant.data)) return { code: 'validation', message: WORKTREE_COPY.invalid }
+    await openPath(worktreePath, parent)
+    return null
+  }
 
   async function openPath(path: string, parent: TabId | null = null): Promise<void> {
     const repoPath = canonicalRepositoryPath(path)
@@ -44,5 +63,5 @@ export function useRepositoryNavigation() {
     return successor
   }
 
-  return { openPath, activateTab, closeTab }
+  return { openPath, openWorktree, activateTab, closeTab }
 }

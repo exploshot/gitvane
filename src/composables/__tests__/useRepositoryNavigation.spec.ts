@@ -6,9 +6,21 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord } from '@/stores/workspace'
+import { commands } from '@/types/generated/bindings'
+import type { WorktreeState } from '@/types/generated/bindings'
 
 const SLOW_REPO = '/repos/slow'
 const SECOND_REPO = '/repos/second'
+const PARENT_REPO_PATH = '/repos/parent'
+const LINKED_WORKTREE_PATH = '/Volumes/data/Development/next-git-gui-dashboard-workspace/.claude/worktrees/stash-backend'
+
+function validWorktreeState(): WorktreeState {
+  return {
+    worktree: { path: LINKED_WORKTREE_PATH, branchName: 'wip/stash-backend', headOid: 'a'.repeat(40), locked: false, prunable: false },
+    isCurrent: false,
+    status: { head: 'wip/stash-backend', headSha: 'a'.repeat(40), detached: false, entries: [] },
+  }
+}
 
 beforeEach(() => { setActivePinia(createPinia()) })
 afterEach(() => { vi.restoreAllMocks() })
@@ -362,5 +374,51 @@ describe('child repository tabs', () => {
     expect(workspace.parentTabFor(child)).toBeNull()
     expect(workspace.activeTabId).toBe(child)
     expect(repository.repoPath).toBe(CHILD_REPO)
+  })
+
+  describe('openWorktree', () => {
+    it('grants the linked worktree via getWorktreeState before opening its full path as a tab', async () => {
+      const repository = useRepositoryStore()
+      const workspace = useWorkspaceStore()
+      const worktreeState = vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({ status: 'ok', data: validWorktreeState() })
+      const load = vi.spyOn(repository, 'loadRepository').mockResolvedValue()
+
+      const failure = await useRepositoryNavigation().openWorktree(PARENT_REPO_PATH, LINKED_WORKTREE_PATH)
+
+      expect(failure).toBeNull()
+      expect(worktreeState).toHaveBeenCalledWith(PARENT_REPO_PATH, LINKED_WORKTREE_PATH)
+      const opened = workspace.repositoryTabFor(LINKED_WORKTREE_PATH)
+      expect(opened).not.toBeNull()
+      expect(load).toHaveBeenCalledWith(LINKED_WORKTREE_PATH, opened?.id)
+    })
+
+    it('never opens a tab when the backend refuses the grant', async () => {
+      const workspace = useWorkspaceStore()
+      const repository = useRepositoryStore()
+      vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({
+        status: 'error',
+        error: { code: 'repo', message: 'repository validate_repository_directory failed: No such file or directory (os error 2)' },
+      })
+      const load = vi.spyOn(repository, 'loadRepository')
+
+      const failure = await useRepositoryNavigation().openWorktree(PARENT_REPO_PATH, LINKED_WORKTREE_PATH)
+
+      expect(failure?.message).toContain('validate_repository_directory')
+      expect(load).not.toHaveBeenCalled()
+      expect(workspace.repositoryTabFor(LINKED_WORKTREE_PATH)).toBeNull()
+    })
+
+    it('never opens a tab when the IPC call throws', async () => {
+      const workspace = useWorkspaceStore()
+      const repository = useRepositoryStore()
+      vi.spyOn(commands, 'getWorktreeState').mockRejectedValue(new Error('transport closed'))
+      const load = vi.spyOn(repository, 'loadRepository')
+
+      const failure = await useRepositoryNavigation().openWorktree(PARENT_REPO_PATH, LINKED_WORKTREE_PATH)
+
+      expect(failure?.code).toBe('ipc')
+      expect(load).not.toHaveBeenCalled()
+      expect(workspace.repositoryTabFor(LINKED_WORKTREE_PATH)).toBeNull()
+    })
   })
 })

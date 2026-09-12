@@ -3,7 +3,9 @@ use crate::clone_operation::{CloneOperation, CloneResult};
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 use serde::{Deserialize, Serialize};
+use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
@@ -12,6 +14,8 @@ pub enum RepositoryOperation {
     Mutation(MutationOperation),
     #[cfg(unix)]
     HostClone(CloneOperation),
+    LeaseControl(LeaseControlOperation),
+    WorkerControl(WorkerControlOperation),
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
@@ -20,6 +24,8 @@ pub enum RepositoryResult {
     Mutation(MutationResult),
     #[cfg(unix)]
     HostClone(CloneResult),
+    LeaseControl(LeaseControlResult),
+    WorkerControl(WorkerControlResult),
 }
 impl RpcOperation for RepositoryOperation {
     fn method(&self) -> RpcMethod {
@@ -28,6 +34,8 @@ impl RpcOperation for RepositoryOperation {
             Self::Mutation(operation) => operation.method(),
             #[cfg(unix)]
             Self::HostClone(operation) => operation.method(),
+            Self::LeaseControl(operation) => operation.method(),
+            Self::WorkerControl(operation) => operation.method(),
         }
     }
 }
@@ -47,6 +55,16 @@ impl From<CloneOperation> for RepositoryOperation {
         Self::HostClone(operation)
     }
 }
+impl From<LeaseControlOperation> for RepositoryOperation {
+    fn from(operation: LeaseControlOperation) -> Self {
+        Self::LeaseControl(operation)
+    }
+}
+impl From<WorkerControlOperation> for RepositoryOperation {
+    fn from(operation: WorkerControlOperation) -> Self {
+        Self::WorkerControl(operation)
+    }
+}
 impl RepositoryResult {
     pub fn matches(&self, operation: &RepositoryOperation) -> bool {
         match (self, operation) {
@@ -56,6 +74,12 @@ impl RepositoryResult {
             }
             #[cfg(unix)]
             (Self::HostClone(result), RepositoryOperation::HostClone(operation)) => {
+                result.matches(operation)
+            }
+            (Self::LeaseControl(result), RepositoryOperation::LeaseControl(operation)) => {
+                result.matches(operation)
+            }
+            (Self::WorkerControl(result), RepositoryOperation::WorkerControl(operation)) => {
                 result.matches(operation)
             }
             _ => false,

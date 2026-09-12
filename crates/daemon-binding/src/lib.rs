@@ -703,6 +703,9 @@ impl ReadHandler for DaemonReadBinding {
                 .await
                 .map(RepositoryResult::Mutation),
                 RepositoryOperation::HostClone(_) => Err(refusal(SESSION_REFUSED)),
+                RepositoryOperation::LeaseControl(_) | RepositoryOperation::WorkerControl(_) => {
+                    Err(refusal(SESSION_REFUSED))
+                }
             }
         };
         cancellable(&self.scheduler, &job, method, cancellation, future).await

@@ -446,9 +446,9 @@ impl ReadAuthority {
 fn admission_kind(kind: GitOperationKind) -> GitOperationKind {
     match kind {
         GitOperationKind::IndexedRead => GitOperationKind::IndexedRead,
+        GitOperationKind::Refresh => GitOperationKind::Refresh,
+        GitOperationKind::HeavyRead => GitOperationKind::HeavyRead,
         GitOperationKind::Read
-        | GitOperationKind::Refresh
-        | GitOperationKind::HeavyRead
         | GitOperationKind::BackgroundRead
         | GitOperationKind::Mutation
         | GitOperationKind::TransportMutation => GitOperationKind::Read,

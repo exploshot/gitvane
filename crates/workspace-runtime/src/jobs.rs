@@ -23,6 +23,7 @@ pub enum GitOperationKind {
 }
 
 const READ_CAPACITY: usize = 2;
+const REFRESH_CAPACITY: usize = 2;
 const INDEXED_READ_CAPACITY: usize = 1;
 const HEAVY_READ_CAPACITY: usize = 2;
 const REPOSITORY_READ_CAPACITY: usize = 1;
@@ -54,6 +55,7 @@ impl Default for SchedulerLimits {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ReadClass {
     Ordinary,
+    Refresh,
     Heavy,
 }
 
@@ -72,6 +74,7 @@ struct Inner {
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
     reads: Arc<Semaphore>,
+    refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
     heavy: Arc<Semaphore>,
     background: Arc<Semaphore>,
@@ -189,6 +192,7 @@ impl GitScheduler {
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
                 reads: Arc::new(Semaphore::new(READ_CAPACITY)),
+                refresh: Arc::new(Semaphore::new(REFRESH_CAPACITY)),
                 indexed: Arc::new(Semaphore::new(INDEXED_READ_CAPACITY)),
                 heavy: Arc::new(Semaphore::new(HEAVY_READ_CAPACITY)),
                 background: Arc::new(Semaphore::new(BACKGROUND_READ_CAPACITY)),
@@ -304,7 +308,8 @@ impl GitScheduler {
             None => None,
         };
         let slots = match kind {
-            GitOperationKind::Read | GitOperationKind::Refresh => &self.inner.reads,
+            GitOperationKind::Read => &self.inner.reads,
+            GitOperationKind::Refresh => &self.inner.refresh,
             GitOperationKind::IndexedRead => &self.inner.indexed,
             GitOperationKind::HeavyRead => &self.inner.heavy,
             GitOperationKind::BackgroundRead => &self.inner.background,
@@ -441,7 +446,8 @@ impl GitScheduler {
         state.records.insert(job, Arc::clone(&record));
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match kind {
-            GitOperationKind::Read | GitOperationKind::Refresh => Some(ReadClass::Ordinary),
+            GitOperationKind::Read => Some(ReadClass::Ordinary),
+            GitOperationKind::Refresh => Some(ReadClass::Refresh),
             GitOperationKind::HeavyRead => Some(ReadClass::Heavy),
             _ => None,
         };
@@ -467,6 +473,7 @@ impl GitScheduler {
                 | GitOperationKind::Refresh
         ) {
             match repository {
+                None if kind == GitOperationKind::Refresh => None,
                 None => Some(Arc::clone(&self.inner.legacy_mutation)),
                 Some(path) => {
                     state.repository_slots.retain(|_, slot| slot.strong_count() > 0);

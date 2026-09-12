@@ -456,7 +456,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         </div>
       </GcWorkspaceSection>
 
-      <GcSubtreeSidebarGroup
+      <GcSubtreeSidebarGroup :repo-path="repoPath"
         :subtrees="subtrees" :subtree-state="subtreeState" :subtree-error="subtreeError"
         :is-pull-pending="isSubtreePullPending" :action-error="subtreeActionError" :is-add-pending="isAddSubtreePending"
         @pull="(prefix, remoteUrl, gitRef, squash) => emit('pullSubtree', prefix, remoteUrl, gitRef, squash)"

@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -14,6 +14,7 @@ function mountGroup(overrides: Partial<InstanceType<typeof GcSubtreeSidebarGroup
   return mount(GcSubtreeSidebarGroup, {
     attachTo: document.body,
     props: {
+      repoPath: '/repo',
       subtrees: [] as SubtreeEntry[],
       subtreeState: 'ready' as SubmoduleLoadState,
       subtreeError: null,
@@ -75,17 +76,55 @@ describe('GcSubtreeSidebarGroup', () => {
     expect(document.querySelector(`[data-ui="${NAMESPACE}.add-form"]`)).toBeNull()
   })
 
-  it('emits pull with the validated remote hint, default ref and squash', async () => {
+  it('opens pull options without mutating and preserves an explicit release ref and squash choice', async () => {
     const subtrees = [subtreeEntry({ prefix: 'vendor/lib', remoteHint: 'https://example.test/lib.git' })]
     const wrapper = mountGroup({ subtrees })
-    await wrapper.get(`[data-ui="${NAMESPACE}.row.pull"]`).trigger('click')
+    await hook(wrapper, 'row.pull').trigger('click')
+    expect(wrapper.emitted('pull')).toBeUndefined()
+    const remote = new DOMWrapper(teleportedNode('pull-form.subtree-pull-remote'))
+    const gitRef = new DOMWrapper(teleportedNode('pull-form.subtree-pull-ref'))
+    const squash = new DOMWrapper(teleportedNode('pull-form.subtree-pull-squash'))
+    expect((remote.element as HTMLInputElement).value).toBe('https://example.test/lib.git')
+    await gitRef.setValue('release/1.x')
+    await squash.setValue(true)
+    expect(wrapper.emitted('pull')).toBeUndefined()
+    await new DOMWrapper(teleportedNode('pull-form.subtree-pull-action')).trigger('click')
+    expect(wrapper.emitted('pull')).toEqual([['vendor/lib', 'https://example.test/lib.git', 'release/1.x', true]])
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.pull-form.subtree"]`)).toBeNull()
+  })
+
+  it('cancels pull options without emitting a mutation', async () => {
+    const wrapper = mountGroup({ subtrees: [subtreeEntry()] })
+    await hook(wrapper, 'row.pull').trigger('click')
+    const dialog = teleportedNode('pull-form.subtree').closest('[role="dialog"]')
+    if (dialog === null) throw new Error('Expected the pull dialog')
+    await new DOMWrapper(dialog).get('[data-modal-close]').trigger('click')
+    expect(wrapper.emitted('pull')).toBeUndefined()
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.pull-form.subtree"]`)).toBeNull()
+  })
+
+  it('allows entering a missing remote hint before confirming a pull', async () => {
+    const wrapper = mountGroup({ subtrees: [subtreeEntry({ prefix: 'vendor/lib', remoteHint: null })] })
+    await hook(wrapper, 'row.pull').trigger('click')
+    const action = new DOMWrapper(teleportedNode('pull-form.subtree-pull-action'))
+    await action.trigger('click')
+    expect(wrapper.emitted('pull')).toBeUndefined()
+    expect(teleportedNode('pull-form.subtree-pull-validation-error').textContent).toBe(SUBMODULE_COPY.addSubtreeUrlRequired)
+    await new DOMWrapper(teleportedNode('pull-form.subtree-pull-remote')).setValue('https://example.test/lib.git')
+    await action.trigger('click')
     expect(wrapper.emitted('pull')).toEqual([['vendor/lib', 'https://example.test/lib.git', SUBTREE_DEFAULT_REF, false]])
   })
 
-  it('disables the pull action when the remote hint is missing', () => {
-    const subtrees = [subtreeEntry({ prefix: 'vendor/lib', remoteHint: null })]
-    const wrapper = mountGroup({ subtrees })
-    expect(wrapper.get(`[data-ui="${NAMESPACE}.row.pull"]`).attributes('disabled')).toBeDefined()
+  it.each(['repository', 'entry'] as const)('invalidates open options when the %s changes', async change => {
+    const original = subtreeEntry({ prefix: 'vendor/lib', remoteHint: 'https://example.test/lib.git' })
+    const wrapper = mountGroup({ subtrees: [original] })
+    await hook(wrapper, 'row.pull').trigger('click')
+    const staleAction = new DOMWrapper(teleportedNode('pull-form.subtree-pull-action'))
+    if (change === 'repository') await wrapper.setProps({ repoPath: '/other-repo' })
+    else await wrapper.setProps({ subtrees: [{ ...original, lastSyncCommit: 'f'.repeat(40) }] })
+    expect(document.querySelector(`[data-ui="${NAMESPACE}.pull-form.subtree"]`)).toBeNull()
+    await staleAction.trigger('click')
+    expect(wrapper.emitted('pull')).toBeUndefined()
   })
 
   it('disables the pull action while a pull is already pending for that prefix', () => {

@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcAddSubtreeForm from '@/components/molecules/GcAddSubtreeForm.vue'
-import { validateSubtreeRemoteUrl } from '@/composables/useSubmodules'
+import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
-import { SUBMODULE_COPY, SUBTREE_DEFAULT_REF } from '@/constants/submodules'
+import { SUBMODULE_COPY } from '@/constants/submodules'
 import type { IpcError, SubtreeEntry } from '@/types/generated/bindings'
 
 const props = defineProps<{
+  repoPath: string | null
   subtrees: SubtreeEntry[]
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
@@ -28,6 +29,8 @@ const NAMESPACE = 'explorer-subtrees'
 const open = ref(false)
 const modalOpen = ref(false)
 const addForm = ref<InstanceType<typeof GcAddSubtreeForm> | null>(null)
+const pullEntry = shallowRef<SubtreeEntry | null>(null)
+const pullRepoPath = ref<string | null>(null)
 const count = computed(() => props.subtrees.length)
 
 function toggleOpen(): void { open.value = !open.value }
@@ -37,14 +40,27 @@ function submitAdd(prefix: string, remoteUrl: string, gitRef: string, squash: bo
   emit('add', prefix, remoteUrl, gitRef, squash)
   closeModal()
 }
-function pullableRemoteUrl(entry: SubtreeEntry): string | null {
-  return entry.remoteHint !== null && validateSubtreeRemoteUrl(entry.remoteHint) === null ? entry.remoteHint : null
+function closePull(): void { pullEntry.value = null; pullRepoPath.value = null }
+function pullIsCurrent(): boolean {
+  const selected = pullEntry.value
+  return selected !== null && props.repoPath !== null && props.repoPath === pullRepoPath.value
+    && props.subtrees.some(entry => entry.prefix === selected.prefix && entry.lastSyncCommit === selected.lastSyncCommit
+      && entry.splitCommit === selected.splitCommit && entry.mainlineCommit === selected.mainlineCommit
+      && entry.remoteHint === selected.remoteHint)
 }
-function pull(entry: SubtreeEntry): void {
-  const remoteUrl = pullableRemoteUrl(entry)
-  if (remoteUrl === null) return
-  emit('pull', entry.prefix, remoteUrl, SUBTREE_DEFAULT_REF, false)
+function requestPull(entry: SubtreeEntry): void {
+  if (props.repoPath === null || props.isPullPending(entry.prefix)) return
+  pullEntry.value = { ...entry }
+  pullRepoPath.value = props.repoPath
 }
+function confirmPull(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): void {
+  if (!pullIsCurrent() || pullEntry.value?.prefix !== prefix || props.isPullPending(prefix)) return
+  emit('pull', prefix, remoteUrl, gitRef, squash)
+  closePull()
+}
+watch([() => props.repoPath, () => props.subtrees], () => {
+  if (!pullIsCurrent()) closePull()
+}, { deep: true, flush: 'sync' })
 function hoverDetail(entry: SubtreeEntry): string {
   return `${SUBMODULE_COPY.subtreeSplit}: ${entry.splitCommit ?? SUBMODULE_COPY.subtreeNone} · ${SUBMODULE_COPY.subtreeLastSync}: ${entry.lastSyncCommit}`
 }
@@ -66,10 +82,15 @@ function hoverDetail(entry: SubtreeEntry): string {
       <p v-else-if="subtrees.length === 0" :data-ui="`${NAMESPACE}.empty`" class="subtree-group-note">{{ SUBMODULE_COPY.subtreesSidebarEmpty }}</p>
       <div v-for="entry in subtrees" :key="entry.prefix" :data-ui="`${NAMESPACE}.row`" class="subtree-group-row" :title="hoverDetail(entry)">
         <span :data-ui="`${NAMESPACE}.row.prefix`" class="subtree-group-row-prefix">{{ entry.prefix }}</span>
-        <GcButton :data-ui="`${NAMESPACE}.row.pull`" :disabled="isPullPending(entry.prefix) || pullableRemoteUrl(entry) === null" @click="pull(entry)">{{ SUBMODULE_COPY.subtreePull }}</GcButton>
+        <GcButton :data-ui="`${NAMESPACE}.row.pull`" :disabled="isPullPending(entry.prefix) || repoPath === null" @click="requestPull(entry)">{{ SUBMODULE_COPY.subtreePull }}</GcButton>
       </div>
       <p v-if="actionError" role="alert" :data-ui="`${NAMESPACE}.action-error`" class="subtree-group-note text-red">{{ actionError.message }}</p>
     </div>
+    <GcModal :open="pullEntry !== null" :title="SUBMODULE_COPY.subtreePull" @close="closePull">
+      <GcSubtreeList v-if="pullEntry" :namespace="`${NAMESPACE}.pull-form`" :repo-path="pullRepoPath"
+        :subtrees="[pullEntry]" subtree-state="ready" :subtree-error="null" :is-pull-pending="isPullPending"
+        :action-error="actionError" @pull="confirmPull" />
+    </GcModal>
     <GcModal :open="modalOpen" :title="SUBMODULE_COPY.addSubtreeHeading" role="dialog" @close="closeModal">
       <GcAddSubtreeForm ref="addForm" :namespace="`${NAMESPACE}.add-form`" :pending="isAddPending" @submit="submitAdd" />
     </GcModal>

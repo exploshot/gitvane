@@ -102,7 +102,7 @@ impl RemoteWindow {
         if self.closed.load(Ordering::Acquire) {
             return Err(transport(REGISTRY_CLOSED));
         }
-        self.outputs.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.subscribe(send)
+        self.outputs.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.subscribe_channel(send)
     }
     fn acknowledge_output(&self, subscription: u64, delivered: u64) -> shared_errors::Result<()> {
         let mut outputs = self.outputs.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;

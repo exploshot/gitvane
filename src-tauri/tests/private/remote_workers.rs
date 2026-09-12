@@ -1,4 +1,6 @@
-use super::routing::{break_lease, launch_worker, list_leases, list_worker_profiles, RemoteRoute};
+use super::routing::{
+    break_remote_lease, launch_worker, list_leases, list_worker_profiles, RemoteRoute,
+};
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
 use super::tests::{service_connector_with, service_window, Handler, ServiceFixture};
 use super::workers::{
@@ -11,7 +13,7 @@ use providers_remote::{
     worker_frame_channel, InvalidationReceiver, ReadHandler, TerminalReceipt, WorkerFrameReceiver,
     WorkerFrameSink,
 };
-use shared_errors::Result as BackendResult;
+use shared_errors::{Error, RemoteConnectError, Result as BackendResult};
 use shared_types::endpoint::REMOTE_SCHEME;
 use shared_types::remote_catalog::RepositoryGrants;
 use shared_types::remote_connect::decode_remote_connect_intent;
@@ -20,6 +22,7 @@ use shared_types::remote_protocol::{RemoteSessionId, RequestId, RpcRequest, Serv
 use shared_types::remote_workers::{
     WorkerControlResult, WorkerOutcome, WorkerOutputText, WorkerOutputUpdate, WorkerProfile,
     WorkerProfileId, WorkerProfileLabel, WorkerProfileList, WorkerStream, WorkerTaskInput,
+    WORKER_OUTPUT_UNREGISTERED_LEASE,
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::sync::atomic::AtomicUsize;
@@ -65,6 +68,10 @@ const SUBSCRIPTION_SUPERSEDED: &str = "remote worker output subscription superse
 const SUBSCRIPTION_UNACKNOWLEDGED: &str = "remote worker output still unacknowledged";
 const ACKNOWLEDGEMENT_OUT_OF_RANGE: &str = "remote worker output acknowledgement out of range";
 const CHANNEL_REFUSED: &str = "fixture channel refused the output";
+const ABRUPT_PEER_CLOSE: &str = "unsupported or failed WebSocket frame";
+const PEER_CLOSED_DURING_WRITE: &str = "socket closed during write";
+const INVALIDATION_DISCONTINUITY: &str =
+    "invalidation connection ended; resynchronization required";
 const SYNTHETIC_ENDPOINT: &str = "ngg-remote://fixture/synthetic";
 const SYNTHETIC_SESSION: &str = "synthetic-session";
 const SYNTHETIC_INCARNATION: &str = "synthetic-incarnation";
@@ -487,11 +494,92 @@ impl Harness {
     fn outputs(&self) -> Vec<RemoteWorkerOutputEvent> {
         self.outputs.lock().unwrap().clone()
     }
-    async fn finish(self) {
-        self.service.shutdown().await.unwrap();
+    async fn cleanup(self) -> (ConnectResult<()>, Vec<BackendResult<()>>) {
+        let result = self.service.shutdown().await;
+        assert!(!self.fixtures.is_empty());
+        let mut peers = Vec::new();
         for fixture in self.fixtures {
-            fixture.joined().await;
+            peers.push(fixture.joined_result().await);
         }
+        (result, peers)
+    }
+    async fn finish(self) {
+        let (result, peers) = self.cleanup().await;
+        result.unwrap();
+        for peer in peers {
+            peer.unwrap();
+        }
+    }
+}
+
+fn assert_channel_refusal(error: &RemoteConnectError) {
+    fn is_channel_refused(err: &RemoteConnectError) -> bool {
+        matches!(
+            err,
+            RemoteConnectError::Protocol(Error::RemoteTransport { reason: CHANNEL_REFUSED })
+        )
+    }
+    fn is_invalidation_discontinuity(err: &RemoteConnectError) -> bool {
+        matches!(
+            err,
+            RemoteConnectError::Protocol(Error::RemoteTransport {
+                reason: INVALIDATION_DISCONTINUITY,
+            })
+        )
+    }
+
+    match error {
+        err if is_channel_refused(err) => {}
+        RemoteConnectError::CleanupFailed { primary, cleanup } => {
+            let primary_refused = is_channel_refused(primary);
+            let cleanup_refused = is_channel_refused(cleanup);
+            assert!(
+                primary_refused || cleanup_refused,
+                "expected CHANNEL_REFUSED in CleanupFailed, got {error:?}"
+            );
+            let other = if primary_refused { cleanup } else { primary };
+            assert!(
+                is_invalidation_discontinuity(other),
+                "unrelated failure during cleanup: {other:?}"
+            );
+        }
+        other => panic!("expected channel refusal, got {other:?}"),
+    }
+}
+
+fn assert_unregistered_output_refusal(error: &RemoteConnectError) {
+    fn is_unregistered_lease_refusal(err: &RemoteConnectError) -> bool {
+        matches!(
+            err,
+            RemoteConnectError::Protocol(Error::Validation { reason })
+                if reason == WORKER_OUTPUT_UNREGISTERED_LEASE
+        )
+    }
+    fn is_invalidation_discontinuity(err: &RemoteConnectError) -> bool {
+        matches!(
+            err,
+            RemoteConnectError::Protocol(Error::RemoteTransport {
+                reason: INVALIDATION_DISCONTINUITY,
+            })
+        )
+    }
+
+    match error {
+        err if is_unregistered_lease_refusal(err) => {}
+        RemoteConnectError::CleanupFailed { primary, cleanup } => {
+            let primary_refused = is_unregistered_lease_refusal(primary);
+            let cleanup_refused = is_unregistered_lease_refusal(cleanup);
+            assert!(
+                primary_refused || cleanup_refused,
+                "expected unregistered refusal in CleanupFailed, got {error:?}"
+            );
+            let other = if primary_refused { cleanup } else { primary };
+            assert!(
+                is_invalidation_discontinuity(other),
+                "unrelated failure during cleanup: {other:?}"
+            );
+        }
+        other => panic!("expected unregistered output refusal, got {other:?}"),
     }
 }
 
@@ -605,7 +693,7 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
     for (route, expected) in &refusals {
         assert_eq!(&list_worker_profiles(*route, endpoint).await.unwrap_err(), expected);
         assert_eq!(&launch(*route, endpoint).await.unwrap_err(), expected);
-        let error = break_lease(*route, endpoint, LEASE_ID.to_owned()).await.unwrap_err();
+        let error = break_remote_lease(*route, endpoint, LEASE_ID.to_owned()).await.unwrap_err();
         assert_eq!(&error, expected);
     }
 
@@ -615,13 +703,14 @@ async fn unknown_foreign_and_local_callers_cannot_list_launch_or_break() {
     let refused = transport_error(LOCAL_ENDPOINT);
     assert_eq!(list_worker_profiles(route, &local).await.unwrap_err(), refused);
     assert_eq!(launch(route, &local).await.unwrap_err(), refused);
-    assert_eq!(break_lease(route, &local, LEASE_ID.to_owned()).await.unwrap_err(), refused);
+    let refused_break = break_remote_lease(route, &local, LEASE_ID.to_owned()).await.unwrap_err();
+    assert_eq!(refused_break, refused);
 
     let blank = IpcError::from(WorkerTaskInput::try_from(BLANK_INPUT.to_owned()).unwrap_err());
     assert_eq!(launch_with(route, endpoint, BLANK_INPUT).await.unwrap_err(), blank);
     let malformed = RemoteLeaseId::try_from(MALFORMED_LEASE.to_owned()).unwrap_err();
     let malformed = IpcError::from(malformed);
-    let error = break_lease(route, endpoint, MALFORMED_LEASE.to_owned()).await.unwrap_err();
+    let error = break_remote_lease(route, endpoint, MALFORMED_LEASE.to_owned()).await.unwrap_err();
     assert_eq!(error, malformed);
     assert!(harness.script.observed().is_empty(), "{:?}", harness.script.observed());
 
@@ -760,7 +849,7 @@ async fn break_acknowledgement_leaves_the_lease_listed_until_the_host_releases_i
     let endpoint = harness.endpoint.as_str();
 
     assert_eq!(list_leases(route, endpoint).await.unwrap(), [lease(AgentLeaseStatus::Active)]);
-    break_lease(route, endpoint, LEASE_ID.to_owned()).await.unwrap();
+    break_remote_lease(route, endpoint, LEASE_ID.to_owned()).await.unwrap();
     let listed = list_leases(route, endpoint).await.unwrap();
     assert_eq!(listed.len(), 1, "a requested break must not release the lease");
     assert_eq!(listed, [lease(AgentLeaseStatus::Draining)]);
@@ -820,7 +909,20 @@ async fn unregistered_output_is_refused_and_retires_the_session() {
     retired(route, endpoint).await;
     assert!(harness.outputs().is_empty(), "{:?}", harness.outputs());
     assert_eq!(script.launches(), 0);
-    harness.finish().await;
+    let (result, peers) = harness.cleanup().await;
+    assert_unregistered_output_refusal(&result.unwrap_err());
+    assert_eq!(peers.len(), 1);
+    assert!(
+        matches!(
+            &peers[0],
+            Ok(())
+                | Err(Error::RemoteTransport {
+                    reason: ABRUPT_PEER_CLOSE | PEER_CLOSED_DURING_WRITE,
+                })
+        ),
+        "expected peer teardown after the exact client refusal, got {:?}",
+        peers[0]
+    );
 }
 
 #[tokio::test]
@@ -945,7 +1047,12 @@ async fn failed_channel_send_clears_the_subscriber_and_retires_the_session() {
     harness.subscribe();
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     assert_eq!(harness.script.launches(), 1, "expected vs actual host launches");
-    harness.finish().await;
+    let (result, peers) = harness.cleanup().await;
+    assert_channel_refusal(&result.unwrap_err());
+    assert_eq!(peers.len(), 1);
+    for peer in peers {
+        peer.unwrap();
+    }
 }
 
 fn owner_error<T: std::fmt::Debug>(result: BackendResult<T>) -> IpcError {
@@ -962,7 +1069,7 @@ fn output_owner_stops_at_the_unacknowledged_limit() {
     let outputs = Outputs::default();
     let mut owner = OutputOwner::default();
     assert_eq!(owner_error(owner.ready()), transport_error(SUBSCRIBER_MISSING));
-    let subscription = owner.subscribe(capture(&outputs)).unwrap();
+    let subscription = owner.subscribe_channel(capture(&outputs)).unwrap();
     owner.ready().unwrap();
 
     filled(&mut owner, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS);
@@ -980,19 +1087,19 @@ fn output_owner_stops_at_the_unacknowledged_limit() {
 fn resubscribing_after_a_full_window_is_refused_until_it_is_acknowledged() {
     let (first_outputs, second_outputs) = (Outputs::default(), Outputs::default());
     let mut owner = OutputOwner::default();
-    let first = owner.subscribe(capture(&first_outputs)).unwrap();
+    let first = owner.subscribe_channel(capture(&first_outputs)).unwrap();
     filled(&mut owner, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS);
     assert_eq!(delivered(&first_outputs), MAX_UNACKNOWLEDGED_WORKER_OUTPUTS as usize);
 
-    let queued = owner_error(owner.subscribe(capture(&second_outputs)));
+    let queued = owner_error(owner.subscribe_channel(capture(&second_outputs)));
     assert_eq!(queued, transport_error(SUBSCRIPTION_UNACKNOWLEDGED));
     owner.acknowledge(first.id, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS - 1).unwrap();
-    let partial = owner_error(owner.subscribe(capture(&second_outputs)));
+    let partial = owner_error(owner.subscribe_channel(capture(&second_outputs)));
     assert_eq!(partial, transport_error(SUBSCRIPTION_UNACKNOWLEDGED));
     owner.ready().unwrap();
     owner.acknowledge(first.id, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS).unwrap();
 
-    let second = owner.subscribe(capture(&second_outputs)).unwrap();
+    let second = owner.subscribe_channel(capture(&second_outputs)).unwrap();
     assert_ne!(second.id, first.id);
     assert_eq!(Arc::strong_count(&first_outputs), 1, "the replaced channel must be dropped");
     let late = owner_error(owner.acknowledge(first.id, MAX_UNACKNOWLEDGED_WORKER_OUTPUTS));
@@ -1006,7 +1113,7 @@ fn resubscribing_after_a_full_window_is_refused_until_it_is_acknowledged() {
 fn acknowledgements_stay_within_what_was_sent_and_never_regress() {
     let outputs = Outputs::default();
     let mut owner = OutputOwner::default();
-    let subscription = owner.subscribe(capture(&outputs)).unwrap();
+    let subscription = owner.subscribe_channel(capture(&outputs)).unwrap();
     filled(&mut owner, 2);
     assert_eq!(delivered(&outputs), 2);
 
@@ -1022,12 +1129,12 @@ fn acknowledgements_stay_within_what_was_sent_and_never_regress() {
 fn a_closed_owner_drops_its_channel_and_refuses_subscriptions() {
     let outputs = Outputs::default();
     let mut owner = OutputOwner::default();
-    owner.subscribe(capture(&outputs)).unwrap();
+    owner.subscribe_channel(capture(&outputs)).unwrap();
     assert_eq!(Arc::strong_count(&outputs), 2);
     owner.close();
     assert_eq!(Arc::strong_count(&outputs), 1, "closing must drop the channel");
     assert_eq!(owner_error(owner.ready()), transport_error(REGISTRY_CLOSED));
-    let reopened = owner_error(owner.subscribe(capture(&outputs)));
+    let reopened = owner_error(owner.subscribe_channel(capture(&outputs)));
     assert_eq!(reopened, transport_error(REGISTRY_CLOSED));
     assert!(owner.deliver(output_event(0)).is_err());
     assert_eq!(delivered(&outputs), 0);

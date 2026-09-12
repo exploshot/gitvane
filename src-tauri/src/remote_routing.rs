@@ -149,7 +149,7 @@ pub(crate) async fn list_leases(
     }
 }
 
-pub(crate) async fn break_lease(
+pub(crate) async fn break_remote_lease(
     route: Option<RemoteRoute<'_>>,
     repo_path: &str,
     lease_id: String,

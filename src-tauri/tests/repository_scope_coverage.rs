@@ -46,6 +46,22 @@ const REMOTE_ROUTED_DISPATCH_SITES: [(&str, &str); 3] = [
     ("run_repository_transport", "repository_transport"),
 ];
 
+// see NGG-243 / NGG-21: (command, remote_routing helper, control variant,
+// RemoteRoute request method, has a local branch)
+const REMOTE_CONTROL_COMMANDS: [(&str, &str, &str, &str, bool); 4] = [
+    ("list_agent_worktree_leases", "list_leases", "List", "request", true),
+    ("break_agent_worktree_lease", "break_remote_lease", "Break", "request", true),
+    ("list_remote_worker_profiles", "list_worker_profiles", "ListProfiles", "request", false),
+    ("launch_remote_worker", "launch_worker", "Launch", "request_bound", false),
+];
+const REMOTE_ROUTING_SOURCE: &str = "src/remote_routing.rs";
+const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
+const IPC_COMMAND_MODULE: &str = "src/ipc/mod.rs";
+const LOCAL_LEASE_BREAK_HELPER: &str = "break_local_agent_worktree_lease";
+const ROUTE_STATE_ARGUMENTS: [&str; 3] = ["window", "remote", "windows"];
+const CONTROL_OPERATION_SUFFIX: &str = "ControlOperation";
+const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
+
 const REGISTERED_COMMAND_FLOOR: usize = 108;
 const SCOPED_COMMAND_FLOOR: usize = 61;
 const READ_REGISTRY_COMMANDS: usize = 28;
@@ -885,6 +901,11 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
          this test is no longer reading signatures"
     );
 
+    let remote_control = verified_remote_control_commands();
+    assert_eq!(remote_control.len(), REMOTE_CONTROL_COMMANDS.len());
+    assert!(remote_control.iter().all(|name| scoped.contains(name)));
+    dispatched.extend(remote_control);
+
     let unscoped: Vec<&String> = scoped.difference(&dispatched).collect();
     assert!(
         unscoped.is_empty(),
@@ -1093,16 +1114,20 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
          session grant check does not cover"
     );
 
-    for helper in engine_helper_names() {
-        let defined = library.definitions.get(&helper);
-        assert_eq!(
-            defined,
-            Some(&1),
-            "`{helper}` reaches {GIT_ENGINE} and is defined {defined:?} times in the library; this \
-             test recognises calls to it by name, so an ambiguous or absent name means the audit \
-             can no longer tell a chokepoint bypass from an unrelated call"
-        );
-    }
+    let helpers = engine_helper_names();
+    assert_eq!(helpers.len(), library.sites.len(), "every engine site must have a distinct helper");
+    let ambiguous: Vec<_> = helpers
+        .iter()
+        .filter_map(|helper| {
+            let defined = library.definitions.get(helper).copied();
+            (defined != Some(1)).then_some((helper, defined))
+        })
+        .collect();
+    assert!(
+        ambiguous.is_empty(),
+        "these engine-reaching helpers are ambiguous or absent: {ambiguous:?}; this audit \
+         recognises calls by name and requires exactly one definition for every helper"
+    );
 }
 
 fn match_scrutinee_call_name(expr: &Expr) -> Option<String> {
@@ -1899,38 +1924,116 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
         .collect();
     assert_eq!(variants.len(), 3, "transport registry must contain the reviewed transport family");
     assert!(matches!(functions["dispatch_transport"].vis, syn::Visibility::Inherited));
-    let mut execute = OrderedReadCalls::default();
-    execute.visit_block(&functions["execute_guarded_transport"].block);
-    let mut scheduled = ScheduledReadClosures::default();
-    scheduled.visit_block(&functions["execute_guarded_transport"].block);
-    assert_eq!(scheduled.bodies.len(), 2);
+    let mut local_guard = OrderedReadCalls::default();
+    local_guard.visit_block(&functions["execute_guarded_transport"].block);
+    let mut scheduled_admission = ScheduledReadClosures::default();
+    scheduled_admission.visit_block(&functions["execute_guarded_transport"].block);
+    assert_eq!(scheduled_admission.bodies.len(), 1);
+
+    let mut scheduled_execution = ScheduledReadClosures::default();
+    scheduled_execution.visit_block(&functions["execute_admitted_guarded_transport"].block);
+    assert_eq!(scheduled_execution.bodies.len(), 1);
+    assert_eq!(scheduled_admission.bodies.len() + scheduled_execution.bodies.len(), 2);
+
     let mut admission = OrderedReadCalls::default();
-    admission.visit_expr(&scheduled.bodies[0]);
+    admission.visit_expr(&scheduled_admission.bodies[0]);
     assert!(admission.calls.iter().any(|call| call == "admit"));
     assert!(!admission.calls.iter().any(|call| call == "dispatch_transport"));
-    let mut execution = OrderedReadCalls::default();
-    execution.visit_expr(&scheduled.bodies[1]);
-    assert!(
-        execution.calls.iter().position(|call| call == "validate_repository_admission").unwrap()
-            < execution.calls.iter().position(|call| call == "dispatch_transport").unwrap()
+
+    let guard_pos = |name| local_guard.calls.iter().position(|call| call == name).unwrap();
+    assert!(guard_pos("admit") < guard_pos("execute_admitted_guarded_transport"));
+    assert!(guard_pos("admit") < guard_pos("new"));
+    assert_eq!(
+        local_guard
+            .calls
+            .iter()
+            .filter(|call| *call == "execute_admitted_guarded_transport")
+            .count(),
+        1
     );
-    let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
-    assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
-    assert!(position("admit") < position("validate_repository_admission"));
-    assert!(position("validate_repository_admission") < position("dispatch_transport"));
-    assert!(position("checkpoint") < position("dispatch_transport"));
+
+    #[derive(Default)]
+    struct AuthorityScan {
+        delegations: Vec<syn::ExprCall>,
+    }
+    impl<'ast> Visit<'ast> for AuthorityScan {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if matches!(call.func.as_ref(), Expr::Path(path)
+                if path.path.is_ident("execute_admitted_guarded_transport"))
+            {
+                self.delegations.push(call.clone());
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+    fn call_path(call: &syn::ExprCall) -> Vec<String> {
+        let Expr::Path(path) = call.func.as_ref() else {
+            panic!("expected a named authority constructor");
+        };
+        path.path.segments.iter().map(|segment| segment.ident.to_string()).collect()
+    }
+    let mut authority_scan = AuthorityScan::default();
+    authority_scan.visit_block(&functions["execute_guarded_transport"].block);
+    assert_eq!(authority_scan.delegations.len(), 1);
+    let delegation = &authority_scan.delegations[0];
+    let Expr::Call(authority) = delegation.args.first().unwrap() else {
+        panic!("delegated transport must receive the constructed authority");
+    };
+    assert_eq!(call_path(authority), ["TransportAuthority", "new"]);
+    assert_eq!(authority.args.len(), 3);
+    assert!(matches!(&authority.args[0], Expr::Path(path) if path.path.is_ident("scope")));
+    assert!(matches!(&authority.args[2], Expr::Path(path) if path.path.is_ident("credentials")));
+    let Expr::Call(shared_admission) = &authority.args[1] else {
+        panic!("authority must share the original admission");
+    };
+    assert_eq!(call_path(shared_admission), ["Arc", "new"]);
+    assert_eq!(shared_admission.args.len(), 1);
+    let Expr::Field(original_admission) = &shared_admission.args[0] else {
+        panic!("authority must retain the admitted repository capability");
+    };
+    assert!(matches!(original_admission.base.as_ref(), Expr::Path(path)
+        if path.path.is_ident("admitted")));
+    assert!(
+        matches!(&original_admission.member, syn::Member::Named(member) if member == "admission")
+    );
+
+    let authority_param =
+        functions["execute_admitted_guarded_transport"].sig.inputs.iter().any(|arg| match arg {
+            FnArg::Typed(pat) => match pat.ty.as_ref() {
+                Type::Path(p) => {
+                    p.path.segments.last().map(|s| s.ident == "TransportAuthority").unwrap_or(false)
+                }
+                _ => false,
+            },
+            _ => false,
+        });
+    assert!(authority_param);
+
+    let mut execution = OrderedReadCalls::default();
+    execution.visit_expr(&scheduled_execution.bodies[0]);
+    let execution_pos = |name| execution.calls.iter().position(|call| call == name).unwrap();
+    assert!(execution_pos("validate_repository_admission") < execution_pos("dispatch_transport"));
+    assert!(execution_pos("validate_repository_admission") < execution_pos("acquire"));
+    assert!(execution_pos("checkpoint") < execution_pos("dispatch_transport"));
+    assert!(execution_pos("checkpoint") < execution_pos("acquire"));
+    assert!(execution_pos("external_checkpoint") < execution_pos("acquire"));
+    assert!(execution_pos("acquire") < execution_pos("dispatch_transport"));
+    assert!(!execution.calls.iter().any(|call| call == "admit"));
+
+    let mut admitted_calls = OrderedReadCalls::default();
+    admitted_calls.visit_block(&functions["execute_admitted_guarded_transport"].block);
+    assert!(!admitted_calls.calls.iter().any(|call| call == "admit"));
+
     for (name, function) in &functions {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&function.block);
         if calls.calls.iter().any(|call| call == "dispatch_transport") {
-            assert!(matches!(name.as_str(), "execute_transport" | "execute_guarded_transport"));
+            assert!(matches!(
+                name.as_str(),
+                "execute_transport" | "execute_admitted_guarded_transport"
+            ));
         }
     }
-    assert!(execution.calls.iter().any(|call| call == "acquire"));
-    assert!(
-        execution.calls.iter().position(|call| call == "acquire").unwrap()
-            < execution.calls.iter().position(|call| call == "dispatch_transport").unwrap()
-    );
     let dispatch = parse("src/ipc/dispatch.rs");
     let function = dispatch
         .items
@@ -2012,4 +2115,391 @@ fn admitted_history_capture_is_fenced_before_private_worker_start() {
         methods.iter().filter(|method| method.sig.ident == "start_snapshot").collect();
     assert_eq!(workers.len(), 1);
     assert!(matches!(workers[0].vis, syn::Visibility::Inherited));
+}
+
+fn is_ident(expr: &Expr, name: &str) -> bool {
+    bound_identifier_name(expr).as_deref() == Some(name)
+}
+
+fn is_reference_to(expr: &Expr, name: &str) -> bool {
+    matches!(expr, Expr::Reference(reference) if is_ident(&reference.expr, name))
+}
+
+fn field_chain(expr: &Expr) -> Vec<String> {
+    match expr {
+        Expr::Path(path) => path.path.segments.iter().map(|s| s.ident.to_string()).collect(),
+        Expr::Field(field) => {
+            let mut chain = field_chain(&field.base);
+            chain.push(match &field.member {
+                syn::Member::Named(name) => name.to_string(),
+                syn::Member::Unnamed(index) => index.index.to_string(),
+            });
+            chain
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn is_route_constructor(call: &syn::ExprCall) -> bool {
+    is_ident(&call.func, "route")
+        && call.args.len() == ROUTE_STATE_ARGUMENTS.len()
+        && call.args.iter().zip(ROUTE_STATE_ARGUMENTS).all(|(a, name)| is_reference_to(a, name))
+}
+
+#[derive(Default)]
+struct RemoteControlCalls {
+    qualified: Vec<syn::ExprCall>,
+    requests: Vec<syn::ExprMethodCall>,
+    control_variants: BTreeSet<String>,
+    idents: BTreeSet<String>,
+    foreign_route_bindings: usize,
+}
+impl<'ast> Visit<'ast> for RemoteControlCalls {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if matches!(call.func.as_ref(), Expr::Path(p) if p.path.segments.len() == 2
+            && p.path.segments[0].ident == REMOTE_ROUTING_MODULE)
+        {
+            self.qualified.push(call.clone());
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if REQUEST_METHODS.iter().any(|name| call.method == name) {
+            self.requests.push(call.clone());
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let parts: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        if parts.len() == 2 && parts[0].ends_with(CONTROL_OPERATION_SUFFIX) {
+            self.control_variants.insert(parts[1].clone());
+        }
+        if parts.len() == 1 {
+            self.idents.insert(parts[0].clone());
+        }
+        syn::visit::visit_path(self, path);
+    }
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        let constructed = local.init.as_ref().is_some_and(
+            |init| matches!(init.expr.as_ref(), Expr::Call(call) if is_route_constructor(call)),
+        );
+        if bound_variable_name(&local.pat).as_deref() == Some("route") && !constructed {
+            self.foreign_route_bindings += 1;
+        }
+        syn::visit::visit_local(self, local);
+    }
+}
+
+fn typed_parameter_names(signature: &Signature) -> Vec<String> {
+    signature
+        .inputs
+        .iter()
+        .filter_map(|input| match input {
+            FnArg::Typed(typed) => bound_variable_name(&typed.pat),
+            FnArg::Receiver(_) => None,
+        })
+        .collect()
+}
+
+fn first_local_init<'a>(block: &'a Block, name: &str) -> Option<&'a Expr> {
+    match block.stmts.first() {
+        Some(syn::Stmt::Local(local))
+            if bound_variable_name(&local.pat).as_deref() == Some(name) =>
+        {
+            local.init.as_ref().map(|init| init.expr.as_ref())
+        }
+        _ => None,
+    }
+}
+
+fn verify_remote_control_command(
+    signature: &Signature,
+    block: &Block,
+    (command, helper, _, _, local_branch): (&str, &str, &str, &str, bool),
+) -> Result<(), String> {
+    let parameters = typed_parameter_names(signature);
+    let forwarded: Vec<&String> = parameters
+        .iter()
+        .filter(|p| *p != REPOSITORY_PATH_PARAMETER && !ROUTE_STATE_ARGUMENTS.contains(&p.as_str()))
+        .collect();
+    let mut scan = RemoteControlCalls::default();
+    scan.visit_block(block);
+    let named: Vec<&syn::ExprCall> =
+        scan.qualified.iter().filter(|c| called_name(&c.func).as_deref() == Some(helper)).collect();
+    let [call] = named.as_slice() else {
+        return Err(format!("{command} must call {REMOTE_ROUTING_MODULE}::{helper} exactly once"));
+    };
+    let call = *call;
+    let same_arguments = call.args.len() == 2 + forwarded.len()
+        && call.args.iter().skip(2).zip(&forwarded).all(|(a, p)| is_ident(a, p));
+    if !same_arguments {
+        return Err(format!("{command} must forward its own arguments unchanged to {helper}"));
+    }
+    let routed = match &call.args[0] {
+        Expr::Call(constructor) => is_route_constructor(constructor),
+        other => is_ident(other, "route") && scan.foreign_route_bindings == 0,
+    };
+    if !routed || !is_reference_to(&call.args[1], REPOSITORY_PATH_PARAMETER) {
+        return Err(format!("{command} must hand its own window route and repo_path to {helper}"));
+    }
+    if !local_branch {
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(block);
+        let called: BTreeSet<_> = calls.calls.iter().cloned().collect();
+        if called != BTreeSet::from(["route".to_owned(), helper.to_owned()]) {
+            return Err(format!("{command} calls beyond the remote route: {called:?}"));
+        }
+        return Ok(());
+    }
+    let Some(syn::Stmt::Expr(Expr::If(guard), None)) = block.stmts.first() else {
+        return Err(format!("{command} must branch on the endpoint first"));
+    };
+    let guarded = matches!(guard.cond.as_ref(), Expr::Try(inner)
+        if matches!(inner.expr.as_ref(), Expr::Call(check)
+            if scan.qualified.iter().any(|q| q == check)
+                && called_name(&check.func).as_deref() == Some("is_remote")
+                && check.args.len() == 1
+                && is_reference_to(&check.args[0], REPOSITORY_PATH_PARAMETER)));
+    if !guarded || guard.else_branch.is_some() {
+        return Err(format!(
+            "{command} must guard with `if remote_routing::is_remote(&repo_path)?`"
+        ));
+    }
+    let returned = match guard.then_branch.stmts.last() {
+        Some(syn::Stmt::Expr(ret @ Expr::Return(_), _)) => tail_return_awaited_call(ret),
+        _ => None,
+    };
+    if returned != Some(call) {
+        return Err(format!("{command} must return the awaited {helper} result from the guard"));
+    }
+    let mut local = EngineScan::default();
+    let mut local_calls = OrderedReadCalls::default();
+    for stmt in block.stmts.iter().skip(1) {
+        local.visit_stmt(stmt);
+        local_calls.visit_stmt(stmt);
+    }
+    if local_calls.calls.iter().any(|c| c == helper || c == "is_remote") {
+        return Err(format!("{command} local branch reaches the remote route"));
+    }
+    let delegates = local_calls.calls.iter().any(|c| c == LOCAL_LEASE_BREAK_HELPER);
+    if local.dispatches || (delegates && helper == "break_remote_lease") {
+        Ok(())
+    } else {
+        Err(format!("{command} local branch reaches no chokepoint"))
+    }
+}
+
+fn verify_remote_control_helper(
+    function: &syn::ItemFn,
+    (_, helper, variant, request, _): (&str, &str, &str, &str, bool),
+) -> Result<(), String> {
+    let parameters = typed_parameter_names(&function.sig);
+    if parameters.len() < 2
+        || parameters[0] != "route"
+        || parameters[1] != REPOSITORY_PATH_PARAMETER
+    {
+        return Err(format!("{helper} must take (route, repo_path, ..)"));
+    }
+    let guarded = first_local_init(&function.block, "route").is_some_and(|init| {
+        matches!(init, Expr::Try(inner) if matches!(inner.expr.as_ref(), Expr::MethodCall(call)
+            if call.method == "ok_or_else" && is_ident(&call.receiver, "route")
+                && call.args.len() == 1 && is_ident(&call.args[0], "unsupported")))
+    });
+    if !guarded {
+        return Err(format!("{helper} must refuse an absent route with ok_or_else(unsupported)?"));
+    }
+    let mut scan = RemoteControlCalls::default();
+    scan.visit_block(&function.block);
+    if scan.control_variants != BTreeSet::from([variant.to_owned()]) {
+        return Err(format!("{helper} must build exactly the {variant} control operation"));
+    }
+    if let Some(missing) = parameters.iter().skip(2).find(|p| !scan.idents.contains(*p)) {
+        return Err(format!("{helper} drops its `{missing}` argument"));
+    }
+    let [sent] = scan.requests.as_slice() else {
+        return Err(format!("{helper} must send exactly one request"));
+    };
+    let forwarded = sent.method == request
+        && is_ident(&sent.receiver, "route")
+        && sent.args.len() == if request == "request" { 3 } else { 2 }
+        && is_ident(&sent.args[0], REPOSITORY_PATH_PARAMETER)
+        && is_ident(&sent.args[1], "operation")
+        && sent.args.get(2).is_none_or(|job| is_ident(job, "None"));
+    forwarded
+        .then_some(())
+        .ok_or_else(|| format!("{helper} must call route.{request}(repo_path, operation, ..)"))
+}
+
+fn verify_request_chokepoint(method: &syn::ImplItemFn, window_first: bool) -> Result<(), String> {
+    let name = method.sig.ident.to_string();
+    let mut calls = OrderedReadCalls::default();
+    calls.visit_block(&method.block);
+    let mut scan = RemoteControlCalls::default();
+    scan.visit_block(&method.block);
+    if window_first {
+        let resolved = first_local_init(&method.block, "window").is_some_and(|init| {
+            matches!(init, Expr::Try(inner) if matches!(inner.expr.as_ref(),
+                Expr::MethodCall(call) if call.method == "window" && is_ident(&call.receiver, "self")))
+        });
+        if !resolved {
+            return Err(format!(
+                "RemoteRoute::{name} must bind `let window = self.window()?` first"
+            ));
+        }
+        let forwards = !scan.requests.is_empty()
+            && scan.requests.iter().all(|sent| {
+                field_chain(&sent.receiver) == ["self", "service"]
+                    && is_reference_to(&sent.args[0], "window")
+                    && is_ident(&sent.args[1], "endpoint")
+            });
+        return forwards.then_some(()).ok_or_else(|| {
+            format!("RemoteRoute::{name} must send (&window, endpoint, ..) through self.service")
+        });
+    }
+    let checked = match method.block.stmts.first() {
+        Some(syn::Stmt::Expr(Expr::Try(first), Some(_))) => match first.expr.as_ref() {
+            Expr::MethodCall(mapped) => matches!(mapped.receiver.as_ref(), Expr::MethodCall(auth)
+                if auth.method == "authority" && is_ident(&auth.receiver, "self")
+                    && auth.args.len() == 1 && is_ident(&auth.args[0], "window")),
+            _ => false,
+        },
+        _ => false,
+    };
+    let ordered = checked && calls.calls.iter().filter(|c| *c == "authority").count() == 1;
+    let delegated = matches!(scan.requests.as_slice(), [sent]
+        if field_chain(&sent.receiver) == ["self", "0", "registry"]
+            && sent.args.len() == 3
+            && matches!(&sent.args[0], Expr::Reference(owner)
+                if field_chain(&owner.expr) == ["window", "0", "owner"])
+            && is_ident(&sent.args[1], "endpoint")
+            && is_ident(&sent.args[2], "operation"));
+    (ordered && delegated).then_some(()).ok_or_else(|| {
+        format!("RemoteConnectionService::{name} must check authority(window) before delegating")
+    })
+}
+
+fn impl_method<'a>(file: &'a File, owner: &str, name: &str) -> &'a syn::ImplItemFn {
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item) if self_type_name(item).as_deref() == Some(owner) => Some(item),
+            _ => None,
+        })
+        .flat_map(|item| item.items.iter())
+        .find_map(|member| match member {
+            syn::ImplItem::Fn(method) if method.sig.ident == name => Some(method),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("`{owner}::{name}` is not defined"))
+}
+
+fn free_functions(file: &File) -> BTreeMap<String, &syn::ItemFn> {
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn verified_remote_control_commands() -> BTreeSet<String> {
+    let routing = parse(REMOTE_ROUTING_SOURCE);
+    let service = parse(REMOTE_SERVICE_SOURCE);
+    let helpers = free_functions(&routing);
+    let control_helpers: BTreeSet<String> = helpers
+        .iter()
+        .filter(|(_, function)| {
+            let mut scan = RemoteControlCalls::default();
+            scan.visit_block(&function.block);
+            !scan.control_variants.is_empty()
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    let listed: BTreeSet<String> =
+        REMOTE_CONTROL_COMMANDS.iter().map(|(_, helper, ..)| (*helper).to_owned()).collect();
+    assert_eq!(control_helpers, listed, "every control helper must be audited by name");
+    for name in ["request", "request_bound"] {
+        let method = impl_method(&routing, "RemoteRoute", name);
+        verify_request_chokepoint(method, true).unwrap_or_else(|reason| panic!("{reason}"));
+        let method = impl_method(&service, "RemoteConnectionService", name);
+        verify_request_chokepoint(method, false).unwrap_or_else(|reason| panic!("{reason}"));
+    }
+    let ipc = parse(IPC_COMMAND_MODULE);
+    let local_break = free_functions(&ipc)[LOCAL_LEASE_BREAK_HELPER];
+    let mut local_break_calls = OrderedReadCalls::default();
+    local_break_calls.visit_block(&local_break.block);
+    assert!(!is_command(&local_break.attrs) && EngineScan::of_block(&local_break.block).dispatches);
+    assert!(local_break_calls.calls.iter().any(|c| c == "break_lease"));
+
+    let universe = universe();
+    let mut covered = BTreeSet::new();
+    for entry in REMOTE_CONTROL_COMMANDS {
+        let (command, helper, ..) = entry;
+        verify_remote_control_helper(helpers[helper], entry)
+            .unwrap_or_else(|reason| panic!("{reason}"));
+        let (signature, block) = &universe.commands[command];
+        verify_remote_control_command(signature, block, entry)
+            .unwrap_or_else(|reason| panic!("{reason}"));
+        let callers: Vec<_> = universe
+            .commands
+            .iter()
+            .filter(|(_, (_, block))| {
+                let mut scan = RemoteControlCalls::default();
+                scan.visit_block(block);
+                scan.qualified.iter().any(|c| called_name(&c.func).as_deref() == Some(helper))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        assert_eq!(callers, [command], "{helper} must be reachable only from {command}");
+        assert!(covered.insert(command.to_owned()));
+    }
+    covered
+}
+
+#[test]
+fn remote_control_commands_keep_the_window_grant_boundary() {
+    assert_eq!(verified_remote_control_commands().len(), REMOTE_CONTROL_COMMANDS.len());
+}
+
+#[test]
+fn remote_control_audit_rejects_a_fall_through_redirect_or_dropped_authority() {
+    let entry = REMOTE_CONTROL_COMMANDS[1];
+    let fall_through: syn::ItemFn = syn::parse_quote! {
+        pub async fn break_agent_worktree_lease(
+            repo_path: String, lease_id: String, window: tauri::Window,
+            remote: State<'_, RemoteConnectionService>, windows: State<'_, RemoteWindowRegistry>,
+        ) -> Result<(), IpcError> {
+            if remote_routing::is_remote(&repo_path)? {
+                let route = route(&window, &remote, &windows);
+                remote_routing::break_remote_lease(route, &repo_path, lease_id.clone()).await?;
+            }
+            break_local_agent_worktree_lease(repo_path, lease_id).await
+        }
+    };
+    assert!(verify_remote_control_command(&fall_through.sig, &fall_through.block, entry).is_err());
+    let redirected: syn::ItemFn = syn::parse_quote! {
+        pub(crate) async fn break_remote_lease(
+            route: Option<RemoteRoute<'_>>, repo_path: &str, lease_id: String,
+        ) -> Result<(), IpcError> {
+            let route = route.ok_or_else(unsupported)?;
+            let lease_id = RemoteLeaseId::try_from(lease_id)?;
+            let operation =
+                RepositoryOperation::LeaseControl(LeaseControlOperation::Break { lease_id });
+            match route.request(other_endpoint, operation, None).await? {
+                RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. }) => Ok(()),
+                _ => Err(transport(RESULT_MISMATCH).into()),
+            }
+        }
+    };
+    assert!(verify_remote_control_helper(&redirected, entry).is_err());
+    let unauthorised: syn::ImplItemFn = syn::parse_quote! {
+        pub async fn request(
+            &self, window: &RegisteredRemoteWindow, endpoint: &str, operation: RepositoryOperation,
+        ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+            let _ = self.authority(window);
+            self.0.registry.request(&window.0.owner, endpoint, operation).await
+        }
+    };
+    assert!(verify_request_chokepoint(&unauthorised, false).is_err());
 }

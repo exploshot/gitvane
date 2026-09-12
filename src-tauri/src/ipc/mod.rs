@@ -760,7 +760,7 @@ pub async fn break_agent_worktree_lease(
 ) -> Result<(), IpcError> {
     if remote_routing::is_remote(&repo_path)? {
         let route = route(&window, &remote, &windows);
-        return remote_routing::break_lease(route, &repo_path, lease_id).await;
+        return remote_routing::break_remote_lease(route, &repo_path, lease_id).await;
     }
     break_local_agent_worktree_lease(repo_path, lease_id).await
 }

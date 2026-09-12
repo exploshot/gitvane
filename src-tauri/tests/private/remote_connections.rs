@@ -474,6 +474,13 @@ with open(root+'/released','wb') as output: output.write(b'released')
 }
 
 async fn await_closed(root: &Path, server: JoinHandle<BackendResult<()>>) {
+    await_closed_result(root, server).await.unwrap();
+}
+
+async fn await_closed_result(
+    root: &Path,
+    server: JoinHandle<BackendResult<()>>,
+) -> BackendResult<()> {
     let marker = root.join("launcher-done");
     let observed = tokio::time::timeout(WAIT, async {
         loop {
@@ -496,7 +503,7 @@ async fn await_closed(root: &Path, server: JoinHandle<BackendResult<()>>) {
         panic!("server task did not join within {WAIT:?}")
     };
     let Ok(result) = joined else { panic!("server task panicked: {joined:?}") };
-    let Ok(()) = result else { panic!("server task failed: {result:?}") };
+    result
 }
 
 #[tokio::test]
@@ -1168,7 +1175,10 @@ pub(super) struct ServiceFixture {
 }
 impl ServiceFixture {
     pub(super) async fn joined(self) {
-        await_closed(self.root.path(), self.server).await;
+        self.joined_result().await.unwrap();
+    }
+    pub(super) async fn joined_result(self) -> BackendResult<()> {
+        await_closed_result(self.root.path(), self.server).await
     }
 }
 pub(super) async fn service_connector(

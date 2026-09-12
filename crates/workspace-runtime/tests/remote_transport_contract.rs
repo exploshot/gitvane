@@ -180,7 +180,7 @@ fn transport_crosses_version_four_framing_with_bound_grant_and_response() {
             session_id: welcome.session_id.clone(),
             incarnation: welcome.incarnation.clone(),
             id: RequestId::new(index as u64 + 1).unwrap(),
-            grant_id: RemoteGrantId::try_from("transport-grant".to_owned()).unwrap(),
+            grant_id: RemoteGrantId::try_from("transport-grant-one".to_owned()).unwrap(),
             method: RpcMethod::RepositoryTransport,
             params: serde_json::from_value::<RepositoryOperation>(operation).unwrap(),
         };

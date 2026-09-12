@@ -21,6 +21,9 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
+const CAPACITY_EXHAUSTED: &str = "client request capacity exhausted";
+const CONNECTION_CLOSED: &str = "remote connection closed";
+const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
 const GRANT: &str = "fixture-grant-one";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 fn grant() -> Result<RemoteGrantId> {
@@ -38,13 +41,16 @@ enum Operation {
     Held { value: u32 },
     Mutation { value: u32 },
     HeldMutation { value: u32 },
+    Padded { value: u32, padding: String },
 }
 
 impl RpcOperation for Operation {
     fn method(&self) -> RpcMethod {
         match self {
             Self::Mutation { .. } | Self::HeldMutation { .. } => RpcMethod::RepositoryMutation,
-            Self::Immediate { .. } | Self::Held { .. } => RpcMethod::RepositoryRead,
+            Self::Immediate { .. } | Self::Held { .. } | Self::Padded { .. } => {
+                RpcMethod::RepositoryRead
+            }
         }
     }
 }
@@ -81,7 +87,8 @@ impl ReadHandler for Handler {
             Operation::Immediate { value }
             | Operation::Held { value }
             | Operation::Mutation { value }
-            | Operation::HeldMutation { value } => value == result,
+            | Operation::HeldMutation { value }
+            | Operation::Padded { value, .. } => value == result,
         }
     }
     async fn execute(
@@ -91,7 +98,9 @@ impl ReadHandler for Handler {
     ) -> Result<u32> {
         self.0.started.fetch_add(1, Ordering::SeqCst);
         let value = match request.params {
-            Operation::Immediate { value } | Operation::Mutation { value } => value,
+            Operation::Immediate { value }
+            | Operation::Mutation { value }
+            | Operation::Padded { value, .. } => value,
             Operation::Held { value } | Operation::HeldMutation { value } => {
                 let release = self.0.release.notified();
                 tokio::pin!(release);
@@ -156,15 +165,39 @@ async fn connect(
     (RemoteClient<Operation, u32>, tokio::task::JoinHandle<Result<()>>),
     Box<dyn std::error::Error>,
 > {
+    connect_with(server, limits()).await
+}
+async fn connect_with(
+    server: Arc<RemoteServer<Handler>>,
+    client_limits: TransportLimits,
+) -> std::result::Result<
+    (RemoteClient<Operation, u32>, tokio::task::JoinHandle<Result<()>>),
+    Box<dyn std::error::Error>,
+> {
     let (stream, task) = pair(server).await?;
     let client = RemoteClient::connect_private_stream(
         stream,
         &AuthSecret::from_bytes([7; 32]),
         hello()?,
-        limits(),
+        client_limits,
     )
     .await?;
     Ok((client, task))
+}
+fn reservation(limits: &TransportLimits) -> usize {
+    limits.request_bytes * 2 + limits.response_bytes
+}
+async fn spawn_request(
+    client: &Arc<RemoteClient<Operation, u32>>,
+    operation: Operation,
+) -> tokio::task::JoinHandle<Result<RpcResponse<u32>>> {
+    let caller = Arc::clone(client);
+    let mut request = Box::pin(async move { caller.request(grant()?, operation).await });
+    assert!(
+        futures_util::poll!(request.as_mut()).is_pending(),
+        "a request must enter admission before it is spawned"
+    );
+    tokio::spawn(request)
 }
 async fn count(counter: &AtomicUsize, expected: usize) -> TestResult {
     timeout(WAIT, async {
@@ -520,6 +553,193 @@ async fn aggregate_byte_budget_refuses_a_bystander_request_without_closing_sessi
     Ok(())
 }
 
+async fn held_burst_queues_beyond_active_bytes_and_completes(
+    active: usize,
+    burst: usize,
+) -> TestResult {
+    assert!(active < burst, "the burst must exceed the active byte capacity");
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded) * active;
+    bounded.pending = burst;
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let mut requests = Vec::with_capacity(burst);
+    for value in 0..burst {
+        requests.push(spawn_request(&client, Operation::Held { value: value as u32 }).await);
+    }
+    count(&state.started, active).await?;
+    assert!(requests.len() > active, "the burst must contain queued requests");
+    assert!(requests.iter().all(|request| !request.is_finished()));
+    let mut admitted = active;
+    while admitted < burst {
+        state.release.notify_waiters();
+        count(&state.finished, admitted).await?;
+        let next = burst.min(admitted + active);
+        count(&state.started, next).await?;
+        admitted = next;
+    }
+    state.release.notify_waiters();
+    count(&state.finished, burst).await?;
+    let mut values = Vec::with_capacity(burst);
+    for request in requests {
+        values.push(value(timeout(WAIT, request).await???)?);
+    }
+    values.sort_unstable();
+    assert_eq!(values, (0..burst as u32).collect::<Vec<_>>());
+    assert_eq!(state.started.load(Ordering::SeqCst), burst);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn burst_beyond_active_byte_capacity_within_pending_completes_without_refusal() -> TestResult
+{
+    held_burst_queues_beyond_active_bytes_and_completes(2, 4).await
+}
+
+#[tokio::test]
+async fn minimum_valid_byte_budget_admits_one_request_and_queues_the_next() -> TestResult {
+    held_burst_queues_beyond_active_bytes_and_completes(1, 2).await
+}
+
+#[tokio::test]
+async fn dropped_queued_request_sends_nothing_and_releases_its_admission_slot() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    bounded.pending = 2;
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let active = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    let queued = spawn_request(&client, Operation::Immediate { value: 2 }).await;
+    let overflow =
+        timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 3 })).await?;
+    let Err(Error::RemoteTransport { reason }) = overflow else {
+        panic!("a queued request holds an admission slot: {overflow:?}")
+    };
+    assert_eq!(reason, CAPACITY_EXHAUSTED);
+    queued.abort();
+    let Err(join) = queued.await else { panic!("aborted queued request must fail") };
+    assert!(join.is_cancelled(), "{join:?}");
+    let replacement = spawn_request(&client, Operation::Immediate { value: 4 }).await;
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    state.release.notify_waiters();
+    assert_eq!(value(timeout(WAIT, active).await???)?, 1);
+    assert_eq!(value(timeout(WAIT, replacement).await???)?, 4);
+    assert_eq!(state.started.load(Ordering::SeqCst), 2, "the dropped request was never sent");
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn close_and_driver_failure_wake_queued_mutations_as_unsent() -> TestResult {
+    for abort in [false, true] {
+        let state = Arc::new(State::default());
+        let mut bounded = limits();
+        bounded.buffered_bytes = reservation(&bounded);
+        let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+        let client = Arc::new(client);
+        let attempted = spawn_request(&client, Operation::HeldMutation { value: 1 }).await;
+        count(&state.started, 1).await?;
+        let queued = spawn_request(&client, Operation::HeldMutation { value: 2 }).await;
+        if abort {
+            task.abort();
+            let Err(join) = task.await else { panic!("aborted server task must fail") };
+            assert!(join.is_cancelled(), "{join:?}");
+        } else {
+            client.close().await?;
+            timeout(WAIT, task).await???;
+        }
+        let unsent = timeout(WAIT, queued).await??;
+        let Err(error) = unsent else { panic!("an unsent mutation must not report unknown") };
+        let Error::RemoteTransport { reason } = error else {
+            panic!("expected RemoteTransport, got {error:?}")
+        };
+        assert_eq!(reason, CONNECTION_CLOSED, "abort={abort}");
+        assert_unknown(timeout(WAIT, attempted).await???);
+        count(&state.cancelled, 1).await?;
+        assert_eq!(state.started.load(Ordering::SeqCst), 1, "abort={abort}");
+        state.release.notify_waiters();
+        count(&state.finished, 1).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn byte_admission_timeout_returns_an_unsent_error() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    bounded.request_timeout = Duration::from_secs(2);
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let client = Arc::new(client);
+    let active = spawn_request(&client, Operation::Held { value: 1 }).await;
+    count(&state.started, 1).await?;
+    let queued = spawn_request(&client, Operation::Mutation { value: 2 }).await;
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+    let timed_out = timeout(WAIT, queued).await??;
+    let Err(error) = timed_out else { panic!("an unadmitted mutation is not unknown") };
+    let Error::RemoteTransport { reason } = error else {
+        panic!("expected RemoteTransport, got {error:?}")
+    };
+    assert_eq!(reason, ADMISSION_TIMED_OUT);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    state.release.notify_waiters();
+    count(&state.finished, 1).await?;
+    let _active_result = timeout(WAIT, active).await??;
+    client.close().await?;
+    let _connection_result = timeout(WAIT, task).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_that_fits_only_with_a_narrow_id_is_rejected_unsent_without_leaking_admission(
+) -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded);
+    bounded.pending = 1;
+    let request_bytes = bounded.request_bytes;
+    let (client, task) = connect_with(server(Arc::clone(&state), limits())?, bounded).await?;
+    let mut narrow = request(client.welcome())?;
+    narrow.params = Operation::Padded { value: 5, padding: String::new() };
+    let base = serde_json::to_vec(&narrow)?.len();
+    let widest_id_growth = u64::MAX.to_string().len() - narrow.id.value().to_string().len();
+    assert!(base + widest_id_growth < request_bytes);
+    let boundary = request_bytes - base - 1;
+    for padding in [boundary, request_bytes * 2] {
+        let rejected = client
+            .request(grant()?, Operation::Padded { value: 5, padding: "x".repeat(padding) })
+            .await;
+        let Err(error) = rejected else { panic!("padding {padding} must be refused") };
+        let Error::RemoteProtocol { reason } = error else {
+            panic!("expected RemoteProtocol, got {error:?}")
+        };
+        assert_eq!(reason, RemoteProtocolRefusal::FrameTooLarge, "padding {padding}");
+    }
+    assert_eq!(state.started.load(Ordering::SeqCst), 0);
+    let fitting = boundary - widest_id_growth;
+    let accepted = timeout(
+        WAIT,
+        client.request(grant()?, Operation::Padded { value: 6, padding: "x".repeat(fitting) }),
+    )
+    .await??;
+    assert_eq!(value(accepted)?, 6);
+    assert_eq!(state.started.load(Ordering::SeqCst), 1);
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
 struct EventHandler {
     reads: Handler,
     events: std::sync::Mutex<Option<providers_remote::InvalidationReceiver>>,
@@ -830,7 +1050,7 @@ async fn mutation_rejected_before_send_is_known_not_submitted() -> TestResult {
     let refused = client.request(grant()?, Operation::Mutation { value: 2 }).await;
     assert!(matches!(
         refused,
-        Err(Error::RemoteTransport { reason: "client request capacity exhausted" })
+        Err(Error::RemoteTransport { reason }) if reason == CAPACITY_EXHAUSTED
     ));
     assert_eq!(state.started.load(Ordering::SeqCst), 1);
     state.release.notify_waiters();

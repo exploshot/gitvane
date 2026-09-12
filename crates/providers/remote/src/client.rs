@@ -21,6 +21,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
 };
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Serialize};
@@ -45,10 +46,11 @@ use crate::connection::{
     CLIENT_URL, HANDSHAKE_TIMEOUT, TICK,
 };
 
-const MAX_ID_DIGITS: usize = 20;
-const PROVISIONAL_REQUEST_ID: u64 = 1;
+const WIDEST_PROVISIONAL_REQUEST_ID: u64 = u64::MAX;
 const OUTCOME_UNKNOWN: &str =
     "Request outcome is unknown; inspect repository state before retrying";
+const CONNECTION_CLOSED: &str = "remote connection closed";
+const ADMISSION_TIMED_OUT: &str = "client request admission timed out";
 
 pub struct RemoteClient<P, R> {
     sender: mpsc::Sender<Command<P, R>>,
@@ -56,7 +58,8 @@ pub struct RemoteClient<P, R> {
     binding: ProtocolBinding,
     slots: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
-    response_bytes: usize,
+    reservation: u32,
+    admission_timeout: Duration,
     invalidations: Option<ClientInvalidations>,
     progress: Option<ClientCloneProgress>,
     workers: Option<ClientWorkerOutput>,
@@ -151,7 +154,8 @@ impl<
         let driver_binding = binding.clone();
         let slots = Arc::new(Semaphore::new(limits.pending));
         let bytes = Arc::new(Semaphore::new(limits.buffered_bytes));
-        let response_bytes = welcome.response_bytes;
+        let reservation = frame_reservation(&limits)?;
+        let admission_timeout = limits.request_timeout;
         let (events, disconnected, invalidations) = client_invalidation_channel();
         let (frames, progress_disconnected, progress) = client_clone_progress_channel();
         let (outputs, workers) = client_worker_output_channel();
@@ -170,7 +174,8 @@ impl<
             binding,
             slots,
             bytes,
-            response_bytes,
+            reservation,
+            admission_timeout,
             invalidations: Some(invalidations),
             progress: Some(progress),
             workers: Some(workers),
@@ -211,24 +216,21 @@ impl<
     }
 
     pub async fn request(&self, grant_id: RemoteGrantId, params: P) -> Result<RpcResponse<R>> {
+        let slot = Arc::clone(&self.slots)
+            .try_acquire_owned()
+            .map_err(|_| transport("client request capacity exhausted"))?;
+        let budget = self.admit_bytes().await?;
         let request = RpcRequest {
             jsonrpc: JsonRpcVersion::V2,
             protocol_version: REMOTE_PROTOCOL_VERSION,
             session_id: self.welcome.session_id.clone(),
             incarnation: self.welcome.incarnation.clone(),
-            id: RequestId::new(PROVISIONAL_REQUEST_ID)?,
+            id: RequestId::new(WIDEST_PROVISIONAL_REQUEST_ID)?,
             grant_id,
             method: params.method(),
             params,
         };
-        let bytes = self.binding.encode_request(&request)?;
-        let slot = Arc::clone(&self.slots)
-            .try_acquire_owned()
-            .map_err(|_| transport("client request capacity exhausted"))?;
-        let reservation = (bytes.len() + MAX_ID_DIGITS) * 2 + self.response_bytes;
-        let budget = Arc::clone(&self.bytes)
-            .try_acquire_many_owned(reservation as u32)
-            .map_err(|_| transport("client request byte capacity exhausted"))?;
+        self.binding.encode_request(&request)?;
         let (reply, result) = oneshot::channel();
         let cancellation = Cancellation::default();
         let _cancel = CancelOnDrop(cancellation.clone());
@@ -242,12 +244,12 @@ impl<
                 cancel_sent: false,
                 attempted: Arc::clone(&attempted),
                 deadline: Instant::now(),
-                bytes: reservation,
+                bytes: self.reservation as usize,
                 _slot: slot,
                 _bytes: budget,
             }))
             .await
-            .map_err(|_| transport("remote connection closed"))?;
+            .map_err(|_| transport(CONNECTION_CLOSED))?;
         match result.await {
             Ok(result) => result,
             Err(_) => {
@@ -255,9 +257,23 @@ impl<
                 if sent_id != 0 {
                     fallback.id = RequestId::new(sent_id)?;
                 }
-                unavailable_response(&fallback, sent_id != 0, "remote connection closed")
+                unavailable_response(&fallback, sent_id != 0, CONNECTION_CLOSED)
             }
         }
+    }
+
+    async fn admit_bytes(&self) -> Result<OwnedSemaphorePermit> {
+        let admission = async {
+            tokio::select! {
+                permit = Arc::clone(&self.bytes).acquire_many_owned(self.reservation) => {
+                    permit.map_err(|_| transport(CONNECTION_CLOSED))
+                }
+                () = self.sender.closed() => Err(transport(CONNECTION_CLOSED)),
+            }
+        };
+        timeout(self.admission_timeout, admission)
+            .await
+            .map_err(|_| transport(ADMISSION_TIMED_OUT))?
     }
 
     pub async fn shutdown(&self) -> Result<()> {
@@ -265,7 +281,7 @@ impl<
     }
 
     pub async fn close(&self) -> Result<()> {
-        self.sender.send(Command::Close).await.map_err(|_| transport("remote connection closed"))
+        self.sender.send(Command::Close).await.map_err(|_| transport(CONNECTION_CLOSED))
     }
 }
 
@@ -327,7 +343,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                         }
                         Some(Ok(Message::Ping(_))) => { timeout(HANDSHAKE_TIMEOUT, socket.flush()).await.map_err(|_| transport("pong write timed out"))?.map_err(|_| transport("pong write failed"))?; }
                         Some(Ok(Message::Pong(payload))) => heartbeat.pong(&payload)?,
-                        Some(Ok(Message::Close(_))) | None => return Err(transport("remote connection closed")),
+                        Some(Ok(Message::Close(_))) | None => return Err(transport(CONNECTION_CLOSED)),
                         _ => return Err(transport("unsupported or failed WebSocket frame")),
                     }
                 }
@@ -390,11 +406,20 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
             let _closed_receiver = reply.send(unavailable_response(
                 &entry.request,
                 entry.attempted.load(Ordering::Acquire) != 0,
-                "remote connection closed",
+                CONNECTION_CLOSED,
             ));
         }
     }
     result
+}
+
+fn frame_reservation(limits: &TransportLimits) -> Result<u32> {
+    let reservation = limits
+        .request_bytes
+        .checked_mul(2)
+        .and_then(|frames| frames.checked_add(limits.response_bytes))
+        .ok_or_else(|| transport("client byte reservation overflows"))?;
+    u32::try_from(reservation).map_err(|_| transport("client byte reservation exceeds permits"))
 }
 
 fn server_frame_limit(response_bytes: usize) -> usize {

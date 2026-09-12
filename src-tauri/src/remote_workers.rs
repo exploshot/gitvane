@@ -54,7 +54,7 @@ impl OutputOwner {
         self.sent - self.acknowledged
     }
 
-    pub(super) fn subscribe(
+    pub(super) fn subscribe_channel(
         &mut self,
         send: SendOutput,
     ) -> shared_errors::Result<RemoteWorkerSubscription> {

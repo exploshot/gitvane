@@ -1235,7 +1235,8 @@ fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
     let gitmodules_text =
         std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
     assert!(!gitmodules_text.contains(ALPHA_NAME));
-    let index = fixture.parent.index().unwrap();
+    let mut index = fixture.parent.index().unwrap();
+    index.read(true).unwrap();
     assert!(index.get_path(Path::new(ALPHA_PATH), 0).is_none());
 }
 
@@ -1269,7 +1270,8 @@ fn remove_submodule_deletes_relocated_modules_directory() {
     let gitmodules_text =
         std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
     assert!(!gitmodules_text.contains(DELTA_NAME));
-    let index = fixture.parent.index().unwrap();
+    let mut index = fixture.parent.index().unwrap();
+    index.read(true).unwrap();
     assert!(index.get_path(Path::new(DELTA_PATH), 0).is_none());
 }
 

@@ -64,6 +64,10 @@ const SUBMODULE_GITMODULES_READ_REASON: &str = "gitmodules file could not be rea
 const SUBMODULE_GITMODULES_WRITE_REASON: &str = "gitmodules file could not be rewritten";
 const NAME_CURRENT_COMPONENT: &str = ".";
 const NAME_PARENT_COMPONENT: &str = "..";
+const NAME_BACKSLASH_CHARACTER: char = '\\';
+const CONFIG_KEY_SEPARATOR: char = '.';
+const SUBMODULE_MODULES_ESCAPES_REASON: &str =
+    "submodule modules directory resolves outside its parent";
 const SUBMODULE_WORKTREE_REFUSED_REASON: &str = "submodule worktree path is unsafe to remove";
 const SUBMODULE_WORKTREE_FOREIGN_REASON: &str =
     "submodule path holds unrelated files and was not removed";
@@ -329,13 +333,13 @@ fn remove_gitmodules_section(workdir: &Path, name: &str) -> Result<(), Error> {
     remove_empty_gitmodules_header(&gitmodules_path, name)
 }
 
-// see NGG-193: `submodule.<name>.` overmatches `submodule.<name>.b.*`.
+// see NGG-193: a name may itself contain '.' or '/'; peel the trailing
+// key component instead of assuming the section has exactly two parts.
 fn submodule_config_section_matches(entry_name: &str, name: &str) -> bool {
     let Some(remainder) = entry_name.strip_prefix(SUBMODULE_CONFIG_PREFIX) else {
         return false;
     };
-    let mut parts = remainder.split('.');
-    let (Some(section), Some(key), None) = (parts.next(), parts.next(), parts.next()) else {
+    let Some((section, key)) = remainder.rsplit_once(CONFIG_KEY_SEPARATOR) else {
         return false;
     };
     section == name && !key.is_empty()
@@ -493,9 +497,19 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
     index.write().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
 
-    let modules_dir = repository.commondir().join(SUBMODULE_MODULES_DIR).join(&name);
+    let modules_root = repository.commondir().join(SUBMODULE_MODULES_DIR);
+    let modules_dir = modules_root.join(&name);
     if modules_dir.exists() {
-        std::fs::remove_dir_all(&modules_dir).map_err(|error| Error::Validation {
+        let canonical_root = modules_root.canonicalize().map_err(|error| Error::Validation {
+            reason: format!("{SUBMODULE_MODULES_REMOVE_REASON}: {error}"),
+        })?;
+        let canonical_dir = modules_dir.canonicalize().map_err(|error| Error::Validation {
+            reason: format!("{SUBMODULE_MODULES_REMOVE_REASON}: {error}"),
+        })?;
+        if canonical_dir == canonical_root || !canonical_dir.starts_with(&canonical_root) {
+            return Err(Error::Validation { reason: SUBMODULE_MODULES_ESCAPES_REASON.to_string() });
+        }
+        std::fs::remove_dir_all(&canonical_dir).map_err(|error| Error::Validation {
             reason: format!("{SUBMODULE_MODULES_REMOVE_REASON}: {error}"),
         })?;
     }
@@ -1139,13 +1153,19 @@ fn index_pin_matches(pin: &SubmoduleIndexPin, checked_out: Option<&str>) -> Opti
     }
 }
 
-// see NGG-193: `name` becomes a raw path component under `.git/modules/`.
+// see NGG-193: git allows `/` in a name (nested `.git/modules/` dirs);
+// mirrors check_submodule_name in git's submodule-config.c.
 fn submodule_name_is_safe(name: &str) -> bool {
-    !name.is_empty()
-        && !name.chars().any(char::is_control)
-        && !name.contains(PATH_SEPARATOR)
-        && name != NAME_CURRENT_COMPONENT
-        && name != NAME_PARENT_COMPONENT
+    if name.is_empty() || name.starts_with(PATH_SEPARATOR) {
+        return false;
+    }
+    name.split(PATH_SEPARATOR).all(|component| {
+        !component.is_empty()
+            && component != NAME_CURRENT_COMPONENT
+            && component != NAME_PARENT_COMPONENT
+            && !component.contains(NAME_BACKSLASH_CHARACTER)
+            && !component.chars().any(char::is_control)
+    })
 }
 
 fn normalized_path(raw: &str) -> Option<String> {

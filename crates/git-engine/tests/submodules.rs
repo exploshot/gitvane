@@ -76,6 +76,15 @@ const GAMMA_NAME: &str = "gamma";
 const GAMMA_PATH: &str = "libs/gamma";
 const DELTA_NAME: &str = "delta";
 const DELTA_PATH: &str = "libs/delta";
+const NESTED_CHILD_NAME: &str = "nested/child";
+const NESTED_OTHER_NAME: &str = "nested/other";
+const NESTED_CHILD_PATH: &str = "libs/nested-child";
+const NESTED_WORKTREE_PREFIX: &str = "../../../../";
+const UNSAFE_NAME_PARENT_TRAVERSAL: &str = "../x";
+const UNSAFE_NAME_EMBEDDED_TRAVERSAL: &str = "a/../b";
+const UNSAFE_NAME_ABSOLUTE: &str = "/abs";
+const UNSAFE_NAME_EMPTY_COMPONENT: &str = "a//b";
+const UNSAFE_NAME_BACKSLASH_ESCAPED: &str = "a\\\\b";
 const DEEP_NAME: &str = "deep";
 const DEEP_PATH: &str = "libs/nested/deep";
 const CONTAINED_PATH: &str = "contained";
@@ -1548,6 +1557,100 @@ fn remove_submodule_preserves_crlf_and_escapes_quoted_header_name() {
     assert!(text.contains(&format!("path = {CRLF_KEPT_PATH}\r\n")));
     assert!(text.ends_with(&format!("url = {CRLF_KEPT_URL}")));
     assert!(!raw.ends_with(b"\n"));
+}
+
+#[test]
+fn nested_slash_name_is_listed_with_matching_metadata() {
+    let fixture = Fixture::new();
+    let nested = init_child(&fixture.parent_path(), NESTED_CHILD_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(NESTED_CHILD_NAME, NESTED_CHILD_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(NESTED_CHILD_PATH, nested);
+    fixture.commit_parent();
+
+    let listing = fixture.list();
+    assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
+    let entry = entry_at(&listing, NESTED_CHILD_PATH);
+    let SubmoduleMetadata::Configured { name, .. } = &entry.metadata else {
+        panic!("expected declared metadata");
+    };
+    assert_eq!(name, NESTED_CHILD_NAME);
+}
+
+#[test]
+fn remove_submodule_deletes_nested_modules_directory_leaves_sibling_intact() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(NESTED_CHILD_PATH);
+    let nested = init_child(&fixture.parent_path(), NESTED_CHILD_PATH, CHILD_BODY);
+
+    let modules = fixture.parent_path().join(MODULES_DIRECTORY);
+    let relocated = modules.join(NESTED_CHILD_NAME);
+    std::fs::create_dir_all(relocated.parent().unwrap()).unwrap();
+    std::fs::rename(child_root.join(GIT_MARKER), &relocated).unwrap();
+    let mut config = git2::Config::open(&relocated.join(CONFIG_FILE)).unwrap();
+    config.set_str(WORKTREE_KEY, &format!("{NESTED_WORKTREE_PREFIX}{NESTED_CHILD_PATH}")).unwrap();
+    std::fs::write(
+        child_root.join(GIT_MARKER),
+        format!("{GITDIR_PREFIX}{DELTA_GITDIR_PREFIX}{MODULES_DIRECTORY}/{NESTED_CHILD_NAME}\n"),
+    )
+    .unwrap();
+
+    let sibling = modules.join(NESTED_OTHER_NAME);
+    std::fs::create_dir_all(&sibling).unwrap();
+    std::fs::write(sibling.join(SENTINEL_FILE), SENTINEL_BODY).unwrap();
+
+    fixture.declare(&[declaration(NESTED_CHILD_NAME, NESTED_CHILD_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(NESTED_CHILD_PATH, nested);
+    fixture.commit_parent();
+
+    git_engine::remove_submodule(&fixture.parent_argument(), NESTED_CHILD_PATH).unwrap();
+
+    assert!(!child_root.exists());
+    assert!(!relocated.exists());
+    assert!(sibling.join(SENTINEL_FILE).exists());
+    let gitmodules_text =
+        std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    assert!(!gitmodules_text.contains(NESTED_CHILD_NAME));
+}
+
+#[test]
+fn submodule_names_with_dot_components_are_rejected() {
+    let fixture = Fixture::new();
+    for name in [
+        UNSAFE_NAME_PARENT_TRAVERSAL,
+        UNSAFE_NAME_EMBEDDED_TRAVERSAL,
+        UNSAFE_NAME_ABSOLUTE,
+        UNSAFE_NAME_EMPTY_COMPONENT,
+    ] {
+        fixture.declare(&[declaration(name, HOSTILE_PATH, HTTPS_URL)]);
+        fixture.stage_gitmodules();
+        let listing = fixture.list();
+        assert!(listing.entries.is_empty(), "name {name:?} got {listing:?}");
+        assert!(
+            listing.issues.iter().any(|issue| issue.reason == SubmoduleIssueReason::NameRejected),
+            "name {name:?} missing NameRejected issue: {listing:?}"
+        );
+    }
+}
+
+// see NGG-193: a literal name backslash must round-trip through
+// gitmodules' own `\\` escaping before submodule_name_is_safe sees it.
+#[test]
+fn submodule_name_with_backslash_component_is_rejected() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.parent_path().join(GITMODULES_FILE),
+        format!("[submodule \"{UNSAFE_NAME_BACKSLASH_ESCAPED}\"]\n\tpath = {HOSTILE_PATH}\n\turl = \"{HTTPS_URL}\"\n"),
+    )
+    .unwrap();
+
+    let listing = fixture.list();
+    assert!(listing.entries.is_empty(), "got {listing:?}");
+    assert!(
+        listing.issues.iter().any(|issue| issue.reason == SubmoduleIssueReason::NameRejected),
+        "missing NameRejected issue: {listing:?}"
+    );
 }
 
 fn cancelled_job() -> Error {

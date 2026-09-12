@@ -8,6 +8,8 @@ import { GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
 import { useProvidersStore } from '@/stores/providers'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryStore } from '@/stores/repository'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { ProviderChangeRequest } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -90,6 +92,43 @@ describe('GcGlobalSearch', () => {
     expect(repository.selectedSha).toBe(topic.targetSha)
     expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(false)
   })
+
+  it.each(['settings', 'home', 'review'] as const)(
+    'returns to the owning repository history from %s before selecting a ref', async (view) => {
+      const workspace = useWorkspaceStore()
+      const owner = workspace.openRepositoryTab('/repo')
+      const repository = useRepositoryStore()
+      repository.$patch({ repoPath: '/repo', loadState: 'ready', branches: [main, topic] })
+      workspace.setRepositoryView(owner, {
+        surface: 'changes', search: 'old filter', graphReveal: null,
+        workingPath: null, workingRowKey: null, diffClosed: true,
+        explorerWidth: 200, inspectorWidth: 200, diffHeight: 200,
+        explorerQuery: '', graphScrollTop: 0, diffScrollTop: 0, diffScrollLeft: 0,
+        explorerCollapsed: false, inspectorCollapsed: false, focused: true,
+      })
+      const shell = useShellStore()
+      if (view === 'review') {
+        workspace.openReviewTab({ connectionId: 'github', remoteId: 'origin', fullPath: 'owner/repo', number: 42 }, 'Review')
+        expect(workspace.activeTabId).not.toBe(owner)
+      }
+      shell.managingWorktrees = true
+      shell.navigate({ view, surface: 'conflicts' })
+      const wrapper = mountSearch()
+      await open(wrapper)
+      await wrapper.get('[data-ui="global-search.input"]').setValue('topic')
+      expect(wrapper.findAll('[data-ui="global-search.result"]')).toHaveLength(1)
+      await wrapper.get('[data-ui="global-search.body"]').trigger('keydown', { key: 'Enter' })
+      expect(workspace.activeTabId).toBe(owner)
+      expect(repository.activeTabId).toBe(owner)
+      expect(shell.activeView).toBe('repository')
+      expect(shell.repositorySurface).toBe('graph')
+      expect(shell.managingWorktrees).toBe(false)
+      expect(workspace.commitRevealRequest).toEqual({
+        tabId: owner, repoPath: '/repo', sha: topic.targetSha, loadGeneration: repository.loadGeneration,
+      })
+      expect(repository.selectedSha).toBe(topic.targetSha)
+    },
+  )
 
   it('closes on Escape', async () => {
     const wrapper = mountSearch()

@@ -2,7 +2,7 @@
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { isWorkingDiffTarget } from '@/composables/useDiffTarget'
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
@@ -52,6 +52,7 @@ import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/reposi
 import { REPO_LAYOUT, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { STASH_COPY } from '@/constants/stash'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
@@ -248,6 +249,7 @@ function mutateWorkingFile(path: string, verb: 'stage' | 'unstage'): Promise<boo
 }
 function selectInspectedFile(path: string): void { void inspection.selectFile(path); diffClosed.value = false }
 function selectRef(sha: string): void {
+  stashPreview.value = null
   inspection.close()
   submodules.clearInspection()
   tab.value = 'history'
@@ -321,13 +323,54 @@ function popStash(index: number, oid: string): void {
 function dropStash(index: number, oid: string): void {
   if (repoPath.value !== null) void stashStore.drop(repoPath.value, index, oid)
 }
-function selectStash(oid: string, parentOid: string): void {
+type StashPreviewPart = 'tracked' | 'untracked'
+interface StashPreview {
+  oid: string
+  parentOid: string
+  untrackedParentOid: string | null
+  repoPath: string
+  tabId: TabId | null
+  loadGeneration: number
+}
+const stashPreview = shallowRef<StashPreview | null>(null)
+const stashPreviewPart = ref<StashPreviewPart>('tracked')
+const activeStashPreview = computed(() => {
+  const preview = stashPreview.value
+  if (preview === null || surface.value !== 'compare' || repoPath.value !== preview.repoPath
+    || repository.activeTabId !== preview.tabId || repository.loadGeneration !== preview.loadGeneration) return null
+  const target = diffTarget.value
+  return (target.kind === 'treeToTree' && target.oldSha === preview.parentOid && target.newSha === preview.oid)
+    || (target.kind === 'emptyTreeToTree' && target.newSha === preview.untrackedParentOid) ? preview : null
+})
+watch([repoPath, () => repository.activeTabId, surface, diffTarget], () => {
+  if (activeStashPreview.value === null) stashPreview.value = null
+})
+watch(selectedSha, () => { stashPreview.value = null })
+async function showStashPart(part: StashPreviewPart, useUntrackedWhenEmpty = false): Promise<void> {
+  const preview = stashPreview.value
+  if (preview === null || repoPath.value !== preview.repoPath || repository.activeTabId !== preview.tabId
+    || repository.loadGeneration !== preview.loadGeneration || surface.value !== 'compare') return
+  if (part === 'untracked' && preview.untrackedParentOid === null) return
+  stashPreviewPart.value = part
+  repository.setDiffTarget(part === 'untracked' && preview.untrackedParentOid !== null
+    ? { kind: 'emptyTreeToTree', newSha: preview.untrackedParentOid }
+    : { kind: 'treeToTree', oldSha: preview.parentOid, newSha: preview.oid })
+  const loading = repository.loadDiff()
+  const generation = repository.diffGeneration
+  await loading
+  if (activeStashPreview.value !== preview || repository.diffGeneration !== generation) return
+  if (useUntrackedWhenEmpty && part === 'tracked' && preview.untrackedParentOid !== null
+    && diffLoadState.value === 'ready' && diffFileSummaries.value.length === 0) await showStashPart('untracked')
+}
+function selectStash(oid: string, parentOid: string, untrackedParentOid: string | null): void {
+  if (repoPath.value === null) return
   submodules.clearInspection()
   inspection.close()
-  repository.setDiffTarget({ kind: 'treeToTree', oldSha: parentOid, newSha: oid })
-  diffClosed.value = false
-  void repository.loadDiff()
   shell.navigate({ view: 'repository', surface: 'compare' })
+  stashPreview.value = { oid, parentOid, untrackedParentOid, repoPath: repoPath.value,
+    tabId: repository.activeTabId, loadGeneration: repository.loadGeneration }
+  diffClosed.value = false
+  void showStashPart('tracked', true)
 }
 const parentTab = computed(() => workspace.activeTabId === null ? null : workspace.parentTabFor(workspace.activeTabId))
 function backToParent(): void {
@@ -523,6 +566,17 @@ const viewPersistence = useWorktreeViewPersistence({
   restore: restoreView,
 })
 const { restoring: restoringView, error: viewStateError, notice: viewStateNotice } = viewPersistence
+watch(() => [workspace.commitRevealRequest, repository.activeTabId, repoPath.value,
+  repository.loadState, repository.worktreeLoadState, repository.loadGeneration] as const, () => {
+  const request = workspace.commitRevealRequest
+  if (request === null || request.tabId !== repository.activeTabId || request.repoPath !== repoPath.value) return
+  if (request.loadGeneration !== repository.loadGeneration) { workspace.commitRevealRequest = null; return }
+  if (repository.loadState !== 'ready' || !['ready', 'error'].includes(repository.worktreeLoadState)) return
+  viewPersistence.interact()
+  settingsOpen.value = false
+  selectRef(request.sha)
+  if (workspace.commitRevealRequest === request) workspace.commitRevealRequest = null
+}, { immediate: true, flush: 'post' })
 const toasts = useToastStore()
 const persistenceToastKey = `workspace-view:${useId()}`
 const persistenceNoticeKey = `${persistenceToastKey}:notice`
@@ -688,7 +742,14 @@ watch(tab, async value => {
         <div class="min-w-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcRebasePanel /></div>
         <aside class="w-gc-392 shrink-0 overflow-y-auto border-l border-bd bg-panel"><GcRebasePreview /></aside>
       </div>
-      <GcDiffViewer v-else-if="surface === 'compare'" />
+      <div v-else-if="surface === 'compare'" class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div v-if="activeStashPreview" role="group" :aria-label="STASH_COPY.preview" class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
+          <span>{{ STASH_COPY.preview }}</span>
+          <GcButton data-stash-preview="tracked" :aria-pressed="stashPreviewPart === 'tracked'" @click="showStashPart('tracked')">{{ STASH_COPY.trackedChanges }}</GcButton>
+          <GcButton v-if="activeStashPreview.untrackedParentOid !== null" data-stash-preview="untracked" :aria-pressed="stashPreviewPart === 'untracked'" @click="showStashPart('untracked')">{{ STASH_COPY.untrackedChanges }}</GcButton>
+        </div>
+        <GcDiffViewer :fixed-target="activeStashPreview !== null" />
+      </div>
       <GcConflictResolutionPanel v-else :repo-path="repoPath" :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
     </div>
   </div>

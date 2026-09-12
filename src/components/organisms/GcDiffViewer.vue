@@ -18,6 +18,8 @@ import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { useRepositoryStore } from '@/stores/repository'
 
+defineProps<{ fixedTarget?: boolean }>()
+
 const store = useRepositoryStore()
 const { repoPath, diffTarget, diffFiles, diffFileSummaries, workingDiffPath: selectedPath, diffLoadState, diffError, stagingPending, stagingError, discardConfirmation } = storeToRefs(store)
 const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
@@ -47,7 +49,7 @@ function updateSha(event: Event, field: 'oldSha' | 'newSha'): void {
 <template>
   <GcCard class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <section :aria-label="DIFF_COPY.heading" :aria-busy="diffLoadState === 'loading'" class="flex min-h-0 min-w-0 flex-1 flex-col text-tx">
-      <form class="flex flex-wrap items-center gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="store.loadDiff()">
+      <form v-if="!fixedTarget" class="flex flex-wrap items-center gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="store.loadDiff()">
         <GcSectionLabel :label="DIFF_COPY.heading" />
         <label class="flex min-w-0 items-center gap-gc-6 text-gc-12">
           {{ DIFF_COPY.target }}

@@ -43,6 +43,7 @@ const DASHBOARD_SELECTOR = '[data-ui="workspace-tab-dashboard"]'
 const TAB_MEMBER_SELECTOR = '[data-ui="workspace-tab-member"]'
 const TAB_CLOSE_SELECTOR = '[data-ui="workspace-tab-close"]'
 const NEW_TAB_SELECTOR = '[data-ui="workspace-tab-new"]'
+const GLOBAL_SEARCH_SELECTOR = '[data-ui="global-search.trigger"]'
 
 const NAVIGATION_HISTORY_CONTROLS = 2
 const DASHBOARD_CONTROLS = 1
@@ -137,6 +138,8 @@ function spacerOf(wrapper: VueWrapper): Element {
 
 function controlPopulation(wrapper: VueWrapper, tabCount: number): number {
   expect(tabCount).toBeGreaterThan(0)
+  const globalSearchControls = wrapper.findAll(GLOBAL_SEARCH_SELECTOR)
+  expect(globalSearchControls).toHaveLength(1)
   expect(wrapper.findAll(NAVIGATION_HISTORY_SELECTOR)).toHaveLength(NAVIGATION_HISTORY_CONTROLS)
   expect(wrapper.findAll(DASHBOARD_SELECTOR)).toHaveLength(DASHBOARD_CONTROLS)
   expect(wrapper.findAll(TAB_MEMBER_SELECTOR)).toHaveLength(tabCount)
@@ -145,7 +148,7 @@ function controlPopulation(wrapper: VueWrapper, tabCount: number): number {
   expect(wrapper.findAll(REPO_SOURCE_OPEN_SELECTOR)).toHaveLength(1)
   expect(wrapper.findAll(REPO_SOURCE_MENU_TRIGGER_SELECTOR)).toHaveLength(1)
   expect(teleported(REPO_SOURCE_MENU_PANEL_SELECTOR).exists()).toBe(false)
-  return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + CONTROLS_PER_TAB * tabCount
+  return NAVIGATION_HISTORY_CONTROLS + DASHBOARD_CONTROLS + TOPBAR_ACTION_CONTROLS + NEW_TAB_CONTROLS + CONTROLS_PER_TAB * tabCount + globalSearchControls.length
 }
 
 function mainWindow(): WindowConfig {

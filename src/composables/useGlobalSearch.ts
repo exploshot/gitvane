@@ -12,6 +12,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import type { TabId } from '@/stores/workspace'
 import type { BranchRef, ProviderChangeRequest } from '@/types/generated/bindings'
 
 export interface GlobalSearchResult {
@@ -42,7 +43,16 @@ export function useGlobalSearch() {
   const query = ref('')
   const activeIndex = ref(GLOBAL_SEARCH_FIRST_INDEX)
 
-  function selectRef(branch: BranchRef): void {
+  function selectRef(branch: BranchRef, owner: TabId | null, path: string): void {
+    const target = repository.resolveTab(owner)
+    if (target === null || target.state.repoPath !== path) return
+    if (owner !== null && !navigation.activateTab(owner)) return
+    useWorkspaceStore().commitRevealRequest = {
+      tabId: owner, repoPath: path, sha: branch.targetSha, loadGeneration: repository.loadGeneration,
+    }
+    const shell = useShellStore()
+    shell.managingWorktrees = false
+    shell.navigate({ view: 'repository', surface: 'graph' })
     const loaded = repository.commitGraph.some((node) => node.sha === branch.targetSha)
       || repository.indexedCommits.some((node) => node.sha === branch.targetSha)
     if (!loaded) {
@@ -80,7 +90,9 @@ export function useGlobalSearch() {
     })))
 
   const refResults = computed<GlobalSearchResult[]>(() => {
-    if (repoPath.value === null) return []
+    const path = repoPath.value
+    const owner = repository.activeTabId
+    if (path === null) return []
     return [...localBranches.value, ...remoteBranches.value, ...tags.value]
       .filter((branch) => matches(query.value, branch.name, branch.fullName))
       .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
@@ -88,7 +100,7 @@ export function useGlobalSearch() {
         id: `ref:${branch.fullName}`,
         label: branch.name,
         detail: branch.fullName,
-        activate: () => selectRef(branch),
+        activate: () => selectRef(branch, owner, path),
       }))
   })
 
@@ -106,7 +118,7 @@ export function useGlobalSearch() {
     { id: 'repositories', label: GLOBAL_SEARCH_COPY.sections.repositories, results: repositoryResults.value },
     { id: 'refs', label: GLOBAL_SEARCH_COPY.sections.refs, results: refResults.value },
     { id: 'pullRequests', label: GLOBAL_SEARCH_COPY.sections.pullRequests, results: pullRequestResults.value },
-  ].filter((section) => section.results.length > 0)))
+  ] satisfies GlobalSearchSection[]).filter((section) => section.results.length > 0))
 
   const flatResults = computed<GlobalSearchResult[]>(() => sections.value.flatMap((section) => section.results))
 

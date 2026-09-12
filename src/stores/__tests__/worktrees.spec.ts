@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { WORKTREE_COPY } from '@/constants/worktrees'
+import { WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT, WORKTREE_COPY } from '@/constants/worktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import type { IpcError, RepositoryStatus, Result, Worktree, WorktreeState } from '@/types/generated/bindings'
 
@@ -75,6 +75,83 @@ describe('repository worktree slice', () => {
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(records.length)
     expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
   })
+  it('drains all lazy status batches with at most one request in flight', async () => {
+    const store = useRepositoryStore()
+    const pending = Array.from({ length: WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT + 2 }, (_, index) => ({
+      ...linked, path: `/repo/linked-${index}`, branchName: `branch-${index}`,
+    }))
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [current, ...pending] })
+    let inFlight = 0
+    let peak = 0
+    commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await Promise.resolve()
+      inFlight -= 1
+      const worktree = pending.find(row => row.path === path)
+      if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
+      return { status: 'ok', data: state(worktree) }
+    })
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    await store.loadWorktrees(null, true)
+    expect(store.worktreeRows.length).toBeGreaterThan(33)
+    await store.loadLazyWorktreeStatuses()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(pending.length)
+    expect(peak).toBe(1)
+    expect(store.worktreeRows.every(row => row.state !== null)).toBe(true)
+    expect(store.worktreeRows.at(-1)?.state?.worktree.path).toBe(pending.at(-1)?.path)
+  })
+
+  it('continues past failed and invalid statuses into later batches', async () => {
+    const store = useRepositoryStore()
+    const pending = Array.from({ length: WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT + 2 }, (_, index) => ({
+      ...linked, path: `/repo/pending-${index}`,
+    }))
+    commands.listWorktrees.mockResolvedValue({ status: 'ok', data: pending })
+    commands.getWorktreeState.mockImplementation(async (_repo: string, path: string) => {
+      if (path === pending[0]!.path) return { status: 'error', error: failure }
+      if (path === pending[1]!.path) return { status: 'ok', data: {} }
+      const worktree = pending.find(row => row.path === path)
+      if (worktree === undefined) throw new Error(`Missing fixture: ${path}`)
+      return { status: 'ok', data: state(worktree) }
+    })
+    store.$patch({ repoPath: current.path, loadState: 'ready', status })
+    await store.loadWorktrees(null, true)
+    expect(store.worktreeRows.length).toBeGreaterThan(WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT)
+    await store.loadLazyWorktreeStatuses()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(pending.length)
+    expect(store.worktreeRows[0]?.error).toEqual(failure)
+    expect(store.worktreeRows[1]?.error?.code).toBe('validation')
+    expect(store.worktreeRows.slice(2).every(row => row.state !== null)).toBe(true)
+  })
+
+  it.each(['reload', 'worktrees', 'tab', 'path'] as const)(
+    'stops the lazy status drain when its %s owner changes', async (change) => {
+      const store = useRepositoryStore()
+      store.registerTab('lazy-owner')
+      store.$patch({ repoPath: current.path, loadState: 'ready', status })
+      await store.loadWorktrees(null, true)
+      const pending = deferred<Result<WorktreeState, IpcError>>()
+      commands.getWorktreeState.mockReturnValue(pending.promise)
+      const fill = store.loadLazyWorktreeStatuses()
+      expect(commands.getWorktreeState).toHaveBeenCalledTimes(1)
+      if (change === 'reload') store.loadGeneration += 1
+      if (change === 'worktrees') store.worktreeGeneration += 1
+      if (change === 'path') store.repoPath = '/replacement'
+      if (change === 'tab') {
+        store.registerTab('other-owner')
+        store.activateTab('other-owner')
+      }
+      pending.resolve({ status: 'ok', data: state(linked) })
+      await fill
+      expect(commands.getWorktreeState).toHaveBeenCalledTimes(1)
+      const original = store.resolveTab('lazy-owner')
+      expect(original).not.toBeNull()
+      expect(original!.state.worktreeRows.length).toBeGreaterThan(1)
+      expect(original!.state.worktreeRows.find(row => row.worktree.path === linked.path)?.state).toBeNull()
+    },
+  )
+
   it('hydrates only the requested lazy worktree before preparing removal', async () => {
     const store = useRepositoryStore()
     store.repoPath = current.path

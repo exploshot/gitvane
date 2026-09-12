@@ -5,6 +5,7 @@ pub struct StashEntry {
     pub message: String,
     pub oid: String,
     pub parent_oid: String,
+    pub untracked_parent_oid: Option<String>,
     pub branch_name: Option<String>,
     pub created_at: Option<i64>,
 }

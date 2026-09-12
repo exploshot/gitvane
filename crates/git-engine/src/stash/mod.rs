@@ -10,6 +10,7 @@ use shared_types::{StashEntry, StashListing};
 use crate::repository::{git_err, open_repository};
 
 const STASH_LIST_OPERATION: &str = "list_stashes";
+const STASH_UNTRACKED_PARENT_INDEX: usize = 2;
 const STASH_REF: &str = "refs/stash";
 const WIP_ON_PREFIX: &str = "WIP on ";
 const ON_PREFIX: &str = "On ";
@@ -37,11 +38,12 @@ pub fn list_stashes(repo_path: &str) -> Result<StashListing, Error> {
             .as_ref()
             .and_then(|log| log.get(index))
             .map(|entry| entry.committer().when().seconds());
-        let parent_oid = stash_parent_oid(&repository, oid)?;
+        let (parent_oid, untracked_parent_oid) = stash_parent_oids(&repository, oid)?;
         entries.push(StashEntry {
             index,
             oid: oid.to_string(),
             parent_oid,
+            untracked_parent_oid,
             branch_name: branch_name_from_message(&message),
             message,
             created_at,
@@ -51,10 +53,20 @@ pub fn list_stashes(repo_path: &str) -> Result<StashListing, Error> {
     Ok(StashListing { entries })
 }
 
-fn stash_parent_oid(repository: &Repository, oid: Oid) -> Result<String, Error> {
+fn stash_parent_oids(repository: &Repository, oid: Oid) -> Result<(String, Option<String>), Error> {
     let commit = repository.find_commit(oid).map_err(|err| git_err(STASH_LIST_OPERATION, err))?;
     let parent_oid = commit.parent_id(0).map_err(|err| git_err(STASH_LIST_OPERATION, err))?;
-    Ok(parent_oid.to_string())
+    let untracked_parent_oid = if commit.parent_count() > STASH_UNTRACKED_PARENT_INDEX {
+        Some(
+            commit
+                .parent_id(STASH_UNTRACKED_PARENT_INDEX)
+                .map_err(|err| git_err(STASH_LIST_OPERATION, err))?
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    Ok((parent_oid.to_string(), untracked_parent_oid))
 }
 
 fn branch_name_from_message(message: &str) -> Option<String> {

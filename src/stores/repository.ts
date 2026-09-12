@@ -944,47 +944,58 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       if (repoPath === null) return
       const generation = tab.handles.worktreeGeneration
-      const pendingPaths = tab.state.worktreeRows
-        .filter((row) => row.state === null && row.error === null)
-        .slice(0, WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT)
-        .map((row) => row.worktree.path)
-      for (const path of pendingPaths) {
+      const loadGeneration = tab.handles.loadGeneration
+      const epoch = this.activeTabEpoch
+      const current = () => {
         const live = this.resolveTab(scope)
-        if (live === null || generation !== live.handles.worktreeGeneration || repoPath !== live.state.repoPath
-          || live.state.worktreeMutationPending) return
-        const target = live.state.worktreeRows.find((row) => row.worktree.path === path)
-        if (target === undefined || target.state !== null) continue
-        try {
-          const result = await commands.getWorktreeState(repoPath, path)
-          const settled = this.resolveTab(scope)
-          if (settled === null || generation !== settled.handles.worktreeGeneration || repoPath !== settled.state.repoPath) return
-          const index = settled.state.worktreeRows.findIndex((row) => row.worktree.path === path)
-          if (index === -1 || settled.state.worktreeRows[index]!.state !== null) continue
-          const previous = settled.state.worktreeRows[index]!
-          if (result.status === 'error') {
+        return live !== null && this.activeTabEpoch === epoch
+          && generation === live.handles.worktreeGeneration
+          && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
+          && !live.state.worktreeMutationPending ? live : null
+      }
+      while (current() !== null) {
+        const pendingPaths = tab.state.worktreeRows
+          .filter((row) => row.state === null && row.error === null)
+          .slice(0, WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT)
+          .map((row) => row.worktree.path)
+        if (pendingPaths.length === 0) return
+        for (const path of pendingPaths) {
+          const live = current()
+          if (live === null) return
+          const target = live.state.worktreeRows.find((row) => row.worktree.path === path)
+          if (target === undefined || target.state !== null || target.error !== null) continue
+          try {
+            const result = await commands.getWorktreeState(repoPath, path)
+            const settled = current()
+            if (settled === null) return
+            const index = settled.state.worktreeRows.findIndex((row) => row.worktree.path === path)
+            if (index === -1 || settled.state.worktreeRows[index]!.state !== null) continue
+            const previous = settled.state.worktreeRows[index]!
+            if (result.status === 'error') {
+              settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
+                { worktree: previous.worktree, state: null, error: result.error },
+                ...settled.state.worktreeRows.slice(index + 1)]
+              continue
+            }
+            if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
+              settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
+                { worktree: previous.worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } },
+                ...settled.state.worktreeRows.slice(index + 1)]
+              continue
+            }
             settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
-              { worktree: previous.worktree, state: null, error: result.error },
+              { worktree: previous.worktree, state: result.data, error: null },
               ...settled.state.worktreeRows.slice(index + 1)]
-            continue
-          }
-          if (!isWorktreeState(result.data) || result.data.worktree.path !== path) {
+          } catch (reason: unknown) {
+            const settled = current()
+            if (settled === null) return
+            const index = settled.state.worktreeRows.findIndex((row) => row.worktree.path === path)
+            if (index === -1 || settled.state.worktreeRows[index]!.state !== null) continue
+            const previous = settled.state.worktreeRows[index]!
             settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
-              { worktree: previous.worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } },
+              { worktree: previous.worktree, state: null, error: worktreeError(reason) },
               ...settled.state.worktreeRows.slice(index + 1)]
-            continue
           }
-          settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
-            { worktree: previous.worktree, state: result.data, error: null },
-            ...settled.state.worktreeRows.slice(index + 1)]
-        } catch (reason: unknown) {
-          const settled = this.resolveTab(scope)
-          if (settled === null || generation !== settled.handles.worktreeGeneration || repoPath !== settled.state.repoPath) return
-          const index = settled.state.worktreeRows.findIndex((row) => row.worktree.path === path)
-          if (index === -1 || settled.state.worktreeRows[index]!.state !== null) continue
-          const previous = settled.state.worktreeRows[index]!
-          settled.state.worktreeRows = [...settled.state.worktreeRows.slice(0, index),
-            { worktree: previous.worktree, state: null, error: worktreeError(reason) },
-            ...settled.state.worktreeRows.slice(index + 1)]
         }
       }
     },

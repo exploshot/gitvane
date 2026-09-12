@@ -56,6 +56,8 @@ import type {
   RepositoryWatchSubscription,
   SshConfigHosts,
   StoreIdentity,
+  StashEntry,
+  StashListing,
   SubmoduleEntry,
   SubmoduleInspection,
   SubmoduleListing,
@@ -152,6 +154,67 @@ const log: { command: string; args: InvokeArgs }[] = []
 const failures = new Map<string, IpcError>()
 const callbacks = new Map<number, Callback>()
 let callbackId = 0
+let stashSequence = 0
+const stashes = new Map<string, StashEntry[]>()
+
+function invalidStashRequest(message: string): never {
+  throw { code: 'validation', message } satisfies IpcError
+}
+
+function stashRepository(args: InvokeArgs): string {
+  if (typeof args?.repoPath !== 'string' || args.repoPath.length === 0) {
+    return invalidStashRequest('QA stash command requires a repository path')
+  }
+  return args.repoPath
+}
+
+function stashRequest(args: InvokeArgs): Record<string, unknown> {
+  const request = args?.request
+  if (typeof request !== 'object' || request === null || Array.isArray(request)) {
+    return invalidStashRequest('QA stash command requires a request')
+  }
+  return request as Record<string, unknown>
+}
+
+function stashListing(repoPath: string): StashListing {
+  return { entries: (stashes.get(repoPath) ?? []).map((entry, index) => ({ ...entry, index })) }
+}
+
+function saveStashFixture(args: InvokeArgs): StashEntry {
+  const repoPath = stashRepository(args)
+  const request = stashRequest(args)
+  if ((request.message !== null && typeof request.message !== 'string') ||
+      typeof request.includeUntracked !== 'boolean' || typeof request.keepIndex !== 'boolean') {
+    return invalidStashRequest('QA stash save requires message, includeUntracked and keepIndex')
+  }
+  const oid = (++stashSequence).toString(16).padStart(40, '0')
+  const entry: StashEntry = {
+    index: 0, oid, message: request.message ?? `WIP on ${MAIN_BRANCH}`,
+    parentOid: HEAD_SHA, untrackedParentOid: null,
+    branchName: MAIN_BRANCH, createdAt: signature.timestamp,
+  }
+  stashes.set(repoPath, [entry, ...stashListing(repoPath).entries])
+  return entry
+}
+
+function mutateStashFixture(args: InvokeArgs, operation: 'apply' | 'pop' | 'drop'): StashListing {
+  const repoPath = stashRepository(args)
+  const request = stashRequest(args)
+  if (typeof request.index !== 'number' || !Number.isSafeInteger(request.index) ||
+      request.index < 0 || typeof request.oid !== 'string' ||
+      (operation !== 'drop' && typeof request.reinstateIndex !== 'boolean')) {
+    return invalidStashRequest('QA stash mutation requires a valid index and OID')
+  }
+  const entries = stashListing(repoPath).entries
+  if (entries[request.index]?.oid !== request.oid) {
+    return invalidStashRequest('The stash list changed. Select the stash again.')
+  }
+  if (operation !== 'apply') {
+    entries.splice(request.index, 1)
+    stashes.set(repoPath, entries)
+  }
+  return stashListing(repoPath)
+}
 
 export const control = {
   log,
@@ -162,6 +225,8 @@ export const control = {
   reset() {
     log.length = 0
     failures.clear()
+    stashes.clear()
+    stashSequence = 0
     control.dialogPath = DEFAULT_PATH
   },
 }
@@ -170,7 +235,7 @@ export function noFixtureMessage(command: string): string {
   return `${NO_FIXTURE}: ${command}`
 }
 
-export const fixtures: Record<string, () => unknown> = {
+export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   connect_provider: (): ProviderAccount => ({
     connectionId: '', kind: 'gitHub', deployment: 'cloud', accountId: '', login: '',
     apiOrigin: '', webOrigin: '', serverVersion: null,
@@ -263,6 +328,11 @@ export const fixtures: Record<string, () => unknown> = {
   sync_submodule_url: (): null => null,
   update_submodule_to_recorded_commit: (): null => null,
   remove_submodule: (): null => null,
+  list_stashes: (args): StashListing => stashListing(stashRepository(args)),
+  save_stash: (args): StashEntry => saveStashFixture(args),
+  apply_stash: (args): StashListing => mutateStashFixture(args, 'apply'),
+  pop_stash: (args): StashListing => mutateStashFixture(args, 'pop'),
+  drop_stash: (args): StashListing => mutateStashFixture(args, 'drop'),
   list_subtrees: (): SubtreeListing => ({ entries: [] }),
   add_subtree: (): SubtreeEntry => subtreeEntry(),
   pull_subtree: (): SubtreeEntry => subtreeEntry(),
@@ -369,7 +439,7 @@ export const internals = {
     if (!Object.hasOwn(fixtures, command)) {
       throw { code: 'ipc', message: noFixtureMessage(command) } satisfies IpcError
     }
-    return structuredClone(fixtures[command]())
+    return structuredClone(fixtures[command](args))
   },
   transformCallback(callback: Callback, once = false) {
     const id = ++callbackId

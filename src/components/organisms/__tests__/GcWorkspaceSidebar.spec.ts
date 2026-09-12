@@ -148,6 +148,33 @@ function mountScrollingSidebar() {
 }
 
 describe('GcWorkspaceSidebar Explorer', () => {
+  it('defaults absent stash and subtree pending callbacks to false', () => {
+    const { wrapper } = mountSidebar(true)
+    expect(wrapper.props('isStashActionPending')?.(0)).toBe(false)
+    expect(wrapper.props('isSubtreePullPending')?.('vendor/library')).toBe(false)
+  })
+
+  it('does not let an old list completion start a new repository status drain', async () => {
+    let resolveOld!: (value: { status: 'ok'; data: Worktree[] }) => void
+    let resolveNew!: (value: { status: 'ok'; data: Worktree[] }) => void
+    commands.listWorktrees.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveNew = resolve }))
+    const { store } = mountSidebar(true)
+    const drain = vi.spyOn(store, 'loadLazyWorktreeStatuses')
+    store.repoPath = '/replacement'
+    await nextTick()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    resolveOld({ status: 'ok', data: worktrees })
+    await flushPromises()
+    expect(drain).not.toHaveBeenCalled()
+    const replacement = { ...worktrees[0]!, path: '/replacement' }
+    resolveNew({ status: 'ok', data: [replacement] })
+    await flushPromises()
+    expect(drain).toHaveBeenCalledTimes(1)
+    expect(store.worktreeRows).toHaveLength(1)
+    expect(store.worktreeRows[0]?.worktree.path).toBe('/replacement')
+  })
+
   it('restores the exact parent offset after asynchronous submodule rows create enough scroll height', async () => {
     const { workspace, parent, wrapper, scroller, renderedRows } = mountScrollingSidebar()
     await flushPromises()
@@ -614,12 +641,20 @@ describe('GcWorkspaceSidebar worktree actions', () => {
   })
 
   it('shows a status inspection refusal instead of opening removal confirmation', async () => {
-    const { wrapper } = await mountLoaded()
+    const { wrapper, store } = await mountLoaded()
+    const cached = store.worktreeRows.find(row => row.worktree.path === LINKED_PATH)
+    expect(cached).toBeDefined()
+    expect(cached!.state).not.toBeNull()
+    store.worktreeRows = store.worktreeRows.map(row => row.worktree.path === LINKED_PATH
+      ? { ...row, state: null, error: null } : row)
+    const readsBeforeRemoval = commands.getWorktreeState.mock.calls.length
     const refusal = { code: 'worktree', message: 'Worktree status could not be inspected' }
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: refusal })
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, WORKTREE_COPY.remove).trigger('click')
     await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(readsBeforeRemoval + 1)
+    expect(commands.getWorktreeState).toHaveBeenLastCalledWith(REPO_PATH, LINKED_PATH)
     expect(wrapper.get('[role="alert"]').text()).toContain(refusal.message)
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(commands.removeWorktree).not.toHaveBeenCalled()

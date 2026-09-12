@@ -5,7 +5,7 @@ import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
-import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
+import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
@@ -21,6 +21,7 @@ import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import { available as submoduleCheckout, listing as submoduleListing, inspection as submoduleInspection, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
 import { SUBMODULE_COPY } from '@/constants/submodules'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { DIFF_COPY } from '@/constants/diff'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
@@ -89,9 +90,109 @@ describe('GcRepositoryView', () => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo' })
     await flushPromises()
-    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', STASH_SHA, PARENT_SHA)
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', STASH_SHA, PARENT_SHA, null)
     await flushPromises()
     expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: PARENT_SHA, newSha: STASH_SHA })
+    expect(wrapper.find('[data-stash-preview="untracked"]').exists()).toBe(false)
+  })
+
+  it('defaults an untracked-only stash to its actual third-parent files', async () => {
+    const oid = 'a'.repeat(40)
+    const parentOid = 'f'.repeat(40)
+    const untrackedParentOid = 'c'.repeat(40)
+    const untracked = { ...diffFile, oldPath: null, newPath: 'untracked.txt', status: 'added' as const }
+    commands.listDiffFiles.mockImplementation(async (_path: string, target: DiffTarget) => ({
+      status: 'ok', data: target.kind === 'emptyTreeToTree' ? [untracked] : [],
+    }))
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', oid, parentOid, untrackedParentOid)
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'emptyTreeToTree', newSha: untrackedParentOid })
+    expect(wrapper.get('[data-stash-preview="untracked"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.getComponent(GcDiffViewer).get('[data-diff-file-select]').text()).toContain('untracked.txt')
+    expect(wrapper.getComponent(GcDiffViewer).find('form').exists()).toBe(false)
+    await wrapper.get('[data-stash-preview="tracked"]').trigger('click')
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: parentOid, newSha: oid })
+    expect(wrapper.getComponent(GcDiffViewer).find('[data-diff-empty]').exists()).toBe(true)
+    expect(wrapper.get('[data-stash-preview="tracked"]').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('keeps mixed stash tracked changes selected and switches to untracked files on demand', async () => {
+    const oid = 'a'.repeat(40)
+    const parentOid = 'f'.repeat(40)
+    const untrackedParentOid = 'c'.repeat(40)
+    const untracked = { ...diffFile, oldPath: null, newPath: 'untracked.txt', status: 'added' as const }
+    commands.listDiffFiles.mockImplementation(async (_path: string, target: DiffTarget) => ({
+      status: 'ok', data: target.kind === 'emptyTreeToTree' ? [untracked] : [diffFile],
+    }))
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', oid, parentOid, untrackedParentOid)
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: parentOid, newSha: oid })
+    expect(wrapper.getComponent(GcDiffViewer).get('[data-diff-file-select]').text()).toContain('after.ts')
+    await wrapper.get('[data-stash-preview="untracked"]').trigger('click')
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'emptyTreeToTree', newSha: untrackedParentOid })
+    expect(wrapper.getComponent(GcDiffViewer).get('[data-diff-file-select]').text()).toContain('untracked.txt')
+    store.setDiffTarget({ kind: 'indexToHead' })
+    await nextTick()
+    expect(wrapper.find('[data-stash-preview]').exists()).toBe(false)
+    expect(wrapper.getComponent(GcDiffViewer).find('form').exists()).toBe(true)
+  })
+
+  it('retains a tracked preview error rather than hiding it behind the untracked part', async () => {
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }]])
+    commands.listDiffFiles.mockClear()
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'tracked tree missing' } })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', 'a'.repeat(40), 'f'.repeat(40), 'c'.repeat(40))
+    await flushPromises()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(store.diffTarget.kind).toBe('treeToTree')
+    expect(store.diffError?.message).toBe('tracked tree missing')
+    expect(wrapper.getComponent(GcDiffViewer).text()).toContain('tracked tree missing')
+  })
+
+  it.each(['stash', 'repository', 'target'] as const)('does not switch to stale untracked files after selecting another %s', async change => {
+    const oid = 'a'.repeat(40)
+    const parentOid = 'f'.repeat(40)
+    const untrackedParentOid = 'c'.repeat(40)
+    let resolve: ((value: unknown) => void) | undefined
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    expect(commands.listDiffFiles.mock.calls).toEqual([['/repo', { kind: 'indexToHead' }]])
+    commands.listDiffFiles.mockClear()
+    commands.listDiffFiles.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+      .mockResolvedValue({ status: 'ok', data: [diffFile] })
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', oid, parentOid, untrackedParentOid)
+    await nextTick()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'treeToTree', oldSha: parentOid, newSha: oid })
+    expect(store.diffLoadState).toBe('loading')
+    if (change === 'stash') {
+      await wrapper.get('[data-repository-surface="graph"]').trigger('click')
+      expect(store.diffLoadState).toBe('loading')
+      expect(wrapper.getComponent(GcWorkspaceSidebar).isVisible()).toBe(true)
+      wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', 'b'.repeat(40), parentOid, null)
+    } else if (change === 'repository') store.$patch({ repoPath: '/other', loadGeneration: store.loadGeneration + 1 })
+    else store.setDiffTarget({ kind: 'indexToHead' })
+    await nextTick()
+    resolve?.({ status: 'ok', data: [] })
+    await flushPromises()
+    expect(commands.listDiffFiles.mock.calls.length).toBeGreaterThan(0)
+    expect(commands.listDiffFiles.mock.calls.some(call => (call[1] as DiffTarget).kind === 'emptyTreeToTree')).toBe(false)
+    if (change === 'stash') expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: parentOid, newSha: 'b'.repeat(40) })
+    else expect(wrapper.find('[data-stash-preview]').exists()).toBe(false)
   })
 
   it('labels an empty-tree comparison and keeps its diff read-only', async () => {
@@ -209,6 +310,33 @@ describe('GcRepositoryView', () => {
     expect(stagedRows()[0].attributes('data-commit-file-path')).toBe('after.ts')
   })
 
+  it.each(['history', 'changes'] as const)('global ref search reveals its commit from a mounted filtered %s view', async (surface) => {
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeLoadState: 'ready',
+      commitGraph: [childCommit], branches: [makeBranch('topic', childCommit.sha)], selectedSha: childCommit.sha })
+    await flushPromises()
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('hides the target')
+    if (surface === 'changes') await wrapper.get('[data-ui="repo.changes"]').trigger('click')
+    const search = useGlobalSearch()
+    search.query.value = 'topic'
+    expect(search.flatResults.value).toHaveLength(1)
+    expect(search.activateCurrent()).toBe(true)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="repo.history"]').attributes('aria-pressed')).toBe('true')
+    const graph = wrapper.getComponent(GcCommitGraphPanel)
+    expect(graph.isVisible()).toBe(true)
+    expect(graph.props('query')).toBe('')
+    expect(graph.props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
+    const first = graph.props('revealTarget')
+    await wrapper.get('.repo-viewbar input[type="search"]').setValue('hide it again')
+    expect(search.activateCurrent()).toBe(true)
+    await flushPromises()
+    expect(graph.props('query')).toBe('')
+    expect(graph.props('revealTarget')).toEqual(first)
+    expect(graph.props('revealTarget')).not.toBe(first)
+    expect(useWorkspaceStore().commitRevealRequest).toBeNull()
+  })
+
   it('issues a fresh reveal on every sidebar click and clears a hiding history filter', async () => {
     const { store, wrapper } = mountView()
     store.$patch({ commitGraph: [childCommit] })
@@ -242,10 +370,14 @@ describe('GcRepositoryView', () => {
       isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
     } })
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
+    await flushPromises()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
+    const readsBeforeOpen = commands.getWorktreeState.mock.calls.length
     await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
     await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(readsBeforeOpen + 1)
+    expect(commands.getWorktreeState).toHaveBeenLastCalledWith('/repo', '/linked')
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo', '/linked')
     const opened = workspace.repositoryTabFor('/linked')
     expect(opened).not.toBeNull()
@@ -260,10 +392,14 @@ describe('GcRepositoryView', () => {
     const failure = { code: 'repo', message: 'repository validate_repository_directory failed' }
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
     const load = vi.spyOn(store, 'loadRepository')
+    await flushPromises()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
     await flushPromises()
+    const readsBeforeOpen = commands.getWorktreeState.mock.calls.length
     await wrapper.get('[data-ui="inspection.open-worktree"]').trigger('click')
     await flushPromises()
+    expect(commands.getWorktreeState).toHaveBeenCalledTimes(readsBeforeOpen + 1)
+    expect(commands.getWorktreeState).toHaveBeenLastCalledWith('/repo', '/linked')
     expect(load).not.toHaveBeenCalled()
     expect(workspace.repositoryTabFor('/linked')).toBeNull()
     const alert = wrapper.get('[data-ui="inspection.open-worktree-error"]')

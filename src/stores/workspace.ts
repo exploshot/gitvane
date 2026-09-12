@@ -97,8 +97,16 @@ export interface ReviewWorkspaceTab {
 }
 export type WorkspaceTab = RepositoryWorkspaceTab | ReviewWorkspaceTab
 
+export interface CommitRevealRequest {
+  tabId: TabId | null
+  repoPath: string
+  sha: string
+  loadGeneration: number
+}
+
 interface WorkspaceStoreState {
   tabs: WorkspaceTab[]
+  commitRevealRequest: CommitRevealRequest | null
   activeTabId: TabId | null
   sequence: number
   inspectionViews: Record<TabId, WorktreeInspectionViewRecord>
@@ -129,6 +137,7 @@ function sameCommitDraft(record: CommitDraftRecord, draft: CommitDraftInput): bo
 export const useWorkspaceStore = defineStore('workspace', {
   state: (): WorkspaceStoreState => ({
     tabs: [],
+    commitRevealRequest: null,
     activeTabId: null,
     sequence: FIRST_TAB_SEQUENCE,
     inspectionViews: {},
@@ -300,6 +309,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.tabs.splice(index, SINGLE_TAB_REMOVAL)
       delete this.inspectionViews[id]
       delete this.repositoryViews[id]
+      if (this.commitRevealRequest?.tabId === id) this.commitRevealRequest = null
       delete this.parentTabs[id]
       delete this.explorerScrolls[id]
       delete this.commitDrafts[id]

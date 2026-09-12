@@ -15,7 +15,7 @@ const { useRepositoryStore } = await import('@/stores/repository')
 const REPO_PATH = '/tmp/next-git-gui'
 
 function entry(overrides: Partial<StashEntry> = {}): StashEntry {
-  return { index: 0, message: 'wip', oid: 'a'.repeat(40), parentOid: 'f'.repeat(40), branchName: 'main', createdAt: 1_700_000_000, ...overrides }
+  return { index: 0, message: 'wip', oid: 'a'.repeat(40), parentOid: 'f'.repeat(40), untrackedParentOid: null, branchName: 'main', createdAt: 1_700_000_000, ...overrides }
 }
 
 function listing(entries: StashEntry[]): StashListing {
@@ -177,7 +177,8 @@ describe.each(['apply', 'pop'] as const)('useStashStore %s refusal refresh', ope
     command().mockResolvedValue({ status: 'error', error: conflict })
     const store = useStashStore()
     expect(await store[operation](REPO_PATH, 0, entry().oid, false)).toBe(false)
-    expect(repository.refreshRepository).toHaveBeenCalledExactlyOnceWith(null)
+    expect(repository.refreshRepository).toHaveBeenCalledTimes(1)
+    expect(repository.refreshRepository).toHaveBeenCalledWith(null)
     expect(store.stateFor(REPO_PATH).mutationError).toEqual(conflict)
     expect(store.isPendingFor(REPO_PATH, 0)).toBe(false)
   })
@@ -203,7 +204,8 @@ describe.each(['apply', 'pop'] as const)('useStashStore %s refusal refresh', ope
     const store = useStashStore()
     expect(await store[operation](REPO_PATH, 0, entry().oid, false)).toBe(false)
     expect(command()).toHaveBeenCalledTimes(1)
-    expect(repository.refreshRepository).toHaveBeenCalledExactlyOnceWith(null)
+    expect(repository.refreshRepository).toHaveBeenCalledTimes(1)
+    expect(repository.refreshRepository).toHaveBeenCalledWith(null)
     expect(store.stateFor(REPO_PATH).mutationError).toEqual({ code: 'ipc', message: 'mutation reply lost' })
     expect(store.isPendingFor(REPO_PATH, 0)).toBe(false)
     expect(repository.refreshError).toEqual({ code: 'ipc', message: 'refresh unavailable' })
@@ -258,7 +260,8 @@ describe.each(['apply', 'pop'] as const)('useStashStore %s refusal refresh', ope
     repository.repoPath = '/tmp/another-repository'
     resolve?.({ status: 'error', error: conflict })
     expect(await pending).toBe(false)
-    expect(repository.refreshRepository).toHaveBeenCalledExactlyOnceWith('stash-origin')
+    expect(repository.refreshRepository).toHaveBeenCalledTimes(1)
+    expect(repository.refreshRepository).toHaveBeenCalledWith('stash-origin')
     expect(store.stateFor(REPO_PATH).mutationError).toEqual(conflict)
     expect(repository.repoPath).toBe('/tmp/another-repository')
   })

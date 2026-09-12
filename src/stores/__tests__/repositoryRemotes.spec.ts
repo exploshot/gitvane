@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -35,12 +36,24 @@ describe('repository remote entries', () => {
   })
 
   it('keeps the newest repository remotes after opening a different repository mid-flight', async () => {
-    commands.listRemotes.mockImplementation(async (path: string) => ({ status: 'ok', data: path === repoPath ? [origin] : [otherOrigin] }))
+    let finishOldListing!: () => void
+    commands.listRemotes.mockImplementationOnce(() => new Promise(resolve => {
+      finishOldListing = () => resolve({ status: 'ok', data: [origin] })
+    })).mockResolvedValue({ status: 'ok', data: [otherOrigin] })
     const store = useRepositoryStore()
     const first = store.loadRepository(repoPath)
+    await vi.waitFor(() => {
+      expect(commands.listRemotes).toHaveBeenCalledTimes(1)
+      expect(commands.listRemotes).toHaveBeenCalledWith(repoPath)
+    })
     const second = store.loadRepository(otherRepoPath)
-    await Promise.all([first, second])
-    await vi.waitFor(() => expect(commands.listRemotes).toHaveBeenCalledTimes(2))
+    await second
+    await vi.waitFor(() => expect(store.remoteEntries).toEqual([otherOrigin]))
+    expect(commands.listRemotes).toHaveBeenCalledTimes(2)
+    expect(commands.listRemotes).toHaveBeenLastCalledWith(otherRepoPath)
+    finishOldListing()
+    await first
+    await flushPromises()
     expect(store.remoteEntries).toEqual([otherOrigin])
     expect(store.repoPath).toBe(otherRepoPath)
   })

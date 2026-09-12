@@ -128,6 +128,7 @@ fn save_stash_lists_the_new_entry() {
 
     let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
     assert_eq!(entry.index, 0);
+    assert_eq!(entry.untracked_parent_oid, None);
     assert!(entry.branch_name.is_some(), "expected a branch name derived from the stash message");
     assert_eq!(
         entry.parent_oid,
@@ -389,8 +390,72 @@ fn pop_stash_non_utf8_conflict_refuses_and_retains_the_exact_entry() {
         matches!(&error, Error::Validation { reason } if reason.starts_with("stash conflict path is not valid UTF-8")),
         "unexpected refusal: {error:?}"
     );
-    assert!(fixture.repository.index().unwrap().has_conflicts());
+    let mut resulting_index = fixture.repository.index().unwrap();
+    resulting_index.read(true).unwrap();
+    assert!(resulting_index.has_conflicts());
     let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
     assert_eq!(listing.entries.len(), 1);
     assert_eq!(listing.entries[0].oid, entry.oid);
+}
+
+#[test]
+fn untracked_only_stash_previews_its_third_parent_against_empty_tree() {
+    assert_stash_preview(false);
+}
+
+#[test]
+fn mixed_stash_previews_tracked_and_untracked_trees_separately() {
+    assert_stash_preview(true);
+}
+
+fn assert_stash_preview(with_tracked_changes: bool) {
+    let fixture = Fixture::new();
+    if with_tracked_changes {
+        fixture.overwrite_readme(STASH_BODY);
+    }
+    fixture.add_untracked_file();
+    let path = fixture.path_argument();
+    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
+    let saved = git_engine::save_stash(&path, &request).unwrap();
+    let listing = git_engine::list_stashes(&path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    let entry = &listing.entries[0];
+    assert_eq!(saved.untracked_parent_oid, entry.untracked_parent_oid);
+    let untracked_oid = entry.untracked_parent_oid.as_ref().expect("third parent required");
+    let stash_commit =
+        fixture.repository.find_commit(git2::Oid::from_str(&entry.oid).unwrap()).unwrap();
+    assert_eq!(stash_commit.parent_count(), 3);
+    assert_eq!(*untracked_oid, stash_commit.parent_id(2).unwrap().to_string());
+    let tracked = git_engine::get_diff(
+        &path,
+        &shared_types::DiffTarget::TreeToTree {
+            old_sha: entry.parent_oid.clone(),
+            new_sha: entry.oid.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(tracked.len(), usize::from(with_tracked_changes));
+    if with_tracked_changes {
+        assert_eq!(tracked[0].new_path.as_deref(), Some(README_FILE));
+        assert!(!tracked[0].hunks.is_empty());
+        assert!(tracked[0]
+            .hunks
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .any(|line| line.content == STASH_BODY));
+    }
+    let untracked = git_engine::get_diff(
+        &path,
+        &shared_types::DiffTarget::EmptyTreeToTree { new_sha: untracked_oid.clone() },
+    )
+    .unwrap();
+    assert_eq!(untracked.len(), 1);
+    assert_eq!(untracked[0].new_path.as_deref(), Some(UNTRACKED_FILE));
+    assert_eq!(untracked[0].status, shared_types::DiffFileStatus::Added);
+    assert!(!untracked[0].hunks.is_empty());
+    assert!(untracked[0]
+        .hunks
+        .iter()
+        .flat_map(|hunk| &hunk.lines)
+        .any(|line| line.content == UNTRACKED_BODY));
 }

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import type { JobId, StashEntry, StashListing } from '@/types/generated/bindings'
+
 import { registeredCommandNames } from '@/tests/support/rustCommandNames'
 
 import { control, fixtures, internals, noFixtureMessage } from '../../qa/ipc-mock'
@@ -13,6 +15,17 @@ const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const QA_MOCK_COMMAND_COUNT_FLOOR = 20
 const NON_SPECTA_FIXTURE_KEYS = new Set(['plugin:dialog|open'])
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
+const STASH_REPO = '/qa/stash-fixture'
+const STASH_JOB = { queryKey: 'qa-stash-list', sequence: 1 } satisfies JobId
+const STASH_SAVE = { message: 'Review fixture', includeUntracked: false, keepIndex: false }
+
+async function saveStash(repoPath = STASH_REPO): Promise<StashEntry> {
+  return await internals.invoke('save_stash', { repoPath, request: STASH_SAVE }) as StashEntry
+}
+
+async function listStashes(repoPath = STASH_REPO): Promise<StashListing> {
+  return await internals.invoke('list_stashes', { repoPath, job: STASH_JOB }) as StashListing
+}
 
 function isIpcErrorLike(value: unknown): value is { code: string; message: string } {
   return typeof value === 'object' && value !== null &&
@@ -27,7 +40,14 @@ function missingCoverage(registered: string[], covered: string[]): string[] {
 
 async function hasLiteralFixture(name: string): Promise<boolean> {
   if (!Object.hasOwn(fixtures, name)) return false
-  const value = await internals.invoke(name)
+  let args: Record<string, unknown> | undefined
+  if (name === 'list_stashes') args = { repoPath: STASH_REPO, job: STASH_JOB }
+  if (name === 'save_stash') args = { repoPath: STASH_REPO, request: STASH_SAVE }
+  if (name === 'apply_stash' || name === 'pop_stash' || name === 'drop_stash') {
+    const entry = await saveStash()
+    args = { repoPath: STASH_REPO, request: { index: entry.index, oid: entry.oid, reinstateIndex: false } }
+  }
+  const value = await internals.invoke(name, args)
   return value !== undefined
 }
 
@@ -90,6 +110,75 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     expect(isIpcErrorLike(result)).toBe(true)
     control.reset()
     await expect(internals.invoke('get_commit_graph')).resolves.toBeDefined()
+  })
+})
+
+describe('QA stash fixtures', () => {
+  beforeEach(() => control.reset())
+
+  it('lists saved stashes newest first and retains the entry after apply', async () => {
+    expect(await listStashes()).toEqual({ entries: [] })
+    const older = await saveStash()
+    const newer = await saveStash()
+    expect(newer.oid).not.toBe(older.oid)
+    const listing = await listStashes()
+    expect(listing.entries).toHaveLength(2)
+    expect(listing.entries.map(({ index, oid }) => ({ index, oid }))).toEqual([
+      { index: 0, oid: newer.oid }, { index: 1, oid: older.oid },
+    ])
+    expect(newer).toMatchObject({ message: STASH_SAVE.message, untrackedParentOid: null })
+    await expect(internals.invoke('apply_stash', {
+      repoPath: STASH_REPO, request: { index: 1, oid: older.oid, reinstateIndex: true },
+    })).resolves.toEqual(listing)
+    expect(await listStashes()).toEqual(listing)
+  })
+
+  it('pops and drops only the requested identity and reindexes remaining entries', async () => {
+    const older = await saveStash()
+    const newer = await saveStash()
+    const popped = await internals.invoke('pop_stash', {
+      repoPath: STASH_REPO, request: { index: 0, oid: newer.oid, reinstateIndex: false },
+    }) as StashListing
+    expect(popped.entries).toHaveLength(1)
+    expect(popped.entries[0]).toMatchObject({ index: 0, oid: older.oid })
+    await expect(internals.invoke('drop_stash', {
+      repoPath: STASH_REPO, request: { index: 0, oid: older.oid },
+    })).resolves.toEqual({ entries: [] })
+  })
+
+  it('refuses stale identity and malformed requests without changing the list', async () => {
+    const older = await saveStash()
+    await saveStash()
+    const listing = await listStashes()
+    const mutations = ['apply_stash', 'pop_stash', 'drop_stash']
+    expect(mutations).toHaveLength(3)
+    for (const command of mutations) {
+      await expect(internals.invoke(command, {
+        repoPath: STASH_REPO, request: { index: 0, oid: older.oid, reinstateIndex: false },
+      })).rejects.toMatchObject({ code: 'validation' })
+      expect(await listStashes()).toEqual(listing)
+    }
+    await expect(internals.invoke('save_stash', {
+      repoPath: STASH_REPO, request: { message: 'Missing flags' },
+    })).rejects.toMatchObject({ code: 'validation' })
+    expect(await listStashes()).toEqual(listing)
+  })
+
+  it('isolates repositories, snapshots and forced errors, and clears state on reset', async () => {
+    await saveStash()
+    expect(await listStashes('/qa/other-repository')).toEqual({ entries: [] })
+    const listing = await listStashes()
+    expect(listing.entries).toHaveLength(1)
+    listing.entries.length = 0
+    expect((await listStashes()).entries).toHaveLength(1)
+    control.fail('pop_stash')
+    const entry = (await listStashes()).entries[0]
+    await expect(internals.invoke('pop_stash', {
+      repoPath: STASH_REPO, request: { index: 0, oid: entry.oid, reinstateIndex: false },
+    })).rejects.toMatchObject({ code: 'ipc' })
+    expect((await listStashes()).entries).toHaveLength(1)
+    control.reset()
+    expect(await listStashes()).toEqual({ entries: [] })
   })
 })
 

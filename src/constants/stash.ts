@@ -1,5 +1,8 @@
 export const STASH_COPY = {
   heading: 'Stashes',
+  preview: 'Stash changes',
+  trackedChanges: 'Tracked files',
+  untrackedChanges: 'Untracked files',
   countUnknown: '—',
   loading: 'Loading stashes…',
   empty: 'No stashes',

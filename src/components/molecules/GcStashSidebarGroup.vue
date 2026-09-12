@@ -25,7 +25,7 @@ const emit = defineEmits<{
   apply: [index: number, oid: string]
   pop: [index: number, oid: string]
   drop: [index: number, oid: string]
-  select: [oid: string, parentOid: string]
+  select: [oid: string, parentOid: string, untrackedParentOid: string | null]
 }>()
 
 const NAMESPACE = 'explorer-stashes'
@@ -83,7 +83,7 @@ function createdAtLabel(entry: StashEntry): string | null {
       <p v-else-if="stashError" role="alert" :data-ui="`${NAMESPACE}.error`" class="stash-group-note text-red">{{ stashError.message }}</p>
       <p v-else-if="stashes.length === 0" :data-ui="`${NAMESPACE}.empty`" class="stash-group-note">{{ STASH_COPY.empty }}</p>
       <div v-for="entry in stashes" :key="`${entry.index}:${entry.oid}`" :data-ui="`${NAMESPACE}.row`" class="stash-group-row">
-        <button type="button" :data-ui="`${NAMESPACE}.row.select`" class="stash-group-row-select" @click="emit('select', entry.oid, entry.parentOid)">
+        <button type="button" :data-ui="`${NAMESPACE}.row.select`" class="stash-group-row-select" @click="emit('select', entry.oid, entry.parentOid, entry.untrackedParentOid)">
           <span :data-ui="`${NAMESPACE}.row.message`" class="stash-group-row-message">{{ entry.message.length === 0 ? STASH_COPY.noMessage : entry.message }}</span>
           <span class="stash-group-row-detail">{{ branchLabel(entry) }}<template v-if="createdAtLabel(entry) !== null"> · {{ createdAtLabel(entry) }}</template></span>
         </button>

@@ -35,9 +35,6 @@ import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 
-const NO_SUBTREE_PULL_PENDING = (): boolean => false
-const NO_STASH_ACTION_PENDING = (): boolean => false
-
 const props = withDefaults(defineProps<{
   collapsed?: boolean
   managingWorktrees?: boolean
@@ -66,9 +63,9 @@ const props = withDefaults(defineProps<{
   submodules: () => [], submoduleState: 'idle', submoduleError: null,
   submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
   subtrees: () => [], subtreeState: 'idle', subtreeError: null,
-  isSubtreePullPending: () => NO_SUBTREE_PULL_PENDING, subtreeActionError: null, isAddSubtreePending: false,
+  isSubtreePullPending: () => false, subtreeActionError: null, isAddSubtreePending: false,
   stashes: () => [], stashState: 'idle', stashError: null,
-  isStashActionPending: () => NO_STASH_ACTION_PENDING, stashActionError: null, isSaveStashPending: false,
+  isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false,
 })
 const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
 
@@ -83,7 +80,7 @@ const emit = defineEmits<{
   applyStash: [index: number, oid: string]
   popStash: [index: number, oid: string]
   dropStash: [index: number, oid: string]
-  selectStash: [oid: string, parentOid: string]
+  selectStash: [oid: string, parentOid: string, untrackedParentOid: string | null]
   changes: []
   settings: []
   selectRef: [sha: string]
@@ -201,9 +198,20 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
   else if (action === 'remove-branch' && branchName !== null) actions.requestRemovalWithBranch(path, branchName)
 }
 
-watch(repoPath, () => {
+watch(repoPath, (path) => {
   issuesOpen.value = false
-  void store.loadWorktrees(null, true).then(() => store.loadLazyWorktreeStatuses())
+  const owner = store.activeTabId
+  const epoch = store.activeTabEpoch
+  const loadGeneration = store.loadGeneration
+  const loading = store.loadWorktrees(owner, true)
+  const worktreeGeneration = store.resolveTab(owner)?.handles.worktreeGeneration
+  void loading.then(() => {
+    const live = store.resolveTab(owner)
+    if (store.activeTabId !== owner || store.activeTabEpoch !== epoch || live === null
+      || live.state.repoPath !== path || live.handles.loadGeneration !== loadGeneration
+      || live.handles.worktreeGeneration !== worktreeGeneration) return
+    return store.loadLazyWorktreeStatuses(owner)
+  })
 }, { immediate: true })
 
 const remoteHostRecord = computed(() => (
@@ -466,7 +474,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         @apply="(index, oid) => emit('applyStash', index, oid)"
         @pop="(index, oid) => emit('popStash', index, oid)"
         @drop="(index, oid) => emit('dropStash', index, oid)"
-        @select="(oid, parentOid) => emit('selectStash', oid, parentOid)"
+        @select="(oid, parentOid, untrackedParentOid) => emit('selectStash', oid, parentOid, untrackedParentOid)"
       />
     </div>
 

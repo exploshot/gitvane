@@ -12,7 +12,7 @@ import type {
   IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry,
 } from '@/types/generated/bindings'
 
-const props = defineProps<{
+defineProps<{
   submodules: SubmoduleEntry[]
   submoduleState: SubmoduleLoadState
   submoduleError: IpcError | null

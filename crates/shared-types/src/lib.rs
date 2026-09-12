@@ -76,7 +76,7 @@ pub use submodule::{
 
 pub mod subtree;
 
-pub use subtree::{SubtreeEntry, SubtreeListing};
+pub use subtree::{SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest};
 
 pub mod durable;
 

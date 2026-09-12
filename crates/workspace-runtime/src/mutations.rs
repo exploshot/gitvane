@@ -13,7 +13,10 @@ use shared_types::{
 use shared_types::{
     HistoryEdit, RebaseExecution, ResetRequest, RevertRequest, TagCreateOutcome, TagCreateRequest,
 };
-use shared_types::{Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState};
+use shared_types::{
+    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -64,6 +67,9 @@ pub enum MutationOperation {
     SyncSubmoduleUrl { submodule_path: String },
     UpdateSubmoduleToRecordedCommit { submodule_path: String },
     RemoveSubmodule { submodule_path: String },
+
+    AddSubtree { request: SubtreeAddRequest },
+    PullSubtree { request: SubtreePullRequest },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +110,9 @@ pub enum MutationResult {
     SyncSubmoduleUrl(()),
     UpdateSubmoduleToRecordedCommit(()),
     RemoveSubmodule(()),
+
+    AddSubtree(SubtreeEntry),
+    PullSubtree(SubtreeEntry),
 }
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
@@ -146,6 +155,8 @@ impl MutationOperation {
             Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
             Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
             Self::RemoveSubmodule { .. } => "remove_submodule",
+            Self::AddSubtree { .. } => "add_subtree",
+            Self::PullSubtree { .. } => "pull_subtree",
         }
     }
 }
@@ -296,6 +307,8 @@ impl MutationResult {
                     MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
                 )
                 | (Self::RemoveSubmodule(_), MutationOperation::RemoveSubmodule { .. })
+                | (Self::AddSubtree(_), MutationOperation::AddSubtree { .. })
+                | (Self::PullSubtree(_), MutationOperation::PullSubtree { .. })
         )
     }
     pub fn into_stage_file(self) -> Result<(), Error> {
@@ -379,6 +392,18 @@ impl MutationResult {
     pub fn into_remove_submodule(self) -> Result<(), Error> {
         match self {
             Self::RemoveSubmodule(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_add_subtree(self) -> Result<SubtreeEntry, Error> {
+        match self {
+            Self::AddSubtree(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_pull_subtree(self) -> Result<SubtreeEntry, Error> {
+        match self {
+            Self::PullSubtree(value) => Ok(value),
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
@@ -609,5 +634,21 @@ fn dispatch_mutation(
         MutationOperation::RemoveSubmodule { submodule_path } => {
             git_engine::remove_submodule(path, &submodule_path).map(MutationResult::RemoveSubmodule)
         }
+        MutationOperation::AddSubtree { request } => git_engine::add_subtree(
+            path,
+            &request.prefix,
+            &request.remote_url,
+            &request.git_ref,
+            request.squash,
+        )
+        .map(MutationResult::AddSubtree),
+        MutationOperation::PullSubtree { request } => git_engine::pull_subtree(
+            path,
+            &request.prefix,
+            &request.remote_url,
+            &request.git_ref,
+            request.squash,
+        )
+        .map(MutationResult::PullSubtree),
     }
 }

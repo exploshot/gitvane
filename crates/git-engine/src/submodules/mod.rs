@@ -1,5 +1,5 @@
 mod dirty;
-mod gitmodules;
+pub(crate) mod gitmodules;
 mod limits;
 mod metadata;
 mod safe_read;

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Once;
 
 use git2::{ConfigLevel, Oid, Repository, Signature};
-use shared_errors::{Error, SubtreeTrailerRejection};
+use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -52,6 +52,12 @@ fn no_checkpoint() -> Result<(), Error> {
     Ok(())
 }
 
+fn configure_identity(repository: &Repository) {
+    let mut config = repository.config().unwrap();
+    config.set_str("user.name", AUTHOR_NAME).unwrap();
+    config.set_str("user.email", AUTHOR_EMAIL).unwrap();
+}
+
 fn split_oid(seed: u8) -> Oid {
     let hex = format!("{seed:02x}").repeat(20);
     Oid::from_str(&hex).unwrap()
@@ -83,6 +89,13 @@ impl Fixture {
         write_file(self.directory.path(), &relative, body);
         let mut index = self.repository.index().unwrap();
         index.add_path(Path::new(&relative)).unwrap();
+        index.write().unwrap();
+    }
+
+    fn add_root_file(&self, name: &str, body: &str) {
+        write_file(self.directory.path(), name, body);
+        let mut index = self.repository.index().unwrap();
+        index.add_path(Path::new(name)).unwrap();
         index.write().unwrap();
     }
 
@@ -268,4 +281,283 @@ fn empty_history_yields_an_empty_list() {
 
     let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
     assert!(listing.entries.is_empty());
+}
+
+#[test]
+fn add_subtree_non_squash_produces_trailers_and_is_discoverable() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.add_file_under("nested", "deep.txt", "deep v1\n");
+    let remote_tip = remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let main_root = main.commit_with_message("main root commit");
+
+    let entry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    assert_eq!(entry.prefix, "vendor/lib");
+    assert_eq!(entry.split_commit.as_deref(), Some(remote_tip.to_string().as_str()));
+    assert_eq!(entry.mainline_commit.as_deref(), Some(main_root.to_string().as_str()));
+
+    let root_file =
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap();
+    assert_eq!(root_file, "lib v1\n");
+    let nested_file =
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/nested/deep.txt")).unwrap();
+    assert_eq!(nested_file, "deep v1\n", "checkout must recurse past one path segment");
+    assert!(main.directory.path().join(README_FILE).exists());
+
+    let head_commit =
+        main.repository.find_commit(Oid::from_str(&entry.last_sync_commit).unwrap()).unwrap();
+    assert_eq!(head_commit.parent_count(), 2);
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
+    assert_eq!(listing.entries[0].prefix, "vendor/lib");
+    assert_eq!(listing.entries[0].last_sync_commit, entry.last_sync_commit);
+}
+
+#[test]
+fn add_subtree_squash_produces_split_trailer_without_mainline() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    let remote_tip = remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let entry = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        true,
+    )
+    .unwrap();
+
+    assert_eq!(entry.split_commit.as_deref(), Some(remote_tip.to_string().as_str()));
+    assert!(entry.mainline_commit.is_none());
+
+    let head_commit =
+        main.repository.find_commit(Oid::from_str(&entry.last_sync_commit).unwrap()).unwrap();
+    assert_eq!(head_commit.parent_count(), 1);
+
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "expected exactly one discovered subtree prefix");
+    assert_eq!(listing.entries[0].prefix, "vendor/lib");
+}
+
+#[test]
+fn pull_subtree_advances_last_sync_commit() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let added = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    remote.add_root_file("lib.txt", "lib v2\n");
+    let remote_tip_v2 = remote.commit_with_message("remote lib commit v2");
+
+    let pulled = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    assert_ne!(pulled.last_sync_commit, added.last_sync_commit);
+    assert_eq!(pulled.split_commit.as_deref(), Some(remote_tip_v2.to_string().as_str()));
+    let content =
+        std::fs::read_to_string(main.directory.path().join("vendor/lib/lib.txt")).unwrap();
+    assert_eq!(content, "lib v2\n");
+}
+
+#[test]
+fn pull_subtree_conflict_is_refused_and_head_unchanged() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "base\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    remote.add_root_file("lib.txt", "remote change\n");
+    remote.commit_with_message("remote lib commit v2");
+
+    main.add_file_under("vendor/lib", "lib.txt", "local change\n");
+    main.commit_with_message("local edit under vendor/lib");
+
+    let head_before = main.repository.head().unwrap().target().unwrap();
+
+    let error = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(error, Error::SubtreeMergeConflict { ref prefix, .. } if prefix == "vendor/lib"),
+        "expected a typed SubtreeMergeConflict, got {error:?}"
+    );
+
+    let head_after = main.repository.head().unwrap().target().unwrap();
+    assert_eq!(head_before, head_after, "HEAD must be unchanged when a pull is refused");
+}
+
+#[test]
+fn pull_subtree_without_prior_add_is_refused() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "base\n");
+    remote.commit_with_message("remote lib commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.add_file_under("vendor/lib", "placeholder.txt", "placeholder\n");
+    main.commit_with_message("main root commit with an untracked-by-trailers vendor/lib dir");
+
+    let error = git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::NoPriorSubtree, .. }
+        ),
+        "expected NoPriorSubtree, got {error:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_parent_traversal_prefix() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "../outside",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::PrefixEscapesRoot, .. }
+        ),
+        "expected PrefixEscapesRoot, got {error:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_existing_prefix() {
+    let remote = Fixture::new();
+    remote.commit_with_message("remote root commit");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.add_file_under("vendor", "existing.txt", "already here\n");
+    main.commit_with_message("main root commit with existing vendor dir");
+
+    let error = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::PrefixAlreadyExists,
+                ..
+            }
+        ),
+        "expected PrefixAlreadyExists, got {error:?}"
+    );
+}
+
+#[test]
+fn add_subtree_rejects_rejected_and_unsupported_remote_urls() {
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+
+    let rejected = git_engine::add_subtree(&main.path_argument(), "vendor/lib", "", "HEAD", false)
+        .unwrap_err();
+    assert!(
+        matches!(
+            rejected,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
+        ),
+        "expected UrlRejected for an empty url, got {rejected:?}"
+    );
+
+    let unsupported = git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        "not-a-supported-remote-form",
+        "HEAD",
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            unsupported,
+            Error::SubtreeMutationRefused {
+                reason: SubtreeMutationRefusal::UrlUnsupportedForm,
+                ..
+            }
+        ),
+        "expected UrlUnsupportedForm, got {unsupported:?}"
+    );
 }

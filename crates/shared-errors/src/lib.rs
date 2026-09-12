@@ -14,7 +14,7 @@ pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
 pub use stack::StackRejection;
 pub use submodule::SubmoduleUrlRefusal;
-pub use subtree::SubtreeTrailerRejection;
+pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 use std::path::PathBuf;
 
@@ -266,6 +266,16 @@ pub enum Error {
 
     #[error("subtree trailer in commit {commit_oid} is malformed: {reason}")]
     SubtreeTrailerMalformed { commit_oid: String, reason: SubtreeTrailerRejection },
+
+    #[error("subtree {operation} at '{prefix}' refused: {reason}")]
+    SubtreeMutationRefused {
+        operation: &'static str,
+        prefix: String,
+        reason: SubtreeMutationRefusal,
+    },
+
+    #[error("subtree pull at '{prefix}' conflicted in {paths:?}")]
+    SubtreeMergeConflict { prefix: String, paths: Vec<String> },
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

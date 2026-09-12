@@ -225,7 +225,7 @@ fn config_value(raw: &str) -> Result<String, ()> {
     Ok(value)
 }
 
-pub(super) fn sanitized_url(raw: &str) -> Result<SubmoduleUrl, SubmoduleIssueReason> {
+pub(crate) fn sanitized_url(raw: &str) -> Result<SubmoduleUrl, SubmoduleIssueReason> {
     if raw.is_empty() || raw.len() > MAX_URL_BYTES || raw.chars().any(char::is_control) {
         return Err(SubmoduleIssueReason::UrlRejected);
     }

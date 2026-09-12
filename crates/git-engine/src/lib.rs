@@ -81,7 +81,7 @@ pub use submodules::{
     init_submodule, inspect_submodule, list_submodules, remove_submodule, sync_submodule_url,
     update_submodule_to_recorded_commit,
 };
-pub use subtrees::list_subtrees;
+pub use subtrees::{add_subtree, list_subtrees, pull_subtree};
 pub use tags::create_tag;
 pub use watch_paths::repository_watch_paths;
 pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open, VerifiedWorkdirFile};

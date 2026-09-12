@@ -71,6 +71,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::update_submodule_to_recorded_commit,
             ipc::remove_submodule,
             ipc::list_subtrees,
+            ipc::add_subtree,
+            ipc::pull_subtree,
             ipc::get_diff,
             ipc::list_diff_files,
             ipc::get_diff_file,

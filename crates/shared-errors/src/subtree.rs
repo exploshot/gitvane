@@ -11,3 +11,33 @@ pub enum SubtreeTrailerRejection {
     #[error("git-subtree-mainline trailer is not a valid commit id")]
     MainlineCommitInvalid,
 }
+
+// see NGG-193: refusals for the add/pull mutation chokepoint, distinct
+// from the read-side trailer parsing rejections above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SubtreeMutationRefusal {
+    #[error("prefix must be relative to the repository root")]
+    PrefixAbsolute,
+    #[error("prefix must not contain a '..' component")]
+    PrefixEscapesRoot,
+    #[error("prefix already exists in HEAD")]
+    PrefixAlreadyExists,
+    #[error("prefix names a configured submodule path")]
+    PrefixIsSubmodule,
+    #[error("remote url was rejected")]
+    UrlRejected,
+    #[error("remote url uses an unsupported form")]
+    UrlUnsupportedForm,
+    #[error("git ref must not be empty or contain whitespace or control characters")]
+    RefInvalid,
+    #[error("repository has no HEAD commit")]
+    UnbornHead,
+    #[error("repository has an operation in progress")]
+    OperationInProgress,
+    #[error("working tree at the prefix is not clean")]
+    DirtyWorktree,
+    #[error("prefix has never been added as a subtree")]
+    NoPriorSubtree,
+    #[error("commit identity is not configured")]
+    MissingIdentity,
+}

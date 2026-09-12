@@ -1,4 +1,7 @@
+mod mutation;
 mod trailers;
+
+pub use mutation::{add_subtree, pull_subtree};
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

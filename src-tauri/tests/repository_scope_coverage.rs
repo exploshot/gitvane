@@ -45,7 +45,7 @@ const SCOPED_COMMAND_FLOOR: usize = 61;
 const READ_REGISTRY_COMMANDS: usize = 27;
 const TYPED_READ_COMMANDS: usize = 23;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const MUTATION_REGISTRY_COMMANDS: usize = 31;
+const MUTATION_REGISTRY_COMMANDS: usize = 33;
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";

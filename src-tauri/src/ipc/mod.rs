@@ -20,9 +20,10 @@ use shared_types::{
     PullRequest, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
     RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
     RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StoreIdentity,
-    SubmoduleInspection, SubmoduleListing, SubtreeListing, TagCreateOutcome, TagCreateRequest,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
-    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
+    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
+    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -1065,6 +1066,30 @@ pub async fn remove_submodule(repo_path: String, submodule_path: String) -> Resu
     run_repository_mutation(repo_path, MutationOperation::RemoveSubmodule { submodule_path }, None)
         .await?
         .into_remove_submodule()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_subtree(
+    repo_path: String,
+    request: SubtreeAddRequest,
+) -> Result<SubtreeEntry, IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::AddSubtree { request }, None)
+        .await?
+        .into_add_subtree()
+        .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn pull_subtree(
+    repo_path: String,
+    request: SubtreePullRequest,
+) -> Result<SubtreeEntry, IpcError> {
+    run_repository_mutation(repo_path, MutationOperation::PullSubtree { request }, None)
+        .await?
+        .into_pull_subtree()
         .map_err(IpcError::from)
 }
 

@@ -67,4 +67,32 @@ describe('GcSubtreeList', () => {
     await button.trigger('click')
     expect(wrapper.emitted('pull')).toBeUndefined()
   })
+
+  it('does not prefill from a hint that fails validation and refuses pull until a value is typed', async () => {
+    const wrapper = mountList({ subtrees: [subtreeEntry({ prefix: 'vendor/lib', remoteHint: '' })] })
+    expect((wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-remote"]`).element as HTMLInputElement).value).toBe('')
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-action"]`).trigger('click')
+    expect(wrapper.emitted('pull')).toBeUndefined()
+    expect(wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-validation-error"]`).text()).toBe(SUBMODULE_COPY.addSubtreeUrlRequired)
+  })
+
+  it('prefills from a hint that passes validation and pull sends the (editable) input value', async () => {
+    const wrapper = mountList({ subtrees: [subtreeEntry({ prefix: 'vendor/lib', remoteHint: 'https://example.test/lib.git' })] })
+    const input = wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-remote"]`)
+    expect((input.element as HTMLInputElement).value).toBe('https://example.test/lib.git')
+    await input.setValue('https://example.test/edited.git')
+    await wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-action"]`).trigger('click')
+    expect(wrapper.emitted('pull')?.[0]).toEqual(['vendor/lib', 'https://example.test/edited.git', SUBTREE_DEFAULT_REF, false])
+  })
+
+  it('clears the prefill and other per-prefix state when the repository path changes', async () => {
+    const wrapper = mountList({
+      repoPath: '/repos/a',
+      subtrees: [subtreeEntry({ prefix: 'vendor/lib', remoteHint: 'https://example.test/lib.git' })],
+    })
+    expect((wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-remote"]`).element as HTMLInputElement).value)
+      .toBe('https://example.test/lib.git')
+    await wrapper.setProps({ repoPath: '/repos/b' })
+    expect((wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-remote"]`).element as HTMLInputElement).value).toBe('')
+  })
 })

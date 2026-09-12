@@ -36,6 +36,7 @@ const props = defineProps<{
   subtrees: SubtreeEntry[]
   subtreeState: SubmoduleLoadState
   subtreeError: IpcError | null
+  repoPath?: string | null
   isSubtreePullPending: (prefix: string) => boolean
   actionPending: boolean
   actionError: IpcError | null
@@ -208,6 +209,7 @@ function confirmRemove(): void {
         :subtrees="subtrees"
         :subtree-state="subtreeState"
         :subtree-error="subtreeError"
+        :repo-path="repoPath"
         :is-pull-pending="isSubtreePullPending"
         :action-error="actionError"
         @pull="(...args) => emit('pullSubtree', ...args)"

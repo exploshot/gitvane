@@ -15,6 +15,7 @@ const props = defineProps<{
   subtreeError: IpcError | null
   isPullPending: (prefix: string) => boolean
   actionError: IpcError | null
+  repoPath?: string | null
 }>()
 const emit = defineEmits<{ pull: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
 
@@ -23,9 +24,18 @@ const refByPrefix = reactive<Record<string, string>>({})
 const squashByPrefix = reactive<Record<string, boolean>>({})
 const pullValidationErrorByPrefix = reactive<Record<string, string | null>>({})
 
+// see NGG-193: reset per-prefix state when the repository changes
+watch(() => props.repoPath, () => {
+  for (const perPrefix of [remoteUrlByPrefix, refByPrefix, squashByPrefix, pullValidationErrorByPrefix]) {
+    for (const key of Object.keys(perPrefix)) delete perPrefix[key]
+  }
+})
+
 watch(() => props.subtrees, list => {
   for (const subtree of list) {
-    if (!(subtree.prefix in remoteUrlByPrefix)) remoteUrlByPrefix[subtree.prefix] = subtree.remoteHint ?? ''
+    if (subtree.prefix in remoteUrlByPrefix) continue
+    const hint = subtree.remoteHint
+    if (hint !== null && validateSubtreeRemoteUrl(hint) === null) remoteUrlByPrefix[subtree.prefix] = hint
   }
 }, { immediate: true })
 

@@ -3,6 +3,8 @@ import type {
   SubmoduleEntry,
   SubmoduleInspection,
   SubmoduleListing,
+  SubtreeEntry,
+  SubtreeListing,
 } from '@/types/generated/bindings'
 
 export const HEAD_OID = '1111111111111111111111111111111111111111'
@@ -10,6 +12,8 @@ export const INDEX_OID = '2222222222222222222222222222222222222222'
 export const CHILD_OID = '3333333333333333333333333333333333333333'
 export const OURS_OID = '4444444444444444444444444444444444444444'
 export const THEIRS_OID = '5555555555555555555555555555555555555555'
+export const SPLIT_OID = '6666666666666666666666666666666666666666'
+export const SYNC_OID = '7777777777777777777777777777777777777777'
 
 export function entry(overrides: Partial<SubmoduleEntry> = {}): SubmoduleEntry {
   return {
@@ -40,4 +44,19 @@ export function listing(overrides: Partial<SubmoduleListing> = {}): SubmoduleLis
 
 export function inspection(overrides: Partial<SubmoduleInspection> = {}): SubmoduleInspection {
   return { entry: entry(), checkout: available(), ...overrides }
+}
+
+export function subtreeEntry(overrides: Partial<SubtreeEntry> = {}): SubtreeEntry {
+  return {
+    prefix: 'vendor/lib',
+    splitCommit: SPLIT_OID,
+    mainlineCommit: null,
+    remoteHint: null,
+    lastSyncCommit: SYNC_OID,
+    ...overrides,
+  }
+}
+
+export function subtreeListing(overrides: Partial<SubtreeListing> = {}): SubtreeListing {
+  return { entries: [subtreeEntry()], ...overrides }
 }

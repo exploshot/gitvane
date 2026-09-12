@@ -9,19 +9,37 @@ import {
   SUBMODULE_COPY,
   SUBMODULE_INSPECT_JOB_PREFIX,
   SUBMODULE_LIST_JOB_PREFIX,
+  SUBTREE_LIST_JOB_PREFIX,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
-import { available, entry, inspection, listing } from '@/composables/__tests__/submoduleFixtures'
-import type { IpcError, Result, SubmoduleInspection, SubmoduleListing } from '@/types/generated/bindings'
+import { available, entry, inspection, listing, subtreeEntry, subtreeListing } from '@/composables/__tests__/submoduleFixtures'
+import type { IpcError, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
 
-const { listSubmodules, inspectSubmodule, cancelJob } = vi.hoisted(() => ({ listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listSubmodules, inspectSubmodule, cancelJob } }))
+const {
+  listSubmodules, inspectSubmodule, cancelJob, listSubtrees,
+  initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
+} = vi.hoisted(() => ({
+  listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
+  initSubmodule: vi.fn(), syncSubmoduleUrl: vi.fn(), updateSubmoduleToRecordedCommit: vi.fn(), removeSubmodule: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({
+  commands: {
+    listSubmodules, inspectSubmodule, cancelJob, listSubtrees,
+    initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
+  },
+}))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   listSubmodules.mockReset()
   inspectSubmodule.mockReset()
   cancelJob.mockReset()
+  listSubtrees.mockReset()
+  initSubmodule.mockReset()
+  syncSubmoduleUrl.mockReset()
+  updateSubmoduleToRecordedCommit.mockReset()
+  removeSubmodule.mockReset()
   cancelJob.mockResolvedValue({ status: 'ok', data: { state: 'cancelled' } })
+  listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
 })
 
 const REPO = '/repo'
@@ -49,6 +67,10 @@ function listingPromise() {
 
 function inspectionPromise() {
   return deferred<Result<SubmoduleInspection, IpcError>>()
+}
+
+function subtreesPromise() {
+  return deferred<Result<SubtreeListing, IpcError>>()
 }
 
 describe('submodule listing', () => {
@@ -337,5 +359,135 @@ describe('submodule inspection', () => {
     expect(submodules.entries.value).toEqual([])
     expect(submodules.listState.value).toBe('idle')
     expect(inspectSubmodule).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('subtree listing', () => {
+  it('loads subtrees for the current repository with a typed job', async () => {
+    const { submodules } = setup()
+    listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry(), subtreeEntry({ prefix: 'vendor/other' })] }) })
+    await submodules.reload()
+    expect(listSubtrees).toHaveBeenCalledWith(REPO, { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 1 })
+    expect(submodules.subtrees.value).toHaveLength(2)
+    expect(submodules.subtreeState.value).toBe('ready')
+    expect(submodules.subtreeError.value).toBeNull()
+  })
+
+  it('reports an empty subtree listing without an error', async () => {
+    const { submodules } = setup()
+    listSubtrees.mockResolvedValue({ status: 'ok', data: subtreeListing({ entries: [] }) })
+    await submodules.reload()
+    expect(submodules.subtrees.value).toEqual([])
+    expect(submodules.subtreeState.value).toBe('ready')
+  })
+
+  it('surfaces a failed subtree listing without leaving it loading', async () => {
+    const { submodules } = setup()
+    listSubtrees.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Subtree scan failed' } })
+    await submodules.reload()
+    expect(submodules.subtreeState.value).toBe('error')
+    expect(submodules.subtreeError.value?.message).toBe('Subtree scan failed')
+    expect(submodules.subtrees.value).toEqual([])
+  })
+
+  it('rejects an invalid subtree payload', async () => {
+    const { submodules } = setup()
+    listSubtrees.mockResolvedValue({ status: 'ok', data: { entries: [{ prefix: 'x', splitCommit: 'short', mainlineCommit: null, remoteHint: null, lastSyncCommit: 'short' }] } })
+    await submodules.reload()
+    expect(submodules.subtreeState.value).toBe('error')
+    expect(submodules.subtreeError.value?.message).toBe(SUBMODULE_COPY.invalid)
+    expect(submodules.subtrees.value).toEqual([])
+  })
+
+  it('cancels a superseded subtree job and keeps only the newer result', async () => {
+    const { submodules } = setup()
+    const pending = subtreesPromise()
+    listSubtrees.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ status: 'ok', data: subtreeListing({ entries: [subtreeEntry({ prefix: 'vendor/newer' })] }) })
+    const first = submodules.reload()
+    await submodules.reload()
+    expect(cancelJob).toHaveBeenCalledWith({ job: { queryKey: expect.stringContaining(SUBTREE_LIST_JOB_PREFIX), sequence: 1 }, reason: SUBMODULE_CANCELLATION_REASON })
+    pending.resolve({ status: 'ok', data: subtreeListing() })
+    await first
+    expect(submodules.subtrees.value).toHaveLength(1)
+    expect(submodules.subtrees.value[0].prefix).toBe('vendor/newer')
+  })
+})
+
+describe('submodule actions', () => {
+  it('initializes a submodule and refreshes the listing on success', async () => {
+    const { submodules } = setup()
+    initSubmodule.mockResolvedValue({ status: 'ok', data: null })
+    listSubmodules.mockResolvedValue({ status: 'ok', data: listing() })
+    const pending = submodules.initSubmodule(PATH)
+    expect(submodules.isActionPending(PATH)).toBe(true)
+    const succeeded = await pending
+    expect(succeeded).toBe(true)
+    expect(initSubmodule).toHaveBeenCalledWith(REPO, PATH)
+    expect(submodules.isActionPending(PATH)).toBe(false)
+    expect(listSubmodules).toHaveBeenCalledOnce()
+    expect(submodules.actionError.value).toBeNull()
+  })
+
+  it('syncs the submodule url with the right args', async () => {
+    const { submodules } = setup()
+    syncSubmoduleUrl.mockResolvedValue({ status: 'ok', data: null })
+    await submodules.syncSubmoduleUrl(PATH)
+    expect(syncSubmoduleUrl).toHaveBeenCalledWith(REPO, PATH)
+  })
+
+  it('updates the submodule to its recorded commit with the right args', async () => {
+    const { submodules } = setup()
+    updateSubmoduleToRecordedCommit.mockResolvedValue({ status: 'ok', data: null })
+    await submodules.updateSubmoduleToRecordedCommit(PATH)
+    expect(updateSubmoduleToRecordedCommit).toHaveBeenCalledWith(REPO, PATH)
+  })
+
+  it('removes a submodule with the right args', async () => {
+    const { submodules } = setup()
+    removeSubmodule.mockResolvedValue({ status: 'ok', data: null })
+    await submodules.removeSubmodule(PATH)
+    expect(removeSubmodule).toHaveBeenCalledWith(REPO, PATH)
+  })
+
+  it('surfaces a typed IpcError from a failed action without refreshing', async () => {
+    const { submodules } = setup()
+    initSubmodule.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Init refused' } })
+    const succeeded = await submodules.initSubmodule(PATH)
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value?.message).toBe('Init refused')
+    expect(submodules.isActionPending(PATH)).toBe(false)
+    expect(listSubmodules).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a thrown bridge error as a typed IpcError', async () => {
+    const { submodules } = setup()
+    removeSubmodule.mockRejectedValueOnce(new Error('bridge closed'))
+    const succeeded = await submodules.removeSubmodule(PATH)
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value?.message).toBe('bridge closed')
+  })
+
+  it('refuses a second concurrent action on the same path', async () => {
+    const { submodules } = setup()
+    const pending = deferred<Result<null, IpcError>>()
+    initSubmodule.mockReturnValueOnce(pending.promise)
+    listSubmodules.mockResolvedValue({ status: 'ok', data: listing() })
+    const first = submodules.initSubmodule(PATH)
+    const second = await submodules.initSubmodule(PATH)
+    expect(second).toBe(false)
+    expect(initSubmodule).toHaveBeenCalledOnce()
+    pending.resolve({ status: 'ok', data: null })
+    await first
+  })
+
+  it('refuses an action when no repository is open', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    let submodules!: ReturnType<typeof useSubmodules>
+    mount(defineComponent({ setup() { submodules = useSubmodules(); return () => null } }), { global: { plugins: [pinia] } })
+    const succeeded = await submodules.initSubmodule(PATH)
+    expect(succeeded).toBe(false)
+    expect(submodules.actionError.value?.message).toBe(SUBMODULE_COPY.actionNoRepository)
+    expect(initSubmodule).not.toHaveBeenCalled()
   })
 })

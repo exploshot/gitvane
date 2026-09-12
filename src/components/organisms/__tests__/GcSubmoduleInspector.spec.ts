@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
 
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import {
@@ -12,15 +13,29 @@ import {
   SUBMODULE_REFUSAL_LABELS,
 } from '@/constants/submodules'
 import { DETAIL_SHA_LENGTH } from '@/constants/repositoryView'
-import { available, entry, inspection, CHILD_OID, HEAD_OID, INDEX_OID, OURS_OID, THEIRS_OID } from '@/composables/__tests__/submoduleFixtures'
-import type { SubmoduleEntry, SubmoduleInspection, SubmoduleIssue } from '@/types/generated/bindings'
+import {
+  available, entry, inspection, subtreeEntry,
+  CHILD_OID, HEAD_OID, INDEX_OID, OURS_OID, THEIRS_OID, SPLIT_OID, SYNC_OID,
+} from '@/composables/__tests__/submoduleFixtures'
+import type { IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 
 const PATH = 'vendor/child'
 
 enableAutoUnmount(afterEach)
 
-function render(options: { entry?: SubmoduleEntry | null; inspection?: SubmoduleInspection | null; state?: SubmoduleLoadState; issues?: SubmoduleIssue[]; openable?: boolean } = {}) {
+function render(options: {
+  entry?: SubmoduleEntry | null
+  inspection?: SubmoduleInspection | null
+  state?: SubmoduleLoadState
+  issues?: SubmoduleIssue[]
+  openable?: boolean
+  subtrees?: SubtreeEntry[]
+  subtreeState?: SubmoduleLoadState
+  subtreeError?: IpcError | null
+  actionPending?: boolean
+  actionError?: IpcError | null
+} = {}) {
   return mount(GcSubmoduleInspector, {
     attachTo: document.body,
     props: {
@@ -31,6 +46,11 @@ function render(options: { entry?: SubmoduleEntry | null; inspection?: Submodule
       error: null,
       issues: options.issues ?? [],
       openable: options.openable ?? options.inspection != null,
+      subtrees: options.subtrees ?? [],
+      subtreeState: options.subtreeState ?? 'ready',
+      subtreeError: options.subtreeError ?? null,
+      actionPending: options.actionPending ?? false,
+      actionError: options.actionError ?? null,
     },
   })
 }
@@ -210,5 +230,81 @@ describe('submodule inspector', () => {
     await hook(wrapper, 'close').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
     expect(wrapper.emitted('open')).toBeUndefined()
+  })
+
+  it('offers init only for an absent submodule', () => {
+    const present = render({ entry: entry({ presence: { kind: 'present' } }) })
+    expect(hook(present, 'action-init').exists()).toBe(false)
+    const missing = render({ entry: entry({ presence: { kind: 'missing' } }) })
+    expect(hook(missing, 'action-init').exists()).toBe(true)
+  })
+
+  it('emits sync-url and update with no confirmation', async () => {
+    const wrapper = render()
+    await hook(wrapper, 'action-sync-url').trigger('click')
+    expect(wrapper.emitted('syncUrl')).toHaveLength(1)
+    await hook(wrapper, 'action-update').trigger('click')
+    expect(wrapper.emitted('update')).toHaveLength(1)
+    expect(wrapper.emitted('remove')).toBeUndefined()
+  })
+
+  it('disables every action button while a mutation is pending', () => {
+    const wrapper = render({ entry: entry({ presence: { kind: 'missing' } }), actionPending: true })
+    expect(hook(wrapper, 'action-init').attributes('disabled')).toBeDefined()
+    expect(hook(wrapper, 'action-sync-url').attributes('disabled')).toBeDefined()
+    expect(hook(wrapper, 'action-update').attributes('disabled')).toBeDefined()
+    expect(hook(wrapper, 'action-remove').attributes('disabled')).toBeDefined()
+    expect(hook(wrapper, 'action-pending').text()).toBe(SUBMODULE_COPY.actionPending)
+  })
+
+  it('shows a typed action error', () => {
+    const wrapper = render({ actionError: { code: 'git', message: 'Sync refused' } })
+    expect(hook(wrapper, 'action-error').text()).toBe('Sync refused')
+  })
+
+  it('requires confirmation before emitting remove, and cancel emits nothing', async () => {
+    const wrapper = render()
+    await hook(wrapper, 'action-remove').trigger('click')
+    expect(wrapper.emitted('remove')).toBeUndefined()
+    await nextTick()
+    const cancel = wrapper.find('[data-ui="submodule-inspector.remove-confirm-cancel"]')
+    expect(cancel.exists()).toBe(true)
+    expect(wrapper.find('[data-ui="submodule-inspector.remove-confirm-body"]').text()).toBe(SUBMODULE_COPY.removeConfirmBody(PATH))
+    await cancel.trigger('click')
+    expect(wrapper.emitted('remove')).toBeUndefined()
+    await nextTick()
+    expect(document.querySelector('[data-ui="submodule-inspector.remove-confirm-confirm"]')).toBeNull()
+  })
+
+  it('emits remove once the confirmation is accepted', async () => {
+    const wrapper = render()
+    await hook(wrapper, 'action-remove').trigger('click')
+    await nextTick()
+    const confirm = wrapper.find('[data-ui="submodule-inspector.remove-confirm-confirm"]')
+    await confirm.trigger('click')
+    expect(wrapper.emitted('remove')).toHaveLength(1)
+  })
+
+  it('lists subtree rows with their prefix and short commits', () => {
+    const subtrees = [subtreeEntry(), subtreeEntry({ prefix: 'vendor/other', splitCommit: null })]
+    const wrapper = render({ subtrees })
+    const rows = wrapper.findAll('[data-ui="submodule-inspector.subtree"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].find('[data-ui="submodule-inspector.subtree-prefix"]').text()).toBe('vendor/lib')
+    expect(rows[0].text()).toContain(SPLIT_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(rows[0].text()).toContain(SYNC_OID.slice(0, DETAIL_SHA_LENGTH))
+    expect(rows[1].find('[data-ui="submodule-inspector.subtree-split-none"]').text()).toBe(SUBMODULE_COPY.subtreeNone)
+  })
+
+  it('shows the empty state when there are no subtrees', () => {
+    const wrapper = render({ subtrees: [] })
+    expect(hook(wrapper, 'subtrees-empty').text()).toBe(SUBMODULE_COPY.subtreesEmpty)
+    expect(wrapper.findAll('[data-ui="submodule-inspector.subtree"]')).toHaveLength(0)
+  })
+
+  it('shows a typed subtree listing error instead of the empty state', () => {
+    const wrapper = render({ subtreeError: { code: 'git', message: 'Subtree scan failed' } })
+    expect(hook(wrapper, 'subtree-error').text()).toBe('Subtree scan failed')
+    expect(hook(wrapper, 'subtrees-empty').exists()).toBe(false)
   })
 })

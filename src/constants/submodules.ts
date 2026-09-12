@@ -69,6 +69,22 @@ export const SUBMODULE_COPY = {
   copyFailed: 'Could not copy the object id. Try again.',
   countMeta: (count: number) => `${count}`,
   backToParent: (label: string) => `Back to ${label}`,
+  initSubmodule: 'Init',
+  syncUrlSubmodule: 'Sync URL',
+  updateSubmodule: 'Update',
+  removeSubmodule: 'Remove',
+  actionPending: 'Working…',
+  actionNoRepository: 'Open a repository first.',
+  removeConfirmTitle: 'Remove submodule',
+  removeConfirmBody: (path: string) => `This removes the local checkout and configuration entries for ${path}.`,
+  removeConfirmWarning: 'This does not rewrite parent history and cannot be undone locally.',
+  removeConfirmCancel: 'Cancel',
+  removeConfirmConfirm: 'Remove submodule',
+  subtreesHeading: 'Subtrees',
+  subtreesEmpty: 'No subtree history detected.',
+  subtreeSplit: 'Split commit',
+  subtreeLastSync: 'Last synced commit',
+  subtreeNone: 'None recorded',
 } as const
 
 export const SUBMODULE_PRESENCE_LABELS = {
@@ -196,3 +212,9 @@ export const SUBMODULE_MAX_NAME_LENGTH = 1024
 export const SUBMODULE_MAX_BRANCH_LENGTH = 1024
 export const SUBMODULE_CANCELLATION_REASON = 'requestedByUser' satisfies JobCancellationReason
 export const SUBMODULE_OPENABLE_CHECKOUT = 'available' satisfies SubmoduleCheckout['kind']
+export const SUBMODULE_ABSENT_PRESENCE = 'missing' satisfies SubmodulePresence['kind']
+
+export const SUBTREE_LIST_JOB_PREFIX = 'submodules-subtrees-'
+export const SUBTREE_MAX_ENTRIES = 512
+export const SUBTREE_MAX_PREFIX_LENGTH = 1024
+export const SUBTREE_MAX_REMOTE_HINT_LENGTH = 2048

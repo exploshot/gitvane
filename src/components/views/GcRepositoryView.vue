@@ -72,7 +72,9 @@ const submodules = useSubmodules()
 const { entries: submoduleEntries, issues: submoduleIssues, truncation: submoduleTruncation, listState: submoduleListState,
   listError: submoduleListError, selectedPath: submodulePath, selectedEntry: submoduleEntry,
   inspection: submoduleInspection, inspectState: submoduleInspectState, inspectError: submoduleInspectError,
-  openable: submoduleOpenable } = submodules
+  openable: submoduleOpenable, subtrees: submoduleSubtrees, subtreeState: submoduleSubtreeState,
+  subtreeError: submoduleSubtreeError, actionError: submoduleActionError } = submodules
+const submoduleActionPending = computed(() => submodulePath.value !== null && submodules.isActionPending(submodulePath.value))
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
@@ -266,6 +268,18 @@ async function openSubmodule(workdirPath: string): Promise<void> {
   if (parentTabId === null || submodulePath.value === null || !submodules.openable.value
     || submodules.checkout.value?.workdirPath !== workdirPath) return
   await navigation.openPath(workdirPath, parentTabId)
+}
+function initSubmodule(): void {
+  if (submodulePath.value !== null) void submodules.initSubmodule(submodulePath.value)
+}
+function syncSubmoduleUrl(): void {
+  if (submodulePath.value !== null) void submodules.syncSubmoduleUrl(submodulePath.value)
+}
+function updateSubmodule(): void {
+  if (submodulePath.value !== null) void submodules.updateSubmoduleToRecordedCommit(submodulePath.value)
+}
+function removeSubmodule(): void {
+  if (submodulePath.value !== null) void submodules.removeSubmodule(submodulePath.value)
 }
 const parentTab = computed(() => workspace.activeTabId === null ? null : workspace.parentTabFor(workspace.activeTabId))
 function backToParent(): void {
@@ -568,7 +582,10 @@ watch(tab, async value => {
           <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
               :state="submoduleInspectState" :error="submoduleInspectError" :issues="submodules.issuesFor(submodulePath)" :openable="submoduleOpenable"
-              @close="submodules.clearInspection()" @retry="retrySubmodule" @open="openSubmodule" />
+              :subtrees="submoduleSubtrees" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
+              :action-pending="submoduleActionPending" :action-error="submoduleActionError"
+              @close="submodules.clearInspection()" @retry="retrySubmodule" @open="openSubmodule"
+              @init="initSubmodule" @sync-url="syncSubmoduleUrl" @update="updateSubmodule" @remove="removeSubmodule" />
           </div>
           <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
             <template v-if="inspectionPath !== null">

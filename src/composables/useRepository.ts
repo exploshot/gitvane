@@ -1,6 +1,6 @@
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { commands } from '@/types/generated/bindings'
-import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, JobId, JobProgress, RepositoryStatus, Result, SubmoduleInspection, SubmoduleListing } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, JobId, JobProgress, RepositoryStatus, Result, SubmoduleInspection, SubmoduleListing, SubtreeListing } from '@/types/generated/bindings'
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import { SUBMODULE_CANCELLATION_REASON } from '@/constants/submodules'
 
@@ -40,6 +40,10 @@ export function fetchSubmoduleInspection(repoPath: string, submodulePath: string
 
 export function cancelSubmoduleJob(job: JobId): Promise<Result<JobProgress, IpcError>> {
   return commands.cancelJob({ job, reason: SUBMODULE_CANCELLATION_REASON })
+}
+
+export function fetchSubtrees(repoPath: string, job: JobId): Promise<Result<SubtreeListing, IpcError>> {
+  return commands.listSubtrees(repoPath, job)
 }
 
 export async function fetchRepositoryChangeTokenSeed(repoPath: string): Promise<string | null> {

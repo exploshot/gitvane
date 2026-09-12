@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
-import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules } from '@/composables/useRepository'
+import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSubtrees } from '@/composables/useRepository'
 import {
   SUBMODULE_COPY,
   SUBMODULE_CHECKOUT_LABELS,
@@ -27,11 +27,17 @@ import {
   SUBMODULE_REFUSAL_LABELS,
   SUBMODULE_TRUNCATION_LABELS,
   SUBMODULE_URL_SCHEME_LABELS,
+  SUBTREE_LIST_JOB_PREFIX,
+  SUBTREE_MAX_ENTRIES,
+  SUBTREE_MAX_PREFIX_LENGTH,
+  SUBTREE_MAX_REMOTE_HINT_LENGTH,
 } from '@/constants/submodules'
 import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
 import type {
   IpcError,
   JobId,
+  Result,
   SubmoduleCheckout,
   SubmoduleDirty,
   SubmoduleEntry,
@@ -45,6 +51,8 @@ import type {
   SubmodulePresence,
   SubmoduleTruncation,
   SubmoduleUrl,
+  SubtreeEntry,
+  SubtreeListing,
 } from '@/types/generated/bindings'
 
 export type SubmoduleLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -158,6 +166,18 @@ export function isSubmoduleInspection(value: unknown): value is SubmoduleInspect
   return record(value) && isEntry(value.entry) && isCheckout(value.checkout)
 }
 
+function isSubtreeEntry(value: unknown): value is SubtreeEntry {
+  return record(value) && bounded(value.prefix, SUBTREE_MAX_PREFIX_LENGTH)
+    && nullableOid(value.splitCommit) && nullableOid(value.mainlineCommit) && oid(value.lastSyncCommit)
+    && (value.remoteHint === null || bounded(value.remoteHint, SUBTREE_MAX_REMOTE_HINT_LENGTH))
+}
+
+export function isSubtreeListing(value: unknown): value is SubtreeListing {
+  if (!record(value) || !Array.isArray(value.entries)) return false
+  if (value.entries.length > SUBTREE_MAX_ENTRIES) return false
+  return value.entries.every(isSubtreeEntry)
+}
+
 export function submoduleCheckoutDetail(checkout: SubmoduleCheckout): SubmoduleCheckoutDetail | null {
   if (checkout.kind !== SUBMODULE_OPENABLE_CHECKOUT) return null
   return {
@@ -187,16 +207,25 @@ export function useSubmodules() {
   const inspection = shallowRef<SubmoduleInspection | null>(null)
   const inspectState = ref<SubmoduleLoadState>('idle')
   const inspectError = ref<IpcError | null>(null)
+  const subtrees = shallowRef<SubtreeEntry[]>([])
+  const subtreeState = ref<SubmoduleLoadState>('idle')
+  const subtreeError = ref<IpcError | null>(null)
+  const pendingActionPaths = shallowRef<ReadonlySet<string>>(new Set())
+  const actionError = ref<IpcError | null>(null)
 
   const listQueryKey = `${SUBMODULE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   const inspectQueryKey = `${SUBMODULE_INSPECT_JOB_PREFIX}${crypto.randomUUID()}`
+  const subtreeQueryKey = `${SUBTREE_LIST_JOB_PREFIX}${crypto.randomUUID()}`
   let listSequence = SUBMODULE_FIRST_JOB_SEQUENCE
   let inspectSequence = SUBMODULE_FIRST_JOB_SEQUENCE
+  let subtreeSequence = SUBMODULE_FIRST_JOB_SEQUENCE
   let listGeneration = 0
   let inspectGeneration = 0
+  let subtreeGeneration = 0
   let reloadGeneration = 0
   let listJob: JobId | null = null
   let inspectJob: JobId | null = null
+  let subtreeJob: JobId | null = null
   let disposed = false
 
   const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration])
@@ -205,6 +234,7 @@ export function useSubmodules() {
   const openable = computed(() => checkout.value !== null && inspectState.value === 'ready'
     && listState.value !== 'loading' && listState.value !== 'error')
   const issuesFor = (path: string | null) => issues.value.filter(issue => issue.path === path)
+  const isActionPending = (path: string) => pendingActionPaths.value.has(path)
 
   async function releaseJob(job: JobId | null): Promise<void> {
     if (job === null) return
@@ -213,6 +243,13 @@ export function useSubmodules() {
     } catch {
       return
     }
+  }
+
+  function setActionPending(path: string, pending: boolean): void {
+    const next = new Set(pendingActionPaths.value)
+    if (pending) next.add(path)
+    else next.delete(path)
+    pendingActionPaths.value = next
   }
 
   function clearInspection(): void {
@@ -227,6 +264,21 @@ export function useSubmodules() {
     void releaseJob(job)
   }
 
+  function resetSubtrees(): void {
+    subtreeGeneration += 1
+    const job = subtreeJob
+    subtreeJob = null
+    subtrees.value = []
+    subtreeError.value = null
+    subtreeState.value = 'idle'
+    void releaseJob(job)
+  }
+
+  function resetActions(): void {
+    pendingActionPaths.value = new Set()
+    actionError.value = null
+  }
+
   function reset(): void {
     listGeneration += 1
     const job = listJob
@@ -237,6 +289,8 @@ export function useSubmodules() {
     listError.value = null
     listState.value = 'idle'
     void releaseJob(job)
+    resetSubtrees()
+    resetActions()
     clearInspection()
   }
 
@@ -329,6 +383,48 @@ export function useSubmodules() {
     }
   }
 
+  async function loadSubtrees(): Promise<void> {
+    const path = repository.repoPath
+    const context = scope()
+    const request = ++subtreeGeneration
+    const superseded = subtreeJob
+    subtreeJob = null
+    void releaseJob(superseded)
+    if (path === null) {
+      subtrees.value = []
+      subtreeError.value = null
+      subtreeState.value = 'idle'
+      return
+    }
+    const current = () => !disposed && request === subtreeGeneration && context === scope()
+    const job: JobId = { queryKey: subtreeQueryKey, sequence: subtreeSequence += SUBMODULE_JOB_SEQUENCE_STEP }
+    subtreeJob = job
+    subtreeState.value = 'loading'
+    subtreeError.value = null
+    try {
+      const result = await fetchSubtrees(path, job)
+      if (!current()) return
+      if (result.status === 'error') {
+        subtreeError.value = result.error
+        subtreeState.value = 'error'
+        return
+      }
+      if (!isSubtreeListing(result.data)) {
+        subtreeError.value = { code: 'ipc', message: SUBMODULE_COPY.invalid }
+        subtreeState.value = 'error'
+        return
+      }
+      subtrees.value = result.data.entries
+      subtreeState.value = 'ready'
+    } catch (reason: unknown) {
+      if (!current()) return
+      subtreeError.value = submoduleError(reason)
+      subtreeState.value = 'error'
+    } finally {
+      if (request === subtreeGeneration) subtreeJob = null
+    }
+  }
+
   function select(path: string): Promise<void> {
     reloadGeneration += 1
     return inspect(path, false)
@@ -338,11 +434,52 @@ export function useSubmodules() {
     const request = ++reloadGeneration
     const context = scope()
     const path = selectedPath.value
-    await load()
+    await Promise.all([load(), loadSubtrees()])
     if (disposed || request !== reloadGeneration || context !== scope()) return
     if (path === null || selectedPath.value !== path) return
     if (!entries.value.some(entry => entry.path === path)) return
     await inspect(path, true)
+  }
+
+  async function mutate(path: string, action: (repoPath: string, submodulePath: string) => Promise<Result<null, IpcError>>): Promise<boolean> {
+    const repoPath = repository.repoPath
+    if (repoPath === null) {
+      actionError.value = { code: 'validation', message: SUBMODULE_COPY.actionNoRepository }
+      return false
+    }
+    if (isActionPending(path)) return false
+    setActionPending(path, true)
+    actionError.value = null
+    try {
+      const result = await action(repoPath, path)
+      if (result.status === 'error') {
+        actionError.value = result.error
+        return false
+      }
+      await reload()
+      return true
+    } catch (reason: unknown) {
+      actionError.value = submoduleError(reason)
+      return false
+    } finally {
+      setActionPending(path, false)
+    }
+  }
+
+  function initSubmodule(path: string): Promise<boolean> {
+    return mutate(path, commands.initSubmodule)
+  }
+
+  function syncSubmoduleUrl(path: string): Promise<boolean> {
+    return mutate(path, commands.syncSubmoduleUrl)
+  }
+
+  function updateSubmoduleToRecordedCommit(path: string): Promise<boolean> {
+    return mutate(path, commands.updateSubmoduleToRecordedCommit)
+  }
+
+  function removeSubmodule(path: string): Promise<boolean> {
+    return mutate(path, commands.removeSubmodule)
   }
 
   watch(() => scope(), (current, previous) => {
@@ -359,5 +496,8 @@ export function useSubmodules() {
     entries, issues, truncation, listState, listError, load, reload,
     selectedPath, selectedEntry, inspection, inspectState, inspectError, checkout, openable,
     select, clearInspection, issuesFor,
+    subtrees, subtreeState, subtreeError,
+    isActionPending, actionError,
+    initSubmodule, syncSubmoduleUrl, updateSubmoduleToRecordedCommit, removeSubmodule,
   }
 }

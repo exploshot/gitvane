@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { submoduleCheckoutDetail } from '@/composables/useSubmodules'
 import type { SubmoduleLoadState } from '@/composables/useSubmodules'
 import {
+  SUBMODULE_ABSENT_PRESENCE,
   SUBMODULE_CHECKOUT_LABELS,
   SUBMODULE_COPY as copy,
   SUBMODULE_DIRTY_LABELS,
@@ -19,7 +22,7 @@ import {
   SUBMODULE_REFUSAL_LABELS,
   SUBMODULE_URL_SCHEME_LABELS,
 } from '@/constants/submodules'
-import type { IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue } from '@/types/generated/bindings'
+import type { IpcError, SubmoduleEntry, SubmoduleInspection, SubmoduleIssue, SubtreeEntry } from '@/types/generated/bindings'
 
 const props = defineProps<{
   path: string
@@ -29,14 +32,39 @@ const props = defineProps<{
   error: IpcError | null
   issues: SubmoduleIssue[]
   openable: boolean
+  subtrees: SubtreeEntry[]
+  subtreeState: SubmoduleLoadState
+  subtreeError: IpcError | null
+  actionPending: boolean
+  actionError: IpcError | null
 }>()
-const emit = defineEmits<{ close: []; retry: []; open: [workdirPath: string] }>()
+const emit = defineEmits<{
+  close: []; retry: []; open: [workdirPath: string]
+  init: []; syncUrl: []; update: []; remove: []
+}>()
 
 const entry = computed(() => props.inspection?.entry ?? props.entry)
 const checkout = computed(() => props.inspection === null ? null : props.inspection.checkout)
 const available = computed(() => props.inspection === null ? null : submoduleCheckoutDetail(props.inspection.checkout))
 const dirty = computed(() => available.value?.dirty ?? null)
 const matchLabel = (value: boolean | null): string => value === null ? copy.unknownMatch : value ? copy.matches : copy.differs
+const isAbsent = computed(() => entry.value?.presence.kind === SUBMODULE_ABSENT_PRESENCE)
+const removeConfirmOpen = ref(false)
+
+watch(() => props.path, () => { removeConfirmOpen.value = false })
+
+function requestRemove(): void {
+  removeConfirmOpen.value = true
+}
+
+function cancelRemove(): void {
+  removeConfirmOpen.value = false
+}
+
+function confirmRemove(): void {
+  removeConfirmOpen.value = false
+  emit('remove')
+}
 </script>
 
 <template>
@@ -159,6 +187,37 @@ const matchLabel = (value: boolean | null): string => value === null ? copy.unkn
       </ul>
     </section>
 
+    <section v-if="entry" data-ui="submodule-inspector.actions" class="flex flex-col gap-gc-4">
+      <p v-if="actionError" role="alert" data-ui="submodule-inspector.action-error" class="break-words text-red">{{ actionError.message }}</p>
+      <p v-if="actionPending" role="status" data-ui="submodule-inspector.action-pending" class="text-tx3">{{ copy.actionPending }}</p>
+      <div class="flex flex-wrap gap-gc-4">
+        <GcButton v-if="isAbsent" data-ui="submodule-inspector.action-init" :disabled="actionPending" @click="emit('init')">{{ copy.initSubmodule }}</GcButton>
+        <GcButton data-ui="submodule-inspector.action-sync-url" :disabled="actionPending" @click="emit('syncUrl')">{{ copy.syncUrlSubmodule }}</GcButton>
+        <GcButton data-ui="submodule-inspector.action-update" :disabled="actionPending" @click="emit('update')">{{ copy.updateSubmodule }}</GcButton>
+        <GcButton data-ui="submodule-inspector.action-remove" :disabled="actionPending" @click="requestRemove">{{ copy.removeSubmodule }}</GcButton>
+      </div>
+    </section>
+
+    <section data-ui="submodule-inspector.subtrees" :aria-label="copy.subtreesHeading" class="flex flex-col gap-gc-4">
+      <h3 class="text-tx3">{{ copy.subtreesHeading }}</h3>
+      <p v-if="subtreeError" role="alert" data-ui="submodule-inspector.subtree-error" class="break-words text-red">{{ subtreeError.message }}</p>
+      <p v-else-if="subtrees.length === 0" data-ui="submodule-inspector.subtrees-empty" class="text-tx3">{{ copy.subtreesEmpty }}</p>
+      <ul v-else>
+        <li v-for="subtree in subtrees" :key="subtree.prefix" data-ui="submodule-inspector.subtree" class="flex flex-col gap-gc-2 py-gc-2">
+          <span data-ui="submodule-inspector.subtree-prefix" class="overflow-wrap-anywhere text-tx">{{ subtree.prefix }}</span>
+          <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
+            {{ copy.subtreeSplit }}:
+            <GcOidToken v-if="subtree.splitCommit" data-ui="submodule-inspector.subtree-split" :oid="subtree.splitCommit" />
+            <span v-else data-ui="submodule-inspector.subtree-split-none">{{ copy.subtreeNone }}</span>
+          </span>
+          <span class="flex flex-wrap items-center gap-gc-4 text-tx3">
+            {{ copy.subtreeLastSync }}:
+            <GcOidToken data-ui="submodule-inspector.subtree-last-sync" :oid="subtree.lastSyncCommit" />
+          </span>
+        </li>
+      </ul>
+    </section>
+
     <footer class="flex flex-col gap-gc-4">
       <button
         v-if="available"
@@ -171,6 +230,15 @@ const matchLabel = (value: boolean | null): string => value === null ? copy.unkn
       <p v-else-if="state === 'ready'" data-ui="submodule-inspector.open-unavailable" class="text-tx3">{{ copy.openUnavailable }}</p>
       <small data-ui="submodule-inspector.notice" class="text-tx3">{{ copy.inspecting }}</small>
     </footer>
+
+    <GcModal v-if="removeConfirmOpen" open role="alertdialog" :title="copy.removeConfirmTitle" @close="cancelRemove">
+      <p data-ui="submodule-inspector.remove-confirm-body" class="text-gc-13 text-tx">{{ copy.removeConfirmBody(path) }}</p>
+      <p class="text-gc-13 text-red">{{ copy.removeConfirmWarning }}</p>
+      <div class="flex gap-gc-8">
+        <GcButton autofocus variant="primary" data-ui="submodule-inspector.remove-confirm-cancel" @click="cancelRemove">{{ copy.removeConfirmCancel }}</GcButton>
+        <GcButton data-ui="submodule-inspector.remove-confirm-confirm" @click="confirmRemove">{{ copy.removeConfirmConfirm }}</GcButton>
+      </div>
+    </GcModal>
   </section>
 </template>
 

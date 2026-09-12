@@ -1,12 +1,41 @@
 use super::*;
 use crate::error::IpcErrorCode;
-use crate::ipc::{checkout_branch, stage_file};
-use shared_types::{CheckoutRequest, JobPhase};
+use shared_types::{BranchRef, CheckoutOutcome, CheckoutRequest, JobPhase, WorktreeState};
 use std::future::{poll_fn, Future};
 use std::sync::mpsc;
 use std::task::Poll;
 use std::time::Duration;
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+async fn mutate(
+    repo_path: String,
+    operation: MutationOperation,
+) -> Result<MutationResult, IpcError> {
+    run_repository_mutation(None, repo_path, operation, None).await
+}
+async fn checkout_branch(
+    repo_path: String,
+    request: CheckoutRequest,
+) -> Result<CheckoutOutcome, IpcError> {
+    let operation = MutationOperation::Checkout { request };
+    Ok(mutate(repo_path, operation).await?.into_checkout_branch()?)
+}
+async fn stage_file(repo_path: String, path: String) -> Result<(), IpcError> {
+    let operation = MutationOperation::StageFile { path };
+    Ok(mutate(repo_path, operation).await?.into_stage_file()?)
+}
+async fn remove_worktree(
+    repo_path: String,
+    worktree_path: String,
+) -> Result<WorktreeState, IpcError> {
+    let operation = MutationOperation::RemoveWorktree { worktree_path };
+    Ok(mutate(repo_path, operation).await?.into_remove_worktree()?)
+}
+async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
+    let operation = workspace_runtime::reads::ReadOperation::Branches {};
+    let services = workspace_runtime::reads::ReadServices::default();
+    Ok(run_repository_read(None, repo_path, operation, services, None).await?.into_branches()?)
+}
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
@@ -161,6 +190,7 @@ async fn queued_scope_change(change: ScopeChange) {
     tokio::time::timeout(TEST_DEADLINE, entered).await.unwrap().unwrap();
     let job = JobId { query_key: format!("desktop-queued:{}", repo.display()), sequence: 1 };
     let mutation = tokio::spawn(run_repository_mutation(
+        None,
         repo.to_str().unwrap().into(),
         MutationOperation::StageFile { path: "file.txt".into() },
         Some(job.clone()),
@@ -195,7 +225,7 @@ async fn queued_scope_change(change: ScopeChange) {
     assert_eq!(git(&repo, &["show", ":file.txt"]), "initial");
     assert!(matches!(poll_job(&job).unwrap().phase, JobPhase::Failed { .. }));
     if matches!(change, ScopeChange::Regrant) {
-        let fresh = crate::ipc::list_branches(repo.to_str().unwrap().into()).await.unwrap();
+        let fresh = list_branches(repo.to_str().unwrap().into()).await.unwrap();
         assert_eq!(fresh.len(), 1);
         stage_file(repo.to_str().unwrap().into(), "file.txt".into()).await.unwrap();
         assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "file.txt");
@@ -227,6 +257,7 @@ async fn queued_repository_alias_retarget_is_rejected_before_mutation() {
     tokio::time::timeout(TEST_DEADLINE, entered).await.unwrap().unwrap();
     let job = JobId { query_key: format!("desktop-alias:{}", alias.display()), sequence: 1 };
     let mutation = tokio::spawn(run_repository_mutation(
+        None,
         alias.to_str().unwrap().into(),
         MutationOperation::StageFile { path: "file.txt".into() },
         Some(job.clone()),
@@ -267,7 +298,7 @@ async fn ordinary_ipc_mutations_share_worker_occupation_and_real_permit_drain() 
     let mut errors = Vec::new();
     errors.push(stage_file(path.to_str().unwrap().into(), "file.txt".into()).await.unwrap_err());
     errors.push(
-        crate::ipc::remove_worktree(path.to_str().unwrap().into(), target.to_str().unwrap().into())
+        remove_worktree(path.to_str().unwrap().into(), target.to_str().unwrap().into())
             .await
             .unwrap_err(),
     );
@@ -275,7 +306,7 @@ async fn ordinary_ipc_mutations_share_worker_occupation_and_real_permit_drain() 
     drop(worker);
     errors.push(stage_file(path.to_str().unwrap().into(), "file.txt".into()).await.unwrap_err());
     errors.push(
-        crate::ipc::remove_worktree(path.to_str().unwrap().into(), target.to_str().unwrap().into())
+        remove_worktree(path.to_str().unwrap().into(), target.to_str().unwrap().into())
             .await
             .unwrap_err(),
     );
@@ -293,9 +324,7 @@ async fn ordinary_ipc_mutations_share_worker_occupation_and_real_permit_drain() 
     drop(permit);
     stage_file(path.to_str().unwrap().into(), "file.txt".into()).await.unwrap();
     assert_eq!(git(&path, &["show", ":file.txt"]), "changed");
-    crate::ipc::remove_worktree(path.to_str().unwrap().into(), target.to_str().unwrap().into())
-        .await
-        .unwrap();
+    remove_worktree(path.to_str().unwrap().into(), target.to_str().unwrap().into()).await.unwrap();
     assert!(!target.exists());
 }
 

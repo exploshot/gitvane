@@ -149,8 +149,72 @@ fn worktree_view_state_carries_the_pinned_ref_through_the_existing_commands() {
     assert!(save[0].contains("view: WorktreeViewState"));
 }
 
+mod ipc {
+    use ngg::error::IpcError;
+    use ngg::ipc::dispatch::{run_repository_mutation, run_repository_read};
+    use shared_types::*;
+    use workspace_runtime::mutations::MutationOperation;
+    use workspace_runtime::reads::{ReadOperation, ReadServices};
+
+    async fn mutate(repo_path: String, operation: MutationOperation) -> Result<(), IpcError> {
+        run_repository_mutation(None, repo_path, operation, None).await.map(drop)
+    }
+
+    pub async fn reset_branch(repo_path: String, request: ResetRequest) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::ResetBranch { request }).await
+    }
+
+    pub async fn revert_commit(repo_path: String, request: RevertRequest) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::RevertCommit { request }).await
+    }
+
+    pub async fn apply_history_edit(repo_path: String, edit: HistoryEdit) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::HistoryEdit { edit }).await
+    }
+
+    pub async fn rename_branch(
+        repo_path: String,
+        request: BranchRenameRequest,
+    ) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::RenameBranch { request }).await
+    }
+
+    pub async fn create_tag(repo_path: String, request: TagCreateRequest) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::CreateTag { request }).await
+    }
+
+    pub async fn apply_patch(
+        repo_path: String,
+        request: PatchApplyRequest,
+    ) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::ApplyPatch { request }).await
+    }
+
+    pub async fn set_worktree_lock(
+        repo_path: String,
+        request: WorktreeLockRequest,
+    ) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::WorktreeLock { request }).await
+    }
+
+    pub async fn remove_worktree_with_branch(
+        repo_path: String,
+        request: WorktreeRemoveWithBranchRequest,
+    ) -> Result<(), IpcError> {
+        mutate(repo_path, MutationOperation::RemoveWorktreeWithBranch { request }).await
+    }
+
+    pub async fn preview_destructive_operation(
+        repo_path: String,
+        operation: DestructiveOperation,
+    ) -> Result<(), IpcError> {
+        let operation = ReadOperation::DestructivePreview { operation };
+        let read = run_repository_read(None, repo_path, operation, ReadServices::default(), None);
+        read.await.map(drop)
+    }
+}
+
 async fn context_menu_refusals(repo: &str) -> Vec<(&'static str, ngg::error::IpcError)> {
-    use ngg::ipc;
     use shared_types::*;
     vec![
         (

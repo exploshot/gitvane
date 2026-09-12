@@ -459,3 +459,57 @@ fn shutdown_finishes_without_waiting_for_compute_and_rejects_late_publication() 
         Err(Error::Store { operation: "cache_service_closed", .. })
     ));
 }
+
+#[test]
+fn initial_window_does_not_reuse_legacy_large_snapshot_cache() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path().join("repository")).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let population = git_engine::INITIAL_COMMIT_GRAPH_NODES + 10;
+    let mut parent = None;
+    for index in 0..population {
+        let parents: Vec<_> = parent.iter().map(|id| repo.find_commit(*id).unwrap()).collect();
+        let references: Vec<_> = parents.iter().collect();
+        parent = Some(
+            repo.commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                &format!("commit {index}"),
+                &tree,
+                &references,
+            )
+            .unwrap(),
+        );
+    }
+    let snapshot =
+        git_engine::capture_commit_graph_refs(repo.workdir().unwrap().to_str().unwrap()).unwrap();
+    let tips: Vec<_> = snapshot.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect();
+    let legacy_key = store::commit_graph_cache_key(snapshot.repository_id(), &tips);
+    let legacy = git_engine::get_commit_graph_from_snapshot(&snapshot).unwrap();
+    assert_eq!(legacy.len(), population);
+    assert!(legacy.len() > git_engine::INITIAL_COMMIT_GRAPH_NODES);
+    let database = Arc::new(store::open_or_create(&directory.path().join("state.redb")).unwrap());
+    store::put_commit_graph(&database, &legacy_key, &legacy).unwrap();
+    let service = GraphCacheService::new(Arc::clone(&database)).unwrap();
+    let initial = service.load(&snapshot).unwrap();
+    assert_eq!(initial.len(), git_engine::INITIAL_COMMIT_GRAPH_NODES);
+    assert_eq!(
+        serde_json::to_value(service.load(&snapshot).unwrap()).unwrap(),
+        serde_json::to_value(&initial).unwrap()
+    );
+    service.shutdown().unwrap();
+    assert_eq!(
+        serde_json::to_value(store::get_commit_graph(&database, &legacy_key).unwrap().unwrap())
+            .unwrap(),
+        serde_json::to_value(&legacy).unwrap()
+    );
+    let reopened = GraphCacheService::new(database).unwrap();
+    assert_eq!(
+        serde_json::to_value(reopened.load(&snapshot).unwrap()).unwrap(),
+        serde_json::to_value(&initial).unwrap()
+    );
+    reopened.shutdown().unwrap();
+}

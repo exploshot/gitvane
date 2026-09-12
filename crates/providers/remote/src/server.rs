@@ -420,7 +420,17 @@ struct Streams {
     workers: Option<WorkerFrameReceiver>,
 }
 
+const HOST_CREDENTIAL_UNAVAILABLE: &str = "Remote host credentials are unavailable";
+
 fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
+    if method == RpcMethod::RepositoryTransport && matches!(&error, Error::MissingCredential { .. })
+    {
+        return Ok(RpcFailure {
+            code: RpcFailureCode::HostCredentialUnavailable,
+            message: ProtocolText::try_from(HOST_CREDENTIAL_UNAVAILABLE.to_owned())?,
+            data: None,
+        });
+    }
     // An unencodable refusal degrades to the generic code instead of ending the
     // session at encode time; see NGG-243.
     if let Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id } = error {
@@ -433,7 +443,7 @@ fn failure(method: RpcMethod, error: Error) -> Result<RpcFailure> {
             });
         }
     }
-    let code = if method == RpcMethod::RepositoryMutation {
+    let code = if matches!(method, RpcMethod::RepositoryMutation | RpcMethod::RepositoryTransport) {
         RpcFailureCode::OutcomeUnknown
     } else {
         RpcFailureCode::ExecutionFailed

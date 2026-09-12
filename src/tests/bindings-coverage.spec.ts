@@ -161,6 +161,9 @@ function camelCase(name: string): string {
 }
 
 function rustType(tokens: Token[]): string {
+  if (tokens.length === 3 && tokens[0] === 'workers' && tokens[1] === '::'
+    && (tokens[2] === 'RemoteWorkerOutputEvent' || tokens[2] === 'RemoteWorkerSubscription')) return tokens[2]
+
   if (tokens.length === 1) {
     const token = tokens[0]
     if (typeof token === 'object' && token.open === '(' && token.children.length === 0) return 'null'
@@ -168,6 +171,7 @@ function rustType(tokens: Token[]): string {
   }
   if (tokens[1] === '<' && tokens[tokens.length - 1] === '>') {
     const args = splitArguments(tokens.slice(2, -1)).map(rustType)
+    if (tokens[0] === 'Channel' && args.length === 1) return `TAURI_CHANNEL<${args[0]}>`
     if (tokens[0] === 'Vec' && args.length === 1) return `Array<${args[0]}>`
     if (tokens[0] === 'Option' && args.length === 1) return `${args[0]}|null`
     if (tokens[0] === 'Result' && args.length === 2) return `Result<${args.join(',')}>`
@@ -320,6 +324,12 @@ function fixtureSurface() {
 }
 
 describe('NGG-32 generated IPC coverage', () => {
+  it('matches the private worker Channel generic and retains strict unknown type refusal', () => {
+    expect(rustType(rustTokens('Channel<workers::RemoteWorkerOutputEvent>'))).toBe('TAURI_CHANNEL<RemoteWorkerOutputEvent>')
+    expect(rustType(rustTokens('Result<workers::RemoteWorkerSubscription, IpcError>'))).toBe('Result<RemoteWorkerSubscription,IpcError>')
+    expect(() => rustType(rustTokens('workers::UnknownAuthority'))).toThrow('Unsupported Rust type')
+  })
+
   it('covers both command populations and Rust signatures', () => {
     const { registered, rust, generated } = liveSurface()
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)

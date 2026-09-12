@@ -1,0 +1,70 @@
+use super::TransportOperation;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use shared_errors::Error;
+use shared_types::{FetchRequest, PullRequest, PushRequest};
+
+const MAX_NAME_BYTES: usize = 255;
+const MAX_REFSPEC_BYTES: usize = 1024;
+const MAX_REFSPECS: usize = 256;
+const INVALID_REQUEST: &str = "repository transport request exceeds its text or refspec bounds";
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "operation", content = "parameters", rename_all = "camelCase", deny_unknown_fields)]
+enum WireOperation {
+    Fetch { request: FetchRequest },
+    Pull { request: PullRequest },
+    Push { request: PushRequest },
+}
+
+fn text_valid(value: &str, limit: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+}
+
+fn validate(operation: &TransportOperation) -> Result<(), Error> {
+    let valid = match operation {
+        TransportOperation::Fetch { request } => {
+            text_valid(&request.remote_name, MAX_NAME_BYTES)
+                && !request.refspecs.is_empty()
+                && request.refspecs.len() <= MAX_REFSPECS
+                && request.refspecs.iter().all(|value| text_valid(value, MAX_REFSPEC_BYTES))
+        }
+        TransportOperation::Pull { .. } => true,
+        TransportOperation::Push { request } => {
+            text_valid(&request.remote_name, MAX_NAME_BYTES)
+                && text_valid(&request.branch_name, MAX_NAME_BYTES)
+        }
+    };
+    if !valid {
+        return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
+    }
+    Ok(())
+}
+
+impl From<&TransportOperation> for WireOperation {
+    fn from(value: &TransportOperation) -> Self {
+        match value {
+            TransportOperation::Fetch { request } => Self::Fetch { request: request.clone() },
+            TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
+            TransportOperation::Push { request } => Self::Push { request: request.clone() },
+        }
+    }
+}
+
+impl Serialize for TransportOperation {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        validate(self).map_err(serde::ser::Error::custom)?;
+        WireOperation::from(self).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TransportOperation {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let operation = match WireOperation::deserialize(deserializer)? {
+            WireOperation::Fetch { request } => Self::Fetch { request },
+            WireOperation::Pull { request } => Self::Pull { request },
+            WireOperation::Push { request } => Self::Push { request },
+        };
+        validate(&operation).map_err(serde::de::Error::custom)?;
+        Ok(operation)
+    }
+}

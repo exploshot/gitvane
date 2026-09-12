@@ -6,6 +6,7 @@ import { isCloneProgressFrame } from '@/composables/remoteCloneEvents'
 import { isRemoteRepositoryEvent, REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { REMOTE_CLONE_COPY, REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
 import { REMOTE_CONNECT_COPY } from '@/constants/remoteConnect'
+import { useRemoteWorkerOutput } from '@/composables/useRemoteWorkerOutput'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
@@ -13,6 +14,7 @@ import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 // lifecycle (the connection's lifetime) rather than a job's or dialog's, so
 // it is armed and torn down alongside the NGG-244 repository-event listener.
 export function useRemoteConnectionsWindow(): void {
+  useRemoteWorkerOutput()
   const store = useRemoteConnectionsStore()
   const clones = useRemoteCloneStore()
   let alive = true

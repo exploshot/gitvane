@@ -36,11 +36,12 @@ fn window() -> (RemoteWindow, Collected) {
                 Ok(())
             }),
             emit_clone_progress: Arc::new(|_frame| Ok(())),
+            outputs: Arc::default(),
         },
         collected,
     )
 }
-struct Handler {
+pub(super) struct Handler {
     effects: AtomicUsize,
     sha: Mutex<String>,
     receiver: Mutex<Option<InvalidationReceiver>>,
@@ -214,89 +215,101 @@ impl Fixture {
         Self::configured(held, None, 0).await
     }
     async fn configured(held: bool, stderr_holder: Option<&Path>, launcher_exit: u8) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let handler = ReadFixture::default();
-        let server = RemoteServer::new(
-            handler.clone(),
-            AuthSecret::from_bytes([9; 32]),
-            RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
-            ProtocolText::try_from("fixture".to_owned()).unwrap(),
-            TransportLimits::default(),
-        )
-        .unwrap();
-        let (left, right) = tokio::net::UnixStream::pair().unwrap();
-        let serving = tokio::spawn(async move { server.serve_private_stream(left).await });
-        let client = Client::connect_private_stream(
-            right,
-            &AuthSecret::from_bytes([9; 32]),
-            ClientHello {
-                protocol_version: REMOTE_PROTOCOL_VERSION,
-                client_nonce: HandshakeNonce::try_from("fixture-client-nonce".to_owned()).unwrap(),
-                client_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
-            },
-            TransportLimits::default(),
-        )
-        .await
-        .unwrap();
-        let hosts = root.path().join("known_hosts");
-        std::fs::write(&hosts, "populated fixture trust\n").unwrap();
-        let helper = root.path().join("tunnel.py");
-        let handoff = stderr_holder.map(|path| format!(
-            "h=socket.socket(socket.AF_UNIX); h.settimeout(15); h.connect({})\nh.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[2]))]); assert h.recv(1)==b'R'; h.close()\n",
-            serde_json::to_string(path.to_str().unwrap()).unwrap())).unwrap_or_default();
-        std::fs::write(&helper, format!("import array,os,socket,sys,time\n{handoff}a=sys.argv[1:]; p=a[a.index('-L')+1].split(':')[0]\ns=socket.socket(socket.AF_UNIX); os.umask(0o177); s.bind(p); os.chmod(p,0o600); s.listen(1); s.settimeout(15)\nc,_=s.accept(); time.sleep(30)\n")).unwrap();
-        std::fs::write(root.path().join("shim-python"), helper.to_str().unwrap()).unwrap();
-        std::fs::write(root.path().join("shim-launcher-exit"), launcher_exit.to_string()).unwrap();
-        if held {
-            std::fs::write(root.path().join("shim-launcher-hold"), "armed").unwrap();
-        }
-        let (tunnel, stream) = SshTunnel::open(SshTunnelConfig {
+        let (root, server, owned) =
+            serve(handler.clone(), held, stderr_holder, launcher_exit).await;
+        Self { root, handler, server, owned }
+    }
+}
+async fn serve<H>(
+    handler: H,
+    held: bool,
+    stderr_holder: Option<&Path>,
+    launcher_exit: u8,
+) -> (tempfile::TempDir, JoinHandle<BackendResult<()>>, FixtureOwnedConnection)
+where
+    H: ReadHandler<Operation = RepositoryOperation, Output = RepositoryResult>,
+{
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let server = RemoteServer::new(
+        handler,
+        AuthSecret::from_bytes([9; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+        ProtocolText::try_from("fixture".to_owned()).unwrap(),
+        TransportLimits::default(),
+    )
+    .unwrap();
+    let (left, right) = tokio::net::UnixStream::pair().unwrap();
+    let serving = tokio::spawn(async move { server.serve_private_stream(left).await });
+    let client = Client::connect_private_stream(
+        right,
+        &AuthSecret::from_bytes([9; 32]),
+        ClientHello {
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            client_nonce: HandshakeNonce::try_from("fixture-client-nonce".to_owned()).unwrap(),
+            client_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
+        },
+        TransportLimits::default(),
+    )
+    .await
+    .unwrap();
+    let hosts = root.path().join("known_hosts");
+    std::fs::write(&hosts, "populated fixture trust\n").unwrap();
+    let helper = root.path().join("tunnel.py");
+    let handoff = stderr_holder.map(|path| format!(
+        "h=socket.socket(socket.AF_UNIX); h.settimeout(15); h.connect({})\nh.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,array.array('i',[2]))]); assert h.recv(1)==b'R'; h.close()\n",
+        serde_json::to_string(path.to_str().unwrap()).unwrap())).unwrap_or_default();
+    std::fs::write(&helper, format!("import array,os,socket,sys,time\n{handoff}a=sys.argv[1:]; p=a[a.index('-L')+1].split(':')[0]\ns=socket.socket(socket.AF_UNIX); os.umask(0o177); s.bind(p); os.chmod(p,0o600); s.listen(1); s.settimeout(15)\nc,_=s.accept(); time.sleep(30)\n")).unwrap();
+    std::fs::write(root.path().join("shim-python"), helper.to_str().unwrap()).unwrap();
+    std::fs::write(root.path().join("shim-launcher-exit"), launcher_exit.to_string()).unwrap();
+    if held {
+        std::fs::write(root.path().join("shim-launcher-hold"), "armed").unwrap();
+    }
+    let (tunnel, stream) = SshTunnel::open(SshTunnelConfig {
+        ssh_binary: PathBuf::from(SSH_SHIM),
+        known_hosts: hosts.clone(),
+        host: "fixture.example.test".into(),
+        user: None,
+        port: 22,
+        remote_socket: "/run/fixture.sock".into(),
+        startup_timeout: WAIT,
+    })
+    .await
+    .unwrap();
+    drop(stream);
+    use shared_types::daemon_bootstrap::{
+        decode_bootstrap_request, BootstrapInstallDisposition, DaemonBootstrapReceipt,
+    };
+    let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon","binaryVersion":"fixture",
+        "protocolVersion":REMOTE_PROTOCOL_VERSION,"target":"x86_64-unknown-linux-musl","byteLength":1,"sha256":"a".repeat(64)});
+    let request = decode_bootstrap_request(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,
+        "managedHome":"/home/fixture","runtimeBase":"/tmp/gv-fixture","sessionId":"1".repeat(32),
+        "artifactManifestJson":manifest.to_string(),"repositories":[{"label":"Fixture","path":"/repo"}]})).unwrap(), "fixture").unwrap();
+    let receipt =
+        DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
+    let launcher = SshDaemonLauncher::start(
+        SshLauncherConfig {
             ssh_binary: PathBuf::from(SSH_SHIM),
-            known_hosts: hosts.clone(),
+            known_hosts: hosts,
             host: "fixture.example.test".into(),
             user: None,
             port: 22,
-            remote_socket: "/run/fixture.sock".into(),
-            startup_timeout: WAIT,
-        })
-        .await
-        .unwrap();
-        drop(stream);
-        use shared_types::daemon_bootstrap::{
-            decode_bootstrap_request, BootstrapInstallDisposition, DaemonBootstrapReceipt,
-        };
-        let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon","binaryVersion":"fixture",
-            "protocolVersion":REMOTE_PROTOCOL_VERSION,"target":"x86_64-unknown-linux-musl","byteLength":1,"sha256":"a".repeat(64)});
-        let request = decode_bootstrap_request(&serde_json::to_vec(&serde_json::json!({"schemaVersion":1,
-            "managedHome":"/home/fixture","runtimeBase":"/tmp/gv-fixture","sessionId":"1".repeat(32),
-            "artifactManifestJson":manifest.to_string(),"repositories":[{"label":"Fixture","path":"/repo"}]})).unwrap(), "fixture").unwrap();
-        let receipt =
-            DaemonBootstrapReceipt::prepared(&request, BootstrapInstallDisposition::Installed);
-        let launcher = SshDaemonLauncher::start(
-            SshLauncherConfig {
-                ssh_binary: PathBuf::from(SSH_SHIM),
-                known_hosts: hosts,
-                host: "fixture.example.test".into(),
-                user: None,
-                port: 22,
-                graceful_timeout: Duration::from_secs(3),
-            },
-            &receipt,
-        )
-        .unwrap();
-        Self {
-            root,
-            handler,
-            server: serving,
-            owned: FixtureOwnedConnection {
-                client,
-                tunnel,
-                launcher,
-                expected_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
-            },
-        }
-    }
+            graceful_timeout: Duration::from_secs(3),
+        },
+        &receipt,
+    )
+    .unwrap();
+    (
+        root,
+        serving,
+        FixtureOwnedConnection {
+            client,
+            tunnel,
+            launcher,
+            expected_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
+        },
+    )
 }
 async fn duplicate_identity(
     fixture: Fixture,
@@ -771,6 +784,7 @@ async fn emission_failure_still_joins_all_actual_cleanup_phases() {
             Err(refused("fixture emitter refusal"))
         }),
         emit_clone_progress: Arc::new(|_frame| Ok(())),
+        outputs: Arc::default(),
     };
     let registry = RemoteConnections::default();
     registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap().commit().unwrap();
@@ -823,6 +837,7 @@ async fn panicked_emitter_retirement_removes_retained_endpoint_bindings() {
             panic!("fixture emitter panic");
         }),
         emit_clone_progress: Arc::new(|_frame| Ok(())),
+        outputs: Arc::default(),
     };
     let publication = registry.prepare_fixture(&Handle::current(), &owner, owned).await.unwrap();
     let session = publication.session.clone();
@@ -881,6 +896,7 @@ async fn cancelled_aggregate_observer_preserves_prior_failure_while_later_cleanu
         closed: Arc::new(AtomicBool::new(false)),
         emit: Arc::new(|_| Err(refused("first cleanup failure retained"))),
         emit_clone_progress: Arc::new(|_frame| Ok(())),
+        outputs: Arc::default(),
     };
     let (owner_b, _) = window();
     let a = registry.prepare_fixture(&Handle::current(), &owner_a, owned_a).await.unwrap();
@@ -1162,17 +1178,30 @@ pub(super) async fn service_connector(
     release: Arc<tokio::sync::Notify>,
     launcher_exit: u8,
 ) -> (super::service::Connector, Vec<ServiceFixture>) {
+    let handlers = (0..count).map(|_| ReadFixture::default()).collect();
+    service_connector_with(registry, handlers, entered, release, launcher_exit).await
+}
+pub(super) async fn service_connector_with<H>(
+    registry: Arc<RemoteConnections>,
+    handlers: Vec<H>,
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+    launcher_exit: u8,
+) -> (super::service::Connector, Vec<ServiceFixture>)
+where
+    H: ReadHandler<Operation = RepositoryOperation, Output = RepositoryResult>,
+{
+    let count = handlers.len();
+    assert!(count > 0);
     let mut owners = std::collections::VecDeque::new();
     let mut fixtures = Vec::new();
-    for _ in 0..count {
-        let Fixture { root, server, owned, .. } =
-            Fixture::configured(false, None, launcher_exit).await;
+    for handler in handlers {
+        let (root, server, owned) = serve(handler, false, None, launcher_exit).await;
         assert_eq!(owned.client.repository_grants().repositories.len(), 1);
         owners.push_back(owned);
         fixtures.push(ServiceFixture { root, server });
     }
     assert_eq!(fixtures.len(), count);
-    assert!(count > 0);
     let owners = Mutex::new(owners);
     let connector: super::service::Connector = Arc::new(move |owner, _intent| {
         let owned = owners.lock().unwrap().pop_front().unwrap();

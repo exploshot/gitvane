@@ -39,6 +39,12 @@ const REMOTE_UNSUPPORTED_ERROR_VARIANT: &str = "RepositoryEndpointUnsupported";
 const LOCAL_PATH_METHOD: &str = "local_path";
 const REMOTE_ENDPOINT_DISPATCH_SITES: [&str; 4] =
     ["identity_on", "run_repository_read", "run_repository_mutation", "run_repository_transport"];
+const REMOTE_ROUTING_MODULE: &str = "remote_routing";
+const REMOTE_ROUTED_DISPATCH_SITES: [(&str, &str); 3] = [
+    ("run_repository_read", "read_job"),
+    ("run_repository_mutation", "mutation"),
+    ("run_repository_transport", "repository_transport"),
+];
 
 const REGISTERED_COMMAND_FLOOR: usize = 108;
 const SCOPED_COMMAND_FLOOR: usize = 61;
@@ -1146,6 +1152,34 @@ fn arm_returns_remote_unsupported_error(arm: &syn::Arm) -> bool {
     })
 }
 
+fn tail_return_awaited_call(expr: &Expr) -> Option<&syn::ExprCall> {
+    match expr {
+        Expr::Return(ret) => match ret.expr.as_deref() {
+            Some(Expr::Await(awaited)) => match awaited.base.as_ref() {
+                Expr::Call(call) => Some(call),
+                _ => None,
+            },
+            _ => None,
+        },
+        Expr::Block(block) => match block.block.stmts.last() {
+            Some(syn::Stmt::Expr(inner, _)) => tail_return_awaited_call(inner),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn arm_routes_remote_request(arm: &syn::Arm, callee: &str) -> bool {
+    tail_return_awaited_call(&arm.body).is_some_and(|call| match call.func.as_ref() {
+        Expr::Path(path) => {
+            let segments: Vec<String> =
+                path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+            segments == [REMOTE_ROUTING_MODULE, callee]
+        }
+        _ => false,
+    })
+}
+
 fn bound_variable_name(pattern: &syn::Pat) -> Option<String> {
     match pattern {
         syn::Pat::Ident(pattern) => Some(pattern.ident.to_string()),
@@ -1208,6 +1242,7 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
     assert!(functions.len() >= 10, "dispatch functions unexpectedly disappeared");
 
     let mut sites: BTreeSet<String> = BTreeSet::new();
+    let mut routed: BTreeSet<String> = BTreeSet::new();
     let mut local_path_calls = 0usize;
     for (name, function) in &functions {
         let mut scan = EndpointMatchSites::default();
@@ -1244,11 +1279,21 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
                     variant_pattern_name(&arm.pat).as_deref() == Some(REMOTE_ENDPOINT_VARIANT)
                 })
                 .expect("remote arm located by the variant check above");
-            assert!(
-                arm_returns_remote_unsupported_error(remote_arm),
-                "{name} must refuse a {REMOTE_ENDPOINT_VARIANT} endpoint with an explicit typed \
-                 error rather than falling through to the local dispatch path"
-            );
+            match REMOTE_ROUTED_DISPATCH_SITES.iter().find(|(site, _)| *site == name.as_str()) {
+                Some((_, callee)) => {
+                    assert!(
+                        arm_routes_remote_request(remote_arm, callee),
+                        "{name} must hand a {REMOTE_ENDPOINT_VARIANT} endpoint to \
+                         {REMOTE_ROUTING_MODULE}::{callee} and return its result"
+                    );
+                    routed.insert(name.clone());
+                }
+                None => assert!(
+                    arm_returns_remote_unsupported_error(remote_arm),
+                    "{name} must refuse a {REMOTE_ENDPOINT_VARIANT} endpoint with an explicit \
+                     typed error rather than falling through to the local dispatch path"
+                ),
+            }
             sites.insert(name.clone());
         }
     }
@@ -1257,6 +1302,14 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
         REMOTE_ENDPOINT_DISPATCH_SITES.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>(),
         "the set of dispatch functions that branch explicitly on {REPOSITORY_ENDPOINT_TYPE} moved; \
          update REMOTE_ENDPOINT_DISPATCH_SITES deliberately rather than letting this drift"
+    );
+    assert_eq!(
+        routed,
+        REMOTE_ROUTED_DISPATCH_SITES
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect::<BTreeSet<_>>(),
+        "every routed dispatch site must be visited and must route its remote arm"
     );
     assert_eq!(
         local_path_calls, 0,

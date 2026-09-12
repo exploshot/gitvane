@@ -528,6 +528,7 @@ async fn running_mutation_cancellation_preserves_its_actual_successful_completio
             &current_scheduler,
             &current_job,
             RpcMethod::RepositoryMutation,
+            false,
             current_cancel,
             future,
         )
@@ -580,6 +581,7 @@ async fn queued_mutation_cancellation_releases_only_the_cancelled_request() {
             &current_scheduler,
             &current_job,
             RpcMethod::RepositoryMutation,
+            false,
             current_cancel,
             future,
         )
@@ -716,4 +718,59 @@ async fn clone_progress_receiver_is_taken_once_and_rejects_a_foreign_incarnation
     assert!(binding.take_clone_progress(&session).unwrap().is_none());
     binding.session_closed(&session.session_id);
     assert!(binding.take_clone_progress(&session).is_err());
+}
+
+#[tokio::test]
+async fn repository_transport_uses_exact_session_grant_and_real_fetch() {
+    let (root, _, _, binding) = fixture();
+    let binding =
+        binding.with_transport_credentials(Arc::new(providers_remote::HostSshAgent::disabled()));
+    let remote_root = tempfile::tempdir().unwrap();
+    let remote = git2::Repository::init_bare(remote_root.path()).unwrap();
+    let tree_id = remote.treebuilder(None).unwrap().write().unwrap();
+    let tree = remote.find_tree(tree_id).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tip = remote
+        .commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[])
+        .unwrap();
+    let local = git2::Repository::open(root.path()).unwrap();
+    local.remote("origin", remote_root.path().to_str().unwrap()).unwrap();
+    let first = welcome("transport-session-first");
+    let second = welcome("transport-session-second");
+    binding.session_opened(&first).unwrap();
+    binding.session_opened(&second).unwrap();
+    let grant = binding.grant_repository(&first.session_id, root.path()).await.unwrap();
+    let transport_request = |session: &ServerWelcome, number| {
+        let mut call = request(session, grant.clone(), number);
+        call.method = RpcMethod::RepositoryTransport;
+        call.params = RepositoryOperation::Transport(TransportOperation::Fetch {
+            request: shared_types::FetchRequest {
+                remote_name: "origin".into(),
+                refspecs: vec!["refs/heads/main:refs/remotes/origin/main".into()],
+                prune: false,
+                download_tags: false,
+            },
+        });
+        call
+    };
+    let mut wrong_incarnation = transport_request(&first, 2);
+    wrong_incarnation.incarnation =
+        RemoteIncarnationId::try_from("wrong-incarnation".to_owned()).unwrap();
+    let mut refused = 0;
+    for call in [transport_request(&second, 1), wrong_incarnation] {
+        assert!(binding.execute(call, Cancellation::default()).await.is_err());
+        assert!(local.find_commit(tip).is_err());
+        refused += 1;
+    }
+    assert!(refused > 0);
+    assert_eq!(refused, 2);
+    let result =
+        binding.execute(transport_request(&first, 3), Cancellation::default()).await.unwrap();
+    assert!(matches!(
+        result,
+        RepositoryResult::Transport(workspace_runtime::transport::TransportResult::Fetch(_))
+    ));
+    assert_eq!(local.refname_to_id("refs/remotes/origin/main").unwrap(), tip);
+    assert!(binding.revoke_grant(&first.session_id, &grant).unwrap());
+    assert!(binding.execute(transport_request(&first, 4), Cancellation::default()).await.is_err());
 }

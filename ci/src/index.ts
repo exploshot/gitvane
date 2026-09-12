@@ -30,7 +30,7 @@ const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.cla
 const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
-const SOURCE_IGNORE = ['.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
+const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
 const AGENTQ_WEB_SOURCE = 'tools/agent-queue/web'
 const AGENTQ_WEB_WORKDIR = '/app'
 const AGENTQ_WEB_LOCKFILE = '/app/pnpm-lock.yaml'
@@ -485,8 +485,8 @@ export class Ci {
   @func()
   async historyIndexTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history', '--test', 'seed_header_snapshot', '--no-fail-fast'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs', '--test', 'graph_cache'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history', '--test', 'seed_header_snapshot', '--test', 'initial_commit_graph', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'commit_index'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--lib', 'history_index::tests'])

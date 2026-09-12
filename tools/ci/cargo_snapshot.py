@@ -13,7 +13,7 @@ SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
     'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor', 'tools/ci', 'ci/src/index.ts',
 )
-EXCLUDED = {'target', 'node_modules', '.git', '__pycache__'}
+EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
 # NGG-204
 MARKER = '.gitvane-source-v2'
 LEGACY_MARKER = '.gitvane-source-v1'
@@ -172,7 +172,7 @@ def source_digest(root, names=SOURCE_ROOTS):
                     child for child in children if child not in EXCLUDED
                     and (Path(directory) / child).relative_to(root).as_posix() != 'src-tauri/gen'
                 )
-                files.extend(Path(directory) / name for name in names)
+                files.extend(Path(directory) / name for name in names if name != '.DS_Store')
     if not (root / 'Cargo.toml').is_file():
         raise ValueError('cargo snapshot requires a workspace Cargo.toml')
     for path in sorted(files):

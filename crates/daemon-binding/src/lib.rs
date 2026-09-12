@@ -18,6 +18,9 @@ use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 pub use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::transport::{
+    execute_admitted_guarded_transport, TransportAuthority, TransportOperation,
+};
 
 use watch_binding::DaemonWatchHub;
 use workspace_runtime::remote_watch::RemoteWatchOwner;
@@ -276,6 +279,7 @@ pub struct DaemonReadBinding {
     watches: Option<DaemonWatchHub>,
     repositories: Arc<Vec<(ProtocolText, Arc<RepositoryAdmission>)>>,
     workers: Option<Arc<WorkerHost>>,
+    transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
 }
 
 #[derive(Default)]
@@ -345,7 +349,16 @@ impl DaemonReadBinding {
             watches: None,
             repositories: Arc::new(Vec::new()),
             workers: None,
+            transport_credentials: None,
         }
+    }
+
+    pub fn with_transport_credentials(
+        mut self,
+        credentials: Arc<dyn git_engine::CredentialSource>,
+    ) -> Self {
+        self.transport_credentials = Some(credentials);
+        self
     }
 
     pub fn with_worker_host(mut self, host: WorkerHost) -> Self {
@@ -530,9 +543,15 @@ impl DaemonReadBinding {
                     admission: Arc::new(admission),
                 })
             });
-        let admitted =
-            cancellable(&self.scheduler, &job, RpcMethod::RepositoryRead, cancellation, admission)
-                .await?;
+        let admitted = cancellable(
+            &self.scheduler,
+            &job,
+            RpcMethod::RepositoryRead,
+            false,
+            cancellation,
+            admission,
+        )
+        .await?;
         let id = RemoteGrantId::try_from(random_id()?)?;
         let mut grants = lock(&session.grants)?;
         ensure_active(&session)?;
@@ -1132,6 +1151,10 @@ impl ReadHandler for DaemonReadBinding {
             Ok(())
         };
         let method = request.params.method();
+        let pull = matches!(
+            &request.params,
+            RepositoryOperation::Transport(TransportOperation::Pull { .. })
+        );
         let gate =
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&self.leases)));
         let future = async {
@@ -1157,12 +1180,28 @@ impl ReadHandler for DaemonReadBinding {
                 )
                 .await
                 .map(RepositoryResult::Mutation),
+                RepositoryOperation::Transport(operation) => {
+                    let credentials = self
+                        .transport_credentials
+                        .as_ref()
+                        .ok_or_else(|| refusal(SESSION_REFUSED))?;
+                    execute_admitted_guarded_transport(
+                        TransportAuthority::new(scope, admission, Arc::clone(credentials)),
+                        &self.scheduler,
+                        operation,
+                        Some(job.clone()),
+                        gate,
+                        checkpoint,
+                    )
+                    .await
+                    .map(RepositoryResult::Transport)
+                }
                 RepositoryOperation::HostClone(_)
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
             }
         };
-        cancellable(&self.scheduler, &job, method, cancellation, future).await
+        cancellable(&self.scheduler, &job, method, pull, cancellation, future).await
     }
 }
 
@@ -1193,6 +1232,7 @@ async fn cancellable<T>(
     scheduler: &GitScheduler,
     job: &JobId,
     method: RpcMethod,
+    pull: bool,
     cancellation: Cancellation,
     future: impl Future<Output = Result<T>>,
 ) -> Result<T> {
@@ -1207,6 +1247,8 @@ async fn cancellable<T>(
             let cancellation_result = match method {
                 RpcMethod::RepositoryRead => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
                 RpcMethod::RepositoryMutation => scheduler.cancel_queued_mutation(job).map(|_| ()),
+                RpcMethod::RepositoryTransport if pull => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
+                RpcMethod::RepositoryTransport => scheduler.cancel_queued_mutation(job).map(|_| ()),
                 RpcMethod::HostClone | RpcMethod::RepositoryLeaseControl | RpcMethod::RepositoryWorkerControl => Ok(()),
             };
             let result = future.await;

@@ -4,19 +4,78 @@ use std::process::Command;
 use ngg::error::{IpcError, IpcErrorCode};
 use ngg::ipc::dispatch::{
     grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
-    GrantSource,
+    run_repository_mutation, run_repository_read, GrantSource,
 };
-use ngg::ipc::{
-    apply_history_edit, apply_patch, get_repository_status, list_branches, list_remotes,
-    list_worktrees, prune_worktrees, remove_worktree_with_branch, reset_branch,
-    revoke_repository_scope, seed_repository_scope,
-};
+use ngg::ipc::{revoke_repository_scope, seed_repository_scope};
 use shared_types::{
-    HistoryEdit, PatchApplyRequest, ResetMode, ResetRequest, WorkspaceSession, WorkspaceTab,
-    WorktreeRemoveWithBranchRequest,
+    BranchRef, HistoryEdit, PatchApplyRequest, ResetMode, ResetRequest, WorkspaceSession,
+    WorkspaceTab, WorktreeRemoveWithBranchRequest,
 };
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 
 mod common;
+
+async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
+    run_repository_read(None, repo_path, operation, ReadServices::default(), None).await
+}
+
+async fn mutate(
+    repo_path: String,
+    operation: MutationOperation,
+) -> Result<MutationResult, IpcError> {
+    run_repository_mutation(None, repo_path, operation, None).await
+}
+
+async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
+    Ok(read(repo_path, ReadOperation::Branches {}).await?.into_branches()?)
+}
+
+async fn list_worktrees(repo_path: String) -> Result<(), IpcError> {
+    read(repo_path, ReadOperation::Worktrees {}).await?.into_list_worktrees()?;
+    Ok(())
+}
+
+async fn get_repository_status(repo_path: String) -> Result<(), IpcError> {
+    read(repo_path, ReadOperation::Status {}).await?.into_status()?;
+    Ok(())
+}
+
+async fn list_remotes(repo_path: String) -> Result<(), IpcError> {
+    read(repo_path, ReadOperation::Remotes {}).await?.into_list_remotes()?;
+    Ok(())
+}
+
+async fn reset_branch(repo_path: String, request: ResetRequest) -> Result<(), IpcError> {
+    mutate(repo_path, MutationOperation::ResetBranch { request }).await?.into_reset_branch()?;
+    Ok(())
+}
+
+async fn remove_worktree_with_branch(
+    repo_path: String,
+    request: WorktreeRemoveWithBranchRequest,
+) -> Result<(), IpcError> {
+    let operation = MutationOperation::RemoveWorktreeWithBranch { request };
+    mutate(repo_path, operation).await?.into_remove_worktree_with_branch()?;
+    Ok(())
+}
+
+async fn apply_patch(repo_path: String, request: PatchApplyRequest) -> Result<(), IpcError> {
+    mutate(repo_path, MutationOperation::ApplyPatch { request }).await?.into_apply_patch()?;
+    Ok(())
+}
+
+async fn apply_history_edit(repo_path: String, edit: HistoryEdit) -> Result<(), IpcError> {
+    let operation = MutationOperation::HistoryEdit { edit };
+    mutate(repo_path, operation).await?.into_apply_history_edit()?;
+    Ok(())
+}
+
+async fn prune_worktrees(repo_path: String) -> Result<(), IpcError> {
+    let operation = MutationOperation::PruneWorktrees {};
+    mutate(repo_path, operation).await?.into_prune_worktrees()?;
+    Ok(())
+}
 
 const TAB_SURFACE: &str = "history";
 

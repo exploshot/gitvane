@@ -9,6 +9,7 @@ use providers_remote::{
 use shared_errors::RemoteConnectError;
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog};
 use shared_types::remote_protocol::ProtocolText;
+use shared_types::{JobCancelRequest, JobId, JobProgress};
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::transport::TransportOperation;
 
 const MAX_WINDOWS: usize = 16;
 const MAX_PENDING: usize = 16;
@@ -56,6 +58,7 @@ struct WindowScope {
 impl WindowScope {
     fn retire(&self) {
         self.owner.closed.store(true, Ordering::Release);
+        self.owner.close_outputs();
         self.stop.request();
     }
 }
@@ -160,7 +163,7 @@ impl RemoteConnectionService {
         Self::with_connector(runtime, registry, connector)
     }
 
-    fn with_connector(
+    pub(super) fn with_connector(
         runtime: Handle,
         registry: Arc<RemoteConnections>,
         connector: Connector,
@@ -205,7 +208,7 @@ impl RemoteConnectionService {
         self.0.runtime.spawn(async move { begin_close(&runtime, registry, &scope).await });
     }
 
-    fn scope(&self, label: String, owner: RemoteWindow) -> RegisteredRemoteWindow {
+    pub(super) fn scope(&self, label: String, owner: RemoteWindow) -> RegisteredRemoteWindow {
         RegisteredRemoteWindow(Arc::new(WindowScope {
             service: Arc::clone(&self.0.identity),
             label,
@@ -230,7 +233,7 @@ impl RemoteConnectionService {
         Ok(())
     }
 
-    async fn insert(
+    pub(super) async fn insert(
         &self,
         registered: RegisteredRemoteWindow,
     ) -> ConnectResult<RegisteredRemoteWindow> {
@@ -330,6 +333,38 @@ impl RemoteConnectionService {
         self.0.registry.request(&window.0.owner, endpoint, operation).await
     }
 
+    pub async fn request_bound(
+        &self,
+        window: &RegisteredRemoteWindow,
+        endpoint: &str,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<(
+        shared_types::remote_protocol::RpcResponse<RepositoryResult>,
+        super::workers::RemoteWorkerOrigin,
+    )> {
+        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.0.registry.request_bound(&window.0.owner, endpoint, operation).await
+    }
+
+    pub(super) fn subscribe_worker_output(
+        &self,
+        window: &RegisteredRemoteWindow,
+        send: super::workers::SendOutput,
+    ) -> shared_errors::Result<super::workers::RemoteWorkerSubscription> {
+        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        window.0.owner.subscribe_output(send)
+    }
+
+    pub(super) fn acknowledge_worker_output(
+        &self,
+        window: &RegisteredRemoteWindow,
+        subscription: u64,
+        delivered: u64,
+    ) -> shared_errors::Result<()> {
+        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        window.0.owner.acknowledge_output(subscription, delivered)
+    }
+
     pub async fn request_host(
         &self,
         window: &RegisteredRemoteWindow,
@@ -339,6 +374,64 @@ impl RemoteConnectionService {
     ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
         self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
         self.0.registry.request_host(&window.0.owner, session_id, incarnation, operation).await
+    }
+
+    pub(crate) async fn request_job(
+        &self,
+        window: &RegisteredRemoteWindow,
+        endpoint: &str,
+        job: JobId,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
+        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.0.registry.request_job(&window.0.owner, endpoint, job, operation).await
+    }
+
+    pub(crate) async fn request_transport(
+        &self,
+        window: &RegisteredRemoteWindow,
+        endpoint: &str,
+        job: Option<JobId>,
+        operation: TransportOperation,
+    ) -> shared_errors::Result<super::TransportReply> {
+        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.0.registry.request_transport(&window.0.owner, endpoint, job, operation).await
+    }
+
+    pub(crate) fn poll_job(
+        &self,
+        window: Option<&RegisteredRemoteWindow>,
+        job: &JobId,
+    ) -> shared_errors::Result<Option<JobProgress>> {
+        let owner = self.owner(window)?;
+        self.0.registry.poll_job(owner, job)
+    }
+
+    pub(crate) fn cancel_job(
+        &self,
+        window: Option<&RegisteredRemoteWindow>,
+        request: &JobCancelRequest,
+    ) -> shared_errors::Result<Option<JobProgress>> {
+        let owner = self.owner(window)?;
+        self.0.registry.cancel_job(owner, request)
+    }
+
+    pub(crate) fn reserve_local_job(
+        &self,
+        job: &JobId,
+    ) -> shared_errors::Result<super::LocalJobReservation> {
+        self.0.registry.reserve_local_job(job)
+    }
+
+    fn owner<'a>(
+        &self,
+        window: Option<&'a RegisteredRemoteWindow>,
+    ) -> shared_errors::Result<Option<&'a RemoteWindow>> {
+        let Some(window) = window else {
+            return Ok(None);
+        };
+        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        Ok(Some(&window.0.owner))
     }
 
     pub async fn close_window(&self, window: &RegisteredRemoteWindow) -> ConnectResult<()> {

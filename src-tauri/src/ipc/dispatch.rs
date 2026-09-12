@@ -1,5 +1,6 @@
 mod jobs;
 use crate::error::IpcError;
+use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 pub use jobs::{GitScheduler, JobContext, SchedulerLimits};
 use serde::Serialize;
 use shared_types::endpoint::{parse_repository_endpoint, REMOTE_SCHEME};
@@ -271,6 +272,7 @@ where
 }
 
 pub async fn run_repository_read(
+    route: Option<RemoteRoute<'_>>,
     repo_path: String,
     operation: workspace_runtime::reads::ReadOperation,
     services: workspace_runtime::reads::ReadServices,
@@ -279,16 +281,15 @@ pub async fn run_repository_read(
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
-            return Err(shared_errors::Error::RepositoryEndpointUnsupported {
-                scheme: REMOTE_SCHEME,
-            }
-            .into())
+            return remote_routing::read_job(route, &repo_path, operation, job).await
         }
     };
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     scheduler().run_read(repository_scope_handle(), path, operation, services, job).await
 }
 
 pub async fn run_repository_mutation(
+    route: Option<RemoteRoute<'_>>,
     repo_path: String,
     operation: workspace_runtime::mutations::MutationOperation,
     job: Option<JobId>,
@@ -296,17 +297,24 @@ pub async fn run_repository_mutation(
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
-            return Err(shared_errors::Error::RepositoryEndpointUnsupported {
-                scheme: REMOTE_SCHEME,
-            }
-            .into())
+            return remote_routing::mutation(route, &repo_path, operation, job).await
         }
     };
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
     scheduler().run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
 }
 
+pub(crate) fn local_job_known(job: &JobId) -> shared_errors::Result<bool> {
+    match scheduler().poll(job) {
+        Ok(_) => Ok(true),
+        Err(shared_errors::Error::JobNotFound { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub async fn run_repository_transport(
+    route: Option<RemoteRoute<'_>>,
     repo_path: String,
     operation: workspace_runtime::transport::TransportOperation,
     credentials: std::sync::Arc<dyn git_engine::CredentialSource>,
@@ -315,12 +323,10 @@ pub async fn run_repository_transport(
     let path = match parse_repository_endpoint(&repo_path)? {
         RepositoryEndpoint::Local { path } => path,
         RepositoryEndpoint::Remote { .. } => {
-            return Err(shared_errors::Error::RepositoryEndpointUnsupported {
-                scheme: REMOTE_SCHEME,
-            }
-            .into())
+            return remote_routing::repository_transport(route, &repo_path, operation, job).await
         }
     };
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
     scheduler()
         .run_transport(repository_scope_handle(), path, operation, credentials, job, owner.gate())

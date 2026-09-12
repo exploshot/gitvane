@@ -11,6 +11,8 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorktreeStatus from '@/components/molecules/GcWorktreeStatus.vue'
+import GcRemoteWorkerPanel from '@/components/molecules/GcRemoteWorkerPanel.vue'
+import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { AGENT_LEASE_COPY, formatLeaseRemaining, isOccupyingAgentLease } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY, conditionalItem } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
@@ -26,6 +28,7 @@ import type { AgentWorktreeLease, IpcError } from '@/types/generated/bindings'
 
 
 const store = useRepositoryStore()
+const remoteConnections = useRemoteConnectionsStore()
 const props = withDefaults(defineProps<{ initialBranch?: string }>(), { initialBranch: '' })
 const navigation = useRepositoryNavigation()
 const {
@@ -222,6 +225,8 @@ function requestBreakLease(leaseId: string): void {
                     {{ AGENT_LEASE_COPY.breakLease }}
                   </GcButton>
                 </div>
+                <GcRemoteWorkerPanel v-if="repoPath !== null && remoteConnections.recordFor(repoPath) !== null && entry.row.state?.isCurrent === true"
+                  :endpoint="repoPath" :worktree-path="entry.row.worktree.path" :blocked="entry.blockedReason !== null || busy" />
                 <GcTooltip v-if="entry.blockedReason !== null && entry.row.state !== null && !entry.row.state.isCurrent"
                   v-slot="{ describedBy }" :text="entry.blockedReason">
                   <GcButton data-worktree-remove disabled :aria-describedby="describedBy">{{ WORKTREE_COPY.remove }}</GcButton>

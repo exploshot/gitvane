@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+mod host_credentials;
+pub use host_credentials::HostSshAgent;
+
 mod client;
 mod connection;
 mod server;

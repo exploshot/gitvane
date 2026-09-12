@@ -1,5 +1,16 @@
-use ngg::{error::IpcErrorCode, ipc::get_diff_context};
-use shared_types::{DiffContext, DiffContextRequest, DiffTarget};
+use ngg::error::{IpcError, IpcErrorCode};
+use ngg::ipc::dispatch::run_repository_read;
+use shared_types::{DiffContext, DiffContextRequest, DiffLine, DiffTarget};
+use workspace_runtime::reads::{ReadOperation, ReadServices};
+
+async fn get_diff_context(
+    repo_path: String,
+    request: DiffContextRequest,
+) -> Result<Vec<DiffLine>, IpcError> {
+    let operation = ReadOperation::DiffContext { request };
+    let read = run_repository_read(None, repo_path, operation, ReadServices::default(), None);
+    Ok(read.await?.into_diff_context()?)
+}
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 #[test]

@@ -110,7 +110,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     let mut missing = Vec::new();
     for operation in [fetch(), pull(), push()] {
         missing.push(
-            run_repository_transport(path.clone(), operation, credentials.clone(), None)
+            run_repository_transport(None, path.clone(), operation, credentials.clone(), None)
                 .await
                 .unwrap_err(),
         );
@@ -136,7 +136,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     let mut failures = Vec::new();
     for operation in [fetch(), pull(), push()] {
         failures.push(
-            run_repository_transport(path.clone(), operation, credentials.clone(), None)
+            run_repository_transport(None, path.clone(), operation, credentials.clone(), None)
                 .await
                 .unwrap_err(),
         );
@@ -146,7 +146,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     drop(worker);
     for operation in [fetch(), pull(), push()] {
         failures.push(
-            run_repository_transport(path.clone(), operation, credentials.clone(), None)
+            run_repository_transport(None, path.clone(), operation, credentials.clone(), None)
                 .await
                 .unwrap_err(),
         );
@@ -165,14 +165,14 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     }
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
     drop(permit);
-    let fetched = run_repository_transport(path.clone(), fetch(), credentials.clone(), None)
+    let fetched = run_repository_transport(None, path.clone(), fetch(), credentials.clone(), None)
         .await
         .unwrap()
         .into_fetch_remote()
         .unwrap();
     assert_eq!(fetched.updates.len(), 1);
     assert_eq!(git(&local, &["rev-parse", "refs/remotes/origin/main"]), advanced);
-    let pulled = run_repository_transport(path.clone(), pull(), credentials.clone(), None)
+    let pulled = run_repository_transport(None, path.clone(), pull(), credentials.clone(), None)
         .await
         .unwrap()
         .into_pull_branch()
@@ -181,7 +181,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     assert_eq!(git(&local, &["rev-parse", "HEAD"]), advanced);
     assert_eq!(std::fs::read(local.join("file.txt")).unwrap(), b"advanced\n");
     let pushed = commit(&local, "pushed\n");
-    run_repository_transport(path, push(), credentials.clone(), None).await.unwrap();
+    run_repository_transport(None, path, push(), credentials.clone(), None).await.unwrap();
     assert_eq!(git(&remote, &["rev-parse", "refs/heads/main"]), pushed);
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
 }

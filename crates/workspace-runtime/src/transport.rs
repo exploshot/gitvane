@@ -9,10 +9,12 @@ use shared_types::{
 };
 use std::path::PathBuf;
 use std::sync::Arc;
+#[path = "transport_wire.rs"]
+mod wire;
+
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "operation", content = "parameters", rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
@@ -24,6 +26,11 @@ pub enum TransportResult {
     Fetch(FetchOutcome),
     Pull(PullOutcome),
     Push(PushOutcome),
+}
+impl shared_types::remote_protocol::RpcOperation for TransportOperation {
+    fn method(&self) -> shared_types::remote_protocol::RpcMethod {
+        shared_types::remote_protocol::RpcMethod::RepositoryTransport
+    }
 }
 impl TransportOperation {
     pub fn command_name(&self) -> &'static str {
@@ -120,21 +127,61 @@ pub async fn execute_guarded_transport(
             Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
         })
         .await?;
-    let common = admitted.admission.common().to_path_buf();
-    let admission = Arc::new(admitted.admission);
+    execute_admitted_guarded_transport(
+        TransportAuthority::new(scope, Arc::new(admitted.admission), credentials),
+        scheduler,
+        operation,
+        job,
+        gate,
+        || Ok(()),
+    )
+    .await
+}
+
+pub struct TransportAuthority {
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    credentials: Arc<dyn git_engine::CredentialSource>,
+}
+impl TransportAuthority {
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        credentials: Arc<dyn git_engine::CredentialSource>,
+    ) -> Self {
+        Self { scope, admission, credentials }
+    }
+}
+
+pub async fn execute_admitted_guarded_transport<F>(
+    authority: TransportAuthority,
+    scheduler: &GitScheduler,
+    operation: TransportOperation,
+    job: Option<JobId>,
+    gate: Arc<dyn MutationAdmission>,
+    external_checkpoint: F,
+) -> Result<TransportResult, Error>
+where
+    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+{
+    let TransportAuthority { scope, admission, credentials } = authority;
+    let common = admission.common().to_path_buf();
     scheduler
         .run(operation.kind(), Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
+            external_checkpoint()?;
             let guard = gate.acquire(Arc::clone(&admission))?;
             let path = admission
                 .canonical()
                 .to_str()
-                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
-            dispatch_transport(path, operation, credentials.as_ref(), &context, &|| {
+                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+            let checkpoint = || {
                 scope.validate_repository_admission(&admission)?;
+                external_checkpoint()?;
                 guard.checkpoint()
-            })
+            };
+            dispatch_transport(path, operation, credentials.as_ref(), &context, &checkpoint)
         })
         .await
 }

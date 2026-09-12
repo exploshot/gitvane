@@ -1,5 +1,6 @@
 #![cfg(unix)]
 mod config;
+mod host_transport;
 mod owned_runtime;
 mod owner_channel;
 mod prepare_bootstrap;
@@ -105,6 +106,7 @@ fn write_probe() -> Result<()> {
 }
 fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
     let input = if owned { Some(owner_channel::OwnerChannel::retain()?) } else { None };
+    let credentials = Arc::new(host_transport::prepare()?);
     let workers = worker_catalog::host()?;
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -115,7 +117,8 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
         owner_channel::Stop::open(input)?
     };
     let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
-    let outcome = executor.block_on(serve_claimed(&mut runtime, &mut stop, owned, workers));
+    let outcome =
+        executor.block_on(serve_claimed(&mut runtime, &mut stop, owned, workers, credentials));
     drop(stop);
     finish_serving(runtime, executor, outcome)
 }
@@ -132,6 +135,7 @@ async fn serve_claimed(
     stop: &mut owner_channel::Stop,
     owned: bool,
     workers: WorkerHost,
+    credentials: Arc<dyn git_engine::CredentialSource>,
 ) -> owned_runtime::Result<()> {
     if stop.checkpoint().await? {
         return Ok(());
@@ -191,7 +195,7 @@ async fn serve_claimed(
         leases,
         repositories,
     ) {
-        Ok(binding) => binding.with_worker_host(workers),
+        Ok(binding) => binding.with_worker_host(workers).with_transport_credentials(credentials),
         Err(primary) => {
             let stopped = join_history_index(&history_index).await;
             return owned_runtime::combine(

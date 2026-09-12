@@ -1,7 +1,21 @@
 use ngg::{
     error::{IpcError, IpcErrorCode},
-    ipc::{get_repository_status, list_branches},
+    ipc::dispatch::run_repository_read,
 };
+use shared_types::{BranchRef, RepositoryStatus};
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
+
+async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
+    run_repository_read(None, repo_path, operation, ReadServices::default(), None).await
+}
+
+async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
+    Ok(read(repo_path, ReadOperation::Branches {}).await?.into_branches()?)
+}
+
+async fn get_repository_status(repo_path: String) -> Result<RepositoryStatus, IpcError> {
+    Ok(read(repo_path, ReadOperation::Status {}).await?.into_status()?)
+}
 
 fn opaque_refusal() -> IpcError {
     IpcError::from(shared_errors::Error::RepositoryNotInSession { path: None })

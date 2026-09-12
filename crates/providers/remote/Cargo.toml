@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+git-engine = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 shared-errors = { workspace = true }

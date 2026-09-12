@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use providers_remote::{
-    Cancellation, ClientCloneProgress, ClientInvalidations, OwnedRemoteDaemon, RemoteClient,
-    SshDirectoryConfig, SshHostSpecsConfig, SshTunnel, REMOTE_DIRECTORY_LISTING_LIMIT,
-    REMOTE_HOST_SPECS_PROBE_LIMIT,
+    Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, OwnedRemoteDaemon,
+    RemoteClient, SshDirectoryConfig, SshHostSpecsConfig, SshTunnel,
+    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT,
 };
 use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
@@ -21,26 +21,42 @@ use shared_types::remote_connect::{
     RemoteDirectoryRequest, RemoteDisconnectReason, RemoteRepositoryEvent, SshConfigHosts,
     REMOTE_REPOSITORY_EVENT,
 };
+use shared_types::remote_events::RepositoryInvalidation;
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
+use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_protocol::{
-    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcErrorResponse, RpcResponse,
+    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcErrorResponse, RpcFailureCode, RpcResponse,
 };
-use shared_types::{parse_repository_endpoint, RepositoryEndpoint};
+use shared_types::remote_workers::{WorkerControlOperation, WorkerOutputFrame};
+use shared_types::{
+    parse_repository_endpoint, JobCancelRequest, JobId, JobProgress, PullStatus, RepositoryEndpoint,
+};
+use tauri::ipc::Channel;
 use tauri::{Emitter, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::error::{IpcError, IpcErrorCode};
 
 const MAX_CONNECTIONS: usize = 16;
 const CLIENT_GRACE: Duration = Duration::from_secs(5);
+const STATE_UNAVAILABLE: &str = "remote state unavailable";
+const OUTCOME_UNKNOWN: &str = "remote mutation outcome unknown; it was not retried";
+const REGISTRY_CLOSED: &str = "remote registry closed";
+const SESSION_RETIRED: &str = "remote session retired";
+const READ_JOB_ONLY: &str = "remote read jobs accept only repository reads";
+const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
+const HOST_CREDENTIAL_UNAVAILABLE: &str = "remote host credentials are unavailable";
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
 type EmitCloneProgress = Arc<dyn Fn(CloneProgressFrame) -> ConnectResult<()> + Send + Sync>;
+type Streams = workers::Streams<ClientInvalidations, ClientCloneProgress, ClientWorkerOutput>;
+type Delivery = workers::Delivery<RepositoryInvalidation, CloneProgressFrame, WorkerOutputFrame>;
 #[cfg(not(test))]
 type DaemonOwner = OwnedRemoteDaemon;
 #[cfg(test)]
@@ -52,6 +68,7 @@ pub struct RemoteWindow {
     closed: Arc<AtomicBool>,
     emit: Emit,
     emit_clone_progress: EmitCloneProgress,
+    outputs: Arc<Mutex<workers::OutputOwner>>,
 }
 impl RemoteWindow {
     pub fn new(window: tauri::Window) -> Self {
@@ -75,7 +92,30 @@ impl RemoteWindow {
                     }
                 })
             }),
+            outputs: Arc::default(),
         }
+    }
+    fn subscribe_output(
+        &self,
+        send: workers::SendOutput,
+    ) -> shared_errors::Result<workers::RemoteWorkerSubscription> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(transport(REGISTRY_CLOSED));
+        }
+        self.outputs.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.subscribe(send)
+    }
+    fn acknowledge_output(&self, subscription: u64, delivered: u64) -> shared_errors::Result<()> {
+        let mut outputs = self.outputs.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+        outputs.acknowledge(subscription, delivered)
+    }
+    fn output_ready(&self) -> shared_errors::Result<()> {
+        self.outputs.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.ready()
+    }
+    fn deliver_output(&self, event: workers::RemoteWorkerOutputEvent) -> ConnectResult<()> {
+        lock(&self.outputs)?.deliver(event)
+    }
+    fn close_outputs(&self) {
+        recover(&self.outputs).close();
     }
 }
 
@@ -122,7 +162,49 @@ struct Binding {
 struct Connections {
     sessions: HashMap<(String, String), Arc<Session>>,
     endpoints: HashMap<String, Binding>,
+    jobs: read_jobs::ReadJobs,
     closed: bool,
+}
+impl Connections {
+    fn bound(&self, owner: &RemoteWindow, endpoint: &str) -> shared_errors::Result<Binding> {
+        if self.closed || owner.closed.load(Ordering::Acquire) {
+            return Err(transport(REGISTRY_CLOSED));
+        }
+        let binding = self
+            .endpoints
+            .get(endpoint)
+            .ok_or_else(|| transport("remote endpoint not registered"))?;
+        if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
+            return Err(transport("remote endpoint belongs to another window"));
+        }
+        if !binding.session.active.load(Ordering::Acquire) {
+            return Err(transport(SESSION_RETIRED));
+        }
+        Ok(binding.clone())
+    }
+    fn fence(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+        session: &Arc<Session>,
+    ) -> shared_errors::Result<()> {
+        if self.closed || owner.closed.load(Ordering::Acquire) {
+            return Err(transport(REGISTRY_CLOSED));
+        }
+        if !Arc::ptr_eq(&owner.identity, &session.owner.identity)
+            || !self.current(endpoint, session)
+        {
+            return Err(transport(SESSION_RETIRED));
+        }
+        Ok(())
+    }
+    fn current(&self, endpoint: &str, session: &Arc<Session>) -> bool {
+        session.active.load(Ordering::Acquire)
+            && self
+                .endpoints
+                .get(endpoint)
+                .is_some_and(|binding| Arc::ptr_eq(&binding.session, session))
+    }
 }
 #[derive(Default)]
 pub struct RemoteConnections {
@@ -197,12 +279,13 @@ impl RemoteConnections {
             });
         let invalidations = client.take_invalidations();
         let progress = client.take_clone_progress();
+        let outputs = client.take_worker_output();
         let client = Arc::new(client);
-        let (catalog, invalidations, progress) = match (catalog, invalidations, progress) {
-            (Ok(catalog), Some(invalidations), Some(progress)) => {
-                (catalog, invalidations, progress)
+        let (catalog, streams) = match (catalog, invalidations, progress, outputs) {
+            (Ok(catalog), Some(invalidations), Some(progress), Some(outputs)) => {
+                (catalog, Streams::new(invalidations, progress, outputs))
             }
-            (catalog, _, _) => {
+            (catalog, _, _, _) => {
                 let primary = match catalog {
                     Err(error) => error,
                     Ok(_) => ConnectError::InvalidCatalog,
@@ -227,9 +310,8 @@ impl RemoteConnections {
         });
         let worker_session = Arc::clone(&session);
         let state = Arc::downgrade(&self.state);
-        let worker = runtime.spawn(async move {
-            supervise(state, worker_session, invalidations, progress, tunnel, daemon).await
-        });
+        let worker = runtime
+            .spawn(async move { supervise(state, worker_session, streams, tunnel, daemon).await });
         let mut guard = RemotePublication {
             state: Arc::downgrade(&self.state),
             session: Arc::clone(&session),
@@ -282,33 +364,159 @@ impl RemoteConnections {
         endpoint: &str,
         operation: RepositoryOperation,
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
-        if !matches!(parse_repository_endpoint(endpoint)?, RepositoryEndpoint::Remote { .. }) {
-            return Err(transport("local endpoint cannot use remote routing"));
-        }
-        let binding = {
-            let state = self.state.lock().map_err(|_| transport("remote state unavailable"))?;
-            if state.closed || owner.closed.load(Ordering::Acquire) {
-                return Err(transport("remote registry closed"));
-            }
-            let binding = state
-                .endpoints
-                .get(endpoint)
-                .ok_or_else(|| transport("remote endpoint not registered"))?;
-            if !Arc::ptr_eq(&owner.identity, &binding.session.owner.identity) {
-                return Err(transport("remote endpoint belongs to another window"));
-            }
-            if !binding.session.active.load(Ordering::Acquire) {
-                return Err(transport("remote session retired"));
-            }
-            binding.clone()
-        };
-        let response = binding.session.client.request(binding.grant, operation.clone()).await?;
-        if let RpcResponse::Success(success) = &response {
-            if !success.result.matches(&operation) {
-                return Err(transport("remote result mismatch"));
-            }
-        }
+        let (response, _origin) = self.request_bound(owner, endpoint, operation).await?;
         Ok(response)
+    }
+
+    pub async fn request_bound(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<(RpcResponse<RepositoryResult>, workers::RemoteWorkerOrigin)> {
+        remote_only(endpoint)?;
+        let binding =
+            self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.bound(owner, endpoint)?;
+        if launches(&operation) {
+            owner.output_ready()?;
+        }
+        let origin =
+            workers::RemoteWorkerOrigin::bound(&binding.session.catalog, endpoint, &binding.grant);
+        let response =
+            binding.session.client.request(binding.grant.clone(), operation.clone()).await?;
+        if fenced(&operation) {
+            self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.fence(
+                owner,
+                endpoint,
+                &binding.session,
+            )?;
+        }
+        Ok((matched(response, &operation)?, origin))
+    }
+
+    pub async fn request_job(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+        job: JobId,
+        operation: RepositoryOperation,
+    ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+        remote_only(endpoint)?;
+        if !matches!(operation, RepositoryOperation::Read(_)) {
+            return Err(Error::Validation { reason: READ_JOB_ONLY.to_owned() });
+        }
+        let (binding, stop, registration) = {
+            let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+            let binding = state.bound(owner, endpoint)?;
+            let local_known = crate::ipc::dispatch::local_job_known(&job)?;
+            let session = Arc::downgrade(&binding.session);
+            let (stop, registration) = state.jobs.register(
+                &job,
+                &owner.identity,
+                session,
+                local_known,
+                read_jobs::JobKind::Read,
+            )?;
+            (binding, stop, registration)
+        };
+        let _abandon =
+            AbandonOnDrop { state: Arc::downgrade(&self.state), job: job.clone(), registration };
+        let request = binding.session.client.request(binding.grant.clone(), operation.clone());
+        let response = tokio::select! {
+            biased;
+            () = stop.cancelled() => None,
+            response = request => Some(response),
+        };
+        let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+        let Some(response) = response else {
+            return Err(state.jobs.interrupted(&job, registration)?);
+        };
+        let current = state.fence(owner, endpoint, &binding.session).is_ok();
+        let response = response.and_then(|response| matched(response, &operation));
+        let failure = match &response {
+            Ok(RpcResponse::Success(_)) => None,
+            Ok(RpcResponse::Failure(failure)) => Some(failure.error.message.as_str().to_owned()),
+            Err(error) => Some(error.to_string()),
+        };
+        state.jobs.complete(&job, registration, current, failure)?;
+        response
+    }
+
+    pub(crate) async fn request_transport(
+        &self,
+        owner: &RemoteWindow,
+        endpoint: &str,
+        job: Option<JobId>,
+        operation: TransportOperation,
+    ) -> shared_errors::Result<TransportReply> {
+        remote_only(endpoint)?;
+        if matches!(operation, TransportOperation::Pull { .. }) != job.is_some() {
+            return Err(Error::Validation { reason: TRANSPORT_JOB.to_owned() });
+        }
+        let operation = RepositoryOperation::Transport(operation);
+        let Some(job) = job else {
+            let binding = self
+                .state
+                .lock()
+                .map_err(|_| transport(STATE_UNAVAILABLE))?
+                .bound(owner, endpoint)?;
+            let response =
+                binding.session.client.request(binding.grant.clone(), operation.clone()).await;
+            return transport_reply(response, &operation);
+        };
+        let (binding, stop, registration) = {
+            let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+            let binding = state.bound(owner, endpoint)?;
+            let local_known = crate::ipc::dispatch::local_job_known(&job)?;
+            let session = Arc::downgrade(&binding.session);
+            let (stop, registration) = state.jobs.register(
+                &job,
+                &owner.identity,
+                session,
+                local_known,
+                read_jobs::JobKind::Transport,
+            )?;
+            (binding, stop, registration)
+        };
+        let _abandon =
+            AbandonOnDrop { state: Arc::downgrade(&self.state), job: job.clone(), registration };
+        let request = binding.session.client.request(binding.grant.clone(), operation.clone());
+        let response = tokio::select! {
+            biased;
+            () = stop.cancelled() => None,
+            response = request => Some(response),
+        };
+        let reply = match response {
+            Some(response) => transport_reply(response, &operation),
+            None => Ok(TransportReply::OutcomeUnknown),
+        };
+        let settlement = transport_settlement(&reply);
+        let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+        state.jobs.settle_transport(&job, registration, settlement)?;
+        reply
+    }
+
+    pub fn poll_job(
+        &self,
+        owner: Option<&RemoteWindow>,
+        job: &JobId,
+    ) -> shared_errors::Result<Option<JobProgress>> {
+        let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+        state.jobs.poll(job, owner.map(|owner| &owner.identity))
+    }
+
+    pub fn cancel_job(
+        &self,
+        owner: Option<&RemoteWindow>,
+        request: &JobCancelRequest,
+    ) -> shared_errors::Result<Option<JobProgress>> {
+        let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
+        state.jobs.cancel(request, owner.map(|owner| &owner.identity))
+    }
+
+    pub fn reserve_local_job(&self, job: &JobId) -> shared_errors::Result<LocalJobReservation> {
+        self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.jobs.reserve_local(job)?;
+        Ok(LocalJobReservation { state: Arc::downgrade(&self.state), job: job.clone() })
     }
 
     pub async fn request_host(
@@ -319,9 +527,9 @@ impl RemoteConnections {
         operation: RepositoryOperation,
     ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
         let session = {
-            let state = self.state.lock().map_err(|_| transport("remote state unavailable"))?;
+            let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
             if state.closed || owner.closed.load(Ordering::Acquire) {
-                return Err(transport("remote registry closed"));
+                return Err(transport(REGISTRY_CLOSED));
             }
             let key = (session_id.to_owned(), incarnation.to_owned());
             let session = state
@@ -332,18 +540,13 @@ impl RemoteConnections {
                 return Err(transport("remote connection belongs to another window"));
             }
             if !session.active.load(Ordering::Acquire) {
-                return Err(transport("remote session retired"));
+                return Err(transport(SESSION_RETIRED));
             }
             Arc::clone(session)
         };
         let grant = session.client.host_grant().clone();
         let response = session.client.request(grant, operation.clone()).await?;
-        if let RpcResponse::Success(success) = &response {
-            if !success.result.matches(&operation) {
-                return Err(transport("remote result mismatch"));
-            }
-        }
-        Ok(response)
+        matched(response, &operation)
     }
 
     async fn reap_finished(&self) -> ConnectResult<()> {
@@ -388,6 +591,7 @@ impl RemoteConnections {
     }
     pub async fn close_window(&self, owner: &RemoteWindow) -> ConnectResult<()> {
         owner.closed.store(true, Ordering::Release);
+        owner.close_outputs();
         self.stop_sessions(Some(owner)).await
     }
     async fn stop_sessions(&self, owner: Option<&RemoteWindow>) -> ConnectResult<()> {
@@ -407,6 +611,7 @@ impl RemoteConnections {
             for session in &sessions {
                 session.request_stop();
             }
+            state.jobs.stop_owner(owner.map(|owner| &owner.identity));
             state.endpoints.retain(|_, binding| {
                 !sessions.iter().any(|session| Arc::ptr_eq(session, &binding.session))
             });
@@ -452,13 +657,43 @@ fn retire_session(
     };
     let mut guard = match poison {
         LockPoison::Propagate => lock(&state)?,
-        LockPoison::Recover => match state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        },
+        LockPoison::Recover => recover(&state),
     };
     guard.endpoints.retain(|_, binding| !Arc::ptr_eq(&binding.session, session));
+    guard.jobs.stop_session(session);
     Ok(())
+}
+
+struct AbandonOnDrop {
+    state: Weak<Mutex<Connections>>,
+    job: JobId,
+    registration: read_jobs::ReadRegistration,
+}
+impl Drop for AbandonOnDrop {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            recover(&state).jobs.abandon(&self.job, self.registration);
+        }
+    }
+}
+
+pub struct LocalJobReservation {
+    state: Weak<Mutex<Connections>>,
+    job: JobId,
+}
+impl Drop for LocalJobReservation {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            recover(&state).jobs.release_local(&self.job);
+        }
+    }
+}
+
+fn recover<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+    match state.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
 }
 
 struct RetireOnDrop(Weak<Mutex<Connections>>, Arc<Session>);
@@ -483,8 +718,7 @@ fn retire(state: &Weak<Mutex<Connections>>, session: &Arc<Session>) -> ConnectRe
 async fn supervise(
     state: Weak<Mutex<Connections>>,
     session: Arc<Session>,
-    mut events: ClientInvalidations,
-    mut progress: ClientCloneProgress,
+    mut streams: Streams,
     tunnel: SshTunnel,
     mut daemon: DaemonOwner,
 ) -> ConnectResult<()> {
@@ -508,15 +742,8 @@ async fn supervise(
                     reason = RemoteDisconnectReason::TransportLost;
                     break exited.and_then(|_| Err(refused("remote launcher exited")));
                 },
-                event = events.next() => {
-                    let next = event.map_err(ConnectError::Protocol).and_then(|event| session.catalog.invalidation(&event))
-                        .and_then(|event| (session.owner.emit)(event));
-                    if let Err(error) = next { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
-                }
-                frame = progress.next() => {
-                    let next = frame.map_err(ConnectError::Protocol)
-                        .and_then(|frame| (session.owner.emit_clone_progress)(frame));
-                    if let Err(error) = next { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
+                delivery = streams.next() => {
+                    if let Err(error) = deliver(&session, delivery) { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
                 }
             }
         };
@@ -528,6 +755,21 @@ async fn supervise(
         }
     }
     cleanup(Arc::clone(&session.client), tunnel, daemon, result).await
+}
+fn deliver(session: &Session, delivery: Delivery) -> ConnectResult<()> {
+    match delivery {
+        Delivery::Invalidation(event) => event
+            .map_err(ConnectError::Protocol)
+            .and_then(|event| session.catalog.invalidation(&event))
+            .and_then(|event| (session.owner.emit)(event)),
+        Delivery::Progress(frame) => frame
+            .map_err(ConnectError::Protocol)
+            .and_then(|frame| (session.owner.emit_clone_progress)(frame)),
+        Delivery::Output(frame) => frame
+            .map_err(ConnectError::Protocol)
+            .and_then(|frame| workers::project(&session.catalog, &frame))
+            .and_then(|event| session.owner.deliver_output(event)),
+    }
 }
 async fn cleanup(
     client: Arc<Client>,
@@ -567,6 +809,74 @@ fn merge(primary: ConnectResult<()>, next: ConnectResult<()>) -> ConnectResult<(
 fn transport(reason: &'static str) -> Error {
     Error::RemoteTransport { reason }
 }
+fn remote_only(endpoint: &str) -> shared_errors::Result<()> {
+    if !matches!(parse_repository_endpoint(endpoint)?, RepositoryEndpoint::Remote { .. }) {
+        return Err(transport("local endpoint cannot use remote routing"));
+    }
+    Ok(())
+}
+fn matched(
+    response: RpcResponse<RepositoryResult>,
+    operation: &RepositoryOperation,
+) -> shared_errors::Result<RpcResponse<RepositoryResult>> {
+    if let RpcResponse::Success(success) = &response {
+        if !success.result.matches(operation) {
+            return Err(transport("remote result mismatch"));
+        }
+    }
+    Ok(response)
+}
+pub(crate) enum TransportReply {
+    Settled(Box<RpcResponse<RepositoryResult>>),
+    OutcomeUnknown,
+}
+fn transport_reply(
+    response: shared_errors::Result<RpcResponse<RepositoryResult>>,
+    operation: &RepositoryOperation,
+) -> shared_errors::Result<TransportReply> {
+    match response {
+        Ok(RpcResponse::Success(success)) if !success.result.matches(operation) => {
+            Ok(TransportReply::OutcomeUnknown)
+        }
+        Ok(response) => Ok(TransportReply::Settled(Box::new(response))),
+        Err(Error::RemoteTransport { .. }) => Ok(TransportReply::OutcomeUnknown),
+        Err(error) => Err(error),
+    }
+}
+fn transport_settlement(
+    reply: &shared_errors::Result<TransportReply>,
+) -> read_jobs::TransportSettlement {
+    use read_jobs::TransportSettlement as Settlement;
+    match reply {
+        Ok(TransportReply::Settled(response)) => match response.as_ref() {
+            RpcResponse::Success(success) => match &success.result {
+                RepositoryResult::Transport(TransportResult::Pull(outcome))
+                    if outcome.status == PullStatus::Cancelled =>
+                {
+                    Settlement::HostCancelled
+                }
+                _ => Settlement::Succeeded,
+            },
+            RpcResponse::Failure(failure) => match failure.error.code {
+                RpcFailureCode::OutcomeUnknown => Settlement::OutcomeUnknown,
+                _ => Settlement::Failed(failure.error.message.as_str().to_owned()),
+            },
+        },
+        Ok(TransportReply::OutcomeUnknown) => Settlement::OutcomeUnknown,
+        Err(error) => Settlement::Failed(error.to_string()),
+    }
+}
+fn fenced(operation: &RepositoryOperation) -> bool {
+    matches!(
+        operation,
+        RepositoryOperation::Read(_)
+            | RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
+            | RepositoryOperation::LeaseControl(LeaseControlOperation::List {})
+    )
+}
+fn launches(operation: &RepositoryOperation) -> bool {
+    matches!(operation, RepositoryOperation::WorkerControl(WorkerControlOperation::Launch { .. }))
+}
 fn refused(reason: &'static str) -> ConnectError {
     ConnectError::Protocol(transport(reason))
 }
@@ -601,6 +911,18 @@ impl RemoteWindowRegistry {
     fn release(&self, label: &str) -> ConnectResult<()> {
         lock(&self.0)?.remove(label);
         Ok(())
+    }
+    pub(crate) fn resolve(
+        &self,
+        label: &str,
+    ) -> shared_errors::Result<service::RegisteredRemoteWindow> {
+        self.resolve_optional(label)?.ok_or_else(|| transport("remote window not registered"))
+    }
+    pub(crate) fn resolve_optional(
+        &self,
+        label: &str,
+    ) -> shared_errors::Result<Option<service::RegisteredRemoteWindow>> {
+        Ok(self.0.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.get(label).cloned())
     }
 }
 
@@ -657,6 +979,38 @@ pub async fn close_window(
     close_registered_window(service.inner(), registry.inner(), window.label())
         .await
         .map_err(ipc_error)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn subscribe_remote_worker_output(
+    window: tauri::Window,
+    output: Channel<workers::RemoteWorkerOutputEvent>,
+    service: State<'_, service::RemoteConnectionService>,
+    registry: State<'_, RemoteWindowRegistry>,
+) -> Result<workers::RemoteWorkerSubscription, IpcError> {
+    let registered = registry.inner().resolve(window.label())?;
+    let send: workers::SendOutput = Arc::new(move |event| {
+        output.send(event).map_err(|source| ConnectError::Io {
+            phase: RemoteConnectPhase::Shutdown,
+            operation: "send_remote_worker_output",
+            source: std::io::Error::other(source),
+        })
+    });
+    Ok(service.inner().subscribe_worker_output(&registered, send)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn acknowledge_remote_worker_output(
+    window: tauri::Window,
+    subscription: u64,
+    delivered: u64,
+    service: State<'_, service::RemoteConnectionService>,
+    registry: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    let registered = registry.inner().resolve(window.label())?;
+    Ok(service.inner().acknowledge_worker_output(&registered, subscription, delivered)?)
 }
 
 fn ssh_config_ipc_error(error: SshConfigError) -> IpcError {
@@ -845,10 +1199,31 @@ pub async fn remote_host_specs(
         .map_err(|error| host_specs_ipc_error(&request, error))
 }
 
-fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
+pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
+    let (code, message) = match (failure.error.code, failure.error.data) {
+        (RpcFailureCode::WorktreeOccupiedByAgent, Some(refusal)) => {
+            return IpcError::from(Error::WorktreeOccupiedByAgent {
+                worktree_path: refusal.worktree,
+                owner: refusal.owner,
+                task_id: refusal.task_id,
+            })
+        }
+        (RpcFailureCode::OutcomeUnknown, _) => return outcome_unknown_ipc_error(),
+        (RpcFailureCode::HostCredentialUnavailable, _) => {
+            (IpcErrorCode::Credential, HOST_CREDENTIAL_UNAVAILABLE.to_owned())
+        }
+        (RpcFailureCode::InvalidParameters, _) => {
+            (IpcErrorCode::Validation, failure.error.message.as_str().to_owned())
+        }
+        _ => (IpcErrorCode::RemoteProtocol, failure.error.message.as_str().to_owned()),
+    };
+    IpcError { code, message, remote_connect: None, remote_clone: None, refusal: None }
+}
+
+pub(crate) fn outcome_unknown_ipc_error() -> IpcError {
     IpcError {
         code: IpcErrorCode::RemoteProtocol,
-        message: failure.error.message.as_str().to_owned(),
+        message: OUTCOME_UNKNOWN.to_owned(),
         remote_connect: None,
         remote_clone: None,
         refusal: None,
@@ -909,8 +1284,23 @@ pub async fn cancel_remote_clone(
 }
 
 #[cfg(test)]
+#[path = "../tests/private/remote_routing.rs"]
+mod routing_tests;
+#[cfg(test)]
 #[path = "../tests/private/remote_connections.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../tests/private/remote_workers.rs"]
+mod worker_tests;
+
+#[path = "remote_read_jobs.rs"]
+mod read_jobs;
+
+#[path = "remote_routing.rs"]
+pub mod routing;
 
 #[path = "remote_connection_service.rs"]
 pub mod service;
+
+#[path = "remote_workers.rs"]
+pub mod workers;

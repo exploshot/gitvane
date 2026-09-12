@@ -31,6 +31,10 @@ use tauri_plugin_dialog::DialogExt;
 use workspace_runtime::reads::{ReadOperation, ReadServices};
 
 use crate::error::IpcError;
+use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
+use crate::remote_connections::service::RemoteConnectionService;
+use crate::remote_connections::workers::{RemoteWorkerLaunch, RemoteWorkerProfile};
+use crate::remote_connections::RemoteWindowRegistry;
 use crate::repository_watch::{
     RepositoryWatchRequest, RepositoryWatchService, RepositoryWatchSubscription,
 };
@@ -49,14 +53,26 @@ const REVEAL_WORKDIR_FILE_FAILED: &str =
 const WATCH_OWNER_UNAVAILABLE: &str = "repository watcher owner could not be established";
 const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
 
+fn route<'a>(
+    window: &'a tauri::Window,
+    remote: &State<'a, RemoteConnectionService>,
+    windows: &State<'a, RemoteWindowRegistry>,
+) -> Option<RemoteRoute<'a>> {
+    Some(RemoteRoute::new(window, remote.inner(), windows.inner()))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_commit_graph(
     repo_path: String,
     seed_filter: Option<GraphSeedFilter>,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<CommitNode>, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::CommitGraph { seed_filter },
         ReadServices {
@@ -73,11 +89,22 @@ pub async fn get_commit_graph(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Branches {}, ReadServices::default(), None)
-        .await?
-        .into_branches()
-        .map_err(IpcError::from)
+pub async fn list_branches(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<BranchRef>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Branches {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_branches()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -85,38 +112,80 @@ pub async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError
 pub async fn checkout_branch(
     repo_path: String,
     request: CheckoutRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CheckoutOutcome, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::Checkout { request }, None)
-        .await?
-        .into_checkout_branch()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::Checkout { request },
+        None,
+    )
+    .await?
+    .into_checkout_branch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_repository_status(repo_path: String) -> Result<RepositoryStatus, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Status {}, ReadServices::default(), None)
-        .await?
-        .into_status()
-        .map_err(IpcError::from)
+pub async fn get_repository_status(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<RepositoryStatus, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Status {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_status()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
-    run_repository_read(repo_path, ReadOperation::ChangeToken {}, ReadServices::default(), None)
-        .await?
-        .into_change_token()
-        .map_err(IpcError::from)
+pub async fn get_repository_change_token(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<String, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::ChangeToken {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_change_token()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_diff(repo_path: String, target: DiffTarget) -> Result<Vec<DiffFile>, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Diff { target }, ReadServices::default(), None)
-        .await?
-        .into_diff()
-        .map_err(IpcError::from)
+pub async fn get_diff(
+    repo_path: String,
+    target: DiffTarget,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<DiffFile>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Diff { target },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_diff()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -124,8 +193,12 @@ pub async fn get_diff(repo_path: String, target: DiffTarget) -> Result<Vec<DiffF
 pub async fn list_diff_files(
     repo_path: String,
     target: DiffTarget,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<DiffFileSummary>, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::DiffFiles { target },
         ReadServices::default(),
@@ -142,8 +215,12 @@ pub async fn get_diff_file_stats(
     repo_path: String,
     target: DiffTarget,
     paths: Vec<String>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<DiffFileStats>, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::DiffStats { target, paths },
         ReadServices::default(),
@@ -160,8 +237,12 @@ pub async fn get_diff_file(
     repo_path: String,
     target: DiffTarget,
     path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<DiffFile, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::DiffFile { target, path },
         ReadServices::default(),
@@ -177,8 +258,12 @@ pub async fn get_diff_file(
 pub async fn get_diff_context(
     repo_path: String,
     request: DiffContextRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<DiffLine>, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::DiffContext { request },
         ReadServices::default(),
@@ -194,8 +279,12 @@ pub async fn get_diff_context(
 pub async fn read_working_file(
     repo_path: String,
     path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<WorkingFileRead, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::WorkingFile { path },
         ReadServices::default(),
@@ -211,38 +300,79 @@ pub async fn read_working_file(
 pub async fn save_working_file(
     repo_path: String,
     request: WorkingFileSaveRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<WorkingFileSave, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::SaveWorkingFile { request }, None)
-        .await?
-        .into_save_working_file()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::SaveWorkingFile { request },
+        None,
+    )
+    .await?
+    .into_save_working_file()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn stage_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::StageFile { path }, None)
-        .await?
-        .into_stage_file()
-        .map_err(IpcError::from)
+pub async fn stage_file(
+    repo_path: String,
+    path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::StageFile { path },
+        None,
+    )
+    .await?
+    .into_stage_file()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn unstage_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::UnstageFile { path }, None)
-        .await?
-        .into_unstage_file()
-        .map_err(IpcError::from)
+pub async fn unstage_file(
+    repo_path: String,
+    path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::UnstageFile { path },
+        None,
+    )
+    .await?
+    .into_unstage_file()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn ignore_file(repo_path: String, path: String) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::IgnoreFile { file: path }, None)
-        .await?
-        .into_ignore_file()
-        .map_err(IpcError::from)
+pub async fn ignore_file(
+    repo_path: String,
+    path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::IgnoreFile { file: path },
+        None,
+    )
+    .await?
+    .into_ignore_file()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -277,29 +407,62 @@ pub async fn reveal_workdir_file(repo_path: String, path: String) -> Result<(), 
 
 #[tauri::command]
 #[specta::specta]
-pub async fn stage_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::StageHunk { selection }, None)
-        .await?
-        .into_stage_hunk()
-        .map_err(IpcError::from)
+pub async fn stage_hunk(
+    repo_path: String,
+    selection: HunkSelection,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::StageHunk { selection },
+        None,
+    )
+    .await?
+    .into_stage_hunk()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn unstage_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::UnstageHunk { selection }, None)
-        .await?
-        .into_unstage_hunk()
-        .map_err(IpcError::from)
+pub async fn unstage_hunk(
+    repo_path: String,
+    selection: HunkSelection,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::UnstageHunk { selection },
+        None,
+    )
+    .await?
+    .into_unstage_hunk()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn discard_hunk(repo_path: String, selection: HunkSelection) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::DiscardHunk { selection }, None)
-        .await?
-        .into_discard_hunk()
-        .map_err(IpcError::from)
+pub async fn discard_hunk(
+    repo_path: String,
+    selection: HunkSelection,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::DiscardHunk { selection },
+        None,
+    )
+    .await?
+    .into_discard_hunk()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -307,11 +470,19 @@ pub async fn discard_hunk(repo_path: String, selection: HunkSelection) -> Result
 pub async fn apply_patch(
     repo_path: String,
     request: PatchApplyRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<PatchApplyOutcome, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::ApplyPatch { request }, None)
-        .await?
-        .into_apply_patch()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::ApplyPatch { request },
+        None,
+    )
+    .await?
+    .into_apply_patch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -320,8 +491,12 @@ pub async fn build_rebase_plan(
     repo_path: String,
     upstream_oid: String,
     head_oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<RebasePlan, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::BuildRebase { upstream_oid, head_oid },
         ReadServices::default(),
@@ -337,8 +512,12 @@ pub async fn build_rebase_plan(
 pub async fn parse_rebase_plan(
     repo_path: String,
     plan: RebasePlan,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<RebasePlan, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::ParseRebase { plan },
         ReadServices::default(),
@@ -354,11 +533,19 @@ pub async fn parse_rebase_plan(
 pub async fn execute_rebase_plan(
     repo_path: String,
     plan: RebasePlan,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<RebaseExecution, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::ExecuteRebase { plan }, None)
-        .await?
-        .into_execute_rebase_plan()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::ExecuteRebase { plan },
+        None,
+    )
+    .await?
+    .into_execute_rebase_plan()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -366,20 +553,39 @@ pub async fn execute_rebase_plan(
 pub async fn continue_rebase_plan(
     repo_path: String,
     pause: RebasePause,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<RebaseExecution, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::ContinueRebase { pause }, None)
-        .await?
-        .into_continue_rebase_plan()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::ContinueRebase { pause },
+        None,
+    )
+    .await?
+    .into_continue_rebase_plan()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_merge_conflicts(repo_path: String) -> Result<Vec<MergeConflict>, IpcError> {
-    run_repository_read(repo_path, ReadOperation::MergeConflicts {}, ReadServices::default(), None)
-        .await?
-        .into_get_merge_conflicts()
-        .map_err(IpcError::from)
+pub async fn get_merge_conflicts(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<MergeConflict>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::MergeConflicts {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_get_merge_conflicts()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -387,20 +593,39 @@ pub async fn get_merge_conflicts(repo_path: String) -> Result<Vec<MergeConflict>
 pub async fn resolve_merge_conflicts(
     repo_path: String,
     resolutions: Vec<ConflictResolution>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::ResolveConflicts { resolutions }, None)
-        .await?
-        .into_resolve_merge_conflicts()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::ResolveConflicts { resolutions },
+        None,
+    )
+    .await?
+    .into_resolve_merge_conflicts()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Worktrees {}, ReadServices::default(), None)
-        .await?
-        .into_list_worktrees()
-        .map_err(IpcError::from)
+pub async fn list_worktrees(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<Worktree>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Worktrees {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_list_worktrees()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -410,8 +635,12 @@ pub async fn add_worktree(
     name: String,
     worktree_path: String,
     branch_name: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<WorktreeState, IpcError> {
     run_repository_mutation(
+        route(&window, &remote, &windows),
         repo_path,
         MutationOperation::AddWorktree { name, worktree_path, branch_name },
         None,
@@ -426,11 +655,19 @@ pub async fn add_worktree(
 pub async fn remove_worktree(
     repo_path: String,
     worktree_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<WorktreeState, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::RemoveWorktree { worktree_path }, None)
-        .await?
-        .into_remove_worktree()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::RemoveWorktree { worktree_path },
+        None,
+    )
+    .await?
+    .into_remove_worktree()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -438,11 +675,19 @@ pub async fn remove_worktree(
 pub async fn set_worktree_lock(
     repo_path: String,
     request: WorktreeLockRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<WorktreeState, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::WorktreeLock { request }, None)
-        .await?
-        .into_set_worktree_lock()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::WorktreeLock { request },
+        None,
+    )
+    .await?
+    .into_set_worktree_lock()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -450,8 +695,12 @@ pub async fn set_worktree_lock(
 pub async fn remove_worktree_with_branch(
     repo_path: String,
     request: WorktreeRemoveWithBranchRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<WorktreeState, IpcError> {
     run_repository_mutation(
+        route(&window, &remote, &windows),
         repo_path,
         MutationOperation::RemoveWorktreeWithBranch { request },
         None,
@@ -463,18 +712,34 @@ pub async fn remove_worktree_with_branch(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn prune_worktrees(repo_path: String) -> Result<Vec<Worktree>, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::PruneWorktrees {}, None)
-        .await?
-        .into_prune_worktrees()
-        .map_err(IpcError::from)
+pub async fn prune_worktrees(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<Worktree>, IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::PruneWorktrees {},
+        None,
+    )
+    .await?
+    .into_prune_worktrees()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_agent_worktree_leases(
     repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<AgentWorktreeLease>, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        return remote_routing::list_leases(route(&window, &remote, &windows), &repo_path).await;
+    }
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         let leases = crate::desktop_workers::current()?.leases();
         workspace_runtime::agent_leases::list_active_leases(&repo_path, leases.as_ref())
@@ -489,6 +754,20 @@ pub async fn list_agent_worktree_leases(
 pub async fn break_agent_worktree_lease(
     repo_path: String,
     lease_id: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let route = route(&window, &remote, &windows);
+        return remote_routing::break_lease(route, &repo_path, lease_id).await;
+    }
+    break_local_agent_worktree_lease(repo_path, lease_id).await
+}
+
+pub async fn break_local_agent_worktree_lease(
+    repo_path: String,
+    lease_id: String,
 ) -> Result<(), IpcError> {
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
         let leases = crate::desktop_workers::current()?.leases();
@@ -499,11 +778,41 @@ pub async fn break_agent_worktree_lease(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn list_remote_worker_profiles(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<RemoteWorkerProfile>, IpcError> {
+    remote_routing::list_worker_profiles(route(&window, &remote, &windows), &repo_path).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn launch_remote_worker(
+    repo_path: String,
+    profile_id: String,
+    task_id: String,
+    input: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<RemoteWorkerLaunch, IpcError> {
+    let route = route(&window, &remote, &windows);
+    remote_routing::launch_worker(route, &repo_path, profile_id, task_id, input).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_worktree_state(
     repo_path: String,
     worktree_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<WorktreeState, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::WorktreeState { worktree_path },
         ReadServices::default(),
@@ -516,11 +825,22 @@ pub async fn get_worktree_state(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_commit_identity(repo_path: String) -> Result<Option<CommitIdentity>, IpcError> {
-    run_repository_read(repo_path, ReadOperation::CommitIdentity {}, ReadServices::default(), None)
-        .await?
-        .into_get_commit_identity()
-        .map_err(IpcError::from)
+pub async fn get_commit_identity(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Option<CommitIdentity>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::CommitIdentity {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_get_commit_identity()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -528,11 +848,19 @@ pub async fn get_commit_identity(repo_path: String) -> Result<Option<CommitIdent
 pub async fn create_commit(
     repo_path: String,
     request: CommitRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::CreateCommit { request }, None)
-        .await?
-        .into_create_commit()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::CreateCommit { request },
+        None,
+    )
+    .await?
+    .into_create_commit()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -540,11 +868,19 @@ pub async fn create_commit(
 pub async fn amend_commit(
     repo_path: String,
     request: CommitRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::AmendCommit { request }, None)
-        .await?
-        .into_amend_commit()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::AmendCommit { request },
+        None,
+    )
+    .await?
+    .into_amend_commit()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -552,11 +888,19 @@ pub async fn amend_commit(
 pub async fn reset_branch(
     repo_path: String,
     request: ResetRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::ResetBranch { request }, None)
-        .await?
-        .into_reset_branch()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::ResetBranch { request },
+        None,
+    )
+    .await?
+    .into_reset_branch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -564,11 +908,19 @@ pub async fn reset_branch(
 pub async fn revert_commit(
     repo_path: String,
     request: RevertRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitOutcome, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::RevertCommit { request }, None)
-        .await?
-        .into_revert_commit()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::RevertCommit { request },
+        None,
+    )
+    .await?
+    .into_revert_commit()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -576,11 +928,19 @@ pub async fn revert_commit(
 pub async fn apply_history_edit(
     repo_path: String,
     edit: HistoryEdit,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<RebaseExecution, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::HistoryEdit { edit }, None)
-        .await?
-        .into_apply_history_edit()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::HistoryEdit { edit },
+        None,
+    )
+    .await?
+    .into_apply_history_edit()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -588,8 +948,12 @@ pub async fn apply_history_edit(
 pub async fn preview_destructive_operation(
     repo_path: String,
     operation: DestructiveOperation,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<OperationConsequence, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::DestructivePreview { operation },
         ReadServices::default(),
@@ -605,11 +969,19 @@ pub async fn preview_destructive_operation(
 pub async fn create_branch(
     repo_path: String,
     request: BranchCreateRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::CreateBranch { request }, None)
-        .await?
-        .into_create_branch()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::CreateBranch { request },
+        None,
+    )
+    .await?
+    .into_create_branch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -617,11 +989,19 @@ pub async fn create_branch(
 pub async fn delete_branch(
     repo_path: String,
     request: BranchDeleteRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::DeleteBranch { request }, None)
-        .await?
-        .into_delete_branch()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::DeleteBranch { request },
+        None,
+    )
+    .await?
+    .into_delete_branch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -629,11 +1009,19 @@ pub async fn delete_branch(
 pub async fn rename_branch(
     repo_path: String,
     request: BranchRenameRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::RenameBranch { request }, None)
-        .await?
-        .into_rename_branch()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::RenameBranch { request },
+        None,
+    )
+    .await?
+    .into_rename_branch()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -641,20 +1029,39 @@ pub async fn rename_branch(
 pub async fn create_tag(
     repo_path: String,
     request: TagCreateRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<TagCreateOutcome, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::CreateTag { request }, None)
-        .await?
-        .into_create_tag()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::CreateTag { request },
+        None,
+    )
+    .await?
+    .into_create_tag()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_remotes(repo_path: String) -> Result<Vec<RemoteEntry>, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Remotes {}, ReadServices::default(), None)
-        .await?
-        .into_list_remotes()
-        .map_err(IpcError::from)
+pub async fn list_remotes(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<RemoteEntry>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Remotes {},
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_list_remotes()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -663,8 +1070,12 @@ pub async fn fetch_remote(
     repo_path: String,
     request: FetchRequest,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FetchOutcome, IpcError> {
     run_repository_transport(
+        route(&window, &remote, &windows),
         repo_path,
         TransportOperation::Fetch { request },
         Arc::clone(credentials.inner()),
@@ -682,8 +1093,12 @@ pub async fn pull_branch(
     request: PullRequest,
     job: JobId,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<PullOutcome, IpcError> {
     run_repository_transport(
+        route(&window, &remote, &windows),
         repo_path,
         TransportOperation::Pull { request },
         Arc::clone(credentials.inner()),
@@ -700,8 +1115,12 @@ pub async fn push_branch(
     repo_path: String,
     request: PushRequest,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<PushOutcome, IpcError> {
     run_repository_transport(
+        route(&window, &remote, &windows),
         repo_path,
         TransportOperation::Push { request },
         Arc::clone(credentials.inner()),
@@ -894,8 +1313,12 @@ pub async fn get_commit_graph_page(
     request: GraphPageRequest,
     job: JobId,
     pages: State<'_, Arc<std::sync::Mutex<git_engine::GraphPageStore>>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<GraphPage, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::GraphPage { request },
         ReadServices {
@@ -912,20 +1335,36 @@ pub async fn get_commit_graph_page(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_job_progress(job: JobId) -> Result<JobProgress, IpcError> {
-    dispatch::poll_job(&job)
+pub async fn get_job_progress(
+    job: JobId,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<JobProgress, IpcError> {
+    remote_routing::poll_job(route(&window, &remote, &windows), &job)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn cancel_job(request: JobCancelRequest) -> Result<JobProgress, IpcError> {
-    dispatch::cancel_job(&request)
+pub async fn cancel_job(
+    request: JobCancelRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<JobProgress, IpcError> {
+    remote_routing::cancel_job(route(&window, &remote, &windows), &request)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_rebase_recoveries(repo_path: String) -> Result<RebaseRecoveryListing, IpcError> {
+pub async fn list_rebase_recoveries(
+    repo_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<RebaseRecoveryListing, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::RebaseRecoveries {},
         ReadServices::default(),
@@ -941,11 +1380,19 @@ pub async fn list_rebase_recoveries(repo_path: String) -> Result<RebaseRecoveryL
 pub async fn abort_rebase(
     repo_path: String,
     pause: RebasePause,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<RebaseRecovery, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::AbortRebase { pause }, None)
-        .await?
-        .into_abort_rebase()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::AbortRebase { pause },
+        None,
+    )
+    .await?
+    .into_abort_rebase()
+    .map_err(IpcError::from)
 }
 
 fn begin_tab_subscription(
@@ -993,11 +1440,23 @@ pub async fn unwatch_repository(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_submodules(repo_path: String, job: JobId) -> Result<SubmoduleListing, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Submodules {}, ReadServices::default(), Some(job))
-        .await?
-        .into_list_submodules()
-        .map_err(IpcError::from)
+pub async fn list_submodules(
+    repo_path: String,
+    job: JobId,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<SubmoduleListing, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Submodules {},
+        ReadServices::default(),
+        Some(job),
+    )
+    .await?
+    .into_list_submodules()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1006,8 +1465,12 @@ pub async fn inspect_submodule(
     repo_path: String,
     submodule_path: String,
     job: JobId,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<SubmoduleInspection, IpcError> {
     run_repository_read(
+        route(&window, &remote, &windows),
         repo_path,
         ReadOperation::SubmoduleInspection { submodule_path },
         ReadServices::default(),
@@ -1020,29 +1483,63 @@ pub async fn inspect_submodule(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_subtrees(repo_path: String, job: JobId) -> Result<SubtreeListing, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Subtrees {}, ReadServices::default(), Some(job))
-        .await?
-        .into_list_subtrees()
-        .map_err(IpcError::from)
+pub async fn list_subtrees(
+    repo_path: String,
+    job: JobId,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<SubtreeListing, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Subtrees {},
+        ReadServices::default(),
+        Some(job),
+    )
+    .await?
+    .into_list_subtrees()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn init_submodule(repo_path: String, submodule_path: String) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::InitSubmodule { submodule_path }, None)
-        .await?
-        .into_init_submodule()
-        .map_err(IpcError::from)
+pub async fn init_submodule(
+    repo_path: String,
+    submodule_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::InitSubmodule { submodule_path },
+        None,
+    )
+    .await?
+    .into_init_submodule()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn sync_submodule_url(repo_path: String, submodule_path: String) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::SyncSubmoduleUrl { submodule_path }, None)
-        .await?
-        .into_sync_submodule_url()
-        .map_err(IpcError::from)
+pub async fn sync_submodule_url(
+    repo_path: String,
+    submodule_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::SyncSubmoduleUrl { submodule_path },
+        None,
+    )
+    .await?
+    .into_sync_submodule_url()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1050,8 +1547,12 @@ pub async fn sync_submodule_url(repo_path: String, submodule_path: String) -> Re
 pub async fn update_submodule_to_recorded_commit(
     repo_path: String,
     submodule_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<(), IpcError> {
     run_repository_mutation(
+        route(&window, &remote, &windows),
         repo_path,
         MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path },
         None,
@@ -1063,11 +1564,22 @@ pub async fn update_submodule_to_recorded_commit(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_submodule(repo_path: String, submodule_path: String) -> Result<(), IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::RemoveSubmodule { submodule_path }, None)
-        .await?
-        .into_remove_submodule()
-        .map_err(IpcError::from)
+pub async fn remove_submodule(
+    repo_path: String,
+    submodule_path: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<(), IpcError> {
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::RemoveSubmodule { submodule_path },
+        None,
+    )
+    .await?
+    .into_remove_submodule()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1075,11 +1587,19 @@ pub async fn remove_submodule(repo_path: String, submodule_path: String) -> Resu
 pub async fn add_subtree(
     repo_path: String,
     request: SubtreeAddRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<SubtreeEntry, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::AddSubtree { request }, None)
-        .await?
-        .into_add_subtree()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::AddSubtree { request },
+        None,
+    )
+    .await?
+    .into_add_subtree()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1087,20 +1607,40 @@ pub async fn add_subtree(
 pub async fn pull_subtree(
     repo_path: String,
     request: SubtreePullRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<SubtreeEntry, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::PullSubtree { request }, None)
-        .await?
-        .into_pull_subtree()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::PullSubtree { request },
+        None,
+    )
+    .await?
+    .into_pull_subtree()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_stashes(repo_path: String, job: JobId) -> Result<StashListing, IpcError> {
-    run_repository_read(repo_path, ReadOperation::Stashes {}, ReadServices::default(), Some(job))
-        .await?
-        .into_list_stashes()
-        .map_err(IpcError::from)
+pub async fn list_stashes(
+    repo_path: String,
+    job: JobId,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<StashListing, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::Stashes {},
+        ReadServices::default(),
+        Some(job),
+    )
+    .await?
+    .into_list_stashes()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1108,11 +1648,19 @@ pub async fn list_stashes(repo_path: String, job: JobId) -> Result<StashListing,
 pub async fn save_stash(
     repo_path: String,
     request: StashSaveRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StashEntry, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::SaveStash { request }, None)
-        .await?
-        .into_save_stash()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::SaveStash { request },
+        None,
+    )
+    .await?
+    .into_save_stash()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1120,11 +1668,19 @@ pub async fn save_stash(
 pub async fn apply_stash(
     repo_path: String,
     request: StashApplyRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StashListing, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::ApplyStash { request }, None)
-        .await?
-        .into_apply_stash()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::ApplyStash { request },
+        None,
+    )
+    .await?
+    .into_apply_stash()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1132,11 +1688,19 @@ pub async fn apply_stash(
 pub async fn pop_stash(
     repo_path: String,
     request: StashPopRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StashListing, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::PopStash { request }, None)
-        .await?
-        .into_pop_stash()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::PopStash { request },
+        None,
+    )
+    .await?
+    .into_pop_stash()
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1144,11 +1708,19 @@ pub async fn pop_stash(
 pub async fn drop_stash(
     repo_path: String,
     request: StashDropRequest,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StashListing, IpcError> {
-    run_repository_mutation(repo_path, MutationOperation::DropStash { request }, None)
-        .await?
-        .into_drop_stash()
-        .map_err(IpcError::from)
+    run_repository_mutation(
+        route(&window, &remote, &windows),
+        repo_path,
+        MutationOperation::DropStash { request },
+        None,
+    )
+    .await?
+    .into_drop_stash()
+    .map_err(IpcError::from)
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -1292,7 +1864,18 @@ pub async fn get_commit_index_status(
     seed_filter: Option<GraphSeedFilter>,
     retry_failed: bool,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<HistoryIndexStatus, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::CommitIndexStatus { seed_filter, retry_failed };
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(target, &repo_path, operation)
+            .await?
+            .into_commit_index_status()
+            .map_err(IpcError::from);
+    }
     let admission = dispatch::admit_history(repo_path.clone()).await?;
     let service = Arc::clone(history.inner());
     dispatch::run_admitted_history_status(admission, move |admission| {
@@ -1307,7 +1890,18 @@ pub async fn get_commit_index_progress(
     repo_path: String,
     snapshot: String,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<HistoryIndexStatus, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::CommitIndexProgress { snapshot };
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(target, &repo_path, operation)
+            .await?
+            .into_commit_index_progress()
+            .map_err(IpcError::from);
+    }
     let service = Arc::clone(history.inner());
     dispatch::run_history_query(
         repo_path.clone(),
@@ -1324,7 +1918,18 @@ pub async fn get_commit_position(
     snapshot: String,
     sha: String,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Option<u64>, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::CommitPosition { snapshot, sha };
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(target, &repo_path, operation)
+            .await?
+            .into_commit_position()
+            .map_err(IpcError::from);
+    }
     let service = Arc::clone(history.inner());
     dispatch::run_history_query(repo_path.clone(), GitOperationKind::Read, move |admission| {
         service.position(&admission, &snapshot, &sha, || admission.checkpoint())
@@ -1334,13 +1939,25 @@ pub async fn get_commit_position(
 
 #[tauri::command]
 #[specta::specta]
+#[expect(clippy::too_many_arguments, reason = "Tauri injects four native services")]
 pub async fn get_commit_range(
     repo_path: String,
     snapshot: String,
     start: u64,
     count: u32,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitRange, IpcError> {
+    if remote_routing::is_remote(&repo_path)? {
+        let operation = ReadOperation::CommitRange { snapshot, start, count };
+        let target = route(&window, &remote, &windows);
+        return remote_routing::read(target, &repo_path, operation)
+            .await?
+            .into_commit_range()
+            .map_err(IpcError::from);
+    }
     let service = Arc::clone(history.inner());
     dispatch::run_history_query(
         repo_path.clone(),

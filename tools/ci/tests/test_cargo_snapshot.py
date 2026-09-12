@@ -110,6 +110,28 @@ class CargoSnapshotTests(unittest.TestCase):
     def clean_count(self):
         return sum(call[0] == 'clean' for call in self.calls())
 
+    def test_finder_metadata_does_not_clean_but_vendor_source_and_build_script_do(self):
+        self.run_cargo()
+        initial_cleans = self.clean_count()
+        self.assertGreater(initial_cleans, 0)
+        metadata = self.vendor.parent / '.DS_Store'
+        for content in ('finder layout A', 'finder layout B'):
+            metadata.write_text(content)
+            self.run_cargo()
+            self.assertEqual(self.clean_count(), initial_cleans)
+        metadata.unlink()
+        self.run_cargo()
+        self.assertEqual(self.clean_count(), initial_cleans)
+        changed = 0
+        for source in (self.vendor, self.vendor.parent / 'build.rs'):
+            source.write_text('changed compiler input')
+            calls = self.run_cargo()
+            changed += 1
+            self.assertEqual(self.clean_count(), initial_cleans + changed)
+            clean = [call for call in calls if call[0] == 'clean'][-1]
+            self.assertIn('vendor@1.0.0', clean)
+        self.assertGreater(changed, 0)
+
     def test_diagnostics_explain_invalidation_without_exposing_configuration(self):
         private_value = 'fixture-private-value-never-log'
         config_home = Path(self.env['CARGO_HOME'])

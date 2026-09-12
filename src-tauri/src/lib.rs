@@ -120,6 +120,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::prune_worktrees,
             ipc::list_agent_worktree_leases,
             ipc::break_agent_worktree_lease,
+            ipc::list_remote_worker_profiles,
+            ipc::launch_remote_worker,
             ipc::get_worktree_state,
             ipc::get_worktree_view_state,
             ipc::save_worktree_view_state,
@@ -139,6 +141,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_connections::register_window,
             remote_connections::connect,
             remote_connections::close_window,
+            remote_connections::subscribe_remote_worker_output,
+            remote_connections::acknowledge_remote_worker_output,
             remote_connections::list_ssh_config_hosts,
             remote_connections::list_remote_directory,
             remote_connections::remote_host_specs,
@@ -149,12 +153,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_consent::revoke_remote_deployment_consent,
             remote_consent::list_remote_deployment_consent,
         ])
+        .events(tauri_specta::collect_events![])
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
         .typ::<shared_types::remote_connect::RemoteConnectFailure>()
         .typ::<shared_types::remote_clone::RemoteCloneFailure>()
         .typ::<shared_types::remote_clone::CloneProgressFrame>()
+        .typ::<remote_connections::workers::RemoteWorkerOutputEvent>()
         .typ::<shared_types::remote_consent::RemoteDeploymentTarget>()
         .typ::<shared_types::remote_consent::RemoteDeploymentConsentRequest>()
         .typ::<shared_types::remote_consent::RemoteDeploymentConsentGrant>()

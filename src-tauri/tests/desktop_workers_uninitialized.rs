@@ -1,7 +1,15 @@
-use ngg::ipc::{
-    dispatch::{grant_repository_identity, repository_identity_from_directory, GrantSource},
-    stage_file,
+use ngg::error::IpcError;
+use ngg::ipc::dispatch::{
+    grant_repository_identity, repository_identity_from_directory, run_repository_mutation,
+    GrantSource,
 };
+use workspace_runtime::mutations::MutationOperation;
+
+async fn stage_file(repo_path: String, path: String) -> Result<(), IpcError> {
+    let operation = MutationOperation::StageFile { path };
+    let staged = run_repository_mutation(None, repo_path, operation, None).await?;
+    Ok(staged.into_stage_file()?)
+}
 
 #[tokio::test]
 async fn ordinary_mutation_requires_explicit_owner_initialization() {

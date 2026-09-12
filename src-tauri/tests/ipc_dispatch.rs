@@ -8,14 +8,25 @@ use std::{
 };
 
 use ngg::{
-    error::IpcErrorCode,
-    ipc::{
-        dispatch::{run_git_operation, GitOperationKind},
-        get_repository_change_token, list_branches,
-    },
+    error::{IpcError, IpcErrorCode},
+    ipc::dispatch::{run_git_operation, run_repository_read, GitOperationKind},
 };
 use proc_macro2::TokenTree;
+use shared_types::BranchRef;
 use syn::visit::Visit;
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
+
+async fn read(repo_path: String, operation: ReadOperation) -> Result<ReadResult, IpcError> {
+    run_repository_read(None, repo_path, operation, ReadServices::default(), None).await
+}
+
+async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {
+    Ok(read(repo_path, ReadOperation::Branches {}).await?.into_branches()?)
+}
+
+async fn get_repository_change_token(repo_path: String) -> Result<String, IpcError> {
+    Ok(read(repo_path, ReadOperation::ChangeToken {}).await?.into_change_token()?)
+}
 
 const TEST_DEADLINE: Duration = Duration::from_secs(10);
 const WORKER_DEADLINE: Duration = Duration::from_secs(20);
@@ -24,10 +35,12 @@ const LIB_MODULE: &str = "src/lib.rs";
 const COLLECT_COMMANDS_MACRO: &str = "collect_commands";
 const REMOTE_CONNECTIONS_MODULE: &str = "remote_connections";
 const REGISTERED_COMMAND_FLOOR: usize = 80;
-const REMOTE_CONNECTION_COMMANDS: [&str; 8] = [
+const REMOTE_CONNECTION_COMMANDS: [&str; 10] = [
     "register_window",
     "connect",
     "close_window",
+    "subscribe_remote_worker_output",
+    "acknowledge_remote_worker_output",
     "list_ssh_config_hosts",
     "list_remote_directory",
     "remote_host_specs",
@@ -35,6 +48,23 @@ const REMOTE_CONNECTION_COMMANDS: [&str; 8] = [
     "cancel_remote_clone",
 ];
 const REMOTE_CONNECTION_EXPORT_NAMES: [&str; 3] = ["registerWindow", "connect", "closeWindow"];
+const REMOTE_WORKER_EXPORT_NAMES: [&str; 5] = [
+    "listRemoteWorkerProfiles",
+    "launchRemoteWorker",
+    "breakAgentWorktreeLease",
+    "subscribeRemoteWorkerOutput",
+    "acknowledgeRemoteWorkerOutput",
+];
+const REMOTE_WORKER_OUTPUT_CHANNEL: &str = "output: TAURI_CHANNEL<RemoteWorkerOutputEvent>";
+const REMOTE_WORKER_EXPORT_TYPES: [&str; 7] = [
+    "RemoteWorkerSubscription",
+    "RemoteWorkerOrigin",
+    "RemoteWorkerProfile",
+    "RemoteWorkerLaunch",
+    "RemoteWorkerOutputEvent",
+    "RemoteWorkerOutputUpdate",
+    "RemoteWorkerOutcome",
+];
 
 #[derive(Default)]
 struct RegisteredCommandPaths {
@@ -115,6 +145,25 @@ fn remote_commands_are_registered_and_dispatch() {
              specta::Type-compatible"
         );
     }
+}
+
+#[test]
+fn remote_worker_commands_and_output_channel_are_exported() {
+    let exported = ngg::specta_builder()
+        .export_str(ngg::specta_typescript_config())
+        .unwrap_or_else(|error| panic!("specta export failed: {error}"));
+    let commands: Vec<&str> = REMOTE_WORKER_EXPORT_NAMES
+        .into_iter()
+        .filter(|command| exported.contains(&format!("async {command}(")))
+        .collect();
+    assert_eq!(commands, REMOTE_WORKER_EXPORT_NAMES, "expected vs exported worker commands");
+    assert!(exported.contains(REMOTE_WORKER_OUTPUT_CHANNEL), "worker output is not a channel");
+    assert!(!exported.contains("remote-worker-output-event"), "worker output is still an event");
+    let types: Vec<&str> = REMOTE_WORKER_EXPORT_TYPES
+        .into_iter()
+        .filter(|name| exported.contains(&format!("export type {name} =")))
+        .collect();
+    assert_eq!(types, REMOTE_WORKER_EXPORT_TYPES, "expected vs exported worker types");
 }
 
 #[tokio::test(flavor = "current_thread")]

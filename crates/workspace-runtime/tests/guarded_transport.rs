@@ -416,3 +416,93 @@ async fn abandoned_pull_waiter_keeps_real_reservation_until_operation_returns() 
     worker.checkpoint().unwrap();
     assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate() {
+    use workspace_runtime::transport::{execute_admitted_guarded_transport, TransportAuthority};
+    let fixture = Fixture::new();
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).unwrap());
+    let authority = || {
+        TransportAuthority::new(
+            fixture.scope.clone(),
+            admission.clone(),
+            fixture.credentials.clone(),
+        )
+    };
+    let worktree = fixture.gate.register(admission.clone()).unwrap();
+    let owner = fixture.leases.open_session("remote-worker").unwrap();
+    let worker = fixture.leases.acquire(&owner, &worktree, "owned-task", TTL).unwrap();
+    let mut rejected = 0;
+    for operation in [Fixture::fetch(), Fixture::pull(), Fixture::push()] {
+        let error = execute_admitted_guarded_transport(
+            authority(),
+            &fixture.scheduler,
+            operation,
+            None,
+            fixture.gate.clone(),
+            || Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, Error::WorktreeOccupiedByAgent { .. }));
+        fixture.unchanged();
+        rejected += 1;
+    }
+    assert!(rejected > 0);
+    assert_eq!(rejected, 3);
+    drop(worker);
+    let mut revoked = 0;
+    for operation in [Fixture::fetch(), Fixture::pull(), Fixture::push()] {
+        let error = execute_admitted_guarded_transport(
+            authority(),
+            &fixture.scheduler,
+            operation,
+            None,
+            fixture.gate.clone(),
+            || Err(Error::Validation { reason: "grant revoked".into() }),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, Error::Validation { reason } if reason == "grant revoked"));
+        fixture.unchanged();
+        revoked += 1;
+    }
+    assert!(revoked > 0);
+    assert_eq!(revoked, 3);
+    execute_admitted_guarded_transport(
+        authority(),
+        &fixture.scheduler,
+        Fixture::fetch(),
+        None,
+        fixture.gate.clone(),
+        || Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.advanced);
+    execute_admitted_guarded_transport(
+        authority(),
+        &fixture.scheduler,
+        Fixture::pull(),
+        None,
+        fixture.gate.clone(),
+        || Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.local.head().unwrap().target(), Some(fixture.advanced));
+    assert_eq!(std::fs::read(fixture.path.join("file.txt")).unwrap(), b"advanced\n");
+    let pushed = commit(&fixture.local, Some(fixture.advanced), "pushed\n");
+    execute_admitted_guarded_transport(
+        authority(),
+        &fixture.scheduler,
+        Fixture::push(),
+        None,
+        fixture.gate.clone(),
+        || Ok(()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), pushed);
+    assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 0);
+}

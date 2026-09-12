@@ -22,7 +22,7 @@ function commitAt(index: number): CommitNode {
   return { ...childCommit, sha: index.toString(16).padStart(40, '0'), parents: [], summary: `Indexed commit ${index}` }
 }
 
-it('automatically reveals and hydrates an old branch target through its indexed position', async () => {
+it.each([256, 5000])('automatically reveals an old branch beyond a %i-node provisional window through its indexed position', async (seedCount) => {
   const target = commitAt(OLD_POSITION)
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
@@ -33,7 +33,7 @@ it('automatically reveals and hydrates an old branch target through its indexed 
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'tab-one', seedFilter: null,
-      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: seedCount }, (_, index) => commitAt(index)),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,

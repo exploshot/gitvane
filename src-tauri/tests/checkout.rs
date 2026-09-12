@@ -1,6 +1,17 @@
 mod common;
-use ngg::{error::IpcErrorCode, ipc::checkout_branch};
-use shared_types::CheckoutRequest;
+use ngg::error::{IpcError, IpcErrorCode};
+use ngg::ipc::dispatch::run_repository_mutation;
+use shared_types::{CheckoutOutcome, CheckoutRequest};
+use workspace_runtime::mutations::MutationOperation;
+
+async fn checkout_branch(
+    repo_path: String,
+    request: CheckoutRequest,
+) -> Result<CheckoutOutcome, IpcError> {
+    let operation = MutationOperation::Checkout { request };
+    let checked = run_repository_mutation(None, repo_path, operation, None).await?;
+    Ok(checked.into_checkout_branch()?)
+}
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 #[test]

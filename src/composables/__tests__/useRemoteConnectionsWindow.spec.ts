@@ -10,6 +10,8 @@ import { REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
+vi.mock('@/composables/useRemoteWorkerOutput', () => ({ useRemoteWorkerOutput: vi.fn() }))
+
 const mocks = vi.hoisted(() => ({
   listen: vi.fn(), unlisten: vi.fn(), registerWindow: vi.fn(), connect: vi.fn(), closeWindow: vi.fn(),
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),

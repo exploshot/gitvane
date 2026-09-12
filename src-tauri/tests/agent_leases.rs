@@ -1,10 +1,12 @@
 use agents::{LeaseError, WorktreeAuthority};
 use ngg::desktop_workers::{self, DesktopWorkers};
+use ngg::error::IpcError;
+use ngg::ipc::break_local_agent_worktree_lease as break_agent_worktree_lease;
 use ngg::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, GrantSource,
+    grant_repository_identity, repository_identity_from_directory, run_repository_operation,
+    GitOperationKind, GrantSource,
 };
-use ngg::ipc::{break_agent_worktree_lease, list_agent_worktree_leases};
-use shared_types::AgentLeaseStatus;
+use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -17,6 +19,16 @@ fn owner() -> Arc<DesktopWorkers> {
             Err(error) => panic!("desktop worker authority failed to initialize: {error}"),
         })
         .clone()
+}
+
+async fn list_agent_worktree_leases(
+    repo_path: String,
+) -> Result<Vec<AgentWorktreeLease>, IpcError> {
+    let leases = owner().leases();
+    run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+        workspace_runtime::agent_leases::list_active_leases(&repo_path, leases.as_ref())
+    })
+    .await
 }
 
 async fn serialized() -> tokio::sync::MutexGuard<'static, ()> {

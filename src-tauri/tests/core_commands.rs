@@ -1,10 +1,57 @@
 mod common;
 use std::process::Command;
 
-use ngg::ipc::{
-    amend_commit, create_branch, create_commit, delete_branch, list_remotes, stage_file,
+use ngg::error::IpcError;
+use ngg::ipc::dispatch::{run_repository_mutation, run_repository_read};
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, CommitOutcome, CommitRequest, RemoteEntry, Signature,
 };
-use shared_types::{BranchCreateRequest, BranchDeleteRequest, CommitRequest, Signature};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadServices};
+
+async fn mutate(
+    repo_path: String,
+    operation: MutationOperation,
+) -> Result<MutationResult, IpcError> {
+    run_repository_mutation(None, repo_path, operation, None).await
+}
+
+async fn stage_file(repo_path: String, path: String) -> Result<(), IpcError> {
+    let operation = MutationOperation::StageFile { path };
+    Ok(mutate(repo_path, operation).await?.into_stage_file()?)
+}
+
+async fn create_commit(
+    repo_path: String,
+    request: CommitRequest,
+) -> Result<CommitOutcome, IpcError> {
+    let operation = MutationOperation::CreateCommit { request };
+    Ok(mutate(repo_path, operation).await?.into_create_commit()?)
+}
+
+async fn amend_commit(
+    repo_path: String,
+    request: CommitRequest,
+) -> Result<CommitOutcome, IpcError> {
+    let operation = MutationOperation::AmendCommit { request };
+    Ok(mutate(repo_path, operation).await?.into_amend_commit()?)
+}
+
+async fn create_branch(repo_path: String, request: BranchCreateRequest) -> Result<(), IpcError> {
+    let operation = MutationOperation::CreateBranch { request };
+    Ok(mutate(repo_path, operation).await?.into_create_branch()?)
+}
+
+async fn delete_branch(repo_path: String, request: BranchDeleteRequest) -> Result<(), IpcError> {
+    let operation = MutationOperation::DeleteBranch { request };
+    Ok(mutate(repo_path, operation).await?.into_delete_branch()?)
+}
+
+async fn list_remotes(repo_path: String) -> Result<Vec<RemoteEntry>, IpcError> {
+    let operation = ReadOperation::Remotes {};
+    let read = run_repository_read(None, repo_path, operation, ReadServices::default(), None);
+    Ok(read.await?.into_list_remotes()?)
+}
 
 fn git(path: &std::path::Path, args: &[&str]) -> String {
     let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();

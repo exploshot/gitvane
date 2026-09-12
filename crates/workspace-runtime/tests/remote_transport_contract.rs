@@ -1,0 +1,222 @@
+use serde_json::{json, Value};
+use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+use shared_types::{FetchRequest, PushRequest};
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+use workspace_runtime::transport::TransportOperation;
+
+fn request(operation: &str, request: Value) -> Value {
+    json!({"kind":"transport","request":{"operation":operation,"parameters":{"request":request}}})
+}
+fn fetch() -> Value {
+    json!({"remoteName":"origin","refspecs":["+refs/heads/*:refs/remotes/origin/*"],"prune":true,"downloadTags":false})
+}
+fn cases() -> Vec<(Value, Value)> {
+    vec![
+        (
+            request("fetch", fetch()),
+            json!({"operation":"fetch","data":{"remoteName":"origin","updates":[{"refName":"refs/remotes/origin/main","oldOid":"1111111111111111111111111111111111111111","newOid":"2222222222222222222222222222222222222222"}]}}),
+        ),
+        (
+            request("pull", json!({"policy":"fastForwardOnly"})),
+            json!({"operation":"pull","data":{"branchName":"main","remoteName":"origin","upstreamRef":"refs/remotes/origin/main","previousOid":null,"targetOid":null,"headOid":null,"status":"upToDate","refusalReason":null,"rebase":null}}),
+        ),
+        (
+            request("push", json!({"remoteName":"origin","branchName":"main","force":false})),
+            json!({"operation":"push","data":{"remoteName":"origin","branchName":"main","localOid":"2222222222222222222222222222222222222222","advertisedRemoteOid":null}}),
+        ),
+    ]
+}
+
+#[test]
+fn dedicated_method_roundtrips_three_operations_and_exact_result_variants() {
+    assert_eq!(
+        serde_json::to_value(RpcMethod::RepositoryTransport).unwrap(),
+        json!("repository.transport")
+    );
+    let cases = cases();
+    assert_eq!(cases.len(), 3);
+    let operations: Vec<RepositoryOperation> =
+        cases.iter().map(|(value, _)| serde_json::from_value(value.clone()).unwrap()).collect();
+    let mut checked_operations = 0;
+    let mut checked_pairings = 0;
+    for (index, (value, result)) in cases.iter().enumerate() {
+        let operation = &operations[index];
+        assert_eq!(operation.method(), RpcMethod::RepositoryTransport);
+        assert_eq!(serde_json::to_value(operation).unwrap(), *value);
+        let wrapped = json!({"kind":"transport","result":result});
+        let decoded: RepositoryResult = serde_json::from_value(wrapped.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), wrapped);
+        for (candidate_index, candidate) in operations.iter().enumerate() {
+            assert_eq!(decoded.matches(candidate), index == candidate_index);
+            checked_pairings += 1;
+        }
+        checked_operations += 1;
+    }
+    assert!(checked_operations > 0);
+    assert_eq!(checked_operations, 3);
+    assert!(checked_pairings > 0);
+    assert_eq!(checked_pairings, 9);
+}
+
+#[test]
+fn requests_reject_extra_authority_fields_at_every_envelope_level() {
+    let cases = cases();
+    assert_eq!(cases.len(), 3);
+    let mut checked = 0;
+    for (value, _) in cases {
+        for location in ["", "/request", "/request/parameters", "/request/parameters/request"] {
+            let mut invalid = value.clone();
+            invalid
+                .pointer_mut(location)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("credential".into(), json!("must-not-be-accepted"));
+            assert!(serde_json::from_value::<RepositoryOperation>(invalid).is_err());
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, 12);
+}
+
+#[test]
+fn fetch_text_and_collection_bounds_reject_both_inbound_and_outbound_excess() {
+    let mut valid = fetch();
+    valid["remoteName"] = json!("r".repeat(255));
+    valid["refspecs"] = json!(vec!["r".repeat(1024); 256]);
+    let accepted: RepositoryOperation =
+        serde_json::from_value(request("fetch", valid.clone())).unwrap();
+    assert_eq!(serde_json::to_value(accepted).unwrap(), request("fetch", valid));
+    let invalid = [
+        ("remoteName", json!("r".repeat(256))),
+        ("remoteName", json!("\norigin")),
+        ("remoteName", json!(" ")),
+        ("refspecs", json!([])),
+        ("refspecs", json!(vec!["refs/heads/main"; 257])),
+        ("refspecs", json!(["r".repeat(1025)])),
+        ("refspecs", json!(["refs/heads/main\u{0}"])),
+    ];
+    assert_eq!(invalid.len(), 7);
+    let mut checked = 0;
+    for (field, value) in invalid {
+        let mut data = fetch();
+        data[field] = value;
+        assert!(
+            serde_json::from_value::<RepositoryOperation>(request("fetch", data.clone())).is_err()
+        );
+        let dto: FetchRequest = serde_json::from_value(data).unwrap();
+        assert!(serde_json::to_value(RepositoryOperation::from(TransportOperation::Fetch {
+            request: dto
+        }))
+        .is_err());
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, 7);
+}
+
+#[test]
+fn push_name_bounds_and_pull_policy_are_enforced_without_caller_paths() {
+    let mut checked = 0;
+    for (field, value) in [
+        ("remoteName", "r".repeat(256)),
+        ("branchName", "b".repeat(256)),
+        ("branchName", "\nmain".into()),
+    ] {
+        let mut data = json!({"remoteName":"origin","branchName":"main","force":false});
+        data[field] = json!(value);
+        assert!(
+            serde_json::from_value::<RepositoryOperation>(request("push", data.clone())).is_err()
+        );
+        let dto: PushRequest = serde_json::from_value(data).unwrap();
+        assert!(serde_json::to_value(TransportOperation::Push { request: dto }).is_err());
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, 3);
+    assert!(serde_json::from_value::<RepositoryOperation>(request(
+        "pull",
+        json!({"policy":"shell"})
+    ))
+    .is_err());
+    let mut result = json!({"kind":"transport","result":{"operation":"fetch","data":{"remoteName":"origin","updates":[]}}});
+    result["result"]["authority"] = json!("/caller/path");
+    assert!(serde_json::from_value::<RepositoryResult>(result).is_err());
+}
+
+#[test]
+fn transport_crosses_version_four_framing_with_bound_grant_and_response() {
+    use shared_types::remote_codec::ProtocolBinding;
+    use shared_types::remote_protocol::{
+        ClientHello, HandshakeNonce, JsonRpcVersion, ProtocolText, RemoteGrantId,
+        RemoteIncarnationId, RemoteSessionId, RequestId, RpcRequest, RpcResponse, RpcSuccess,
+        ServerWelcome, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REMOTE_PROTOCOL_VERSION,
+    };
+    assert_eq!(REMOTE_PROTOCOL_VERSION, 4);
+    let nonce = HandshakeNonce::try_from("transport-client-nonce".to_owned()).unwrap();
+    let hello = ClientHello {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: nonce.clone(),
+        client_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
+    };
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: nonce,
+        session_id: RemoteSessionId::try_from("transport-session".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("transport-incarnation".to_owned()).unwrap(),
+        daemon_version: ProtocolText::try_from("fixture".to_owned()).unwrap(),
+        request_bytes: MAX_REQUEST_BYTES,
+        response_bytes: MAX_RESPONSE_BYTES,
+    };
+    let codec = ProtocolBinding::from_welcome(&hello, &welcome).unwrap();
+    let cases = cases();
+    assert_eq!(cases.len(), 3);
+    let mut checked = 0;
+    for (index, (operation, result)) in cases.into_iter().enumerate() {
+        let request = RpcRequest {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            id: RequestId::new(index as u64 + 1).unwrap(),
+            grant_id: RemoteGrantId::try_from("transport-grant".to_owned()).unwrap(),
+            method: RpcMethod::RepositoryTransport,
+            params: serde_json::from_value::<RepositoryOperation>(operation).unwrap(),
+        };
+        let encoded = codec.encode_request(&request).unwrap();
+        let decoded = codec.decode_request::<RepositoryOperation>(&encoded).unwrap();
+        assert_eq!(decoded.method, decoded.params.method());
+        assert_eq!(decoded.grant_id, request.grant_id);
+        let response = RpcResponse::Success(RpcSuccess {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            id: request.id,
+            grant_id: request.grant_id.clone(),
+            result: serde_json::from_value::<RepositoryResult>(
+                json!({"kind":"transport","result":result}),
+            )
+            .unwrap(),
+        });
+        let encoded = codec.encode_response(&response, &request).unwrap();
+        let RpcResponse::Success(decoded) =
+            codec.decode_response::<RepositoryResult, _>(&encoded, &request).unwrap()
+        else {
+            panic!("expected transport success fixture")
+        };
+        assert!(decoded.result.matches(&request.params));
+        let mut foreign = serde_json::from_slice::<Value>(&encoded).unwrap();
+        foreign["grantId"] = json!("foreign-transport-grant");
+        assert!(codec
+            .decode_response::<RepositoryResult, _>(
+                &serde_json::to_vec(&foreign).unwrap(),
+                &request
+            )
+            .is_err());
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, 3);
+}

@@ -31,6 +31,11 @@ class SourceFilters(unittest.TestCase):
         self.assertIn(CLAUDE_WORKTREES + '/**', ignores)
         self.assertNotIn('.claude/**', ignores)
 
+    def test_finder_metadata_is_excluded_at_root_and_nested_paths(self):
+        ignores = self.ci_array('SOURCE_IGNORE')
+        self.assertIn('.DS_Store', ignores)
+        self.assertIn('**/.DS_Store', ignores)
+
     def test_every_public_source_argument_uses_the_global_exclusions(self):
         text = CI_SOURCE.read_text()
         arguments = re.findall(r'(?:@argument\([^\n]*?\)\s*)?source:\s*Directory', text)

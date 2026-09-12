@@ -72,7 +72,7 @@ fn retained_blockers_survive_wire_roundtrip_with_bounded_validated_lists() {
 }
 #[test]
 fn occupied_failure_is_typed_and_cannot_be_mislabeled_as_unknown_outcome() {
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 3);
+    assert_eq!(REMOTE_PROTOCOL_VERSION, 4);
     let data = json!({"worktree":"/repo/worktree","owner":"agent","taskId":"run-243"});
     let value = json!({"code":-32003,"message":"Worktree occupied","data":data});
     let failure: RpcFailure = serde_json::from_value(value.clone()).unwrap();
@@ -123,6 +123,19 @@ fn version_two_handshakes_are_refused_in_both_directions() {
     assert!(encode_hello(&hello).is_err());
     hello.protocol_version = REMOTE_PROTOCOL_VERSION;
     welcome.protocol_version = 2;
+    assert!(decode_welcome(&serde_json::to_vec(&welcome).unwrap(), &hello).is_err());
+    assert!(encode_welcome(&welcome, &hello).is_err());
+}
+#[test]
+fn version_three_handshakes_are_refused_in_both_directions() {
+    use shared_types::remote_codec::*;
+    let (mut hello, mut welcome) = handshake();
+    assert!(ProtocolBinding::from_welcome(&hello, &welcome).is_ok());
+    hello.protocol_version = 3;
+    assert!(decode_hello(&serde_json::to_vec(&hello).unwrap()).is_err());
+    assert!(encode_hello(&hello).is_err());
+    hello.protocol_version = REMOTE_PROTOCOL_VERSION;
+    welcome.protocol_version = 3;
     assert!(decode_welcome(&serde_json::to_vec(&welcome).unwrap(), &hello).is_err());
     assert!(encode_welcome(&welcome, &hello).is_err());
 }

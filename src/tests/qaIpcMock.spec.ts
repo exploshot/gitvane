@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { WORKER_FIXTURE_ORIGIN, WORKER_FIXTURE_PROFILE } from '../../qa/worker-ipc-fixture'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -47,11 +48,45 @@ async function hasLiteralFixture(name: string): Promise<boolean> {
     const entry = await saveStash()
     args = { repoPath: STASH_REPO, request: { index: entry.index, oid: entry.oid, reinstateIndex: false } }
   }
+  if (name === 'subscribe_remote_worker_output' || name === 'launch_remote_worker' || name === 'acknowledge_remote_worker_output') {
+    await internals.invoke('close_window')
+    args = { output: { onmessage: () => undefined } }
+    if (name !== 'subscribe_remote_worker_output') {
+      const subscription = await internals.invoke('subscribe_remote_worker_output', args) as { id: number }
+      args = name === 'launch_remote_worker'
+        ? { repoPath: WORKER_FIXTURE_ORIGIN.endpoint, profileId: WORKER_FIXTURE_PROFILE, taskId: 'qa-task', input: 'qa input' }
+        : { subscription: subscription.id, delivered: 0 }
+    }
+  }
   const value = await internals.invoke(name, args)
   return value !== undefined
 }
 
 describe('qa/ipc-mock.ts fixture-table coverage', () => {
+  it('models a private bounded worker channel and cumulative ACKs without retaining task input', async () => {
+    control.reset()
+    const received: unknown[] = []
+    const first = await internals.invoke('subscribe_remote_worker_output', { output: { onmessage: (frame: unknown) => received.push(frame) } }) as { id: number; unacknowledgedLimit: number }
+    const launch = await internals.invoke('launch_remote_worker', { repoPath: WORKER_FIXTURE_ORIGIN.endpoint, profileId: WORKER_FIXTURE_PROFILE, taskId: 'qa-task', input: 'private-worker-task' }) as { leaseId: string }
+    let sent = 0
+    for (let sequence = 1; sequence <= first.unacknowledgedLimit; sequence++) {
+      control.workerOutput({ origin: WORKER_FIXTURE_ORIGIN, leaseId: launch.leaseId, sequence, update: { kind: 'chunk', stream: 'stdout', text: 'fixture output' } })
+      sent++
+    }
+    expect(sent).toBeGreaterThan(0)
+    expect(received).toHaveLength(sent)
+    expect(() => control.workerOutput({ origin: WORKER_FIXTURE_ORIGIN, leaseId: launch.leaseId, sequence: sent + 1, update: { kind: 'finished', outcome: { kind: 'exited', code: 0 } } })).toThrow()
+    await expect(internals.invoke('acknowledge_remote_worker_output', { subscription: first.id, delivered: sent + 1 })).rejects.toMatchObject({ code: 'validation' })
+    await internals.invoke('acknowledge_remote_worker_output', { subscription: first.id, delivered: sent })
+    control.workerOutput({ origin: WORKER_FIXTURE_ORIGIN, leaseId: launch.leaseId, sequence: sent + 1, update: { kind: 'finished', outcome: { kind: 'exited', code: 0 } } })
+    expect(received).toHaveLength(sent + 1)
+    expect(JSON.stringify(control.log)).not.toContain('private-worker-task')
+    await internals.invoke('close_window')
+    const next = await internals.invoke('subscribe_remote_worker_output', { output: { onmessage: () => undefined } }) as { id: number }
+    expect(next.id).not.toBe(first.id)
+    await expect(internals.invoke('acknowledge_remote_worker_output', { subscription: first.id, delivered: sent })).rejects.toMatchObject({ code: 'validation' })
+  })
+
   beforeEach(() => {
     control.reset()
   })

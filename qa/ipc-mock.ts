@@ -1,3 +1,4 @@
+import { acknowledgeWorker, launchWorker, resetWorkerFixture, subscribeWorker, workerProfiles, deliverWorkerFixture } from './worker-ipc-fixture'
 import type {
   AccountRegistry,
   AgentWorktreeLease,
@@ -225,6 +226,7 @@ function mutateStashFixture(args: InvokeArgs, operation: 'apply' | 'pop' | 'drop
 
 export const control = {
   log,
+  workerOutput: deliverWorkerFixture,
   dialogPath: DEFAULT_PATH as string | null,
   fail(command: string) {
     failures.set(command, { code: 'ipc', message: `${FORCED_FAILURE}: ${command}` })
@@ -232,6 +234,7 @@ export const control = {
   reset() {
     log.length = 0
     failures.clear()
+    resetWorkerFixture()
     stashes.clear()
     stashSequence = 0
     control.dialogPath = DEFAULT_PATH
@@ -421,7 +424,11 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   connect: (): RemoteConnectionCatalog => ({
     schemaVersion: 0, sessionId: '', incarnation: '', daemonVersion: '', repositories: [],
   }),
-  close_window: (): null => null,
+  close_window: (): null => { resetWorkerFixture(); return null },
+  list_remote_worker_profiles: () => workerProfiles(),
+  launch_remote_worker: (args) => launchWorker(args),
+  subscribe_remote_worker_output: (args) => subscribeWorker(args),
+  acknowledge_remote_worker_output: (args) => acknowledgeWorker(args),
   list_ssh_config_hosts: (): SshConfigHosts => ({ schemaVersion: 0, hosts: [] }),
   list_remote_directory: (): RemoteDirectoryListing => ({
     schemaVersion: 0, path: '', entries: [], truncated: false,
@@ -449,7 +456,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
 
 export const internals = {
   async invoke(command: string, args?: Record<string, unknown>) {
-    log.push({ command, args: CREDENTIAL_COMMANDS.has(command) ? { credentialsRedacted: true } : structuredClone(args) })
+    log.push({ command, args: (CREDENTIAL_COMMANDS.has(command) || command === 'launch_remote_worker' || command === 'subscribe_remote_worker_output') ? { credentialsRedacted: true } : structuredClone(args) })
     const failure = failures.get(command)
     if (failure) throw structuredClone(failure)
     if (!Object.hasOwn(fixtures, command)) {

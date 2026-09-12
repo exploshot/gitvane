@@ -2,6 +2,7 @@
 use crate::clone_operation::{CloneOperation, CloneResult};
 use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
+use crate::transport::{TransportOperation, TransportResult};
 use serde::{Deserialize, Serialize};
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
@@ -12,6 +13,7 @@ use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
 pub enum RepositoryOperation {
     Read(ReadOperation),
     Mutation(MutationOperation),
+    Transport(TransportOperation),
     #[cfg(unix)]
     HostClone(CloneOperation),
     LeaseControl(LeaseControlOperation),
@@ -22,6 +24,7 @@ pub enum RepositoryOperation {
 pub enum RepositoryResult {
     Read(ReadResult),
     Mutation(MutationResult),
+    Transport(TransportResult),
     #[cfg(unix)]
     HostClone(CloneResult),
     LeaseControl(LeaseControlResult),
@@ -32,6 +35,7 @@ impl RpcOperation for RepositoryOperation {
         match self {
             Self::Read(operation) => operation.method(),
             Self::Mutation(operation) => operation.method(),
+            Self::Transport(operation) => operation.method(),
             #[cfg(unix)]
             Self::HostClone(operation) => operation.method(),
             Self::LeaseControl(operation) => operation.method(),
@@ -60,6 +64,11 @@ impl RpcOperation for RepositoryOperation {
         }
     }
 }
+impl From<TransportOperation> for RepositoryOperation {
+    fn from(operation: TransportOperation) -> Self {
+        Self::Transport(operation)
+    }
+}
 impl From<ReadOperation> for RepositoryOperation {
     fn from(operation: ReadOperation) -> Self {
         Self::Read(operation)
@@ -86,10 +95,18 @@ impl From<WorkerControlOperation> for RepositoryOperation {
         Self::WorkerControl(operation)
     }
 }
+impl From<TransportResult> for RepositoryResult {
+    fn from(result: TransportResult) -> Self {
+        Self::Transport(result)
+    }
+}
 impl RepositoryResult {
     pub fn matches(&self, operation: &RepositoryOperation) -> bool {
         match (self, operation) {
             (Self::Read(result), RepositoryOperation::Read(operation)) => result.matches(operation),
+            (Self::Transport(result), RepositoryOperation::Transport(operation)) => {
+                result.matches(operation)
+            }
             (Self::Mutation(result), RepositoryOperation::Mutation(operation)) => {
                 result.matches(operation)
             }

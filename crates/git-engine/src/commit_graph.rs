@@ -9,6 +9,7 @@ use shared_types::{CommitNode, GraphSeedFilter, Signature};
 use crate::repository::{git_err, open_repository};
 
 const MAX_COMMIT_GRAPH_NODES: usize = 5_000;
+pub const INITIAL_COMMIT_GRAPH_NODES: usize = 256;
 const MAX_GRAPH_SEED_TIPS: usize = 10_000;
 const GRAPH_SHA1_HEX_BYTES: usize = 40;
 const MAX_GRAPH_REFERENCE_BYTES: usize = 4096;
@@ -97,6 +98,21 @@ pub fn get_commit_graph_from_snapshot_with_cache(
     snapshot: &CommitGraphRefSnapshot,
     cached_nodes: Vec<CommitNode>,
 ) -> Result<CommitGraphBuild, Error> {
+    graph_window(snapshot, cached_nodes, MAX_COMMIT_GRAPH_NODES)
+}
+
+pub fn get_initial_commit_graph_from_snapshot_with_cache(
+    snapshot: &CommitGraphRefSnapshot,
+    cached_nodes: Vec<CommitNode>,
+) -> Result<CommitGraphBuild, Error> {
+    graph_window(snapshot, cached_nodes, INITIAL_COMMIT_GRAPH_NODES)
+}
+
+fn graph_window(
+    snapshot: &CommitGraphRefSnapshot,
+    cached_nodes: Vec<CommitNode>,
+    limit: usize,
+) -> Result<CommitGraphBuild, Error> {
     let repo = Repository::open(snapshot.repository_id())
         .map_err(|err| git_err(REPOSITORY_ID_OPERATION, err))?;
     let mut cached = HashMap::new();
@@ -111,7 +127,7 @@ pub fn get_commit_graph_from_snapshot_with_cache(
     let mut frontier = CommitFrontier::seeded(&repo, snapshot, &cached)?;
     let mut window = Vec::new();
     let mut new_nodes = Vec::new();
-    while window.len() < MAX_COMMIT_GRAPH_NODES {
+    while window.len() < limit {
         let Some(oid) = frontier.pop() else { break };
         let node = match cached.get(&oid.to_string()) {
             Some(node) => node.clone(),

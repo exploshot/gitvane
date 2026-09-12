@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 3;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 4;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
@@ -16,6 +16,7 @@ const EXECUTION_FAILED_CODE: i32 = -32000;
 const UNAUTHORIZED_CODE: i32 = -32001;
 const OUTCOME_UNKNOWN_CODE: i32 = -32002;
 const WORKTREE_OCCUPIED_CODE: i32 = -32003;
+const HOST_CREDENTIAL_UNAVAILABLE_CODE: i32 = -32004;
 
 fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
@@ -143,6 +144,8 @@ pub enum JsonRpcVersion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RpcMethod {
+    #[serde(rename = "repository.transport")]
+    RepositoryTransport,
     #[serde(rename = "repository.read")]
     RepositoryRead,
     #[serde(rename = "repository.mutation")]
@@ -227,6 +230,7 @@ pub enum RpcFailureCode {
     Unauthorized,
     OutcomeUnknown,
     WorktreeOccupiedByAgent,
+    HostCredentialUnavailable,
 }
 
 impl From<RpcFailureCode> for i32 {
@@ -239,6 +243,7 @@ impl From<RpcFailureCode> for i32 {
             RpcFailureCode::Unauthorized => UNAUTHORIZED_CODE,
             RpcFailureCode::OutcomeUnknown => OUTCOME_UNKNOWN_CODE,
             RpcFailureCode::WorktreeOccupiedByAgent => WORKTREE_OCCUPIED_CODE,
+            RpcFailureCode::HostCredentialUnavailable => HOST_CREDENTIAL_UNAVAILABLE_CODE,
         }
     }
 }
@@ -255,6 +260,7 @@ impl TryFrom<i32> for RpcFailureCode {
             UNAUTHORIZED_CODE => Ok(Self::Unauthorized),
             OUTCOME_UNKNOWN_CODE => Ok(Self::OutcomeUnknown),
             WORKTREE_OCCUPIED_CODE => Ok(Self::WorktreeOccupiedByAgent),
+            HOST_CREDENTIAL_UNAVAILABLE_CODE => Ok(Self::HostCredentialUnavailable),
             _ => Err(refusal(RemoteProtocolRefusal::InvalidEnvelope)),
         }
     }

@@ -10,6 +10,8 @@ import { useHistoryProgressStore } from '@/stores/historyProgress'
 import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import { SHELL_COPY } from '@/constants/copy'
+import { reservesMacOsChromeInset } from '@/composables/usePlatform'
+import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -18,6 +20,12 @@ const { repoPath, loadState, status, currentBranch } = storeToRefs(useRepository
 const settings = useSettingsStore()
 const shell = useShellStore()
 const { sessionError } = storeToRefs(settings)
+const { shortcutsModalOpen } = storeToRefs(shell)
+const shortcutsButtonLabel = `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, reservesMacOsChromeInset()).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`
+
+function openShortcutsModal(): void {
+  shortcutsModalOpen.value = true
+}
 const workspace = useWorkspaceStore()
 const reviewTab = computed(() => shell.activeView === 'review' && workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 
@@ -76,5 +84,6 @@ function openSessionSettings(): void {
       </span>
     </GcTooltip>
     <span class="font-mono">{{ SHELL_COPY.encoding }}</span>
+    <button type="button" data-ui="status-bar.shortcuts" class="shrink-0 font-mono hover:text-tx" @click="openShortcutsModal">{{ shortcutsButtonLabel }}</button>
   </footer>
 </template>

@@ -7,6 +7,7 @@ import GcAheadBehind from '@/components/molecules/GcAheadBehind.vue'
 import GcBranchChip from '@/components/molecules/GcBranchChip.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import { SHELL_COPY } from '@/constants/copy'
+import { keyboardShortcutChord, KEYBOARD_SHORTCUTS_COPY, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { useHistoryProgressStore } from '@/stores/historyProgress'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useRepositoryStore } from '@/stores/repository'
@@ -27,8 +28,11 @@ describe('GcStatusBar', () => {
     const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
 
     expect(wrapper.get('.truncate').text()).toBe(SHELL_COPY.noRepository)
-    expect(wrapper.get('footer').element.children).toHaveLength(3)
-    expect(wrapper.get('footer > :last-child').text()).toBe(SHELL_COPY.encoding)
+    expect(wrapper.get('footer').element.children).toHaveLength(4)
+    expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
+    expect(wrapper.get('footer > :last-child').text()).toBe(
+      `${keyboardShortcutChord(OPEN_SHORTCUTS_MODAL_SHORTCUT, true).join('')} ${KEYBOARD_SHORTCUTS_COPY.footerButtonLabel}`,
+    )
 
     repository.$patch({
       loadState: 'ready',
@@ -38,8 +42,18 @@ describe('GcStatusBar', () => {
 
     expect(wrapper.getComponent(GcBranchChip).text()).toBe('main')
     expect(wrapper.getComponent(GcAheadBehind).text()).toBe(SHELL_COPY.clean)
-    expect(wrapper.get('footer > :last-child').text()).toBe(SHELL_COPY.encoding)
-    expect(wrapper.get('footer').element.children).toHaveLength(4)
+    expect(wrapper.get('footer > :nth-last-child(2)').text()).toBe(SHELL_COPY.encoding)
+    expect(wrapper.get('footer').element.children).toHaveLength(5)
+  })
+
+  it('opens the keyboard shortcuts modal from the footer button', async () => {
+    const pinia = createPinia()
+    const shell = useShellStore(pinia)
+    const wrapper = mount(GcStatusBar, { global: { plugins: [pinia] } })
+
+    expect(shell.shortcutsModalOpen).toBe(false)
+    await wrapper.get('[data-ui="status-bar.shortcuts"]').trigger('click')
+    expect(shell.shortcutsModalOpen).toBe(true)
   })
 
   it('surfaces a degraded session indicator shell-wide and clears it once persistence recovers', async () => {

@@ -9,6 +9,7 @@ import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
+import { DIFF_NEXT_HUNK_SHORTCUT, DIFF_PREVIOUS_HUNK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, reviewDiffKindLabel } from '@/constants/reviewDiff'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import type { ProviderChangedFile } from '@/types/generated/bindings'
@@ -81,8 +82,8 @@ function goToHunk(delta: number): void {
   focusHunk(activeHunkIndex.value + delta)
 }
 function onDiffPaneKeydown(event: KeyboardEvent): void {
-  if (event.key === '[') { event.preventDefault(); goToHunk(-1) }
-  else if (event.key === ']') { event.preventDefault(); goToHunk(1) }
+  if (matchesKeyboardShortcut(event, DIFF_PREVIOUS_HUNK_SHORTCUT)) { event.preventDefault(); goToHunk(-1) }
+  else if (matchesKeyboardShortcut(event, DIFF_NEXT_HUNK_SHORTCUT)) { event.preventDefault(); goToHunk(1) }
 }
 
 function downloadPatch(): void {

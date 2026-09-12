@@ -22,6 +22,7 @@ interface ShellTabState {
 interface ShellStoreState extends ShellTabState {
   activeView: ShellView
   repositoryPickerOpen: boolean
+  shortcutsModalOpen: boolean
   activeTabId: TabId | null
   tabStates: Record<TabId, ShellTabState>
 }
@@ -47,6 +48,7 @@ export const useShellStore = defineStore('shell', {
   state: (): ShellStoreState => ({
     activeView: 'home',
     repositoryPickerOpen: false,
+    shortcutsModalOpen: false,
     ...initialTabState(),
     activeTabId: null,
     tabStates: {},

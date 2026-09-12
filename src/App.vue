@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
+import GcKeyboardShortcutsModal from '@/components/organisms/GcKeyboardShortcutsModal.vue'
 import GcNavigationRail from '@/components/organisms/GcNavigationRail.vue'
 import GcToastHost from '@/components/organisms/GcToastHost.vue'
 import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
@@ -16,7 +17,7 @@ import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
-import { SETTINGS_SHORTCUT_KEY } from '@/constants/settings'
+import { matchesKeyboardShortcut, OPEN_SETTINGS_SHORTCUT, OPEN_SHORTCUTS_MODAL_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 
@@ -25,7 +26,7 @@ useRemoteConnectionsWindow()
 useSessionPersistence()
 const shell = useShellStore()
 const settings = useSettingsStore()
-const { activeView } = storeToRefs(shell)
+const { activeView, shortcutsModalOpen } = storeToRefs(shell)
 const views = {
   home: GcDashboardView,
   repository: GcRepositoryView,
@@ -36,9 +37,19 @@ const views = {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== SETTINGS_SHORTCUT_KEY || !(event.metaKey || event.ctrlKey)) return
-  event.preventDefault()
-  shell.openSettings()
+  if (matchesKeyboardShortcut(event, OPEN_SETTINGS_SHORTCUT)) {
+    event.preventDefault()
+    shell.openSettings()
+    return
+  }
+  if (matchesKeyboardShortcut(event, OPEN_SHORTCUTS_MODAL_SHORTCUT)) {
+    event.preventDefault()
+    shortcutsModalOpen.value = true
+  }
+}
+
+function closeShortcutsModal(): void {
+  shortcutsModalOpen.value = false
 }
 
 function editableTarget(target: EventTarget | null): boolean {
@@ -72,5 +83,6 @@ onBeforeUnmount(() => {
     <template #statusbar><GcStatusBar /></template>
   </GcAppShell>
   <GcToastHost />
+  <GcKeyboardShortcutsModal :open="shortcutsModalOpen" @close="closeShortcutsModal" />
 </template>
 

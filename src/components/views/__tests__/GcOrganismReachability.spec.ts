@@ -3,7 +3,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'vue/compiler-sfc'
 
-const MINIMUM_ORGANISM_POPULATION = 17
+const MINIMUM_ORGANISM_POPULATION = 19
 const MINIMUM_VIEW_POPULATION = 4
 const sources = import.meta.glob<string>(['/src/components/**/*.vue', '/src/App.vue'], {
   query: '?raw', import: 'default', eager: true,

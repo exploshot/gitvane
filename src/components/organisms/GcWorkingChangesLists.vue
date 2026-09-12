@@ -13,6 +13,7 @@ import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator } from '@/constants/contextMenu'
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
+import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { STAGING_COPY } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
@@ -136,21 +137,23 @@ async function chooseFileAction(action: string, path: string, comparison: Workin
 }
 
 function onFileShortcut(event: KeyboardEvent, path: string, comparison: WorkingComparison): void {
-  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
+  if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
   if (props.stagingEnabled !== true || bulkPending.value) return
   event.preventDefault()
-  void chooseFileAction(event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', path, comparison)
+  void chooseFileAction(unstage ? 'unstage' : 'stage', path, comparison)
 }
 
 function onSelectedFileShortcut(event: KeyboardEvent): void {
   if (event.defaultPrevented) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
-  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
+  if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
   if (props.stagingEnabled !== true || bulkPending.value || props.selectedPath === null) return
   const group = groups.value.find(item => item.active && item.rows.some(row => row.path === props.selectedPath))
   if (group === undefined) return
   event.preventDefault()
-  void chooseFileAction(event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', props.selectedPath, group.comparison)
+  void chooseFileAction(unstage ? 'unstage' : 'stage', props.selectedPath, group.comparison)
 }
 async function loadPeer(): Promise<void> {
   const request = ++generation

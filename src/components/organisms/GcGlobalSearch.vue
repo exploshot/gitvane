@@ -5,7 +5,8 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { SHELL_COPY } from '@/constants/copy'
-import { GLOBAL_SEARCH_COPY, GLOBAL_SEARCH_SHORTCUT_KEY } from '@/constants/globalSearch'
+import { GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
+import { matchesKeyboardShortcut, OPEN_GLOBAL_SEARCH_SHORTCUT } from '@/constants/keyboardShortcuts'
 
 const open = ref(false)
 const input = ref<HTMLInputElement | null>(null)
@@ -17,7 +18,7 @@ function show(): void { open.value = true }
 function close(): void { open.value = false }
 
 function onGlobalKeydown(event: KeyboardEvent): void {
-  if (event.key.toLocaleLowerCase() !== GLOBAL_SEARCH_SHORTCUT_KEY || !(event.metaKey || event.ctrlKey)) return
+  if (!matchesKeyboardShortcut(event, OPEN_GLOBAL_SEARCH_SHORTCUT)) return
   event.preventDefault()
   show()
 }

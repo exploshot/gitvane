@@ -9,6 +9,7 @@ import { CONTEXT_MENU_COPY, disabledItem, menuItem, menuSeparator } from '@/cons
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import { useFuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
 import { FILE_SEARCH_COPY } from '@/constants/fileSearch'
+import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcWorkingTreeHeader from '@/components/molecules/GcWorkingTreeHeader.vue'
@@ -97,21 +98,23 @@ async function chooseFileAction(action: string, path: string, group: RepositoryS
 }
 
 function onFileShortcut(event: KeyboardEvent, path: string, group: RepositoryStatusGroup): void {
-  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
+  if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
   if (bulkPending.value) return
   event.preventDefault()
-  void chooseFileAction(group === 'staged' || event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', path, group)
+  void chooseFileAction(group === 'staged' || unstage ? 'unstage' : 'stage', path, group)
 }
 
 function onSelectedFileShortcut(event: KeyboardEvent): void {
   if (event.defaultPrevented) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
-  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
+  if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
   if (bulkPending.value || props.selectedKey === null) return
   const row = rows.value.find(item => item.key === props.selectedKey)
   if (row === undefined) return
   event.preventDefault()
-  void chooseFileAction(event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage', row.entry.path, row.group)
+  void chooseFileAction(unstage ? 'unstage' : 'stage', row.entry.path, row.group)
 }
 </script>
 

@@ -8,6 +8,7 @@ import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import { remoteConnectionLabel, remoteConnectionTone } from '@/composables/remoteConnectionPresentation'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { matchesKeyboardShortcut, MOVE_TAB_LEFT_SHORTCUT, MOVE_TAB_RIGHT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { REMOTE_CONNECTION_PRESENTATION_COPY, WORKSPACE_TAB_REMOTE_FALLBACK_HOST } from '@/constants/remoteConnect'
 import type { StatusTone } from '@/constants/shell'
 import {
@@ -64,11 +65,10 @@ function onPointerdown(event: PointerEvent): void {
 }
 
 function onMemberKeydown(event: KeyboardEvent): void {
-  if (!event.altKey) return
-  if (event.key === 'ArrowLeft') {
+  if (matchesKeyboardShortcut(event, MOVE_TAB_LEFT_SHORTCUT)) {
     event.preventDefault()
     emit('move', TAB_MOVE_LEFT_DELTA)
-  } else if (event.key === 'ArrowRight') {
+  } else if (matchesKeyboardShortcut(event, MOVE_TAB_RIGHT_SHORTCUT)) {
     event.preventDefault()
     emit('move', TAB_MOVE_RIGHT_DELTA)
   }

@@ -12,6 +12,7 @@ import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcRemoteConnectionBanner from '@/components/molecules/GcRemoteConnectionBanner.vue'
 import { LINE_SELECTION_COPY } from '@/constants/lineSelection'
+import { matchesKeyboardShortcut, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
 import GcRebasePreview from '@/components/molecules/GcRebasePreview.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
@@ -149,10 +150,11 @@ const workingComparison = computed<WorkingComparison>(() => inspectionPath.value
 function onWorkspaceStagingShortcut(event: KeyboardEvent): void {
   if (event.defaultPrevented) return
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) return
-  if (event.key !== '+' && event.key !== '=' && event.key !== 'Add' && event.key !== '-' && event.key !== 'Subtract') return
+  const unstage = matchesKeyboardShortcut(event, UNSTAGE_SELECTED_FILE_SHORTCUT)
+  if (!unstage && !matchesKeyboardShortcut(event, STAGE_SELECTED_FILE_SHORTCUT)) return
   if (!canStage.value || workingDiffPath.value === null) return
   event.preventDefault()
-  const verb = event.key === '-' || event.key === 'Subtract' ? 'unstage' : 'stage'
+  const verb = unstage ? 'unstage' : 'stage'
   void repository.mutateFile(workingDiffPath.value, verb)
 }
 function onWorkspaceKeydown(event: KeyboardEvent): void {

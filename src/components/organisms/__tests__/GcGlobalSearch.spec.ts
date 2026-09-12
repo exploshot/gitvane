@@ -54,6 +54,14 @@ describe('GcGlobalSearch', () => {
     expect(document.activeElement).toBe(input)
   })
 
+  it('opens on Ctrl+K via the shared keyboard shortcut registry', async () => {
+    const wrapper = mountSearch()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await flushPromises()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-ui="global-search.input"]').exists()).toBe(true)
+  })
+
   it('filters repositories, branches/tags and pull requests by query', async () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', branches: [main, topic] })

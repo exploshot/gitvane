@@ -439,7 +439,7 @@ export class Ci {
   @func()
   async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(this.rustToolchainContainer(source), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--bin', 'gitvane-daemon', '--test', 'owned_process', '--test', MUSL_GATED_TEST, '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--bin', 'gitvane-daemon', '--test', 'owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--no-fail-fast'])
       .stdout()
   }
 
@@ -456,8 +456,9 @@ export class Ci {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--', '-D', 'warnings'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'agents', '--lib', '--test', 'worker', '--test', 'leases', '--no-fail-fast'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'daemon-binding', '--test', 'lease_gate'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--lib', '--test', 'worker', '--test', 'leases', '--test', 'process', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'daemon-binding', '--test', 'lease_gate', '--test', 'worker_binding', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--test', 'lease_transport', '--test', 'worker_transport', '--no-fail-fast'])
       .stdout()
   }
 
@@ -620,12 +621,31 @@ export class Ci {
   }
 
   @func()
-  tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Directory {
-    return this.withGeneratedTypes(this.nodeContainer(source), source)
+  tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, qaMcp: boolean = false): Directory {
+    if (!['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu'].includes(target)) {
+      throw new Error('Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable')
+    }
+    const frontend = this.frontendContainer(source)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
-      .withExec(['pnpm', 'tauri', 'build', '--target', target])
-      .directory('/src/src-tauri/target')
+    const overlay = JSON.stringify({ build: {
+      beforeBuildCommand: '',
+      runner: { cmd: '/src/tools/ci/tauri-cargo.sh', cwd: '/src' },
+    } })
+    const args = ['node', '/src/node_modules/@tauri-apps/cli/tauri.js', 'build', '--no-bundle', '--target', target]
+    if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
+    args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
+    const profile = qaMcp ? 'debug' : 'release'
+    const builder = this.rustToolchainContainer(source)
+      .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
+      .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
+      .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
+      .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
+      .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
+      .withExec(['chmod', '+x', '/src/tools/ci/tauri-cargo.sh'])
+      .withExec(args)
+      .withExec(['install', '-D', `/src/target/${target}/${profile}/ngg`, '/tauri-output/ngg'])
+    return dag.directory().withFile('ngg', builder.file('/tauri-output/ngg'))
   }
   @func()
   async failureSessionProbe(runId: string): Promise<string> {

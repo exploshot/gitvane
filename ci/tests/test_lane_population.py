@@ -78,6 +78,23 @@ class Headers(unittest.TestCase):
         self.assertEqual(len(run.calls), 1)
         self.assertEqual(run.calls[0][1:4], [population.SNAPSHOT, 'test', '--lib'])
 
+    def test_singular_population_passes_and_reordered_zero_names_actual_harness(self):
+        output = ('     Running tests/dependency_boundary.rs (target/debug/deps/dependency_boundary-123)\n'
+                  'running 1 test\n'
+                  '     Running tests/ssh_owned_process.rs (target/debug/deps/ssh_owned_process-456)\n'
+                  'running 0 tests\n')
+        with self.assertRaises(ValueError) as failure:
+            population.headers(['--test', 'ssh_owned_process', '--test', 'dependency_boundary'], launcher(output))
+        self.assertIn('ssh_owned_process.rs', str(failure.exception))
+        self.assertNotIn('dependency_boundary', str(failure.exception))
+        population.headers(['--test', 'dependency_boundary'], launcher(output.split('     Running tests/ssh_owned_process.rs')[0]))
+
+    def test_zero_without_target_header_never_guesses_argv_identity(self):
+        with self.assertRaises(ValueError) as failure:
+            population.headers(['--test', 'second', '--test', 'first'], launcher(harness([1, 0])))
+        self.assertIn('harness #2', str(failure.exception))
+        self.assertNotIn('--test first', str(failure.exception))
+
     def test_a_cache_replay_that_reprints_one_binary_fails(self):
         replays = [harness([15]), harness([]), harness([15, 20])]
         for stdout in replays:
@@ -161,6 +178,15 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('GATED', body)
         self.assertIn('MUSL_GATED_TEST_SOURCE', body)
         self.assertIn(f"const MUSL_LINT_TARGET = '{MUSL_LINT_TARGET}'", self.text)
+
+    def test_native_lifecycle_omits_musl_only_binary_but_bundle_still_runs_it(self):
+        native = re.search(r'async daemonLifecycleTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        bundle = re.search(r'async daemonBundle\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(native)
+        self.assertIsNotNone(bundle)
+        self.assertIn("'--test', 'dependency_boundary'", native.group(1))
+        self.assertNotIn("'--test', MUSL_GATED_TEST", native.group(1))
+        self.assertIn("'--test', MUSL_GATED_TEST", bundle.group(1))
 
     def test_the_full_gate_runs_the_schema_drift_lane(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)

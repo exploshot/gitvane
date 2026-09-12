@@ -11,6 +11,7 @@ GATED = 'gated'
 LIB_SELECTOR = '--lib'
 NAMED_SELECTORS = ('--test', '--bin', '--bench', '--example')
 AMBIGUOUS_SELECTORS = ('--tests', '--bins', '--benches', '--examples', '--all-targets')
+HARNESS_HEADER = re.compile(r'^\s*Running (.+)$')
 POPULATION_HEADER = re.compile(r'^running (\d+) tests?$', re.MULTILINE)
 DECLARED_TEST = re.compile(r'^\s*#\[(?:[a-z_][\w:]*::)?test(?:\([^)]*\))?\]\s*$', re.MULTILINE)
 COMPILER_ARTIFACT = 'compiler-artifact'
@@ -61,12 +62,23 @@ def cargo(arguments, launcher=None):
 
 def headers(arguments, launcher=None):
     names = selected_unit_names(arguments)
-    counts = [int(value) for value in POPULATION_HEADER.findall(cargo(arguments, launcher))]
+    reported = []
+    harness_name = None
+    for line in cargo(arguments, launcher).splitlines():
+        header = HARNESS_HEADER.fullmatch(line)
+        if header:
+            harness_name = header.group(1)
+        population = POPULATION_HEADER.fullmatch(line)
+        if population:
+            label = harness_name if harness_name is not None else f'harness #{len(reported) + 1} (target header unavailable)'
+            reported.append((label, int(population.group(1))))
+            harness_name = None
+    counts = [count for _, count in reported]
     if len(counts) != len(names):
         raise ValueError(
             f'{len(counts)} test binaries reported a population, {len(names)} were selected'
         )
-    empty = [name for name, count in zip(names, counts) if count == 0]
+    empty = [name for name, count in reported if count == 0]
     if empty:
         raise ValueError(f'selected test binaries reported an empty population: {", ".join(empty)}')
     print(f'lane population: {sum(counts)} tests across {len(names)} selected binaries')

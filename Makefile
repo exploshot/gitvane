@@ -267,3 +267,14 @@ remote-vm-down:
 
 remote-vm-status:
 	tools/remote-vm/vm status
+
+TAURI_TARGET ?= aarch64-unknown-linux-gnu
+TAURI_QA_MCP ?= false
+export TAURI_TARGET TAURI_QA_MCP
+.PHONY: tauri-build
+tauri-build: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	case "$$TAURI_TARGET" in aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu) ;; *) echo "Unsupported native Tauri target" >&2; exit 2;; esac; \
+	case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
+	variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
+	$(DAGGER_RUN) tauri-build --source=. --target="$$TAURI_TARGET" --qa-mcp="$$TAURI_QA_MCP" export --path="dist/tauri/$$TAURI_TARGET/$$variant"

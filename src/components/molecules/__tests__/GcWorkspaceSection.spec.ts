@@ -84,10 +84,10 @@ describe('GcEmptyState', () => {
 
   it('shows the detail that names the missing core capability', () => {
     const wrapper = mount(GcEmptyState, {
-      props: { icon: 'stash', line: REPOSITORY_COPY.noStashes, detail: REPOSITORY_COPY.noStashCommand },
+      props: { icon: 'stash', line: REPOSITORY_COPY.noStashes, detail: REPOSITORY_COPY.noWorktrees },
     })
     const paragraphs = wrapper.findAll('p')
     expect(paragraphs).toHaveLength(2)
-    expect(paragraphs[1]!.text()).toBe(REPOSITORY_COPY.noStashCommand)
+    expect(paragraphs[1]!.text()).toBe(REPOSITORY_COPY.noWorktrees)
   })
 })

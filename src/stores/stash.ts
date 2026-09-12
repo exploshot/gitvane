@@ -1,0 +1,185 @@
+import { defineStore } from 'pinia'
+
+import { SHELL_COPY } from '@/constants/copy'
+import { STASH_COPY, STASH_ENTRY_MOVED_MESSAGE_FRAGMENT, STASH_FIRST_JOB_SEQUENCE, STASH_JOB_SEQUENCE_STEP, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
+import { useRepositoryStore } from '@/stores/repository'
+import { commands } from '@/types/generated/bindings'
+import type { IpcError, JobId, StashEntry, StashListing } from '@/types/generated/bindings'
+
+export type StashLoadState = 'idle' | 'loading' | 'ready' | 'error'
+
+interface StashRepoState {
+  loadState: StashLoadState
+  entries: StashEntry[]
+  loadError: IpcError | null
+  mutationError: IpcError | null
+  pendingIndices: ReadonlySet<number>
+  savePending: boolean
+}
+
+function initialRepoState(): StashRepoState {
+  return { loadState: 'idle', entries: [], loadError: null, mutationError: null, pendingIndices: new Set(), savePending: false }
+}
+
+function rejectedIpcError(reason: unknown): IpcError {
+  if (reason instanceof Error) return { code: 'ipc', message: reason.message }
+  return { code: 'ipc', message: SHELL_COPY.ipcFailed }
+}
+
+function isEntryMovedRefusal(error: IpcError): boolean {
+  return error.message.includes(STASH_ENTRY_MOVED_MESSAGE_FRAGMENT)
+}
+
+interface StashStoreState {
+  repos: Record<string, StashRepoState>
+  generations: Record<string, number>
+}
+
+export const useStashStore = defineStore('stash', {
+  state: (): StashStoreState => ({ repos: {}, generations: {} }),
+  getters: {
+    stateFor(state) {
+      return (repoPath: string | null): StashRepoState => (repoPath === null ? initialRepoState() : state.repos[repoPath] ?? initialRepoState())
+    },
+    isPendingFor(state) {
+      return (repoPath: string | null, index: number): boolean =>
+        repoPath !== null && (state.repos[repoPath]?.pendingIndices.has(index) ?? false)
+    },
+  },
+  actions: {
+    repoState(repoPath: string): StashRepoState {
+      const existing = this.repos[repoPath]
+      if (existing !== undefined) return existing
+      const created = initialRepoState()
+      this.repos[repoPath] = created
+      return created
+    },
+    setPending(repoPath: string, index: number, pending: boolean): void {
+      const state = this.repoState(repoPath)
+      const next = new Set(state.pendingIndices)
+      if (pending) next.add(index)
+      else next.delete(index)
+      state.pendingIndices = next
+    },
+    async load(repoPath: string): Promise<void> {
+      const state = this.repoState(repoPath)
+      const generation = (this.generations[repoPath] ?? 0) + 1
+      this.generations[repoPath] = generation
+      state.loadState = 'loading'
+      state.loadError = null
+      const job: JobId = { queryKey: `${STASH_LIST_JOB_PREFIX}${crypto.randomUUID()}`, sequence: STASH_FIRST_JOB_SEQUENCE + STASH_JOB_SEQUENCE_STEP }
+      try {
+        const result = await commands.listStashes(repoPath, job)
+        if (this.generations[repoPath] !== generation) return
+        if (result.status === 'error') {
+          state.loadError = result.error
+          state.loadState = 'error'
+          return
+        }
+        state.entries = result.data.entries
+        state.loadState = 'ready'
+      } catch (reason: unknown) {
+        if (this.generations[repoPath] !== generation) return
+        state.loadError = rejectedIpcError(reason)
+        state.loadState = 'error'
+      }
+    },
+    reset(repoPath: string): void {
+      this.generations[repoPath] = (this.generations[repoPath] ?? 0) + 1
+      this.repos[repoPath] = initialRepoState()
+    },
+    applyListing(repoPath: string, listing: StashListing): void {
+      const state = this.repoState(repoPath)
+      state.entries = listing.entries
+      state.loadState = 'ready'
+    },
+    async afterMutation(): Promise<void> {
+      await useRepositoryStore().refreshRepository()
+    },
+    async save(repoPath: string, message: string, includeUntracked: boolean): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      state.savePending = true
+      state.mutationError = null
+      try {
+        const result = await commands.saveStash(repoPath, { message: message.length === 0 ? null : message, includeUntracked, keepIndex: false })
+        if (result.status === 'error') {
+          state.mutationError = result.error
+          return false
+        }
+        await this.load(repoPath)
+        await this.afterMutation()
+        return true
+      } catch (reason: unknown) {
+        state.mutationError = rejectedIpcError(reason)
+        return false
+      } finally {
+        state.savePending = false
+      }
+    },
+    async handleMutationRefusal(repoPath: string, error: IpcError): Promise<IpcError> {
+      if (!isEntryMovedRefusal(error)) return error
+      await this.load(repoPath)
+      return { ...error, message: STASH_COPY.entryMoved }
+    },
+    async apply(repoPath: string, index: number, oid: string, reinstateIndex: boolean): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      this.setPending(repoPath, index, true)
+      state.mutationError = null
+      try {
+        const result = await commands.applyStash(repoPath, { index, oid, reinstateIndex })
+        if (result.status === 'error') {
+          state.mutationError = await this.handleMutationRefusal(repoPath, result.error)
+          return false
+        }
+        this.applyListing(repoPath, result.data)
+        await this.afterMutation()
+        return true
+      } catch (reason: unknown) {
+        state.mutationError = rejectedIpcError(reason)
+        return false
+      } finally {
+        this.setPending(repoPath, index, false)
+      }
+    },
+    async pop(repoPath: string, index: number, oid: string, reinstateIndex: boolean): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      this.setPending(repoPath, index, true)
+      state.mutationError = null
+      try {
+        const result = await commands.popStash(repoPath, { index, oid, reinstateIndex })
+        if (result.status === 'error') {
+          state.mutationError = await this.handleMutationRefusal(repoPath, result.error)
+          return false
+        }
+        this.applyListing(repoPath, result.data)
+        await this.afterMutation()
+        return true
+      } catch (reason: unknown) {
+        state.mutationError = rejectedIpcError(reason)
+        return false
+      } finally {
+        this.setPending(repoPath, index, false)
+      }
+    },
+    async drop(repoPath: string, index: number, oid: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      this.setPending(repoPath, index, true)
+      state.mutationError = null
+      try {
+        const result = await commands.dropStash(repoPath, { index, oid })
+        if (result.status === 'error') {
+          state.mutationError = await this.handleMutationRefusal(repoPath, result.error)
+          return false
+        }
+        this.applyListing(repoPath, result.data)
+        await this.afterMutation()
+        return true
+      } catch (reason: unknown) {
+        state.mutationError = rejectedIpcError(reason)
+        return false
+      } finally {
+        this.setPending(repoPath, index, false)
+      }
+    },
+  },
+})

@@ -56,6 +56,7 @@ import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
+import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
@@ -70,6 +71,7 @@ const inspection = useWorktreeInspection()
 const { path: inspectionPath, comparison: inspectionComparison, entries: inspectionFiles,
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
 const submodules = useSubmodules()
+const stashStore = useStashStore()
 const { entries: submoduleEntries, issues: submoduleIssues, truncation: submoduleTruncation, listState: submoduleListState,
   listError: submoduleListError, selectedPath: submodulePath, selectedEntry: submoduleEntry,
   inspection: submoduleInspection, inspectState: submoduleInspectState, inspectError: submoduleInspectError,
@@ -298,6 +300,34 @@ function pullSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: 
 }
 function addSubtree(prefix: string, remoteUrl: string, gitRef: string, squash: boolean): void {
   void submodules.addSubtree(prefix, remoteUrl, gitRef, squash)
+}
+const stashRepoState = computed(() => stashStore.stateFor(repoPath.value))
+const stashEntries = computed(() => stashRepoState.value.entries)
+const stashListState = computed(() => stashRepoState.value.loadState)
+const stashListError = computed(() => stashRepoState.value.loadError)
+const stashMutationError = computed(() => stashRepoState.value.mutationError)
+const isSaveStashPending = computed(() => stashRepoState.value.savePending)
+function isStashActionPending(index: number): boolean { return stashStore.isPendingFor(repoPath.value, index) }
+watch(repoPath, (path) => { if (path !== null) void stashStore.load(path) }, { immediate: true })
+function saveStash(message: string, includeUntracked: boolean): void {
+  if (repoPath.value !== null) void stashStore.save(repoPath.value, message, includeUntracked)
+}
+function applyStash(index: number, oid: string): void {
+  if (repoPath.value !== null) void stashStore.apply(repoPath.value, index, oid, false)
+}
+function popStash(index: number, oid: string): void {
+  if (repoPath.value !== null) void stashStore.pop(repoPath.value, index, oid, false)
+}
+function dropStash(index: number, oid: string): void {
+  if (repoPath.value !== null) void stashStore.drop(repoPath.value, index, oid)
+}
+function selectStash(oid: string): void {
+  submodules.clearInspection()
+  inspection.close()
+  repository.setDiffTarget({ kind: 'emptyTreeToTree', newSha: oid })
+  diffClosed.value = false
+  void repository.loadDiff()
+  shell.navigate({ view: 'repository', surface: 'compare' })
 }
 const parentTab = computed(() => workspace.activeTabId === null ? null : workspace.parentTabFor(workspace.activeTabId))
 function backToParent(): void {
@@ -573,15 +603,18 @@ watch(tab, async value => {
       </nav>
       <div v-if="surface === 'graph'" class="repo-columns">
         <GcIsland class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
-          <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees"
+          <GcWorkspaceSidebar v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
             :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
             :submodule-issues="submoduleIssues"
             :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
             :subtrees="submoduleSubtrees" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
             :is-subtree-pull-pending="isSubtreePullPending" :subtree-action-error="submoduleActionError" :is-add-subtree-pending="isAddSubtreePending"
+            :stashes="stashEntries" :stash-state="stashListState" :stash-error="stashListError"
+            :is-stash-action-pending="isStashActionPending" :stash-action-error="stashMutationError" :is-save-stash-pending="isSaveStashPending"
             @toggle-collapsed="leftCollapsed = !leftCollapsed" @changes="showChanges" @settings="settingsOpen = true"
             @inspect-worktree="inspectWorktree($event, true)" @inspect-submodule="inspectSubmodule" @reload-submodules="submodules.reload()"
             @pull-subtree="pullSubtree" @add-subtree="addSubtree"
+            @save-stash="saveStash" @apply-stash="applyStash" @pop-stash="popStash" @drop-stash="dropStash" @select-stash="selectStash"
             @select-ref="selectRef" @create-branch="createBranchAt" @checkout-branch="checkoutBranch" @create-worktree="createWorktreeFromBranch" @manage-worktrees="managingWorktrees = !managingWorktrees">
             <template v-if="managingWorktrees" #worktrees><GcWorktreeManager :initial-branch="worktreeInitialBranch" /></template>
           </GcWorkspaceSidebar>

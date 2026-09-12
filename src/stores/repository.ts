@@ -30,7 +30,7 @@ import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRe
 import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
-import { FIRST_PARENT_INDEX, NO_STASHES } from '@/constants/repositoryView'
+import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
 import type { AgentWorktreeLease, BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RemoteEntry, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -412,9 +412,6 @@ export const useRepositoryStore = defineStore('repository', {
         const remote = remoteNameOf(branch)
         return remote === null ? [] : [remote]
       }))]
-    },
-    stashes(): readonly string[] {
-      return NO_STASHES
     },
     repositoryName(state): string | null {
       return state.repoPath === null ? null : repositoryPathSegment(state.repoPath)

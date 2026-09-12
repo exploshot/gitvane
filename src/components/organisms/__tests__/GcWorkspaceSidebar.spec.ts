@@ -11,6 +11,7 @@ import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX, HOST_SPECS_BYTES_PER_GIBIBYTE } from '@/constants/explorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
+import { STASH_COPY } from '@/constants/stash'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBMODULE_TRUNCATION_LABELS } from '@/constants/submodules'
 import type { BranchRef, DestructiveOperation, OperationConsequence, RemoteHostSpecs, RepositoryStatus, SubmoduleEntry, SubmoduleIssue, Worktree, WorktreeState } from '@/types/generated/bindings'
@@ -31,6 +32,7 @@ const { useRemoteConnectionsStore } = await import('@/stores/remoteConnections')
 
 enableAutoUnmount(afterEach)
 
+const NOW = Date.now()
 const REPO_PATH = '/tmp/next-git-gui'
 const LINKED_PATH = '/tmp/next-git-gui-linked'
 const HEAD_SHA = 'a'.repeat(40)
@@ -115,7 +117,7 @@ function mountSidebar(open = false, options: { collapsed?: boolean; managingWork
   const store = useRepositoryStore(pinia)
   if (open) store.$patch({ repoPath: options.repoPath ?? REPO_PATH, branches: [feature, head, remote, tag], status, loadState: 'ready' })
   const wrapper = mount(GcWorkspaceSidebar, {
-    props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees, ...options.submodule },
+    props: { collapsed: options.collapsed, managingWorktrees: options.managingWorktrees, now: NOW, ...options.submodule },
     slots: options.slot === undefined ? {} : { worktrees: options.slot },
     global: { plugins: [pinia], stubs: { teleport: true } },
   })
@@ -132,7 +134,7 @@ function mountScrollingSidebar() {
   const store = useRepositoryStore(pinia)
   store.$patch({ repoPath: REPO_PATH, worktreeLoadState: 'ready' })
   const wrapper = mount(GcWorkspaceSidebar, {
-    props: { submoduleState: 'loading' }, global: { plugins: [pinia] },
+    props: { submoduleState: 'loading', now: NOW }, global: { plugins: [pinia] },
   })
   const scroller = wrapper.get(ui('explorer-content'))
   let maximum = 60
@@ -193,10 +195,17 @@ describe('GcWorkspaceSidebar Explorer', () => {
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noBranches)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noRemotes)
     expect(wrapper.text()).toContain(REPOSITORY_COPY.noWorktrees)
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.noStashCommand)
+    expect(wrapper.get(ui('explorer-stashes.empty')).text()).toBe(STASH_COPY.empty)
     expect(wrapper.get(ui('explorer-changes')).attributes('disabled')).toBeDefined()
     expect(wrapper.findAll(ui('explorer-ref'))).toHaveLength(0)
     expect(commands.listWorktrees).not.toHaveBeenCalled()
+  })
+
+  it('shows the STASHES group collapsed by default', () => {
+    const { wrapper } = mountSidebar()
+    const toggle = wrapper.get(ui('explorer-stashes.toggle'))
+    expect(toggle.text()).toContain(STASH_COPY.heading)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
   })
 
   it('pins HEAD above filtered branches and emits its target without changing checkout', async () => {

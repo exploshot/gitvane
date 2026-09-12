@@ -13,6 +13,7 @@ import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfi
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
+import GcStashSidebarGroup from '@/components/molecules/GcStashSidebarGroup.vue'
 import GcSubtreeSidebarGroup from '@/components/molecules/GcSubtreeSidebarGroup.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
@@ -30,10 +31,12 @@ import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBM
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { IpcError, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
+import type { IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 
 const NO_SUBTREE_PULL_PENDING = (): boolean => false
+const NO_STASH_ACTION_PENDING = (): boolean => false
 
 const props = withDefaults(defineProps<{
   collapsed?: boolean
@@ -51,12 +54,21 @@ const props = withDefaults(defineProps<{
   isSubtreePullPending?: (prefix: string) => boolean
   subtreeActionError?: IpcError | null
   isAddSubtreePending?: boolean
+  stashes?: StashEntry[]
+  stashState?: StashLoadState
+  stashError?: IpcError | null
+  isStashActionPending?: (index: number) => boolean
+  stashActionError?: IpcError | null
+  isSaveStashPending?: boolean
+  now: number
 }>(), {
   collapsed: false, managingWorktrees: false, query: '',
   submodules: () => [], submoduleState: 'idle', submoduleError: null,
   submoduleIssues: () => [], submoduleTruncation: null, selectedSubmodule: null,
   subtrees: () => [], subtreeState: 'idle', subtreeError: null,
   isSubtreePullPending: () => NO_SUBTREE_PULL_PENDING, subtreeActionError: null, isAddSubtreePending: false,
+  stashes: () => [], stashState: 'idle', stashError: null,
+  isStashActionPending: () => NO_STASH_ACTION_PENDING, stashActionError: null, isSaveStashPending: false,
 })
 const { labels: menuLabels, unavailable: menuUnavailable } = CONTEXT_MENU_COPY
 
@@ -67,6 +79,11 @@ const emit = defineEmits<{
   reloadSubmodules: []
   pullSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
   addSubtree: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean]
+  saveStash: [message: string, includeUntracked: boolean]
+  applyStash: [index: number, oid: string]
+  popStash: [index: number, oid: string]
+  dropStash: [index: number, oid: string]
+  selectStash: [oid: string]
   changes: []
   settings: []
   selectRef: [sha: string]
@@ -442,9 +459,15 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         <GcVirtualRefList :branches="filteredTags" @select="emit('selectRef', $event)" />
         <p v-if="filteredTags.length === 0" class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ tags.length === 0 ? REPOSITORY_COPY.noTags : EXPLORER_COPY.noMatches }}</p>
       </GcWorkspaceSection>
-      <GcWorkspaceSection :label="REPOSITORY_COPY.stashes">
-        <p class="px-gc-12 py-gc-4 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noStashCommand }}</p>
-      </GcWorkspaceSection>
+      <GcStashSidebarGroup
+        :stashes="stashes" :stash-state="stashState" :stash-error="stashError"
+        :is-action-pending="isStashActionPending" :action-error="stashActionError" :is-save-pending="isSaveStashPending" :now="now"
+        @save="(message, includeUntracked) => emit('saveStash', message, includeUntracked)"
+        @apply="(index, oid) => emit('applyStash', index, oid)"
+        @pop="(index, oid) => emit('popStash', index, oid)"
+        @drop="(index, oid) => emit('dropStash', index, oid)"
+        @select="(oid) => emit('selectStash', oid)"
+      />
     </div>
 
     <footer class="mt-auto shrink-0 border-t border-bd p-gc-5">

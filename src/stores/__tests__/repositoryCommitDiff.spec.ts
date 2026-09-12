@@ -6,7 +6,6 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
-import { NO_STASHES } from '@/constants/repositoryView'
 import type { DiffFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -56,11 +55,9 @@ describe('repository store commit selection', () => {
     expect(store.repositoryName).toBe(REPO_NAME)
   })
 
-  it('reports no repository name and no stashes before a repository is open', () => {
+  it('reports no repository name before a repository is open', () => {
     const store = useRepositoryStore()
     expect(store.repositoryName).toBeNull()
-    expect(store.stashes).toBe(NO_STASHES)
-    expect(store.stashes).toHaveLength(0)
   })
 
   it('loads the diff between a commit and its first parent and selects the first file', async () => {

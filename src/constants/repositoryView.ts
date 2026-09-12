@@ -70,8 +70,6 @@ export const DIFF_STAT_BAR_TONES = {
   deletion: 'bg-red',
 } as const satisfies Record<DiffLineOrigin, string>
 
-export const NO_STASHES: readonly string[] = []
-
 export const DIFF_STAT_BAR_SEGMENTS = 5
 export const MILLISECONDS_PER_SECOND = 1000
 export const RELATIVE_TIME_NOW_SECONDS = 45

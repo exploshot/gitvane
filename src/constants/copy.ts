@@ -17,7 +17,6 @@ export const REPOSITORY_COPY = {
   noWorktrees: 'No worktrees',
   noTags: 'No tags',
   noStashes: 'No stashes',
-  noStashCommand: 'The core exposes no stash listing yet.',
   noWorktreeAgent: 'The core exposes no worktree owner yet.',
   detachedHead: 'detached',
   unbornHead: 'no commits',

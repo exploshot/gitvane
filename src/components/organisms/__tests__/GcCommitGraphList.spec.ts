@@ -2,6 +2,7 @@ import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
+import { GRAPH_HOVER_DELAY_MS } from '@/constants/graphWorkspace'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
@@ -44,6 +45,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -533,6 +535,7 @@ describe('GcCommitGraphList', () => {
 })
 
 it('shares hover ancestry with rows and canvas, then clears it after scrolling or changing owner', async () => {
+  vi.useFakeTimers()
   const root = makeCommit(101)
   const child = { ...makeCommit(102), parents: [root.sha] }
   const other = makeCommit(103)
@@ -540,19 +543,20 @@ it('shares hover ancestry with rows and canvas, then clears it after scrolling o
   const rows = wrapper.findAllComponents(GcCommitGraphRow)
   expect(rows).toHaveLength(3)
   rows[0]!.vm.$emit('hover', child.sha)
-  await nextTick()
+  await vi.advanceTimersByTimeAsync(GRAPH_HOVER_DELAY_MS)
   expect(rows[1]!.props('highlighted')).toBe(true)
   expect(rows[2]!.props('dimmed')).toBe(true)
   expect(wrapper.getComponent(GcCommitGraphCanvas).props('ancestry')).toEqual(new Set([child.sha, root.sha]))
   await wrapper.trigger('scroll')
   expect(wrapper.getComponent(GcCommitGraphCanvas).props('ancestry')).toBeNull()
   rows[0]!.vm.$emit('hover', child.sha)
-  await nextTick()
+  await vi.advanceTimersByTimeAsync(GRAPH_HOVER_DELAY_MS)
   await wrapper.setProps({ contextKey: 'new-owner' })
   expect(wrapper.getComponent(GcCommitGraphCanvas).props('ancestry')).toBeNull()
 })
 
 it('preserves WIP keyboard inspection and clears hover when the WIP identity is recycled', async () => {
+  vi.useFakeTimers()
   const commits = [makeCommit(1), makeCommit(2)]
   const worktree = { path: '/current', headOid: commits[0]!.sha, branchName: 'main', changeCount: 1, isCurrent: true }
   const wrapper = mountList(commits, new Map(), true)
@@ -565,6 +569,7 @@ it('preserves WIP keyboard inspection and clears hover when the WIP identity is 
   await row.trigger('keydown', { key: ' ' })
   expect(wrapper.emitted('inspectWorktree')).toEqual([['/current'], ['/current']])
   await row.trigger('mouseenter')
+  await vi.advanceTimersByTimeAsync(GRAPH_HOVER_DELAY_MS)
   expect(wrapper.getComponent(GcCommitGraphCanvas).props('ancestry')).toContain(`worktree:${worktree.path}`)
   await wrapper.setProps({ worktrees: [{ ...worktree, headOid: commits[1]!.sha }] })
   expect(wrapper.getComponent(GcCommitGraphCanvas).props('ancestry')).toBeNull()

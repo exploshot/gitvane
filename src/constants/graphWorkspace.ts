@@ -40,3 +40,5 @@ export const GRAPH_HOVER_DIM_OPACITY = 0.3
 export const GRAPH_WIP_DASH = [3, 3]
 export const GRAPH_HOVER_NODE_LIMIT = 5000
 export const GRAPH_WIP_HOVER_TINT = 'color-mix(in srgb, var(--wip-lane-color) 14%, transparent)'
+
+export const GRAPH_HOVER_DELAY_MS = 500

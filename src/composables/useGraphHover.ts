@@ -1,7 +1,7 @@
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
-import { GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
+import { GRAPH_HOVER_DELAY_MS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import type { CommitNode } from '@/types/generated/bindings'
 
 export function useGraphHover(nodes: Readonly<Ref<readonly Pick<CommitNode, 'sha' | 'parents'>[]>>, context: Readonly<Ref<string>>) {
@@ -25,8 +25,25 @@ export function useGraphHover(nodes: Readonly<Ref<readonly Pick<CommitNode, 'sha
   })
   const ancestry = computed(() => traversal.value.members)
   const dimUnrelated = computed(() => traversal.value.complete)
-  watch([context, nodes], () => { target.value = null }, { flush: 'sync' })
-  function enter(sha: string): void { target.value = sha }
-  function leave(): void { target.value = null }
+  let pendingTarget: string | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  function leave(): void {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    pendingTarget = null
+    target.value = null
+  }
+  function enter(sha: string): void {
+    if (pendingTarget === sha || target.value === sha) return
+    leave()
+    pendingTarget = sha
+    timer = setTimeout(() => {
+      timer = null
+      pendingTarget = null
+      target.value = sha
+    }, GRAPH_HOVER_DELAY_MS)
+  }
+  watch([context, nodes], leave, { flush: 'sync' })
+  onScopeDispose(leave)
   return { target, ancestry, dimUnrelated, enter, leave }
 }

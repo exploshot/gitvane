@@ -40,6 +40,8 @@ use crate::connection::{
 
 const MAX_ID_DIGITS: usize = 20;
 const PROVISIONAL_REQUEST_ID: u64 = 1;
+// Refused until the worker output runtime registers launches; see NGG-243.
+const UNEXPECTED_WORKER_OUTPUT: &str = "unexpected worker output frame";
 
 pub struct RemoteClient<P, R> {
     sender: mpsc::Sender<Command<P, R>>,
@@ -290,6 +292,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned>(
                                     streams.progress.try_send(frame).map_err(|_| transport(CLONE_PROGRESS_QUEUE_EXHAUSTED))?;
                                     continue;
                                 }
+                                ServerMessage::WorkerOutput(_) => return Err(transport(UNEXPECTED_WORKER_OUTPUT)),
                                 ServerMessage::Response(response) => response,
                             };
                             if text.len() > limits.response_bytes { return Err(transport("response frame exceeds limit")); }

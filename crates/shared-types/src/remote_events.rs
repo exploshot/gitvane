@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
 use crate::remote_clone::CloneProgressFrame;
+use crate::remote_workers::WorkerOutputFrame;
 
 use crate::remote_protocol::{
     JsonRpcVersion, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, RpcResponse,
@@ -76,6 +77,7 @@ impl RepositoryInvalidation {
 #[serde(untagged)]
 pub enum ServerMessage<R> {
     Progress(CloneProgressFrame),
+    WorkerOutput(WorkerOutputFrame),
     Response(RpcResponse<R>),
     Invalidation(RepositoryInvalidation),
 }

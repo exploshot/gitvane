@@ -5,9 +5,9 @@ use shared_errors::{Error, Result};
 use std::collections::BTreeSet;
 
 pub const MAX_REMOTE_LEASES: usize = 256;
-const LEASE_ID_LENGTH: usize = 32;
+pub(crate) const LEASE_ID_LENGTH: usize = 32;
 const MAX_PATH_BYTES: usize = 4096;
-const MAX_LABEL_BYTES: usize = 256;
+pub(crate) const MAX_LABEL_BYTES: usize = 256;
 const MAX_REMAINING_MS: u64 = 3_600_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -173,13 +173,15 @@ impl From<RemoteOccupiedRefusal> for OccupiedWire {
         Self { worktree: value.worktree, owner: value.owner, task_id: value.task_id }
     }
 }
-fn validate_text(value: &str, limit: usize) -> Result<()> {
-    if value.trim().is_empty()
-        || value.len() > limit
-        || value.chars().any(|c| {
+pub(crate) fn is_valid_text(value: &str, limit: usize) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= limit
+        && !value.chars().any(|c| {
             c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
-    {
+}
+fn validate_text(value: &str, limit: usize) -> Result<()> {
+    if !is_valid_text(value, limit) {
         return Err(invalid());
     }
     Ok(())

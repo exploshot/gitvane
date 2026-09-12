@@ -750,7 +750,7 @@ async fn cancellable<T>(
             let cancellation_result = match method {
                 RpcMethod::RepositoryRead => scheduler.cancel(&JobCancelRequest { job: job.clone(), reason: JobCancellationReason::RequestedByUser }).map(|_| ()),
                 RpcMethod::RepositoryMutation => scheduler.cancel_queued_mutation(job).map(|_| ()),
-                RpcMethod::HostClone | RpcMethod::RepositoryLeaseControl => Ok(()),
+                RpcMethod::HostClone | RpcMethod::RepositoryLeaseControl | RpcMethod::RepositoryWorkerControl => Ok(()),
             };
             let result = future.await;
             cancellation_result?;

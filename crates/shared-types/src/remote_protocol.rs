@@ -151,6 +151,8 @@ pub enum RpcMethod {
     HostClone,
     #[serde(rename = "repository.leaseControl")]
     RepositoryLeaseControl,
+    #[serde(rename = "repository.workerControl")]
+    RepositoryWorkerControl,
 }
 
 pub trait RpcOperation {

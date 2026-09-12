@@ -84,6 +84,10 @@ const ESCAPING_PATH: &str = "../escape";
 const DOTGIT_NAME: &str = "dotgit";
 const DOTGIT_PATH: &str = ".git/hooks";
 const OVERLONG_NAME: &str = "overlong";
+const HOSTILE_PATH: &str = "libs/hostile";
+const NAME_ESCAPING_PARENT: &str = "../escape";
+const SENTINEL_FILE: &str = "sentinel.txt";
+const SENTINEL_BODY: &str = "sentinel\n";
 
 const HTTPS_URL: &str = "https://carol:s3cr3t@example.test/org/repo.git?token=abc#fragment";
 const HTTPS_DISPLAY: &str = "https://example.test/org/repo.git";
@@ -1228,6 +1232,12 @@ fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
     fixture.stage_gitmodules();
     fixture.stage_gitlink(ALPHA_PATH, alpha);
     fixture.commit_parent();
+    fixture
+        .parent
+        .config()
+        .unwrap()
+        .set_str(&format!("submodule.{ALPHA_NAME}.url"), HTTPS_URL)
+        .unwrap();
 
     git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
 
@@ -1238,6 +1248,72 @@ fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
     let mut index = fixture.parent.index().unwrap();
     index.read(true).unwrap();
     assert!(index.get_path(Path::new(ALPHA_PATH), 0).is_none());
+    assert_url_key_absent(&fixture, ALPHA_NAME);
+}
+
+#[test]
+fn remove_submodule_refuses_a_foreign_directory_holding_files() {
+    let fixture = Fixture::new();
+    write_file(&fixture.parent_path().join(BETA_PATH), CHILD_FILE, CHILD_BODY);
+    fixture.declare(&[declaration(BETA_NAME, BETA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(BETA_PATH, synthetic_oid(230));
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), BETA_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+    assert!(fixture.parent_path().join(BETA_PATH).join(CHILD_FILE).exists());
+}
+
+#[test]
+fn remove_submodule_rejects_absolute_section_name() {
+    let fixture = Fixture::new();
+    write_file(&fixture.outside_path(), SENTINEL_FILE, SENTINEL_BODY);
+    let sentinel = fixture.outside_path().join(SENTINEL_FILE);
+    let hostile_name = fixture.outside_path().to_string_lossy().to_string();
+    fixture.declare(&[declaration(&hostile_name, HOSTILE_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(HOSTILE_PATH, synthetic_oid(220));
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), HOSTILE_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+    assert!(sentinel.exists());
+}
+
+#[test]
+fn remove_submodule_rejects_parent_traversal_section_name() {
+    let fixture = Fixture::new();
+    write_file(&fixture.outside_path(), SENTINEL_FILE, SENTINEL_BODY);
+    let sentinel = fixture.outside_path().join(SENTINEL_FILE);
+    fixture.declare(&[declaration(NAME_ESCAPING_PARENT, HOSTILE_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(HOSTILE_PATH, synthetic_oid(221));
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), HOSTILE_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+    assert!(sentinel.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_submodule_refuses_when_worktree_path_escapes_through_symlink() {
+    let fixture = Fixture::new();
+    let real_parent = fixture.parent_path().join(REAL_DIRECTORY);
+    std::fs::create_dir_all(&real_parent).unwrap();
+    let real = init_child(&real_parent, DEEP_NAME, CHILD_BODY);
+    std::os::unix::fs::symlink(&real_parent, fixture.parent_path().join(LINK_DIRECTORY)).unwrap();
+
+    let linked_path = format!("{LINK_DIRECTORY}/{DEEP_NAME}");
+    fixture.declare(&[declaration(DEEP_NAME, &linked_path, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(&linked_path, real);
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), &linked_path);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+    assert!(real_parent.join(DEEP_NAME).join(GIT_MARKER).exists());
 }
 
 #[test]

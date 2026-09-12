@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use git2::{
-    Config, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree, TreeWalkMode,
-    TreeWalkResult,
+    Config, ConfigLevel, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree,
+    TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleUrlRefusal};
 use shared_types::{
@@ -62,6 +62,13 @@ const SUBMODULE_GITMODULES_HEADER_PREFIX: &str = "[submodule \"";
 const SUBMODULE_GITMODULES_HEADER_SUFFIX: &str = "\"]";
 const SUBMODULE_GITMODULES_READ_REASON: &str = "gitmodules file could not be read";
 const SUBMODULE_GITMODULES_WRITE_REASON: &str = "gitmodules file could not be rewritten";
+const NAME_CURRENT_COMPONENT: &str = ".";
+const NAME_PARENT_COMPONENT: &str = "..";
+const SUBMODULE_WORKTREE_REFUSED_REASON: &str = "submodule worktree path is unsafe to remove";
+const SUBMODULE_WORKTREE_FOREIGN_REASON: &str =
+    "submodule path holds unrelated files and was not removed";
+const SUBMODULE_WORKTREE_ESCAPES_REASON: &str =
+    "submodule worktree resolves outside the repository";
 
 struct Discovery {
     configured: BTreeMap<String, Configured>,
@@ -249,6 +256,18 @@ fn require_usable_url(
     }
 }
 
+// see NGG-193: removal never reads the url, so only a hostile form blocks it.
+fn require_removable_url(path: &str, configured: &Configured) -> Result<(), Error> {
+    match configured.url_refusal {
+        Some(SubmoduleUrlRefusal::UnsupportedForm) => Err(Error::SubmoduleUrlUnusable {
+            operation: SUBMODULE_REMOVE_OPERATION,
+            path: path.to_string(),
+            reason: SubmoduleUrlRefusal::UnsupportedForm,
+        }),
+        Some(SubmoduleUrlRefusal::Missing | SubmoduleUrlRefusal::Rejected) | None => Ok(()),
+    }
+}
+
 fn configured_name(
     repository: &Repository,
     workdir: &Path,
@@ -370,7 +389,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
-    require_usable_url(SUBMODULE_REMOVE_OPERATION, &exact, configured)?;
+    require_removable_url(&exact, configured)?;
     let name = configured.name.clone();
 
     let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
@@ -384,24 +403,44 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         &workdir,
         exact.clone(),
     );
-    if matches!(entry.presence, SubmodulePresence::Present) {
-        let checkout =
-            open_child(&repository, &workdir, &exact, &entry, &mut resolver, checkpoint)?;
-        if let SubmoduleCheckout::Available { dirty, .. } = checkout {
-            if !matches!(dirty, SubmoduleDirty::Clean) {
-                return Err(Error::Validation { reason: SUBMODULE_DIRTY_REASON.to_string() });
+    match entry.presence {
+        SubmodulePresence::Present => {
+            let checkout =
+                open_child(&repository, &workdir, &exact, &entry, &mut resolver, checkpoint)?;
+            if let SubmoduleCheckout::Available { dirty, .. } = checkout {
+                if !matches!(dirty, SubmoduleDirty::Clean) {
+                    return Err(Error::Validation { reason: SUBMODULE_DIRTY_REASON.to_string() });
+                }
             }
         }
+        SubmodulePresence::NotARepository => {
+            return Err(Error::Validation { reason: SUBMODULE_WORKTREE_FOREIGN_REASON.to_string() })
+        }
+        SubmodulePresence::Refused { reason } => {
+            return Err(Error::Validation {
+                reason: format!("{SUBMODULE_WORKTREE_REFUSED_REASON}: {reason:?}"),
+            })
+        }
+        SubmodulePresence::Missing | SubmodulePresence::Empty => {}
     }
 
     let child_workdir = workdir.join(&exact);
     if child_workdir.exists() {
-        std::fs::remove_dir_all(&child_workdir).map_err(|error| Error::Validation {
+        let canonical_child = child_workdir.canonicalize().map_err(|error| Error::Validation {
+            reason: format!("{SUBMODULE_WORKTREE_REMOVE_REASON}: {error}"),
+        })?;
+        if canonical_child == workdir || !canonical_child.starts_with(&workdir) {
+            return Err(Error::Validation {
+                reason: SUBMODULE_WORKTREE_ESCAPES_REASON.to_string(),
+            });
+        }
+        std::fs::remove_dir_all(&canonical_child).map_err(|error| Error::Validation {
             reason: format!("{SUBMODULE_WORKTREE_REMOVE_REASON}: {error}"),
         })?;
     }
 
     remove_gitmodules_section(&workdir, &name)?;
+    remove_submodule_config_entries(&repository, &name)?;
 
     let mut index =
         repository.index().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
@@ -417,6 +456,32 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         })?;
     }
 
+    Ok(())
+}
+
+// see NGG-193: init_submodule writes submodule.<name>.* into .git/config.
+fn remove_submodule_config_entries(repository: &Repository, name: &str) -> Result<(), Error> {
+    let mut config = repository
+        .config()
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?
+        .open_level(ConfigLevel::Local)
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    let prefix = format!("{SUBMODULE_CONFIG_PREFIX}{name}.");
+    let mut keys = Vec::new();
+    config
+        .entries(None)
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?
+        .for_each(|entry| {
+            if let Ok(entry_name) = entry.name() {
+                if entry_name.starts_with(&prefix) {
+                    keys.push(entry_name.to_string());
+                }
+            }
+        })
+        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    for key in keys {
+        config.remove(&key).map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    }
     Ok(())
 }
 
@@ -510,7 +575,7 @@ fn collect_configured(discovery: &mut Discovery, stanza: gitmodules::RawStanza) 
         discovery.issues.push(issue(Some(path), SubmoduleIssueReason::DuplicatePath));
         return;
     }
-    if stanza.name.chars().any(char::is_control) {
+    if !submodule_name_is_safe(&stanza.name) {
         discovery.issues.push(issue(Some(path), SubmoduleIssueReason::NameRejected));
         return;
     }
@@ -1040,6 +1105,15 @@ fn index_pin_matches(pin: &SubmoduleIndexPin, checked_out: Option<&str>) -> Opti
         (SubmoduleIndexPin::Staged { oid }, Some(actual)) => Some(oid == actual),
         _ => None,
     }
+}
+
+// see NGG-193: `name` becomes a raw path component under `.git/modules/`.
+fn submodule_name_is_safe(name: &str) -> bool {
+    !name.is_empty()
+        && !name.chars().any(char::is_control)
+        && !name.contains(PATH_SEPARATOR)
+        && name != NAME_CURRENT_COMPONENT
+        && name != NAME_PARENT_COMPONENT
 }
 
 fn normalized_path(raw: &str) -> Option<String> {

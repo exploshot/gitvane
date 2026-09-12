@@ -20,6 +20,7 @@ const STDOUT_FILE: &str = "stdout";
 const FIXTURE_CPU_COUNT: u32 = 4;
 const FIXTURE_MEM_TOTAL_KIB: u64 = 16_384_000;
 const FIXTURE_KERNEL: &str = "Linux 6.1.0 x86_64";
+const TRANSPORT_FAILURE_CASE_COUNT: usize = 6;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -169,6 +170,7 @@ async fn typed_failures_stay_distinguishable_across_transport_and_remote_causes(
         ("exit70", "unsupported-host"),
         ("exit9", "unexpected-exit"),
     ];
+    assert_eq!(cases.len(), TRANSPORT_FAILURE_CASE_COUNT, "fixture case list changed size");
     let mut observed: HashSet<&str> = HashSet::new();
     let mut exercised = 0usize;
     for (mode, expected) in cases {
@@ -181,8 +183,8 @@ async fn typed_failures_stay_distinguishable_across_transport_and_remote_causes(
         observed.insert(label(&error));
         exercised += 1;
     }
-    assert_eq!(exercised, cases.len(), "every failure case was exercised");
-    assert!(observed.len() >= 6, "distinct typed failures: {}", observed.len());
+    assert_eq!(exercised, TRANSPORT_FAILURE_CASE_COUNT, "every failure case was exercised");
+    assert_eq!(observed.len(), TRANSPORT_FAILURE_CASE_COUNT, "distinct typed failures");
 }
 
 #[test]

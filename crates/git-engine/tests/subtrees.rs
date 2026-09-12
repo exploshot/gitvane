@@ -205,6 +205,56 @@ fn absolute_prefix_is_rejected() {
 }
 
 #[test]
+fn non_utf8_commit_message_is_skipped_not_fatal() {
+    let fixture = Fixture::new();
+    let root_oid = fixture.commit_with_message("root commit");
+    fixture.add_file_under("vendor/lib-a", "a.txt", "a\n");
+    let split_a = split_oid(0xAA);
+    let add_a_oid = fixture.commit_with_message(&format!(
+        "Add 'vendor/lib-a/' from commit '{split_a}'\n\n\
+         git-subtree-dir: vendor/lib-a\n\
+         git-subtree-mainline: {root_oid}\n\
+         git-subtree-split: {split_a}\n"
+    ));
+
+    let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
+    let tree = fixture.repository.find_tree(tree_oid).unwrap();
+    let parent = fixture.repository.find_commit(add_a_oid).unwrap();
+    let author = signature();
+    let buffer = fixture
+        .repository
+        .commit_create_buffer(&author, &author, "root commit\n", &tree, &[&parent])
+        .unwrap();
+    let mut bytes = buffer.as_ref().to_vec();
+    let separator = b"\n\n";
+    let position = bytes
+        .windows(separator.len())
+        .position(|window| window == separator)
+        .expect("commit buffer carries a header/message separator");
+    bytes.truncate(position + separator.len());
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    let corrupt_oid =
+        fixture.repository.odb().unwrap().write(git2::ObjectType::Commit, &bytes).unwrap();
+    let head_name = fixture.repository.head().unwrap().name().unwrap().to_string();
+    fixture.repository.reference(&head_name, corrupt_oid, true, "corrupt message").unwrap();
+
+    let listing = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap();
+    assert_eq!(listing.entries.len(), 1, "the earlier valid subtree prefix must survive");
+    assert_eq!(listing.entries[0].prefix, "vendor/lib-a");
+    assert_eq!(listing.entries[0].last_sync_commit, add_a_oid.to_string());
+}
+
+#[test]
+fn unreadable_head_is_a_typed_error_not_an_empty_list() {
+    let fixture = Fixture::new();
+    let head_path = fixture.directory.path().join(".git").join("HEAD");
+    std::fs::write(&head_path, b"not a valid head reference\n").unwrap();
+
+    let error = git_engine::list_subtrees(&fixture.path_argument(), no_checkpoint).unwrap_err();
+    assert!(matches!(error, Error::Git { .. }), "expected a typed Git error, got {error:?}");
+}
+
+#[test]
 fn empty_history_yields_an_empty_list() {
     let fixture = Fixture::new();
     assert!(

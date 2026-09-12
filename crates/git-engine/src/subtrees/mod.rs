@@ -3,7 +3,7 @@ mod trailers;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use git2::Sort;
+use git2::{ErrorCode, Sort};
 use shared_errors::Error;
 use shared_types::{SubtreeEntry, SubtreeListing};
 
@@ -33,7 +33,11 @@ where
     checkpoint()?;
 
     let repository = open_repository(repo_path)?;
-    let head_oid = repository.head().ok().and_then(|reference| reference.target());
+    let head_oid = match repository.head() {
+        Ok(reference) => reference.target(),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => None,
+        Err(error) => return Err(git_err(SUBTREE_DISCOVERY_OPERATION, error)),
+    };
     let Some(head_oid) = head_oid else {
         return Ok(SubtreeListing { entries: Vec::new() });
     };
@@ -49,7 +53,9 @@ where
         let commit =
             repository.find_commit(oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let commit_oid = oid.to_string();
-        let message = commit.message().map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+        let Ok(message) = std::str::from_utf8(commit.message_bytes()) else {
+            continue;
+        };
         let Some(parsed) = parse_subtree_trailers(&commit_oid, message)? else {
             continue;
         };

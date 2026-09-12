@@ -5,17 +5,23 @@ export interface RemoteProviderClassification {
   host: string | null
 }
 
-const SCP_LIKE_REMOTE_URL_HOST_PATTERN = /^(?:[^@/]+@)?([^:/]+):/
+const SCP_LIKE_REMOTE_URL_HOST_PATTERN = /^(?:[^@/]+@)?([^:/]+):(?!\/\/)(.+)$/
+const KNOWN_REMOTE_URL_PROTOCOLS = new Set(['ssh:', 'https:', 'http:', 'git:', 'file:'])
 const GITHUB_HOST = 'github.com'
 
 export function hostFromSanitizedRemoteUrl(sanitizedUrl: string): string | null {
+  const scpMatch = SCP_LIKE_REMOTE_URL_HOST_PATTERN.exec(sanitizedUrl)
+  if (scpMatch !== null) {
+    const host = scpMatch[1]?.toLocaleLowerCase() ?? null
+    return host === null || host.length === 0 ? null : host
+  }
   try {
-    const host = new URL(sanitizedUrl).hostname.toLocaleLowerCase()
+    const url = new URL(sanitizedUrl)
+    if (!KNOWN_REMOTE_URL_PROTOCOLS.has(url.protocol)) return null
+    const host = url.hostname.toLocaleLowerCase()
     return host.length === 0 ? null : host
   } catch {
-    const match = SCP_LIKE_REMOTE_URL_HOST_PATTERN.exec(sanitizedUrl)
-    const host = match?.[1]?.toLocaleLowerCase() ?? null
-    return host === null || host.length === 0 ? null : host
+    return null
   }
 }
 

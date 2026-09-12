@@ -83,7 +83,7 @@ const emit = defineEmits<{
   applyStash: [index: number, oid: string]
   popStash: [index: number, oid: string]
   dropStash: [index: number, oid: string]
-  selectStash: [oid: string]
+  selectStash: [oid: string, parentOid: string]
   changes: []
   settings: []
   selectRef: [sha: string]
@@ -466,7 +466,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         @apply="(index, oid) => emit('applyStash', index, oid)"
         @pop="(index, oid) => emit('popStash', index, oid)"
         @drop="(index, oid) => emit('dropStash', index, oid)"
-        @select="(oid) => emit('selectStash', oid)"
+        @select="(oid, parentOid) => emit('selectStash', oid, parentOid)"
       />
     </div>
 

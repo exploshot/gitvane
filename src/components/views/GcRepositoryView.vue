@@ -321,10 +321,10 @@ function popStash(index: number, oid: string): void {
 function dropStash(index: number, oid: string): void {
   if (repoPath.value !== null) void stashStore.drop(repoPath.value, index, oid)
 }
-function selectStash(oid: string): void {
+function selectStash(oid: string, parentOid: string): void {
   submodules.clearInspection()
   inspection.close()
-  repository.setDiffTarget({ kind: 'emptyTreeToTree', newSha: oid })
+  repository.setDiffTarget({ kind: 'treeToTree', oldSha: parentOid, newSha: oid })
   diffClosed.value = false
   void repository.loadDiff()
   shell.navigate({ view: 'repository', surface: 'compare' })

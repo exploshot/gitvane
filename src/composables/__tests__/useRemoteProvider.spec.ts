@@ -26,6 +26,21 @@ describe('classifyRemoteProvider', () => {
     expect(classifyRemoteProvider('https://gitlab.example.test/team/project.git'))
       .toEqual({ kind: 'unknown', host: 'gitlab.example.test' })
   })
+
+  it('classifies a sanitized scp-like GitHub remote with no userinfo', () => {
+    expect(classifyRemoteProvider('github.com:owner/repo.git'))
+      .toEqual({ kind: 'github', host: 'github.com' })
+  })
+
+  it('classifies a sanitized scp-like self-hosted remote as unknown but still reports the host', () => {
+    expect(classifyRemoteProvider('gitlab.example.com:group/sub/repo.git'))
+      .toEqual({ kind: 'unknown', host: 'gitlab.example.com' })
+  })
+
+  it('classifies a GitHub ssh:// origin with a non-default port', () => {
+    expect(classifyRemoteProvider('ssh://git@github.com:22/owner/repo.git'))
+      .toEqual({ kind: 'github', host: 'github.com' })
+  })
 })
 
 describe('hostFromSanitizedRemoteUrl', () => {
@@ -39,5 +54,17 @@ describe('hostFromSanitizedRemoteUrl', () => {
 
   it('returns null for an unparsable remote URL', () => {
     expect(hostFromSanitizedRemoteUrl('not-a-remote-url')).toBeNull()
+  })
+
+  it('extracts the host from a sanitized scp-like remote with no userinfo', () => {
+    expect(hostFromSanitizedRemoteUrl('github.com:owner/repo.git')).toBe('github.com')
+  })
+
+  it('extracts the host from a nested scp-like remote path', () => {
+    expect(hostFromSanitizedRemoteUrl('gitlab.example.com:group/sub/repo.git')).toBe('gitlab.example.com')
+  })
+
+  it('extracts the host from an ssh:// remote with a non-default port', () => {
+    expect(hostFromSanitizedRemoteUrl('ssh://git@github.com:22/owner/repo.git')).toBe('github.com')
   })
 })

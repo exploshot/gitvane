@@ -15,7 +15,7 @@ const { useRepositoryStore } = await import('@/stores/repository')
 const REPO_PATH = '/tmp/next-git-gui'
 
 function entry(overrides: Partial<StashEntry> = {}): StashEntry {
-  return { index: 0, message: 'wip', oid: 'a'.repeat(40), branchName: 'main', createdAt: 1_700_000_000, ...overrides }
+  return { index: 0, message: 'wip', oid: 'a'.repeat(40), parentOid: 'f'.repeat(40), branchName: 'main', createdAt: 1_700_000_000, ...overrides }
 }
 
 function listing(entries: StashEntry[]): StashListing {
@@ -145,7 +145,7 @@ describe('useStashStore apply/pop/drop', () => {
   it('surfaces an EntryMoved refusal as the refresh-and-retry copy and reloads the listing', async () => {
     commands.applyStash.mockResolvedValue({
       status: 'error',
-      error: { code: 'unknown', message: 'stash apply refused: stash entry moved: expected aaaa, found bbbb at index 0' },
+      error: { code: 'unknown', message: 'stash apply refused: stash at index 0 moved: expected aaaa, found bbbb' },
     })
     commands.listStashes.mockResolvedValue({ status: 'ok', data: listing([entry({ oid: 'b'.repeat(40) })]) })
     const store = useStashStore()

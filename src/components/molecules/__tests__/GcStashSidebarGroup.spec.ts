@@ -11,7 +11,7 @@ const NAMESPACE = 'explorer-stashes'
 const NOW = 1_700_000_000_000
 
 function stashEntry(overrides: Partial<StashEntry> = {}): StashEntry {
-  return { index: 0, message: 'wip: checkpoint', oid: 'a'.repeat(40), branchName: 'main', createdAt: 1_699_999_000, ...overrides }
+  return { index: 0, message: 'wip: checkpoint', oid: 'a'.repeat(40), parentOid: 'f'.repeat(40), branchName: 'main', createdAt: 1_699_999_000, ...overrides }
 }
 
 function mountGroup(overrides: Partial<InstanceType<typeof GcStashSidebarGroup>['$props']> = {}) {
@@ -106,12 +106,12 @@ describe('GcStashSidebarGroup', () => {
     expect(document.querySelector(`[data-ui="${NAMESPACE}.save-form"]`)).toBeNull()
   })
 
-  it('emits select with the stash oid when a row is clicked', async () => {
-    const entries = [stashEntry({ oid: 'b'.repeat(40) })]
+  it('emits select with the stash oid and parent oid when a row is clicked', async () => {
+    const entries = [stashEntry({ oid: 'b'.repeat(40), parentOid: 'c'.repeat(40) })]
     const wrapper = mountGroup({ stashes: entries })
     await wrapper.get(`[data-ui="${NAMESPACE}.toggle"]`).trigger('click')
     await wrapper.get(`[data-ui="${NAMESPACE}.row.select"]`).trigger('click')
-    expect(wrapper.emitted('select')).toEqual([['b'.repeat(40)]])
+    expect(wrapper.emitted('select')).toEqual([['b'.repeat(40), 'c'.repeat(40)]])
   })
 
   it('emits apply and pop with the entry index and oid', async () => {

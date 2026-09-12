@@ -82,6 +82,18 @@ describe('GcRepositoryView', () => {
     expect(wrapper.getComponent(GcRepositoryStatusPanel).isVisible()).toBe(false)
   })
 
+  it('selecting a stash requests a treeToTree diff against its parent commit', async () => {
+    const STASH_SHA = 'a'.repeat(40)
+    const PARENT_SHA = 'f'.repeat(40)
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+    const { store, wrapper } = mountView()
+    store.$patch({ repoPath: '/repo' })
+    await flushPromises()
+    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectStash', STASH_SHA, PARENT_SHA)
+    await flushPromises()
+    expect(store.diffTarget).toEqual({ kind: 'treeToTree', oldSha: PARENT_SHA, newSha: STASH_SHA })
+  })
+
   it('labels an empty-tree comparison and keeps its diff read-only', async () => {
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const { store, wrapper } = mountView()

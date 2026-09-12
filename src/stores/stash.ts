@@ -26,6 +26,7 @@ function rejectedIpcError(reason: unknown): IpcError {
   return { code: 'ipc', message: SHELL_COPY.ipcFailed }
 }
 
+// see NGG-307: typed discriminant would replace this message match.
 function isEntryMovedRefusal(error: IpcError): boolean {
   return error.message.includes(STASH_ENTRY_MOVED_MESSAGE_FRAGMENT)
 }

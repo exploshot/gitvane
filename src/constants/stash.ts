@@ -24,4 +24,4 @@ export const STASH_JOB_SEQUENCE_STEP = 1
 
 // see NGG-296: best-effort match on StashMutationRefusal::EntryMoved's
 // Display text; IpcErrorCode has no discriminant for stash refusals.
-export const STASH_ENTRY_MOVED_MESSAGE_FRAGMENT = 'entry moved'
+export const STASH_ENTRY_MOVED_MESSAGE_FRAGMENT = 'moved: expected'

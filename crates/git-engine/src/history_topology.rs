@@ -253,11 +253,51 @@ fn pid(child: &Child) -> Result<Pid, Error> {
         .and_then(Pid::from_raw)
         .ok_or_else(|| invalid("invalid history process ID"))
 }
-fn terminate(child: &mut Child) -> Result<(), Error> {
-    let signal = match kill_process_group(pid(child)?, Signal::KILL) {
+fn signal_history_group(group: Pid) -> Result<(), Error> {
+    match kill_process_group(group, Signal::KILL) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
+        #[cfg(target_os = "macos")]
+        Err(Errno::PERM) if retained_zombie_only(group)? => Ok(()),
         Err(error) => Err(fault(error)),
-    };
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn sole_retained_member(group: Pid, bytes: i32, members: &[i32]) -> bool {
+    bytes == std::mem::size_of::<i32>() as i32
+        && members.first() == Some(&group.as_raw_nonzero().get())
+}
+
+#[cfg(target_os = "macos")]
+fn retained_zombie_only(group: Pid) -> Result<bool, Error> {
+    const PROC_PGRP_ONLY: u32 = 2;
+    if waitid(
+        WaitId::Pid(group),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    )
+    .map_err(fault)?
+    .is_none()
+    {
+        return Ok(false);
+    }
+    let mut members = [0_i32; 2];
+    let size = i32::try_from(std::mem::size_of_val(&members)).map_err(fault)?;
+    let group_id = u32::try_from(group.as_raw_nonzero().get()).map_err(fault)?;
+    // The unreaped leader pins the PGID; only its sole membership permits
+    // accepting Darwin's zombie-only EPERM. See NGG-21.
+    let bytes =
+        unsafe { libc::proc_listpids(PROC_PGRP_ONLY, group_id, members.as_mut_ptr().cast(), size) };
+    if bytes < 0 {
+        return Err(fault(std::io::Error::last_os_error()));
+    }
+    Ok(sole_retained_member(group, bytes, &members))
+}
+
+fn cleanup(
+    child: &mut Child,
+    signal_group: impl FnOnce(Pid) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let signal = signal_group(pid(child)?);
     let fallback = if signal.is_err() { child.kill().map_err(fault) } else { Ok(()) };
     let reaped = child.wait().map_err(fault);
     match (signal, fallback, reaped) {
@@ -312,7 +352,7 @@ where
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(fault)?;
     let result = drive(&mut child, input, checkpoint, emit);
-    let cleanup = terminate(&mut child);
+    let cleanup = cleanup(&mut child, signal_history_group);
     match (result, cleanup) {
         (Ok(()), result) => result,
         (Err(error), Ok(())) => Err(error),

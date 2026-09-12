@@ -428,7 +428,7 @@ fn collect_seed_tips(
             let resolved_name =
                 resolved.name().map_err(|error| git_err(REFERENCE_NAME_OPERATION, error))?;
             if selection.includes(name, resolved_name) {
-                collect_reference_seed(&reference, name, &mut seed_tips)?;
+                collect_reference_seed(repo, &reference, name, &mut seed_tips)?;
             }
         }
     }
@@ -476,7 +476,7 @@ fn collect_repository_head_seed(
         Ok(head) => {
             let name = head.name().map_err(|error| git_err(REFERENCE_NAME_OPERATION, error))?;
             if selection.includes(name, name) {
-                collect_reference_seed(&head, seed_name, seed_tips)
+                collect_reference_seed(repo, &head, seed_name, seed_tips)
             } else {
                 Ok(())
             }
@@ -487,18 +487,34 @@ fn collect_repository_head_seed(
 }
 
 fn collect_reference_seed(
+    repo: &Repository,
     reference: &git2::Reference<'_>,
     name: &str,
     seed_tips: &mut Vec<SeedTip>,
 ) -> Result<(), Error> {
-    let peeled_object = reference
-        .peel(ObjectType::Any)
+    let resolved =
+        reference.resolve().map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
+    let target = resolved.target().ok_or_else(|| Error::Git {
+        operation: RESOLVE_REFERENCE_TIP_OPERATION,
+        detail: "resolved reference has no object target".to_string(),
+    })?;
+    let database = repo.odb().map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
+    let (_, kind) = database
+        .read_header(target)
         .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
-    let oid = match peeled_object.kind() {
-        Some(ObjectType::Commit) => peeled_object.id(),
-        Some(ObjectType::Any | ObjectType::Blob | ObjectType::Tag | ObjectType::Tree) | None => {
-            return Ok(())
+    // NGG-21: snapshot headers; materialization validates commit payloads.
+    let oid = match kind {
+        ObjectType::Commit => target,
+        ObjectType::Tag => {
+            let peeled = reference
+                .peel(ObjectType::Any)
+                .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
+            if peeled.kind() != Some(ObjectType::Commit) {
+                return Ok(());
+            }
+            peeled.id()
         }
+        ObjectType::Any | ObjectType::Blob | ObjectType::Tree => return Ok(()),
     };
     if seed_tips.len() >= MAX_GRAPH_SEED_TIPS || name.len() > MAX_GRAPH_REFERENCE_BYTES {
         return Err(Error::Validation {

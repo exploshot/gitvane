@@ -1750,6 +1750,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "git2",
+ "libc",
  "openssl",
  "rustix",
  "serde",

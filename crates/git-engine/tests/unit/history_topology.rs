@@ -138,6 +138,53 @@ fn cancellation_kills_and_reaps_process_before_returning() {
 }
 
 #[test]
+fn successful_drained_child_keeps_group_ownership_until_cleanup() {
+    let (directory, executable) = program("cat >/dev/null; printf 'complete\\n'");
+    let mut child = Command::new(executable)
+        .current_dir(directory.path())
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = Vec::new();
+    let result = drive(&mut child, std::iter::empty(), &mut || Ok(()), |line| {
+        lines.push(line.to_vec());
+        Ok(())
+    });
+    assert!(result.is_ok());
+    assert_eq!(lines, vec![b"complete".to_vec()]);
+    cleanup(&mut child, signal_history_group).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(matches!(
+        waitid(WaitId::Pid(pid(&child).unwrap()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG),
+        Err(Errno::CHILD)
+    ));
+}
+
+#[test]
+fn aborted_group_permission_failure_is_preserved_after_direct_child_reap() {
+    let (_directory, executable) = program("exec sleep 30");
+    let mut child = Command::new(executable).process_group(0).spawn().unwrap();
+    let expected = pid(&child).unwrap();
+    let signalled = std::cell::Cell::new(false);
+    let result = cleanup(&mut child, |group| {
+        assert_eq!(group, expected);
+        signalled.set(true);
+        Err(fault(Errno::PERM))
+    });
+    assert!(signalled.get());
+    assert!(matches!(result, Err(Error::Git { operation: OPERATION, detail })
+        if detail.contains("history process cleanup") && detail.contains("Operation not permitted")));
+    assert!(!child.wait().unwrap().success());
+    assert!(matches!(
+        waitid(WaitId::Pid(expected), WaitIdOptions::EXITED | WaitIdOptions::NOHANG),
+        Err(Errno::CHILD)
+    ));
+}
+
+#[test]
 fn graph_eligibility_keeps_shallow_and_graft_reads_on_raw_path() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
@@ -149,6 +196,58 @@ fn graph_eligibility_keeps_shallow_and_graft_reads_on_raw_path() {
     std::fs::create_dir_all(repo.path().join("info")).unwrap();
     std::fs::write(repo.path().join("info/grafts"), ID).unwrap();
     assert!(!eligible(&repo, false).unwrap());
+}
+
+#[test]
+fn group_membership_requires_exactly_the_retained_leader() {
+    let group = Pid::from_raw(123).unwrap();
+    let mut observed = 0;
+    for (bytes, members, expected) in [
+        (-1, [123, 0], false),
+        (0, [123, 0], false),
+        (1, [123, 0], false),
+        (4, [124, 0], false),
+        (8, [123, 124], false),
+        (4, [123, 0], true),
+    ] {
+        assert_eq!(sole_retained_member(group, bytes, &members), expected);
+        observed += 1;
+    }
+    assert_eq!(observed, 6);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn exited_leader_with_closed_pipe_descendant_still_cleans_the_group() {
+    let (directory, executable) = program("sleep 30 </dev/null >/dev/null 2>&1 & echo $!");
+    let mut child = Command::new(executable)
+        .current_dir(directory.path())
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut descendants = Vec::new();
+    drive(&mut child, std::iter::empty(), &mut || Ok(()), |line| {
+        let raw = std::str::from_utf8(line).map_err(fault)?.parse::<i32>().map_err(fault)?;
+        descendants.push(Pid::from_raw(raw).ok_or_else(|| invalid("invalid fixture PID"))?);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(descendants.len(), 1);
+    assert!(!retained_zombie_only(pid(&child).unwrap()).unwrap());
+    cleanup(&mut child, signal_history_group).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match rustix::process::test_kill_process(descendants[0]) {
+            Err(Errno::SRCH) => break,
+            Ok(()) | Err(Errno::PERM) if Instant::now() < deadline => {
+                std::thread::sleep(POLL);
+            }
+            other => panic!("closed-pipe descendant survived cleanup: {other:?}"),
+        }
+    }
 }
 
 #[test]

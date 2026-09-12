@@ -555,7 +555,7 @@ describe('GcRepositoryView', () => {
 
   it('preserves selected commit, file and graph search when returning from settings', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ commitGraph: [childCommit], selectedSha: childCommit.sha, commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], selectedSha: childCommit.sha, commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
     await nextTick()
     await wrapper.get('.repo-viewbar input[type="search"]').setValue('credential')
     expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(true)

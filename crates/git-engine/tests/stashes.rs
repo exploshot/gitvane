@@ -15,6 +15,10 @@ const UNTRACKED_BODY: &str = "untracked\n";
 const STASH_BODY: &str = "stash content\n";
 const WORKTREE_BODY: &str = "worktree content\n";
 const NO_CONFIG_SEARCH_PATH: &str = "";
+const MERGE_BASE_BODY: &str = "line one\nline two\nline three\n";
+const STASH_LINE_BODY: &str = "stash line one\nline two\nline three\n";
+const HEAD_LINE_BODY: &str = "head line one\nline two\nline three\n";
+const CONFLICT_MARKER: &str = "<<<<<<<";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -44,6 +48,13 @@ fn commit(repository: &Repository, message: &str) -> git2::Oid {
     };
     let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
     repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
+}
+
+fn commit_readme_change(fixture: &Fixture, message: &str) {
+    let mut index = fixture.repository.index().unwrap();
+    index.add_path(Path::new(README_FILE)).unwrap();
+    index.write().unwrap();
+    commit(&fixture.repository, message);
 }
 
 fn write_file(root: &Path, relative: &str, body: &str) {
@@ -112,16 +123,23 @@ fn save_request() -> StashSaveRequest {
 #[test]
 fn save_stash_lists_the_new_entry() {
     let fixture = Fixture::new();
+    let head_before = fixture.head_oid();
     fixture.overwrite_readme(STASH_BODY);
 
     let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
     assert_eq!(entry.index, 0);
     assert!(entry.branch_name.is_some(), "expected a branch name derived from the stash message");
+    assert_eq!(
+        entry.parent_oid,
+        head_before.to_string(),
+        "stash parent_oid must be the pre-stash HEAD"
+    );
     assert_eq!(fixture.read_readme(), README_BODY, "working tree must revert to HEAD after stash");
 
     let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
     assert_eq!(listing.entries.len(), 1);
     assert_eq!(listing.entries[0].oid, entry.oid);
+    assert_eq!(listing.entries[0].parent_oid, entry.parent_oid);
 }
 
 #[test]
@@ -269,4 +287,74 @@ fn apply_stash_conflict_leaves_head_and_worktree_unchanged() {
 
     let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
     assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
+}
+
+#[test]
+fn apply_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(MERGE_BASE_BODY);
+    commit_readme_change(&fixture, "multi-line base");
+
+    fixture.overwrite_readme(STASH_LINE_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    fixture.overwrite_readme(HEAD_LINE_BODY);
+    commit_readme_change(&fixture, "advance head");
+
+    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert!(paths.iter().any(|path| path == README_FILE), "paths were {paths:?}");
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
+
+    let worktree = fixture.read_readme();
+    assert!(
+        worktree.contains(CONFLICT_MARKER),
+        "worktree must carry conflict markers, got {worktree:?}"
+    );
+}
+
+#[test]
+fn pop_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(MERGE_BASE_BODY);
+    commit_readme_change(&fixture, "multi-line base");
+
+    fixture.overwrite_readme(STASH_LINE_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+
+    fixture.overwrite_readme(HEAD_LINE_BODY);
+    commit_readme_change(&fixture, "advance head");
+
+    let request = StashPopRequest { index: 0, oid: entry.oid, reinstate_index: false };
+    let error = git_engine::pop_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    match error {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::ConflictsOnApply { paths },
+            ..
+        } => {
+            assert!(paths.iter().any(|path| path == README_FILE), "paths were {paths:?}");
+        }
+        other => panic!("expected ConflictsOnApply, got {other:?}"),
+    }
+
+    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
+    assert_eq!(listing.entries.len(), 1, "a conflicted pop must retain the stash entry");
+
+    let worktree = fixture.read_readme();
+    assert!(
+        worktree.contains(CONFLICT_MARKER),
+        "worktree must carry conflict markers, got {worktree:?}"
+    );
 }

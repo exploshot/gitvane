@@ -4,6 +4,7 @@ pub struct StashEntry {
     pub index: usize,
     pub message: String,
     pub oid: String,
+    pub parent_oid: String,
     pub branch_name: Option<String>,
     pub created_at: Option<i64>,
 }

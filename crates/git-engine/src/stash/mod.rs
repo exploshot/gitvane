@@ -2,7 +2,7 @@ mod mutation;
 
 pub use mutation::{apply_stash, drop_stash, pop_stash, save_stash};
 
-use git2::ErrorCode;
+use git2::{ErrorCode, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{StashEntry, StashListing};
 
@@ -22,25 +22,38 @@ pub fn list_stashes(repo_path: &str) -> Result<StashListing, Error> {
         Err(err) => return Err(git_err(STASH_LIST_OPERATION, err)),
     };
 
-    let mut entries = Vec::new();
+    let mut raw_entries: Vec<(usize, String, Oid)> = Vec::new();
     repository
         .stash_foreach(|index, message, oid| {
-            let created_at = reflog
-                .as_ref()
-                .and_then(|log| log.get(index))
-                .map(|entry| entry.committer().when().seconds());
-            entries.push(StashEntry {
-                index,
-                message: message.to_string(),
-                oid: oid.to_string(),
-                branch_name: branch_name_from_message(message),
-                created_at,
-            });
+            raw_entries.push((index, message.to_string(), *oid));
             true
         })
         .map_err(|err| git_err(STASH_LIST_OPERATION, err))?;
 
+    let mut entries = Vec::with_capacity(raw_entries.len());
+    for (index, message, oid) in raw_entries {
+        let created_at = reflog
+            .as_ref()
+            .and_then(|log| log.get(index))
+            .map(|entry| entry.committer().when().seconds());
+        let parent_oid = stash_parent_oid(&repository, oid)?;
+        entries.push(StashEntry {
+            index,
+            oid: oid.to_string(),
+            parent_oid,
+            branch_name: branch_name_from_message(&message),
+            message,
+            created_at,
+        });
+    }
+
     Ok(StashListing { entries })
+}
+
+fn stash_parent_oid(repository: &Repository, oid: Oid) -> Result<String, Error> {
+    let commit = repository.find_commit(oid).map_err(|err| git_err(STASH_LIST_OPERATION, err))?;
+    let parent_oid = commit.parent_id(0).map_err(|err| git_err(STASH_LIST_OPERATION, err))?;
+    Ok(parent_oid.to_string())
 }
 
 fn branch_name_from_message(message: &str) -> Option<String> {

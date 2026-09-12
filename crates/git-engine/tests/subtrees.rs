@@ -944,7 +944,7 @@ fn concurrent_add_subtree_across_linked_worktrees_does_not_race_on_fetch_ref() {
         .repository
         .references_glob("refs/gitvane/subtree-fetch/*")
         .unwrap()
-        .filter_map(|reference| reference.ok().and_then(|r| r.name().map(str::to_string)))
+        .filter_map(|reference| reference.ok().and_then(|r| r.name().ok().map(str::to_string)))
         .collect();
     assert!(
         leftover_refs.is_empty(),

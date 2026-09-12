@@ -45,15 +45,12 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
 pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
     require_stash_entry(APPLY_OPERATION, &mut repository, request.index, &request.oid)?;
-    let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
-    let mut options = apply_options(Rc::clone(&conflicts), request.reinstate_index);
-    match repository.stash_apply(request.index, Some(&mut options)) {
-        Ok(()) => {}
-        Err(err) if err.code() == ErrorCode::Conflict => {
-            return Err(conflict_refusal(APPLY_OPERATION, &conflicts));
-        }
-        Err(err) => return Err(git_err(APPLY_OPERATION, err)),
-    }
+    apply_without_conflict(
+        APPLY_OPERATION,
+        &mut repository,
+        request.index,
+        request.reinstate_index,
+    )?;
     drop(repository);
     crate::stash::list_stashes(repo_path)
 }
@@ -61,17 +58,52 @@ pub fn apply_stash(repo_path: &str, request: &StashApplyRequest) -> Result<Stash
 pub fn pop_stash(repo_path: &str, request: &StashPopRequest) -> Result<StashListing, Error> {
     let mut repository = open_repository(repo_path)?;
     require_stash_entry(POP_OPERATION, &mut repository, request.index, &request.oid)?;
-    let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
-    let mut options = apply_options(Rc::clone(&conflicts), request.reinstate_index);
-    match repository.stash_pop(request.index, Some(&mut options)) {
-        Ok(()) => {}
-        Err(err) if err.code() == ErrorCode::Conflict => {
-            return Err(conflict_refusal(POP_OPERATION, &conflicts));
-        }
-        Err(err) => return Err(git_err(POP_OPERATION, err)),
-    }
+    apply_without_conflict(POP_OPERATION, &mut repository, request.index, request.reinstate_index)?;
+    repository.stash_drop(request.index).map_err(|err| git_err(POP_OPERATION, err))?;
     drop(repository);
     crate::stash::list_stashes(repo_path)
+}
+
+fn apply_without_conflict(
+    operation: &'static str,
+    repository: &mut Repository,
+    index: usize,
+    reinstate_index: bool,
+) -> Result<(), Error> {
+    let conflicts = Rc::new(RefCell::new(BTreeSet::new()));
+    let mut options = apply_options(Rc::clone(&conflicts), reinstate_index);
+    match repository.stash_apply(index, Some(&mut options)) {
+        Ok(()) => {}
+        Err(err) if err.code() == ErrorCode::Conflict => {
+            return Err(conflict_refusal(operation, conflicts.borrow().clone()));
+        }
+        Err(err) => return Err(git_err(operation, err)),
+    }
+    let index_conflicts = conflicts_from_index(operation, repository)?;
+    if !index_conflicts.is_empty() {
+        return Err(conflict_refusal(operation, index_conflicts));
+    }
+    Ok(())
+}
+
+fn conflicts_from_index(
+    operation: &'static str,
+    repository: &Repository,
+) -> Result<BTreeSet<String>, Error> {
+    let index = repository.index().map_err(|err| git_err(operation, err))?;
+    if !index.has_conflicts() {
+        return Ok(BTreeSet::new());
+    }
+    let mut paths = BTreeSet::new();
+    for conflict in index.conflicts().map_err(|err| git_err(operation, err))? {
+        let conflict = conflict.map_err(|err| git_err(operation, err))?;
+        for entry in [conflict.ancestor, conflict.our, conflict.their].into_iter().flatten() {
+            if let Ok(path) = std::str::from_utf8(&entry.path) {
+                paths.insert(path.to_string());
+            }
+        }
+    }
+    Ok(paths)
 }
 
 pub fn drop_stash(repo_path: &str, request: &StashDropRequest) -> Result<StashListing, Error> {
@@ -86,8 +118,7 @@ fn refused(operation: &'static str, reason: StashMutationRefusal) -> Error {
     Error::StashMutationRefused { operation, reason }
 }
 
-fn conflict_refusal(operation: &'static str, conflicts: &Rc<RefCell<BTreeSet<String>>>) -> Error {
-    let paths = conflicts.borrow().iter().cloned().collect();
+fn conflict_refusal(operation: &'static str, paths: BTreeSet<String>) -> Error {
     refused(operation, StashMutationRefusal::ConflictsOnApply { paths })
 }
 

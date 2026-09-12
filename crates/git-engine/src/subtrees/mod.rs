@@ -43,13 +43,8 @@ where
     walk.push(head_oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
 
     let mut entries: BTreeMap<String, SubtreeEntry> = BTreeMap::new();
-    let mut visited = 0usize;
-    for step in walk {
+    for step in walk.take(MAX_SUBTREE_WALK_COMMITS) {
         checkpoint()?;
-        if visited >= MAX_SUBTREE_WALK_COMMITS {
-            break;
-        }
-        visited += 1;
         let oid = step.map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let commit =
             repository.find_commit(oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;

@@ -145,7 +145,9 @@ gate-lock-acquire:
 	@waited=0; \
 	until mkdir "$(GATE_LOCK)" 2>/dev/null; do \
 		if [ "$$waited" -ge "$(TE_GATE_LOCK_WAIT)" ]; then \
-			echo "gate-lock: busy after $${waited}s, not retrying" >&2; \
+			echo "gate-lock: another build/verification owns the lock at $(GATE_LOCK) (busy after $${waited}s, not retrying)" >&2; \
+			echo "gate-lock: to wait for it, retry with: TE_GATE_LOCK_WAIT=1800 make $(if $(MAKECMDGOALS),$(MAKECMDGOALS),daemon-bundle)" >&2; \
+			echo "gate-lock: do not delete an active lock" >&2; \
 			exit 17; \
 		fi; \
 		sleep 1; waited=$$((waited + 1)); \

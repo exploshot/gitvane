@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tomllib
+import time
 
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
@@ -273,6 +274,13 @@ def clean_selection(arguments):
     return selectors, scope
 
 def compile_snapshot(arguments):
+    started = time.monotonic()
+
+    def trace(event, **fields):
+        print('cargo snapshot: ' + json.dumps({
+            'event': event, 'elapsed_s': round(time.monotonic() - started, 3), **fields,
+        }, sort_keys=True), file=sys.stderr, flush=True)
+
     if not arguments:
         raise ValueError('cargo snapshot requires a Cargo command')
     selectors, scope = clean_selection(arguments)
@@ -283,8 +291,10 @@ def compile_snapshot(arguments):
     target = requested.resolve()
     validate_owned_target(root, target)
     target.mkdir(parents=True, exist_ok=True)
+    trace('lock_wait', scope=hashlib.sha256(scope.encode()).hexdigest()[:12])
     with (target / LOCK).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        trace('lock_acquired')
         initialize_cache_tag(target)
         (target / LEGACY_MARKER).unlink(missing_ok=True)
         # NGG-265
@@ -304,6 +314,7 @@ def compile_snapshot(arguments):
         else:
             recorded_marker = {}
 
+        trace('cache_state', marker_present=raw_marker is not None, journal_present=raw_journal is not None)
         if journal_data is not None:
             last_success = dict(journal_data['last_success'])
             attempted_packages = dict(journal_data['attempted_packages'])
@@ -325,9 +336,13 @@ def compile_snapshot(arguments):
             })
             marker.unlink(missing_ok=True)
 
+        trace('global_hash_start')
         current = source_digest(root)
+        trace('global_hash_done', source=current[:12])
         previous_success = last_success.get(scope, {})
         source_changed = (previous_success.get('source') != current)
+        previous_source = previous_success.get('source')
+        trace('scope_state', previous_source=previous_source[:12] if previous_source else None, source_changed=source_changed)
 
         current_configuration, current_env_target, _, _ = parse_scope_selectors(scope)
 
@@ -335,9 +350,11 @@ def compile_snapshot(arguments):
 
         needs_clean = source_changed or bool(prior_dirty)
 
+        trace('metadata_start')
         metadata = json.loads(subprocess.check_output([
             'cargo', 'metadata', '--locked', '--format-version', '1',
         ], text=True))
+        trace('metadata_done')
         workspace_members = set(metadata['workspace_members'])
         local_packages = [package for package in metadata['packages'] if package['source'] is None]
         if not local_packages:
@@ -347,6 +364,7 @@ def compile_snapshot(arguments):
             f"{p['name']}@{p['version']}" for p in local_packages if p['id'] in workspace_members
         ])
 
+        trace('package_hash_start', packages=len(local_packages))
         current_package_digests = {}
         for package in local_packages:
             spec = f"{package['name']}@{package['version']}"
@@ -354,7 +372,9 @@ def compile_snapshot(arguments):
             content = source_digest(root, [directory.relative_to(root).as_posix()])
             current_package_digests[spec] = content
 
+        trace('package_hash_done', packages=len(current_package_digests))
         previous_packages = dict(previous_success.get('packages', {}))
+        clean_reasons = {}
         changed_packages = []
         for package in local_packages:
             spec = f"{package['name']}@{package['version']}"
@@ -372,6 +392,8 @@ def compile_snapshot(arguments):
                     prev_content = attempted_packages[spec]
             if prev_content != content:
                 changed_packages.append(spec)
+                clean_reasons[spec] = ['missing' if prev_content is None else 'changed']
+            trace('package_digest', package=spec, current=content[:12], previous=prev_content[:12] if prev_content else None)
 
         attempted_packages.update(current_package_digests)
 
@@ -381,15 +403,19 @@ def compile_snapshot(arguments):
             for dirty_spec in prior_dirty:
                 if any(f"{p['name']}@{p['version']}" == dirty_spec for p in local_packages):
                     dirty_to_clean.add(dirty_spec)
+                    clean_reasons.setdefault(dirty_spec, []).append('prior_dirty')
 
             if not dirty_to_clean:
                 packages_to_clean = list(workspace_specs)
+                for spec in packages_to_clean:
+                    clean_reasons[spec] = ['workspace_source_change']
             else:
                 packages_to_clean = sorted(dirty_to_clean)
 
             if not packages_to_clean:
                 raise ValueError('cargo metadata contains no local packages to invalidate')
 
+        trace('clean_selection', needed=needs_clean, packages={spec: clean_reasons[spec] for spec in packages_to_clean})
         attempt_dirty = sorted(set(packages_to_clean) | set(workspace_specs))
         dirty_by_scope[scope] = attempt_dirty
 
@@ -404,9 +430,13 @@ def compile_snapshot(arguments):
             clean = ['cargo', 'clean', '--target-dir', str(target), *selectors]
             for package in packages_to_clean:
                 clean.extend(['-p', package])
+            trace('cleanup_start')
             subprocess.run(clean, check=True)
+            trace('cleanup_done')
 
+        trace('cargo_start', command=arguments[0])
         subprocess.run(['cargo', *arguments], check=True)
+        trace('cargo_done', command=arguments[0])
 
         dirty_by_scope = {k: v for k, v in dirty_by_scope.items() if not scope_covers(scope, k)}
 

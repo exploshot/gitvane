@@ -110,6 +110,38 @@ class CargoSnapshotTests(unittest.TestCase):
     def clean_count(self):
         return sum(call[0] == 'clean' for call in self.calls())
 
+    def test_diagnostics_explain_invalidation_without_exposing_configuration(self):
+        private_value = 'fixture-private-value-never-log'
+        config_home = Path(self.env['CARGO_HOME'])
+        config_home.mkdir()
+        (config_home / 'config.toml').write_text(f'[env]\nPRIVATE_FIXTURE = "{private_value}"\n')
+
+        def observed_run():
+            result = subprocess.run([sys.executable, str(SCRIPT), 'check', '--workspace'],
+                                    cwd=self.root, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(private_value, result.stdout + result.stderr)
+            events = [json.loads(line.removeprefix('cargo snapshot: '))
+                      for line in result.stderr.splitlines() if line.startswith('cargo snapshot: {')]
+            self.assertGreaterEqual(len(events), 10)
+            elapsed = [event['elapsed_s'] for event in events]
+            self.assertEqual(elapsed, sorted(elapsed))
+            return {event['event']: event for event in events}
+
+        initial = observed_run()
+        self.assertEqual(initial['clean_selection']['packages']['vendor@1.0.0'], ['missing'])
+        self.assertIn('cleanup_done', initial)
+        self.assertIn('cargo_done', initial)
+        unchanged = observed_run()
+        self.assertFalse(unchanged['clean_selection']['needed'])
+        self.assertNotIn('cleanup_start', unchanged)
+        self.assertEqual(self.clean_count(), 1)
+        self.source.write_text('changed source without vendor edits')
+        changed = observed_run()
+        self.assertEqual(changed['clean_selection']['packages'], {'shared-types@1.0.0': ['changed']})
+        self.assertEqual(self.clean_count(), 2)
+        self.assertEqual((self.root / 'target' / 'artifact').read_text(), 'changed source without vendor edits')
+
     def test_older_mtime_source_changes_and_reverts_invalidate_shared_contracts(self):
         self.run_cargo()
         self.source.write_text('version B')

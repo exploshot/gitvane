@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 
 import { SHELL_COPY } from '@/constants/copy'
-import { STASH_COPY, STASH_ENTRY_MOVED_MESSAGE_FRAGMENT, STASH_FIRST_JOB_SEQUENCE, STASH_JOB_SEQUENCE_STEP, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
+import { STASH_COPY, STASH_FIRST_JOB_SEQUENCE, STASH_JOB_SEQUENCE_STEP, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
 import { useRepositoryStore } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
@@ -28,9 +28,9 @@ function rejectedIpcError(reason: unknown): IpcError {
   return { code: 'ipc', message: SHELL_COPY.ipcFailed }
 }
 
-// see NGG-307: typed discriminant would replace this message match.
+// see NGG-307, NGG-296
 function isEntryMovedRefusal(error: IpcError): boolean {
-  return error.message.includes(STASH_ENTRY_MOVED_MESSAGE_FRAGMENT)
+  return error.refusal?.kind === 'stash' && error.refusal.reason === 'entryMoved'
 }
 
 interface StashStoreState {

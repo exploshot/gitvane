@@ -25,6 +25,4 @@ export const STASH_LIST_JOB_PREFIX = 'stash-list-'
 export const STASH_FIRST_JOB_SEQUENCE = 0
 export const STASH_JOB_SEQUENCE_STEP = 1
 
-// see NGG-296: best-effort match on StashMutationRefusal::EntryMoved's
-// Display text; IpcErrorCode has no discriminant for stash refusals.
-export const STASH_ENTRY_MOVED_MESSAGE_FRAGMENT = 'moved: expected'
+// see NGG-296: identity refusals are handled in the stash store.

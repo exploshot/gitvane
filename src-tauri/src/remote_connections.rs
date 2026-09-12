@@ -580,6 +580,7 @@ fn ipc_error(error: ConnectError) -> IpcError {
             message: other.to_string(),
             remote_connect,
             remote_clone: None,
+            refusal: None,
         },
     }
 }
@@ -664,6 +665,7 @@ fn ssh_config_ipc_error(error: SshConfigError) -> IpcError {
         message: error.to_string(),
         remote_connect: None,
         remote_clone: None,
+        refusal: None,
     }
 }
 
@@ -677,6 +679,7 @@ pub async fn list_ssh_config_hosts() -> Result<SshConfigHosts, IpcError> {
             message: "ssh config listing task failed".to_owned(),
             remote_connect: None,
             remote_clone: None,
+            refusal: None,
         })?
         .map_err(ssh_config_ipc_error)
 }
@@ -732,6 +735,7 @@ fn ssh_directory_ipc_error(request: &RemoteDirectoryRequest, error: SshDirectory
         message: remote_directory_message(request, &error),
         remote_connect: None,
         remote_clone: None,
+        refusal: None,
     }
 }
 
@@ -804,6 +808,7 @@ fn host_specs_ipc_error(request: &RemoteHostSpecsRequest, error: SshHostSpecsErr
         message: remote_host_specs_message(request, &error),
         remote_connect: None,
         remote_clone: None,
+        refusal: None,
     }
 }
 
@@ -846,6 +851,7 @@ fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
         message: failure.error.message.as_str().to_owned(),
         remote_connect: None,
         remote_clone: None,
+        refusal: None,
     }
 }
 

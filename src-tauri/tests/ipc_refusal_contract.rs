@@ -1,0 +1,283 @@
+use ngg::error::{IpcError, IpcErrorCode};
+use serde_json::json;
+use shared_errors::{Error, StashMutationRefusal};
+use specta_typescript::{BigIntExportBehavior, Typescript};
+
+fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
+    let message = error.to_string();
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, code);
+    assert_eq!(
+        serde_json::to_value(ipc).unwrap(),
+        json!({
+            "code": code,
+            "message": message,
+            "refusal": { "kind": family, "reason": reason },
+        })
+    );
+}
+
+fn source_variant_count(source: &str, name: &str) -> usize {
+    let parsed = syn::parse_file(source).expect("valid shared-errors source");
+    let refusal = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == name => Some(item),
+            _ => None,
+        })
+        .expect("requested refusal enum exists");
+    let count = refusal.variants.len();
+    assert!(count > 0, "empty refusal enum: {name}");
+    count
+}
+
+#[test]
+fn stash_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::StashMutationRefusal as Reason;
+    let cases = [
+        (Reason::NoLocalChanges, "noLocalChanges"),
+        (Reason::IndexOutOfRange { index: 2, count: 1 }, "indexOutOfRange"),
+        (Reason::ConflictsOnApply { paths: vec!["private/path".into()] }, "conflictsOnApply"),
+        (Reason::MissingIdentity, "missingIdentity"),
+        (
+            Reason::EntryMoved {
+                index: 0,
+                expected_oid: "private-old-oid".into(),
+                actual_oid: "private-new-oid".into(),
+            },
+            "entryMoved",
+        ),
+    ];
+    assert_eq!(
+        cases.len(),
+        source_variant_count(
+            include_str!("../../crates/shared-errors/src/stash.rs"),
+            "StashMutationRefusal"
+        )
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::StashMutationRefused { operation: "apply_stash", reason },
+            IpcErrorCode::Unknown,
+            "stash",
+            wire_reason,
+        );
+    }
+}
+
+#[test]
+fn submodule_url_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::SubmoduleUrlRefusal as Reason;
+    let cases = [
+        (Reason::Missing, "missing"),
+        (Reason::Rejected, "rejected"),
+        (Reason::UnsupportedForm, "unsupportedForm"),
+    ];
+    assert_eq!(
+        cases.len(),
+        source_variant_count(
+            include_str!("../../crates/shared-errors/src/submodule.rs"),
+            "SubmoduleUrlRefusal"
+        )
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::SubmoduleUrlUnusable {
+                operation: "init_submodule",
+                path: "private/path".into(),
+                reason,
+            },
+            IpcErrorCode::Unknown,
+            "submoduleUrl",
+            wire_reason,
+        );
+    }
+}
+
+#[test]
+fn submodule_removal_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::SubmoduleRemovalRefusal as Reason;
+    let cases = [(Reason::GitmodulesSectionMissing, "gitmodulesSectionMissing")];
+    assert_eq!(
+        cases.len(),
+        source_variant_count(
+            include_str!("../../crates/shared-errors/src/submodule.rs"),
+            "SubmoduleRemovalRefusal"
+        )
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::SubmoduleRemovalRefused { path: "private/path".into(), reason },
+            IpcErrorCode::Unknown,
+            "submoduleRemoval",
+            wire_reason,
+        );
+    }
+}
+
+#[test]
+fn subtree_mutation_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::SubtreeMutationRefusal as Reason;
+    let cases = [
+        (Reason::PrefixAbsolute, "prefixAbsolute"),
+        (Reason::PrefixEscapesRoot, "prefixEscapesRoot"),
+        (Reason::PrefixAlreadyExists, "prefixAlreadyExists"),
+        (Reason::PrefixIsSubmodule, "prefixIsSubmodule"),
+        (Reason::PrefixTrailingSlash, "prefixTrailingSlash"),
+        (Reason::PrefixContainsBackslash, "prefixContainsBackslash"),
+        (Reason::PrefixNegatesPathspec, "prefixNegatesPathspec"),
+        (Reason::PrefixComponentIsSymlink, "prefixComponentIsSymlink"),
+        (Reason::WorkingTreeUnavailable, "workingTreeUnavailable"),
+        (Reason::UrlRejected, "urlRejected"),
+        (Reason::UrlUnsupportedForm, "urlUnsupportedForm"),
+        (Reason::RefInvalid, "refInvalid"),
+        (Reason::UnbornHead, "unbornHead"),
+        (Reason::OperationInProgress, "operationInProgress"),
+        (Reason::DirtyWorktree, "dirtyWorktree"),
+        (Reason::NoPriorSubtree, "noPriorSubtree"),
+        (Reason::MissingIdentity, "missingIdentity"),
+        (Reason::SplitCommitMissing, "splitCommitMissing"),
+        (Reason::GitmodulesUnreadable, "gitmodulesUnreadable"),
+    ];
+    assert_eq!(
+        cases.len(),
+        source_variant_count(
+            include_str!("../../crates/shared-errors/src/subtree.rs"),
+            "SubtreeMutationRefusal"
+        )
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::SubtreeMutationRefused {
+                operation: "add_subtree",
+                prefix: "vendor/lib".into(),
+                reason,
+            },
+            IpcErrorCode::Unknown,
+            "subtreeMutation",
+            wire_reason,
+        );
+    }
+}
+
+#[test]
+fn subtree_trailer_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::SubtreeTrailerRejection as Reason;
+    let cases = [
+        (Reason::PrefixEmpty, "prefixEmpty"),
+        (Reason::PrefixAbsolute, "prefixAbsolute"),
+        (Reason::PrefixEscapesRoot, "prefixEscapesRoot"),
+        (Reason::SplitCommitInvalid, "splitCommitInvalid"),
+        (Reason::MainlineCommitInvalid, "mainlineCommitInvalid"),
+        (Reason::DirNotUtf8, "dirNotUtf8"),
+        (Reason::RemoteInvalid, "remoteInvalid"),
+    ];
+    assert_eq!(
+        cases.len(),
+        source_variant_count(
+            include_str!("../../crates/shared-errors/src/subtree.rs"),
+            "SubtreeTrailerRejection"
+        )
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::SubtreeTrailerMalformed { commit_oid: "private-oid".into(), reason },
+            IpcErrorCode::Unknown,
+            "subtreeTrailer",
+            wire_reason,
+        );
+    }
+}
+
+#[test]
+fn worktree_refusals_preserve_existing_codes_without_serializing_owner_details() {
+    assert_mapping(
+        Error::WorktreeLockRefused {
+            worktree_path: "private/path".into(),
+            detail: "private detail".into(),
+        },
+        IpcErrorCode::WorktreeLockRefused,
+        "worktree",
+        "lockRefused",
+    );
+    assert_mapping(
+        Error::WorktreeLockedByAgent { worktree_path: "private/path".into() },
+        IpcErrorCode::WorktreeLockedByAgent,
+        "worktree",
+        "lockedByAgent",
+    );
+    assert_mapping(
+        Error::WorktreeOccupiedByAgent {
+            worktree_path: "private/path".into(),
+            owner: "private owner".into(),
+            task_id: "private task".into(),
+        },
+        IpcErrorCode::WorktreeOccupiedByAgent,
+        "worktree",
+        "occupiedByAgent",
+    );
+}
+
+#[test]
+fn unrelated_errors_and_rollback_wrappers_do_not_claim_a_direct_refusal() {
+    let ordinary = IpcError::from(Error::Validation { reason: "invalid fixture".into() });
+    assert_eq!(
+        serde_json::to_value(ordinary).unwrap(),
+        json!({
+            "code": "validation", "message": "validation rejected input: invalid fixture"
+        })
+    );
+    let wrapped = Error::SubtreeRollbackFailed {
+        operation: "add_subtree",
+        prefix: "vendor/lib".into(),
+        original: Box::new(Error::SubtreeMutationRefused {
+            operation: "add_subtree",
+            prefix: "vendor/lib".into(),
+            reason: shared_errors::SubtreeMutationRefusal::DirtyWorktree,
+        }),
+        rollback_detail: "rollback fixture failure".into(),
+    };
+    let message = wrapped.to_string();
+    assert_eq!(
+        serde_json::to_value(IpcError::from(wrapped)).unwrap(),
+        json!({
+            "code": "unknown", "message": message
+        })
+    );
+}
+
+#[test]
+fn entry_moved_wire_shape_is_stable_when_diagnostic_details_change() {
+    for index in [0, 7] {
+        let error = Error::StashMutationRefused {
+            operation: "pop_stash",
+            reason: StashMutationRefusal::EntryMoved {
+                index,
+                expected_oid: format!("old-{index}"),
+                actual_oid: format!("new-{index}"),
+            },
+        };
+        let refusal = serde_json::to_value(IpcError::from(error)).unwrap()["refusal"].clone();
+        assert_eq!(refusal, json!({ "kind": "stash", "reason": "entryMoved" }));
+    }
+}
+
+#[test]
+fn generated_ipc_error_exposes_optional_typed_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("bindings.ts");
+    ngg::specta_builder()
+        .export(Typescript::default().bigint(BigIntExportBehavior::Number), &output)
+        .unwrap();
+    let bindings = std::fs::read_to_string(output).unwrap();
+    let declaration =
+        bindings.lines().find(|line| line.starts_with("export type IpcError = ")).unwrap();
+    assert!(declaration.contains("refusal?: IpcRefusal | null"), "{declaration}");
+    let refusal =
+        bindings.lines().find(|line| line.starts_with("export type IpcRefusal = ")).unwrap();
+    assert!(refusal.contains("kind: \"stash\"; reason: IpcStashRefusal"), "{refusal}");
+    let stash =
+        bindings.lines().find(|line| line.starts_with("export type IpcStashRefusal = ")).unwrap();
+    assert!(stash.contains("\"entryMoved\""), "{stash}");
+}

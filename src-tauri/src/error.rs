@@ -1,3 +1,6 @@
+pub mod refusal;
+
+use refusal::IpcRefusal;
 use serde::Serialize;
 use specta::Type;
 
@@ -72,6 +75,8 @@ pub struct IpcError {
     pub code: IpcErrorCode,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<IpcRefusal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
@@ -80,6 +85,7 @@ pub struct IpcError {
 impl From<shared_errors::Error> for IpcError {
     fn from(err: shared_errors::Error) -> Self {
         let message = err.to_string();
+        let refusal = refusal::refusal(&err);
         let remote_clone = match &err {
             shared_errors::Error::RemoteClone { reason } => {
                 Some(shared_types::remote_clone::RemoteCloneFailure::from_reason(*reason))
@@ -170,6 +176,6 @@ impl From<shared_errors::Error> for IpcError {
             shared_errors::Error::SubtreeMergeConflict { .. } => IpcErrorCode::Conflict,
             _ => IpcErrorCode::Unknown,
         };
-        Self { code, message, remote_connect: None, remote_clone }
+        Self { code, message, refusal, remote_connect: None, remote_clone }
     }
 }

@@ -145,7 +145,7 @@ describe('useStashStore apply/pop/drop', () => {
   it('surfaces an EntryMoved refusal as the refresh-and-retry copy and reloads the listing', async () => {
     commands.applyStash.mockResolvedValue({
       status: 'error',
-      error: { code: 'unknown', message: 'stash apply refused: stash at index 0 moved: expected aaaa, found bbbb' },
+      error: { code: 'git', message: 'The stash identity changed.', refusal: { kind: 'stash', reason: 'entryMoved' } },
     })
     commands.listStashes.mockResolvedValue({ status: 'ok', data: listing([entry({ oid: 'b'.repeat(40) })]) })
     const store = useStashStore()
@@ -155,6 +155,15 @@ describe('useStashStore apply/pop/drop', () => {
     expect(commands.listStashes).toHaveBeenCalledTimes(1)
     expect(store.stateFor(REPO_PATH).entries).toEqual([entry({ oid: 'b'.repeat(40) })])
     expect(useRepositoryStore().refreshRepository).not.toHaveBeenCalled()
+  })
+
+  it('does not interpret message text as a stash identity refusal', async () => {
+    const message = 'moved: expected aaaa, found bbbb'
+    commands.dropStash.mockResolvedValue({ status: 'error', error: { code: 'git', message } })
+    const store = useStashStore()
+    expect(await store.drop(REPO_PATH, 0, entry().oid)).toBe(false)
+    expect(store.stateFor(REPO_PATH).mutationError?.message).toBe(message)
+    expect(commands.listStashes).not.toHaveBeenCalled()
   })
 
   it('surfaces a rejected mutation promise as a typed IpcError', async () => {

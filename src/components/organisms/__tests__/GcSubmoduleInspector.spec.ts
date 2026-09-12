@@ -65,6 +65,13 @@ function shownTooltip(): HTMLElement {
   return tooltip
 }
 
+// GcModal teleports to <body>, outside the mounted wrapper's element tree.
+function teleportedNode(name: string): HTMLElement {
+  const node = document.querySelector<HTMLElement>(`[data-ui="submodule-inspector.${name}"]`)
+  if (node === null) throw new Error(`Expected a visible ${name}`)
+  return node
+}
+
 describe('submodule inspector', () => {
   it('shows the declared metadata and both pins before a checkout is known', () => {
     const wrapper = render()
@@ -280,12 +287,11 @@ describe('submodule inspector', () => {
     await hook(wrapper, 'action-remove').trigger('click')
     expect(wrapper.emitted('remove')).toBeUndefined()
     await nextTick()
-    const cancel = wrapper.find('[data-ui="submodule-inspector.remove-confirm-cancel"]')
-    expect(cancel.exists()).toBe(true)
-    expect(wrapper.find('[data-ui="submodule-inspector.remove-confirm-body"]').text()).toBe(SUBMODULE_COPY.removeConfirmBody(PATH))
-    await cancel.trigger('click')
-    expect(wrapper.emitted('remove')).toBeUndefined()
+    const cancel = teleportedNode('remove-confirm-cancel')
+    expect(teleportedNode('remove-confirm-body').textContent).toBe(SUBMODULE_COPY.removeConfirmBody(PATH))
+    cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await nextTick()
+    expect(wrapper.emitted('remove')).toBeUndefined()
     expect(document.querySelector('[data-ui="submodule-inspector.remove-confirm-confirm"]')).toBeNull()
   })
 
@@ -293,8 +299,9 @@ describe('submodule inspector', () => {
     const wrapper = render()
     await hook(wrapper, 'action-remove').trigger('click')
     await nextTick()
-    const confirm = wrapper.find('[data-ui="submodule-inspector.remove-confirm-confirm"]')
-    await confirm.trigger('click')
+    const confirm = teleportedNode('remove-confirm-confirm')
+    confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
     expect(wrapper.emitted('remove')).toHaveLength(1)
   })
 

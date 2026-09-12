@@ -499,7 +499,7 @@ fn perform_fetch(
             }
             Err(err) => Err(git_err(operation, err)),
         },
-        Err(err) if timed_out.get() => {
+        Err(_) if timed_out.get() => {
             Err(Error::Validation { reason: FETCH_TIMED_OUT_REASON.to_string() })
         }
         Err(err) => Err(git_err(operation, err)),

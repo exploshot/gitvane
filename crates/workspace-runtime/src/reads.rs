@@ -156,7 +156,7 @@ impl ReadOperation {
             Self::WorktreeState { .. } => GitOperationKind::Read,
             Self::Submodules { .. } => GitOperationKind::Read,
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
-            Self::Subtrees { .. } => GitOperationKind::Read,
+            Self::Subtrees { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,

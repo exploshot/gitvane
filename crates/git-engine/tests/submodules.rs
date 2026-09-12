@@ -101,6 +101,18 @@ const USERINFO_MARKER: char = '@';
 const QUERY_MARKER: char = '?';
 const FRAGMENT_MARKER: char = '#';
 
+const NON_UTF8_CONFIG_SECTION: &[u8] = b"[submodule \"\xff\"]\n\turl = https://example.test/x\n";
+
+const ALPHA_DOTTED_NAME: &str = "alpha.child";
+const ALPHA_DOTTED_PATH: &str = "libs/alpha-child";
+
+const CRLF_QUOTED_NAME: &str = "qu\"ote";
+const CRLF_QUOTED_PATH: &str = "crlf-quoted";
+const CRLF_KEPT_NAME: &str = "kept";
+const CRLF_KEPT_PATH: &str = "crlf-kept";
+const CRLF_KEPT_URL: &str = "https://example.test/kept.git";
+const RAW_CRLF_GITMODULES: &str = "[submodule \"qu\\\"ote\"]\r\n\tpath = crlf-quoted\r\n\turl = https://example.test/quoted.git\r\n[submodule \"kept\"]\r\n\tpath = crlf-kept\r\n\turl = https://example.test/kept.git";
+
 static ISOLATE_CONFIG: Once = Once::new();
 const NO_CONFIG_SEARCH_PATH: &str = "";
 
@@ -1415,25 +1427,127 @@ fn update_submodule_to_recorded_commit_refuses_rejected_configured_url() {
 }
 
 #[test]
-fn remove_submodule_refuses_rejected_configured_url() {
+fn remove_submodule_succeeds_despite_rejected_configured_url() {
     let fixture = Fixture::new();
     fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, REJECTED_URL)]);
     fixture.stage_gitmodules();
     fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(203));
     fixture.commit_parent();
 
-    let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
-    assert!(
-        matches!(
-            result,
-            Err(Error::SubmoduleUrlUnusable { reason: SubmoduleUrlRefusal::UnsupportedForm, .. })
-        ),
-        "got {result:?}"
-    );
+    git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
     assert_url_key_absent(&fixture, ALPHA_NAME);
     let gitmodules_text =
         std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
-    assert!(gitmodules_text.contains(ALPHA_NAME));
+    assert!(!gitmodules_text.contains(ALPHA_NAME));
+}
+
+#[test]
+fn remove_submodule_fails_on_non_utf8_config_key() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+    fixture
+        .parent
+        .config()
+        .unwrap()
+        .set_str(&format!("submodule.{ALPHA_NAME}.url"), HTTPS_URL)
+        .unwrap();
+
+    let git_config_path = fixture.parent_path().join(GIT_MARKER).join(CONFIG_FILE);
+    let mut raw = std::fs::read(&git_config_path).unwrap();
+    raw.extend_from_slice(NON_UTF8_CONFIG_SECTION);
+    std::fs::write(&git_config_path, raw).unwrap();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(matches!(result, Err(Error::Git { .. })), "got {result:?}");
+}
+
+#[test]
+fn remove_submodule_config_cleanup_does_not_overmatch_dotted_name() {
+    let fixture = Fixture::new();
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[
+        declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL),
+        declaration(ALPHA_DOTTED_NAME, ALPHA_DOTTED_PATH, HTTPS_URL),
+    ]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.stage_gitlink(ALPHA_DOTTED_PATH, synthetic_oid(206));
+    fixture.commit_parent();
+    fixture
+        .parent
+        .config()
+        .unwrap()
+        .set_str(&format!("submodule.{ALPHA_NAME}.url"), HTTPS_URL)
+        .unwrap();
+    fixture
+        .parent
+        .config()
+        .unwrap()
+        .set_str(&format!("submodule.{ALPHA_DOTTED_NAME}.url"), HTTPS_URL)
+        .unwrap();
+
+    git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+
+    assert_url_key_absent(&fixture, ALPHA_NAME);
+    let dotted_url = fixture
+        .parent
+        .config()
+        .unwrap()
+        .get_string(&format!("submodule.{ALPHA_DOTTED_NAME}.url"))
+        .unwrap();
+    assert_eq!(dotted_url, HTTPS_URL);
+
+    let gitmodules_text =
+        std::fs::read_to_string(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    assert!(!gitmodules_text.contains(&format!("[submodule \"{ALPHA_NAME}\"]")));
+    assert!(gitmodules_text.contains(&format!("[submodule \"{ALPHA_DOTTED_NAME}\"]")));
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_submodule_refuses_when_worktree_path_escapes_through_symlink_outside_worktree() {
+    let fixture = Fixture::new();
+    let real_parent = fixture.outside_path().join(REAL_DIRECTORY);
+    std::fs::create_dir_all(&real_parent).unwrap();
+    let real = init_child(&real_parent, DEEP_NAME, CHILD_BODY);
+    std::os::unix::fs::symlink(&real_parent, fixture.parent_path().join(LINK_DIRECTORY)).unwrap();
+
+    let linked_path = format!("{LINK_DIRECTORY}/{DEEP_NAME}");
+    fixture.declare(&[declaration(DEEP_NAME, &linked_path, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(&linked_path, real);
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), &linked_path);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+    assert!(real_parent.join(DEEP_NAME).join(GIT_MARKER).exists());
+}
+
+#[test]
+fn remove_submodule_preserves_crlf_and_escapes_quoted_header_name() {
+    let fixture = Fixture::new();
+    let crlf_child = init_child(&fixture.parent_path(), CRLF_QUOTED_PATH, CHILD_BODY);
+    let kept_child = init_child(&fixture.parent_path(), CRLF_KEPT_PATH, CHILD_BODY_LONGER);
+    std::fs::write(fixture.parent_path().join(GITMODULES_FILE), RAW_CRLF_GITMODULES).unwrap();
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(CRLF_QUOTED_PATH, crlf_child);
+    fixture.stage_gitlink(CRLF_KEPT_PATH, kept_child);
+    fixture.commit_parent();
+
+    git_engine::remove_submodule(&fixture.parent_argument(), CRLF_QUOTED_PATH).unwrap();
+
+    let raw = std::fs::read(fixture.parent_path().join(GITMODULES_FILE)).unwrap();
+    let text = String::from_utf8(raw.clone()).unwrap();
+    assert!(!text.contains(CRLF_QUOTED_NAME));
+    assert!(text.contains(&format!("[submodule \"{CRLF_KEPT_NAME}\"]\r\n")));
+    assert!(text.contains(&format!("path = {CRLF_KEPT_PATH}\r\n")));
+    assert!(text.ends_with(&format!("url = {CRLF_KEPT_URL}")));
+    assert!(!raw.ends_with(b"\n"));
 }
 
 fn cancelled_job() -> Error {

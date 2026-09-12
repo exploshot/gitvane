@@ -256,18 +256,6 @@ fn require_usable_url(
     }
 }
 
-// see NGG-193: removal never reads the url, so only a hostile form blocks it.
-fn require_removable_url(path: &str, configured: &Configured) -> Result<(), Error> {
-    match configured.url_refusal {
-        Some(SubmoduleUrlRefusal::UnsupportedForm) => Err(Error::SubmoduleUrlUnusable {
-            operation: SUBMODULE_REMOVE_OPERATION,
-            path: path.to_string(),
-            reason: SubmoduleUrlRefusal::UnsupportedForm,
-        }),
-        Some(SubmoduleUrlRefusal::Missing | SubmoduleUrlRefusal::Rejected) | None => Ok(()),
-    }
-}
-
 fn configured_name(
     repository: &Repository,
     workdir: &Path,
@@ -333,19 +321,7 @@ fn remove_gitmodules_section(workdir: &Path, name: &str) -> Result<(), Error> {
     }
     let mut config = Config::open(&gitmodules_path)
         .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
-    let prefix = format!("{SUBMODULE_CONFIG_PREFIX}{name}.");
-    let mut keys = Vec::new();
-    config
-        .entries(None)
-        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?
-        .for_each(|entry| {
-            if let Ok(entry_name) = entry.name() {
-                if entry_name.starts_with(&prefix) {
-                    keys.push(entry_name.to_string());
-                }
-            }
-        })
-        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    let keys = matching_submodule_config_keys(&config, name)?;
     for key in keys {
         config.remove(&key).map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
     }
@@ -353,22 +329,91 @@ fn remove_gitmodules_section(workdir: &Path, name: &str) -> Result<(), Error> {
     remove_empty_gitmodules_header(&gitmodules_path, name)
 }
 
+// see NGG-193: `submodule.<name>.` overmatches `submodule.<name>.b.*`.
+fn submodule_config_section_matches(entry_name: &str, name: &str) -> bool {
+    let Some(remainder) = entry_name.strip_prefix(SUBMODULE_CONFIG_PREFIX) else {
+        return false;
+    };
+    let mut parts = remainder.split('.');
+    let (Some(section), Some(key), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    section == name && !key.is_empty()
+}
+
+fn matching_submodule_config_keys(config: &Config, name: &str) -> Result<Vec<String>, Error> {
+    let mut entries =
+        config.entries(None).map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    let mut keys = Vec::new();
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+        let entry_name =
+            entry.name().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+        if submodule_config_section_matches(entry_name, name) {
+            keys.push(entry_name.to_string());
+        }
+    }
+    Ok(keys)
+}
+
+fn escape_submodule_header_name(name: &str) -> String {
+    let mut escaped = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch == '"' || ch == '\\' {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+fn trim_ascii_whitespace(input: &[u8]) -> &[u8] {
+    let mut start = 0;
+    while start < input.len() && input[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    let mut end = input.len();
+    while end > start && input[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    &input[start..end]
+}
+
+// see NGG-193: splits on '\n', keeping a preceding '\r' inside the
+// terminator so CRLF and a missing final newline both round-trip exactly.
+fn split_gitmodules_line(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
+    match input.iter().position(|byte| *byte == b'\n') {
+        Some(index) => {
+            let terminator_start =
+                if index > 0 && input[index - 1] == b'\r' { index - 1 } else { index };
+            (&input[..terminator_start], &input[terminator_start..=index], &input[index + 1..])
+        }
+        None => (input, &input[input.len()..], &input[input.len()..]),
+    }
+}
+
 // see NGG-193: git2's Config::remove drops a key but leaves an empty header.
 fn remove_empty_gitmodules_header(gitmodules_path: &Path, name: &str) -> Result<(), Error> {
-    let contents = std::fs::read_to_string(gitmodules_path).map_err(|error| Error::Validation {
+    let contents = std::fs::read(gitmodules_path).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_READ_REASON}: {error}"),
     })?;
-    let header =
-        format!("{SUBMODULE_GITMODULES_HEADER_PREFIX}{name}{SUBMODULE_GITMODULES_HEADER_SUFFIX}");
+    let header = format!(
+        "{SUBMODULE_GITMODULES_HEADER_PREFIX}{}{SUBMODULE_GITMODULES_HEADER_SUFFIX}",
+        escape_submodule_header_name(name)
+    );
+    let header = header.as_bytes();
     let mut changed = false;
-    let mut rewritten = String::with_capacity(contents.len());
-    for line in contents.lines() {
-        if line.trim() == header {
+    let mut rewritten = Vec::with_capacity(contents.len());
+    let mut remainder = contents.as_slice();
+    while !remainder.is_empty() {
+        let (line, terminator, rest) = split_gitmodules_line(remainder);
+        if trim_ascii_whitespace(line) == header {
             changed = true;
-            continue;
+        } else {
+            rewritten.extend_from_slice(line);
+            rewritten.extend_from_slice(terminator);
         }
-        rewritten.push_str(line);
-        rewritten.push('\n');
+        remainder = rest;
     }
     if !changed {
         return Ok(());
@@ -389,7 +434,6 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
-    require_removable_url(&exact, configured)?;
     let name = configured.name.clone();
 
     let head_tree = discovery.head_tree_oid.and_then(|oid| repository.find_tree(oid).ok());
@@ -466,19 +510,7 @@ fn remove_submodule_config_entries(repository: &Repository, name: &str) -> Resul
         .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?
         .open_level(ConfigLevel::Local)
         .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
-    let prefix = format!("{SUBMODULE_CONFIG_PREFIX}{name}.");
-    let mut keys = Vec::new();
-    config
-        .entries(None)
-        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?
-        .for_each(|entry| {
-            if let Ok(entry_name) = entry.name() {
-                if entry_name.starts_with(&prefix) {
-                    keys.push(entry_name.to_string());
-                }
-            }
-        })
-        .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
+    let keys = matching_submodule_config_keys(&config, name)?;
     for key in keys {
         config.remove(&key).map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
     }

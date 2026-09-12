@@ -90,6 +90,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::WorktreeState(_)
             | ReadResult::Submodules(_)
             | ReadResult::SubmoduleInspection(_)
+            | ReadResult::Subtrees(_)
             | ReadResult::CommitIdentity(_)
             | ReadResult::DestructivePreview(_)
             | ReadResult::CommitIndexStatus(_)

@@ -55,6 +55,7 @@ impl ReadOperation {
             | Self::WorktreeState { .. }
             | Self::Submodules { .. }
             | Self::SubmoduleInspection { .. }
+            | Self::Subtrees { .. }
             | Self::CommitIdentity { .. }
             | Self::DestructivePreview { .. }
             | Self::CommitGraph { .. }
@@ -118,6 +119,7 @@ impl ReadResult {
                 | Self::WorktreeState(_)
                 | Self::Submodules(_)
                 | Self::SubmoduleInspection(_)
+                | Self::Subtrees(_)
                 | Self::CommitIdentity(_)
                 | Self::DestructivePreview(_)
                 | Self::CommitGraph(_)

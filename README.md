@@ -1,5 +1,10 @@
 # GitVane
 
+<picture>
+  <source srcset="docs/brand/assets/gitvane-lockup-on-dark.svg" media="(prefers-color-scheme: dark)" />
+  <img src="docs/brand/assets/gitvane-lockup-on-light.svg" alt="GitVane" width="265" height="88" />
+</picture>
+
 Desktop Git client; **NGG** is the repository name.
 [Current architecture and open decisions](CLAUDE.md#2-target-architecture-from-master-planmd) ·
 [Proposed maintained plan](docs/architecture-plan.md) (NGG-49).

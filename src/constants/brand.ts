@@ -1,0 +1,5 @@
+export const TEAL = '#20BDBB'
+export const VIOLET = '#8052FF'
+export const INK_DARK = '#19212D'
+export const INK_LIGHT = '#FFFFFF'
+export const ICON_TILE = '#111821'

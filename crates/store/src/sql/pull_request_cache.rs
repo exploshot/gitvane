@@ -1,0 +1,447 @@
+// see NGG-226
+use diesel::prelude::*;
+use shared_errors::{Error, Result};
+
+use crate::sql::db_models::{
+    DbNewProviderAccount, DbNewProviderRepository, DbProviderAccount, DbProviderRepository,
+    DbPullRequest, DbPullRequestSyncState,
+};
+use crate::sql::error::{bounded_value, unwrap_transaction, SqlTransactionError};
+use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
+use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
+use crate::sql::records::{
+    validate_text_field, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    MAX_TEXT_FIELD_BYTES,
+};
+use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
+use crate::sql::types::{CredentialReference, RecordId, StoredDeployment, StoredProviderKind};
+
+pub const REGISTER_CACHE_OPERATION: &str = "pull_request_cache_register";
+pub const REBIND_ACCOUNT_OPERATION: &str = "pull_request_cache_rebind_account";
+pub const READ_CACHE_OPERATION: &str = "pull_request_cache_read";
+pub const LIST_TARGETS_OPERATION: &str = "pull_request_cache_list_targets";
+
+const DEPLOYMENT_MISMATCH: &str = "provider account deployment mismatch";
+const CREDENTIAL_REFERENCE_MISMATCH: &str = "provider account credential reference mismatch";
+const ACCOUNT_NOT_FOUND: &str = "provider account not found";
+const REBIND_RECORD_MISMATCH: &str = "provider account expected record mismatch";
+const CURSOR_SCOPE_MISMATCH: &str = "pull request cache cursor scope mismatch";
+const CURSOR_REVISION_MISMATCH: &str = "pull request cache cursor revision changed";
+const CURSOR_EMPTY_PAGE: &str = "pull request cache page returned no items to anchor cursor";
+const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request cache page limit is not representable";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCacheRegistration {
+    pub provider_kind: StoredProviderKind,
+    pub deployment: StoredDeployment,
+    pub host: String,
+    pub remote_account_id: String,
+    pub credential_reference: CredentialReference,
+    pub remote_repository_id: String,
+    pub display_name: String,
+}
+
+impl PullRequestCacheRegistration {
+    pub fn validated(&self) -> Result<()> {
+        validate_text_field(&self.host, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.remote_repository_id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.display_name, MAX_TEXT_FIELD_BYTES)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisteredPullRequestCache {
+    pub account: ProviderAccountRecord,
+    pub repository: ProviderRepositoryRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCacheCursor {
+    scope: PullRequestSyncScope,
+    observed_generation: Option<i64>,
+    observed_revision: Option<i64>,
+    last_id: RecordId,
+}
+
+impl PullRequestCacheCursor {
+    pub(crate) fn new(
+        scope: PullRequestSyncScope,
+        observed: Option<(i64, i64)>,
+        last_id: RecordId,
+    ) -> Self {
+        Self {
+            scope,
+            observed_generation: observed.map(|(generation, _)| generation),
+            observed_revision: observed.map(|(_, revision)| revision),
+            last_id,
+        }
+    }
+
+    pub fn scope(&self) -> &PullRequestSyncScope {
+        &self.scope
+    }
+
+    pub fn observed_generation(&self) -> Option<i64> {
+        self.observed_generation
+    }
+
+    pub fn observed_revision(&self) -> Option<i64> {
+        self.observed_revision
+    }
+
+    pub fn last_id(&self) -> &RecordId {
+        &self.last_id
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCacheSnapshot {
+    pub scope: PullRequestSyncScope,
+    pub items: Vec<PullRequestRecord>,
+    pub state: Option<PullRequestSyncState>,
+    pub next_cursor: Option<PullRequestCacheCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCacheTarget {
+    pub provider_account_id: RecordId,
+    pub provider_repository_id: RecordId,
+    pub provider_kind: StoredProviderKind,
+    pub deployment: StoredDeployment,
+    pub host: String,
+    pub remote_account_id: String,
+    pub remote_repository_id: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCacheTargetCursor {
+    after_id: RecordId,
+}
+
+impl PullRequestCacheTargetCursor {
+    pub(crate) fn new(after_id: RecordId) -> Self {
+        Self { after_id }
+    }
+
+    pub fn after_id(&self) -> &RecordId {
+        &self.after_id
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCacheTargets {
+    pub targets: Vec<PullRequestCacheTarget>,
+    pub next_cursor: Option<PullRequestCacheTargetCursor>,
+}
+
+pub fn register_pull_request_cache(
+    connection: &mut SqliteConnection,
+    registration: &PullRequestCacheRegistration,
+) -> Result<RegisteredPullRequestCache> {
+    registration.validated()?;
+    unwrap_transaction(
+        REGISTER_CACHE_OPERATION,
+        PROVIDER_ACCOUNT_TABLE,
+        connection.transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(|conn| {
+            use crate::sql::schema::provider_account::dsl as account_dsl;
+            use crate::sql::schema::provider_repository::dsl as repo_dsl;
+
+            let existing_account: Option<DbProviderAccount> = account_dsl::provider_account
+                .filter(account_dsl::provider_kind.eq(registration.provider_kind))
+                .filter(account_dsl::host.eq(&registration.host))
+                .filter(account_dsl::remote_account_id.eq(&registration.remote_account_id))
+                .select(DbProviderAccount::as_select())
+                .first(conn)
+                .optional()?;
+
+            let account = match existing_account {
+                Some(existing) => {
+                    if existing.deployment != registration.deployment {
+                        return Err(SqlTransactionError::Domain(Error::Validation {
+                            reason: format!(
+                                "{DEPLOYMENT_MISMATCH}: existing {:?}, requested {:?}",
+                                existing.deployment, registration.deployment
+                            ),
+                        }));
+                    }
+                    if existing.credential_reference != registration.credential_reference {
+                        return Err(SqlTransactionError::Domain(Error::Validation {
+                            reason: format!(
+                                "{CREDENTIAL_REFERENCE_MISMATCH}: existing {}, requested {}",
+                                bounded_value(&existing.credential_reference.to_string()),
+                                bounded_value(&registration.credential_reference.to_string()),
+                            ),
+                        }));
+                    }
+                    existing.into_record()
+                }
+                None => {
+                    let new_account = ProviderAccountRecord {
+                        id: RecordId::generate()?,
+                        provider_kind: registration.provider_kind,
+                        deployment: registration.deployment,
+                        host: registration.host.clone(),
+                        remote_account_id: registration.remote_account_id.clone(),
+                        credential_reference: registration.credential_reference.clone(),
+                    };
+                    diesel::insert_into(account_dsl::provider_account)
+                        .values(DbNewProviderAccount::from_record(&new_account))
+                        .execute(conn)?;
+                    new_account
+                }
+            };
+
+            let existing_repo: Option<DbProviderRepository> = repo_dsl::provider_repository
+                .filter(repo_dsl::provider_account_id.eq(&account.id))
+                .filter(repo_dsl::remote_repository_id.eq(&registration.remote_repository_id))
+                .select(DbProviderRepository::as_select())
+                .first(conn)
+                .optional()?;
+
+            let repository = match existing_repo {
+                Some(existing) => {
+                    let mut repo = existing.into_record();
+                    if repo.display_name != registration.display_name {
+                        diesel::update(repo_dsl::provider_repository.find(&repo.id))
+                            .set(repo_dsl::display_name.eq(&registration.display_name))
+                            .execute(conn)?;
+                        repo.display_name = registration.display_name.clone();
+                    }
+                    repo
+                }
+                None => {
+                    let new_repo = ProviderRepositoryRecord {
+                        id: RecordId::generate()?,
+                        provider_account_id: account.id.clone(),
+                        remote_repository_id: registration.remote_repository_id.clone(),
+                        display_name: registration.display_name.clone(),
+                    };
+                    diesel::insert_into(repo_dsl::provider_repository)
+                        .values(DbNewProviderRepository::from_record(&new_repo))
+                        .execute(conn)?;
+                    new_repo
+                }
+            };
+
+            Ok(RegisteredPullRequestCache { account, repository })
+        }),
+    )
+}
+
+// see NGG-226: composition must revoke and join account before calling rebind
+pub fn rebind_pull_request_cache_account(
+    connection: &mut SqliteConnection,
+    expected: &ProviderAccountRecord,
+    replacement: &CredentialReference,
+) -> Result<ProviderAccountRecord> {
+    expected.validated()?;
+    unwrap_transaction(
+        REBIND_ACCOUNT_OPERATION,
+        PROVIDER_ACCOUNT_TABLE,
+        connection.transaction::<ProviderAccountRecord, SqlTransactionError, _>(|conn| {
+            use crate::sql::schema::provider_account::dsl as account_dsl;
+
+            let existing: Option<DbProviderAccount> = account_dsl::provider_account
+                .find(&expected.id)
+                .select(DbProviderAccount::as_select())
+                .first(conn)
+                .optional()?;
+
+            let actual = match existing {
+                Some(row) => row.into_record(),
+                None => {
+                    return Err(SqlTransactionError::Domain(Error::Validation {
+                        reason: format!("{ACCOUNT_NOT_FOUND}: {}", expected.id),
+                    }));
+                }
+            };
+
+            if actual != *expected {
+                return Err(SqlTransactionError::Domain(Error::Validation {
+                    reason: format!("{REBIND_RECORD_MISMATCH}: id {}", expected.id),
+                }));
+            }
+
+            diesel::update(account_dsl::provider_account.find(&expected.id))
+                .set(account_dsl::credential_reference.eq(replacement))
+                .execute(conn)?;
+
+            let mut rebound = actual;
+            rebound.credential_reference = replacement.clone();
+            Ok(rebound)
+        }),
+    )
+}
+
+pub fn read_pull_request_cache(
+    connection: &mut SqliteConnection,
+    scope: &PullRequestSyncScope,
+    after: Option<&PullRequestCacheCursor>,
+) -> Result<PullRequestCacheSnapshot> {
+    unwrap_transaction(
+        READ_CACHE_OPERATION,
+        PULL_REQUEST_TABLE,
+        connection.transaction::<PullRequestCacheSnapshot, SqlTransactionError, _>(|conn| {
+            use crate::sql::schema::pull_request::dsl as pr_dsl;
+            use crate::sql::schema::pull_request_sync_state::dsl as sync_dsl;
+
+            pull_request_sync::verify_ownership(conn, READ_CACHE_OPERATION, scope)?;
+
+            let sync_state: Option<PullRequestSyncState> = sync_dsl::pull_request_sync_state
+                .filter(sync_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+                .select(DbPullRequestSyncState::as_select())
+                .first(conn)
+                .optional()?
+                .map(DbPullRequestSyncState::into_record);
+
+            let current_observed =
+                sync_state.as_ref().map(|state| (state.generation, state.revision));
+
+            if let Some(cursor) = after {
+                if cursor.scope != *scope {
+                    return Err(SqlTransactionError::Domain(Error::Validation {
+                        reason: format!(
+                            "{CURSOR_SCOPE_MISMATCH}: cursor {:?}, requested {:?}",
+                            cursor.scope, scope
+                        ),
+                    }));
+                }
+                let cursor_observed = match (cursor.observed_generation, cursor.observed_revision) {
+                    (Some(generation), Some(revision)) => Some((generation, revision)),
+                    (None, None) => None,
+                    _ => {
+                        return Err(SqlTransactionError::Domain(Error::Validation {
+                            reason: CURSOR_REVISION_MISMATCH.to_string(),
+                        }));
+                    }
+                };
+                if cursor_observed != current_observed {
+                    return Err(SqlTransactionError::Domain(Error::Validation {
+                        reason: format!(
+                            "{CURSOR_REVISION_MISMATCH}: cursor {:?}, current {:?}",
+                            cursor_observed, current_observed
+                        ),
+                    }));
+                }
+            }
+
+            let page_rows = usize::try_from(PULL_REQUEST_LIST_LIMIT).map_err(|_| {
+                SqlTransactionError::Domain(Error::Validation {
+                    reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned(),
+                })
+            })?;
+            let query_limit = PULL_REQUEST_LIST_LIMIT + 1;
+            let mut query = pr_dsl::pull_request
+                .filter(pr_dsl::provider_repository_id.eq(&scope.provider_repository_id))
+                .into_boxed();
+
+            if let Some(cursor) = after {
+                query = query.filter(pr_dsl::id.gt(&cursor.last_id));
+            }
+
+            let mut rows: Vec<DbPullRequest> = query
+                .order(pr_dsl::id.asc())
+                .limit(query_limit)
+                .select(DbPullRequest::as_select())
+                .load(conn)?;
+
+            let has_more = rows.len() > page_rows;
+            if has_more {
+                rows.truncate(page_rows);
+            }
+
+            let next_cursor = if has_more {
+                let last = rows.last().ok_or_else(|| {
+                    SqlTransactionError::Domain(Error::Validation {
+                        reason: CURSOR_EMPTY_PAGE.to_string(),
+                    })
+                })?;
+                Some(PullRequestCacheCursor::new(scope.clone(), current_observed, last.id.clone()))
+            } else {
+                None
+            };
+
+            let mut items = Vec::with_capacity(rows.len());
+            for row in rows {
+                let record = row.into_record().map_err(SqlTransactionError::Domain)?;
+                items.push(record);
+            }
+
+            Ok(PullRequestCacheSnapshot {
+                scope: scope.clone(),
+                items,
+                state: sync_state,
+                next_cursor,
+            })
+        }),
+    )
+}
+
+pub fn list_pull_request_cache_targets(
+    connection: &mut SqliteConnection,
+    after: Option<&PullRequestCacheTargetCursor>,
+) -> Result<PullRequestCacheTargets> {
+    unwrap_transaction(
+        LIST_TARGETS_OPERATION,
+        PROVIDER_REPOSITORY_TABLE,
+        connection.transaction::<PullRequestCacheTargets, SqlTransactionError, _>(|conn| {
+            use crate::sql::schema::provider_account::dsl as account_dsl;
+            use crate::sql::schema::provider_repository::dsl as repo_dsl;
+
+            let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT).map_err(|_| {
+                SqlTransactionError::Domain(Error::Validation {
+                    reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned(),
+                })
+            })?;
+            let query_limit = PROVIDER_REPOSITORY_LIST_LIMIT + 1;
+            let mut query = repo_dsl::provider_repository
+                .inner_join(account_dsl::provider_account)
+                .into_boxed();
+
+            if let Some(cursor) = after {
+                query = query.filter(repo_dsl::id.gt(&cursor.after_id));
+            }
+
+            let mut rows: Vec<(DbProviderRepository, DbProviderAccount)> = query
+                .order(repo_dsl::id.asc())
+                .limit(query_limit)
+                .select((DbProviderRepository::as_select(), DbProviderAccount::as_select()))
+                .load(conn)?;
+
+            let has_more = rows.len() > page_rows;
+            if has_more {
+                rows.truncate(page_rows);
+            }
+
+            let next_cursor = if has_more {
+                let last = rows.last().ok_or_else(|| {
+                    SqlTransactionError::Domain(Error::Validation {
+                        reason: CURSOR_EMPTY_PAGE.to_string(),
+                    })
+                })?;
+                Some(PullRequestCacheTargetCursor::new(last.0.id.clone()))
+            } else {
+                None
+            };
+
+            let targets = rows
+                .into_iter()
+                .map(|(repo, account)| PullRequestCacheTarget {
+                    provider_account_id: account.id,
+                    provider_repository_id: repo.id,
+                    provider_kind: account.provider_kind,
+                    deployment: account.deployment,
+                    host: account.host,
+                    remote_account_id: account.remote_account_id,
+                    remote_repository_id: repo.remote_repository_id,
+                    display_name: repo.display_name,
+                })
+                .collect();
+
+            Ok(PullRequestCacheTargets { targets, next_cursor })
+        }),
+    )
+}

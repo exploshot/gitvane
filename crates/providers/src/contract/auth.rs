@@ -169,7 +169,7 @@ impl BoundCredential {
     }
 }
 
-const API_KEYCHAIN_SERVICE: &str = "com.gitvane.provider.api-token.v1";
+use crate::contract::credential_owner::CredentialOwner;
 
 pub trait ApiCredentialStore: Send + Sync {
     fn load(&self, scope: &AccountScope) -> Result<ApiToken>;
@@ -180,12 +180,11 @@ pub trait ApiCredentialStore: Send + Sync {
 pub struct OsApiCredentialStore;
 
 impl OsApiCredentialStore {
+    // see NGG-226: entry delegates to pure CredentialOwner factory derivation.
     fn entry(scope: &AccountScope) -> Result<keyring::Entry> {
-        keyring::Entry::new(
-            &format!("{API_KEYCHAIN_SERVICE}:{}", scope.instance().id()),
-            scope.account().as_str(),
-        )
-        .map_err(|_| credential_error(scope, "OS credential store is unavailable"))
+        let owner = CredentialOwner::for_api(scope);
+        keyring::Entry::new(owner.service(), owner.account())
+            .map_err(|_| credential_error(scope, "OS credential store is unavailable"))
     }
 }
 

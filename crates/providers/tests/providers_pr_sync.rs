@@ -271,6 +271,8 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     let adapter = test_adapter(scope.clone(), transport.clone());
 
     let cursor1 = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    // see NGG-226: first cursor has no checkpoint before consumption.
+    assert_eq!(cursor1.checkpoint(), None);
     let outcome1 = adapter.sync_pull_requests(&repo, cursor1).await.unwrap();
     let page1 = outcome1.into_available().unwrap();
 
@@ -278,6 +280,8 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(page1_count, 100);
     assert!(page1.next.is_some());
     let cursor2 = page1.next.unwrap();
+    // see NGG-226: next cursor exposes checkpoint before consumption.
+    assert_eq!(cursor2.checkpoint(), Some("cursor_page_1"));
 
     let outcome2 = adapter.sync_pull_requests(&repo, cursor2).await.unwrap();
     let page2 = outcome2.into_available().unwrap();

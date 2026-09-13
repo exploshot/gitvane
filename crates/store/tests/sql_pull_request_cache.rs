@@ -1,0 +1,424 @@
+// see NGG-226
+mod sql_support;
+
+use std::collections::HashSet;
+
+use diesel::connection::SimpleConnection;
+use diesel::prelude::*;
+use store::{
+    list_provider_accounts, list_provider_repositories, list_pull_request_cache_targets,
+    open_app_sql_store, read_pull_request_cache, rebind_pull_request_cache_account,
+    register_pull_request_cache, CredentialReference, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestCacheRegistration, PullRequestState, PullRequestSyncScope,
+    RecordId, ReviewDraftState, StoredDeployment, StoredProviderKind,
+    PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
+};
+
+use crate::sql_support::{
+    draft_comment, open_in, provider_account, provider_repository, pull_request, review_draft,
+    scratch, seed_chain, seeded_id, seeded_oid, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED,
+    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+};
+
+#[test]
+fn test_registration_stable_first_repeat_and_rename_display() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+
+    let initial_registration = PullRequestCacheRegistration {
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: "github.com".to_string(),
+        remote_account_id: "acct-100".to_string(),
+        credential_reference: CredentialReference::parse("keychain:github.com/first").unwrap(),
+        remote_repository_id: "repo-200".to_string(),
+        display_name: "org/repo-initial".to_string(),
+    };
+
+    let first_result = register_pull_request_cache(&mut connection, &initial_registration).unwrap();
+    assert_eq!(first_result.account.host, "github.com");
+    assert_eq!(first_result.account.remote_account_id, "acct-100");
+    assert_eq!(first_result.repository.remote_repository_id, "repo-200");
+    assert_eq!(first_result.repository.display_name, "org/repo-initial");
+
+    let repeat_result =
+        register_pull_request_cache(&mut connection, &initial_registration).unwrap();
+    assert_eq!(repeat_result.account.id, first_result.account.id);
+    assert_eq!(repeat_result.repository.id, first_result.repository.id);
+    assert_eq!(repeat_result.repository.display_name, "org/repo-initial");
+
+    let mut rename_registration = initial_registration.clone();
+    rename_registration.display_name = "org/repo-renamed".to_string();
+    let rename_result = register_pull_request_cache(&mut connection, &rename_registration).unwrap();
+    assert_eq!(rename_result.account.id, first_result.account.id);
+    assert_eq!(rename_result.repository.id, first_result.repository.id);
+    assert_eq!(rename_result.repository.display_name, "org/repo-renamed");
+
+    let accounts = list_provider_accounts(&mut connection).unwrap();
+    let expected_accounts = 1;
+    assert_eq!(accounts.len(), expected_accounts);
+
+    let repos = list_provider_repositories(&mut connection, &first_result.account.id).unwrap();
+    let expected_repos = 1;
+    assert_eq!(repos.len(), expected_repos);
+    assert_eq!(repos[0].display_name, "org/repo-renamed");
+}
+
+#[test]
+fn test_registration_mismatch_and_induced_rollback() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+
+    let base_registration = PullRequestCacheRegistration {
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: "github.com".to_string(),
+        remote_account_id: "acct-mismatch".to_string(),
+        credential_reference: CredentialReference::parse("keychain:github.com/base").unwrap(),
+        remote_repository_id: "repo-mismatch".to_string(),
+        display_name: "org/repo".to_string(),
+    };
+
+    let registered = register_pull_request_cache(&mut connection, &base_registration).unwrap();
+    assert_eq!(registered.account.remote_account_id, "acct-mismatch");
+
+    let mut dep_mismatch = base_registration.clone();
+    dep_mismatch.deployment = StoredDeployment::Enterprise;
+    assert!(register_pull_request_cache(&mut connection, &dep_mismatch).is_err());
+
+    let mut cred_mismatch = base_registration.clone();
+    cred_mismatch.credential_reference =
+        CredentialReference::parse("keychain:github.com/different").unwrap();
+    assert!(register_pull_request_cache(&mut connection, &cred_mismatch).is_err());
+
+    let before_accounts = list_provider_accounts(&mut connection).unwrap();
+    let initial_account_count = before_accounts.len();
+    assert!(initial_account_count >= 1);
+
+    connection
+        .batch_execute(
+            "CREATE TRIGGER fail_repo_insert BEFORE INSERT ON provider_repository
+             BEGIN
+                 SELECT RAISE(FAIL, 'induced repository insertion failure');
+             END;",
+        )
+        .unwrap();
+
+    let new_account_registration = PullRequestCacheRegistration {
+        provider_kind: StoredProviderKind::GitLab,
+        deployment: StoredDeployment::Enterprise,
+        host: "gitlab.corp.com".to_string(),
+        remote_account_id: "corp-42".to_string(),
+        credential_reference: CredentialReference::parse("keychain:gitlab.corp.com/token").unwrap(),
+        remote_repository_id: "corp-repo-99".to_string(),
+        display_name: "corp/repo".to_string(),
+    };
+
+    let induced_err = register_pull_request_cache(&mut connection, &new_account_registration);
+    assert!(induced_err.is_err());
+
+    connection.batch_execute("DROP TRIGGER fail_repo_insert;").unwrap();
+
+    let after_accounts = list_provider_accounts(&mut connection).unwrap();
+    assert_eq!(after_accounts.len(), initial_account_count);
+    assert!(!after_accounts.iter().any(|a| a.remote_account_id == "corp-42"));
+}
+
+#[test]
+fn test_rebind_explicit_cas_and_retained_chain() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+
+    let original_account = provider_account();
+    let original_repo = provider_repository();
+    let original_pr = pull_request(&head);
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    store::save_review_draft(&mut connection, &draft).unwrap();
+    let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
+    store::append_draft_comment(&mut connection, &comment).unwrap();
+
+    let replacement_cred = CredentialReference::parse("keychain:github.com/rebound-token").unwrap();
+
+    let mut stale_expected = original_account.clone();
+    stale_expected.credential_reference =
+        CredentialReference::parse("keychain:github.com/stale").unwrap();
+    let stale_err =
+        rebind_pull_request_cache_account(&mut connection, &stale_expected, &replacement_cred);
+    assert!(stale_err.is_err());
+
+    let mut wrong_host = original_account.clone();
+    wrong_host.host = "github.enterprise.com".to_string();
+    assert!(
+        rebind_pull_request_cache_account(&mut connection, &wrong_host, &replacement_cred).is_err()
+    );
+
+    let rebound =
+        rebind_pull_request_cache_account(&mut connection, &original_account, &replacement_cred)
+            .unwrap();
+    assert_eq!(rebound.id, original_account.id);
+    assert_eq!(rebound.credential_reference, replacement_cred);
+
+    let fetched_account =
+        store::find_provider_account(&mut connection, &original_account.id).unwrap().unwrap();
+    assert_eq!(fetched_account.id, original_account.id);
+    assert_eq!(fetched_account.credential_reference, replacement_cred);
+
+    let fetched_repo =
+        store::find_provider_repository(&mut connection, &original_repo.id).unwrap().unwrap();
+    assert_eq!(fetched_repo.id, original_repo.id);
+    assert_eq!(fetched_repo.provider_account_id, original_account.id);
+
+    let fetched_pr = store::find_pull_request(&mut connection, &original_pr.id).unwrap().unwrap();
+    assert_eq!(fetched_pr.id, original_pr.id);
+
+    let fetched_draft = store::find_review_draft(&mut connection, &draft.id).unwrap().unwrap();
+    assert_eq!(fetched_draft.id, draft.id);
+
+    let comments = store::list_draft_comments(&mut connection, &draft.id).unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].comment.id, comment.id);
+
+    let registration_after_rebind = PullRequestCacheRegistration {
+        provider_kind: original_account.provider_kind,
+        deployment: original_account.deployment,
+        host: original_account.host.clone(),
+        remote_account_id: original_account.remote_account_id.clone(),
+        credential_reference: replacement_cred.clone(),
+        remote_repository_id: original_repo.remote_repository_id.clone(),
+        display_name: original_repo.display_name.clone(),
+    };
+    let post_rebind_result =
+        register_pull_request_cache(&mut connection, &registration_after_rebind).unwrap();
+    assert_eq!(post_rebind_result.account.id, original_account.id);
+    assert_eq!(post_rebind_result.repository.id, original_repo.id);
+}
+
+#[test]
+fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+
+    let valid_scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+
+    let unknown_scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: RecordId::generate().expect("record id"),
+    };
+    let unknown_err = read_pull_request_cache(&mut connection, &unknown_scope, None);
+    assert!(unknown_err.is_err());
+
+    let empty_repo_id = RecordId::generate().expect("record id");
+    let empty_repo = ProviderRepositoryRecord {
+        id: empty_repo_id.clone(),
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        remote_repository_id: "empty-repo".to_string(),
+        display_name: "empty/repo".to_string(),
+    };
+    store::upsert_provider_repository(&mut connection, &empty_repo).unwrap();
+
+    let empty_scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: empty_repo_id.clone(),
+    };
+    let empty_snapshot = read_pull_request_cache(&mut connection, &empty_scope, None).unwrap();
+    assert_eq!(empty_snapshot.items.len(), 0);
+    assert!(empty_snapshot.state.is_none());
+    assert!(empty_snapshot.next_cursor.is_none());
+
+    connection
+        .batch_execute("DELETE FROM pull_request; DELETE FROM pull_request_sync_state;")
+        .unwrap();
+
+    let started_at = BASE_TIMESTAMP;
+    let sync_state =
+        store::begin_pull_request_refresh(&mut connection, &valid_scope, started_at).unwrap();
+    assert_eq!(sync_state.generation, 1);
+    assert_eq!(sync_state.revision, 0);
+
+    let total_rows = 2001;
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    connection
+        .transaction::<(), diesel::result::Error, _>(|conn| {
+            for i in 1..=total_rows {
+                let pr_id = RecordId::generate().expect("record id");
+                let remote_id = format!("pr-{i}");
+                let title = format!("Pull Request {i}");
+                diesel::insert_into(pr_dsl::pull_request)
+                    .values((
+                        pr_dsl::id.eq(pr_id),
+                        pr_dsl::provider_repository_id.eq(&valid_scope.provider_repository_id),
+                        pr_dsl::remote_pull_request_id.eq(remote_id),
+                        pr_dsl::number.eq(i as i32),
+                        pr_dsl::title.eq(title),
+                        pr_dsl::state.eq(PullRequestState::Open),
+                        pr_dsl::head_oid.eq(head.clone()),
+                        pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                    ))
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let page1 = read_pull_request_cache(&mut connection, &valid_scope, None).unwrap();
+    let expected_page1 = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit");
+    assert_eq!(page1.items.len(), expected_page1);
+    assert!(page1.next_cursor.is_some());
+    let cursor = page1.next_cursor.unwrap();
+    assert_eq!(cursor.observed_generation(), Some(1));
+    assert_eq!(cursor.observed_revision(), Some(0));
+
+    let page2 = read_pull_request_cache(&mut connection, &valid_scope, Some(&cursor)).unwrap();
+    let expected_page2 = 1;
+    assert_eq!(page2.items.len(), expected_page2);
+    assert!(page2.next_cursor.is_none());
+
+    let mut seen_ids = HashSet::with_capacity(total_rows);
+    for item in page1.items {
+        assert!(seen_ids.insert(item.id));
+    }
+    for item in page2.items {
+        assert!(seen_ids.insert(item.id));
+    }
+    assert_eq!(seen_ids.len(), total_rows);
+
+    let wrong_scope_cursor_err =
+        read_pull_request_cache(&mut connection, &empty_scope, Some(&cursor));
+    assert!(wrong_scope_cursor_err.is_err());
+
+    store::begin_pull_request_refresh(&mut connection, &valid_scope, started_at + 100).unwrap();
+    let changed_revision_err =
+        read_pull_request_cache(&mut connection, &valid_scope, Some(&cursor));
+    assert!(changed_revision_err.is_err());
+}
+
+#[test]
+fn test_targets_pagination_multi_scope_and_no_secrets() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+
+    let empty_targets = list_pull_request_cache_targets(&mut connection, None).unwrap();
+    assert_eq!(empty_targets.targets.len(), 0);
+    assert!(empty_targets.next_cursor.is_none());
+
+    let acct1_id = RecordId::generate().expect("record id");
+    let acct1 = ProviderAccountRecord {
+        id: acct1_id.clone(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: "github.com".to_string(),
+        remote_account_id: "user-alpha".to_string(),
+        credential_reference: CredentialReference::parse("keychain:github.com/secret1").unwrap(),
+    };
+    store::upsert_provider_account(&mut connection, &acct1).unwrap();
+
+    let acct2_id = RecordId::generate().expect("record id");
+    let acct2 = ProviderAccountRecord {
+        id: acct2_id.clone(),
+        provider_kind: StoredProviderKind::GitLab,
+        deployment: StoredDeployment::Enterprise,
+        host: "gitlab.local".to_string(),
+        remote_account_id: "user-beta".to_string(),
+        credential_reference: CredentialReference::parse("keychain:gitlab.local/secret2").unwrap(),
+    };
+    store::upsert_provider_account(&mut connection, &acct2).unwrap();
+
+    let total_targets = 2001;
+    use store::sql_schema::provider_repository::dsl as repo_dsl;
+    connection
+        .transaction::<(), diesel::result::Error, _>(|conn| {
+            for i in 1..=total_targets {
+                let owner_id = if i <= 1000 { &acct1_id } else { &acct2_id };
+                let repo_id = RecordId::generate().expect("record id");
+                let remote_id = format!("remote-repo-{i}");
+                let display = format!("repo/item-{i}");
+                diesel::insert_into(repo_dsl::provider_repository)
+                    .values((
+                        repo_dsl::id.eq(repo_id),
+                        repo_dsl::provider_account_id.eq(owner_id),
+                        repo_dsl::remote_repository_id.eq(remote_id),
+                        repo_dsl::display_name.eq(display),
+                    ))
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let page1 = list_pull_request_cache_targets(&mut connection, None).unwrap();
+    let expected_page1 = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT).expect("page limit");
+    assert_eq!(page1.targets.len(), expected_page1);
+    assert!(page1.next_cursor.is_some());
+
+    let page2 =
+        list_pull_request_cache_targets(&mut connection, page1.next_cursor.as_ref()).unwrap();
+    let expected_page2 = 1;
+    assert_eq!(page2.targets.len(), expected_page2);
+    assert!(page2.next_cursor.is_none());
+
+    let mut seen_ids = HashSet::with_capacity(total_targets);
+    let mut previous_id = None;
+    for target in page1.targets.iter().chain(page2.targets.iter()) {
+        if let Some(prev) = previous_id {
+            assert!(prev < target.provider_repository_id);
+        }
+        previous_id = Some(target.provider_repository_id.clone());
+        assert!(seen_ids.insert(target.provider_repository_id.clone()));
+    }
+    assert_eq!(seen_ids.len(), total_targets);
+
+    let sample = &page1.targets[0];
+    assert!(!sample.host.is_empty());
+    assert!(!sample.remote_account_id.is_empty());
+    assert!(!sample.remote_repository_id.is_empty());
+    assert!(!sample.display_name.is_empty());
+}
+
+#[tokio::test]
+async fn test_async_sql_store_end_to_end() {
+    let dir = scratch();
+    let database_path = dir.path().join("store.db");
+    let store = open_app_sql_store(&database_path).unwrap();
+
+    let registration = PullRequestCacheRegistration {
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: "github.com".to_string(),
+        remote_account_id: "async-user".to_string(),
+        credential_reference: CredentialReference::parse("keychain:github.com/async-init").unwrap(),
+        remote_repository_id: "async-repo-1".to_string(),
+        display_name: "async/repo".to_string(),
+    };
+    let registered = store.register_pull_request_cache(registration).await.unwrap();
+    assert_eq!(registered.account.host, "github.com");
+    assert_eq!(registered.repository.display_name, "async/repo");
+
+    let replacement_cred = CredentialReference::parse("keychain:github.com/async-rebound").unwrap();
+    let rebound = store
+        .rebind_pull_request_cache_account(registered.account.clone(), replacement_cred.clone())
+        .await
+        .unwrap();
+    assert_eq!(rebound.id, registered.account.id);
+    assert_eq!(rebound.credential_reference, replacement_cred);
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: registered.account.id.clone(),
+        provider_repository_id: registered.repository.id.clone(),
+    };
+    let snapshot = store.read_pull_request_cache(scope, None).await.unwrap();
+    assert_eq!(snapshot.items.len(), 0);
+    assert!(snapshot.state.is_none());
+    assert!(snapshot.next_cursor.is_none());
+
+    let targets = store.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    assert_eq!(targets.targets[0].provider_repository_id, registered.repository.id);
+    assert!(targets.next_cursor.is_none());
+}

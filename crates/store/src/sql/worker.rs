@@ -15,6 +15,10 @@ use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
+use crate::sql::pull_request_cache::{
+    self, PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
+    PullRequestCacheTargetCursor, PullRequestCacheTargets, RegisteredPullRequestCache,
+};
 use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
@@ -26,8 +30,8 @@ use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, PullRequestSyncFailure, RecordId, ReviewDraftState,
-    StoredProviderKind,
+    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, PullRequestSyncFailure,
+    RecordId, ReviewDraftState, StoredProviderKind,
 };
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
@@ -376,6 +380,52 @@ impl SqlStore {
         scope: PullRequestSyncScope,
     ) -> Result<Option<PullRequestSyncState>> {
         self.call(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
+    }
+
+    pub async fn register_pull_request_cache(
+        &self,
+        registration: PullRequestCacheRegistration,
+    ) -> Result<RegisteredPullRequestCache> {
+        self.call(move |connection| {
+            pull_request_cache::register_pull_request_cache(connection, &registration)
+        })
+        .await
+    }
+
+    pub async fn rebind_pull_request_cache_account(
+        &self,
+        expected: ProviderAccountRecord,
+        replacement: CredentialReference,
+    ) -> Result<ProviderAccountRecord> {
+        self.call(move |connection| {
+            pull_request_cache::rebind_pull_request_cache_account(
+                connection,
+                &expected,
+                &replacement,
+            )
+        })
+        .await
+    }
+
+    pub async fn read_pull_request_cache(
+        &self,
+        scope: PullRequestSyncScope,
+        after: Option<PullRequestCacheCursor>,
+    ) -> Result<PullRequestCacheSnapshot> {
+        self.call(move |connection| {
+            pull_request_cache::read_pull_request_cache(connection, &scope, after.as_ref())
+        })
+        .await
+    }
+
+    pub async fn list_pull_request_cache_targets(
+        &self,
+        after: Option<PullRequestCacheTargetCursor>,
+    ) -> Result<PullRequestCacheTargets> {
+        self.call(move |connection| {
+            pull_request_cache::list_pull_request_cache_targets(connection, after.as_ref())
+        })
+        .await
     }
 
     pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {

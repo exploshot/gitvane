@@ -193,6 +193,11 @@ impl PullRequestSyncCursor {
         }
     }
 
+    // see NGG-226: public read-only checkpoint accessor for durable sync state.
+    pub fn checkpoint(&self) -> Option<&str> {
+        self.end_cursor()
+    }
+
     pub fn verify(&self, scope: &AccountScope, repository_id: &RemoteRepositoryId) -> Result<()> {
         let (bound_scope, bound_repository_id) = match self {
             Self::First { scope, repository_id } => (scope, repository_id),

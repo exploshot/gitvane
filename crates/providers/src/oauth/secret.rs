@@ -4,12 +4,12 @@ use shared_errors::{Error, Result};
 
 use crate::contract::{
     auth::{ApiToken, MAX_TOKEN_BYTES, REDACTED},
+    credential_owner::CredentialOwner,
     identity::AccountScope,
 };
 
 pub const ENVELOPE_VERSION: u8 = 1;
 pub const MAX_ENVELOPE_BYTES: usize = 16 * 1024;
-const KEYCHAIN_SERVICE: &str = "com.gitvane.provider.oauth-credential.v1";
 const ERASED_BYTE: u8 = 0;
 const MALFORMED_SECRET: &str = "provider OAuth secret is empty or malformed";
 const MALFORMED_ENVELOPE: &str = "provider OAuth credential envelope is malformed";
@@ -190,12 +190,11 @@ pub trait OAuthCredentialStore: Send + Sync {
 pub struct OsOAuthCredentialStore;
 
 impl OsOAuthCredentialStore {
+    // see NGG-226: entry delegates to pure CredentialOwner factory derivation.
     fn entry(scope: &AccountScope) -> Result<keyring::Entry> {
-        keyring::Entry::new(
-            &format!("{KEYCHAIN_SERVICE}:{}", scope.instance().id()),
-            scope.account().as_str(),
-        )
-        .map_err(|_| credential_error(scope, "OS credential store is unavailable"))
+        let owner = CredentialOwner::for_oauth(scope);
+        keyring::Entry::new(owner.service(), owner.account())
+            .map_err(|_| credential_error(scope, "OS credential store is unavailable"))
     }
 }
 

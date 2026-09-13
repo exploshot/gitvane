@@ -6,6 +6,7 @@ mod filter;
 mod limits;
 mod migrate;
 mod open;
+pub mod pull_request_cache;
 pub mod pull_request_sync;
 mod records;
 mod repositories;
@@ -33,6 +34,12 @@ pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATT
 pub use open::{
     open_migrated, sidecar_path, sql_database_path, SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME,
     WAL_SIDECAR_SUFFIX,
+};
+pub use pull_request_cache::{
+    list_pull_request_cache_targets, read_pull_request_cache, rebind_pull_request_cache_account,
+    register_pull_request_cache, PullRequestCacheCursor, PullRequestCacheRegistration,
+    PullRequestCacheSnapshot, PullRequestCacheTarget, PullRequestCacheTargetCursor,
+    PullRequestCacheTargets, RegisteredPullRequestCache,
 };
 pub use pull_request_sync::{
     PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,

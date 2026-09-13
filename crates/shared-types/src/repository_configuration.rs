@@ -133,8 +133,13 @@ fn literal_prefix_length(pattern: &str) -> usize {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConfigurationScope {
     Repository,
-    BranchPattern { pattern: String },
-    Worktree { worktree_identity: String },
+    BranchPattern {
+        pattern: String,
+    },
+    Worktree {
+        #[serde(rename = "worktree_identity")]
+        worktree_identity: String,
+    },
 }
 
 impl ConfigurationScope {

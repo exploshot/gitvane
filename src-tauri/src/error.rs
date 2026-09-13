@@ -66,6 +66,7 @@ pub enum IpcErrorCode {
     RemoteHostSpecs,
     RepositoryConfiguration,
     AccountRegistry,
+    NotFound,
     Unknown,
 }
 
@@ -80,6 +81,18 @@ pub struct IpcError {
     pub remote_connect: Option<shared_types::remote_connect::RemoteConnectFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_clone: Option<shared_types::remote_clone::RemoteCloneFailure>,
+}
+
+impl IpcError {
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self {
+            code: IpcErrorCode::NotFound,
+            message: message.into(),
+            refusal: None,
+            remote_connect: None,
+            remote_clone: None,
+        }
+    }
 }
 
 impl From<shared_errors::Error> for IpcError {

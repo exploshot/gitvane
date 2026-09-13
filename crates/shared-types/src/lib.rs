@@ -38,12 +38,18 @@ pub use identity::{RepositoryIdentity, RepositoryIdentityError};
 pub mod pr_query;
 pub mod provider;
 mod pull;
+pub mod pull_request_ipc;
 
 pub use pr_query::{
     PrQuery, PrQueryState, PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH,
     PR_QUERY_MAX_LABEL_BYTES, PR_QUERY_MAX_TEXT_BYTES,
 };
 pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
+pub use pull_request_ipc::{
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
+    PrSyncStatus, PrSyncSummary, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,
+    PULL_REQUEST_LIST_LIMIT,
+};
 pub mod recovery;
 
 pub mod repository_configuration;

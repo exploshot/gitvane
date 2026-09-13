@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
-    capability::CapabilityOutcome,
+    capability::{CapabilityOutcome, CapabilitySet},
     dto as domain, identity,
+    sync::{PullRequestSyncCursor, PullRequestSyncPage},
     time::{Clock, SystemClock},
 };
 use providers::github::GithubAdapter;
@@ -31,16 +32,32 @@ const MAX_CONNECTIONS: usize = 16;
 const CONNECT_PENDING_ACCOUNT: &str = "pending";
 const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
 
-enum Adapter {
+pub enum Adapter {
     GitHub(GithubAdapter),
     GitLab(GitlabAdapter),
 }
 
 impl Adapter {
-    fn scope(&self) -> &identity::AccountScope {
+    pub(crate) fn scope(&self) -> &identity::AccountScope {
         match self {
             Self::GitHub(adapter) => adapter.scope(),
             Self::GitLab(adapter) => adapter.scope(),
+        }
+    }
+    pub(crate) fn capabilities(&self) -> CapabilitySet {
+        match self {
+            Self::GitHub(adapter) => adapter.capabilities(),
+            Self::GitLab(adapter) => adapter.capabilities(),
+        }
+    }
+    pub(crate) async fn sync_pull_requests(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        cursor: PullRequestSyncCursor,
+    ) -> Result<CapabilityOutcome<PullRequestSyncPage>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+            Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
         }
     }
     fn save(&self, credentials: &dyn ApiCredentialStore) -> Result<(), Error> {
@@ -186,14 +203,18 @@ impl Adapter {
     }
 }
 
-struct Connection {
-    account: ProviderAccount,
-    adapter: Adapter,
+pub struct Connection {
+    pub(crate) account: ProviderAccount,
+    pub(crate) adapter: Adapter,
     verified: tokio::sync::Mutex<bool>,
     session: Option<Arc<OAuthSession>>,
 }
 
 impl Connection {
+    pub fn new(account: ProviderAccount, adapter: Adapter, verified: bool) -> Self {
+        Self { account, adapter, verified: tokio::sync::Mutex::new(verified), session: None }
+    }
+
     fn can_review(&self) -> bool {
         match &self.session {
             None => true,
@@ -333,7 +354,7 @@ impl ProviderService {
         Ok(account_listing(&state))
     }
 
-    async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
+    pub(crate) async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
         let connection = self
             .state
             .lock()
@@ -1062,7 +1083,7 @@ pub async fn get_provider_job_log(
     Ok(job_log_dto(log))
 }
 
-fn repository_identity(
+pub fn repository_identity(
     adapter: &Adapter,
     repository: &ProviderRepository,
 ) -> Result<identity::RepositoryIdentity, Error> {

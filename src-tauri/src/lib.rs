@@ -8,6 +8,7 @@ pub mod issue_tracker_commands;
 pub mod linux_display;
 pub mod oauth_commands;
 pub mod provider_commands;
+pub mod pull_request_commands;
 pub mod pull_request_sync;
 pub mod remote_connections;
 pub mod remote_consent;
@@ -39,6 +40,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             provider_commands::load_provider_review_page,
             provider_commands::submit_provider_review,
             provider_commands::get_provider_job_log,
+            pull_request_commands::sync_pull_requests,
+            pull_request_commands::list_cached_pull_requests,
+            pull_request_commands::get_pull_request_details,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,

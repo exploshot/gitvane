@@ -86,13 +86,15 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 8] = [
     "remove_worktree_with_branch",
     "put_issue_tracker_binding",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 6] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 8] = [
     "save_workspace_session",
     "list_provider_change_requests",
     "get_provider_review",
     "load_provider_review_page",
     "submit_provider_review",
     "get_provider_job_log",
+    "list_cached_pull_requests",
+    "sync_pull_requests",
 ];
 // see NGG-271: paths on the remote SSH host, not the local repository the
 // grant chokepoint guards; verified against the shared trust anchor below.

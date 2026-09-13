@@ -73,6 +73,7 @@ fn relocated_anchor_uses_camel_case_line_shift() {
 struct EnumFields {
     population: usize,
     underscored_fields: usize,
+    branch_fields: usize,
     families: BTreeSet<String>,
     offenders: Vec<String>,
 }
@@ -108,8 +109,49 @@ fn camel_case(identifier: &str) -> String {
     result
 }
 
+fn derives_serde(attributes: &[Attribute]) -> bool {
+    for attribute in attributes.iter().filter(|attribute| attribute.path().is_ident("derive")) {
+        if let Ok(args) = attribute.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        {
+            for meta in args {
+                if let Some(last_segment) = meta.path().segments.last() {
+                    if last_segment.ident == "Serialize" || last_segment.ident == "Deserialize" {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 impl<'ast> Visit<'ast> for EnumFields {
     fn visit_item_enum(&mut self, item: &'ast ItemEnum) {
+        let derives_serde = derives_serde(&item.attrs);
+        let enum_rename = serde_value(&item.attrs, "rename_all_fields").is_some();
+
+        if derives_serde && !enum_rename {
+            for variant in &item.variants {
+                if serde_value(&variant.attrs, "rename_all").is_some() {
+                    continue;
+                }
+                if let syn::Fields::Named(fields) = &variant.fields {
+                    for field in &fields.named {
+                        let Some(identifier) = &field.ident else { continue };
+                        let name = identifier.to_string();
+                        if !name.contains('_') {
+                            continue;
+                        }
+                        self.branch_fields += 1;
+                        if serde_value(&field.attrs, "rename").is_none() {
+                            self.offenders
+                                .push(format!("{}::{}::{name}", item.ident, variant.ident));
+                        }
+                    }
+                }
+            }
+        }
+
         if serde_value(&item.attrs, "rename_all_fields").as_deref() == Some("camelCase") {
             self.population += 1;
             for variant in &item.variants {
@@ -163,6 +205,11 @@ fn every_underscored_enum_field_has_an_explicit_exportable_wire_name() {
     {
         assert!(audit.families.contains(family), "missing required family: {family}");
     }
+    assert!(
+        audit.branch_fields >= 9,
+        "branch field inventory unexpectedly small: {}",
+        audit.branch_fields
+    );
     assert!(audit.offenders.is_empty(), "missing explicit wire names: {:?}", audit.offenders);
 }
 
@@ -181,5 +228,21 @@ fn structural_audit_detects_implicit_field_renames_without_matching_comment_text
     );
     assert_eq!(audit.population, 1);
     assert_eq!(audit.underscored_fields, 1);
+    assert_eq!(audit.offenders, ["Example::Drop::commit_oid"]);
+}
+
+#[test]
+fn structural_audit_detects_struct_variant_enum_lacking_rename_all_fields() {
+    let mut audit = EnumFields::default();
+    audit.visit_file(
+        &syn::parse_file(
+            r#"
+        #[derive(serde::Serialize)]
+        enum Example { Drop { commit_oid: String } }
+    "#,
+        )
+        .unwrap(),
+    );
+    assert_eq!(audit.offenders.len(), 1);
     assert_eq!(audit.offenders, ["Example::Drop::commit_oid"]);
 }

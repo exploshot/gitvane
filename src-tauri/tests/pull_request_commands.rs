@@ -1,0 +1,853 @@
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ngg::error::IpcErrorCode;
+use ngg::provider_commands::{repository_identity, Adapter, Connection};
+use ngg::pull_request_commands::{
+    get_pull_request_details_impl, list_cached_pull_requests_for_connection,
+    list_cached_pull_requests_for_scope, process_cache_snapshot, sync_pull_requests_for_connection,
+    sync_pull_requests_with_source,
+};
+use ngg::pull_request_sync::PullRequestPageSource;
+use providers::contract::{
+    auth::{ApiToken, AuthScheme, BoundCredential},
+    identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+    },
+    sync::{
+        FullDatabaseId, PullRequestLabel, PullRequestReviewDecision, PullRequestSyncCursor,
+        PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState,
+    },
+    time::{Clock, Timestamp},
+};
+use providers::github::GithubAdapter;
+use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::RateLimit;
+use providers::transport::{ApiClient, HttpTransport, ResponseFuture};
+use reqwest::Request;
+use shared_errors::Error;
+use shared_types::pr_query::PrQueryState;
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind, ProviderRepository,
+};
+use shared_types::pull_request_ipc::{
+    PrCacheFreshness, PrStaleReason, PrSyncStatus, PrSyncSummary,
+};
+use store::{
+    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
+    PullRequestPage, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope, RecordId,
+    SqlStore, StoredDeployment, StoredProviderKind,
+};
+use tempfile::TempDir;
+
+const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const BASE_TIMESTAMP: i64 = 1_700_000_000;
+
+struct TestClock(AtomicI64);
+
+impl TestClock {
+    fn new(start: i64) -> Self {
+        Self(AtomicI64::new(start))
+    }
+}
+
+impl Clock for TestClock {
+    fn unix_seconds(&self) -> shared_errors::Result<i64> {
+        Ok(self.0.fetch_add(1, Ordering::SeqCst))
+    }
+}
+
+struct ScriptedPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+    pages: Mutex<VecDeque<shared_errors::Result<PullRequestSyncPage>>>,
+}
+
+impl ScriptedPageSource {
+    fn new(
+        scope: AccountScope,
+        repo_id: RemoteRepositoryId,
+        pages: Vec<shared_errors::Result<PullRequestSyncPage>>,
+    ) -> Self {
+        Self { scope, repo_id, pages: Mutex::new(pages.into()) }
+    }
+}
+
+impl PullRequestPageSource for ScriptedPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> shared_errors::Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<PullRequestSyncPage>> + Send + '_>> {
+        let result = self.pages.lock().unwrap().pop_front().expect("more scripted pages expected");
+        Box::pin(async move { result })
+    }
+}
+
+struct FixtureTransport;
+
+impl HttpTransport for FixtureTransport {
+    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move { panic!("no http request expected in fixture transport") })
+    }
+}
+
+fn test_account_scope() -> AccountScope {
+    let api_origin = InstanceOrigin::parse("https://api.github.com").unwrap();
+    let web_origin = InstanceOrigin::parse("https://github.com").unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api_origin, web_origin);
+    let account = AccountId::new("12345").unwrap();
+    AccountScope::new(instance, account)
+}
+
+fn make_test_item(
+    id: i64,
+    number: u32,
+    title: &str,
+    state: PullRequestSyncState,
+) -> PullRequestSyncItem {
+    PullRequestSyncItem {
+        full_database_id: FullDatabaseId::parse(&serde_json::json!(id)).unwrap(),
+        number,
+        title: title.to_owned(),
+        state,
+        head_oid: OID_A.to_owned(),
+        base_oid: Some(OID_B.to_owned()),
+        author: Some("octocat".to_owned()),
+        review_decision: Some(PullRequestReviewDecision::Approved),
+        labels: vec![PullRequestLabel::new("bug").unwrap()],
+        updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
+    }
+}
+
+async fn setup_test_store() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope) {
+    let temp_dir = TempDir::new().unwrap();
+    let app_data_dir = temp_dir.path().join("app_data");
+    let sql_store = Arc::new(open_app_sql_store(&app_data_dir).unwrap());
+
+    let account_id = RecordId::generate().unwrap();
+    let repository_id = RecordId::generate().unwrap();
+
+    let account_record = ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: "api.github.com".to_owned(),
+        remote_account_id: "12345".to_owned(),
+        credential_reference: CredentialReference::parse(
+            "keychain:owner-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        )
+        .unwrap(),
+    };
+    sql_store.upsert_provider_account(account_record).await.unwrap();
+
+    let repo_record = ProviderRepositoryRecord {
+        id: repository_id.clone(),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: "42".to_owned(),
+        display_name: "octocat/hello-world".to_owned(),
+    };
+    sql_store.upsert_provider_repository(repo_record).await.unwrap();
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: account_id,
+        provider_repository_id: repository_id,
+    };
+
+    (temp_dir, sql_store, scope)
+}
+
+#[tokio::test]
+async fn a_refresh_over_one_page_reports_the_inserted_count_and_a_complete_status() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    const EXPECTED_COUNT: usize = 3;
+    let items = vec![
+        make_test_item(101, 1, "PR 1", PullRequestSyncState::Open),
+        make_test_item(102, 2, "PR 2", PullRequestSyncState::Open),
+        make_test_item(103, 3, "PR 3", PullRequestSyncState::Open),
+    ];
+    assert_eq!(items.len(), EXPECTED_COUNT);
+
+    let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
+    let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
+
+    let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+    assert_eq!(summary, PrSyncSummary::Synced { pages_walked: 1, status: PrSyncStatus::Complete });
+
+    let snapshot = store.read_pull_request_cache(scope, None).await.unwrap();
+    assert_eq!(snapshot.items.len(), EXPECTED_COUNT);
+}
+
+#[tokio::test]
+async fn a_refresh_reports_pages_walked_for_a_multi_page_source() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let cursor1 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_1").unwrap();
+    let cursor2 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_2").unwrap();
+
+    const EXPECTED_PAGE_COUNT: usize = 3;
+    let pages = vec![
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(101, 1, "Page 1 Item", PullRequestSyncState::Open)],
+            next: Some(cursor1),
+            rate_limit: RateLimit::default(),
+        }),
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(102, 2, "Page 2 Item", PullRequestSyncState::Open)],
+            next: Some(cursor2),
+            rate_limit: RateLimit::default(),
+        }),
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(103, 3, "Page 3 Item", PullRequestSyncState::Open)],
+            next: None,
+            rate_limit: RateLimit::default(),
+        }),
+    ];
+    assert_eq!(pages.len(), EXPECTED_PAGE_COUNT);
+
+    let source = ScriptedPageSource::new(provider_scope, repo_id, pages);
+    let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+
+    match summary {
+        PrSyncSummary::Synced { pages_walked, status } => {
+            assert_eq!(pages_walked, EXPECTED_PAGE_COUNT);
+            assert_eq!(status, PrSyncStatus::Complete);
+        }
+        PrSyncSummary::Unsupported => panic!("expected synced summary"),
+    }
+}
+
+#[tokio::test]
+async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let cursor1 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_1").unwrap();
+    let pages1 = vec![
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(101, 1, "Item 1", PullRequestSyncState::Open)],
+            next: Some(cursor1),
+            rate_limit: RateLimit::default(),
+        }),
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(102, 2, "Item 2", PullRequestSyncState::Open)],
+            next: None,
+            rate_limit: RateLimit::default(),
+        }),
+    ];
+    let source1 = ScriptedPageSource::new(provider_scope.clone(), repo_id.clone(), pages1);
+    let summary1 = sync_pull_requests_with_source(&store, &scope, &source1, &clock).await.unwrap();
+    assert_eq!(summary1, PrSyncSummary::Synced { pages_walked: 2, status: PrSyncStatus::Complete });
+
+    let cursor2 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_2").unwrap();
+    let pages2 = vec![
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(101, 1, "Item 1", PullRequestSyncState::Open)],
+            next: Some(cursor2),
+            rate_limit: RateLimit::default(),
+        }),
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(102, 2, "Item 2", PullRequestSyncState::Open)],
+            next: None,
+            rate_limit: RateLimit::default(),
+        }),
+    ];
+    let source2 = ScriptedPageSource::new(provider_scope, repo_id, pages2);
+    let summary2 = sync_pull_requests_with_source(&store, &scope, &source2, &clock).await.unwrap();
+    assert_eq!(summary2, PrSyncSummary::Synced { pages_walked: 2, status: PrSyncStatus::Complete });
+}
+
+#[tokio::test]
+async fn an_unavailable_capability_reports_unsupported_not_a_zero_count_success() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let api_origin = InstanceOrigin::parse("https://ghes.example.com").unwrap();
+    let web_origin = InstanceOrigin::parse("https://ghes.example.com").unwrap();
+    let instance = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::SelfHosted,
+        api_origin.clone(),
+        web_origin.clone(),
+    );
+    let provider_scope = AccountScope::new(instance, AccountId::new("12345").unwrap());
+    let token = ApiToken::new("fixture-token-never-live").unwrap();
+    let credential =
+        BoundCredential::new(provider_scope.clone(), api_origin, AuthScheme::Bearer, token)
+            .unwrap();
+    let client = ApiClient::new(credential, Arc::new(FixtureTransport)).unwrap();
+    let adapter = GithubAdapter::new(client).unwrap();
+
+    let connection = Arc::new(Connection::new(
+        ProviderAccount {
+            connection_id: provider_scope.id(),
+            kind: DtoProviderKind::GitHub,
+            deployment: ProviderDeployment::SelfHosted,
+            account_id: "12345".to_string(),
+            login: "reviewer".to_string(),
+            api_origin: "https://ghes.example.com".to_string(),
+            web_origin: "https://ghes.example.com".to_string(),
+            server_version: None,
+        },
+        Adapter::GitHub(adapter),
+        true,
+    ));
+
+    let repository = ProviderRepository {
+        connection_id: provider_scope.id(),
+        remote_id: "42".to_string(),
+        full_path: "octocat/hello-world".to_string(),
+        web_url: "https://ghes.example.com/octocat/hello-world".to_string(),
+        can_write: true,
+    };
+
+    let summary =
+        sync_pull_requests_for_connection(&store, connection, repository, &clock).await.unwrap();
+    assert_eq!(summary, PrSyncSummary::Unsupported);
+
+    let sync_state = store.find_pull_request_sync_state(scope.clone()).await.unwrap();
+    assert_eq!(sync_state, None);
+
+    let snapshot = store.read_pull_request_cache(scope, None).await.unwrap();
+    assert!(snapshot.items.is_empty());
+}
+
+#[tokio::test]
+async fn a_listing_filters_by_state_and_reports_the_population() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    const TOTAL_POPULATION: usize = 3;
+    const OPEN_COUNT: usize = 2;
+    const MERGED_COUNT: usize = 1;
+    const CLOSED_COUNT: usize = 0;
+
+    let items = vec![
+        make_test_item(201, 1, "PR 1", PullRequestSyncState::Open),
+        make_test_item(202, 2, "PR 2", PullRequestSyncState::Open),
+        make_test_item(203, 3, "PR 3", PullRequestSyncState::Merged),
+    ];
+    assert_eq!(items.len(), TOTAL_POPULATION);
+
+    let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
+    let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
+    sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+
+    let unfiltered =
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 10).await.unwrap();
+    assert_eq!(unfiltered.items.len(), TOTAL_POPULATION);
+    assert_eq!(unfiltered.returned, TOTAL_POPULATION);
+
+    let open_prs =
+        list_cached_pull_requests_for_scope(&store, scope.clone(), Some(PrQueryState::Open), 0, 10)
+            .await
+            .unwrap();
+    assert_eq!(open_prs.items.len(), OPEN_COUNT);
+    assert_eq!(open_prs.returned, OPEN_COUNT);
+
+    let merged_prs = list_cached_pull_requests_for_scope(
+        &store,
+        scope.clone(),
+        Some(PrQueryState::Merged),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(merged_prs.items.len(), MERGED_COUNT);
+    assert_eq!(merged_prs.returned, MERGED_COUNT);
+
+    let closed_prs = list_cached_pull_requests_for_scope(
+        &store,
+        scope.clone(),
+        Some(PrQueryState::Closed),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(closed_prs.items.len(), CLOSED_COUNT);
+    assert_eq!(closed_prs.returned, CLOSED_COUNT);
+}
+
+#[tokio::test]
+async fn a_listing_page_window_is_stable_across_two_reads() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    const SEED_COUNT: usize = 5;
+    let items = (1..=SEED_COUNT)
+        .map(|i| {
+            make_test_item(300 + i as i64, i as u32, &format!("PR {i}"), PullRequestSyncState::Open)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(items.len(), SEED_COUNT);
+
+    let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
+    let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
+    sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+
+    let read_1 =
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 3).await.unwrap();
+    let read_2 =
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 3).await.unwrap();
+
+    assert_eq!(read_1.items.len(), 3);
+    assert_eq!(read_2.items.len(), 3);
+
+    let ids_1: Vec<String> = read_1.items.iter().map(|p| p.id.clone()).collect();
+    let ids_2: Vec<String> = read_2.items.iter().map(|p| p.id.clone()).collect();
+    assert_eq!(ids_1, ids_2);
+    assert_eq!(read_1.freshness, PrCacheFreshness::Fresh { fetched_at: BASE_TIMESTAMP + 1 });
+    assert_eq!(read_2.freshness, PrCacheFreshness::Fresh { fetched_at: BASE_TIMESTAMP + 1 });
+}
+
+#[tokio::test]
+async fn a_listing_rejects_a_limit_over_the_page_maximum() {
+    let (_dir, store, scope) = setup_test_store().await;
+
+    let res_oversized =
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 101).await;
+    match res_oversized {
+        Err(Error::Validation { reason }) => assert!(reason.contains("1 and 100")),
+        other => panic!("expected validation error for limit 101, got {:?}", other),
+    }
+
+    let res_zero = list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 0).await;
+    match res_zero {
+        Err(Error::Validation { reason }) => assert!(reason.contains("1 and 100")),
+        other => panic!("expected validation error for limit 0, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn a_listing_rejects_a_page_window_past_the_store_limit() {
+    let (_dir, store, scope) = setup_test_store().await;
+
+    let res_past_limit =
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 21, 100).await;
+    match res_past_limit {
+        Err(Error::Validation { reason }) => assert!(reason.contains("exceeds the store limit")),
+        other => panic!("expected validation error for window past limit, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn a_listing_with_no_sync_state_reports_offline() {
+    let (_dir, store, scope) = setup_test_store().await;
+
+    let res = list_cached_pull_requests_for_scope(&store, scope, None, 0, 10).await.unwrap();
+    assert_eq!(res.freshness, PrCacheFreshness::Offline);
+    assert!(res.items.is_empty());
+}
+
+#[tokio::test]
+async fn a_partial_refresh_reports_stale_with_the_last_page_timestamp() {
+    let (_dir, store, scope) = setup_test_store().await;
+    const LAST_PAGE_AT: i64 = 1_700_000_333;
+
+    store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+
+    let observation = store::PullRequestObservation {
+        remote_pull_request_id: "pr-401".to_string(),
+        number: 1,
+        title: "PR 1".to_string(),
+        state: PullRequestState::Open,
+        head_oid: store::CommitOid::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+    };
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: 1,
+        expected_revision: 0,
+        items: vec![observation],
+        next_cursor: Some("next_checkpoint_1".to_string()),
+        observed_at: LAST_PAGE_AT,
+    };
+    store.ingest_pull_request_page(page).await.unwrap();
+
+    let res = list_cached_pull_requests_for_scope(&store, scope, None, 0, 10).await.unwrap();
+    assert_eq!(
+        res.freshness,
+        PrCacheFreshness::Stale {
+            fetched_at: Some(LAST_PAGE_AT),
+            reason: PrStaleReason::RefreshInProgress,
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_failed_refresh_reports_the_recorded_failure_as_the_stale_reason() {
+    let failures = [
+        PullRequestSyncFailure::Offline,
+        PullRequestSyncFailure::Authentication,
+        PullRequestSyncFailure::RateLimited,
+        PullRequestSyncFailure::Provider,
+        PullRequestSyncFailure::InvalidPage,
+        PullRequestSyncFailure::PageCap,
+    ];
+    const EXPECTED_FAILURE_COUNT: usize = 6;
+    assert_eq!(failures.len(), EXPECTED_FAILURE_COUNT);
+
+    for (index, failure) in failures.into_iter().enumerate() {
+        let (_dir, store, scope) = setup_test_store().await;
+        let failed_at = BASE_TIMESTAMP + 100 + index as i64;
+        store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+        store.fail_pull_request_refresh(scope.clone(), 1, 0, failure, failed_at).await.unwrap();
+
+        let res = list_cached_pull_requests_for_scope(&store, scope, None, 0, 10).await.unwrap();
+
+        match failure {
+            PullRequestSyncFailure::Offline => {
+                assert_eq!(res.freshness, PrCacheFreshness::Offline);
+            }
+            PullRequestSyncFailure::Authentication => {
+                assert_eq!(
+                    res.freshness,
+                    PrCacheFreshness::Stale {
+                        fetched_at: None,
+                        reason: PrStaleReason::Authentication,
+                    }
+                );
+            }
+            PullRequestSyncFailure::RateLimited => {
+                assert_eq!(
+                    res.freshness,
+                    PrCacheFreshness::Stale {
+                        fetched_at: None,
+                        reason: PrStaleReason::RateLimited,
+                    }
+                );
+            }
+            PullRequestSyncFailure::Provider => {
+                assert_eq!(
+                    res.freshness,
+                    PrCacheFreshness::Stale { fetched_at: None, reason: PrStaleReason::Provider }
+                );
+            }
+            PullRequestSyncFailure::InvalidPage => {
+                assert_eq!(
+                    res.freshness,
+                    PrCacheFreshness::Stale {
+                        fetched_at: None,
+                        reason: PrStaleReason::InvalidPage,
+                    }
+                );
+            }
+            PullRequestSyncFailure::PageCap => {
+                assert_eq!(
+                    res.freshness,
+                    PrCacheFreshness::Stale { fetched_at: None, reason: PrStaleReason::PageCap }
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_listing_over_the_store_window_sets_truncated() {
+    let (_dir, store, scope) = setup_test_store().await;
+    const TOTAL_ITEMS: usize = 2001;
+    const PAGE_LIMIT: u32 = 50;
+
+    store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+
+    let all_items: Vec<store::PullRequestObservation> = (1..=TOTAL_ITEMS)
+        .map(|i| store::PullRequestObservation {
+            remote_pull_request_id: format!("pr-{i}"),
+            number: i as i32,
+            title: format!("PR {i}"),
+            state: PullRequestState::Open,
+            head_oid: store::CommitOid::parse(OID_A).unwrap(),
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+        })
+        .collect();
+    assert_eq!(all_items.len(), TOTAL_ITEMS);
+
+    let chunks: Vec<Vec<store::PullRequestObservation>> =
+        all_items.chunks(store::MAX_PULL_REQUEST_PAGE_SIZE).map(|c| c.to_vec()).collect();
+    const EXPECTED_PAGE_COUNT: usize = 21;
+    assert_eq!(chunks.len(), EXPECTED_PAGE_COUNT);
+
+    for (i, chunk) in chunks.into_iter().enumerate() {
+        let is_last = i + 1 == EXPECTED_PAGE_COUNT;
+        let page = PullRequestPage {
+            scope: scope.clone(),
+            generation: 1,
+            expected_revision: i as i64,
+            items: chunk,
+            next_cursor: if is_last { None } else { Some(format!("cursor-{}", i + 1)) },
+            observed_at: BASE_TIMESTAMP + i as i64,
+        };
+        store.ingest_pull_request_page(page).await.unwrap();
+    }
+
+    let snapshot = store.read_pull_request_cache(scope, None).await.unwrap();
+    assert!(snapshot.next_cursor.is_some());
+    assert_eq!(snapshot.items.len(), store::PULL_REQUEST_LIST_LIMIT as usize);
+
+    let expected_ids: Vec<String> = snapshot.items[..PAGE_LIMIT as usize]
+        .iter()
+        .map(|item| item.id.as_str().to_string())
+        .collect();
+
+    let response = process_cache_snapshot(snapshot, None, 0, PAGE_LIMIT).unwrap();
+    assert!(response.truncated);
+    assert_eq!(response.returned, PAGE_LIMIT as usize);
+    assert_eq!(response.items.len(), PAGE_LIMIT as usize);
+    let actual_ids: Vec<String> = response.items.into_iter().map(|item| item.id).collect();
+    assert_eq!(actual_ids, expected_ids);
+}
+
+#[tokio::test]
+async fn details_for_an_unknown_id_is_a_typed_not_found() {
+    let (_dir, store, _scope) = setup_test_store().await;
+    let unknown_id = RecordId::generate().unwrap();
+
+    let res = get_pull_request_details_impl(&store, unknown_id.as_str().to_string()).await;
+    match res {
+        Err(err) => {
+            assert_eq!(err.code, IpcErrorCode::NotFound);
+        }
+        other => panic!("expected NotFound error for unknown ID, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn details_for_a_malformed_id_is_a_validation_error() {
+    let (_dir, store, _scope) = setup_test_store().await;
+
+    let res = get_pull_request_details_impl(&store, "bad-hex-pr-id".to_string()).await;
+    match res {
+        Err(err) => {
+            assert_eq!(err.code, IpcErrorCode::Validation);
+            assert!(err.message.contains("record id must be 32 lowercase hexadecimal characters"));
+        }
+        other => panic!("expected Validation error for malformed ID, got {:?}", other),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_concurrent_refresh_and_listing_both_complete() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = Arc::new(TestClock::new(BASE_TIMESTAMP));
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let cursor = PullRequestSyncCursor::next(&provider_scope, &repo_id, "page_2").unwrap();
+    let pages = vec![
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(501, 1, "Concur PR 1", PullRequestSyncState::Open)],
+            next: Some(cursor),
+            rate_limit: RateLimit::default(),
+        }),
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(502, 2, "Concur PR 2", PullRequestSyncState::Open)],
+            next: None,
+            rate_limit: RateLimit::default(),
+        }),
+    ];
+    let source = Arc::new(ScriptedPageSource::new(provider_scope, repo_id, pages));
+
+    let store_for_refresh = store.clone();
+    let scope_for_refresh = scope.clone();
+    let source_for_refresh = source;
+    let clock_for_refresh = clock;
+    let refresh_task = tokio::spawn(async move {
+        sync_pull_requests_with_source(
+            &store_for_refresh,
+            &scope_for_refresh,
+            &*source_for_refresh,
+            &*clock_for_refresh,
+        )
+        .await
+    });
+
+    let store_for_list = store;
+    let scope_for_list = scope;
+    let list_task = tokio::spawn(async move {
+        list_cached_pull_requests_for_scope(&store_for_list, scope_for_list, None, 0, 10).await
+    });
+
+    let (refresh_join, list_join) = tokio::join!(refresh_task, list_task);
+    let refresh_res = refresh_join.unwrap();
+    let list_res = list_join.unwrap();
+
+    assert!(!matches!(refresh_res, Err(Error::SchedulerSaturated { .. })));
+    assert!(!matches!(list_res, Err(Error::SchedulerSaturated { .. })));
+
+    let refresh_summary = refresh_res.unwrap();
+    let list_response = list_res.unwrap();
+
+    match refresh_summary {
+        PrSyncSummary::Synced { status, .. } => assert_eq!(status, PrSyncStatus::Complete),
+        PrSyncSummary::Unsupported => panic!("expected synced outcome"),
+    }
+    assert_eq!(list_response.limit, 10);
+}
+
+#[test]
+fn process_cache_snapshot_rejects_corrupt_sync_state() {
+    let snapshot_failed_no_failure = store::PullRequestCacheSnapshot {
+        scope: PullRequestSyncScope {
+            provider_account_id: RecordId::generate().unwrap(),
+            provider_repository_id: RecordId::generate().unwrap(),
+        },
+        items: vec![],
+        state: Some(store::PullRequestSyncState {
+            provider_repository_id: RecordId::generate().unwrap(),
+            generation: 1,
+            revision: 1,
+            status: store::PullRequestSyncStatus::Failed,
+            next_cursor: None,
+            last_attempt_at: BASE_TIMESTAMP,
+            last_page_at: None,
+            last_complete_at: None,
+            failure: None,
+        }),
+        next_cursor: None,
+    };
+    let res = process_cache_snapshot(snapshot_failed_no_failure, None, 0, 10);
+    assert!(res.is_err());
+    assert!(matches!(res.unwrap_err(), Error::Store { .. }));
+
+    let snapshot_complete_no_timestamp = store::PullRequestCacheSnapshot {
+        scope: PullRequestSyncScope {
+            provider_account_id: RecordId::generate().unwrap(),
+            provider_repository_id: RecordId::generate().unwrap(),
+        },
+        items: vec![],
+        state: Some(store::PullRequestSyncState {
+            provider_repository_id: RecordId::generate().unwrap(),
+            generation: 1,
+            revision: 1,
+            status: store::PullRequestSyncStatus::Complete,
+            next_cursor: None,
+            last_attempt_at: BASE_TIMESTAMP,
+            last_page_at: None,
+            last_complete_at: None,
+            failure: None,
+        }),
+        next_cursor: None,
+    };
+    let res = process_cache_snapshot(snapshot_complete_no_timestamp, None, 0, 10);
+    assert!(res.is_err());
+    assert!(matches!(res.unwrap_err(), Error::Store { .. }));
+}
+
+#[test]
+fn a_repository_belonging_to_another_account_is_refused() {
+    let scope = test_account_scope();
+    let token = ApiToken::new("fixture-token").unwrap();
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        token,
+    )
+    .unwrap();
+    let client = ApiClient::new(credential, Arc::new(FixtureTransport)).unwrap();
+    let adapter = Adapter::GitHub(GithubAdapter::new(client).unwrap());
+
+    let foreign_repository = ProviderRepository {
+        connection_id: "different-connection-id".to_string(),
+        remote_id: "42".to_string(),
+        full_path: "octocat/hello-world".to_string(),
+        web_url: "https://github.com/octocat/hello-world".to_string(),
+        can_write: true,
+    };
+
+    let result = repository_identity(&adapter, &foreign_repository);
+    assert!(result.is_err());
+    match result.unwrap_err() {
+        Error::Validation { reason } => {
+            assert!(reason.contains("belongs to another"));
+        }
+        other => panic!("expected Validation error for foreign account, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn a_listing_for_repository_belonging_to_another_account_is_refused() {
+    let (_dir, store, _scope) = setup_test_store().await;
+    let provider_scope = test_account_scope();
+    let token = ApiToken::new("fixture-token").unwrap();
+    let credential = BoundCredential::new(
+        provider_scope.clone(),
+        provider_scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        token,
+    )
+    .unwrap();
+    let client = ApiClient::new(credential, Arc::new(FixtureTransport)).unwrap();
+    let adapter = Adapter::GitHub(GithubAdapter::new(client).unwrap());
+    let connection = Connection::new(
+        ProviderAccount {
+            connection_id: provider_scope.id(),
+            kind: DtoProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "12345".to_string(),
+            login: "test-user".to_string(),
+            api_origin: "https://api.github.com".to_string(),
+            web_origin: "https://github.com".to_string(),
+            server_version: None,
+        },
+        adapter,
+        true,
+    );
+    let foreign_repository = ProviderRepository {
+        connection_id: "different-connection-id".to_string(),
+        remote_id: "42".to_string(),
+        full_path: "octocat/hello-world".to_string(),
+        web_url: "https://github.com/octocat/hello-world".to_string(),
+        can_write: true,
+    };
+    let result = list_cached_pull_requests_for_connection(
+        &store,
+        &connection,
+        foreign_repository,
+        None,
+        0,
+        10,
+    )
+    .await;
+    assert!(result.is_err());
+    match result.unwrap_err() {
+        Error::Validation { reason } => {
+            assert!(reason.contains("belongs to another"));
+        }
+        other => panic!("expected Validation error for foreign account, got {:?}", other),
+    }
+}

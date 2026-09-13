@@ -83,7 +83,7 @@ fn test_registration_mismatch_and_induced_rollback() {
     assert_eq!(registered.account.remote_account_id, "acct-mismatch");
 
     let mut dep_mismatch = base_registration.clone();
-    dep_mismatch.deployment = StoredDeployment::Enterprise;
+    dep_mismatch.deployment = StoredDeployment::SelfHosted;
     assert!(register_pull_request_cache(&mut connection, &dep_mismatch).is_err());
 
     let mut cred_mismatch = base_registration.clone();
@@ -106,7 +106,7 @@ fn test_registration_mismatch_and_induced_rollback() {
 
     let new_account_registration = PullRequestCacheRegistration {
         provider_kind: StoredProviderKind::GitLab,
-        deployment: StoredDeployment::Enterprise,
+        deployment: StoredDeployment::SelfHosted,
         host: "gitlab.corp.com".to_string(),
         remote_account_id: "corp-42".to_string(),
         credential_reference: CredentialReference::parse("keychain:gitlab.corp.com/token").unwrap(),
@@ -135,7 +135,7 @@ fn test_rebind_explicit_cas_and_retained_chain() {
     let original_repo = provider_repository();
     let original_pr = pull_request(&head);
     let draft = review_draft(&head, ReviewDraftState::Drafting);
-    store::save_review_draft(&mut connection, &draft).unwrap();
+    store::save_review_draft(&mut connection, &draft, &[]).unwrap();
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
     store::append_draft_comment(&mut connection, &comment).unwrap();
 
@@ -323,7 +323,7 @@ fn test_targets_pagination_multi_scope_and_no_secrets() {
     let acct2 = ProviderAccountRecord {
         id: acct2_id.clone(),
         provider_kind: StoredProviderKind::GitLab,
-        deployment: StoredDeployment::Enterprise,
+        deployment: StoredDeployment::SelfHosted,
         host: "gitlab.local".to_string(),
         remote_account_id: "user-beta".to_string(),
         credential_reference: CredentialReference::parse("keychain:gitlab.local/secret2").unwrap(),

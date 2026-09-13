@@ -124,6 +124,9 @@ pub enum Error {
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
 
+    #[error("provider '{provider}' rate limit exceeded: {detail}")]
+    RateLimited { provider: String, detail: String },
+
     #[error("agent '{agent}' failed during {operation}: {detail}")]
     Agent { agent: String, operation: &'static str, detail: String },
 

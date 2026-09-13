@@ -141,7 +141,7 @@ pub struct PullRequestSyncItem {
     pub title: String,
     pub state: PullRequestSyncState,
     pub head_oid: String,
-    pub base_oid: String,
+    pub base_oid: Option<String>,
     pub author: Option<String>,
     pub review_decision: Option<PullRequestReviewDecision>,
     pub labels: Vec<PullRequestLabel>,
@@ -167,7 +167,7 @@ impl PullRequestSyncCursor {
         Self::First { scope: scope.clone(), repository_id: repository_id.clone() }
     }
 
-    pub(crate) fn next(
+    pub fn next(
         scope: &AccountScope,
         repository_id: &RemoteRepositoryId,
         end_cursor: &str,

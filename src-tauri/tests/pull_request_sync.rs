@@ -1,0 +1,995 @@
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ngg::pull_request_sync::{
+    map_observation, map_pull_request_state, sync_pull_requests, PullRequestPageSource,
+    MAX_SYNC_PAGE_COUNT,
+};
+use providers::contract::{
+    auth::{ApiToken, AuthScheme, BoundCredential},
+    identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+        RepositoryIdentity, RepositoryLocator,
+    },
+    sync::{
+        FullDatabaseId, PullRequestLabel, PullRequestReviewDecision, PullRequestSyncCursor,
+        PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState,
+    },
+    time::{Clock, SleepFuture, Sleeper, Timestamp},
+};
+use providers::github::GithubAdapter;
+use providers::gitlab::GitlabAdapter;
+use providers::transport::jitter::Jitter;
+use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::RateLimit;
+use providers::transport::rate_limit::RateLimitLedger;
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+};
+use reqwest::header::HeaderMap;
+use reqwest::{Request, StatusCode};
+use shared_errors::{Error, Result};
+use store::{
+    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
+    PullRequestPage, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
+    PullRequestSyncStatus, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
+};
+use tempfile::TempDir;
+
+const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const BASE_TIMESTAMP: i64 = 1_700_000_000;
+const FIXTURE_TOKEN: &str = "fixture-token-never-live";
+
+struct TestClock(AtomicI64);
+
+impl TestClock {
+    fn new(start: i64) -> Self {
+        Self(AtomicI64::new(start))
+    }
+}
+
+impl Clock for TestClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(self.0.fetch_add(1, Ordering::SeqCst))
+    }
+}
+
+struct ScriptedPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+    pages: Mutex<VecDeque<Result<PullRequestSyncPage>>>,
+}
+
+impl ScriptedPageSource {
+    fn new(
+        scope: AccountScope,
+        repo_id: RemoteRepositoryId,
+        pages: Vec<Result<PullRequestSyncPage>>,
+    ) -> Self {
+        Self { scope, repo_id, pages: Mutex::new(pages.into()) }
+    }
+}
+
+impl PullRequestPageSource for ScriptedPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        let result = self.pages.lock().unwrap().pop_front().expect("more scripted pages expected");
+        Box::pin(async move { result })
+    }
+}
+
+struct EndlessPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+    counter: AtomicUsize,
+}
+
+impl EndlessPageSource {
+    fn new(scope: AccountScope, repo_id: RemoteRepositoryId) -> Self {
+        Self { scope, repo_id, counter: AtomicUsize::new(0) }
+    }
+}
+
+impl PullRequestPageSource for EndlessPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        let index = self.counter.fetch_add(1, Ordering::SeqCst);
+        let next_cursor_str = format!("cursor_{index}");
+        let next_cursor =
+            PullRequestSyncCursor::next(&self.scope, &self.repo_id, &next_cursor_str).unwrap();
+        let item = make_test_item(index as i64 + 1, index as u32 + 1, "Infinite PR");
+        Box::pin(async move {
+            Ok(PullRequestSyncPage {
+                items: vec![item],
+                next: Some(next_cursor),
+                rate_limit: RateLimit::default(),
+            })
+        })
+    }
+}
+
+struct InspectingPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+    store: Arc<SqlStore>,
+    sync_scope: PullRequestSyncScope,
+    page_index: AtomicUsize,
+}
+
+impl InspectingPageSource {
+    fn new(
+        scope: AccountScope,
+        repo_id: RemoteRepositoryId,
+        store: Arc<SqlStore>,
+        sync_scope: PullRequestSyncScope,
+    ) -> Self {
+        Self { scope, repo_id, store, sync_scope, page_index: AtomicUsize::new(0) }
+    }
+}
+
+impl PullRequestPageSource for InspectingPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        let idx = self.page_index.fetch_add(1, Ordering::SeqCst);
+        let store = Arc::clone(&self.store);
+        let sync_scope = self.sync_scope.clone();
+        let scope = self.scope.clone();
+        let repo_id = self.repo_id.clone();
+        Box::pin(async move {
+            if idx == 0 {
+                let next_cursor =
+                    PullRequestSyncCursor::next(&scope, &repo_id, "page_2_cursor").unwrap();
+                Ok(PullRequestSyncPage {
+                    items: vec![make_test_item(101, 1, "Page 1")],
+                    next: Some(next_cursor),
+                    rate_limit: RateLimit::default(),
+                })
+            } else {
+                let intermediate =
+                    store.find_pull_request_sync_state(sync_scope).await.unwrap().unwrap();
+                assert_eq!(intermediate.status, PullRequestSyncStatus::Partial);
+                assert_eq!(intermediate.revision, 1);
+                Ok(PullRequestSyncPage {
+                    items: vec![make_test_item(102, 2, "Page 2")],
+                    next: None,
+                    rate_limit: RateLimit::default(),
+                })
+            }
+        })
+    }
+}
+
+struct StaleGenerationPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+    store: Arc<SqlStore>,
+    sync_scope: PullRequestSyncScope,
+}
+
+impl StaleGenerationPageSource {
+    fn new(
+        scope: AccountScope,
+        repo_id: RemoteRepositoryId,
+        store: Arc<SqlStore>,
+        sync_scope: PullRequestSyncScope,
+    ) -> Self {
+        Self { scope, repo_id, store, sync_scope }
+    }
+}
+
+impl PullRequestPageSource for StaleGenerationPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        let store = Arc::clone(&self.store);
+        let sync_scope = self.sync_scope.clone();
+        Box::pin(async move {
+            store.begin_pull_request_refresh(sync_scope, BASE_TIMESTAMP + 100).await.unwrap();
+            Ok(PullRequestSyncPage {
+                items: vec![make_test_item(101, 1, "Stale Page")],
+                next: None,
+                rate_limit: RateLimit::default(),
+            })
+        })
+    }
+}
+
+// see NGG-226: races the revision fence, as StaleGenerationPageSource does.
+struct StaleRevisionPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+    store: Arc<SqlStore>,
+    sync_scope: PullRequestSyncScope,
+}
+
+impl StaleRevisionPageSource {
+    fn new(
+        scope: AccountScope,
+        repo_id: RemoteRepositoryId,
+        store: Arc<SqlStore>,
+        sync_scope: PullRequestSyncScope,
+    ) -> Self {
+        Self { scope, repo_id, store, sync_scope }
+    }
+}
+
+impl PullRequestPageSource for StaleRevisionPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        let store = Arc::clone(&self.store);
+        let sync_scope = self.sync_scope.clone();
+        Box::pin(async move {
+            let racing_item = map_observation(make_test_item(901, 9, "Racing PR"))?;
+            let racing_page = PullRequestPage {
+                scope: sync_scope,
+                generation: 1,
+                expected_revision: 0,
+                items: vec![racing_item],
+                next_cursor: Some("racing_cursor".to_owned()),
+                observed_at: BASE_TIMESTAMP + 50,
+            };
+            store.ingest_pull_request_page(racing_page).await?;
+            Ok(PullRequestSyncPage {
+                items: vec![make_test_item(101, 1, "Stale Revision Page")],
+                next: None,
+                rate_limit: RateLimit::default(),
+            })
+        })
+    }
+}
+
+struct InvalidNextCursorPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+}
+
+impl InvalidNextCursorPageSource {
+    fn new(scope: AccountScope, repo_id: RemoteRepositoryId) -> Self {
+        Self { scope, repo_id }
+    }
+}
+
+impl PullRequestPageSource for InvalidNextCursorPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        let cursor = PullRequestSyncCursor::first(&self.scope, &self.repo_id);
+        Box::pin(async move {
+            Ok(PullRequestSyncPage {
+                items: vec![make_test_item(101, 1, "Invalid Next Cursor Page")],
+                next: Some(cursor),
+                rate_limit: RateLimit::default(),
+            })
+        })
+    }
+}
+
+fn test_account_scope() -> AccountScope {
+    let api_origin = InstanceOrigin::parse("https://api.github.com").unwrap();
+    let web_origin = InstanceOrigin::parse("https://github.com").unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api_origin, web_origin);
+    let account = AccountId::new("12345").unwrap();
+    AccountScope::new(instance, account)
+}
+
+fn make_test_item(id: i64, number: u32, title: &str) -> PullRequestSyncItem {
+    PullRequestSyncItem {
+        full_database_id: FullDatabaseId::parse(&serde_json::json!(id)).unwrap(),
+        number,
+        title: title.to_owned(),
+        state: PullRequestSyncState::Open,
+        head_oid: OID_A.to_owned(),
+        base_oid: Some(OID_B.to_owned()),
+        author: Some("octocat".to_owned()),
+        review_decision: Some(PullRequestReviewDecision::Approved),
+        labels: vec![PullRequestLabel::new("bug").unwrap()],
+        updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
+    }
+}
+
+async fn setup_test_store() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope) {
+    let temp_dir = TempDir::new().unwrap();
+    let app_data_dir = temp_dir.path().join("app_data");
+    let sql_store = Arc::new(open_app_sql_store(&app_data_dir).unwrap());
+
+    let account_id = RecordId::generate().unwrap();
+    let repository_id = RecordId::generate().unwrap();
+
+    let account_record = ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: "github.com".to_owned(),
+        remote_account_id: "12345".to_owned(),
+        credential_reference: CredentialReference::parse("keychain:github.com/test").unwrap(),
+    };
+    sql_store.upsert_provider_account(account_record).await.unwrap();
+
+    let repo_record = ProviderRepositoryRecord {
+        id: repository_id.clone(),
+        provider_account_id: account_id.clone(),
+        remote_repository_id: "42".to_owned(),
+        display_name: "org/repo".to_owned(),
+    };
+    sql_store.upsert_provider_repository(repo_record).await.unwrap();
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: account_id,
+        provider_repository_id: repository_id,
+    };
+
+    (temp_dir, sql_store, scope)
+}
+
+#[tokio::test]
+async fn a_single_page_refresh_completes_and_records_freshness() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let page = PullRequestSyncPage {
+        items: vec![make_test_item(101, 1, "PR 1")],
+        next: None,
+        rate_limit: RateLimit::default(),
+    };
+    let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
+
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_ok());
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Complete);
+    assert!(state.last_page_at.is_some());
+    assert!(state.last_complete_at.is_some());
+    assert_eq!(state.generation, 1);
+    assert_eq!(state.revision, 1);
+    assert!(state.failure.is_none());
+}
+
+#[tokio::test]
+async fn a_multi_page_refresh_advances_the_revision_once_per_page() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let cursor1 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_1").unwrap();
+    let cursor2 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_2").unwrap();
+
+    let page1 = PullRequestSyncPage {
+        items: vec![make_test_item(101, 1, "PR 1")],
+        next: Some(cursor1),
+        rate_limit: RateLimit::default(),
+    };
+    let page2 = PullRequestSyncPage {
+        items: vec![make_test_item(102, 2, "PR 2")],
+        next: Some(cursor2),
+        rate_limit: RateLimit::default(),
+    };
+    let page3 = PullRequestSyncPage {
+        items: vec![make_test_item(103, 3, "PR 3")],
+        next: None,
+        rate_limit: RateLimit::default(),
+    };
+
+    let source =
+        ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page1), Ok(page2), Ok(page3)]);
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_ok());
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.revision, 3);
+    assert_eq!(state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(state.generation, 1);
+}
+
+#[tokio::test]
+async fn a_refresh_stays_partial_until_the_last_page() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let source =
+        InspectingPageSource::new(provider_scope, repo_id, Arc::clone(&store), scope.clone());
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_ok());
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(state.revision, 2);
+}
+
+#[tokio::test]
+async fn a_stale_generation_page_is_refused() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let source =
+        StaleGenerationPageSource::new(provider_scope, repo_id, Arc::clone(&store), scope.clone());
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_err());
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Partial);
+    assert_eq!(state.generation, 2);
+}
+
+#[tokio::test]
+async fn a_stale_revision_page_is_refused() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let source =
+        StaleRevisionPageSource::new(provider_scope, repo_id, Arc::clone(&store), scope.clone());
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_err());
+    let err_msg = sync_result.unwrap_err().to_string();
+    assert!(err_msg.contains("revision fence mismatch"));
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Partial);
+    assert_eq!(state.generation, 1);
+    assert_eq!(state.revision, 1);
+}
+
+#[tokio::test]
+async fn a_provider_failure_marks_the_refresh_failed_not_partial() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let cursor1 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_1").unwrap();
+    let page1 = PullRequestSyncPage {
+        items: vec![make_test_item(101, 1, "PR 1")],
+        next: Some(cursor1),
+        rate_limit: RateLimit::default(),
+    };
+
+    let provider_err = Error::Provider {
+        provider: "github".to_owned(),
+        detail: "provider endpoint unavailable".to_owned(),
+    };
+
+    let source =
+        ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page1), Err(provider_err)]);
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_err());
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Failed);
+    assert_ne!(state.status, PullRequestSyncStatus::Partial);
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::Provider));
+    assert_eq!(state.revision, 1);
+}
+
+#[tokio::test]
+async fn a_next_cursor_without_a_checkpoint_is_refused_as_typed_error() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let account_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+    let source = InvalidNextCursorPageSource::new(account_scope, repo_id);
+
+    let result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(result.is_err());
+    let err = result.unwrap_err();
+    assert!(
+        matches!(err, Error::Validation { reason } if reason == "pull request sync next cursor is missing a checkpoint")
+    );
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::InvalidPage));
+}
+
+struct GitlabRateLimitedPageSource {
+    adapter: GitlabAdapter,
+    repo: RepositoryIdentity,
+}
+
+impl GitlabRateLimitedPageSource {
+    fn new(adapter: GitlabAdapter, repo: RepositoryIdentity) -> Self {
+        Self { adapter, repo }
+    }
+}
+
+impl PullRequestPageSource for GitlabRateLimitedPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        match checkpoint {
+            Some(cursor) => {
+                PullRequestSyncCursor::next(self.adapter.scope(), self.repo.remote_id(), cursor)
+            }
+            None => Ok(PullRequestSyncCursor::first(self.adapter.scope(), self.repo.remote_id())),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        Box::pin(async move {
+            let outcome = self.adapter.sync_pull_requests(&self.repo, cursor).await?;
+            outcome.into_available().map_err(|_| Error::Validation {
+                reason: "pull request sync capability unavailable".to_owned(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limited_refusal_records_the_rate_limited_failure() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let api_origin = InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap();
+    let web_origin = InstanceOrigin::parse("https://gitlab.com").unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitLab, Deployment::Cloud, api_origin, web_origin);
+    let account = AccountId::new("12345").unwrap();
+    let account_scope = AccountScope::new(instance, account);
+    let repo = RepositoryIdentity::new(
+        account_scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    );
+    let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
+    let credential = BoundCredential::new(
+        account_scope.clone(),
+        account_scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        token,
+    )
+    .unwrap();
+
+    let mut rate_headers = HeaderMap::new();
+    rate_headers.insert(
+        reqwest::header::HeaderName::from_static("retry-after"),
+        reqwest::header::HeaderValue::from_static("60"),
+    );
+    let replies = vec![
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers.clone(),
+            body: serde_json::to_vec(&serde_json::json!({"message": "rate limited"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers.clone(),
+            body: serde_json::to_vec(&serde_json::json!({"message": "rate limited"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers,
+            body: serde_json::to_vec(&serde_json::json!({"message": "rate limited"})).unwrap(),
+        }),
+    ];
+    let transport = FixtureTransport::new(replies);
+    let fixture_clock = FixtureClock::new(BASE_TIMESTAMP);
+    let sleeper = AdvancingFixtureSleeper::new(fixture_clock.clone());
+    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        fixture_clock,
+        sleeper,
+        Arc::new(FixtureJitter),
+    );
+    let adapter = GitlabAdapter::new(client).unwrap();
+    let source = GitlabRateLimitedPageSource::new(adapter, repo);
+
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_err());
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
+}
+
+#[tokio::test]
+async fn a_page_walk_is_bounded_by_the_maximum_page_count() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let source = EndlessPageSource::new(provider_scope, repo_id);
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_err());
+
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state.revision, MAX_SYNC_PAGE_COUNT as i64);
+}
+
+#[test]
+fn provider_states_map_exhaustively_onto_store_states() {
+    let variants = [
+        (PullRequestSyncState::Open, PullRequestState::Open),
+        (PullRequestSyncState::Merged, PullRequestState::Merged),
+        (PullRequestSyncState::Closed, PullRequestState::Closed),
+    ];
+    let population = variants.len();
+    let source = include_str!("../../crates/providers/src/contract/sync.rs");
+    let parsed = syn::parse_file(source).expect("valid providers contract sync source");
+    let parsed_count = parsed
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "PullRequestSyncState" => {
+                Some(item.variants.len())
+            }
+            _ => None,
+        })
+        .expect("PullRequestSyncState enum exists");
+    assert_eq!(population, parsed_count);
+    for (provider_state, expected_store_state) in variants {
+        assert_eq!(map_pull_request_state(provider_state), expected_store_state);
+    }
+}
+
+struct FixtureClock(AtomicI64);
+
+impl FixtureClock {
+    fn new(now: i64) -> Arc<Self> {
+        Arc::new(Self(AtomicI64::new(now)))
+    }
+}
+
+impl Clock for FixtureClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct FixtureSleeper;
+
+impl Sleeper for FixtureSleeper {
+    fn sleep(&self, _duration: std::time::Duration) -> SleepFuture<'_> {
+        Box::pin(async {})
+    }
+}
+
+struct AdvancingFixtureSleeper {
+    clock: Arc<FixtureClock>,
+}
+
+impl AdvancingFixtureSleeper {
+    fn new(clock: Arc<FixtureClock>) -> Arc<Self> {
+        Arc::new(Self { clock })
+    }
+}
+
+impl Sleeper for AdvancingFixtureSleeper {
+    fn sleep(&self, duration: std::time::Duration) -> SleepFuture<'_> {
+        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
+        Box::pin(async {})
+    }
+}
+
+struct FixtureJitter;
+
+impl Jitter for FixtureJitter {
+    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
+        Ok(0)
+    }
+}
+
+struct FixtureTransport {
+    replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl FixtureTransport {
+    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+}
+
+impl HttpTransport for FixtureTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+fn fixture_repo_response(id: u64, full_name: &str) -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&serde_json::json!({
+            "id": id,
+            "full_name": full_name,
+            "default_branch": "main",
+            "fork": false,
+            "html_url": format!("https://github.com/{full_name}"),
+        }))
+        .unwrap(),
+    })
+}
+
+fn fixture_graphql_response(data: serde_json::Value) -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&serde_json::json!({ "data": data })).unwrap(),
+    })
+}
+
+fn fixture_gitlab_response(items: serde_json::Value) -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&items).unwrap(),
+    })
+}
+
+fn fixture_github_pr_node() -> serde_json::Value {
+    serde_json::json!({
+        "fullDatabaseId": 900,
+        "number": 7,
+        "title": "Feature MR",
+        "state": "OPEN",
+        "headRefOid": OID_A,
+        "baseRefOid": OID_B,
+        "author": { "login": "developer" },
+        "reviewDecision": serde_json::Value::Null,
+        "updatedAt": "2026-09-06T12:00:00Z",
+        "labels": {
+            "nodes": [{ "name": "feature" }],
+            "pageInfo": { "hasNextPage": false }
+        }
+    })
+}
+
+fn fixture_github_pr_node_merged() -> serde_json::Value {
+    serde_json::json!({
+        "fullDatabaseId": 901,
+        "number": 8,
+        "title": "Merged Feature MR",
+        "state": "MERGED",
+        "headRefOid": OID_A,
+        "baseRefOid": OID_B,
+        "author": { "login": "developer" },
+        "reviewDecision": serde_json::Value::Null,
+        "updatedAt": "2026-09-06T12:00:00Z",
+        "labels": {
+            "nodes": [{ "name": "feature" }],
+            "pageInfo": { "hasNextPage": false }
+        }
+    })
+}
+
+fn fixture_github_page(nodes: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": nodes,
+                "pageInfo": { "hasNextPage": false, "endCursor": serde_json::Value::Null }
+            }
+        }
+    })
+}
+
+fn fixture_gitlab_mr_node() -> serde_json::Value {
+    serde_json::json!({
+        "id": 900,
+        "iid": 7,
+        "title": "Feature MR",
+        "state": "opened",
+        "target_project_id": 42,
+        "source_project_id": 42,
+        "sha": OID_A,
+        "diff_refs": {
+            "head_sha": OID_A,
+            "base_sha": OID_B,
+            "start_sha": OID_B,
+        },
+        "author": { "username": "developer" },
+        "labels": ["feature"],
+        "created_at": "2026-09-06T12:00:00Z",
+        "updated_at": "2026-09-06T12:00:00Z",
+    })
+}
+
+fn fixture_gitlab_mr_node_merged() -> serde_json::Value {
+    serde_json::json!({
+        "id": 901,
+        "iid": 8,
+        "title": "Merged Feature MR",
+        "state": "merged",
+        "target_project_id": 42,
+        "source_project_id": 42,
+        "sha": OID_A,
+        "diff_refs": {
+            "head_sha": OID_A,
+            "base_sha": OID_B,
+            "start_sha": OID_B,
+        },
+        "author": { "username": "developer" },
+        "labels": ["feature"],
+        "created_at": "2026-09-06T12:00:00Z",
+        "updated_at": "2026-09-06T12:00:00Z",
+    })
+}
+
+fn fixture_github_adapter(transport: Arc<FixtureTransport>) -> (GithubAdapter, RepositoryIdentity) {
+    let scope = test_account_scope();
+    let repo = RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("octocat/hello-world").unwrap(),
+    );
+    let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        token,
+    )
+    .unwrap();
+    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        FixtureClock::new(BASE_TIMESTAMP),
+        Arc::new(FixtureSleeper),
+        Arc::new(FixtureJitter),
+    );
+    (GithubAdapter::new(client).unwrap(), repo)
+}
+
+fn fixture_gitlab_adapter(transport: Arc<FixtureTransport>) -> (GitlabAdapter, RepositoryIdentity) {
+    let api_origin = InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap();
+    let web_origin = InstanceOrigin::parse("https://gitlab.com").unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitLab, Deployment::Cloud, api_origin, web_origin);
+    let account = AccountId::new("12345").unwrap();
+    let scope = AccountScope::new(instance, account);
+    let repo = RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    );
+    let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        token,
+    )
+    .unwrap();
+    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        FixtureClock::new(BASE_TIMESTAMP),
+        Arc::new(FixtureSleeper),
+        Arc::new(FixtureJitter),
+    );
+    (GitlabAdapter::new(client).unwrap(), repo)
+}
+
+#[tokio::test]
+async fn a_gitlab_page_and_a_github_page_produce_the_same_store_observations() {
+    let github_transport = FixtureTransport::new(vec![
+        fixture_repo_response(42, "octocat/hello-world"),
+        fixture_graphql_response(fixture_github_page(vec![
+            fixture_github_pr_node(),
+            fixture_github_pr_node_merged(),
+        ])),
+    ]);
+    let (github_adapter, github_repo) = fixture_github_adapter(github_transport.clone());
+    let github_cursor =
+        PullRequestSyncCursor::first(github_adapter.scope(), github_repo.remote_id());
+    let github_outcome =
+        github_adapter.sync_pull_requests(&github_repo, github_cursor).await.unwrap();
+    let github_page = github_outcome.into_available().unwrap();
+    let github_population = github_page.items.len();
+    assert_eq!(github_population, 2);
+    let mut github_items = github_page.items.into_iter();
+    let github_item_0 = github_items.next().unwrap();
+    let github_item_1 = github_items.next().unwrap();
+
+    let gitlab_transport =
+        FixtureTransport::new(vec![fixture_gitlab_response(serde_json::json!([
+            fixture_gitlab_mr_node(),
+            fixture_gitlab_mr_node_merged(),
+        ]))]);
+    let (gitlab_adapter, gitlab_repo) = fixture_gitlab_adapter(gitlab_transport.clone());
+    let gitlab_cursor =
+        PullRequestSyncCursor::first(gitlab_adapter.scope(), gitlab_repo.remote_id());
+    let gitlab_outcome =
+        gitlab_adapter.sync_pull_requests(&gitlab_repo, gitlab_cursor).await.unwrap();
+    let gitlab_page = gitlab_outcome.into_available().unwrap();
+    let gitlab_population = gitlab_page.items.len();
+    assert_eq!(gitlab_population, 2);
+    let mut gitlab_items = gitlab_page.items.into_iter();
+    let gitlab_item_0 = gitlab_items.next().unwrap();
+    let gitlab_item_1 = gitlab_items.next().unwrap();
+
+    let github_requests = github_transport.requests.lock().unwrap();
+    let github_req_population = github_requests.len();
+    assert_eq!(github_req_population, 2);
+    let gql_req = &github_requests[1];
+    let gql_body: serde_json::Value =
+        serde_json::from_slice(gql_req.body().unwrap().as_bytes().unwrap()).unwrap();
+    let query_str = gql_body["query"].as_str().unwrap();
+    assert!(query_str.contains("OPEN, MERGED, CLOSED"));
+
+    let gitlab_requests = gitlab_transport.requests.lock().unwrap();
+    let gitlab_req_population = gitlab_requests.len();
+    assert_eq!(gitlab_req_population, 1);
+    let gitlab_req = &gitlab_requests[0];
+    assert!(gitlab_req.url().query_pairs().any(|(k, v)| k == "state" && v == "all"));
+
+    let github_obs_0 = map_observation(github_item_0).unwrap();
+    let gitlab_obs_0 = map_observation(gitlab_item_0).unwrap();
+    assert_eq!(github_obs_0, gitlab_obs_0);
+    assert_eq!(github_obs_0.state, PullRequestState::Open);
+
+    let github_obs_1 = map_observation(github_item_1).unwrap();
+    let gitlab_obs_1 = map_observation(gitlab_item_1).unwrap();
+    assert_eq!(github_obs_1, gitlab_obs_1);
+    assert_eq!(github_obs_1.state, PullRequestState::Merged);
+}

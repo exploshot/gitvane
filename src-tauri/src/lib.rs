@@ -8,6 +8,7 @@ pub mod issue_tracker_commands;
 pub mod linux_display;
 pub mod oauth_commands;
 pub mod provider_commands;
+pub mod pull_request_sync;
 pub mod remote_connections;
 pub mod remote_consent;
 pub mod repository_watch;

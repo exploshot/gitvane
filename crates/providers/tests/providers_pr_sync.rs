@@ -18,6 +18,7 @@ use providers::contract::{
     time::{Clock, SleepFuture, Sleeper},
 };
 use providers::github::GithubAdapter;
+use providers::gitlab::GitlabAdapter;
 use providers::transport::{
     jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger, ApiClient, HttpResponse,
     HttpTransport, ResponseFuture, TransportFault, TransportResult, MAX_RESPONSE_BYTES,
@@ -27,7 +28,7 @@ use reqwest::{
     Method, Request, StatusCode,
 };
 use serde_json::{json, Value};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -81,9 +82,19 @@ impl Clock for TestClock {
     }
 }
 
-struct TestSleeper;
+struct TestSleeper(Mutex<Vec<Duration>>);
+impl TestSleeper {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Vec::new())))
+    }
+
+    fn sleeps(&self) -> Vec<Duration> {
+        self.0.lock().unwrap().clone()
+    }
+}
 impl Sleeper for TestSleeper {
-    fn sleep(&self, _duration: Duration) -> SleepFuture<'_> {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
+        self.0.lock().unwrap().push(duration);
         Box::pin(async {})
     }
 }
@@ -125,7 +136,7 @@ fn test_adapter(scope: AccountScope, transport: Arc<ScriptedTransport>) -> Githu
     let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
         Arc::new(RateLimitLedger::new().unwrap()),
         TestClock::new(),
-        Arc::new(TestSleeper),
+        TestSleeper::new(),
         Arc::new(TestJitter),
     );
     GithubAdapter::new(client).unwrap()
@@ -166,6 +177,89 @@ fn graphql_ok_response(data: Value, headers: &[(&str, &str)]) -> TransportResult
         status: StatusCode::OK,
         headers: header_map,
         body: serde_json::to_vec(&json!({ "data": data })).unwrap(),
+    })
+}
+
+fn gitlab_ok_response(
+    items: Value,
+    link_header: Option<&str>,
+    headers: &[(&str, &str)],
+) -> TransportResult {
+    let mut header_map = HeaderMap::new();
+    if let Some(link) = link_header {
+        header_map.insert(HeaderName::from_static("link"), HeaderValue::from_str(link).unwrap());
+    }
+    for (name, val) in headers {
+        header_map.insert(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(val).unwrap(),
+        );
+    }
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: header_map,
+        body: serde_json::to_vec(&items).unwrap(),
+    })
+}
+
+fn test_gitlab_scope(account_id: &str) -> AccountScope {
+    let api_origin = InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap();
+    let web_origin = InstanceOrigin::parse("https://gitlab.com").unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitLab, Deployment::Cloud, api_origin, web_origin);
+    let account = AccountId::new(account_id).unwrap();
+    AccountScope::new(instance, account)
+}
+
+fn test_gitlab_adapter(
+    scope: AccountScope,
+    transport: Arc<ScriptedTransport>,
+    clock: Arc<dyn Clock>,
+    sleeper: Arc<dyn Sleeper>,
+) -> GitlabAdapter {
+    let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        token,
+    )
+    .unwrap();
+    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        clock,
+        sleeper,
+        Arc::new(TestJitter),
+    );
+    GitlabAdapter::new(client).unwrap()
+}
+
+fn make_gitlab_mr_node(
+    id: i64,
+    iid: u32,
+    project_id: u64,
+    title: &str,
+    state: &str,
+    author: Option<&str>,
+    labels: &[&str],
+) -> Value {
+    json!({
+        "id": id,
+        "iid": iid,
+        "title": title,
+        "state": state,
+        "target_project_id": project_id,
+        "source_project_id": project_id,
+        "sha": OID_A,
+        "diff_refs": {
+            "head_sha": OID_A,
+            "base_sha": OID_B,
+            "start_sha": OID_B,
+        },
+        "author": author.map(|u| json!({ "username": u })),
+        "labels": labels,
+        "created_at": "2026-09-06T12:00:00Z",
+        "updated_at": "2026-09-06T12:00:00Z",
     })
 }
 
@@ -303,7 +397,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(page1.items[0].state, PullRequestSyncState::Open);
     assert_eq!(page1.items[0].title, "Pull Request #1");
     assert_eq!(page1.items[0].head_oid, OID_A);
-    assert_eq!(page1.items[0].base_oid, OID_B);
+    assert_eq!(page1.items[0].base_oid.as_deref(), Some(OID_B));
     assert_eq!(page1.items[0].author.as_deref(), Some("octocat"));
     assert_eq!(page1.items[0].labels.len(), 1);
     assert_eq!(page1.items[0].labels[0].as_str(), "bug");
@@ -1174,4 +1268,364 @@ async fn test_read_query_retry_on_503_vs_mutation_no_retry() {
         "mutation POST failure must not be transparently retried"
     );
     mutation_transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn a_gitlab_merge_request_page_maps_to_a_sync_page() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items =
+        json!([make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", Some("author1"), &["bug"])]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let outcome = adapter.sync_pull_requests(&repo, cursor).await.unwrap();
+    let page = outcome.into_available().unwrap();
+
+    let population = page.items.len();
+    assert_eq!(population, 1);
+    let item = &page.items[0];
+    assert_eq!(item.full_database_id.as_i64(), 900);
+    assert_eq!(item.number, 7);
+    assert_eq!(item.title, "MR Title");
+    assert_eq!(item.state, PullRequestSyncState::Open);
+    assert_eq!(item.head_oid, OID_A);
+    assert_eq!(item.base_oid.as_deref(), Some(OID_B));
+    assert_eq!(item.author.as_deref(), Some("author1"));
+    assert_eq!(item.labels, vec![PullRequestLabel::new("bug").unwrap()]);
+    assert!(page.next.is_none());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_merge_request_list_page_without_diff_refs_has_no_base_oid() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut node = make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", Some("author1"), &["bug"]);
+    node.as_object_mut().unwrap().remove("diff_refs");
+    let items = json!([node]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let outcome = adapter.sync_pull_requests(&repo, cursor).await.unwrap();
+    let page = outcome.into_available().unwrap();
+
+    let population = page.items.len();
+    assert_eq!(population, 1);
+    let item = &page.items[0];
+    assert_eq!(item.head_oid, OID_A);
+    assert_eq!(item.base_oid, None);
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_link_header_advances_to_the_next_page() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let page1_items =
+        json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", Some("author1"), &[])]);
+    let page2_items =
+        json!([make_gitlab_mr_node(902, 2, 42, "MR 2", "opened", Some("author2"), &[])]);
+    let next_link =
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all>; rel=\"next\"";
+    let replies = vec![
+        gitlab_ok_response(page1_items, Some(next_link), &[]),
+        gitlab_ok_response(page2_items, None, &[]),
+    ];
+    let transport = ScriptedTransport::new(replies);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor1 = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page1 = adapter.sync_pull_requests(&repo, cursor1).await.unwrap().into_available().unwrap();
+    let pop1 = page1.items.len();
+    assert_eq!(pop1, 1);
+    assert!(page1.next.is_some());
+    let cursor2 = page1.next.unwrap();
+    assert_eq!(
+        cursor2.checkpoint(),
+        Some("https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all")
+    );
+
+    let page2 = adapter.sync_pull_requests(&repo, cursor2).await.unwrap().into_available().unwrap();
+    let pop2 = page2.items.len();
+    assert_eq!(pop2, 1);
+    assert!(page2.next.is_none());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_gitlab_page_without_a_next_link_ends_the_walk() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    let population = page.items.len();
+    assert_eq!(population, 1);
+    assert!(page.next.is_none());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_response_for_another_repository_is_rejected() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([make_gitlab_mr_node(901, 1, 999, "Foreign MR", "opened", None, &[])]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    assert!(result.is_err());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_page_over_the_size_bound_is_rejected() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut nodes = Vec::new();
+    for i in 1..=101 {
+        nodes.push(make_gitlab_mr_node(900 + i as i64, i, 42, "MR", "opened", None, &[]));
+    }
+    let population = nodes.len();
+    assert_eq!(population, 101);
+    let transport =
+        ScriptedTransport::new(vec![gitlab_ok_response(Value::Array(nodes), None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    assert!(result.is_err());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_duplicate_gitlab_merge_request_in_one_page_is_rejected() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([
+        make_gitlab_mr_node(900, 1, 42, "MR 1", "opened", None, &[]),
+        make_gitlab_mr_node(900, 2, 42, "MR 2", "opened", None, &[])
+    ]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    assert!(result.is_err());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_link_header_repeating_a_fetched_page_is_rejected() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
+    let repeated_link =
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all>; rel=\"next\"";
+    let transport =
+        ScriptedTransport::new(vec![gitlab_ok_response(items, Some(repeated_link), &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    let err = result.unwrap_err();
+    assert!(matches!(
+        err,
+        Error::Validation { reason } if reason == "pagination cursor repeated a fetched page"
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_link_header_changing_query_filters_is_rejected() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
+    let modified_link =
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened>; rel=\"next\"";
+    let transport =
+        ScriptedTransport::new(vec![gitlab_ok_response(items, Some(modified_link), &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    let err = result.unwrap_err();
+    assert!(matches!(
+        err,
+        Error::Validation { reason } if reason == "pagination cursor changed the provider query filters"
+    ));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_retry_after_header_is_honoured_as_a_floor() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut rate_headers = HeaderMap::new();
+    rate_headers.insert(HeaderName::from_static("retry-after"), HeaderValue::from_static("30"));
+    let replies = vec![Ok(HttpResponse {
+        status: StatusCode::TOO_MANY_REQUESTS,
+        headers: rate_headers,
+        body: serde_json::to_vec(&json!({"message": "rate limited"})).unwrap(),
+    })];
+    let transport = ScriptedTransport::new(replies);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper.clone());
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    assert!(result.is_err());
+
+    let sleeps = sleeper.sleeps();
+    let population = sleeps.len();
+    assert_eq!(population, 1);
+    assert!(sleeps[0] >= Duration::from_secs(60));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn a_gitlab_cool_off_refuses_the_next_page_without_a_request() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut rate_headers = HeaderMap::new();
+    rate_headers.insert(HeaderName::from_static("retry-after"), HeaderValue::from_static("300"));
+    let replies = vec![Ok(HttpResponse {
+        status: StatusCode::TOO_MANY_REQUESTS,
+        headers: rate_headers,
+        body: serde_json::to_vec(&json!({"message": "rate limited"})).unwrap(),
+    })];
+    let transport = ScriptedTransport::new(replies);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor1 = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let res1 = adapter.sync_pull_requests(&repo, cursor1.clone()).await;
+    assert!(res1.is_err());
+
+    let res2 = adapter.sync_pull_requests(&repo, cursor1).await;
+    assert!(res2.is_err());
+
+    transport.assert_exhausted(1);
+}
+
+struct AdvancingTestSleeper {
+    clock: Arc<TestClock>,
+    sleeps: Mutex<Vec<Duration>>,
+}
+
+impl AdvancingTestSleeper {
+    fn new(clock: Arc<TestClock>) -> Arc<Self> {
+        Arc::new(Self { clock, sleeps: Mutex::new(Vec::new()) })
+    }
+}
+
+impl Sleeper for AdvancingTestSleeper {
+    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
+        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
+        self.sleeps.lock().unwrap().push(duration);
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test]
+async fn a_gitlab_rate_limit_reaching_deadline_is_rate_limited_refusal() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut rate_headers = HeaderMap::new();
+    rate_headers.insert(HeaderName::from_static("retry-after"), HeaderValue::from_static("60"));
+    let replies = vec![
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers.clone(),
+            body: serde_json::to_vec(&json!({"message": "rate limited"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers.clone(),
+            body: serde_json::to_vec(&json!({"message": "rate limited"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers,
+            body: serde_json::to_vec(&json!({"message": "rate limited"})).unwrap(),
+        }),
+    ];
+    let transport = ScriptedTransport::new(replies);
+    let clock = TestClock::new();
+    let sleeper = AdvancingTestSleeper::new(clock.clone());
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    let err = result.unwrap_err();
+    assert!(matches!(err, Error::RateLimited { .. }));
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn a_gitlab_terminal_503_after_429_exhausts_to_provider_error() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut rate_headers = HeaderMap::new();
+    rate_headers.insert(HeaderName::from_static("retry-after"), HeaderValue::from_static("1"));
+    let replies = vec![
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers,
+            body: serde_json::to_vec(&json!({"message": "rate limited"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            headers: HeaderMap::new(),
+            body: serde_json::to_vec(&json!({"message": "service unavailable"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            headers: HeaderMap::new(),
+            body: serde_json::to_vec(&json!({"message": "service unavailable"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            headers: HeaderMap::new(),
+            body: serde_json::to_vec(&json!({"message": "service unavailable"})).unwrap(),
+        }),
+    ];
+    let transport = ScriptedTransport::new(replies);
+    let clock = TestClock::new();
+    let sleeper = AdvancingTestSleeper::new(clock.clone());
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let result = adapter.sync_pull_requests(&repo, cursor).await;
+    let err = result.unwrap_err();
+    assert!(matches!(err, Error::Provider { .. }));
+    assert!(!matches!(err, Error::RateLimited { .. }));
+    transport.assert_exhausted(4);
 }

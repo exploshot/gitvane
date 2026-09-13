@@ -556,13 +556,18 @@ impl ApiClient {
         let mut delivery = WriteDelivery::NeverSent;
         let call_started = self.clock.now().map_err(|error| refused(error, delivery))?;
         let mut elapsed_watermark: u64 = 0;
+        let mut rate_limited_active = false;
         loop {
             let now = self.clock.now().map_err(|error| refused(error, delivery))?;
             let sample = now.seconds_since(&call_started).max(0).unsigned_abs();
             elapsed_watermark = elapsed_watermark.max(sample);
             if elapsed_watermark >= MAX_CALL_DEADLINE_SECONDS {
                 let detail = RetryStop::DeadlineExhausted.detail().to_string();
-                let error = Error::Provider { provider: provider.clone(), detail };
+                let error = if rate_limited_active {
+                    rate_limited_refusal(&provider, detail)
+                } else {
+                    Error::Provider { provider: provider.clone(), detail }
+                };
                 return Err(refused(error, delivery));
             }
             let budget = MAX_CALL_DEADLINE.saturating_sub(Duration::from_secs(elapsed_watermark));
@@ -581,6 +586,7 @@ impl ApiClient {
             let response = match self.transport.send(request).await {
                 Ok(response) => response,
                 Err(fault) => {
+                    rate_limited_active = false;
                     delivery = fault.failure.delivery();
                     let context = RetryContext {
                         method: &classify,
@@ -607,6 +613,8 @@ impl ApiClient {
             let verdict = self
                 .observe_delivery(response.status, &response.headers)
                 .map_err(|error| refused(error, delivery))?;
+            rate_limited_active = failure == ConnectionFailure::RateLimited
+                || matches!(verdict.status, RateLimitStatus::Limited { .. });
             if !failure.retryable() {
                 return Ok(Attempted::clean(response));
             }
@@ -631,7 +639,11 @@ impl ApiClient {
                 Ok(RetryDecision::GiveUp { reason }) => {
                     let mut detail = reason.detail().to_string();
                     append_header_faults(&mut detail, &verdict.header_faults);
-                    let error = Error::Provider { provider: provider.clone(), detail };
+                    let error = if rate_limited_active {
+                        rate_limited_refusal(&provider, detail)
+                    } else {
+                        Error::Provider { provider: provider.clone(), detail }
+                    };
                     return Err(refused(error, delivery));
                 }
             }
@@ -687,6 +699,10 @@ impl ApiClient {
 
 fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
     match classify_status(response.status, &response.headers) {
+        Some(ConnectionFailure::RateLimited) => {
+            let detail = ConnectionFailure::RateLimited.detail().to_string();
+            Err(rate_limited_refusal(provider, detail))
+        }
         Some(failure) => Err(Error::Provider {
             provider: provider.to_string(),
             detail: failure.detail().to_string(),
@@ -809,9 +825,13 @@ fn uncertain_decode_detail(decode_error: &Error, post_commit_fault: Option<&Erro
 }
 
 fn provider_error(failure: ConnectionFailure) -> Error {
-    Error::Provider {
-        provider: TRANSPORT_PROVIDER.to_string(),
-        detail: failure.detail().to_string(),
+    if failure == ConnectionFailure::RateLimited {
+        rate_limited_refusal(TRANSPORT_PROVIDER, failure.detail().to_string())
+    } else {
+        Error::Provider {
+            provider: TRANSPORT_PROVIDER.to_string(),
+            detail: failure.detail().to_string(),
+        }
     }
 }
 
@@ -834,7 +854,11 @@ fn invalid(reason: &str) -> Error {
 fn rate_limited(provider: &str, retry_in_seconds: u64, faults: &[RateLimitHeaderFault]) -> Error {
     let mut detail = format!("{RATE_LIMIT_COOLOFF_ACTIVE}; retry in {retry_in_seconds} seconds");
     append_header_faults(&mut detail, faults);
-    Error::Provider { provider: provider.to_string(), detail }
+    Error::RateLimited { provider: provider.to_string(), detail }
+}
+
+fn rate_limited_refusal(provider: &str, detail: String) -> Error {
+    Error::RateLimited { provider: provider.to_string(), detail }
 }
 
 fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {

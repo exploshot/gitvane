@@ -16,6 +16,10 @@ use crate::wire;
 
 pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
 
+const GITLAB_QUERY_STATE_KEY: &str = "state";
+pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
+pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
+
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
 const DEVELOPER_ACCESS: u64 = 30;
@@ -39,6 +43,10 @@ impl GitlabAdapter {
         self.client.save_credential(store)
     }
 
+    pub(crate) fn client(&self) -> &ApiClient {
+        &self.client
+    }
+
     pub fn scope(&self) -> &AccountScope {
         self.client.scope()
     }
@@ -46,6 +54,7 @@ impl GitlabAdapter {
         CapabilitySet::from_supported(&[
             Capability::RepositoryDiscovery,
             Capability::ChangeRequestList,
+            Capability::ChangeRequestSync,
             Capability::ChangeRequestDetail,
             Capability::ChangeRequestDiff,
             Capability::ForkRelationship,
@@ -93,7 +102,7 @@ impl GitlabAdapter {
             self.scope().instance(),
         )
     }
-    fn repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+    pub(crate) fn repository_path(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
         if repository.scope() != self.scope() {
             return Err(wire::rejected("repository account scope"));
         }
@@ -106,8 +115,7 @@ impl GitlabAdapter {
     ) -> Result<Page<ChangeRequest>> {
         let mut path = self.repository_path(repository)?;
         path.push("merge_requests".into());
-        let mut query = page_query();
-        query.push(("state", "opened".into()));
+        let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_OPENED);
         map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
             parse_change_request(value, self.scope().instance(), repository.remote_id())
         })
@@ -620,4 +628,10 @@ pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRu
         started_at: Timestamp::optional_from_field(value, "started_at")?,
         completed_at: Timestamp::optional_from_field(value, "finished_at")?,
     })
+}
+
+pub(crate) fn gitlab_merge_requests_query(state: &'static str) -> Vec<(&'static str, String)> {
+    let mut query = page_query();
+    query.push((GITLAB_QUERY_STATE_KEY, state.to_owned()));
+    query
 }

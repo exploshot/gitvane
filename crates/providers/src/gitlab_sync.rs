@@ -1,0 +1,208 @@
+use std::collections::BTreeSet;
+
+use reqwest::Url;
+use serde_json::Value;
+use shared_errors::{Error, Result};
+
+use crate::contract::{
+    capability::CapabilityOutcome,
+    identity::{ProviderInstance, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
+    sync::{
+        bounded_title, checked_labels, checked_pr_number, FullDatabaseId, PullRequestLabel,
+        PullRequestReviewDecision, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
+        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS,
+    },
+    time::{Timestamp, MIN_EPOCH_SECONDS},
+};
+use crate::github::borrow_path;
+use crate::gitlab::{gitlab_merge_requests_query, GitlabAdapter, GITLAB_QUERY_STATE_ALL};
+use crate::transport::pagination::PageCursor;
+use crate::wire;
+
+pub const MAX_GITLAB_PAGE: u32 = 10_000;
+
+const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
+const DUPLICATE_PULL_REQUEST: &str =
+    "the pull request sync page contained a duplicate pull request";
+const REPEATED_PAGE: &str = "pagination cursor repeated a fetched page";
+const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
+const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
+const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
+const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
+
+impl GitlabAdapter {
+    pub async fn sync_pull_requests(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PullRequestSyncCursor,
+    ) -> Result<CapabilityOutcome<PullRequestSyncPage>> {
+        if self.scope().instance().kind() != ProviderKind::GitLab {
+            return Err(wire::rejected("provider kind"));
+        }
+        cursor.verify(self.scope(), repository.remote_id())?;
+        let mut path = self.repository_path(repository)?;
+        path.push("merge_requests".into());
+
+        let (current_page, page_cursor) = match cursor.end_cursor() {
+            None => (1u32, PageCursor::First),
+            Some(end_cursor) => {
+                let url = parse_gitlab_cursor_url(self.scope().instance(), end_cursor)?;
+                let page_number = extract_page_number(&url)?;
+                (page_number, PageCursor::Next(url))
+            }
+        };
+
+        let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_ALL);
+        let page = self.client().page(&borrow_path(&path), &query, page_cursor).await?;
+        let (items, next) =
+            parse_gitlab_sync_page(page.items, page.next, self.scope(), repository, current_page)?;
+
+        Ok(CapabilityOutcome::Available(PullRequestSyncPage {
+            items,
+            next,
+            rate_limit: page.rate_limit,
+        }))
+    }
+}
+
+fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url> {
+    if raw.is_empty() || raw.len() > crate::transport::origin::MAX_REQUEST_URL_BYTES {
+        return Err(Error::Validation { reason: INVALID_CURSOR.to_owned() });
+    }
+    let url =
+        Url::parse(raw).map_err(|_| Error::Validation { reason: INVALID_CURSOR.to_owned() })?;
+    if !instance.origin().contains(&url) {
+        return Err(Error::Validation { reason: CROSS_ORIGIN_NEXT_PAGE.to_owned() });
+    }
+    Ok(url)
+}
+
+fn extract_page_number(url: &Url) -> Result<u32> {
+    for (key, val) in url.query_pairs() {
+        if key == "page" {
+            let parsed = val
+                .parse::<u32>()
+                .map_err(|_| Error::Validation { reason: INVALID_PAGE_NUMBER.to_owned() })?;
+            if parsed == 0 || parsed > MAX_GITLAB_PAGE {
+                return Err(Error::Validation { reason: INVALID_PAGE_NUMBER.to_owned() });
+            }
+            return Ok(parsed);
+        }
+    }
+    Err(Error::Validation { reason: MISSING_PAGE_PARAMETER.to_owned() })
+}
+
+fn parse_gitlab_sync_page(
+    nodes: Vec<Value>,
+    page_next: Option<Url>,
+    scope: &crate::contract::identity::AccountScope,
+    repository: &RepositoryIdentity,
+    current_page: u32,
+) -> Result<(Vec<PullRequestSyncItem>, Option<PullRequestSyncCursor>)> {
+    if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
+        return Err(wire::rejected("merge_requests.nodes"));
+    }
+    let items = nodes
+        .iter()
+        .map(|node| parse_gitlab_item(node, repository.remote_id()))
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut seen = BTreeSet::new();
+    for item in &items {
+        if !seen.insert(item.full_database_id.as_i64()) {
+            return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
+        }
+    }
+
+    let next = match page_next {
+        Some(next_url) => {
+            let next_page = extract_page_number(&next_url)?;
+            if next_page <= current_page {
+                return Err(Error::Validation { reason: REPEATED_PAGE.to_owned() });
+            }
+            let next_cursor =
+                PullRequestSyncCursor::next(scope, repository.remote_id(), next_url.as_str())?;
+            Some(next_cursor)
+        }
+        None => None,
+    };
+
+    Ok((items, next))
+}
+
+fn parse_gitlab_item(
+    value: &Value,
+    repository_id: &RemoteRepositoryId,
+) -> Result<PullRequestSyncItem> {
+    if !value.is_object() {
+        return Err(wire::rejected("merge_requests.item"));
+    }
+    let target_id = RemoteRepositoryId::from_number(wire::count(value, "target_project_id")?);
+    if &target_id != repository_id {
+        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+    }
+    let full_database_id = FullDatabaseId::parse(wire::present(value, "id")?)?;
+    let number = checked_pr_number(wire::count(value, "iid")?)?;
+    let title_raw =
+        wire::present(value, "title")?.as_str().ok_or_else(|| wire::rejected("title"))?;
+    let title = bounded_title(title_raw)?;
+    let state = match wire::text(value, "state")?.as_str() {
+        "opened" => PullRequestSyncState::Open,
+        "merged" => PullRequestSyncState::Merged,
+        "closed" => PullRequestSyncState::Closed,
+        _ => return Err(wire::rejected("state")),
+    };
+    let head_oid = wire::commit_oid_field(value, "sha")?;
+    let base_oid = wire::optional_object(value, "diff_refs")?
+        .map(|diff| wire::commit_oid_field(diff, "base_sha"))
+        .transpose()?;
+    let author = match value.get("author") {
+        None | Some(Value::Null) => None,
+        Some(author) => Some(wire::text(author, "username")?),
+    };
+    let review_decision = match value.get("review_decision") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => match raw.as_str() {
+            "approved" | "APPROVED" => Some(PullRequestReviewDecision::Approved),
+            "changes_requested" | "CHANGES_REQUESTED" => {
+                Some(PullRequestReviewDecision::ChangesRequested)
+            }
+            "review_required" | "REVIEW_REQUIRED" => {
+                Some(PullRequestReviewDecision::ReviewRequired)
+            }
+            _ => return Err(wire::rejected("review_decision")),
+        },
+        Some(_) => return Err(wire::rejected("review_decision")),
+    };
+    let labels = match value.get("labels") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(nodes)) => {
+            if nodes.len() > MAX_SYNC_LABELS {
+                return Err(wire::rejected("labels"));
+            }
+            let mut parsed = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                let text = node.as_str().ok_or_else(|| wire::rejected("labels.item"))?;
+                parsed.push(PullRequestLabel::new(text)?);
+            }
+            checked_labels(parsed)?
+        }
+        Some(_) => return Err(wire::rejected("labels")),
+    };
+    let updated_at = Timestamp::from_field(value, "updated_at")?;
+    if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
+        return Err(wire::rejected("updated_at"));
+    }
+    Ok(PullRequestSyncItem {
+        full_database_id,
+        number,
+        title,
+        state,
+        head_oid,
+        base_oid,
+        author,
+        review_decision,
+        labels,
+        updated_at,
+    })
+}

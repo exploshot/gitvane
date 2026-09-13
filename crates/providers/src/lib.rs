@@ -6,6 +6,7 @@ pub mod feedback;
 pub mod github;
 mod github_sync;
 pub mod gitlab;
+mod gitlab_sync;
 pub mod issue_tracker;
 pub mod oauth;
 pub mod transport;

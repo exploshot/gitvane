@@ -88,7 +88,7 @@ fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         _ => return Err(wire::rejected("state")),
     };
     let head_oid = wire::commit_oid_field(value, "headRefOid")?;
-    let base_oid = wire::commit_oid_field(value, "baseRefOid")?;
+    let base_oid = Some(wire::commit_oid_field(value, "baseRefOid")?);
     let author = required_nullable(value, "author")?
         .map(|author| wire::text(author, "login"))
         .transpose()?;

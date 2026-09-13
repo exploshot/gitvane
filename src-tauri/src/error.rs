@@ -112,6 +112,7 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::Store { .. } => IpcErrorCode::Store,
             shared_errors::Error::Migration { .. } => IpcErrorCode::Migration,
             shared_errors::Error::Provider { .. } => IpcErrorCode::Provider,
+            shared_errors::Error::RateLimited { .. } => IpcErrorCode::Provider,
             shared_errors::Error::Agent { .. } => IpcErrorCode::Agent,
             shared_errors::Error::Ipc { .. } => IpcErrorCode::Ipc,
             shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,

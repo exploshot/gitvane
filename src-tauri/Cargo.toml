@@ -52,6 +52,7 @@ syn = { workspace = true }
 proc-macro2 = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 tokio-tungstenite = { workspace = true }
+reqwest = { workspace = true }
 
 [[test]]
 name = "mcp_authentication"

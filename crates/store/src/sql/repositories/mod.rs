@@ -1,4 +1,5 @@
 pub(crate) mod draft_comment;
+pub(crate) mod pr_query;
 pub(crate) mod provider_account;
 pub(crate) mod provider_repository;
 pub(crate) mod pull_request;

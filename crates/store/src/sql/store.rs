@@ -1,5 +1,6 @@
 use diesel::prelude::*;
 use shared_errors::Result;
+use shared_types::PrQuery;
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
@@ -11,6 +12,7 @@ use crate::sql::records::{
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
+use crate::sql::repositories::pr_query::PrQueryRepository;
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
@@ -210,6 +212,13 @@ pub fn list_pull_requests(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRecord>> {
     PullRequestRepository::list_for_provider_repository(connection, provider_repository_id)
+}
+
+pub fn list_pull_requests_matching_filter(
+    connection: &mut SqliteConnection,
+    filter: &PrQuery,
+) -> Result<Vec<PullRequestRecord>> {
+    PrQueryRepository::list_matching(connection, filter)
 }
 
 pub fn find_pull_request(

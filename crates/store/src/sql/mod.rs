@@ -58,10 +58,10 @@ pub use store::{
     find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
     find_review_draft, find_saved_pr_view, find_worktree, ingest_pull_request_page,
     list_draft_comments, list_provider_accounts, list_provider_repositories, list_pull_requests,
-    list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
-    list_worktrees, load_saved_pr_views, save_review_draft, upsert_provider_account,
-    upsert_provider_repository, upsert_pull_request, upsert_repository, upsert_saved_pr_view,
-    upsert_worktree,
+    list_pull_requests_matching_filter, list_repositories, list_review_drafts_by_state,
+    list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views, save_review_draft,
+    upsert_provider_account, upsert_provider_repository, upsert_pull_request, upsert_repository,
+    upsert_saved_pr_view, upsert_worktree,
 };
 pub use tables::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,

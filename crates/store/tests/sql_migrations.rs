@@ -7,14 +7,17 @@ use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{open_migrated, sql_database_path, MIGRATIONS, SQL_TABLE_NAMES};
 
-use crate::sql_support::{open_in, scratch, user_table_names};
+use crate::sql_support::{catalog, open_in, scratch, user_table_names};
 
 const MIGRATIONS_DIRECTORY: &str = "migrations";
 const UP_FILE: &str = "up.sql";
 const DOWN_FILE: &str = "down.sql";
 const VERSION_SEPARATOR: char = '_';
 const MINIMUM_MIGRATIONS: usize = 1;
+const EMBEDDED_MIGRATION_COUNT: usize = 4;
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
+const INDEX_OBJECT_TYPE: &str = "index";
+const SAVED_VIEW_FILTER_INDEXES: [&str; 1] = ["pull_request_author"];
 
 fn migration_directories() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(MIGRATIONS_DIRECTORY);
@@ -66,7 +69,7 @@ fn the_embedded_source_matches_the_directories_on_disk() {
     let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
         .expect("embedded migrations");
     let directories = migration_directories();
-    assert!(!embedded.is_empty());
+    assert_eq!(embedded.len(), EMBEDDED_MIGRATION_COUNT);
     assert_eq!(embedded.len(), directories.len());
 }
 
@@ -108,6 +111,27 @@ fn opening_a_migrated_database_twice_changes_nothing() {
     assert_eq!(first_applied.len(), second_applied.len());
     assert!(!first_tables.is_empty());
     assert_eq!(first_tables, second_tables);
+}
+
+#[test]
+fn the_saved_view_filter_indexes_exist() {
+    use diesel::prelude::*;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+
+    let catalogued: Vec<String> = catalog::sqlite_master::table
+        .filter(catalog::sqlite_master::object_type.eq(INDEX_OBJECT_TYPE))
+        .select(catalog::sqlite_master::name)
+        .load(&mut connection)
+        .expect("index listing");
+
+    let absent: Vec<&str> = SAVED_VIEW_FILTER_INDEXES
+        .iter()
+        .filter(|name| !catalogued.iter().any(|found| found == *name))
+        .copied()
+        .collect();
+    assert!(absent.is_empty(), "indexes missing after migration: {absent:?}");
 }
 
 diesel::table! {

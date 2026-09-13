@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
+use shared_types::PrQuery;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::create_private_directory;
@@ -273,6 +274,14 @@ impl SqlStore {
         provider_repository_id: RecordId,
     ) -> Result<Vec<PullRequestRecord>> {
         self.call(move |connection| store::list_pull_requests(connection, &provider_repository_id))
+            .await
+    }
+
+    pub async fn list_pull_requests_matching_filter(
+        &self,
+        filter: PrQuery,
+    ) -> Result<Vec<PullRequestRecord>> {
+        self.call(move |connection| store::list_pull_requests_matching_filter(connection, &filter))
             .await
     }
 

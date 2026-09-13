@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
+use shared_types::PrQueryState;
 
 use crate::sql::error::sql_err;
 use crate::sql::records::{validate_text_field, MAX_TEXT_FIELD_BYTES};
@@ -101,5 +102,14 @@ impl SavedPrViewRecord {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.name, MAX_TEXT_FIELD_BYTES)?;
         self.filter.validated()
+    }
+}
+
+pub(crate) fn stored_pull_request_state(state: &PrQueryState) -> PullRequestState {
+    match state {
+        PrQueryState::Open => PullRequestState::Open,
+        PrQueryState::Merged => PullRequestState::Merged,
+        PrQueryState::Closed => PullRequestState::Closed,
+        PrQueryState::Locked => PullRequestState::Locked,
     }
 }

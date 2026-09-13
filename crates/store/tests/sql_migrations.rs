@@ -14,10 +14,11 @@ const UP_FILE: &str = "up.sql";
 const DOWN_FILE: &str = "down.sql";
 const VERSION_SEPARATOR: char = '_';
 const MINIMUM_MIGRATIONS: usize = 1;
-const EMBEDDED_MIGRATION_COUNT: usize = 4;
+const EMBEDDED_MIGRATION_COUNT: usize = 5;
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
 const INDEX_OBJECT_TYPE: &str = "index";
-const SAVED_VIEW_FILTER_INDEXES: [&str; 1] = ["pull_request_author"];
+const SAVED_VIEW_FILTER_INDEXES: [&str; 3] =
+    ["pull_request_author", "saved_pr_view_provider_account_id", "saved_pr_view_unscoped_name"];
 
 fn migration_directories() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(MIGRATIONS_DIRECTORY);

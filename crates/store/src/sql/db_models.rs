@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::Result;
 
-use crate::sql::filter::{SavedPrViewRecord, SavedViewFilter};
+use crate::sql::filter::{parse_persisted_filter, validate_supported, SavedPrViewRecord};
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
     deserialize_labels, serialize_labels, DraftCommentRecord, ProviderAccountRecord,
@@ -216,6 +216,7 @@ pub(crate) struct DbNewDraftComment {
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbSavedPrView {
     pub(crate) id: RecordId,
+    pub(crate) provider_account_id: Option<RecordId>,
     pub(crate) name: String,
     pub(crate) validated_filter_json: String,
     pub(crate) sort_order: i32,
@@ -227,6 +228,7 @@ pub(crate) struct DbSavedPrView {
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbNewSavedPrView {
     pub(crate) id: RecordId,
+    pub(crate) provider_account_id: Option<RecordId>,
     pub(crate) name: String,
     pub(crate) validated_filter_json: String,
     pub(crate) sort_order: i32,
@@ -484,9 +486,16 @@ impl DbNewDraftComment {
 
 impl DbSavedPrView {
     pub(crate) fn into_record(self) -> Result<SavedPrViewRecord> {
-        let filter = SavedViewFilter::from_validated_json(&self.validated_filter_json)?;
+        let record = self.into_record_allowing_unsupported()?;
+        validate_supported(&record.filter)?;
+        Ok(record)
+    }
+
+    pub(crate) fn into_record_allowing_unsupported(self) -> Result<SavedPrViewRecord> {
+        let filter = parse_persisted_filter(&self.validated_filter_json)?;
         Ok(SavedPrViewRecord {
             id: self.id,
+            provider_account_id: self.provider_account_id,
             name: self.name,
             filter,
             sort_order: self.sort_order,
@@ -499,6 +508,7 @@ impl DbNewSavedPrView {
     pub(crate) fn from_record(record: &SavedPrViewRecord) -> Result<Self> {
         Ok(Self {
             id: record.id.clone(),
+            provider_account_id: record.provider_account_id.clone(),
             name: record.name.clone(),
             validated_filter_json: record.filter.to_validated_json()?,
             sort_order: record.sort_order,

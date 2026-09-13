@@ -1,9 +1,10 @@
 use diesel::prelude::*;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::PrQuery;
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::presets;
 use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
@@ -12,7 +13,7 @@ use crate::sql::records::{
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
-use crate::sql::repositories::pr_query::PrQueryRepository;
+use crate::sql::repositories::pr_query::{PrQueryRepository, SavedPrViewMatches};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
@@ -39,6 +40,8 @@ const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
 const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
+const SEED_DEFAULT_PRESETS_OPERATION: &str = "store_seed_default_presets";
+const SAVED_PR_VIEW_NOT_FOUND: &str = "saved pr view was not found";
 
 pub fn upsert_repository(
     connection: &mut SqliteConnection,
@@ -317,14 +320,59 @@ pub fn upsert_saved_pr_view(
 }
 
 pub fn load_saved_pr_views(connection: &mut SqliteConnection) -> Result<SavedPrViewLoad> {
-    SavedPrViewRepository::load(connection)
+    SavedPrViewRepository::load(connection, None)
+}
+
+pub fn load_saved_pr_views_for_account(
+    connection: &mut SqliteConnection,
+    account_id: &RecordId,
+) -> Result<SavedPrViewLoad> {
+    SavedPrViewRepository::load(connection, Some(account_id))
 }
 
 pub fn find_saved_pr_view(
     connection: &mut SqliteConnection,
     id: &RecordId,
 ) -> Result<Option<SavedPrViewRecord>> {
-    SavedPrViewRepository::find(connection, id)
+    SavedPrViewRepository::find(connection, None, id)
+}
+
+pub fn find_saved_pr_view_for_account(
+    connection: &mut SqliteConnection,
+    account_id: &RecordId,
+    id: &RecordId,
+) -> Result<Option<SavedPrViewRecord>> {
+    SavedPrViewRepository::find(connection, Some(account_id), id)
+}
+
+pub fn list_pull_requests_matching_saved_view(
+    connection: &mut SqliteConnection,
+    scope: &RecordId,
+    saved_view_id: &RecordId,
+) -> Result<SavedPrViewMatches> {
+    let view =
+        find_saved_pr_view_for_account(connection, scope, saved_view_id)?.ok_or_else(|| {
+            Error::Validation {
+                reason: format!("{SAVED_PR_VIEW_NOT_FOUND}: {}", saved_view_id.as_str()),
+            }
+        })?;
+    PrQueryRepository::list_matching_scoped(connection, Some(scope), &view.filter)
+}
+
+pub fn seed_default_presets(
+    connection: &mut SqliteConnection,
+    account: &ProviderAccountRecord,
+) -> Result<presets::DefaultPresetSeed> {
+    unwrap_transaction(
+        SEED_DEFAULT_PRESETS_OPERATION,
+        SAVED_PR_VIEW_TABLE,
+        connection.transaction::<presets::DefaultPresetSeed, SqlTransactionError, _>(
+            |connection| {
+                let seed = presets::seed_default_presets(connection, account)?;
+                Ok(seed)
+            },
+        ),
+    )
 }
 
 pub fn begin_pull_request_refresh(

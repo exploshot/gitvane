@@ -3,12 +3,13 @@
 use std::path::Path;
 
 use diesel::SqliteConnection;
+use shared_types::{PrQuery, PrQueryState};
 use store::{
     open_migrated, sql_database_path, CommitOid, CredentialReference, DiffSide, DraftCommentRecord,
     LocalDirectoryPath, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftState, ReviewDraftVerdict, SavedPrViewRecord, SavedViewFilter, StoredDeployment,
-    StoredProviderKind, WorktreePresence, WorktreeRecord, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    ReviewDraftState, ReviewDraftVerdict, SavedPrViewRecord, StoredDeployment, StoredProviderKind,
+    WorktreePresence, WorktreeRecord, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 use tempfile::TempDir;
 
@@ -130,13 +131,14 @@ pub fn draft_comment(id_seed: &str, anchor: &CommitOid) -> DraftCommentRecord {
     }
 }
 
-pub fn saved_pr_view() -> SavedPrViewRecord {
+pub fn saved_pr_view(scope: Option<&RecordId>) -> SavedPrViewRecord {
     SavedPrViewRecord {
         id: seeded_id(SAVED_VIEW_ID_SEED),
+        provider_account_id: scope.cloned(),
         name: "open pull requests".to_string(),
-        filter: SavedViewFilter::All(vec![
-            SavedViewFilter::StateEquals(PullRequestState::Open),
-            SavedViewFilter::TitleContains("sql".to_string()),
+        filter: PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::TitleContains("sql".to_string()),
         ]),
         sort_order: 0,
         updated_at: BASE_TIMESTAMP,

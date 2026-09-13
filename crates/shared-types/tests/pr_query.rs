@@ -1,6 +1,7 @@
 use shared_errors::Error;
 use shared_types::{
-    PrQuery, PrQueryState, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_TEXT_BYTES,
+    PrQuery, PrQueryState, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_LABEL_BYTES,
+    PR_QUERY_MAX_TEXT_BYTES,
 };
 
 fn author(name: &str) -> PrQuery {
@@ -44,7 +45,6 @@ fn a_compound_query_round_trips_through_json() {
         PrQuery::Label("blocked".to_string()),
         PrQuery::RepoPattern("exploshot/".to_string()),
     ];
-    assert!(variants.len() >= 4);
     for variant in &variants {
         let encoded = variant.to_validated_json().expect("encoded variant");
         assert_eq!(PrQuery::from_validated_json(&encoded).expect("decoded variant"), *variant);
@@ -118,10 +118,9 @@ fn an_oversized_text_payload_is_rejected() {
     let accepted = "a".repeat(PR_QUERY_MAX_TEXT_BYTES);
     let acceptable = [
         author(&accepted),
-        PrQuery::Label(accepted.clone()),
+        PrQuery::TitleContains(accepted.clone()),
         PrQuery::RepoPattern(accepted.clone()),
     ];
-    assert!(acceptable.len() >= 3);
     for query in &acceptable {
         assert!(query.validated().is_ok());
     }
@@ -129,10 +128,9 @@ fn an_oversized_text_payload_is_rejected() {
     let oversized = "a".repeat(PR_QUERY_MAX_TEXT_BYTES + 1);
     let rejected = [
         author(&oversized),
-        PrQuery::Label(oversized.clone()),
+        PrQuery::TitleContains(oversized.clone()),
         PrQuery::RepoPattern(oversized.clone()),
     ];
-    assert!(rejected.len() >= 3);
 
     let mut refused = 0usize;
     for query in &rejected {
@@ -152,4 +150,83 @@ fn an_empty_and_group_is_rejected() {
 fn an_empty_or_group_is_rejected() {
     assert_validation(PrQuery::Or(Vec::new()).validated(), "empty or group");
     assert!(PrQuery::Or(vec![author("alice")]).validated().is_ok());
+}
+
+const UNIFIED_TEXT_PREDICATE_COUNT: usize = 8;
+const PR_QUERY_VARIANT_COUNT: usize = 15;
+
+#[test]
+fn a_text_predicate_at_the_byte_cap_validates() {
+    let valid_text = "a".repeat(PR_QUERY_MAX_TEXT_BYTES);
+    let candidates = [
+        PrQuery::Author(valid_text.clone()),
+        PrQuery::RepoPattern(valid_text.clone()),
+        PrQuery::RepoIdEquals(valid_text.clone()),
+        PrQuery::TitleContains(valid_text.clone()),
+        PrQuery::HeadOidEquals(valid_text.clone()),
+        PrQuery::Assignee(valid_text.clone()),
+        PrQuery::ReviewRequested(valid_text.clone()),
+        PrQuery::CiStatus(valid_text),
+    ];
+    assert_eq!(candidates.len(), UNIFIED_TEXT_PREDICATE_COUNT);
+    for candidate in &candidates {
+        assert!(candidate.validated().is_ok());
+    }
+}
+
+#[test]
+fn a_text_predicate_one_byte_over_is_rejected() {
+    let oversized = "a".repeat(PR_QUERY_MAX_TEXT_BYTES + 1);
+    let candidates = [
+        PrQuery::Author(oversized.clone()),
+        PrQuery::RepoPattern(oversized.clone()),
+        PrQuery::RepoIdEquals(oversized.clone()),
+        PrQuery::TitleContains(oversized.clone()),
+        PrQuery::HeadOidEquals(oversized.clone()),
+        PrQuery::Assignee(oversized.clone()),
+        PrQuery::ReviewRequested(oversized.clone()),
+        PrQuery::CiStatus(oversized),
+    ];
+    assert_eq!(candidates.len(), UNIFIED_TEXT_PREDICATE_COUNT);
+    for candidate in &candidates {
+        assert_validation(candidate.validated(), "oversized text predicate");
+    }
+}
+
+#[test]
+fn a_label_predicate_uses_the_label_byte_cap() {
+    let valid_label = "a".repeat(PR_QUERY_MAX_LABEL_BYTES);
+    let accepted = PrQuery::Label(valid_label);
+    assert!(accepted.validated().is_ok());
+
+    let oversized_label = "a".repeat(PR_QUERY_MAX_LABEL_BYTES + 1);
+    let rejected = PrQuery::Label(oversized_label);
+    assert_validation(rejected.validated(), "oversized label predicate");
+}
+
+#[test]
+fn every_pr_query_variant_round_trips_through_validated_json() {
+    let variants = [
+        PrQuery::And(vec![PrQuery::State(PrQueryState::Open)]),
+        PrQuery::Or(vec![PrQuery::State(PrQueryState::Open)]),
+        PrQuery::Not(Box::new(PrQuery::State(PrQueryState::Closed))),
+        PrQuery::Author("alice".to_string()),
+        PrQuery::State(PrQueryState::Merged),
+        PrQuery::Label("bug".to_string()),
+        PrQuery::RepoPattern("repo".to_string()),
+        PrQuery::RepoIdEquals("repo123".to_string()),
+        PrQuery::TitleContains("fix".to_string()),
+        PrQuery::HeadOidEquals("0123456789abcdef0123456789abcdef01234567".to_string()),
+        PrQuery::Assignee("bob".to_string()),
+        PrQuery::ReviewRequested("carol".to_string()),
+        PrQuery::CiStatus("success".to_string()),
+        PrQuery::HasConflict(true),
+        PrQuery::IsStacked(false),
+    ];
+    assert_eq!(variants.len(), PR_QUERY_VARIANT_COUNT);
+    for variant in &variants {
+        let encoded = variant.to_validated_json().expect("encoded variant");
+        let decoded = PrQuery::from_validated_json(&encoded).expect("decoded variant");
+        assert_eq!(&decoded, variant);
+    }
 }

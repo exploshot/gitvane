@@ -1,0 +1,138 @@
+use diesel::prelude::*;
+use sha2::{Digest, Sha256};
+use shared_errors::Result;
+use shared_types::{PrQuery, PrQueryState};
+
+use crate::sql::error::map_backend_error;
+use crate::sql::filter::SavedPrViewRecord;
+use crate::sql::records::ProviderAccountRecord;
+use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
+use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+use crate::sql::tables::SAVED_PR_VIEW_TABLE;
+use crate::sql::types::RecordId;
+
+pub const DEFAULT_PRESET_COUNT: usize = 4;
+pub const PRESET_ID_PREFIX: &str = "0000000000000000";
+
+pub const PRESET_ASSIGNED_TO_ME_SLOT: u8 = 1;
+pub const PRESET_REVIEW_REQUESTED_SLOT: u8 = 2;
+pub const PRESET_FAILING_CI_SLOT: u8 = 3;
+pub const PRESET_STACKED_ON_MY_BRANCHES_SLOT: u8 = 4;
+
+pub const PRESET_ASSIGNED_TO_ME_NAME: &str = "Assigned to me";
+pub const PRESET_REVIEW_REQUESTED_NAME: &str = "Review requested";
+pub const PRESET_FAILING_CI_NAME: &str = "Failing CI";
+pub const PRESET_STACKED_ON_MY_BRANCHES_NAME: &str = "Stacked on my branches";
+
+pub const PRESET_FAILING_CI_VALUE: &str = "failure";
+
+const PRESET_SORT_ORDER_ASSIGNED: i32 = 0;
+const PRESET_SORT_ORDER_REVIEW: i32 = 1;
+const PRESET_SORT_ORDER_FAILING_CI: i32 = 2;
+const PRESET_SORT_ORDER_STACKED: i32 = 3;
+const DEFAULT_PRESET_TIMESTAMP: i64 = 0;
+const FIND_OPERATION: &str = "saved_pr_view_find";
+const HASH_PAYLOAD_PREFIX: &[u8] = b"saved_pr_view:preset:";
+const PRESET_HASH_BYTES_TAKEN: usize = 8;
+
+pub fn preset_id(account_id: &RecordId, slot: u8) -> Result<RecordId> {
+    let mut hasher = Sha256::new();
+    hasher.update(HASH_PAYLOAD_PREFIX);
+    hasher.update(account_id.as_str().as_bytes());
+    hasher.update([slot]);
+    let hash = hasher.finalize();
+    let hex = RecordId::render_hex_digest(PRESET_ID_PREFIX, &hash[..PRESET_HASH_BYTES_TAKEN]);
+    RecordId::parse(&hex)
+}
+
+#[derive(Debug)]
+pub struct DefaultPresetSeed {
+    pub seeded: Vec<SavedPrViewRecord>,
+    pub skipped: Vec<SavedPrViewRecord>,
+}
+
+pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrViewRecord>> {
+    let assigned_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT)?;
+    let review_id = preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT)?;
+    let ci_id = preset_id(&account.id, PRESET_FAILING_CI_SLOT)?;
+    let stacked_id = preset_id(&account.id, PRESET_STACKED_ON_MY_BRANCHES_SLOT)?;
+
+    let assigned = SavedPrViewRecord {
+        id: assigned_id,
+        provider_account_id: Some(account.id.clone()),
+        name: PRESET_ASSIGNED_TO_ME_NAME.to_string(),
+        filter: PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::Assignee(account.remote_account_id.clone()),
+        ]),
+        sort_order: PRESET_SORT_ORDER_ASSIGNED,
+        updated_at: DEFAULT_PRESET_TIMESTAMP,
+    };
+
+    let review = SavedPrViewRecord {
+        id: review_id,
+        provider_account_id: Some(account.id.clone()),
+        name: PRESET_REVIEW_REQUESTED_NAME.to_string(),
+        filter: PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::ReviewRequested(account.remote_account_id.clone()),
+        ]),
+        sort_order: PRESET_SORT_ORDER_REVIEW,
+        updated_at: DEFAULT_PRESET_TIMESTAMP,
+    };
+
+    let failing_ci = SavedPrViewRecord {
+        id: ci_id,
+        provider_account_id: Some(account.id.clone()),
+        name: PRESET_FAILING_CI_NAME.to_string(),
+        filter: PrQuery::And(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::CiStatus(PRESET_FAILING_CI_VALUE.to_string()),
+        ]),
+        sort_order: PRESET_SORT_ORDER_FAILING_CI,
+        updated_at: DEFAULT_PRESET_TIMESTAMP,
+    };
+
+    let stacked = SavedPrViewRecord {
+        id: stacked_id,
+        provider_account_id: Some(account.id.clone()),
+        name: PRESET_STACKED_ON_MY_BRANCHES_NAME.to_string(),
+        filter: PrQuery::And(vec![PrQuery::State(PrQueryState::Open), PrQuery::IsStacked(true)]),
+        sort_order: PRESET_SORT_ORDER_STACKED,
+        updated_at: DEFAULT_PRESET_TIMESTAMP,
+    };
+
+    Ok(vec![assigned, review, failing_ci, stacked])
+}
+
+pub fn seed_default_presets(
+    conn: &mut diesel::SqliteConnection,
+    account: &ProviderAccountRecord,
+) -> Result<DefaultPresetSeed> {
+    let records = default_presets(account)?;
+    let mut seeded = Vec::with_capacity(records.len());
+    let mut skipped = Vec::new();
+    for record in records {
+        if let Some(stored) = SavedPrViewRepository::find_stored(conn, &record.id)? {
+            seeded.push(stored);
+            continue;
+        }
+
+        let name_owner: Option<RecordId> = saved_pr_view_dsl::saved_pr_view
+            .filter(saved_pr_view_dsl::name.eq(&record.name))
+            .filter(saved_pr_view_dsl::provider_account_id.eq(account.id.as_str()))
+            .select(saved_pr_view_dsl::id)
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(FIND_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+
+        if name_owner.is_some() {
+            skipped.push(record);
+            continue;
+        }
+
+        SavedPrViewRepository::upsert(conn, &record)?;
+        seeded.push(record);
+    }
+    Ok(DefaultPresetSeed { seeded, skipped })
+}

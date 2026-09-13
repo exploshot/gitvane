@@ -2,13 +2,16 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use shared_types::{
-    PrQuery, PrQueryState, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH, PR_QUERY_MAX_TEXT_BYTES,
-};
+use shared_types::{PrQuery, PrQueryState};
 use store::{
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    PULL_REQUEST_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
-    SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
+    parse_persisted_filter, preset_id, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestState, RecordId, SavedViewFilter, DEFAULT_PRESET_COUNT, MAX_LABEL_BYTES,
+    PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
+    PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX, PRESET_REVIEW_REQUESTED_SLOT,
+    PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES,
+    SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, UNSUPPORTED_ASSIGNEE,
+    UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
+    UNSUPPORTED_REVIEW_REQUESTED,
 };
 
 use crate::sql_support::{
@@ -30,6 +33,8 @@ const ONE_ROW: usize = 1;
 const LOWER_ID_SEED: &str = "87";
 const HIGHER_ID_SEED: &str = "88";
 const TIED_NUMBER: i32 = 7;
+const RENAMED_PRESET_NAME: &str = "Renamed Failing CI";
+const RENAMED_PRESET_SORT_ORDER: i32 = 9;
 
 fn seed_provider(connection: &mut SqliteConnection) {
     store::upsert_provider_account(connection, &provider_account())
@@ -548,7 +553,7 @@ fn malformed_filter_json_in_the_column_is_rejected() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let sound = saved_pr_view();
+    let sound = saved_pr_view(None);
     store::upsert_saved_pr_view(&mut connection, &sound).expect("saved view written");
 
     let broken_id = seeded_id(BROKEN_VIEW_SEED);
@@ -577,7 +582,7 @@ fn malformed_filter_json_in_the_column_is_rejected() {
 fn a_saved_view_round_trips_through_the_column() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let record = saved_pr_view();
+    let record = saved_pr_view(None);
 
     let encoded = record.filter.to_validated_json().expect("validated filter json");
     assert!(!encoded.is_empty());
@@ -585,7 +590,6 @@ fn a_saved_view_round_trips_through_the_column() {
     store::upsert_saved_pr_view(&mut connection, &record).expect("saved view written");
 
     let loaded = store::load_saved_pr_views(&mut connection).expect("saved view listing");
-    assert!(loaded.views.len() >= ONE_ROW);
     assert!(loaded.rejected.is_empty());
     assert_eq!(loaded.views.len(), ONE_ROW);
     assert_eq!(loaded.views.first(), Some(&record));
@@ -593,7 +597,700 @@ fn a_saved_view_round_trips_through_the_column() {
 
 #[test]
 fn the_query_and_saved_view_filter_bounds_agree() {
-    assert_eq!(PR_QUERY_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_DEPTH);
-    assert_eq!(PR_QUERY_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_CLAUSES);
-    assert_eq!(PR_QUERY_MAX_TEXT_BYTES, SAVED_VIEW_FILTER_MAX_TEXT_BYTES);
+    assert_eq!(SAVED_VIEW_FILTER_MAX_DEPTH, 8);
+    assert_eq!(SAVED_VIEW_FILTER_MAX_CLAUSES, 64);
+    assert_eq!(SAVED_VIEW_FILTER_MAX_TEXT_BYTES, 4_096);
+    assert_eq!(MAX_LABEL_BYTES, shared_types::PR_QUERY_MAX_LABEL_BYTES);
+    assert_eq!(MAX_LABEL_BYTES, 256);
+}
+
+#[test]
+fn every_saved_view_filter_variant_bridges_to_a_pr_query() {
+    const SAVED_VIEW_FILTER_VARIANT_COUNT: usize = 7;
+    let oid = seeded_oid("aa");
+    let repo_id = seeded_id("d4");
+    let cases = [
+        (
+            SavedViewFilter::All(vec![SavedViewFilter::StateEquals(PullRequestState::Open)]),
+            PrQuery::And(vec![PrQuery::State(PrQueryState::Open)]),
+        ),
+        (
+            SavedViewFilter::Any(vec![SavedViewFilter::StateEquals(PullRequestState::Closed)]),
+            PrQuery::Or(vec![PrQuery::State(PrQueryState::Closed)]),
+        ),
+        (
+            SavedViewFilter::Not(Box::new(SavedViewFilter::StateEquals(PullRequestState::Merged))),
+            PrQuery::Not(Box::new(PrQuery::State(PrQueryState::Merged))),
+        ),
+        (
+            SavedViewFilter::StateEquals(PullRequestState::Locked),
+            PrQuery::State(PrQueryState::Locked),
+        ),
+        (
+            SavedViewFilter::TitleContains("fix bug".to_string()),
+            PrQuery::TitleContains("fix bug".to_string()),
+        ),
+        (
+            SavedViewFilter::HeadOidEquals(oid.clone()),
+            PrQuery::HeadOidEquals(oid.as_str().to_string()),
+        ),
+        (
+            SavedViewFilter::ProviderRepositoryEquals(repo_id.clone()),
+            PrQuery::RepoIdEquals(repo_id.as_str().to_string()),
+        ),
+    ];
+    assert_eq!(cases.len(), SAVED_VIEW_FILTER_VARIANT_COUNT);
+    for (filter, expected) in cases {
+        let bridged = PrQuery::try_from(filter).expect("bridged query");
+        assert_eq!(bridged, expected);
+    }
+}
+
+#[test]
+fn an_unparseable_state_predicate_is_a_validation_error() {
+    let unparseable_json = r#"{"state":"bogus_state"}"#;
+    match parse_persisted_filter(unparseable_json) {
+        Err(shared_errors::Error::Validation { reason }) => {
+            assert!(reason.contains("bogus_state"));
+        }
+        other => panic!("expected Validation error, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_invalid_pr_query_text_reports_its_own_error_not_the_legacy_decode() {
+    match parse_persisted_filter(r#"{"label":123}"#) {
+        Err(shared_errors::Error::Validation { reason }) => {
+            assert!(
+                reason.contains("could not be decoded"),
+                "unexpected validation reason: {reason}"
+            );
+        }
+        other => panic!("expected Validation error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_nested_group_survives_the_bridge_with_its_structure_intact() {
+    let oid = seeded_oid("aa");
+    let nested = SavedViewFilter::All(vec![
+        SavedViewFilter::Any(vec![
+            SavedViewFilter::StateEquals(PullRequestState::Open),
+            SavedViewFilter::TitleContains("urgent".to_string()),
+        ]),
+        SavedViewFilter::Not(Box::new(SavedViewFilter::HeadOidEquals(oid.clone()))),
+    ]);
+    let bridged = PrQuery::try_from(nested).expect("bridged query");
+    let expected = PrQuery::And(vec![
+        PrQuery::Or(vec![
+            PrQuery::State(PrQueryState::Open),
+            PrQuery::TitleContains("urgent".to_string()),
+        ]),
+        PrQuery::Not(Box::new(PrQuery::HeadOidEquals(oid.as_str().to_string()))),
+    ]);
+    assert_eq!(bridged, expected);
+}
+
+#[test]
+fn a_saved_view_is_scoped_to_its_account() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account1 = provider_account();
+    let mut account2 = provider_account();
+    account2.id = seeded_id("e2");
+    account2.remote_account_id = "other-account".to_string();
+    store::upsert_provider_account(&mut connection, &account1).expect("account1");
+    store::upsert_provider_account(&mut connection, &account2).expect("account2");
+
+    let mut view = saved_pr_view(Some(&account1.id));
+    view.id = seeded_id("f1");
+    view.name = "Account 1 View".to_string();
+    store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
+
+    let loaded1 = store::load_saved_pr_views_for_account(&mut connection, &account1.id)
+        .expect("loaded account 1");
+    assert_eq!(loaded1.views.len(), 1);
+    assert_eq!(loaded1.views.first(), Some(&view));
+
+    let all_views = store::load_saved_pr_views(&mut connection).expect("all views");
+    assert_eq!(all_views.views.len(), 1);
+
+    let loaded2 = store::load_saved_pr_views_for_account(&mut connection, &account2.id)
+        .expect("loaded account 2");
+    assert_eq!(loaded2.views.len(), 0);
+}
+
+#[test]
+fn two_accounts_may_each_have_a_view_with_the_same_name() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account1 = provider_account();
+    let mut account2 = provider_account();
+    account2.id = seeded_id("e2");
+    account2.remote_account_id = "other-account".to_string();
+    store::upsert_provider_account(&mut connection, &account1).expect("account1");
+    store::upsert_provider_account(&mut connection, &account2).expect("account2");
+
+    let shared_name = "Assigned to me";
+    let mut view1 = saved_pr_view(Some(&account1.id));
+    view1.id = seeded_id("f1");
+    view1.name = shared_name.to_string();
+    store::upsert_saved_pr_view(&mut connection, &view1).expect("view1 saved");
+
+    let mut view2 = saved_pr_view(Some(&account2.id));
+    view2.id = seeded_id("f2");
+    view2.name = shared_name.to_string();
+    store::upsert_saved_pr_view(&mut connection, &view2).expect("view2 saved");
+
+    let loaded1 = store::load_saved_pr_views_for_account(&mut connection, &account1.id)
+        .expect("loaded account 1");
+    assert_eq!(loaded1.views.len(), 1);
+    assert_eq!(loaded1.views.first().map(|v| &v.id), Some(&view1.id));
+
+    let loaded2 = store::load_saved_pr_views_for_account(&mut connection, &account2.id)
+        .expect("loaded account 2");
+    assert_eq!(loaded2.views.len(), 1);
+    assert_eq!(loaded2.views.first().map(|v| &v.id), Some(&view2.id));
+}
+
+#[test]
+fn a_view_from_another_account_is_not_returned() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account1 = provider_account();
+    let mut account2 = provider_account();
+    account2.id = seeded_id("e2");
+    account2.remote_account_id = "other-account".to_string();
+    store::upsert_provider_account(&mut connection, &account1).expect("account1");
+    store::upsert_provider_account(&mut connection, &account2).expect("account2");
+
+    let mut view1 = saved_pr_view(Some(&account1.id));
+    view1.id = seeded_id("f1");
+    view1.name = "Account 1 Only".to_string();
+    store::upsert_saved_pr_view(&mut connection, &view1).expect("view1 saved");
+
+    let mut view2 = saved_pr_view(Some(&account2.id));
+    view2.id = seeded_id("f2");
+    view2.name = "Account 2 View".to_string();
+    store::upsert_saved_pr_view(&mut connection, &view2).expect("view2 saved");
+
+    let loaded1 = store::load_saved_pr_views_for_account(&mut connection, &account1.id)
+        .expect("loaded account 1");
+    assert_eq!(loaded1.views.len(), 1);
+
+    let loaded2 = store::load_saved_pr_views_for_account(&mut connection, &account2.id)
+        .expect("loaded account 2");
+    assert_eq!(loaded2.views.len(), 1);
+    assert!(loaded2.views.iter().all(|v| v.id != view1.id));
+
+    let find_result =
+        store::find_saved_pr_view_for_account(&mut connection, &account2.id, &view1.id)
+            .expect("find query executed");
+    assert_eq!(find_result, None);
+}
+
+#[test]
+fn a_saved_view_survives_a_store_reopen() {
+    let directory = scratch();
+    let account = provider_account();
+    let view = {
+        let mut connection = open_in(directory.path());
+        store::upsert_provider_account(&mut connection, &account).expect("account");
+        let mut view = saved_pr_view(Some(&account.id));
+        view.id = seeded_id("fa");
+        view.name = "Reopen Persistence".to_string();
+        view.filter = PrQuery::State(PrQueryState::Open);
+        view.sort_order = 42;
+        store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
+        view
+    };
+
+    let mut reopened = open_in(directory.path());
+    let loaded = store::find_saved_pr_view_for_account(&mut reopened, &account.id, &view.id)
+        .expect("view query after reopen")
+        .expect("view loaded after reopen");
+    assert_eq!(loaded.id, view.id);
+    assert_eq!(loaded.provider_account_id, view.provider_account_id);
+    assert_eq!(loaded.name, view.name);
+    assert_eq!(loaded.filter, view.filter);
+    assert_eq!(loaded.sort_order, view.sort_order);
+    assert_eq!(loaded.updated_at, view.updated_at);
+}
+
+#[test]
+fn each_default_preset_is_seeded_for_a_new_account() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let seeded =
+        store::seed_default_presets(&mut connection, &account).expect("seed default presets");
+    assert_eq!(seeded.seeded.len(), DEFAULT_PRESET_COUNT);
+
+    let expected_ids = [
+        preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("preset 1"),
+        preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT).expect("preset 2"),
+        preset_id(&account.id, PRESET_FAILING_CI_SLOT).expect("preset 3"),
+        preset_id(&account.id, PRESET_STACKED_ON_MY_BRANCHES_SLOT).expect("preset 4"),
+    ];
+    for (index, id) in expected_ids.iter().enumerate() {
+        assert_eq!(&seeded.seeded[index].id, id);
+        assert_eq!(seeded.seeded[index].provider_account_id.as_ref(), Some(&account.id));
+        assert!(id.as_str().starts_with(PRESET_ID_PREFIX));
+    }
+    assert!(seeded.skipped.is_empty());
+}
+
+#[test]
+fn each_default_preset_reports_its_unsupported_predicate() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+    store::seed_default_presets(&mut connection, &account).expect("seed presets");
+
+    let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("loaded presets");
+    assert_eq!(loaded.views.len(), 0);
+    assert_eq!(loaded.rejected.len(), DEFAULT_PRESET_COUNT);
+
+    let expected_predicates = [
+        (preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("p1"), UNSUPPORTED_ASSIGNEE),
+        (
+            preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT).expect("p2"),
+            UNSUPPORTED_REVIEW_REQUESTED,
+        ),
+        (preset_id(&account.id, PRESET_FAILING_CI_SLOT).expect("p3"), UNSUPPORTED_CI_STATUS),
+        (
+            preset_id(&account.id, PRESET_STACKED_ON_MY_BRANCHES_SLOT).expect("p4"),
+            UNSUPPORTED_IS_STACKED,
+        ),
+    ];
+    assert_eq!(expected_predicates.len(), DEFAULT_PRESET_COUNT);
+
+    for (expected_id, predicate_name) in expected_predicates {
+        let failure = loaded
+            .rejected
+            .iter()
+            .find(|f| f.id == expected_id.as_str())
+            .expect("missing failure for preset");
+        let failure_message = format!("{}", failure.error);
+        assert!(
+            failure_message.contains(predicate_name),
+            "failure for {expected_id} did not mention {predicate_name}: {failure_message}"
+        );
+    }
+}
+
+#[test]
+fn a_preset_with_an_unsupported_predicate_matches_nothing() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let repo = provider_repository();
+
+    let pr1 = pull_request_for("b1", 1, Some("alice"), None, PullRequestState::Open, &repo.id);
+    let pr2 = pull_request_for("b2", 2, Some("bob"), None, PullRequestState::Open, &repo.id);
+    let pr3 = pull_request_for("b3", 3, Some("charlie"), None, PullRequestState::Open, &repo.id);
+    write(&mut connection, &pr1);
+    write(&mut connection, &pr2);
+    write(&mut connection, &pr3);
+
+    const SEEDED_POPULATION: usize = 3;
+    let all_prs = store::list_pull_requests(&mut connection, &repo.id).expect("all prs");
+    assert_eq!(all_prs.len(), SEEDED_POPULATION);
+
+    let seeded_presets =
+        store::seed_default_presets(&mut connection, &account).expect("seed presets");
+    assert_eq!(seeded_presets.seeded.len(), DEFAULT_PRESET_COUNT);
+
+    let preset1_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("p1 id");
+    let match_result =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &preset1_id);
+    assert!(match_result.is_err());
+    match match_result {
+        Err(shared_errors::Error::Validation { reason }) => {
+            assert!(reason.contains(UNSUPPORTED_ASSIGNEE));
+        }
+        other => panic!("expected unsupported predicate error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_saved_view_matching_more_than_the_list_limit_reports_truncation() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let repo = provider_repository();
+
+    let target_count = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("limit") + 1;
+    seed_many(&mut connection, &repo.id, target_count);
+
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let seeded_count: i64 =
+        pr_dsl::pull_request.count().get_result(&mut connection).expect("count prs");
+    assert_eq!(usize::try_from(seeded_count).expect("count as usize"), target_count);
+
+    let mut view = saved_pr_view(Some(&account.id));
+    view.id = seeded_id("fb");
+    view.name = "All Open PRs".to_string();
+    view.filter = PrQuery::State(PrQueryState::Open);
+    store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
+
+    let matches =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &view.id)
+            .expect("matched prs");
+    assert_eq!(
+        matches.pull_requests.len(),
+        usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("limit")
+    );
+    assert!(matches.truncated);
+}
+
+#[test]
+fn a_saved_view_matching_fewer_rows_does_not_report_truncation() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let repo = provider_repository();
+
+    const FEW_COUNT: usize = 5;
+    seed_many(&mut connection, &repo.id, FEW_COUNT);
+
+    let all_prs = store::list_pull_requests(&mut connection, &repo.id).expect("prs");
+    assert_eq!(all_prs.len(), FEW_COUNT);
+
+    let mut view = saved_pr_view(Some(&account.id));
+    view.id = seeded_id("fc");
+    view.name = "Few Open PRs".to_string();
+    view.filter = PrQuery::State(PrQueryState::Open);
+    store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
+
+    let matches =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &view.id)
+            .expect("matched prs");
+    assert_eq!(matches.pull_requests.len(), FEW_COUNT);
+    assert!(!matches.truncated);
+}
+
+#[test]
+fn an_empty_result_is_distinguishable_from_an_unsupported_predicate() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let account = provider_account();
+    let repo = provider_repository();
+
+    let pr = pull_request_for("b1", 1, Some("alice"), None, PullRequestState::Open, &repo.id);
+    write(&mut connection, &pr);
+    let all_prs = store::list_pull_requests(&mut connection, &repo.id).expect("prs");
+    assert_eq!(all_prs.len(), 1);
+
+    let mut empty_view = saved_pr_view(Some(&account.id));
+    empty_view.id = seeded_id("fa");
+    empty_view.name = "Empty Result View".to_string();
+    empty_view.filter = PrQuery::State(PrQueryState::Closed);
+    store::upsert_saved_pr_view(&mut connection, &empty_view).expect("empty view saved");
+
+    let empty_result =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &empty_view.id);
+    assert!(empty_result.is_ok());
+    let empty_matches = empty_result.expect("empty matches");
+    assert!(empty_matches.pull_requests.is_empty());
+    assert!(!empty_matches.truncated);
+
+    store::seed_default_presets(&mut connection, &account).expect("seed presets");
+    let unsupported_preset_id =
+        preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("preset id");
+    let unsupported_result = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &unsupported_preset_id,
+    );
+    assert!(unsupported_result.is_err());
+    match unsupported_result {
+        Err(shared_errors::Error::Validation { reason }) => {
+            assert!(reason.contains(UNSUPPORTED_ASSIGNEE));
+        }
+        other => panic!("expected Validation error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_saved_view_combining_state_and_repository_matches_only_the_intersection() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    store::upsert_provider_account(&mut connection, &provider_account()).expect("account");
+    let repo1 = provider_repository();
+    let repo2 = second_repository();
+    store::upsert_provider_repository(&mut connection, &repo1).expect("repo1");
+    store::upsert_provider_repository(&mut connection, &repo2).expect("repo2");
+
+    let account = provider_account();
+
+    let pr_intersection =
+        pull_request_for("c1", 1, Some("alice"), None, PullRequestState::Open, &repo1.id);
+    write(&mut connection, &pr_intersection);
+
+    let pr_state_only =
+        pull_request_for("c2", 2, Some("bob"), None, PullRequestState::Open, &repo2.id);
+    write(&mut connection, &pr_state_only);
+
+    let pr_repo_only =
+        pull_request_for("c3", 3, Some("charlie"), None, PullRequestState::Closed, &repo1.id);
+    write(&mut connection, &pr_repo_only);
+
+    let pr_neither =
+        pull_request_for("c4", 4, Some("david"), None, PullRequestState::Closed, &repo2.id);
+    write(&mut connection, &pr_neither);
+
+    const POPULATION_PER_BUCKET: usize = 1;
+    let mut all_prs = store::list_pull_requests(&mut connection, &repo1.id).expect("prs1");
+    let prs2 = store::list_pull_requests(&mut connection, &repo2.id).expect("prs2");
+    all_prs.extend(prs2);
+    assert_eq!(all_prs.len(), 4);
+
+    let state_only_count = all_prs
+        .iter()
+        .filter(|p| p.state == PullRequestState::Open && p.provider_repository_id == repo2.id)
+        .count();
+    assert_eq!(state_only_count, POPULATION_PER_BUCKET);
+
+    let repo_only_count = all_prs
+        .iter()
+        .filter(|p| p.state == PullRequestState::Closed && p.provider_repository_id == repo1.id)
+        .count();
+    assert_eq!(repo_only_count, POPULATION_PER_BUCKET);
+
+    let neither_count = all_prs
+        .iter()
+        .filter(|p| p.state == PullRequestState::Closed && p.provider_repository_id == repo2.id)
+        .count();
+    assert_eq!(neither_count, POPULATION_PER_BUCKET);
+
+    let intersection_count = all_prs
+        .iter()
+        .filter(|p| p.state == PullRequestState::Open && p.provider_repository_id == repo1.id)
+        .count();
+    assert_eq!(intersection_count, POPULATION_PER_BUCKET);
+
+    let mut view = saved_pr_view(Some(&account.id));
+    view.id = seeded_id("fd");
+    view.name = "Open in Repo 1".to_string();
+    view.filter = PrQuery::And(vec![
+        PrQuery::State(PrQueryState::Open),
+        PrQuery::RepoPattern(repo1.display_name.clone()),
+    ]);
+    store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
+
+    let matches =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &view.id)
+            .expect("matches");
+    assert_eq!(matches.pull_requests.len(), intersection_count);
+    assert_eq!(matches.pull_requests.first().map(|p| &p.id), Some(&pr_intersection.id));
+}
+
+#[test]
+fn seeding_default_presets_is_idempotent_and_never_duplicates() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let seeded_first = store::seed_default_presets(&mut connection, &account).expect("first seed");
+    assert_eq!(seeded_first.seeded.len(), DEFAULT_PRESET_COUNT);
+    assert!(seeded_first.skipped.is_empty());
+
+    let ci_id = preset_id(&account.id, PRESET_FAILING_CI_SLOT).expect("ci preset id");
+    let mut renamed = store::default_presets(&account)
+        .expect("default presets")
+        .into_iter()
+        .find(|preset| preset.id == ci_id)
+        .expect("failing ci preset");
+    renamed.name = RENAMED_PRESET_NAME.to_string();
+    renamed.sort_order = RENAMED_PRESET_SORT_ORDER;
+    store::upsert_saved_pr_view(&mut connection, &renamed).expect("preset renamed");
+
+    let seeded_second =
+        store::seed_default_presets(&mut connection, &account).expect("second seed");
+    assert_eq!(seeded_second.seeded.len(), DEFAULT_PRESET_COUNT);
+    assert!(seeded_second.skipped.is_empty());
+
+    let stored_ci = seeded_second
+        .seeded
+        .iter()
+        .find(|preset| preset.id == ci_id)
+        .expect("failing ci preset reseeded");
+    assert_eq!(stored_ci.name, RENAMED_PRESET_NAME);
+    assert_eq!(stored_ci.sort_order, RENAMED_PRESET_SORT_ORDER);
+
+    use store::sql_schema::saved_pr_view::dsl as saved_pr_view_dsl;
+    let total_stored: i64 = saved_pr_view_dsl::saved_pr_view
+        .filter(saved_pr_view_dsl::provider_account_id.eq(account.id.as_str()))
+        .count()
+        .get_result(&mut connection)
+        .expect("count presets");
+    assert_eq!(usize::try_from(total_stored).expect("count as usize"), DEFAULT_PRESET_COUNT);
+
+    let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
+        .expect("loaded presets");
+    assert_eq!(loaded.views.len(), 0);
+    assert_eq!(loaded.rejected.len(), DEFAULT_PRESET_COUNT);
+}
+
+#[test]
+fn a_view_with_unsupported_has_conflict_reports_its_unsupported_predicate() {
+    const HAS_CONFLICT_VIEW_SEED: &str = "55";
+    const HAS_CONFLICT_VIEW_NAME: &str = "Has Conflict View";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let mut view = saved_pr_view(Some(&account.id));
+    view.id = seeded_id(HAS_CONFLICT_VIEW_SEED);
+    view.name = HAS_CONFLICT_VIEW_NAME.to_string();
+    view.filter = PrQuery::HasConflict(true);
+    store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
+
+    let loaded =
+        store::load_saved_pr_views_for_account(&mut connection, &account.id).expect("loaded views");
+    assert_eq!(loaded.views.len(), 0);
+    assert_eq!(loaded.rejected.len(), 1);
+    let failure = &loaded.rejected[0];
+    assert_eq!(failure.id, view.id.as_str());
+    assert_eq!(failure.name, view.name);
+    let failure_message = format!("{}", failure.error);
+    assert!(
+        failure_message.contains(UNSUPPORTED_HAS_CONFLICT),
+        "failure message {failure_message} did not contain {UNSUPPORTED_HAS_CONFLICT}"
+    );
+
+    let match_result =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &view.id);
+    assert!(match_result.is_err());
+    match match_result {
+        Err(shared_errors::Error::Validation { reason }) => {
+            assert!(reason.contains(UNSUPPORTED_HAS_CONFLICT));
+        }
+        other => panic!("expected Validation error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_legacy_provider_repository_equals_view_matches_its_repository() {
+    const LEGACY_REPO_VIEW_SEED: &str = "77";
+    const LEGACY_REPO_VIEW_NAME: &str = "Legacy Repo View";
+    const LEGACY_VIEW_SORT_ORDER: i32 = 0;
+    const LEGACY_VIEW_UPDATED_AT: i64 = 1000;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let repo1 = provider_repository();
+    let repo2 = second_repository();
+    store::upsert_provider_repository(&mut connection, &repo1).expect("repo1");
+    store::upsert_provider_repository(&mut connection, &repo2).expect("repo2");
+
+    let pr1 = pull_request_for("d1", 1, Some("alice"), None, PullRequestState::Open, &repo1.id);
+    let pr2 = pull_request_for("d2", 2, Some("bob"), None, PullRequestState::Open, &repo2.id);
+    write(&mut connection, &pr1);
+    write(&mut connection, &pr2);
+
+    let legacy_view_id = seeded_id(LEGACY_REPO_VIEW_SEED);
+    let legacy_filter_json = format!(r#"{{"provider_repository_equals":"{}"}}"#, repo1.id.as_str());
+
+    use store::sql_schema::saved_pr_view::dsl as saved_pr_view_dsl;
+    diesel::insert_into(saved_pr_view_dsl::saved_pr_view)
+        .values((
+            saved_pr_view_dsl::id.eq(legacy_view_id.as_str()),
+            saved_pr_view_dsl::provider_account_id.eq(Some(account.id.as_str())),
+            saved_pr_view_dsl::name.eq(LEGACY_REPO_VIEW_NAME),
+            saved_pr_view_dsl::validated_filter_json.eq(&legacy_filter_json),
+            saved_pr_view_dsl::sort_order.eq(LEGACY_VIEW_SORT_ORDER),
+            saved_pr_view_dsl::updated_at.eq(LEGACY_VIEW_UPDATED_AT),
+        ))
+        .execute(&mut connection)
+        .expect("legacy view inserted");
+
+    let loaded =
+        store::load_saved_pr_views_for_account(&mut connection, &account.id).expect("loaded views");
+    assert_eq!(loaded.views.len(), 1);
+    assert_eq!(loaded.views[0].id, legacy_view_id);
+    assert_eq!(loaded.views[0].filter, PrQuery::RepoIdEquals(repo1.id.as_str().to_string()));
+
+    let matches = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &legacy_view_id,
+    )
+    .expect("evaluated legacy repo view");
+    assert_eq!(matches.pull_requests.len(), 1);
+    assert_eq!(matches.pull_requests[0].id, pr1.id);
+    assert_eq!(matches.pull_requests[0].provider_repository_id, repo1.id);
+}
+
+#[test]
+fn seeding_default_presets_skips_name_owned_by_user_view() {
+    const USER_VIEW_SEED: &str = "89";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let mut user_view = saved_pr_view(Some(&account.id));
+    user_view.id = seeded_id(USER_VIEW_SEED);
+    user_view.name = PRESET_ASSIGNED_TO_ME_NAME.to_string();
+    user_view.filter = PrQuery::State(PrQueryState::Open);
+    store::upsert_saved_pr_view(&mut connection, &user_view).expect("user view saved");
+
+    let seeded =
+        store::seed_default_presets(&mut connection, &account).expect("seed presets succeeds");
+    assert_eq!(seeded.seeded.len(), DEFAULT_PRESET_COUNT - 1);
+    assert_eq!(seeded.skipped.len(), 1);
+
+    let assigned_preset_id =
+        preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("assigned id");
+    assert!(seeded.seeded.iter().all(|v| v.id != assigned_preset_id));
+    assert_eq!(seeded.skipped[0].id, assigned_preset_id);
+    assert_eq!(seeded.skipped[0].name, PRESET_ASSIGNED_TO_ME_NAME);
+
+    let found_user_view =
+        store::find_saved_pr_view_for_account(&mut connection, &account.id, &user_view.id)
+            .expect("query user view")
+            .expect("user view exists");
+    assert_eq!(found_user_view.name, PRESET_ASSIGNED_TO_ME_NAME);
+    assert_eq!(found_user_view.filter, PrQuery::State(PrQueryState::Open));
+}
+
+#[test]
+fn a_legacy_unscoped_name_does_not_suppress_a_preset_for_an_account() {
+    const LEGACY_VIEW_SEED: &str = "8a";
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let mut legacy_view = saved_pr_view(None);
+    legacy_view.id = seeded_id(LEGACY_VIEW_SEED);
+    legacy_view.name = PRESET_FAILING_CI_NAME.to_string();
+    legacy_view.filter = PrQuery::State(PrQueryState::Open);
+    store::upsert_saved_pr_view(&mut connection, &legacy_view).expect("legacy view saved");
+
+    let seeded =
+        store::seed_default_presets(&mut connection, &account).expect("seed presets succeeds");
+    assert_eq!(seeded.seeded.len(), DEFAULT_PRESET_COUNT);
+    assert!(seeded.skipped.is_empty());
+
+    let ci_preset_id = preset_id(&account.id, PRESET_FAILING_CI_SLOT).expect("ci preset id");
+    assert!(seeded.seeded.iter().any(|preset| preset.id == ci_preset_id));
 }

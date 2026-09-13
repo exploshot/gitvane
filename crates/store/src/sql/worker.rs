@@ -16,6 +16,7 @@ use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
+use crate::sql::presets::DefaultPresetSeed;
 use crate::sql::pull_request_cache::{
     self, PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
     PullRequestCacheTargetCursor, PullRequestCacheTargets, RegisteredPullRequestCache,
@@ -27,6 +28,7 @@ use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
+use crate::sql::repositories::pr_query::SavedPrViewMatches;
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
@@ -341,8 +343,45 @@ impl SqlStore {
         self.call(store::load_saved_pr_views).await
     }
 
+    pub async fn load_saved_pr_views_for_account(
+        &self,
+        account_id: RecordId,
+    ) -> Result<SavedPrViewLoad> {
+        self.call(move |connection| store::load_saved_pr_views_for_account(connection, &account_id))
+            .await
+    }
+
     pub async fn find_saved_pr_view(&self, id: RecordId) -> Result<Option<SavedPrViewRecord>> {
         self.call(move |connection| store::find_saved_pr_view(connection, &id)).await
+    }
+
+    pub async fn find_saved_pr_view_for_account(
+        &self,
+        account_id: RecordId,
+        id: RecordId,
+    ) -> Result<Option<SavedPrViewRecord>> {
+        self.call(move |connection| {
+            store::find_saved_pr_view_for_account(connection, &account_id, &id)
+        })
+        .await
+    }
+
+    pub async fn list_pull_requests_matching_saved_view(
+        &self,
+        scope: RecordId,
+        saved_view_id: RecordId,
+    ) -> Result<SavedPrViewMatches> {
+        self.call(move |connection| {
+            store::list_pull_requests_matching_saved_view(connection, &scope, &saved_view_id)
+        })
+        .await
+    }
+
+    pub async fn seed_default_presets(
+        &self,
+        account: ProviderAccountRecord,
+    ) -> Result<DefaultPresetSeed> {
+        self.call(move |connection| store::seed_default_presets(connection, &account)).await
     }
 
     pub async fn begin_pull_request_refresh(

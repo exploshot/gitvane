@@ -243,7 +243,7 @@ fn a_saved_view_with_an_unparseable_filter_is_isolated_and_counted() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let sound = saved_pr_view();
+    let sound = saved_pr_view(None);
     store::upsert_saved_pr_view(&mut connection, &sound).expect("saved view written");
 
     let broken_id = seeded_id(BROKEN_VIEW_SEED);

@@ -164,7 +164,7 @@ fn a_review_draft_round_trips_with_its_comments() {
 fn a_saved_pull_request_view_round_trips_through_validated_json() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let record = saved_pr_view();
+    let record = saved_pr_view(None);
 
     store::upsert_saved_pr_view(&mut connection, &record).expect("saved view written");
 

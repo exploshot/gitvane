@@ -2,7 +2,8 @@ use shared_errors::{Error, Result};
 
 pub const PR_QUERY_MAX_DEPTH: usize = 8;
 pub const PR_QUERY_MAX_CLAUSES: usize = 64;
-pub const PR_QUERY_MAX_TEXT_BYTES: usize = 512;
+pub const PR_QUERY_MAX_TEXT_BYTES: usize = 4_096;
+pub const PR_QUERY_MAX_LABEL_BYTES: usize = 256;
 pub const PR_QUERY_EMPTY_GROUP: &str = "pull request query group needs at least one clause";
 
 const ROOT_DEPTH: usize = 1;
@@ -33,6 +34,14 @@ pub enum PrQuery {
     State(PrQueryState),
     Label(String),
     RepoPattern(String),
+    RepoIdEquals(String),
+    TitleContains(String),
+    HeadOidEquals(String),
+    Assignee(String),
+    ReviewRequested(String),
+    CiStatus(String),
+    HasConflict(bool),
+    IsStacked(bool),
 }
 
 impl PrQuery {
@@ -73,10 +82,16 @@ impl PrQuery {
                 Ok(())
             }
             Self::Not(clause) => clause.walk(depth + 1, clauses),
-            Self::State(_) => Ok(()),
-            Self::Author(text) | Self::Label(text) | Self::RepoPattern(text) => {
-                validate_text(text, PR_QUERY_MAX_TEXT_BYTES)
-            }
+            Self::State(_) | Self::HasConflict(_) | Self::IsStacked(_) => Ok(()),
+            Self::Label(text) => validate_text(text, PR_QUERY_MAX_LABEL_BYTES),
+            Self::Author(text)
+            | Self::RepoPattern(text)
+            | Self::RepoIdEquals(text)
+            | Self::TitleContains(text)
+            | Self::HeadOidEquals(text)
+            | Self::Assignee(text)
+            | Self::ReviewRequested(text)
+            | Self::CiStatus(text) => validate_text(text, PR_QUERY_MAX_TEXT_BYTES),
         }
     }
 }

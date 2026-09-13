@@ -96,6 +96,7 @@ diesel::table! {
 diesel::table! {
     saved_pr_view (id) {
         id -> Text,
+        provider_account_id -> Nullable<Text>,
         name -> Text,
         validated_filter_json -> Text,
         sort_order -> Integer,
@@ -120,6 +121,7 @@ diesel::joinable!(pull_request_sync_state -> provider_repository (provider_repos
 diesel::joinable!(review_draft -> pull_request (pull_request_id));
 diesel::joinable!(review_draft -> repository (local_repository_id));
 diesel::joinable!(review_draft -> worktree (worktree_id));
+diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
 diesel::allow_tables_to_appear_in_same_query!(

@@ -8,15 +8,21 @@ use shared_types::{PrQuery, PR_QUERY_EMPTY_GROUP};
 
 use crate::sql::db_models::DbPullRequest;
 use crate::sql::error::map_backend_error;
-use crate::sql::filter::stored_pull_request_state;
+use crate::sql::filter::{
+    stored_pull_request_state, unsupported_predicate_error, UNSUPPORTED_ASSIGNEE,
+    UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
+    UNSUPPORTED_REVIEW_REQUESTED,
+};
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::PullRequestRecord;
 use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 use crate::sql::tables::PULL_REQUEST_TABLE;
+use crate::sql::types::RecordId;
 
 const LIST_OPERATION: &str = "pull_request_filter_list";
 const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encoded";
+const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
 
 diesel::define_sql_function! {
     fn instr(
@@ -37,6 +43,12 @@ enum GroupKind {
     Or,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedPrViewMatches {
+    pub pull_requests: Vec<PullRequestRecord>,
+    pub truncated: bool,
+}
+
 pub(crate) struct PrQueryRepository;
 
 impl PrQueryRepository {
@@ -44,18 +56,49 @@ impl PrQueryRepository {
         conn: &mut SqliteConnection,
         filter: &PrQuery,
     ) -> Result<Vec<PullRequestRecord>> {
+        let matches = Self::list_matching_scoped(conn, None, filter)?;
+        Ok(matches.pull_requests)
+    }
+
+    pub(crate) fn list_matching_scoped(
+        conn: &mut SqliteConnection,
+        scope: Option<&RecordId>,
+        filter: &PrQuery,
+    ) -> Result<SavedPrViewMatches> {
         filter.validated()?;
         let predicate = translate(filter)?;
-        let rows: Vec<DbPullRequest> = pull_request_dsl::pull_request
+        let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT)
+            .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
+        let query_limit = PULL_REQUEST_LIST_LIMIT + 1;
+        let mut query = pull_request_dsl::pull_request
             .inner_join(provider_repository_dsl::provider_repository)
             .filter(predicate)
+            .into_boxed();
+
+        if let Some(account_id) = scope {
+            query =
+                query.filter(provider_repository_dsl::provider_account_id.eq(account_id.as_str()));
+        }
+
+        let mut rows: Vec<DbPullRequest> = query
             .select(DbPullRequest::as_select())
             .order(pull_request_dsl::number.desc())
             .then_order_by(pull_request_dsl::id.desc())
-            .limit(PULL_REQUEST_LIST_LIMIT)
+            .limit(query_limit)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, PULL_REQUEST_TABLE, error))?;
-        rows.into_iter().map(DbPullRequest::into_record).collect()
+
+        let truncated = rows.len() > limit;
+        if truncated {
+            rows.truncate(limit);
+        }
+
+        let mut pull_requests = Vec::with_capacity(rows.len());
+        for row in rows {
+            pull_requests.push(row.into_record()?);
+        }
+
+        Ok(SavedPrViewMatches { pull_requests, truncated })
     }
 }
 
@@ -88,6 +131,26 @@ fn translate(query: &PrQuery) -> Result<FilterPredicate> {
             let predicate = instr(provider_repository_dsl::display_name, needle).gt(0);
             Ok(Box::new(predicate))
         }
+        PrQuery::RepoIdEquals(text) => {
+            let predicate = provider_repository_dsl::id.eq(text.clone());
+            Ok(Box::new(predicate))
+        }
+        PrQuery::TitleContains(text) => {
+            let needle = text.clone();
+            let predicate = instr(pull_request_dsl::title, needle).gt(0);
+            Ok(Box::new(predicate))
+        }
+        PrQuery::HeadOidEquals(text) => {
+            let predicate = pull_request_dsl::head_oid.eq(text.clone());
+            Ok(Box::new(predicate))
+        }
+        PrQuery::Assignee(_) => Err(unsupported_predicate_error(UNSUPPORTED_ASSIGNEE)),
+        PrQuery::ReviewRequested(_) => {
+            Err(unsupported_predicate_error(UNSUPPORTED_REVIEW_REQUESTED))
+        }
+        PrQuery::CiStatus(_) => Err(unsupported_predicate_error(UNSUPPORTED_CI_STATUS)),
+        PrQuery::HasConflict(_) => Err(unsupported_predicate_error(UNSUPPORTED_HAS_CONFLICT)),
+        PrQuery::IsStacked(_) => Err(unsupported_predicate_error(UNSUPPORTED_IS_STACKED)),
     }
 }
 

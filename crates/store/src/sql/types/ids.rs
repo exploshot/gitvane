@@ -12,6 +12,7 @@ pub const RECORD_ID_LENGTH: usize = RECORD_ID_BYTES * 2;
 const HEX_DIGITS: [u8; 16] = *b"0123456789abcdef";
 const HEX_HIGH_SHIFT: u32 = 4;
 const HEX_LOW_MASK: u8 = 0x0f;
+const HEX_DIGITS_PER_BYTE: usize = 2;
 const ENTROPY_OPERATION: &str = "record_id_entropy";
 const INVALID_RECORD_ID: &str = "record id must be 32 lowercase hexadecimal characters";
 
@@ -20,15 +21,20 @@ const INVALID_RECORD_ID: &str = "record id must be 32 lowercase hexadecimal char
 pub struct RecordId(String);
 
 impl RecordId {
+    pub(crate) fn render_hex_digest(prefix: &str, bytes: &[u8]) -> String {
+        let mut rendered = String::with_capacity(prefix.len() + bytes.len() * HEX_DIGITS_PER_BYTE);
+        rendered.push_str(prefix);
+        for byte in bytes {
+            rendered.push(char::from(HEX_DIGITS[usize::from(*byte >> HEX_HIGH_SHIFT)]));
+            rendered.push(char::from(HEX_DIGITS[usize::from(*byte & HEX_LOW_MASK)]));
+        }
+        rendered
+    }
+
     pub fn generate() -> Result<Self> {
         let mut raw = [0u8; RECORD_ID_BYTES];
         getrandom::fill(&mut raw).map_err(sql_err(ENTROPY_OPERATION, SQL_RECORD_SUBJECT))?;
-        let mut rendered = String::with_capacity(RECORD_ID_LENGTH);
-        for byte in raw {
-            rendered.push(char::from(HEX_DIGITS[usize::from(byte >> HEX_HIGH_SHIFT)]));
-            rendered.push(char::from(HEX_DIGITS[usize::from(byte & HEX_LOW_MASK)]));
-        }
-        Ok(Self(rendered))
+        Ok(Self(Self::render_hex_digest("", &raw)))
     }
 
     pub fn parse(raw: &str) -> Result<Self> {

@@ -6,11 +6,10 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
+import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
-import { useWorkspaceStore } from '@/stores/workspace'
-import { useShellStore } from '@/stores/shell'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderConnectRequest, ProviderChangeRequest } from '@/types/generated/bindings'
+import type { ProviderConnectRequest } from '@/types/generated/bindings'
 
 const providers = useProvidersStore()
 const showConnect = ref(false)
@@ -27,13 +26,6 @@ async function connect(request: ProviderConnectRequest): Promise<void> {
 function toggleConnect(): void {
   showConnect.value = !showConnect.value
   if (!showConnect.value) void providers.cancelSignIn()
-}
-function openReview(request: ProviderChangeRequest): void {
-  const repository = providers.repository
-  if (!repository) return
-  useWorkspaceStore().openReviewTab({ connectionId: repository.connectionId, remoteId: repository.remoteId,
-    fullPath: repository.fullPath, number: request.number }, `#${request.number} ${request.title}`)
-  useShellStore().navigate({ view: 'review', surface: useShellStore().repositorySurface })
 }
 function selectAccount(event: Event): void {
   if (event.target instanceof HTMLSelectElement) void providers.selectAccount(event.target.value)
@@ -80,14 +72,10 @@ function selectRepository(event: Event): void {
         <GcProviderReview ref="reviewPanel" :detail="providers.review" :draft="providers.draftBody" :action="providers.action" :kind="providers.account.kind" :busy="providers.busy" :submitting="providers.submitting" :receipt="providers.receipt"
           @draft="providers.setDraft" @action="providers.action = $event" @more="providers.loadMore" @submit="providers.submit" @back="providers.closeReview" @refresh="providers.loadReview(providers.review.request.number)" />
       </GcCard>
-      <GcCard v-else-if="providers.repository" class="provider-requests">
-        <header><h2>{{ providers.repository.fullPath }}</h2><GcButton :disabled="providers.busy" @click="providers.loadRequests()">{{ copy.refresh }}</GcButton></header>
-        <button v-for="request in providers.requests" :key="request.id" type="button" class="provider-request" :disabled="providers.busy" @click="openReview(request)">
-          <span class="provider-request-number">#{{ request.number }}</span><div><strong>{{ request.title }}</strong><p>{{ request.author }} · {{ request.sourceBranch }} → {{ request.targetBranch }}</p></div><span v-if="request.draft" class="provider-request-draft">{{ copy.draft }}</span>
-        </button>
-        <p v-if="!providers.requests.length && !providers.busy && !providers.error" class="provider-empty">{{ copy.noRequests }}</p>
-        <GcButton v-if="providers.requestCursor" :disabled="providers.busy" class="provider-more" @click="providers.loadRequests(true)">{{ copy.more }}</GcButton>
-      </GcCard>
+      <template v-else-if="providers.repository">
+        <GcPullRequestDashboard :repository="providers.repository" />
+        <GcButton v-if="providers.requestCursor" :disabled="providers.busy" @click="providers.loadRequests(true)">{{ copy.more }}</GcButton>
+      </template>
       <GcCard v-else-if="!providers.busy"><p class="provider-empty">{{ copy.noRepository }}</p></GcCard>
     </template>
     </div>
@@ -113,14 +101,5 @@ input:focus, select:focus { outline: 2px solid var(--gc-ac); outline-offset: 1px
 .provider-map label { flex: 1; }
 .provider-loading, .provider-empty { padding: 22px; color: var(--gc-tx3); font-size: 13px; }
 .provider-loading { padding: 4px; }
-.provider-requests { overflow: hidden; }
-.provider-requests > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--gc-bd); }
 h2 { font-size: 14px; font-weight: 650; }
-.provider-request { display: flex; align-items: center; gap: 16px; padding: 18px 20px; width: 100%; text-align: left; border-bottom: 1px solid var(--gc-bd); }
-.provider-request:hover { background: var(--gc-panel); }
-.provider-request-number { color: var(--gc-tx3); font-size: 13px; }
-.provider-request strong { font-size: 14px; font-weight: 600; }
-.provider-request p { color: var(--gc-tx3); font-size: 12px; margin-top: 5px; }
-.provider-request-draft { margin-left: auto; border: 1px solid var(--gc-bd); border-radius: 5px; padding: 3px 6px; font-size: 11px; color: var(--gc-tx3); }
-.provider-more { margin: 14px 20px; }
 </style>

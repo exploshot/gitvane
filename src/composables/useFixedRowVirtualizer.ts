@@ -9,6 +9,7 @@ export interface FixedRowVirtualizer<T> {
   range: ComputedRef<FixedRowRange>
   totalHeightPx: ComputedRef<number>
   onScroll: (event: Event) => void
+  scrollTo: (topPx: number) => void
 }
 
 export function useFixedRowVirtualizer<T>(
@@ -43,6 +44,15 @@ export function useFixedRowVirtualizer<T>(
   }
 
   const totalHeightPx = computed(() => items.value.length * rowHeightPx)
+
+  function scrollTo(topPx: number): void {
+    const container = containerRef.value
+    if (container === null) return
+    const maxScrollTop = Math.max(0, totalHeightPx.value - viewportHeight.value)
+    scrollTop.value = Math.min(Math.max(0, topPx), maxScrollTop)
+    container.scrollTop = scrollTop.value
+  }
+
   const range = computed<FixedRowRange>(() => {
     const first = Math.max(0, Math.floor(scrollTop.value / rowHeightPx) - overscanRows)
     const visibleCount = Math.ceil(viewportHeight.value / rowHeightPx) + 1 + overscanRows * 2
@@ -56,5 +66,5 @@ export function useFixedRowVirtualizer<T>(
     if (containerRef.value !== null) containerRef.value.scrollTop = scrollTop.value
   })
 
-  return { containerRef, visibleItems, range, totalHeightPx, onScroll }
+  return { containerRef, visibleItems, range, totalHeightPx, onScroll, scrollTo }
 }

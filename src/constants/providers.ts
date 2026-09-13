@@ -12,7 +12,7 @@ export const PROVIDER_COPY = {
   repository: 'Repository', repositoryPath: 'Repository path', repositoryExample: 'owner/repository or group/subgroup/project',
   map: 'Open repository', chooseRepository: 'Choose a repository', moreRepositories: 'More repositories',
   noAccounts: 'Connect a GitHub or GitLab account to load pull requests and merge requests.',
-  noRepository: 'Choose a repository or enter its path.', noRequests: 'No open pull requests or merge requests.',
+  noRepository: 'Choose a repository or enter its path.',
   refresh: 'Refresh', back: 'Back to requests', loading: 'Loading…', more: 'Load more',
   files: 'Files changed', comments: 'Review comments', checks: 'Checks',
   noComments: 'No review comments.', noChecks: 'No checks reported for this head.',

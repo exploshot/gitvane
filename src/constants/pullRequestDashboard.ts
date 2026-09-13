@@ -1,0 +1,100 @@
+import type { PrReviewDecision, PrStaleReason, PrSyncStatus } from '@/types/generated/bindings'
+import type { StatusTone } from '@/constants/shell'
+
+// see NGG-228
+export const PR_ROW_HEIGHT_PX = 40
+export const PR_LIST_OVERSCAN_ROWS = 6
+export const PR_PAGE_SIZE = 50
+export const PR_LIST_WINDOW_LIMIT = 2000 // see NGG-227
+export const PR_SEARCH_DEBOUNCE_MS = 200
+export const PR_SEARCH_MAX_PAGES = 8
+export const PR_SHORT_OID_LENGTH = 7
+export const PR_UNKNOWN_AUTHOR_INITIALS = '?'
+export const PR_UNKNOWN_AUTHOR_LABEL = 'Unknown author'
+
+export type PrFilterPillId = 'open' | 'closed' | 'merged'
+
+// see NGG-228: no backend draft state; draft pull requests are not filterable.
+export const PR_FILTER_PILLS: readonly { id: PrFilterPillId; label: string }[] = [
+  { id: 'open', label: 'Open' },
+  { id: 'closed', label: 'Closed' },
+  { id: 'merged', label: 'Merged' },
+] as const
+
+export const DEFAULT_PR_FILTER: PrFilterPillId = 'open'
+
+export type PrSortOptionId = 'numberDesc' | 'numberAsc' | 'titleAsc'
+
+export const PR_SORT_OPTIONS: readonly { id: PrSortOptionId; label: string }[] = [
+  { id: 'numberDesc', label: 'Newest number' },
+  { id: 'numberAsc', label: 'Oldest number' },
+  { id: 'titleAsc', label: 'Title A-Z' },
+] as const
+
+export const DEFAULT_PR_SORT: PrSortOptionId = 'numberDesc'
+
+export const PR_REVIEW_DECISION_COPY: Record<PrReviewDecision, string> = {
+  approved: 'Approved',
+  changesRequested: 'Changes requested',
+  reviewRequired: 'Review required',
+}
+
+export const PR_REVIEW_DECISION_TONE: Record<PrReviewDecision, StatusTone> = {
+  approved: 'passed',
+  changesRequested: 'failed',
+  reviewRequired: 'running',
+}
+
+export const PR_STALE_REASON_COPY: Record<PrStaleReason, string> = {
+  refreshInProgress: 'sync in progress',
+  authentication: 'sign in again to refresh',
+  rateLimited: 'provider rate limit reached',
+  provider: 'provider error',
+  invalidPage: 'sync cursor was rejected',
+  pageCap: 'sync stopped at the page cap',
+}
+
+export const PR_SYNC_STATUS_COPY: Record<PrSyncStatus, string> = {
+  partial: 'Some pull requests could not be synced.',
+  complete: 'Pull requests are up to date.',
+  failed: 'The last pull request sync did not finish.',
+}
+
+export type PrEmptyStateKind =
+  | 'none'
+  | 'loading'
+  | 'noOpenPrs'
+  | 'filteredOut'
+  | 'offline'
+  | 'syncError'
+  | 'listError'
+  | 'syncUnsupported'
+
+export const PR_DASHBOARD_COPY = {
+  heading: 'Pull requests',
+  searchLabel: 'Search pull requests by title or author',
+  searchPlaceholder: 'Search pull requests…',
+  sortLabel: 'Sort pull requests',
+  filterLabel: 'Filter pull requests by state',
+  sync: 'Sync',
+  syncing: 'Syncing…',
+  loading: 'Loading pull requests…',
+  noOpenPrs: 'No pull requests match this filter.',
+  noOpenPrsDetail: 'Sync this repository or choose another state.',
+  filteredOut: 'No pull requests match your search.',
+  filteredOutDetail: 'Clear the search field or choose a different filter.',
+  offline: 'Pull request data is offline.',
+  offlineDetail: 'This repository has not completed a sync yet. Sync when a connection is available.',
+  syncError: 'The last sync failed.',
+  syncErrorDetail: 'Retry the sync or check the connected account.',
+  listError: 'Pull requests could not be loaded.',
+  listErrorDetail: 'The cached page failed to load. Retry when the connection is available.',
+  syncUnsupported: 'Pull request sync is not supported for this account.',
+  syncUnsupportedDetail: 'The provider cannot sync change requests. Cached pull requests may be stale.',
+  operationFailed: 'Pull request operation failed.',
+  fresh: (relative: string) => `Synced ${relative}`,
+  stale: (relative: string, reason: string) => `Stale since ${relative} (${reason})`,
+  staleUnknown: (reason: string) => `Stale: ${reason}`,
+  truncated: 'Only the most recently cached pull requests are shown.',
+  loadMore: 'Load more',
+} as const

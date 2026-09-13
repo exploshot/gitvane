@@ -122,7 +122,7 @@ pub async fn sync_pull_requests<S: PullRequestPageSource>(
     loop {
         if page_count >= MAX_SYNC_PAGE_COUNT {
             let failed_at = clock.unix_seconds()?;
-            let failure = PullRequestSyncFailure::InvalidPage;
+            let failure = PullRequestSyncFailure::PageCap;
             let original = Error::Validation { reason: PAGE_LIMIT_EXCEEDED.to_owned() };
             let error = fail_refresh_or_compose(
                 store,

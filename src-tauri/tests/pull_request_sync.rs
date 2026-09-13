@@ -660,6 +660,7 @@ async fn a_page_walk_is_bounded_by_the_maximum_page_count() {
 
     let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::PageCap));
     assert_eq!(state.revision, MAX_SYNC_PAGE_COUNT as i64);
 }
 
@@ -992,4 +993,249 @@ async fn a_gitlab_page_and_a_github_page_produce_the_same_store_observations() {
     let gitlab_obs_1 = map_observation(gitlab_item_1).unwrap();
     assert_eq!(github_obs_1, gitlab_obs_1);
     assert_eq!(github_obs_1.state, PullRequestState::Merged);
+}
+
+struct CursorRecordingPageSource<S> {
+    inner: S,
+    recorded_cursor: Arc<Mutex<Option<PullRequestSyncCursor>>>,
+}
+
+impl<S> CursorRecordingPageSource<S> {
+    fn new(inner: S) -> (Self, Arc<Mutex<Option<PullRequestSyncCursor>>>) {
+        let recorded_cursor = Arc::new(Mutex::new(None));
+        (Self { inner, recorded_cursor: Arc::clone(&recorded_cursor) }, recorded_cursor)
+    }
+}
+
+impl<S: PullRequestPageSource> PullRequestPageSource for CursorRecordingPageSource<S> {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        self.inner.cursor(checkpoint)
+    }
+
+    fn fetch_page(
+        &self,
+        cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        let mut guard = self.recorded_cursor.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(cursor.clone());
+        }
+        drop(guard);
+        self.inner.fetch_page(cursor)
+    }
+}
+
+#[tokio::test]
+async fn a_refresh_after_a_page_cap_resumes_from_the_stored_cursor() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let first_source = EndlessPageSource::new(provider_scope.clone(), repo_id.clone());
+    let first_result = sync_pull_requests(&store, &scope, &first_source, &clock).await;
+    assert!(first_result.is_err());
+
+    let state_after_cap = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(state_after_cap.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state_after_cap.failure, Some(PullRequestSyncFailure::PageCap));
+    let stored_checkpoint = state_after_cap.next_cursor.expect("checkpoint exists");
+
+    let inspecting = InspectingPageSource::new(
+        provider_scope.clone(),
+        repo_id.clone(),
+        Arc::clone(&store),
+        scope.clone(),
+    );
+    let (second_source, recorded_cursor) = CursorRecordingPageSource::new(inspecting);
+
+    let second_result = sync_pull_requests(&store, &scope, &second_source, &clock).await;
+    assert!(second_result.is_ok());
+
+    let received = recorded_cursor.lock().unwrap().clone().expect("received cursor");
+    assert_eq!(received.checkpoint(), Some(stored_checkpoint.as_str()));
+}
+
+#[tokio::test]
+async fn a_refresh_after_a_completed_walk_starts_from_the_first_page() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let first_source = InspectingPageSource::new(
+        provider_scope.clone(),
+        repo_id.clone(),
+        Arc::clone(&store),
+        scope.clone(),
+    );
+    let first_result = sync_pull_requests(&store, &scope, &first_source, &clock).await;
+    assert!(first_result.is_ok());
+
+    let completed_state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(completed_state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(completed_state.next_cursor, None);
+
+    let second_inspecting = InspectingPageSource::new(
+        provider_scope.clone(),
+        repo_id.clone(),
+        Arc::clone(&store),
+        scope.clone(),
+    );
+    let (second_source, recorded_cursor) = CursorRecordingPageSource::new(second_inspecting);
+
+    let second_result = sync_pull_requests(&store, &scope, &second_source, &clock).await;
+    assert!(second_result.is_ok());
+
+    let received = recorded_cursor.lock().unwrap().clone().expect("received cursor");
+    assert_eq!(received.checkpoint(), None);
+    match &received {
+        PullRequestSyncCursor::First { .. } => {}
+        PullRequestSyncCursor::Next(_) => {
+            panic!("expected first-page cursor after completed walk, got checkpoint cursor");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_refresh_completes_the_walk_and_records_completion() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let cap_source = EndlessPageSource::new(provider_scope.clone(), repo_id.clone());
+    let cap_result = sync_pull_requests(&store, &scope, &cap_source, &clock).await;
+    assert!(cap_result.is_err());
+
+    let state_after_cap = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(state_after_cap.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state_after_cap.failure, Some(PullRequestSyncFailure::PageCap));
+
+    let final_item = make_test_item(999, 999, "Terminal PR");
+    let final_page = PullRequestSyncPage {
+        items: vec![final_item],
+        next: None,
+        rate_limit: RateLimit::default(),
+    };
+    let resume_source =
+        ScriptedPageSource::new(provider_scope.clone(), repo_id.clone(), vec![Ok(final_page)]);
+
+    let resume_result = sync_pull_requests(&store, &scope, &resume_source, &clock).await;
+    assert!(resume_result.is_ok());
+
+    let final_state = resume_result.unwrap();
+    assert_eq!(final_state.status, PullRequestSyncStatus::Complete);
+    assert!(final_state.last_complete_at.is_some());
+    assert_eq!(final_state.generation, 2);
+    assert_eq!(final_state.revision, 1);
+    assert_eq!(final_state.next_cursor, None);
+    assert_eq!(final_state.failure, None);
+
+    let snapshot = store.read_pull_request_cache(scope.clone(), None).await.unwrap();
+    let expected_population = MAX_SYNC_PAGE_COUNT + 1;
+    assert_eq!(snapshot.items.len(), expected_population);
+}
+
+#[tokio::test]
+async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let api_origin = InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap();
+    let web_origin = InstanceOrigin::parse("https://gitlab.com").unwrap();
+    let instance =
+        ProviderInstance::new(ProviderKind::GitLab, Deployment::Cloud, api_origin, web_origin);
+    let account = AccountId::new("12345").unwrap();
+    let account_scope = AccountScope::new(instance, account);
+    let repo = RepositoryIdentity::new(
+        account_scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    );
+    let token = ApiToken::new(FIXTURE_TOKEN).unwrap();
+    let credential = BoundCredential::new(
+        account_scope.clone(),
+        account_scope.instance().origin().clone(),
+        AuthScheme::Bearer,
+        token,
+    )
+    .unwrap();
+
+    let mut rate_headers = HeaderMap::new();
+    rate_headers.insert(
+        reqwest::header::HeaderName::from_static("retry-after"),
+        reqwest::header::HeaderValue::from_static("60"),
+    );
+    let mut ok_headers = HeaderMap::new();
+    ok_headers.insert(
+        reqwest::header::HeaderName::from_static("link"),
+        reqwest::header::HeaderValue::from_static(
+            "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all>; rel=\"next\"",
+        ),
+    );
+    let replies = vec![
+        Ok(HttpResponse {
+            status: StatusCode::OK,
+            headers: ok_headers,
+            body: serde_json::to_vec(&serde_json::json!([fixture_gitlab_mr_node()])).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers.clone(),
+            body: serde_json::to_vec(&serde_json::json!({"message": "rate limited"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers.clone(),
+            body: serde_json::to_vec(&serde_json::json!({"message": "rate limited"})).unwrap(),
+        }),
+        Ok(HttpResponse {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            headers: rate_headers,
+            body: serde_json::to_vec(&serde_json::json!({"message": "rate limited"})).unwrap(),
+        }),
+    ];
+    let transport = FixtureTransport::new(replies);
+    let fixture_clock = FixtureClock::new(BASE_TIMESTAMP);
+    let sleeper = AdvancingFixtureSleeper::new(fixture_clock.clone());
+    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        fixture_clock,
+        sleeper,
+        Arc::new(FixtureJitter),
+    );
+    let adapter = GitlabAdapter::new(client).unwrap();
+    let source = GitlabRateLimitedPageSource::new(adapter, repo);
+
+    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
+    assert!(sync_result.is_err());
+
+    let state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
+    let expected_checkpoint =
+        "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all";
+    assert_eq!(state.next_cursor.as_deref(), Some(expected_checkpoint));
+
+    let resumed_state =
+        store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP + 120).await.unwrap();
+    assert_eq!(resumed_state.generation, 2);
+    assert_eq!(resumed_state.revision, 0);
+    assert_eq!(resumed_state.status, PullRequestSyncStatus::Partial);
+    assert_eq!(resumed_state.failure, None);
+    assert_eq!(resumed_state.next_cursor.as_deref(), Some(expected_checkpoint));
+
+    let inspecting = InspectingPageSource::new(
+        account_scope,
+        RemoteRepositoryId::from_number(42),
+        Arc::clone(&store),
+        scope.clone(),
+    );
+    let (resuming_source, recorded_cursor) = CursorRecordingPageSource::new(inspecting);
+    let resumed_sync_result = sync_pull_requests(&store, &scope, &resuming_source, &clock).await;
+    assert!(resumed_sync_result.is_ok());
+
+    let recorded = recorded_cursor.lock().unwrap().clone().expect("recorded cursor");
+    assert_eq!(recorded.checkpoint(), Some(expected_checkpoint));
 }

@@ -197,15 +197,23 @@ pub(crate) fn begin(
             map_backend_error(BEGIN_REFRESH_OPERATION, PULL_REQUEST_SYNC_STATE_TABLE, error)
         })?;
 
-    let (new_generation, last_page_at, last_complete_at) = match existing.as_ref() {
+    let (new_generation, next_cursor, last_page_at, last_complete_at) = match existing.as_ref() {
         Some(current) => {
             let next_gen = current
                 .generation
                 .checked_add(1)
                 .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?;
-            (next_gen, current.last_page_at, current.last_complete_at)
+            let cursor = match current.status {
+                PullRequestSyncStatus::Partial => current.next_cursor.clone(),
+                PullRequestSyncStatus::Failed => match current.failure {
+                    Some(failure) if failure.is_resumable() => current.next_cursor.clone(),
+                    Some(_) | None => None,
+                },
+                PullRequestSyncStatus::Complete => None,
+            };
+            (next_gen, cursor, current.last_page_at, current.last_complete_at)
         }
-        None => (1i64, None, None),
+        None => (1i64, None, None, None),
     };
 
     let new_state = PullRequestSyncState {
@@ -213,7 +221,7 @@ pub(crate) fn begin(
         generation: new_generation,
         revision: 0,
         status: PullRequestSyncStatus::Partial,
-        next_cursor: None,
+        next_cursor,
         last_attempt_at: started_at,
         last_page_at,
         last_complete_at,

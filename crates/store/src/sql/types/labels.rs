@@ -88,8 +88,21 @@ labelled_enum!(PullRequestSyncFailure {
     RateLimited => "rate_limited",
     Provider => "provider",
     InvalidPage => "invalid_page",
-    Interrupted => "interrupted",
+    PageCap => "page_cap",
 });
+
+impl PullRequestSyncFailure {
+    pub fn is_resumable(&self) -> bool {
+        match self {
+            Self::Offline => true,
+            Self::RateLimited => true,
+            Self::PageCap => true,
+            Self::Authentication => false,
+            Self::Provider => false,
+            Self::InvalidPage => false,
+        }
+    }
+}
 
 labelled_enum!(PullRequestReviewDecision {
     Approved => "approved",

@@ -793,7 +793,7 @@ fn stale_generation_revision_replay_and_terminal_refusal() {
         &scope,
         1,
         0,
-        PullRequestSyncFailure::Interrupted,
+        PullRequestSyncFailure::Offline,
         BASE_TIMESTAMP,
     ) {
         Err(Error::Validation { .. }) => (),
@@ -988,7 +988,7 @@ fn bounds_duplicates_empty_terminal_and_finite_failure_codes() {
         PullRequestSyncFailure::RateLimited,
         PullRequestSyncFailure::Provider,
         PullRequestSyncFailure::InvalidPage,
-        PullRequestSyncFailure::Interrupted,
+        PullRequestSyncFailure::PageCap,
     ];
     for failure in failures {
         let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
@@ -1345,6 +1345,10 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     assert_eq!(sync_state.generation, 3);
     assert_eq!(sync_state.revision, 5);
     assert_eq!(sync_state.status, PullRequestSyncStatus::Complete);
+
+    let migration6_down =
+        include_str!("../migrations/00000000000006_pull_request_sync_failure_page_cap/down.sql");
+    upgraded.batch_execute(migration6_down).expect("migration 6 down executed");
 
     let migration5_down = include_str!("../migrations/00000000000005_saved_pr_view_scope/down.sql");
     upgraded.batch_execute(migration5_down).expect("migration 5 down executed");
@@ -2373,4 +2377,578 @@ fn clearing_pr_base_leaves_draft_base_and_comments_unchanged() {
     assert_eq!(comments_after.len(), 1);
     assert_eq!(comments_after[0].comment.anchor_head_oid, head);
     assert_eq!(comments_after[0].anchor_state, AnchorState::Fresh);
+}
+
+#[test]
+fn a_failed_refresh_keeps_its_checkpoint_in_the_column() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).expect("begin");
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-checkpoint-1", 1, "PR 1", PullRequestState::Open, &head)],
+        next_cursor: Some("checkpoint_token_fail".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page).expect("ingest page");
+
+    let failed_at = BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2);
+    let failed_state = store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        1,
+        PullRequestSyncFailure::Offline,
+        failed_at,
+    )
+    .expect("fail");
+    assert_eq!(failed_state.next_cursor.as_deref(), Some("checkpoint_token_fail"));
+
+    let read_back = store::find_pull_request_sync_state(&mut connection, &scope)
+        .expect("find sync state")
+        .expect("sync state present");
+    assert_eq!(read_back.status, PullRequestSyncStatus::Failed);
+    assert_eq!(read_back.failure, Some(PullRequestSyncFailure::Offline));
+    assert_eq!(read_back.next_cursor.as_deref(), Some("checkpoint_token_fail"));
+    assert_eq!(read_back.generation, started.generation);
+    assert_eq!(read_back.revision, 1);
+}
+
+#[test]
+fn begin_resumes_from_the_checkpoint_after_a_resumable_failure() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).expect("begin");
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-checkpoint-2", 2, "PR 2", PullRequestState::Open, &head)],
+        next_cursor: Some("checkpoint_resumable".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page).expect("ingest");
+
+    let failed_at = BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2);
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        1,
+        PullRequestSyncFailure::PageCap,
+        failed_at,
+    )
+    .expect("fail");
+
+    let resumed_at = BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3);
+    let resumed = store::begin_pull_request_refresh(&mut connection, &scope, resumed_at)
+        .expect("begin resume");
+
+    assert_eq!(resumed.generation, 2);
+    assert_eq!(resumed.revision, 0);
+    assert_eq!(resumed.status, PullRequestSyncStatus::Partial);
+    assert_eq!(resumed.failure, None);
+    assert_eq!(resumed.next_cursor.as_deref(), Some("checkpoint_resumable"));
+    assert_eq!(resumed.last_page_at, Some(BASE_TIMESTAMP + TIME_STEP_SECONDS));
+
+    let stored = store::find_pull_request_sync_state(&mut connection, &scope)
+        .expect("find")
+        .expect("exists");
+    assert_eq!(stored.next_cursor.as_deref(), Some("checkpoint_resumable"));
+}
+
+#[test]
+fn begin_resumes_from_the_checkpoint_after_an_interrupted_partial_refresh() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).expect("begin");
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-checkpoint-3", 3, "PR 3", PullRequestState::Open, &head)],
+        next_cursor: Some("checkpoint_interrupted_token".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page).expect("ingest");
+
+    let stored_partial = store::find_pull_request_sync_state(&mut connection, &scope)
+        .expect("find")
+        .expect("exists");
+    assert_eq!(stored_partial.status, PullRequestSyncStatus::Partial);
+    assert_eq!(stored_partial.next_cursor.as_deref(), Some("checkpoint_interrupted_token"));
+
+    let resumed_at = BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3);
+    let resumed = store::begin_pull_request_refresh(&mut connection, &scope, resumed_at)
+        .expect("begin resume");
+
+    assert_eq!(resumed.generation, 2);
+    assert_eq!(resumed.revision, 0);
+    assert_eq!(resumed.status, PullRequestSyncStatus::Partial);
+    assert_eq!(resumed.failure, None);
+    assert_eq!(resumed.next_cursor.as_deref(), Some("checkpoint_interrupted_token"));
+}
+
+#[test]
+fn begin_restarts_from_the_first_page_after_a_complete_refresh() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).expect("begin");
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-complete-1", 4, "PR 4", PullRequestState::Open, &head)],
+        next_cursor: None,
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page).expect("ingest");
+
+    let completed = store::find_pull_request_sync_state(&mut connection, &scope)
+        .expect("find")
+        .expect("exists");
+    assert_eq!(completed.status, PullRequestSyncStatus::Complete);
+    assert_eq!(completed.next_cursor, None);
+    assert!(completed.last_complete_at.is_some());
+
+    let restarted = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2),
+    )
+    .expect("begin new refresh");
+
+    assert_eq!(restarted.generation, 2);
+    assert_eq!(restarted.revision, 0);
+    assert_eq!(restarted.status, PullRequestSyncStatus::Partial);
+    assert_eq!(restarted.next_cursor, None);
+    assert_eq!(restarted.last_complete_at, completed.last_complete_at);
+}
+
+#[test]
+fn begin_restarts_from_the_first_page_after_a_non_resumable_failure() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).expect("begin");
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![observation_item(
+            "pr-non-resumable-1",
+            5,
+            "PR 5",
+            PullRequestState::Open,
+            &head,
+        )],
+        next_cursor: Some("checkpoint_before_invalid".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page).expect("ingest");
+
+    let failed_at = BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2);
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        1,
+        PullRequestSyncFailure::InvalidPage,
+        failed_at,
+    )
+    .expect("fail");
+
+    let restarted = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3),
+    )
+    .expect("begin after non-resumable");
+
+    assert_eq!(restarted.generation, 2);
+    assert_eq!(restarted.revision, 0);
+    assert_eq!(restarted.status, PullRequestSyncStatus::Partial);
+    assert_eq!(restarted.failure, None);
+    assert_eq!(restarted.next_cursor, None);
+}
+
+const SYNC_STATE_SCHEMA_QUERY: &str =
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pull_request_sync_state'";
+const FAILURE_CHECK_CLAUSE_PREFIX: &str = "failure IN (";
+const CLOSING_PARENTHESIS: char = ')';
+const FAILURE_CHECK_CLAUSE_DELIMITER: char = ',';
+const FAILURE_CHECK_CLAUSE_QUOTE: char = '\'';
+const MIN_FAILURE_VARIANTS_FLOOR: usize = 2;
+const MIN_PARTITION_FLOOR: usize = 1;
+
+#[derive(QueryableByName)]
+struct SyncStateSchemaRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    sql: String,
+}
+
+fn extract_failure_check_labels(schema_sql: &str) -> Vec<String> {
+    let start = schema_sql.find(FAILURE_CHECK_CLAUSE_PREFIX).expect("failure IN clause in schema")
+        + FAILURE_CHECK_CLAUSE_PREFIX.len();
+    let after_prefix = &schema_sql[start..];
+    let end =
+        after_prefix.find(CLOSING_PARENTHESIS).expect("closing parenthesis for failure IN clause");
+    after_prefix[..end]
+        .split(FAILURE_CHECK_CLAUSE_DELIMITER)
+        .map(|item| item.trim().trim_matches(FAILURE_CHECK_CLAUSE_QUOTE).to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+#[test]
+fn every_sync_failure_variant_declares_its_resumability() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let schema_row = diesel::sql_query(SYNC_STATE_SCHEMA_QUERY)
+        .get_result::<SyncStateSchemaRow>(&mut connection)
+        .expect("sync state schema ddl");
+    let extracted_labels = extract_failure_check_labels(&schema_row.sql);
+    let extracted_count = extracted_labels.len();
+    assert!(extracted_count >= MIN_FAILURE_VARIANTS_FLOOR);
+
+    const ALL_FAILURE_VARIANTS: [PullRequestSyncFailure; 6] = [
+        PullRequestSyncFailure::Offline,
+        PullRequestSyncFailure::Authentication,
+        PullRequestSyncFailure::RateLimited,
+        PullRequestSyncFailure::Provider,
+        PullRequestSyncFailure::InvalidPage,
+        PullRequestSyncFailure::PageCap,
+    ];
+    assert_eq!(ALL_FAILURE_VARIANTS.len(), extracted_count);
+    for variant in ALL_FAILURE_VARIANTS {
+        assert!(extracted_labels.iter().any(|l| l == variant.as_str()));
+    }
+
+    let mut parsed_variants = std::collections::BTreeSet::new();
+    let mut resumable = std::collections::BTreeSet::new();
+    let mut non_resumable = std::collections::BTreeSet::new();
+
+    for label in &extracted_labels {
+        let variant =
+            PullRequestSyncFailure::parse(label).expect("valid failure label from schema");
+        assert_eq!(variant.as_str(), label.as_str());
+        parsed_variants.insert(variant);
+        if variant.is_resumable() {
+            resumable.insert(variant);
+        } else {
+            non_resumable.insert(variant);
+        }
+    }
+
+    let population = parsed_variants.len();
+    assert_eq!(population, extracted_count);
+
+    let resumable_count = resumable.len();
+    assert!(resumable_count >= MIN_PARTITION_FLOOR);
+
+    let non_resumable_count = non_resumable.len();
+    assert!(non_resumable_count >= MIN_PARTITION_FLOOR);
+
+    assert_eq!(resumable_count + non_resumable_count, population);
+}
+
+#[test]
+fn a_resumed_refresh_still_increments_the_generation() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let gen1 = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("begin 1");
+    assert_eq!(gen1.generation, 1);
+
+    let page1 = PullRequestPage {
+        scope: scope.clone(),
+        generation: 1,
+        expected_revision: 0,
+        items: vec![observation_item("pr-gen-1", 10, "PR 10", PullRequestState::Open, &head)],
+        next_cursor: Some("cursor_gen_test".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page1).expect("ingest 1");
+
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        1,
+        1,
+        PullRequestSyncFailure::Offline,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2),
+    )
+    .expect("fail 1");
+
+    let gen2 = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3),
+    )
+    .expect("begin 2");
+    assert_eq!(gen2.generation, 2);
+    assert_eq!(gen2.next_cursor.as_deref(), Some("cursor_gen_test"));
+
+    let page2 = PullRequestPage {
+        scope: scope.clone(),
+        generation: 2,
+        expected_revision: 0,
+        items: vec![observation_item("pr-gen-2", 11, "PR 11", PullRequestState::Open, &head)],
+        next_cursor: Some("cursor_gen_test_2".to_string()),
+        observed_at: BASE_TIMESTAMP + (TIME_STEP_SECONDS * 4),
+    };
+    store::ingest_pull_request_page(&mut connection, &page2).expect("ingest 2");
+
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        2,
+        1,
+        PullRequestSyncFailure::Offline,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 5),
+    )
+    .expect("fail 2");
+
+    let gen3 = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 6),
+    )
+    .expect("begin 3");
+    assert_eq!(gen3.generation, 3);
+    assert_eq!(gen3.next_cursor.as_deref(), Some("cursor_gen_test_2"));
+}
+
+#[test]
+fn a_resumed_refresh_resets_the_revision_to_zero() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).expect("begin");
+    assert_eq!(started.revision, 0);
+
+    let page1 = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-rev-1", 20, "PR 20", PullRequestState::Open, &head)],
+        next_cursor: Some("cursor_rev_1".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    let outcome1 = store::ingest_pull_request_page(&mut connection, &page1).expect("ingest 1");
+    assert_eq!(outcome1.state.revision, 1);
+
+    let page2 = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 1,
+        items: vec![observation_item("pr-rev-2", 21, "PR 21", PullRequestState::Open, &head)],
+        next_cursor: Some("cursor_rev_2".to_string()),
+        observed_at: BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2),
+    };
+    let outcome2 = store::ingest_pull_request_page(&mut connection, &page2).expect("ingest 2");
+    assert_eq!(outcome2.state.revision, 2);
+
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        2,
+        PullRequestSyncFailure::RateLimited,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3),
+    )
+    .expect("fail");
+
+    let resumed = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 4),
+    )
+    .expect("begin resumed");
+    assert_eq!(resumed.revision, 0);
+    assert_eq!(resumed.generation, started.generation + 1);
+
+    let page3 = PullRequestPage {
+        scope: scope.clone(),
+        generation: resumed.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-rev-3", 22, "PR 22", PullRequestState::Open, &head)],
+        next_cursor: None,
+        observed_at: BASE_TIMESTAMP + (TIME_STEP_SECONDS * 5),
+    };
+    let outcome3 = store::ingest_pull_request_page(&mut connection, &page3).expect("ingest 3");
+    assert_eq!(outcome3.state.revision, 1);
+}
+
+#[test]
+fn a_stale_generation_page_is_still_refused_after_a_resume() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("begin 1");
+    let page1 = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-fence-1", 30, "PR 30", PullRequestState::Open, &head)],
+        next_cursor: Some("cursor_fence_1".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page1).expect("ingest 1");
+
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        1,
+        PullRequestSyncFailure::Offline,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2),
+    )
+    .expect("fail 1");
+
+    let resumed = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3),
+    )
+    .expect("begin 2");
+    assert_eq!(resumed.generation, 2);
+
+    let stale_page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 1,
+        items: vec![observation_item("pr-fence-stale", 31, "PR 31", PullRequestState::Open, &head)],
+        next_cursor: None,
+        observed_at: BASE_TIMESTAMP + (TIME_STEP_SECONDS * 4),
+    };
+    let err = store::ingest_pull_request_page(&mut connection, &stale_page)
+        .expect_err("stale generation page must be refused");
+
+    match err {
+        Error::Validation { reason } => {
+            assert!(reason.contains("generation fence mismatch"));
+        }
+        other => panic!("expected Validation error, got {other:?}"),
+    }
+
+    let current = store::find_pull_request_sync_state(&mut connection, &scope)
+        .expect("find")
+        .expect("exists");
+    assert_eq!(current.generation, 2);
+    assert_eq!(current.revision, 0);
+
+    let prs = store::list_pull_requests(&mut connection, &scope.provider_repository_id)
+        .expect("list prs");
+    let expected_prs_count = 2;
+    assert_eq!(prs.len(), expected_prs_count);
+    assert_eq!(prs[0].remote_pull_request_id, "pr-fence-1");
+}
+
+#[test]
+fn a_resumed_walk_does_not_remove_pull_requests_ingested_before_the_interruption() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&mut connection, &head);
+    let scope = primary_sync_scope();
+
+    let started = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)
+        .expect("begin 1");
+    let page1 = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: 0,
+        items: vec![
+            observation_item("pr-tombstone-1", 40, "PR 40", PullRequestState::Open, &head),
+            observation_item("pr-tombstone-2", 41, "PR 41", PullRequestState::Open, &head),
+        ],
+        next_cursor: Some("cursor_page_1_tombstone".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    store::ingest_pull_request_page(&mut connection, &page1).expect("ingest page 1");
+
+    let initial_prs = store::list_pull_requests(&mut connection, &scope.provider_repository_id)
+        .expect("list prs before interruption");
+    let expected_initial_count = 3;
+    assert_eq!(initial_prs.len(), expected_initial_count);
+    let mut initial_ids: Vec<String> = initial_prs.iter().map(|pr| pr.id.to_string()).collect();
+    initial_ids.sort();
+
+    store::fail_pull_request_refresh(
+        &mut connection,
+        &scope,
+        started.generation,
+        1,
+        PullRequestSyncFailure::PageCap,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2),
+    )
+    .expect("fail with page cap");
+
+    let resumed = store::begin_pull_request_refresh(
+        &mut connection,
+        &scope,
+        BASE_TIMESTAMP + (TIME_STEP_SECONDS * 3),
+    )
+    .expect("resume");
+    assert_eq!(resumed.generation, 2);
+    assert_eq!(resumed.next_cursor.as_deref(), Some("cursor_page_1_tombstone"));
+
+    let page2 = PullRequestPage {
+        scope: scope.clone(),
+        generation: resumed.generation,
+        expected_revision: 0,
+        items: vec![observation_item("pr-tombstone-3", 42, "PR 42", PullRequestState::Open, &head)],
+        next_cursor: None,
+        observed_at: BASE_TIMESTAMP + (TIME_STEP_SECONDS * 4),
+    };
+    store::ingest_pull_request_page(&mut connection, &page2).expect("ingest page 2");
+
+    let final_prs = store::list_pull_requests(&mut connection, &scope.provider_repository_id)
+        .expect("list prs after complete resume");
+    let expected_final_count = 4;
+    assert_eq!(final_prs.len(), expected_final_count);
+
+    let final_ids: Vec<String> = final_prs.iter().map(|pr| pr.id.to_string()).collect();
+    for id in &initial_ids {
+        assert!(final_ids.contains(id));
+    }
 }

@@ -2,13 +2,16 @@
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { DENSITY_OPTIONS, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SHORTCUTS, SETTINGS_COPY } from '@/constants/settings'
+import { PROVIDER_COPY } from '@/constants/providers'
 import type { SettingsSection } from '@/constants/settings'
+import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 
 defineProps<{ section: SettingsSection }>()
 const { density, restoreSessionOnLaunch, store, application, loaded } = storeToRefs(useSettingsStore())
 const repository = useRepositoryStore()
+const providers = useProvidersStore()
 const densityLabel = computed(() => DENSITY_OPTIONS.find(option => option.value === density.value)?.label)
 const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_ENGINE_COPY.detached)
 </script>
@@ -41,6 +44,11 @@ const branchLabel = computed(() => repository.currentBranch?.name ?? SETTINGS_EN
           <p class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveScope }}</p>
         </template>
         <p v-else class="gc-settings-description">{{ SETTINGS_ENGINE_COPY.liveNoRepository }}</p>
+      </section>
+      <section v-else-if="section.id === 'accounts'" class="gc-settings-effect-card">
+        <h3>{{ PROVIDER_COPY.title }}</h3>
+        <p class="gc-settings-effect-value">{{ providers.accounts.length }}</p>
+        <p class="gc-settings-description">{{ providers.accounts.length ? PROVIDER_COPY.account : PROVIDER_COPY.noAccounts }}</p>
       </section>
       <section v-else-if="section.id === 'keyboard'" class="gc-settings-effect-card">
         <h3>{{ SETTINGS_DETAIL_COPY.shortcuts }}</h3>

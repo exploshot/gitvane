@@ -1,32 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, ref } from 'vue'
 
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
-import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcPullRequestDashboard from '@/components/organisms/GcPullRequestDashboard.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderConnectRequest } from '@/types/generated/bindings'
 
 const providers = useProvidersStore()
-const showConnect = ref(false)
 const repositoryPath = ref('')
 const reviewPanel = ref<InstanceType<typeof GcProviderReview> | null>(null)
 
 onMounted(() => { void providers.loadAccounts() })
 
-watch(() => providers.signIn?.state, (state) => { if (state === 'connected') showConnect.value = false })
-
-async function connect(request: ProviderConnectRequest): Promise<void> {
-  if (await providers.connect(request)) showConnect.value = false
-}
-function toggleConnect(): void {
-  showConnect.value = !showConnect.value
-  if (!showConnect.value) void providers.cancelSignIn()
-}
 function selectAccount(event: Event): void {
   if (event.target instanceof HTMLSelectElement) void providers.selectAccount(event.target.value)
 }
@@ -40,7 +28,7 @@ function selectRepository(event: Event): void {
 
 <template>
   <div class="provider-workspace">
-    <GcWorkspaceToolbar class="provider-title"><h1>{{ providers.review ? `#${providers.review.request.number} ${providers.review.request.title}` : copy.title }}</h1><span v-if="providers.review" class="provider-branches">{{ providers.review.request.sourceBranch }} → {{ providers.review.request.targetBranch }}</span><div v-if="providers.review" class="provider-review-actions"><GcButton @click="reviewPanel?.showSection('checks')">{{ copy.checks }}</GcButton><GcButton @click="reviewPanel?.showSection('comments')">{{ copy.comments }}</GcButton><GcButton @click="reviewPanel?.focusReview()">{{ copy.review }}</GcButton></div><GcButton v-else-if="providers.accounts.length" :disabled="providers.submitting" @click="toggleConnect">{{ showConnect ? copy.closeConnect : copy.addAccount }}</GcButton></GcWorkspaceToolbar>
+    <GcWorkspaceToolbar class="provider-title"><h1>{{ providers.review ? `#${providers.review.request.number} ${providers.review.request.title}` : copy.title }}</h1><span v-if="providers.review" class="provider-branches">{{ providers.review.request.sourceBranch }} → {{ providers.review.request.targetBranch }}</span><div v-if="providers.review" class="provider-review-actions"><GcButton @click="reviewPanel?.showSection('checks')">{{ copy.checks }}</GcButton><GcButton @click="reviewPanel?.showSection('comments')">{{ copy.comments }}</GcButton><GcButton @click="reviewPanel?.focusReview()">{{ copy.review }}</GcButton></div></GcWorkspaceToolbar>
     <div class="provider-content">
     <div v-if="providers.error" class="provider-error" role="alert">{{ providers.error }}</div>
     <p v-if="providers.accountsLoading" class="provider-loading" role="status" data-ui="provider.accounts-loading">{{ copy.restoringAccounts }}</p>
@@ -48,18 +36,15 @@ function selectRepository(event: Event): void {
       <h2>{{ copy.unavailableAccount }}</h2>
       <div v-for="entry in providers.unavailable" :key="entry.connectionId">
         <p>{{ entry.connectionId }}: {{ entry.detail }}</p>
-        <GcButton v-if="entry.canDisconnect" :disabled="providers.busy || providers.submitting" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</GcButton>
       </div>
       <GcButton :disabled="providers.busy || providers.submitting" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</GcButton>
     </section>
-    <GcCard v-if="!providers.accounts.length || showConnect">
-      <p v-if="!providers.accounts.length && !providers.accountsLoading" class="provider-intro">{{ copy.noAccounts }}</p>
-      <GcProviderConnectionForm :busy="providers.connecting" @connect="connect" />
+    <GcCard v-if="!providers.accounts.length && !providers.accountsLoading">
+      <p class="provider-intro" data-ui="provider.no-accounts">{{ copy.noAccountsSettings }}</p>
     </GcCard>
     <template v-if="providers.accounts.length">
       <GcCard class="provider-selection">
         <label>{{ copy.account }}<select :value="providers.accountId ?? ''" :disabled="providers.submitting" @change="selectAccount"><option v-for="account in providers.accounts" :key="account.connectionId" :value="account.connectionId">{{ account.login }} · {{ account.webOrigin }}</option></select></label>
-        <GcButton :disabled="providers.busy || providers.submitting" @click="providers.disconnect()">{{ copy.disconnect }}</GcButton>
         <label>{{ copy.repository }}<select :value="providers.repository?.remoteId ?? ''" :disabled="providers.busy || providers.submitting" @change="selectRepository"><option value="" disabled>{{ copy.chooseRepository }}</option><option v-for="repository in providers.repositories" :key="repository.remoteId" :value="repository.remoteId">{{ repository.fullPath }}</option></select></label>
         <GcButton v-if="providers.repositoryCursor" :disabled="providers.busy" @click="providers.loadRepositories(true)">{{ copy.moreRepositories }}</GcButton>
         <form class="provider-map" @submit.prevent="providers.mapRepository(repositoryPath.trim())">
@@ -90,7 +75,7 @@ function selectRepository(event: Event): void {
 .provider-branches { color: var(--gc-tx2); font-size: var(--gc-size-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .provider-title { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 h1 { font-size: 20px; font-weight: 650; }
-.provider-intro { padding: 24px 24px 0; color: var(--gc-tx3); font-size: 13px; }
+.provider-intro { padding: 24px; color: var(--gc-tx3); font-size: 13px; }
 .provider-error { border: 1px solid var(--gc-bd); border-left: 3px solid var(--gc-ac); border-radius: 8px; padding: 12px 16px; font-size: 13px; overflow-wrap: anywhere; }
 .provider-selection { display: flex; align-items: flex-end; gap: 12px; padding: 18px; flex-wrap: wrap; }
 label { display: grid; gap: 6px; font-size: 12px; min-width: 180px; }

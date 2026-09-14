@@ -7,6 +7,7 @@ export type SettingsSectionId =
   | 'engine'
   | 'signing'
   | 'worktrees'
+  | 'accounts'
   | 'agents'
   | 'providers'
   | 'sandboxing'
@@ -14,7 +15,7 @@ export type SettingsSectionId =
   | 'performance'
   | 'about'
 
-export type SettingsGroupId = 'application' | 'git' | 'orchestration' | 'system'
+export type SettingsGroupId = 'application' | 'git' | 'connections' | 'orchestration' | 'system'
 
 export interface SettingsSection {
   id: SettingsSectionId
@@ -26,6 +27,7 @@ export interface SettingsSection {
 export const SETTINGS_GROUPS = [
   { id: 'application', label: 'Application' },
   { id: 'git', label: 'Git' },
+  { id: 'connections', label: 'Connections' },
   { id: 'orchestration', label: 'Orchestration' },
   { id: 'system', label: 'System' },
 ] as const satisfies readonly { id: SettingsGroupId; label: string }[]
@@ -37,6 +39,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'engine', label: 'Engine & remotes', group: 'git', blockedBy: null },
   { id: 'signing', label: 'Commit signing', group: 'git', blockedBy: 'NGG-131' },
   { id: 'worktrees', label: 'Worktrees', group: 'git', blockedBy: 'NGG-133' },
+  { id: 'accounts', label: 'Git host accounts', group: 'connections', blockedBy: null },
   { id: 'agents', label: 'Agents & MCP', group: 'orchestration', blockedBy: 'NGG-46' },
   { id: 'providers', label: 'Model providers', group: 'orchestration', blockedBy: 'NGG-39' },
   { id: 'sandboxing', label: 'Sandboxing', group: 'orchestration', blockedBy: 'NGG-68' },
@@ -104,6 +107,7 @@ export const SETTINGS_DESCRIPTIONS = {
   engine: 'Inspect the configured remotes of the active repository, run fetch or push, and manage remote deployment approvals.',
   signing: 'Configure the identity used to sign commits.',
   worktrees: 'Manage defaults for isolated repository worktrees.',
+  accounts: 'Connect or disconnect GitHub and GitLab accounts used to review pull requests.',
   agents: 'Configure concurrent agents and their Model Context Protocol connections.',
   providers: 'Manage model providers and their connections.',
   sandboxing: 'Configure the boundaries for agent execution.',
@@ -114,7 +118,7 @@ export const SETTINGS_DESCRIPTIONS = {
 
 export const SETTINGS_SECTION_ICONS = {
   general: 'clock', appearance: 'settings', keyboard: 'file', engine: 'branch',
-  signing: 'check', worktrees: 'worktree', agents: 'agents', providers: 'remote',
+  signing: 'check', worktrees: 'worktree', accounts: 'remote', agents: 'agents', providers: 'remote',
   sandboxing: 'warning', storage: 'stash', performance: 'clock', about: 'home',
 } as const satisfies Record<SettingsSectionId, IconName>
 

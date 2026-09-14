@@ -12,7 +12,7 @@ it('shows restoration pending instead of claiming no accounts before credential 
   let release!: (value: unknown) => void
   commands.listProviderAccounts.mockImplementation(() => new Promise(resolve => { release = resolve }))
   const wrapper = mount(GcPullRequestsView, {
-    global: { plugins: [createPinia()], stubs: { GcProviderConnectionForm: true, GcProviderReview: true } },
+    global: { plugins: [createPinia()], stubs: { GcProviderReview: true } },
   })
   expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
   await flushPromises()
@@ -21,6 +21,7 @@ it('shows restoration pending instead of claiming no accounts before credential 
   release({ status: 'ok', data: { accounts: [], unavailable: [] } })
   await flushPromises()
   expect(wrapper.find('[data-ui="provider.accounts-loading"]').exists()).toBe(false)
-  expect(wrapper.get('.provider-intro').text()).toBe(PROVIDER_COPY.noAccounts)
+  expect(wrapper.get('.provider-intro').text()).toBe(PROVIDER_COPY.noAccountsSettings)
+  expect(wrapper.find('.provider-connect').exists()).toBe(false)
   wrapper.unmount()
 })

@@ -57,10 +57,11 @@ async function panel(openRepository = false) {
 }
 
 describe('GcSettingsView', () => {
-  it('renders all twelve section destinations and updates the selected heading', async () => {
+  it('renders every section destination and updates the selected heading', async () => {
+    expect(SETTINGS_SECTIONS.length).toBeGreaterThanOrEqual(13)
     const { wrapper } = await panel()
     const destinations = wrapper.findAll('[data-settings-section]')
-    expect(destinations).toHaveLength(12)
+    expect(destinations).toHaveLength(SETTINGS_SECTIONS.length)
     expect(destinations.map(button => button.attributes('data-settings-section'))).toEqual(SETTINGS_SECTIONS.map(section => section.id))
     await wrapper.get('[data-settings-section="storage"]').trigger('click')
     expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe('Storage & cache')
@@ -70,7 +71,7 @@ describe('GcSettingsView', () => {
 
   it('filters navigation without changing the selected section and allows clearing the query', async () => {
     const { wrapper } = await panel()
-    expect(wrapper.findAll('[data-settings-section]')).toHaveLength(12)
+    expect(wrapper.findAll('[data-settings-section]')).toHaveLength(SETTINGS_SECTIONS.length)
     const search = wrapper.get('input[type="search"]')
     await search.setValue('model')
     expect(wrapper.findAll('[data-settings-section]')).toHaveLength(1)
@@ -79,7 +80,20 @@ describe('GcSettingsView', () => {
     await search.setValue('no matching setting')
     expect(wrapper.text()).toContain(SETTINGS_DETAIL_COPY.noResults)
     await search.setValue('')
-    expect(wrapper.findAll('[data-settings-section]')).toHaveLength(12)
+    expect(wrapper.findAll('[data-settings-section]')).toHaveLength(SETTINGS_SECTIONS.length)
+  })
+
+  it('exposes a git-host accounts section outside the orchestration group that renders the connection form without a blockedBy gate', async () => {
+    const accounts = SETTINGS_SECTIONS.find(section => section.id === 'accounts')
+    expect(accounts).toBeDefined()
+    expect(accounts?.blockedBy).toBeNull()
+    expect(accounts?.group).not.toBe('orchestration')
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="accounts"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.gc-settings-section-heading h2').text()).toBe(accounts?.label)
+    expect(wrapper.find('.gc-settings-detail [aria-disabled="true"]').exists()).toBe(false)
+    expect(wrapper.find('.provider-connect').exists()).toBe(true)
   })
 
   it('uses the returned store identity in the navigation footer and reports absent migration metadata', async () => {

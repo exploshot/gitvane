@@ -60,7 +60,7 @@
      }
  }
  
-@@ -99,7 +99,7 @@
+@@ -100,14 +100,14 @@
          name -> Text,
          validated_filter_json -> Text,
          sort_order -> Integer,
@@ -69,7 +69,15 @@
      }
  }
  
-@@ -108,7 +108,7 @@
+ diesel::table! {
+     saved_pr_view_preset_seed (provider_account_id) {
+         provider_account_id -> Text,
+-        seeded_at -> Integer,
++        seeded_at -> BigInt,
+     }
+ }
+ 
+@@ -116,7 +116,7 @@
          id -> Text,
          repository_id -> Text,
          last_known_path -> Text,

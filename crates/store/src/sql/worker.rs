@@ -45,7 +45,7 @@ const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
 const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
-const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
+pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
 const RESTORE_OPERATION: &str = "sql_store_restore";
 const JOB_PANICKED: &str = "sql store job panicked and was contained";
 const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
@@ -96,6 +96,7 @@ impl WorkerState {
         apply_migrations(&mut connection)?;
         restrict_sidecars(&self.path)?;
         self.connection = Some(connection);
+        self.closed = false;
         Ok(())
     }
 }
@@ -148,6 +149,7 @@ fn panic_detail(payload: Box<dyn Any + Send>) -> String {
 }
 
 fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
+    state.connection()?;
     let candidate = RestoreCandidate::stage(&state.path, source)?;
     state.connection = None;
     let applied = candidate.apply(&state.path);

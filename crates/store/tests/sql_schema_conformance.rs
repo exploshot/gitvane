@@ -23,8 +23,8 @@ const NULLABLE_WRAPPER: &str = "Nullable";
 
 const COLUMN_INFO_QUERY: &str = "select name as column_name, \"type\" as declared_type, \
      \"notnull\" as not_null, pk as key_position from pragma_table_info(?) order by cid";
-const FOREIGN_KEY_QUERY: &str = "select \"table\" as parent_table, \"from\" as child_column \
-     from pragma_foreign_key_list(?)";
+const FOREIGN_KEY_QUERY: &str = "select \"id\" as key_id, \"table\" as parent_table, \
+     \"from\" as child_column from pragma_foreign_key_list(?)";
 
 const INTEGER_STORAGE: &str = "INTEGER";
 const TEXT_STORAGE: &str = "TEXT";
@@ -54,6 +54,7 @@ const SQL_TYPE_STORAGE: [(&str, &str); 8] = [
 
 const NOT_NULL_FLAG: i32 = 1;
 const NO_KEY_POSITION: i32 = 0;
+const SINGLE_COLUMN_FOREIGN_KEY: usize = 1;
 
 const UNSUPPORTED_COLUMN_ATTRIBUTE: &str =
     "column attributes such as #[sql_name] rename the SQL column; teach this parser first";
@@ -105,6 +106,8 @@ struct IntrospectedColumn {
 
 #[derive(QueryableByName)]
 struct IntrospectedForeignKey {
+    #[diesel(sql_type = Integer)]
+    key_id: i32,
     #[diesel(sql_type = Text)]
     parent_table: String,
     #[diesel(sql_type = Text)]
@@ -316,11 +319,20 @@ fn introspected_columns(connection: &mut SqliteConnection, table: &str) -> Vec<C
 }
 
 fn introspected_joins(connection: &mut SqliteConnection, table: &str) -> Vec<JoinShape> {
-    sql_query(FOREIGN_KEY_QUERY)
+    let keys: Vec<IntrospectedForeignKey> = sql_query(FOREIGN_KEY_QUERY)
         .bind::<Text, _>(table)
-        .load::<IntrospectedForeignKey>(connection)
-        .expect("foreign_key_list introspection")
-        .into_iter()
+        .load(connection)
+        .expect("foreign_key_list introspection");
+
+    let mut by_key: BTreeMap<i32, Vec<IntrospectedForeignKey>> = BTreeMap::new();
+    for key in keys {
+        by_key.entry(key.key_id).or_default().push(key);
+    }
+
+    by_key
+        .into_values()
+        .filter(|columns| columns.len() == SINGLE_COLUMN_FOREIGN_KEY)
+        .filter_map(|columns| columns.into_iter().next())
         .map(|key| JoinShape {
             child_table: table.to_string(),
             parent_table: key.parent_table,
@@ -378,7 +390,7 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
 }
 
 #[test]
-fn every_declared_join_rests_on_a_migrated_foreign_key() {
+fn every_declared_join_and_migrated_foreign_key_agree() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
 
@@ -390,11 +402,10 @@ fn every_declared_join_rests_on_a_migrated_foreign_key() {
     let declared = declared_joins();
     let unbacked: Vec<&JoinShape> = declared.difference(&migrated).collect();
     assert!(unbacked.is_empty(), "{SCHEMA_PATH} joins without a foreign key: {unbacked:?}");
+    let unjoined: Vec<&JoinShape> = migrated.difference(&declared).collect();
     assert!(
-        declared.len() <= migrated.len(),
-        "{} declared joins exceed {} migrated foreign keys",
-        declared.len(),
-        migrated.len()
+        unjoined.is_empty(),
+        "migrated foreign keys without a {SCHEMA_PATH} join: {unjoined:?}"
     );
 }
 

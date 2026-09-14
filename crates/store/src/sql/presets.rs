@@ -1,10 +1,11 @@
 use diesel::prelude::*;
 use sha2::{Digest, Sha256};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{PrQuery, PrQueryState};
 
 use crate::sql::error::map_backend_error;
 use crate::sql::filter::SavedPrViewRecord;
+use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::records::ProviderAccountRecord;
 use crate::sql::repositories::preset_seed::PresetSeedRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
@@ -33,6 +34,7 @@ const PRESET_SORT_ORDER_FAILING_CI: i32 = 2;
 const PRESET_SORT_ORDER_STACKED: i32 = 3;
 const DEFAULT_PRESET_TIMESTAMP: i64 = 0;
 const FIND_OPERATION: &str = "saved_pr_view_find";
+const PRESET_LIMIT_UNREPRESENTABLE: &str = "saved view list limit is unrepresentable as usize";
 const HASH_PAYLOAD_PREFIX: &[u8] = b"saved_pr_view:preset:";
 const PRESET_HASH_BYTES_TAKEN: usize = 8;
 
@@ -57,6 +59,7 @@ pub struct DefaultPresetSeed {
 #[derive(Debug)]
 pub enum PresetSeedOutcome {
     Performed(DefaultPresetSeed),
+    Deferred,
     AlreadySeeded,
 }
 
@@ -118,32 +121,8 @@ pub fn seed_default_presets(
     conn: &mut diesel::SqliteConnection,
     account: &ProviderAccountRecord,
 ) -> Result<DefaultPresetSeed> {
-    let records = default_presets(account)?;
-    let mut seeded = Vec::with_capacity(records.len());
-    let mut skipped = Vec::new();
-    for record in records {
-        if let Some(stored) = SavedPrViewRepository::find_stored(conn, &record.id)? {
-            seeded.push(stored);
-            continue;
-        }
-
-        let name_owner: Option<RecordId> = saved_pr_view_dsl::saved_pr_view
-            .filter(saved_pr_view_dsl::name.eq(&record.name))
-            .filter(saved_pr_view_dsl::provider_account_id.eq(account.id.as_str()))
-            .select(saved_pr_view_dsl::id)
-            .first(conn)
-            .optional()
-            .map_err(|error| map_backend_error(FIND_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
-
-        if name_owner.is_some() {
-            skipped.push(record);
-            continue;
-        }
-
-        SavedPrViewRepository::upsert(conn, &record)?;
-        seeded.push(record);
-    }
-    Ok(DefaultPresetSeed { seeded, skipped })
+    let (seed, _) = seed_default_presets_within_limit(conn, account)?;
+    Ok(seed)
 }
 
 pub fn seed_default_presets_once(
@@ -154,7 +133,58 @@ pub fn seed_default_presets_once(
     if PresetSeedRepository::is_recorded(conn, &account.id)? {
         return Ok(PresetSeedOutcome::AlreadySeeded);
     }
-    let seed = seed_default_presets(conn, account)?;
+    let (seed, deferred) = seed_default_presets_within_limit(conn, account)?;
+    if deferred {
+        return Ok(PresetSeedOutcome::Deferred);
+    }
     PresetSeedRepository::record(conn, &account.id, seeded_at)?;
     Ok(PresetSeedOutcome::Performed(seed))
+}
+
+fn seed_default_presets_within_limit(
+    conn: &mut diesel::SqliteConnection,
+    account: &ProviderAccountRecord,
+) -> Result<(DefaultPresetSeed, bool)> {
+    let records = default_presets(account)?;
+    let mut seeded = Vec::with_capacity(records.len());
+    let mut skipped = Vec::new();
+    let mut pending = Vec::new();
+    for record in records {
+        if let Some(stored) = SavedPrViewRepository::find_stored(conn, &record.id)? {
+            seeded.push(stored);
+            continue;
+        }
+        if preset_name_owned(conn, account, &record.name)? {
+            skipped.push(record);
+            continue;
+        }
+        pending.push(record);
+    }
+
+    let owned = SavedPrViewRepository::count_owned(conn, &account.id)?;
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT)
+        .map_err(|_| Error::Validation { reason: PRESET_LIMIT_UNREPRESENTABLE.to_string() })?;
+    if pending.len() > limit.saturating_sub(owned) {
+        return Ok((DefaultPresetSeed { seeded, skipped }, true));
+    }
+    for record in pending {
+        SavedPrViewRepository::upsert(conn, &record)?;
+        seeded.push(record);
+    }
+    Ok((DefaultPresetSeed { seeded, skipped }, false))
+}
+
+fn preset_name_owned(
+    conn: &mut diesel::SqliteConnection,
+    account: &ProviderAccountRecord,
+    name: &str,
+) -> Result<bool> {
+    let owner: Option<RecordId> = saved_pr_view_dsl::saved_pr_view
+        .filter(saved_pr_view_dsl::name.eq(name))
+        .filter(saved_pr_view_dsl::provider_account_id.eq(account.id.as_str()))
+        .select(saved_pr_view_dsl::id)
+        .first(conn)
+        .optional()
+        .map_err(|error| map_backend_error(FIND_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+    Ok(owner.is_some())
 }

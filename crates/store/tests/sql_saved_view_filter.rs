@@ -8,9 +8,9 @@ use store::{
     PullRequestState, RecordId, SavedViewFilter, DEFAULT_PRESET_COUNT, MAX_LABEL_BYTES,
     PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
     PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX, PRESET_REVIEW_REQUESTED_SLOT,
-    PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES,
-    SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, UNSUPPORTED_ASSIGNEE,
-    UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
+    PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT, SAVED_PR_VIEW_LIST_LIMIT,
+    SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
+    UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
     UNSUPPORTED_REVIEW_REQUESTED,
 };
 
@@ -1380,6 +1380,7 @@ fn recorded_preset_seeding_does_not_repeat_after_every_view_is_deleted() {
         .expect("first seed once");
     let seeded_count = match first {
         store::PresetSeedOutcome::Performed(seed) => seed.seeded.len(),
+        store::PresetSeedOutcome::Deferred => panic!("a fresh account must seed its presets"),
         store::PresetSeedOutcome::AlreadySeeded => panic!("a fresh account must seed its presets"),
     };
     assert_eq!(seeded_count, DEFAULT_PRESET_COUNT);
@@ -1444,4 +1445,66 @@ fn a_rejected_preset_reports_a_typed_defect_with_its_stored_position() {
     positions.sort_unstable();
     positions.dedup();
     assert_eq!(positions.len(), DEFAULT_PRESET_COUNT);
+}
+
+fn owned_view_count(connection: &mut SqliteConnection, account_id: &RecordId) -> usize {
+    use store::sql_schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+    let count: i64 = saved_pr_view_dsl::saved_pr_view
+        .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
+        .count()
+        .get_result(connection)
+        .expect("owned view count");
+    usize::try_from(count).expect("owned view count as usize")
+}
+
+#[test]
+fn seeding_default_presets_never_exceeds_the_account_view_limit() {
+    const SEEDED_AT: i64 = BASE_TIMESTAMP;
+    const DELETED_FOR_RETRY: usize = DEFAULT_PRESET_COUNT;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).expect("limit");
+    for index in 0..limit {
+        let mut view = saved_pr_view(Some(&account.id));
+        view.id = seeded_id(&format!("{index:02x}"));
+        view.name = format!("user view {index}");
+        view.sort_order = i32::try_from(index).expect("sort order");
+        store::upsert_saved_pr_view_for_account(&mut connection, &account.id, &view)
+            .expect("user view written");
+    }
+    assert_eq!(owned_view_count(&mut connection, &account.id), limit);
+
+    let outcome = store::seed_default_presets_once(&mut connection, &account, SEEDED_AT)
+        .expect("seed at capacity");
+    assert!(matches!(outcome, store::PresetSeedOutcome::Deferred));
+
+    let after_seed = owned_view_count(&mut connection, &account.id);
+    assert!(after_seed <= limit, "seeding exceeded the account view limit: {after_seed}");
+    assert_eq!(after_seed, limit);
+
+    let listed = store::load_saved_pr_views_owned_by_account(&mut connection, &account.id)
+        .expect("owned listing");
+    let listed_ids: Vec<RecordId> = listed.views.iter().map(|view| view.id.clone()).collect();
+    assert_eq!(listed_ids.len(), limit);
+    store::reorder_saved_pr_views(&mut connection, &account.id, &listed_ids, BASE_TIMESTAMP)
+        .expect("reorder of the listed ids");
+
+    let deleted: Vec<RecordId> = listed_ids.iter().take(DELETED_FOR_RETRY).cloned().collect();
+    for id in &deleted {
+        store::delete_saved_pr_view(&mut connection, &account.id, id).expect("view deleted");
+    }
+    assert_eq!(owned_view_count(&mut connection, &account.id), limit - deleted.len());
+
+    let retry = store::seed_default_presets_once(&mut connection, &account, SEEDED_AT + 1)
+        .expect("seed after freeing headroom");
+    match retry {
+        store::PresetSeedOutcome::Performed(seed) => assert_eq!(seed.seeded.len(), deleted.len()),
+        other => panic!("a deferred seed must retry once headroom returns: {other:?}"),
+    }
+    assert_eq!(owned_view_count(&mut connection, &account.id), limit);
 }

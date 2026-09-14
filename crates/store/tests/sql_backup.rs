@@ -155,3 +155,31 @@ async fn a_restore_from_a_foreign_database_is_refused() {
 
     assert_live_store_intact(&sql_store).await;
 }
+
+#[tokio::test]
+async fn a_restore_after_close_is_refused_and_leaves_the_database_file_intact() {
+    let directory = scratch();
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let backup_path = directory.path().join(BACKUP_CHILD).join(BACKUP_FILE_NAME);
+    let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
+
+    sql_store.upsert_repository(repository()).await.expect("first repository written");
+    sql_store.backup_to(backup_path.clone()).await.expect("backup taken");
+    sql_store.upsert_repository(second_repository()).await.expect("second repository written");
+    assert_eq!(row_count(&sql_store).await, ROWS_AFTER_MUTATION);
+
+    sql_store.close().await.expect("store closed");
+
+    let database_path = store::sql_database_path(&app_data_dir);
+    let before = std::fs::read(&database_path).expect("database file before the refused restore");
+    assert!(!before.is_empty(), "the live database file was empty before the refusal");
+
+    match sql_store.restore_from(backup_path).await {
+        Ok(()) => panic!("a restore overwrote a closed store"),
+        Err(Error::Store { detail, .. }) => assert_eq!(detail, store::CONNECTION_CLOSED),
+        Err(other) => panic!("a closed restore produced the wrong variant: {other:?}"),
+    }
+
+    let after = std::fs::read(&database_path).expect("database file after the refused restore");
+    assert_eq!(before, after, "the refused restore replaced the database file");
+}

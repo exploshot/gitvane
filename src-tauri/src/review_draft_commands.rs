@@ -530,7 +530,16 @@ pub async fn reconcile_review_draft_anchors(
     apply_review_draft_anchors(&store, plan, resolutions, &SystemClock).await
 }
 
+// see NGG-342
 pub async fn compute_anchor_context_hash_impl(
+    request: AnchorContextHashRequest,
+) -> Result<String, IpcError> {
+    compute_anchor_context_hash(request).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn compute_anchor_context_hash(
     request: AnchorContextHashRequest,
 ) -> Result<String, IpcError> {
     let workdir = request.repo_path.clone();
@@ -566,14 +575,6 @@ pub async fn compute_anchor_context_hash_impl(
         },
     )
     .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn compute_anchor_context_hash(
-    request: AnchorContextHashRequest,
-) -> Result<String, IpcError> {
-    compute_anchor_context_hash_impl(request).await
 }
 
 #[cfg(test)]

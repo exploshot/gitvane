@@ -743,16 +743,28 @@ struct SharedTypeStructs {
 
 impl<'ast> Visit<'ast> for SharedTypeStructs {
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
-        let syn::Fields::Named(fields) = &item.fields else { return };
-        let collected = fields
-            .named
-            .iter()
-            .filter_map(|field| {
-                let name = field.ident.as_ref()?.to_string();
-                let type_name = type_last_segment(&field.ty);
-                Some(SharedTypeField { name, type_name })
-            })
-            .collect();
+        // see NGG-342: tuple structs have no field name to match against
+        // PATH_BEARING_FIELD_SUFFIX, but their wrapped type still propagates.
+        let collected = match &item.fields {
+            syn::Fields::Named(fields) => fields
+                .named
+                .iter()
+                .filter_map(|field| {
+                    let name = field.ident.as_ref()?.to_string();
+                    let type_name = type_last_segment(&field.ty);
+                    Some(SharedTypeField { name, type_name })
+                })
+                .collect(),
+            syn::Fields::Unnamed(fields) => fields
+                .unnamed
+                .iter()
+                .map(|field| SharedTypeField {
+                    name: String::new(),
+                    type_name: type_last_segment(&field.ty),
+                })
+                .collect(),
+            syn::Fields::Unit => Vec::new(),
+        };
         self.structs.insert(item.ident.to_string(), collected);
     }
 }

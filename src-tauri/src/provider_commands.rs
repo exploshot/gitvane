@@ -234,6 +234,14 @@ struct ProviderConnections {
     unavailable: Vec<ProviderAccountUnavailable>,
 }
 
+// NGG-345: the identity a connected account's own credential is bound to.
+pub(crate) struct ConnectedAccountIdentity {
+    pub(crate) provider_kind: store::StoredProviderKind,
+    pub(crate) deployment: store::StoredDeployment,
+    pub(crate) host: String,
+    pub(crate) remote_account_id: String,
+}
+
 pub struct ProfileMetadataSink {
     database: Arc<store::StoreHandle>,
 }
@@ -376,6 +384,37 @@ impl ProviderService {
         }
         Ok(connection)
     }
+
+    // NGG-345: no verify_connection call; safe on a mismatch-check path.
+    pub(crate) async fn connected_account_identity(
+        &self,
+        id: &str,
+    ) -> Result<ConnectedAccountIdentity, Error> {
+        let connection = self
+            .state
+            .lock()
+            .await
+            .connections
+            .get(id)
+            .cloned()
+            .ok_or_else(|| invalid("Provider account is not connected"))?;
+        let scope = connection.adapter.scope();
+        let provider_kind = match scope.instance().kind() {
+            identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
+            identity::ProviderKind::GitLab => store::StoredProviderKind::GitLab,
+        };
+        let deployment = match scope.instance().deployment() {
+            identity::Deployment::Cloud => store::StoredDeployment::Cloud,
+            identity::Deployment::SelfHosted => store::StoredDeployment::SelfHosted,
+        };
+        Ok(ConnectedAccountIdentity {
+            provider_kind,
+            deployment,
+            host: scope.instance().origin().host().to_string(),
+            remote_account_id: scope.account().as_str().to_string(),
+        })
+    }
+
     async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccount, Error> {
         let kind = match request.kind {
             ProviderKind::GitHub => identity::ProviderKind::GitHub,

@@ -14,6 +14,7 @@ const DELETE_OPERATION: &str = "draft_comment_delete";
 const LIST_OPERATION: &str = "draft_comment_list";
 const COUNT_OPERATION: &str = "draft_comment_count";
 const SAVE_OPERATION: &str = "draft_comment_save";
+const FIND_OPERATION: &str = "draft_comment_find";
 const CEILING_EXCEEDED: &str = "review draft holds more comments than its ceiling allows";
 const MISSING_DRAFT_ANCHOR_STATE: AnchorState = AnchorState::Stale;
 
@@ -27,6 +28,7 @@ impl DraftCommentRepository {
         use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
 
         comment.validated()?;
+        ReviewDraftRepository::ensure_content_mutable(conn, &comment.review_draft_id)?;
         let draft_head = ReviewDraftRepository::find_head(conn, &comment.review_draft_id)?;
         let anchor_state = match &draft_head {
             Some(head) => comment.derived_anchor_state(head),
@@ -79,6 +81,9 @@ impl DraftCommentRepository {
     pub(crate) fn delete_by_id(conn: &mut SqliteConnection, comment_id: &RecordId) -> Result<bool> {
         use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
 
+        if let Some(review_draft_id) = Self::review_draft_id_for(conn, comment_id)? {
+            ReviewDraftRepository::ensure_content_mutable(conn, &review_draft_id)?;
+        }
         let deleted = diesel::delete(
             draft_comment_dsl::draft_comment.filter(draft_comment_dsl::id.eq(comment_id)),
         )
@@ -97,6 +102,9 @@ impl DraftCommentRepository {
     ) -> Result<bool> {
         use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
 
+        if let Some(review_draft_id) = Self::review_draft_id_for(conn, comment_id)? {
+            ReviewDraftRepository::ensure_content_mutable(conn, &review_draft_id)?;
+        }
         let updated = diesel::update(
             draft_comment_dsl::draft_comment.filter(draft_comment_dsl::id.eq(comment_id)),
         )
@@ -110,6 +118,20 @@ impl DraftCommentRepository {
         .execute(conn)
         .map_err(|error| map_backend_error(SAVE_OPERATION, DRAFT_COMMENT_TABLE, error))?;
         Ok(updated > 0)
+    }
+
+    fn review_draft_id_for(
+        conn: &mut SqliteConnection,
+        comment_id: &RecordId,
+    ) -> Result<Option<RecordId>> {
+        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
+
+        draft_comment_dsl::draft_comment
+            .find(comment_id)
+            .select(draft_comment_dsl::review_draft_id)
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(FIND_OPERATION, DRAFT_COMMENT_TABLE, error))
     }
 
     pub(crate) fn list_for_draft(

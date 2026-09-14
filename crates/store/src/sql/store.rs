@@ -43,6 +43,8 @@ const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
 const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
+const RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION: &str =
+    "store_recover_interrupted_review_draft_submissions";
 const DELETE_DRAFT_COMMENT_OPERATION: &str = "store_delete_draft_comment";
 const RELOCATE_DRAFT_COMMENT_OPERATION: &str = "store_relocate_draft_comment";
 const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
@@ -341,6 +343,21 @@ pub fn transition_review_draft_state(
     )
 }
 
+// NGG-343: a stuck Submitting draft is swept to Unconfirmed and left to
+// the same deliberate confirm/reopen exits a provider uncertainty uses.
+pub fn recover_interrupted_review_draft_submissions(
+    connection: &mut SqliteConnection,
+    swept_at: i64,
+) -> Result<usize> {
+    unwrap_transaction(
+        RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION,
+        REVIEW_DRAFT_TABLE,
+        connection.transaction::<usize, SqlTransactionError, _>(|connection| {
+            Ok(ReviewDraftRepository::sweep_interrupted_submissions(connection, swept_at)?)
+        }),
+    )
+}
+
 pub fn discard_review_draft(
     connection: &mut SqliteConnection,
     id: &RecordId,
@@ -352,6 +369,35 @@ pub fn discard_review_draft(
         ReviewDraftState::Drafting,
         ReviewDraftState::Discarded,
         discarded_at,
+    )
+}
+
+// NGG-343: the only deliberate, user-driven exits from Unconfirmed.
+pub fn confirm_review_draft_submission(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+    confirmed_at: i64,
+) -> Result<()> {
+    transition_review_draft_state(
+        connection,
+        id,
+        ReviewDraftState::Unconfirmed,
+        ReviewDraftState::Submitted,
+        confirmed_at,
+    )
+}
+
+pub fn reopen_unconfirmed_review_draft(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+    reopened_at: i64,
+) -> Result<()> {
+    transition_review_draft_state(
+        connection,
+        id,
+        ReviewDraftState::Unconfirmed,
+        ReviewDraftState::Drafting,
+        reopened_at,
     )
 }
 

@@ -3,6 +3,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
@@ -47,6 +48,10 @@ const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
 const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
 pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
 const RESTORE_OPERATION: &str = "sql_store_restore";
+const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
+    "sql_store_recover_interrupted_review_draft_submissions";
+const UNREPRESENTABLE_SWEEP_TIMESTAMP: &str =
+    "sweep timestamp is unrepresentable as i64 unix seconds";
 const JOB_PANICKED: &str = "sql store job panicked and was contained";
 const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
 const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
@@ -167,7 +172,18 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
-    let connection = open_migrated(&path)?;
+    let mut connection = open_migrated(&path)?;
+    let swept_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
+    let swept_at = i64::try_from(swept_at.as_secs()).map_err(|_| {
+        sql_failure(
+            RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            UNREPRESENTABLE_SWEEP_TIMESTAMP.to_string(),
+        )
+    })?;
+    store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
     spawn_worker(receiver, WorkerState { connection: Some(connection), path, closed: false })?;
     Ok(SqlStore { sender, queued: Arc::new(AtomicU32::new(0)) })
@@ -387,6 +403,28 @@ impl SqlStore {
     pub async fn discard_review_draft(&self, id: RecordId, discarded_at: i64) -> Result<()> {
         self.call(move |connection| store::discard_review_draft(connection, &id, discarded_at))
             .await
+    }
+
+    pub async fn confirm_review_draft_submission(
+        &self,
+        id: RecordId,
+        confirmed_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::confirm_review_draft_submission(connection, &id, confirmed_at)
+        })
+        .await
+    }
+
+    pub async fn reopen_unconfirmed_review_draft(
+        &self,
+        id: RecordId,
+        reopened_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::reopen_unconfirmed_review_draft(connection, &id, reopened_at)
+        })
+        .await
     }
 
     pub async fn delete_draft_comment(&self, comment_id: RecordId) -> Result<bool> {

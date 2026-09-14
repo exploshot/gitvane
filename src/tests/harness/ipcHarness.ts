@@ -63,6 +63,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   submitReviewDraft: notFixtured('submitReviewDraft'),
   reconcileReviewDraftAnchors: notFixtured('reconcileReviewDraftAnchors'),
   computeAnchorContextHash: notFixtured('computeAnchorContextHash'),
+  confirmReviewDraftSubmission: notFixtured('confirmReviewDraftSubmission'),
+  reopenUnconfirmedReviewDraft: notFixtured('reopenUnconfirmedReviewDraft'),
 
   listSavedPrViews: notFixtured('listSavedPrViews'),
   upsertSavedPrView: notFixtured('upsertSavedPrView'),

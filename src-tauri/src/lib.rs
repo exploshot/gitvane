@@ -53,6 +53,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_draft_commands::save_review_draft,
             review_draft_commands::delete_draft_comment,
             review_draft_commands::discard_review_draft,
+            review_draft_commands::confirm_review_draft_submission,
+            review_draft_commands::reopen_unconfirmed_review_draft,
             review_draft_commands::submit_review_draft,
             review_draft_commands::reconcile_review_draft_anchors,
             review_draft_commands::compute_anchor_context_hash,

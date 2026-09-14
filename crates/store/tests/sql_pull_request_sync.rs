@@ -128,10 +128,26 @@ fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() {
         .expect("drafting review saved");
 
     let submitted_id = seeded_id("55");
-    let mut submitted_draft = review_draft(&first_head, ReviewDraftState::Submitted);
+    let mut submitted_draft = review_draft(&first_head, ReviewDraftState::Drafting);
     submitted_draft.id = submitted_id.clone();
     store::save_review_draft(&mut connection, &submitted_draft, &[])
         .expect("submitted review saved");
+    store::transition_review_draft_state(
+        &mut connection,
+        &submitted_id,
+        ReviewDraftState::Drafting,
+        ReviewDraftState::Submitting,
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("drafting to submitting");
+    store::transition_review_draft_state(
+        &mut connection,
+        &submitted_id,
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Submitted,
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("submitting to submitted");
 
     let scope = primary_sync_scope();
     let initial_state = store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP)

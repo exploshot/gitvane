@@ -55,7 +55,8 @@ pub use pull_request_ipc::{
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
-    ReviewDraftVerdictDto, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+    ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
+    SubmitReviewDraftRequest,
 };
 pub use saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,

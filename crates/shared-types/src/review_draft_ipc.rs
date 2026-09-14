@@ -21,6 +21,7 @@ pub enum ReviewDraftStateDto {
     Submitting,
     Submitted,
     Discarded,
+    Unconfirmed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -66,6 +67,21 @@ pub struct ReviewDraftDto {
     pub base_oid: String,
     pub head_oid: String,
     pub state: ReviewDraftStateDto,
+    pub verdict: ReviewDraftVerdictDto,
+    pub body: String,
+    pub updated_at: i64,
+    pub comments: Vec<DraftCommentDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveReviewDraftRequest {
+    pub id: String,
+    pub pull_request_id: String,
+    pub local_repository_id: String,
+    pub worktree_id: Option<String>,
+    pub base_oid: String,
+    pub head_oid: String,
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub updated_at: i64,

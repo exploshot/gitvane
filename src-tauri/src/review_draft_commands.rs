@@ -6,7 +6,8 @@ use shared_errors::Error;
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
-    ReviewDraftVerdictDto, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+    ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
+    SubmitReviewDraftRequest,
 };
 use tauri::State;
 
@@ -26,6 +27,14 @@ const MISSING_PREVIOUS_TEXT: &str = "anchor source text is unavailable at the an
 const MISSING_ANCHOR_RESOLUTION: &str =
     "the repository anchor pass returned fewer resolutions than the plan requested";
 const MISSING_ANCHOR_SOURCE: &str = "anchor source text is unavailable at the requested revision";
+const SUBMISSION_TARGET_MISMATCH: &str =
+    "submit request repository and number do not match the review draft's own pull request";
+const UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER: &str =
+    "stored pull request number is not representable as an unsigned index";
+const SUBMISSION_RECEIPT_LOST: &str =
+    "provider accepted the submission but the confirmed state could not be persisted";
+const SUBMISSION_ROLLBACK_FAILED: &str =
+    "provider submission failed and the rollback to drafting also failed";
 
 fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
     match request.side {
@@ -61,15 +70,7 @@ fn draft_state(state: store::ReviewDraftState) -> ReviewDraftStateDto {
         store::ReviewDraftState::Submitting => ReviewDraftStateDto::Submitting,
         store::ReviewDraftState::Submitted => ReviewDraftStateDto::Submitted,
         store::ReviewDraftState::Discarded => ReviewDraftStateDto::Discarded,
-    }
-}
-
-fn store_state(state: ReviewDraftStateDto) -> store::ReviewDraftState {
-    match state {
-        ReviewDraftStateDto::Drafting => store::ReviewDraftState::Drafting,
-        ReviewDraftStateDto::Submitting => store::ReviewDraftState::Submitting,
-        ReviewDraftStateDto::Submitted => store::ReviewDraftState::Submitted,
-        ReviewDraftStateDto::Discarded => store::ReviewDraftState::Discarded,
+        store::ReviewDraftState::Unconfirmed => ReviewDraftStateDto::Unconfirmed,
     }
 }
 
@@ -151,7 +152,7 @@ fn invalid_line(reason: &str) -> IpcError {
 
 pub async fn save_review_draft_impl(
     store: &store::SqlStore,
-    draft: ReviewDraftDto,
+    draft: SaveReviewDraftRequest,
 ) -> Result<ReviewDraftDto, IpcError> {
     let record = store::ReviewDraftRecord {
         id: store::RecordId::parse(&draft.id).map_err(IpcError::from)?,
@@ -164,7 +165,8 @@ pub async fn save_review_draft_impl(
         },
         base_oid: store::CommitOid::parse(&draft.base_oid).map_err(IpcError::from)?,
         head_oid: store::CommitOid::parse(&draft.head_oid).map_err(IpcError::from)?,
-        state: store_state(draft.state),
+        // NGG-343: state is lifecycle-owned; save_metadata ignores this.
+        state: store::ReviewDraftState::Drafting,
         verdict: store_verdict(draft.verdict),
         body: draft.body,
         updated_at: draft.updated_at,
@@ -213,6 +215,80 @@ pub async fn discard_review_draft_impl(
     store.discard_review_draft(id, clock.unix_seconds()?).await.map_err(IpcError::from)
 }
 
+pub async fn confirm_review_draft_submission_impl(
+    store: &store::SqlStore,
+    review_draft_id: String,
+    clock: &dyn Clock,
+) -> Result<(), IpcError> {
+    let id = store::RecordId::parse(&review_draft_id).map_err(IpcError::from)?;
+    store.confirm_review_draft_submission(id, clock.unix_seconds()?).await.map_err(IpcError::from)
+}
+
+pub async fn reopen_unconfirmed_review_draft_impl(
+    store: &store::SqlStore,
+    review_draft_id: String,
+    clock: &dyn Clock,
+) -> Result<(), IpcError> {
+    let id = store::RecordId::parse(&review_draft_id).map_err(IpcError::from)?;
+    store.reopen_unconfirmed_review_draft(id, clock.unix_seconds()?).await.map_err(IpcError::from)
+}
+
+// NGG-345: binds the submit request to the draft's own stored pull
+// request and provider account before any state transition or provider
+// call, so a mismatch makes zero provider calls and the state is unchanged.
+async fn ensure_submission_target_matches_draft(
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    draft: &store::ReviewDraftRecord,
+    request: &SubmitReviewDraftRequest,
+) -> Result<(), IpcError> {
+    let pull_request = store
+        .find_pull_request(draft.pull_request_id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| {
+            IpcError::not_found(format!("pull request {} not found", draft.pull_request_id))
+        })?;
+    let provider_repository = store
+        .find_provider_repository(pull_request.provider_repository_id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| {
+            IpcError::not_found(format!(
+                "provider repository {} not found",
+                pull_request.provider_repository_id
+            ))
+        })?;
+    let provider_account = store
+        .find_provider_account(provider_repository.provider_account_id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| {
+            IpcError::not_found(format!(
+                "provider account {} not found",
+                provider_repository.provider_account_id
+            ))
+        })?;
+    let requested_identity = provider
+        .connected_account_identity(&request.repository.connection_id)
+        .await
+        .map_err(IpcError::from)?;
+    let stored_number = u64::try_from(pull_request.number)
+        .map_err(|_| invalid_line(UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER))?;
+    let matches = stored_number == request.number
+        && provider_repository.remote_repository_id == request.repository.remote_id
+        && provider_account.provider_kind == requested_identity.provider_kind
+        && provider_account.deployment == requested_identity.deployment
+        && provider_account.host == requested_identity.host
+        && provider_account.remote_account_id == requested_identity.remote_account_id;
+    if !matches {
+        return Err(IpcError::from(Error::Validation {
+            reason: format!("{SUBMISSION_TARGET_MISMATCH}: draft {}", draft.id),
+        }));
+    }
+    Ok(())
+}
+
 pub async fn submit_review_draft_impl(
     store: &store::SqlStore,
     provider: &ProviderService,
@@ -224,6 +300,7 @@ pub async fn submit_review_draft_impl(
         store.find_review_draft(draft_id.clone()).await.map_err(IpcError::from)?.ok_or_else(
             || IpcError::not_found(format!("review draft {} not found", request.review_draft_id)),
         )?;
+    ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
     let stored_comments =
         store.list_draft_comments(draft_id.clone()).await.map_err(IpcError::from)?;
 
@@ -261,25 +338,38 @@ pub async fn submit_review_draft_impl(
     .await
     {
         Ok(receipt) => {
-            if receipt.confirmed {
-                store
-                    .transition_review_draft_state(
-                        draft_id,
-                        store::ReviewDraftState::Submitting,
-                        store::ReviewDraftState::Submitted,
-                        clock.unix_seconds()?,
-                    )
-                    .await
-                    .map_err(IpcError::from)?;
+            // NGG-343: an unconfirmed write may or may not have landed on
+            // the provider, so it lands in a terminal state that autosave
+            // cannot revive into a re-submittable Drafting row.
+            let landed = if receipt.confirmed {
+                store::ReviewDraftState::Submitted
+            } else {
+                store::ReviewDraftState::Unconfirmed
+            };
+            match store
+                .transition_review_draft_state(
+                    draft_id,
+                    store::ReviewDraftState::Submitting,
+                    landed,
+                    clock.unix_seconds()?,
+                )
+                .await
+            {
+                Ok(()) => Ok(SubmitReviewDraftReceipt {
+                    confirmed: receipt.confirmed,
+                    receipt_id: receipt.receipt_id,
+                    detail: receipt.detail,
+                }),
+                Err(store_error) => Err(IpcError::from(Error::Validation {
+                    reason: format!(
+                        "{SUBMISSION_RECEIPT_LOST}: receipt_id={:?} confirmed={} detail={:?} store_error={store_error}",
+                        receipt.receipt_id, receipt.confirmed, receipt.detail
+                    ),
+                })),
             }
-            Ok(SubmitReviewDraftReceipt {
-                confirmed: receipt.confirmed,
-                receipt_id: receipt.receipt_id,
-                detail: receipt.detail,
-            })
         }
         Err(err) => {
-            store
+            match store
                 .transition_review_draft_state(
                     draft_id,
                     store::ReviewDraftState::Submitting,
@@ -287,8 +377,14 @@ pub async fn submit_review_draft_impl(
                     clock.unix_seconds()?,
                 )
                 .await
-                .map_err(IpcError::from)?;
-            Err(err)
+            {
+                Ok(()) => Err(err),
+                Err(rollback_error) => Err(IpcError::from(Error::Validation {
+                    reason: format!(
+                        "{SUBMISSION_ROLLBACK_FAILED}: submission_error={err:?} rollback_error={rollback_error}"
+                    ),
+                })),
+            }
         }
     }
 }
@@ -433,7 +529,7 @@ pub(crate) async fn apply_review_draft_anchors(
 #[specta::specta]
 pub async fn save_review_draft(
     store: State<'_, Arc<store::SqlStore>>,
-    draft: ReviewDraftDto,
+    draft: SaveReviewDraftRequest,
 ) -> Result<ReviewDraftDto, IpcError> {
     save_review_draft_impl(&store, draft).await
 }
@@ -454,6 +550,24 @@ pub async fn discard_review_draft(
     review_draft_id: String,
 ) -> Result<(), IpcError> {
     discard_review_draft_impl(&store, review_draft_id, &SystemClock).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_review_draft_submission(
+    store: State<'_, Arc<store::SqlStore>>,
+    review_draft_id: String,
+) -> Result<(), IpcError> {
+    confirm_review_draft_submission_impl(&store, review_draft_id, &SystemClock).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reopen_unconfirmed_review_draft(
+    store: State<'_, Arc<store::SqlStore>>,
+    review_draft_id: String,
+) -> Result<(), IpcError> {
+    reopen_unconfirmed_review_draft_impl(&store, review_draft_id, &SystemClock).await
 }
 
 #[tauri::command]

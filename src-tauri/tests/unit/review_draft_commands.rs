@@ -11,15 +11,15 @@ use super::*;
 
 use crate::error::IpcErrorCode;
 use crate::review_draft_commands::{
-    apply_review_draft_anchors, delete_draft_comment_impl, discard_review_draft_impl,
-    plan_review_draft_anchors, save_review_draft_impl, submit_review_draft_impl,
-    AnchorReconciliationPlan,
+    apply_review_draft_anchors, confirm_review_draft_submission_impl, delete_draft_comment_impl,
+    discard_review_draft_impl, plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
+    save_review_draft_impl, submit_review_draft_impl, AnchorReconciliationPlan,
 };
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{HttpResponse, ResponseFuture, TransportFault, TransportResult};
 use shared_types::review_draft_ipc::{
-    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto, ReviewDraftDto,
-    ReviewDraftStateDto, ReviewDraftVerdictDto, SubmitReviewDraftRequest,
+    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto, ReviewDraftVerdictDto,
+    SaveReviewDraftRequest, SubmitReviewDraftRequest,
 };
 use store::{RecordId, SqlStore};
 
@@ -30,6 +30,13 @@ const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const CREATED: &str = "2026-09-06T12:00:00Z";
 const TWO_COMMENTS: usize = 2;
 const THREE_COMMENTS: usize = 3;
+const EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS: usize = 3;
+const MISMATCHED_PULL_REQUEST_NUMBER: u64 = 999;
+const MISMATCHED_REMOTE_REPOSITORY_ID: &str = "other-repository";
+const SEEDED_PROVIDER_ACCOUNT_ID: &str = "12345";
+const SEEDED_PROVIDER_ACCOUNT_HOST: &str = "api.github.com";
+const GITLAB_PROVIDER_ACCOUNT_HOST: &str = "gitlab.com";
+const MISMATCHED_CONNECTION_ACCOUNT_ID: &str = "67890";
 const MOVED_LINE_COUNT: i32 = 6;
 const MOVED_LINE_SHIFT: i64 = 2;
 const TARGET_LINE: &str = "    let three = 3;";
@@ -105,7 +112,10 @@ fn github_scope() -> identity::AccountScope {
         api,
         web,
     );
-    identity::AccountScope::new(instance, identity::AccountId::new("12345").unwrap())
+    identity::AccountScope::new(
+        instance,
+        identity::AccountId::new(SEEDED_PROVIDER_ACCOUNT_ID).unwrap(),
+    )
 }
 
 fn gitlab_scope() -> identity::AccountScope {
@@ -162,6 +172,31 @@ struct SeedIds {
 }
 
 async fn seeded_store() -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
+    seeded_store_for_provider(
+        store::StoredProviderKind::GitHub,
+        SEEDED_PROVIDER_ACCOUNT_HOST,
+        "keychain:github.com/ngg",
+    )
+    .await
+}
+
+// NGG-343: a store seeded to match `gitlab_scope()`'s identity, so the
+// NGG-345 target binding matches and the GitLab inline-comment guard
+// under test is the one that refuses the submission, not the binding.
+async fn seeded_gitlab_store() -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
+    seeded_store_for_provider(
+        store::StoredProviderKind::GitLab,
+        GITLAB_PROVIDER_ACCOUNT_HOST,
+        "keychain:gitlab.com/ngg",
+    )
+    .await
+}
+
+async fn seeded_store_for_provider(
+    provider_kind: store::StoredProviderKind,
+    host: &str,
+    credential_reference: &str,
+) -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
     let directory = tempfile::tempdir().unwrap();
     let sql = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
     let repository_id = RecordId::generate().unwrap();
@@ -190,11 +225,11 @@ async fn seeded_store() -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
     .unwrap();
     sql.upsert_provider_account(store::ProviderAccountRecord {
         id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
+        provider_kind,
         deployment: store::StoredDeployment::Cloud,
-        host: "github.com".to_string(),
-        remote_account_id: "1".to_string(),
-        credential_reference: store::CredentialReference::parse("keychain:github.com/ngg").unwrap(),
+        host: host.to_string(),
+        remote_account_id: SEEDED_PROVIDER_ACCOUNT_ID.to_string(),
+        credential_reference: store::CredentialReference::parse(credential_reference).unwrap(),
     })
     .await
     .unwrap();
@@ -257,18 +292,16 @@ fn draft_dto(
     id: &str,
     ids: &SeedIds,
     head: &str,
-    state: ReviewDraftStateDto,
     verdict: ReviewDraftVerdictDto,
     comments: Vec<DraftCommentDto>,
-) -> ReviewDraftDto {
-    ReviewDraftDto {
+) -> SaveReviewDraftRequest {
+    SaveReviewDraftRequest {
         id: id.to_string(),
         pull_request_id: ids.pull_request.as_str().to_string(),
         local_repository_id: ids.repository.as_str().to_string(),
         worktree_id: None,
         base_oid: BASE.to_string(),
         head_oid: head.to_string(),
-        state,
         verdict,
         body: "review body".to_string(),
         updated_at: BASE_TIMESTAMP,
@@ -394,17 +427,18 @@ async fn save_review_draft_round_trips_comments_and_both_sides() {
         comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::Old, 4, HEAD),
         comment_dto(&draft_id, "src/other.rs", shared_types::DiffSide::New, 9, HEAD),
     ];
-    let sent = draft_dto(
-        &draft_id,
-        &ids,
-        HEAD,
-        ReviewDraftStateDto::Drafting,
-        ReviewDraftVerdictDto::Commented,
-        comments,
-    );
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, comments);
 
     let returned = save_review_draft_impl(&sql, sent.clone()).await.unwrap();
-    assert_eq!(returned, sent);
+    assert_eq!(returned.id, sent.id);
+    assert_eq!(returned.pull_request_id, sent.pull_request_id);
+    assert_eq!(returned.local_repository_id, sent.local_repository_id);
+    assert_eq!(returned.worktree_id, sent.worktree_id);
+    assert_eq!(returned.base_oid, sent.base_oid);
+    assert_eq!(returned.head_oid, sent.head_oid);
+    assert_eq!(returned.verdict, sent.verdict);
+    assert_eq!(returned.body, sent.body);
+    assert_eq!(returned.updated_at, sent.updated_at);
     assert_eq!(returned.comments.len(), TWO_COMMENTS);
     assert!(returned.comments.iter().any(|c| c.side == shared_types::DiffSide::Old));
     assert!(returned.comments.iter().any(|c| c.side == shared_types::DiffSide::New));
@@ -419,14 +453,7 @@ async fn deleting_a_single_comment_reports_whether_a_row_matched() {
         comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 4, HEAD),
         comment_dto(&draft_id, "src/other.rs", shared_types::DiffSide::New, 9, HEAD),
     ];
-    let sent = draft_dto(
-        &draft_id,
-        &ids,
-        HEAD,
-        ReviewDraftStateDto::Drafting,
-        ReviewDraftVerdictDto::Commented,
-        comments,
-    );
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, comments);
     let returned = save_review_draft_impl(&sql, sent).await.unwrap();
     let record_id = RecordId::parse(&returned.id).unwrap();
     let comment_id = returned.comments[0].id.clone();
@@ -441,14 +468,7 @@ async fn deleting_a_single_comment_reports_whether_a_row_matched() {
 async fn discarding_a_draft_is_refused_once_it_is_submitting() {
     let (_directory, sql, ids) = seeded_store().await;
     let draft_id = fresh_id();
-    let sent = draft_dto(
-        &draft_id,
-        &ids,
-        HEAD,
-        ReviewDraftStateDto::Drafting,
-        ReviewDraftVerdictDto::Commented,
-        Vec::new(),
-    );
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
     let returned = save_review_draft_impl(&sql, sent).await.unwrap();
     let record_id = RecordId::parse(&returned.id).unwrap();
 
@@ -461,20 +481,22 @@ async fn discarding_a_draft_is_refused_once_it_is_submitting() {
         .await
         .is_err());
 
-    let in_flight = draft_dto(
-        &fresh_id(),
-        &ids,
-        HEAD,
-        ReviewDraftStateDto::Submitting,
-        ReviewDraftVerdictDto::Commented,
-        Vec::new(),
-    );
+    let in_flight =
+        draft_dto(&fresh_id(), &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
     let in_flight = save_review_draft_impl(&sql, in_flight).await.unwrap();
+    let in_flight_id = RecordId::parse(&in_flight.id).unwrap();
+    sql.transition_review_draft_state(
+        in_flight_id.clone(),
+        store::ReviewDraftState::Drafting,
+        store::ReviewDraftState::Submitting,
+        BASE_TIMESTAMP,
+    )
+    .await
+    .unwrap();
     assert!(discard_review_draft_impl(&sql, in_flight.id.clone(), &TestClock::new(BASE_TIMESTAMP))
         .await
         .is_err());
-    let still =
-        sql.find_review_draft(RecordId::parse(&in_flight.id).unwrap()).await.unwrap().unwrap();
+    let still = sql.find_review_draft(in_flight_id).await.unwrap().unwrap();
     assert_eq!(still.state, store::ReviewDraftState::Submitting);
 }
 
@@ -486,14 +508,7 @@ async fn submitting_a_github_draft_sends_every_comment_and_marks_it_submitted() 
         comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD),
         comment_dto(&draft_id, "src/other.rs", shared_types::DiffSide::New, 9, HEAD),
     ];
-    let sent = draft_dto(
-        &draft_id,
-        &ids,
-        HEAD,
-        ReviewDraftStateDto::Drafting,
-        ReviewDraftVerdictDto::Approved,
-        comments,
-    );
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, comments);
     let returned = save_review_draft_impl(&sql, sent).await.unwrap();
 
     let scope = github_scope();
@@ -538,14 +553,13 @@ async fn submitting_a_github_draft_sends_every_comment_and_marks_it_submitted() 
 }
 
 #[tokio::test]
-async fn an_uncertain_github_write_leaves_the_draft_submitting() {
+async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resubmission() {
     let (_directory, sql, ids) = seeded_store().await;
     let draft_id = fresh_id();
     let sent = draft_dto(
         &draft_id,
         &ids,
         HEAD,
-        ReviewDraftStateDto::Drafting,
         ReviewDraftVerdictDto::Commented,
         vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
     );
@@ -574,7 +588,328 @@ async fn an_uncertain_github_write_leaves_the_draft_submitting() {
 
     let stored =
         sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
-    assert_eq!(stored.state, store::ReviewDraftState::Submitting);
+    assert_eq!(stored.state, store::ReviewDraftState::Unconfirmed);
+
+    // A stale frontend cache still holding `drafting` must not revive the
+    // row into a state from which submit is legal again (NGG-343).
+    let stale_autosave =
+        draft_dto(&returned.id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
+    let stale_autosave_refused = save_review_draft_impl(&sql, stale_autosave).await.unwrap_err();
+    assert_eq!(stale_autosave_refused.code, IpcErrorCode::Validation);
+    let after_autosave =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(after_autosave.state, store::ReviewDraftState::Unconfirmed);
+
+    let retry = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let refused = submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), retry)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Validation);
+
+    // The deliberate reopen is the only door back to Drafting; once taken,
+    // a fresh submit is legal again (NGG-343).
+    reopen_unconfirmed_review_draft_impl(
+        &sql,
+        returned.id.clone(),
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await
+    .unwrap();
+    let reopened =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(reopened.state, store::ReviewDraftState::Drafting);
+
+    let deliberate_retry = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull()),
+        response(json!({})),
+    ]);
+    let adapter = Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport)).unwrap());
+    let (_second_provider_dir, second_service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    submit_review_draft_impl(
+        &sql,
+        &second_service,
+        &TestClock::new(BASE_TIMESTAMP),
+        deliberate_retry,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_unconfirmed_draft_can_be_confirmed_as_submitted_at_the_command_boundary() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull()),
+        response(json!({})),
+    ]);
+    let adapter = Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport)).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let receipt =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+            .await
+            .unwrap();
+    assert!(!receipt.confirmed);
+
+    confirm_review_draft_submission_impl(
+        &sql,
+        returned.id.clone(),
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await
+    .unwrap();
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Submitted);
+}
+
+#[tokio::test]
+async fn confirming_or_reopening_a_drafting_draft_is_refused_at_the_command_boundary() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let confirm_attempt = confirm_review_draft_submission_impl(
+        &sql,
+        returned.id.clone(),
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await;
+    assert!(confirm_attempt.is_err());
+
+    let reopen_attempt = reopen_unconfirmed_review_draft_impl(
+        &sql,
+        returned.id.clone(),
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await;
+    assert!(reopen_attempt.is_err());
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Drafting);
+}
+
+#[tokio::test]
+async fn resubmitting_an_already_submitted_draft_is_refused_without_a_second_provider_call() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull()),
+        response(github_review()),
+    ]);
+    let adapter =
+        Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let first_request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let receipt =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), first_request)
+            .await
+            .unwrap();
+    assert!(receipt.confirmed);
+    let requests_after_first_submit = transport.requests.lock().unwrap().len();
+    assert_eq!(requests_after_first_submit, EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS);
+
+    let submitted =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(submitted.state, store::ReviewDraftState::Submitted);
+    let submitted_updated_at = submitted.updated_at;
+
+    let second_request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let refused =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), second_request)
+            .await
+            .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Validation);
+
+    // The scripted transport carries exactly the replies the first submit
+    // consumed; a second real provider call pops an empty queue and panics
+    // rather than passing silently (NGG-343).
+    assert_eq!(transport.requests.lock().unwrap().len(), requests_after_first_submit);
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Submitted);
+    assert_eq!(stored.updated_at, submitted_updated_at);
+}
+
+#[tokio::test]
+async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_matching_retry_still_succeeds(
+) {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter =
+        Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+
+    let wrong_number = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: MISMATCHED_PULL_REQUEST_NUMBER,
+    };
+    let refused_number =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), wrong_number)
+            .await
+            .unwrap_err();
+    assert_eq!(refused_number.code, IpcErrorCode::Validation);
+    assert_eq!(transport.requests.lock().unwrap().len(), 0);
+
+    let mut wrong_repository = provider_repository(scope.id());
+    wrong_repository.remote_id = MISMATCHED_REMOTE_REPOSITORY_ID.to_string();
+    let wrong_repository_request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: wrong_repository,
+        number: 7,
+    };
+    let refused_repository = submit_review_draft_impl(
+        &sql,
+        &service,
+        &TestClock::new(BASE_TIMESTAMP),
+        wrong_repository_request,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused_repository.code, IpcErrorCode::Validation);
+    assert_eq!(transport.requests.lock().unwrap().len(), 0);
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Drafting);
+
+    let matching_transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull()),
+        response(github_review()),
+    ]);
+    let matching_adapter = Adapter::GitHub(
+        GithubAdapter::new(fixture_client(&scope, matching_transport.clone())).unwrap(),
+    );
+    let (_matching_provider_dir, matching_service) = service_with_connection(
+        &scope,
+        matching_adapter,
+        ProviderKind::GitHub,
+        ProviderDeployment::Cloud,
+    )
+    .await;
+    let matching_request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let receipt = submit_review_draft_impl(
+        &sql,
+        &matching_service,
+        &TestClock::new(BASE_TIMESTAMP),
+        matching_request,
+    )
+    .await
+    .unwrap();
+    assert!(receipt.confirmed);
+    assert_eq!(
+        matching_transport.requests.lock().unwrap().len(),
+        EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS
+    );
+
+    let stored_after_match =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored_after_match.state, store::ReviewDraftState::Submitted);
+}
+
+// NGG-345: number and remote_id alone must not clear a submit; the
+// connected account's own identity has to match the stored owner too.
+#[tokio::test]
+async fn submitting_from_a_mismatched_connected_account_makes_no_provider_call() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let api = InstanceOrigin::parse("https://api.github.com").unwrap();
+    let web = InstanceOrigin::parse("https://github.com").unwrap();
+    let instance = identity::ProviderInstance::new(
+        identity::ProviderKind::GitHub,
+        identity::Deployment::Cloud,
+        api,
+        web,
+    );
+    let wrong_account_scope = identity::AccountScope::new(
+        instance,
+        identity::AccountId::new(MISMATCHED_CONNECTION_ACCOUNT_ID).unwrap(),
+    );
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = Adapter::GitHub(
+        GithubAdapter::new(fixture_client(&wrong_account_scope, transport.clone())).unwrap(),
+    );
+    let (_provider_dir, service) = service_with_connection(
+        &wrong_account_scope,
+        adapter,
+        ProviderKind::GitHub,
+        ProviderDeployment::Cloud,
+    )
+    .await;
+
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(wrong_account_scope.id()),
+        number: 7,
+    };
+    let refused =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+            .await
+            .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Validation);
+    assert!(transport.requests.lock().unwrap().is_empty());
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Drafting);
 }
 
 #[tokio::test]
@@ -585,7 +920,6 @@ async fn a_hard_github_failure_reverts_the_draft_to_drafting() {
         &draft_id,
         &ids,
         HEAD,
-        ReviewDraftStateDto::Drafting,
         ReviewDraftVerdictDto::Commented,
         vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
     );
@@ -614,13 +948,12 @@ async fn a_hard_github_failure_reverts_the_draft_to_drafting() {
 
 #[tokio::test]
 async fn submitting_inline_comments_to_gitlab_is_refused_before_the_network() {
-    let (_directory, sql, ids) = seeded_store().await;
+    let (_directory, sql, ids) = seeded_gitlab_store().await;
     let draft_id = fresh_id();
     let sent = draft_dto(
         &draft_id,
         &ids,
         HEAD,
-        ReviewDraftStateDto::Drafting,
         ReviewDraftVerdictDto::Commented,
         vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
     );
@@ -659,14 +992,7 @@ async fn reconciling_anchors_reports_unchanged_relocated_and_orphaned() {
         comment_dto(&draft_id, MOVED_PATH, shared_types::DiffSide::New, 4, &old_head),
         comment_dto(&draft_id, DELETED_PATH, shared_types::DiffSide::New, 1, &old_head),
     ];
-    let sent = draft_dto(
-        &draft_id,
-        &ids,
-        &new_head,
-        ReviewDraftStateDto::Drafting,
-        ReviewDraftVerdictDto::Commented,
-        comments,
-    );
+    let sent = draft_dto(&draft_id, &ids, &new_head, ReviewDraftVerdictDto::Commented, comments);
     let returned = save_review_draft_impl(&sql, sent).await.unwrap();
     assert_eq!(returned.comments.len(), THREE_COMMENTS);
     assert!(returned.comments.iter().all(|c| c.anchor_state == AnchorStateDto::Stale));

@@ -107,6 +107,7 @@ impl PullRequestRepository {
                     draft_comment_dsl::review_draft_id.eq_any(
                         review_draft_dsl::review_draft
                             .filter(review_draft_dsl::pull_request_id.eq(pull_request_id))
+                            .filter(review_draft_dsl::state.eq(ReviewDraftState::Drafting))
                             .select(review_draft_dsl::id),
                     ),
                 )

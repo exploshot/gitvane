@@ -27,6 +27,7 @@ const SECOND_COMMENT_LINE_END: i32 = 44;
 const OBSERVED_AT: i64 = BASE_TIMESTAMP + 60;
 const NO_ROWS: i64 = 0;
 const NO_DRAFTS: usize = 0;
+const NO_STALED_COMMENTS: usize = 0;
 const ONE_ROW: usize = 1;
 const TWO_ROWS: usize = 2;
 const BROKEN_VIEW_SORT_ORDER: i32 = 1;
@@ -116,8 +117,24 @@ fn a_submitted_review_draft_is_not_advanced_by_a_head_reconciliation() {
     let second_head = seeded_oid(SECOND_HEAD_SEED);
     seed_chain(&mut connection, &first_head);
 
-    let draft = review_draft(&first_head, ReviewDraftState::Submitted);
+    let draft = review_draft(&first_head, ReviewDraftState::Drafting);
     store::save_review_draft(&mut connection, &draft, &[]).expect("draft written");
+    store::transition_review_draft_state(
+        &mut connection,
+        &draft.id,
+        ReviewDraftState::Drafting,
+        ReviewDraftState::Submitting,
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("drafting to submitting");
+    store::transition_review_draft_state(
+        &mut connection,
+        &draft.id,
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Submitted,
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("submitting to submitted");
 
     let reconciliation = store::advance_pull_request_head(
         &mut connection,
@@ -133,6 +150,58 @@ fn a_submitted_review_draft_is_not_advanced_by_a_head_reconciliation() {
             .map(|found| found.head_oid),
         Some(first_head)
     );
+}
+
+// NGG-343: the comment stale sweep must mirror the sibling head-advance
+// filter (Drafting only), or a Submitted draft's record of what was sent
+// mutates after the fact.
+#[test]
+fn a_submitted_review_drafts_comments_are_not_staled_by_a_head_reconciliation() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let first_head = seeded_oid(FIRST_HEAD_SEED);
+    let second_head = seeded_oid(SECOND_HEAD_SEED);
+    seed_chain(&mut connection, &first_head);
+
+    let draft = review_draft(&first_head, ReviewDraftState::Drafting);
+    let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &first_head);
+    store::save_review_draft(&mut connection, &draft, std::slice::from_ref(&comment))
+        .expect("draft written");
+    store::transition_review_draft_state(
+        &mut connection,
+        &draft.id,
+        ReviewDraftState::Drafting,
+        ReviewDraftState::Submitting,
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("drafting to submitting");
+    store::transition_review_draft_state(
+        &mut connection,
+        &draft.id,
+        ReviewDraftState::Submitting,
+        ReviewDraftState::Submitted,
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("submitting to submitted");
+
+    let before = store::list_draft_comments(&mut connection, &draft.id).expect("comment listing");
+    assert_eq!(before.len(), ONE_ROW);
+    assert_eq!(before[0].anchor_state, AnchorState::Fresh);
+
+    let reconciliation = store::advance_pull_request_head(
+        &mut connection,
+        &seeded_id(PULL_REQUEST_ID_SEED),
+        &second_head,
+        OBSERVED_AT,
+    )
+    .expect("head advanced");
+    assert_eq!(reconciliation.staled_comments, NO_STALED_COMMENTS);
+
+    let after = store::list_draft_comments(&mut connection, &draft.id).expect("comment listing");
+    assert_eq!(after.len(), ONE_ROW);
+    assert_eq!(after[0].anchor_state, AnchorState::Fresh);
+    assert_eq!(after[0].comment.anchor_head_oid, first_head);
+    assert_eq!(after[0].comment.updated_at, before[0].comment.updated_at);
 }
 
 #[test]

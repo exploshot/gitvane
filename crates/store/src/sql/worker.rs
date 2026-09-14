@@ -45,6 +45,7 @@ const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
 const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
+const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
 const RESTORE_OPERATION: &str = "sql_store_restore";
 const JOB_PANICKED: &str = "sql store job panicked and was contained";
 const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
@@ -58,10 +59,18 @@ type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
 struct WorkerState {
     connection: Option<SqliteConnection>,
     path: PathBuf,
+    closed: bool,
 }
 
 impl WorkerState {
     fn connection(&mut self) -> Result<&mut SqliteConnection> {
+        if self.closed {
+            return Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                CONNECTION_CLOSED.to_string(),
+            ));
+        }
         match self.connection.as_mut() {
             Some(connection) => Ok(connection),
             None => Err(sql_failure(
@@ -70,6 +79,16 @@ impl WorkerState {
                 CONNECTION_POISONED.to_string(),
             )),
         }
+    }
+
+    fn close(&mut self) -> Result<()> {
+        let flushed = match self.connection.as_mut() {
+            Some(connection) => checkpoint(connection),
+            None => Ok(()),
+        };
+        self.connection = None;
+        self.closed = true;
+        flushed
     }
 
     fn reopen(&mut self) -> Result<()> {
@@ -148,7 +167,7 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     let path = sql_database_path(app_data_dir);
     let connection = open_migrated(&path)?;
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
-    spawn_worker(receiver, WorkerState { connection: Some(connection), path })?;
+    spawn_worker(receiver, WorkerState { connection: Some(connection), path, closed: false })?;
     Ok(SqlStore { sender, queued: Arc::new(AtomicU32::new(0)) })
 }
 
@@ -581,6 +600,10 @@ impl SqlStore {
 
     pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
         self.with_state(move |state| restore_database(state, &source)).await
+    }
+
+    pub async fn close(&self) -> Result<()> {
+        self.with_state(WorkerState::close).await
     }
 
     async fn call<T, F>(&self, work: F) -> Result<T>

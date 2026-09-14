@@ -34,10 +34,10 @@ pub(crate) fn establish(path: &Path) -> Result<SqliteConnection> {
 
 pub(crate) fn apply_pragmas(connection: &mut SqliteConnection) -> Result<()> {
     let batch = format!(
-        "{JOURNAL_MODE_PRAGMA}\n\
+        "{BUSY_TIMEOUT_PRAGMA} = {BUSY_TIMEOUT_MILLISECONDS};\n\
+         {JOURNAL_MODE_PRAGMA}\n\
          {SYNCHRONOUS_PRAGMA}\n\
          {FOREIGN_KEYS_PRAGMA}\n\
-         {BUSY_TIMEOUT_PRAGMA} = {BUSY_TIMEOUT_MILLISECONDS};\n\
          {WAL_AUTOCHECKPOINT_PRAGMA} = {WAL_AUTOCHECKPOINT_PAGES};"
     );
     connection.batch_execute(&batch).map_err(sql_err(PRAGMA_OPERATION, SQL_DATABASE_SUBJECT))

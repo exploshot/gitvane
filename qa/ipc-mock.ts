@@ -472,6 +472,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   start_remote_clone: (): CloneStartOutcome => ({ jobId: '', destination: '' }),
   cancel_remote_clone: (): CloneCancelOutcome => ({ jobId: '', accepted: false }),
+  start_local_clone: (): CloneStartOutcome => ({ jobId: '', destination: '' }),
+  cancel_local_clone: (): CloneCancelOutcome => ({ jobId: '', accepted: false }),
   prepare_remote_deployment_consent: (): RemoteDeploymentConsentRequest => ({
     schemaVersion: 0, host: '', user: null, port: 0, remoteStagingPath: '',
     remoteExecutableName: '', remoteRuntimePath: '', artifacts: [],

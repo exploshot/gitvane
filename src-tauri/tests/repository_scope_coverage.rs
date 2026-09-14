@@ -71,7 +71,10 @@ const MUTATION_REGISTRY_COMMANDS: usize = 37;
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
-const PATH_BEARING_FIELD_EXACT_NAMES: [&str; 3] = ["path", "repository_path", "worktree_path"];
+// see NGG-346 (G6): "destination" added so RemoteCloneRequest (shared by
+// start_local_clone and start_remote_clone) is visible to this audit.
+const PATH_BEARING_FIELD_EXACT_NAMES: [&str; 4] =
+    ["path", "repository_path", "worktree_path", "destination"];
 const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
@@ -106,14 +109,35 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 10] = [
 const CONNECT_COMMAND: &str = "connect";
 const LIST_REMOTE_DIRECTORY_COMMAND: &str = "list_remote_directory";
 const REMOTE_HOST_SPECS_COMMAND: &str = "remote_host_specs";
+// see NGG-346 (G6): the clone destination names a path on the remote host
+// that RemoteWindowRegistry + the session/incarnation check in
+// request_host already authenticated, not the local repository the grant
+// chokepoint guards.
+const START_REMOTE_CLONE_COMMAND: &str = "start_remote_clone";
 // see NGG-193: remote_host_specs carries no path-bearing field (host/port/
 // user only), so it stays out of the path-payload classification triad.
-const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 2] = [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND];
+const REMOTE_HOST_PAYLOAD_COMMANDS: [&str; 3] =
+    [CONNECT_COMMAND, LIST_REMOTE_DIRECTORY_COMMAND, START_REMOTE_CLONE_COMMAND];
 const REMOTE_HOST_PAYLOAD_COMMAND_FLOOR: usize = 1;
 const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
+// see NGG-346 (G6): the local clone destination is a filesystem path this
+// process itself creates; gated by an OS-native consent dialog plus a
+// canonical overlap check against the repository-grant registry, verified
+// below against the real LocalCloneRegistry::start body, not merely named.
+const START_LOCAL_CLONE_COMMAND: &str = "start_local_clone";
+const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS: [&str; 1] = [START_LOCAL_CLONE_COMMAND];
+const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMAND_FLOOR: usize = 1;
+const LOCAL_CLONE_SOURCE: &str = "src/local_clone.rs";
+const LOCAL_CLONE_REGISTRY_TYPE: &str = "LocalCloneRegistry";
+const LOCAL_CLONE_START_METHOD: &str = "start";
+const LOCAL_CLONE_CONSENT_TYPE: &str = "LocalCloneConsent";
+const LOCAL_CLONE_CONSENT_PARAMETER: &str = "consent";
+const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
+const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
+const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
 const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 15] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
@@ -973,11 +997,19 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         PERSISTED_OPAQUE_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let remote_host: BTreeSet<String> =
         REMOTE_HOST_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    let local_clone_destination: BTreeSet<String> =
+        LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     assert!(
         remote_host.len() >= REMOTE_HOST_PAYLOAD_COMMAND_FLOOR,
         "{} commands classified as REMOTE_HOST_PAYLOAD_COMMANDS; the floor is \
          {REMOTE_HOST_PAYLOAD_COMMAND_FLOOR}",
         remote_host.len()
+    );
+    assert!(
+        local_clone_destination.len() >= LOCAL_CLONE_DESTINATION_PAYLOAD_COMMAND_FLOOR,
+        "{} commands classified as LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS; the floor is \
+         {LOCAL_CLONE_DESTINATION_PAYLOAD_COMMAND_FLOOR}",
+        local_clone_destination.len()
     );
     assert!(
         scoped_target.is_disjoint(&persisted_opaque),
@@ -991,6 +1023,18 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         persisted_opaque.is_disjoint(&remote_host),
         "PERSISTED_OPAQUE_PAYLOAD_COMMANDS and REMOTE_HOST_PAYLOAD_COMMANDS overlap"
     );
+    assert!(
+        scoped_target.is_disjoint(&local_clone_destination),
+        "SCOPED_TARGET_PAYLOAD_COMMANDS and LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS overlap"
+    );
+    assert!(
+        persisted_opaque.is_disjoint(&local_clone_destination),
+        "PERSISTED_OPAQUE_PAYLOAD_COMMANDS and LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS overlap"
+    );
+    assert!(
+        remote_host.is_disjoint(&local_clone_destination),
+        "REMOTE_HOST_PAYLOAD_COMMANDS and LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS overlap"
+    );
 
     let classified: BTreeSet<String> = scoped_target
         .union(&persisted_opaque)
@@ -998,12 +1042,15 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         .collect::<BTreeSet<String>>()
         .union(&remote_host)
         .cloned()
+        .collect::<BTreeSet<String>>()
+        .union(&local_clone_destination)
+        .cloned()
         .collect();
     assert_eq!(
         payload_carrying, classified,
         "a command now carries a path-bearing payload without being classified as \
-         SCOPED_TARGET_PAYLOAD_COMMANDS, PERSISTED_OPAQUE_PAYLOAD_COMMANDS or \
-         REMOTE_HOST_PAYLOAD_COMMANDS"
+         SCOPED_TARGET_PAYLOAD_COMMANDS, PERSISTED_OPAQUE_PAYLOAD_COMMANDS, \
+         REMOTE_HOST_PAYLOAD_COMMANDS or LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS"
     );
 
     let dispatched = dispatched_commands(&universe);
@@ -1028,6 +1075,89 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
              repository-grant chokepoint; it is scoped by the SSH trust anchor instead"
         );
     }
+    for name in &local_clone_destination {
+        assert!(
+            !dispatched.contains(name),
+            "{name} carries a local-clone-destination payload and must not be dispatched \
+             through the repository-grant chokepoint; it is scoped by the consent-and-overlap \
+             gate instead"
+        );
+    }
+}
+
+// see NGG-346 (G6): history_call_names only walks the given block, so the
+// command's own body cannot prove the gate inside LocalCloneRegistry::start
+// runs; this locates that method's real body in src/local_clone.rs and
+// inspects it directly, the same pattern admitted_history_status_preserves_
+// the_capability_inside_read_dispatch uses for HistoryAdmission::checkpoint.
+fn find_impl_fn<'a>(source: &'a File, self_type: &str, method: &str) -> &'a syn::ImplItemFn {
+    let methods: Vec<&syn::ImplItemFn> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item) if self_type_name(item).as_deref() == Some(self_type) => {
+                Some(item)
+            }
+            _ => None,
+        })
+        .flat_map(|item| item.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(function) if function.sig.ident == method => Some(function),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        methods.len(),
+        1,
+        "expected exactly one impl {self_type} {{ fn {method} }} in {LOCAL_CLONE_SOURCE}"
+    );
+    methods[0]
+}
+
+#[test]
+fn start_local_clone_routes_through_the_consent_and_overlap_gate() {
+    let universe = universe();
+    let source = parse(LOCAL_CLONE_SOURCE);
+
+    let (_, command_block) = &universe.commands[START_LOCAL_CLONE_COMMAND];
+    let command_calls = history_call_names(command_block);
+    assert!(
+        command_calls.contains(LOCAL_CLONE_CONFIRM_DIALOG_CALL),
+        "{START_LOCAL_CLONE_COMMAND} must call {LOCAL_CLONE_CONFIRM_DIALOG_CALL} so a decision \
+         can only come from the OS-native dialog, never a bare IPC payload value"
+    );
+    assert!(
+        command_calls.contains(LOCAL_CLONE_START_METHOD),
+        "{START_LOCAL_CLONE_COMMAND} must reach {LOCAL_CLONE_REGISTRY_TYPE}::\
+         {LOCAL_CLONE_START_METHOD}"
+    );
+
+    let gate = find_impl_fn(&source, LOCAL_CLONE_REGISTRY_TYPE, LOCAL_CLONE_START_METHOD);
+    let takes_consent = gate.sig.inputs.iter().any(|input| match input {
+        FnArg::Typed(typed) => {
+            let named = matches!(typed.pat.as_ref(), Pat::Ident(pattern) if pattern.ident == LOCAL_CLONE_CONSENT_PARAMETER);
+            let typed_consent = type_last_segment(&typed.ty).as_deref() == Some(LOCAL_CLONE_CONSENT_TYPE);
+            named && typed_consent
+        }
+        FnArg::Receiver(_) => false,
+    });
+    assert!(
+        takes_consent,
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must take an explicit typed \
+         {LOCAL_CLONE_CONSENT_TYPE} parameter named {LOCAL_CLONE_CONSENT_PARAMETER}"
+    );
+
+    let gate_calls = history_call_names(&gate.block);
+    assert!(
+        gate_calls.contains(LOCAL_CLONE_CONSENT_DECLINED_CALL),
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must refuse with \
+         {LOCAL_CLONE_CONSENT_DECLINED_CALL} when consent was not granted"
+    );
+    assert!(
+        gate_calls.contains(LOCAL_CLONE_OVERLAP_CHECK_CALL),
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must call \
+         {LOCAL_CLONE_OVERLAP_CHECK_CALL} before starting the clone job"
+    );
 }
 
 #[test]

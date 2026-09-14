@@ -27,6 +27,7 @@ pub const MAX_ACTIVE_CLONE_JOBS_PER_SESSION: usize = 2;
 // Bounds replay-protection state for retired jobs; see NGG-285 (B1).
 pub const MAX_RETIRED_CLONE_JOB_IDS: usize = 64;
 pub const REMOTE_CLONE_PROGRESS_EVENT: &str = "remote-clone-progress-event";
+pub const LOCAL_CLONE_PROGRESS_EVENT: &str = "local-clone-progress-event";
 
 const SSH_SCHEME: &str = "ssh://";
 const HTTPS_SCHEME: &str = "https://";
@@ -61,6 +62,16 @@ fn invalid_frame() -> Error {
     refusal(RemoteCloneRefusal::InvalidFrame)
 }
 
+pub fn unknown_clone_job() -> Error {
+    refusal(RemoteCloneRefusal::UnknownJob)
+}
+
+// see NGG-346: refused when the OS-native confirmation dialog is declined
+// or dismissed instead of accepted.
+pub fn consent_declined() -> Error {
+    refusal(RemoteCloneRefusal::ConsentDeclined)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteCloneFailureCode {
@@ -73,6 +84,8 @@ pub enum RemoteCloneFailureCode {
     StageRegressed,
     JobCapacity,
     TerminalAlreadyDelivered,
+    UnknownJob,
+    ConsentDeclined,
 }
 
 impl From<RemoteCloneRefusal> for RemoteCloneFailureCode {
@@ -87,6 +100,8 @@ impl From<RemoteCloneRefusal> for RemoteCloneFailureCode {
             RemoteCloneRefusal::StageRegressed => Self::StageRegressed,
             RemoteCloneRefusal::JobCapacity => Self::JobCapacity,
             RemoteCloneRefusal::TerminalAlreadyDelivered => Self::TerminalAlreadyDelivered,
+            RemoteCloneRefusal::UnknownJob => Self::UnknownJob,
+            RemoteCloneRefusal::ConsentDeclined => Self::ConsentDeclined,
         }
     }
 }
@@ -462,6 +477,14 @@ pub struct CloneCancelOutcome {
     #[specta(type = String)]
     pub job_id: RemoteCloneJobId,
     pub accepted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalCloneProgressEvent {
+    #[specta(type = String)]
+    pub job_id: RemoteCloneJobId,
+    pub update: CloneJobUpdate,
 }
 
 #[repr(u8)]

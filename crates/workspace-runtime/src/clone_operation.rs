@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,11 @@ const CLONE_JOB_THREAD_UNAVAILABLE: &str = "clone job thread failed to start";
 const CLONE_JOB_THREAD_NAME: &str = "gitvane-clone-job";
 const TERMINAL_PUBLISH_ATTEMPTS: u32 = 5;
 const TERMINAL_PUBLISH_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+const CLONE_JOB_THREAD_PANICKED_DURING_SHUTDOWN: &str =
+    "clone job thread panicked during shutdown join";
+// see NGG-346 (G8): total shutdown join budget, not per-job, so quitting
+// with several active clone jobs cannot block exit for multiples of this.
+const CLONE_JOB_SHUTDOWN_JOIN_BUDGET: Duration = Duration::from_secs(5);
 
 fn transport(reason: &'static str) -> Error {
     Error::RemoteTransport { reason }
@@ -65,6 +71,7 @@ struct ActiveCloneJob {
 #[derive(Default)]
 pub struct CloneJobRegistry {
     jobs: Mutex<BTreeMap<RemoteCloneJobId, ActiveCloneJob>>,
+    threads: Mutex<HashMap<RemoteCloneJobId, JoinHandle<()>>>,
 }
 
 impl CloneJobRegistry {
@@ -96,10 +103,23 @@ impl CloneJobRegistry {
         }
         let registry = Arc::clone(self);
         let thread_job_id = job_id.clone();
-        let spawned = std::thread::Builder::new()
-            .name(CLONE_JOB_THREAD_NAME.to_owned())
-            .spawn(move || run_clone_job(process, thread_job_id, publisher, registry));
-        if spawned.is_err() {
+        // see NGG-346 (G5): the threads lock is held across spawn and
+        // insert so the worker's own finish() cannot remove a not-yet-
+        // inserted handle; it blocks on this lock until the insert lands.
+        let spawn_failed = {
+            let mut threads = lock(&self.threads)?;
+            let spawned = std::thread::Builder::new()
+                .name(CLONE_JOB_THREAD_NAME.to_owned())
+                .spawn(move || run_clone_job(process, thread_job_id, publisher, registry));
+            match spawned {
+                Ok(handle) => {
+                    threads.insert(job_id.clone(), handle);
+                    false
+                }
+                Err(_) => true,
+            }
+        };
+        if spawn_failed {
             self.finish(&job_id);
             return Err(transport(CLONE_JOB_THREAD_UNAVAILABLE));
         }
@@ -124,8 +144,40 @@ impl CloneJobRegistry {
         }
     }
 
+    // see NGG-346 (G8): waits at most CLONE_JOB_SHUTDOWN_JOIN_BUDGET in
+    // total; a joiner still running past the budget is abandoned to the
+    // process exit that follows this call, never blocking it further.
+    pub fn cancel_all_and_join(&self) {
+        self.cancel_all();
+        let handles: Vec<JoinHandle<()>> =
+            std::mem::take(&mut *cleanup_lock(&self.threads)).into_values().collect();
+        if handles.is_empty() {
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let joiner =
+            std::thread::Builder::new().name(CLONE_JOB_THREAD_NAME.to_owned()).spawn(move || {
+                for handle in handles {
+                    if handle.join().is_err() {
+                        eprintln!("{CLONE_JOB_THREAD_PANICKED_DURING_SHUTDOWN}");
+                    }
+                }
+                let _ = sender.send(());
+            });
+        if joiner.is_err() {
+            eprintln!("{CLONE_JOB_THREAD_PANICKED_DURING_SHUTDOWN}");
+            return;
+        }
+        let _ = receiver.recv_timeout(CLONE_JOB_SHUTDOWN_JOIN_BUDGET);
+    }
+
+    pub fn active_job_count(&self) -> usize {
+        cleanup_lock(&self.jobs).len()
+    }
+
     fn finish(&self, job_id: &RemoteCloneJobId) {
         cleanup_lock(&self.jobs).remove(job_id);
+        cleanup_lock(&self.threads).remove(job_id);
     }
 }
 

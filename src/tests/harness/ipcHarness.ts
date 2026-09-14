@@ -182,6 +182,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   remoteHostSpecs: notFixtured('remoteHostSpecs'),
   startRemoteClone: notFixtured('startRemoteClone'),
   cancelRemoteClone: notFixtured('cancelRemoteClone'),
+  startLocalClone: notFixtured('startLocalClone'),
+  cancelLocalClone: notFixtured('cancelLocalClone'),
   prepareRemoteDeploymentConsent: notFixtured('prepareRemoteDeploymentConsent'),
   grantRemoteDeploymentConsent: notFixtured('grantRemoteDeploymentConsent'),
   revokeRemoteDeploymentConsent: notFixtured('revokeRemoteDeploymentConsent'),

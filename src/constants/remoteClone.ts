@@ -80,6 +80,8 @@ export const REMOTE_CLONE_REFUSAL_COPY: Record<RemoteCloneFailureCode, string> =
   stageRegressed: 'Lost track of clone progress; the connection may be unstable.',
   jobCapacity: 'Too many clones are already running on this connection.',
   terminalAlreadyDelivered: 'This clone has already finished.',
+  unknownJob: 'The clone job was not found on the remote host.',
+  consentDeclined: 'The local access permission was declined.',
 }
 
 // see NGG-62 precedent (remoteConnect.ts): an unmapped or absent code must

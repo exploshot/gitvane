@@ -18,4 +18,8 @@ pub enum RemoteCloneRefusal {
     JobCapacity,
     #[error("clone job already delivered its terminal update")]
     TerminalAlreadyDelivered,
+    #[error("clone job id was not found")]
+    UnknownJob,
+    #[error("local clone destination was not confirmed by the user")]
+    ConsentDeclined,
 }

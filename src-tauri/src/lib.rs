@@ -6,6 +6,7 @@ pub mod ipc;
 pub mod issue_tracker_commands;
 #[cfg(target_os = "linux")]
 pub mod linux_display;
+pub mod local_clone;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
@@ -168,6 +169,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_connections::remote_host_specs,
             remote_connections::start_remote_clone,
             remote_connections::cancel_remote_clone,
+            local_clone::start_local_clone,
+            local_clone::cancel_local_clone,
             remote_consent::prepare_remote_deployment_consent,
             remote_consent::grant_remote_deployment_consent,
             remote_consent::revoke_remote_deployment_consent,
@@ -180,6 +183,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_connect::RemoteConnectFailure>()
         .typ::<shared_types::remote_clone::RemoteCloneFailure>()
         .typ::<shared_types::remote_clone::CloneProgressFrame>()
+        .typ::<shared_types::remote_clone::LocalCloneProgressEvent>()
         .typ::<remote_connections::workers::RemoteWorkerOutputEvent>()
         .typ::<shared_types::remote_consent::RemoteDeploymentTarget>()
         .typ::<shared_types::remote_consent::RemoteDeploymentConsentRequest>()

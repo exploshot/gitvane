@@ -62,6 +62,7 @@ const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
     "remote window registry state is already managed";
 const DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED: &str =
     "remote deployment consent service state is already managed";
+const LOCAL_CLONE_REGISTRY_ALREADY_MANAGED: &str = "local clone registry state is already managed";
 // see NGG-269: the artifact verifier refuses a `..` component.
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root has no parent";
@@ -264,6 +265,13 @@ fn main() {
                     detail: SQL_STORE_ALREADY_MANAGED.to_string(),
                 }));
             }
+            let local_clone_managed =
+                app.manage(Arc::new(ngg::local_clone::LocalCloneRegistry::new()));
+            if !local_clone_managed {
+                return Err(Box::new(shared_errors::Error::Ipc {
+                    detail: LOCAL_CLONE_REGISTRY_ALREADY_MANAGED.to_string(),
+                }));
+            }
             Ok(())
         });
 
@@ -366,6 +374,9 @@ fn main() {
                 if let Err(error) = tauri::async_runtime::block_on(service.shutdown()) {
                     eprintln!("{REMOTE_CONNECTION_SHUTDOWN_FAILED}: {error}");
                 }
+            }
+            if let Some(registry) = app.try_state::<Arc<ngg::local_clone::LocalCloneRegistry>>() {
+                registry.cancel_all_and_join();
             }
         }
         _ => {}

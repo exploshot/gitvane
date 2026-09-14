@@ -1,4 +1,4 @@
-use diesel::dsl::{not, InnerJoinQuerySource};
+use diesel::dsl::{count_star, not, InnerJoinQuerySource};
 use diesel::expression::BoxableExpression;
 use diesel::prelude::*;
 use diesel::sql_types::Bool;
@@ -21,6 +21,7 @@ use crate::sql::tables::PULL_REQUEST_TABLE;
 use crate::sql::types::RecordId;
 
 const LIST_OPERATION: &str = "pull_request_filter_list";
+const COUNT_OPERATION: &str = "pull_request_filter_count";
 const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encoded";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
 
@@ -46,6 +47,12 @@ enum GroupKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPrViewMatches {
     pub pull_requests: Vec<PullRequestRecord>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedPrViewMatchCount {
+    pub matched: i64,
     pub truncated: bool,
 }
 
@@ -91,6 +98,34 @@ impl PrQueryRepository {
         }
 
         Ok(SavedPrViewMatches { pull_requests, truncated })
+    }
+
+    pub(crate) fn count_matching_scoped(
+        conn: &mut SqliteConnection,
+        scope: Option<&RecordId>,
+        filter: &PrQuery,
+    ) -> Result<SavedPrViewMatchCount> {
+        filter.validated()?;
+        let predicate = translate(filter)?;
+        let mut query = pull_request_dsl::pull_request
+            .inner_join(provider_repository_dsl::provider_repository)
+            .filter(predicate)
+            .into_boxed();
+
+        if let Some(account_id) = scope {
+            query =
+                query.filter(provider_repository_dsl::provider_account_id.eq(account_id.as_str()));
+        }
+
+        let total: i64 = query
+            .select(count_star())
+            .get_result(conn)
+            .map_err(|error| map_backend_error(COUNT_OPERATION, PULL_REQUEST_TABLE, error))?;
+
+        Ok(SavedPrViewMatchCount {
+            matched: total.min(PULL_REQUEST_LIST_LIMIT),
+            truncated: total > PULL_REQUEST_LIST_LIMIT,
+        })
     }
 }
 

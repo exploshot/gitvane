@@ -10,6 +10,27 @@ pub enum IpcRefusal {
     SubtreeMutation { reason: IpcSubtreeMutationRefusal },
     SubtreeTrailer { reason: IpcSubtreeTrailerRefusal },
     Worktree { reason: IpcWorktreeRefusal },
+    SavedPrView { reason: IpcSavedPrViewRefusal },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcSavedPrViewRefusal {
+    NotOwnedByAccount,
+    DuplicateInOrder,
+    OrderIncomplete,
+}
+
+impl From<&shared_errors::SavedPrViewRejection> for IpcSavedPrViewRefusal {
+    fn from(reason: &shared_errors::SavedPrViewRejection) -> Self {
+        match reason {
+            shared_errors::SavedPrViewRejection::NotOwnedByAccount { .. } => {
+                Self::NotOwnedByAccount
+            }
+            shared_errors::SavedPrViewRejection::DuplicateInOrder { .. } => Self::DuplicateInOrder,
+            shared_errors::SavedPrViewRejection::OrderIncomplete { .. } => Self::OrderIncomplete,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -166,6 +187,9 @@ pub enum IpcWorktreeRefusal {
 
 pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::SavedPrView { reason } => {
+            Some(IpcRefusal::SavedPrView { reason: reason.into() })
+        }
         shared_errors::Error::StashMutationRefused { reason, .. } => {
             Some(IpcRefusal::Stash { reason: reason.into() })
         }

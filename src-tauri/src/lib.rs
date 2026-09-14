@@ -14,6 +14,7 @@ pub mod remote_connections;
 pub mod remote_consent;
 pub mod repository_watch;
 pub mod review_draft_commands;
+pub mod saved_pr_view_commands;
 
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
@@ -44,6 +45,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             pull_request_commands::sync_pull_requests,
             pull_request_commands::list_cached_pull_requests,
             pull_request_commands::get_pull_request_details,
+            saved_pr_view_commands::list_saved_pr_views,
+            saved_pr_view_commands::upsert_saved_pr_view,
+            saved_pr_view_commands::delete_saved_pr_view,
+            saved_pr_view_commands::reorder_saved_pr_views,
+            saved_pr_view_commands::preview_saved_pr_view_matches,
             review_draft_commands::save_review_draft,
             review_draft_commands::delete_draft_comment,
             review_draft_commands::discard_review_draft,

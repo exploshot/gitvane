@@ -1,5 +1,7 @@
+use std::collections::BTreeSet;
+
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, SavedPrViewRejection};
 
 use crate::sql::db_models::{DbNewSavedPrView, DbSavedPrView};
 use crate::sql::error::{bounded_value, map_backend_error};
@@ -11,7 +13,11 @@ use crate::sql::types::RecordId;
 const UPSERT_OPERATION: &str = "saved_pr_view_upsert";
 const LIST_OPERATION: &str = "saved_pr_view_list";
 const FIND_OPERATION: &str = "saved_pr_view_find";
+const DELETE_OPERATION: &str = "saved_pr_view_delete";
+const REORDER_OPERATION: &str = "saved_pr_view_reorder";
 const KEY_OWNED_ELSEWHERE: &str = "saved view name is already recorded against another record";
+const ORDER_POSITION_UNREPRESENTABLE: &str = "saved view order position exceeds the stored column";
+const OWNED_COUNT_UNREPRESENTABLE: &str = "saved view ownership count is unrepresentable as usize";
 
 pub(crate) struct SavedPrViewRepository;
 
@@ -91,17 +97,127 @@ impl SavedPrViewRepository {
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
 
-        let mut views = Vec::with_capacity(rows.len());
-        let mut rejected = Vec::new();
-        for row in rows {
-            let identifier = row.id.to_string();
-            let name = row.name.clone();
-            match row.into_record() {
-                Ok(record) => views.push(record),
-                Err(error) => rejected.push(SavedPrViewFailure { id: identifier, name, error }),
+        Ok(collect(rows))
+    }
+
+    pub(crate) fn load_owned(
+        conn: &mut SqliteConnection,
+        account_id: &RecordId,
+    ) -> Result<SavedPrViewLoad> {
+        use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+        let rows: Vec<DbSavedPrView> = saved_pr_view_dsl::saved_pr_view
+            .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
+            .select(DbSavedPrView::as_select())
+            .order(saved_pr_view_dsl::sort_order.asc())
+            .then_order_by(saved_pr_view_dsl::id.asc())
+            .limit(SAVED_PR_VIEW_LIST_LIMIT)
+            .load(conn)
+            .map_err(|error| map_backend_error(LIST_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+
+        Ok(collect(rows))
+    }
+
+    pub(crate) fn owned_elsewhere(
+        conn: &mut SqliteConnection,
+        account_id: &RecordId,
+        id: &RecordId,
+    ) -> Result<bool> {
+        use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+        let owner: Option<Option<RecordId>> = saved_pr_view_dsl::saved_pr_view
+            .filter(saved_pr_view_dsl::id.eq(id.as_str()))
+            .filter(
+                saved_pr_view_dsl::provider_account_id
+                    .ne(account_id.as_str())
+                    .or(saved_pr_view_dsl::provider_account_id.is_null()),
+            )
+            .select(saved_pr_view_dsl::provider_account_id)
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(FIND_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+
+        Ok(owner.is_some())
+    }
+
+    pub(crate) fn delete_owned(
+        conn: &mut SqliteConnection,
+        account_id: &RecordId,
+        id: &RecordId,
+    ) -> Result<()> {
+        use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+        let deleted = diesel::delete(
+            saved_pr_view_dsl::saved_pr_view
+                .filter(saved_pr_view_dsl::id.eq(id.as_str()))
+                .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str())),
+        )
+        .execute(conn)
+        .map_err(|error| map_backend_error(DELETE_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+
+        if deleted == 0 {
+            return Err(not_owned(id));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reorder_owned(
+        conn: &mut SqliteConnection,
+        account_id: &RecordId,
+        ordered_ids: &[RecordId],
+        updated_at: i64,
+    ) -> Result<()> {
+        use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+        let mut distinct = BTreeSet::new();
+        for candidate in ordered_ids {
+            if !distinct.insert(candidate.clone()) {
+                return Err(Error::SavedPrView {
+                    reason: SavedPrViewRejection::DuplicateInOrder {
+                        view_id: candidate.as_str().to_string(),
+                    },
+                });
             }
         }
-        Ok(SavedPrViewLoad { views, rejected })
+
+        let owned: i64 = saved_pr_view_dsl::saved_pr_view
+            .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
+            .count()
+            .get_result(conn)
+            .map_err(|error| map_backend_error(REORDER_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+        let owned = usize::try_from(owned)
+            .map_err(|_| Error::Validation { reason: OWNED_COUNT_UNREPRESENTABLE.to_string() })?;
+
+        if ordered_ids.len() != owned {
+            return Err(Error::SavedPrView {
+                reason: SavedPrViewRejection::OrderIncomplete {
+                    requested: ordered_ids.len(),
+                    owned,
+                },
+            });
+        }
+
+        for (position, candidate) in ordered_ids.iter().enumerate() {
+            let sort_order = i32::try_from(position).map_err(|_| Error::Validation {
+                reason: ORDER_POSITION_UNREPRESENTABLE.to_string(),
+            })?;
+            let updated = diesel::update(
+                saved_pr_view_dsl::saved_pr_view
+                    .filter(saved_pr_view_dsl::id.eq(candidate.as_str()))
+                    .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str())),
+            )
+            .set((
+                saved_pr_view_dsl::sort_order.eq(sort_order),
+                saved_pr_view_dsl::updated_at.eq(updated_at),
+            ))
+            .execute(conn)
+            .map_err(|error| map_backend_error(REORDER_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+
+            if updated != 1 {
+                return Err(not_owned(candidate));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn find(
@@ -152,5 +268,25 @@ impl SavedPrViewRepository {
             Some(found) => found.into_record_allowing_unsupported().map(Some),
             None => Ok(None),
         }
+    }
+}
+
+fn collect(rows: Vec<DbSavedPrView>) -> SavedPrViewLoad {
+    let mut views = Vec::with_capacity(rows.len());
+    let mut rejected = Vec::new();
+    for row in rows {
+        let identifier = row.id.to_string();
+        let name = row.name.clone();
+        match row.into_record() {
+            Ok(record) => views.push(record),
+            Err(error) => rejected.push(SavedPrViewFailure { id: identifier, name, error }),
+        }
+    }
+    SavedPrViewLoad { views, rejected }
+}
+
+fn not_owned(id: &RecordId) -> Error {
+    Error::SavedPrView {
+        reason: SavedPrViewRejection::NotOwnedByAccount { view_id: id.as_str().to_string() },
     }
 }

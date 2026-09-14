@@ -28,7 +28,7 @@ use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
-use crate::sql::repositories::pr_query::SavedPrViewMatches;
+use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
@@ -380,6 +380,54 @@ impl SqlStore {
 
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
         self.call(move |connection| store::upsert_saved_pr_view(connection, &record)).await
+    }
+
+    pub async fn upsert_saved_pr_view_for_account(
+        &self,
+        account_id: RecordId,
+        record: SavedPrViewRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::upsert_saved_pr_view_for_account(connection, &account_id, &record)
+        })
+        .await
+    }
+
+    pub async fn delete_saved_pr_view(&self, account_id: RecordId, id: RecordId) -> Result<()> {
+        self.call(move |connection| store::delete_saved_pr_view(connection, &account_id, &id)).await
+    }
+
+    pub async fn reorder_saved_pr_views(
+        &self,
+        account_id: RecordId,
+        ordered_ids: Vec<RecordId>,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::reorder_saved_pr_views(connection, &account_id, &ordered_ids, updated_at)
+        })
+        .await
+    }
+
+    pub async fn load_saved_pr_views_owned_by_account(
+        &self,
+        account_id: RecordId,
+    ) -> Result<SavedPrViewLoad> {
+        self.call(move |connection| {
+            store::load_saved_pr_views_owned_by_account(connection, &account_id)
+        })
+        .await
+    }
+
+    pub async fn count_pull_requests_matching_filter_for_account(
+        &self,
+        account_id: RecordId,
+        filter: PrQuery,
+    ) -> Result<SavedPrViewMatchCount> {
+        self.call(move |connection| {
+            store::count_pull_requests_matching_filter_for_account(connection, &account_id, &filter)
+        })
+        .await
     }
 
     pub async fn load_saved_pr_views(&self) -> Result<SavedPrViewLoad> {

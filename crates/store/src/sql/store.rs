@@ -1,5 +1,5 @@
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::PrQuery;
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
@@ -13,7 +13,9 @@ use crate::sql::records::{
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
-use crate::sql::repositories::pr_query::{PrQueryRepository, SavedPrViewMatches};
+use crate::sql::repositories::pr_query::{
+    PrQueryRepository, SavedPrViewMatchCount, SavedPrViewMatches,
+};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
@@ -45,6 +47,8 @@ const RELOCATE_DRAFT_COMMENT_OPERATION: &str = "store_relocate_draft_comment";
 const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
 const SEED_DEFAULT_PRESETS_OPERATION: &str = "store_seed_default_presets";
 const SAVED_PR_VIEW_NOT_FOUND: &str = "saved pr view was not found";
+const DELETE_SAVED_PR_VIEW_OPERATION: &str = "store_delete_saved_pr_view";
+const REORDER_SAVED_PR_VIEWS_OPERATION: &str = "store_reorder_saved_pr_views";
 
 pub fn upsert_repository(
     connection: &mut SqliteConnection,
@@ -388,6 +392,74 @@ pub fn upsert_saved_pr_view(
             Ok(())
         }),
     )
+}
+
+pub fn upsert_saved_pr_view_for_account(
+    connection: &mut SqliteConnection,
+    account_id: &RecordId,
+    record: &SavedPrViewRecord,
+) -> Result<()> {
+    unwrap_transaction(
+        UPSERT_SAVED_PR_VIEW_OPERATION,
+        SAVED_PR_VIEW_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            if SavedPrViewRepository::owned_elsewhere(connection, account_id, &record.id)? {
+                return Err(SqlTransactionError::Domain(Error::SavedPrView {
+                    reason: SavedPrViewRejection::NotOwnedByAccount {
+                        view_id: record.id.as_str().to_string(),
+                    },
+                }));
+            }
+            SavedPrViewRepository::upsert(connection, record)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn delete_saved_pr_view(
+    connection: &mut SqliteConnection,
+    account_id: &RecordId,
+    id: &RecordId,
+) -> Result<()> {
+    unwrap_transaction(
+        DELETE_SAVED_PR_VIEW_OPERATION,
+        SAVED_PR_VIEW_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            SavedPrViewRepository::delete_owned(connection, account_id, id)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn reorder_saved_pr_views(
+    connection: &mut SqliteConnection,
+    account_id: &RecordId,
+    ordered_ids: &[RecordId],
+    updated_at: i64,
+) -> Result<()> {
+    unwrap_transaction(
+        REORDER_SAVED_PR_VIEWS_OPERATION,
+        SAVED_PR_VIEW_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            SavedPrViewRepository::reorder_owned(connection, account_id, ordered_ids, updated_at)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn load_saved_pr_views_owned_by_account(
+    connection: &mut SqliteConnection,
+    account_id: &RecordId,
+) -> Result<SavedPrViewLoad> {
+    SavedPrViewRepository::load_owned(connection, account_id)
+}
+
+pub fn count_pull_requests_matching_filter_for_account(
+    connection: &mut SqliteConnection,
+    account_id: &RecordId,
+    filter: &PrQuery,
+) -> Result<SavedPrViewMatchCount> {
+    PrQueryRepository::count_matching_scoped(connection, Some(account_id), filter)
 }
 
 pub fn load_saved_pr_views(connection: &mut SqliteConnection) -> Result<SavedPrViewLoad> {

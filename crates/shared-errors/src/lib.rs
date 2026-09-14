@@ -3,6 +3,7 @@ pub mod remote_clone;
 pub mod remote_protocol;
 pub mod repository_configuration;
 pub mod review_anchor;
+pub mod saved_pr_view;
 pub mod stack;
 pub mod stash;
 pub mod submodule;
@@ -13,6 +14,7 @@ pub use remote_clone::RemoteCloneRefusal;
 pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
+pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
 pub use stash::StashMutationRefusal;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
@@ -266,6 +268,9 @@ pub enum Error {
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
+
+    #[error("saved pull request view refused: {reason}")]
+    SavedPrView { reason: SavedPrViewRejection },
 
     #[error("repository configuration rejected: {reason}")]
     RepositoryConfiguration { reason: RepositoryConfigurationRejection },

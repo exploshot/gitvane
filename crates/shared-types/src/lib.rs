@@ -40,6 +40,7 @@ pub mod provider;
 mod pull;
 pub mod pull_request_ipc;
 pub mod review_draft_ipc;
+pub mod saved_pr_view_ipc;
 
 pub use pr_query::{
     PrQuery, PrQueryState, PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH,
@@ -55,6 +56,10 @@ pub use review_draft_ipc::{
     AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
     ReviewDraftVerdictDto, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+};
+pub use saved_pr_view_ipc::{
+    SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
+    SavedPrViewRejectionDto, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
 };
 pub mod recovery;
 

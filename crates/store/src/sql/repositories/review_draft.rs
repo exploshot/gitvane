@@ -13,6 +13,7 @@ const LIST_OPERATION: &str = "review_draft_list";
 const FIND_OPERATION: &str = "review_draft_find";
 const HEAD_CONFLICT: &str =
     "review draft head may only advance through the pull request head reconcile path";
+const STATE_CONFLICT: &str = "review draft is not in the expected state for this transition";
 
 pub(crate) struct ReviewDraftRepository;
 
@@ -51,6 +52,29 @@ impl ReviewDraftRepository {
             .values(DbNewReviewDraft::from_record(record))
             .execute(conn)
             .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_DRAFT_TABLE, error))?;
+        Ok(())
+    }
+
+    pub(crate) fn transition_state(
+        conn: &mut SqliteConnection,
+        id: &RecordId,
+        expected: ReviewDraftState,
+        next: ReviewDraftState,
+        updated_at: i64,
+    ) -> Result<()> {
+        use crate::sql::schema::review_draft::dsl as review_draft_dsl;
+
+        let updated = diesel::update(
+            review_draft_dsl::review_draft
+                .filter(review_draft_dsl::id.eq(id))
+                .filter(review_draft_dsl::state.eq(expected)),
+        )
+        .set((review_draft_dsl::state.eq(next), review_draft_dsl::updated_at.eq(updated_at)))
+        .execute(conn)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_DRAFT_TABLE, error))?;
+        if updated == 0 {
+            return Err(Error::Validation { reason: format!("{STATE_CONFLICT}: {id}") });
+        }
         Ok(())
     }
 

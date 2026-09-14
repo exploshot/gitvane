@@ -1,0 +1,737 @@
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use reqwest::header::HeaderMap;
+use reqwest::{Method, Request, StatusCode};
+use serde_json::{json, Value};
+
+use super::*;
+
+use crate::error::IpcErrorCode;
+use crate::review_draft_commands::{
+    apply_review_draft_anchors, delete_draft_comment_impl, discard_review_draft_impl,
+    plan_review_draft_anchors, save_review_draft_impl, submit_review_draft_impl,
+    AnchorReconciliationPlan,
+};
+use providers::transport::diagnostics::ConnectionFailure;
+use providers::transport::{HttpResponse, ResponseFuture, TransportFault, TransportResult};
+use shared_types::review_draft_ipc::{
+    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto, ReviewDraftDto,
+    ReviewDraftStateDto, ReviewDraftVerdictDto, SubmitReviewDraftRequest,
+};
+use store::{RecordId, SqlStore};
+
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const FIXTURE_TOKEN: &str = "fixture-token-never-live";
+const BASE_TIMESTAMP: i64 = 1_700_000_000;
+const CREATED: &str = "2026-09-06T12:00:00Z";
+const TWO_COMMENTS: usize = 2;
+const THREE_COMMENTS: usize = 3;
+const MOVED_LINE_COUNT: i32 = 6;
+const MOVED_LINE_SHIFT: i64 = 2;
+const TARGET_LINE: &str = "    let three = 3;";
+const UNCHANGED_PATH: &str = "unchanged.txt";
+const MOVED_PATH: &str = "moved.txt";
+const DELETED_PATH: &str = "deleted.txt";
+
+struct TestClock(AtomicI64);
+
+impl TestClock {
+    fn new(start: i64) -> Self {
+        Self(AtomicI64::new(start))
+    }
+}
+
+impl Clock for TestClock {
+    fn unix_seconds(&self) -> shared_errors::Result<i64> {
+        Ok(self.0.fetch_add(1, Ordering::SeqCst))
+    }
+}
+
+struct ScriptedTransport {
+    replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl ScriptedTransport {
+    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+}
+
+impl HttpTransport for ScriptedTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+fn response(value: Value) -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&value).unwrap(),
+    })
+}
+
+fn github_repository() -> Value {
+    json!({"id":42,"full_name":"group/project","fork":false,"default_branch":"main",
+        "permissions":{"pull":true,"push":false,"admin":false},
+        "html_url":"https://github.com/group/project"})
+}
+
+fn github_pull() -> Value {
+    json!({"id":900,"number":7,"title":"Review","body":"body","state":"open","draft":false,
+        "user":{"login":"author"},"head":{"repo":{"id":99,"full_name":"fork/project"},"ref":"topic","sha":HEAD},
+        "base":{"repo":{"id":42,"full_name":"group/project"},"ref":"main","sha":BASE},
+        "html_url":"https://github.com/group/project/pull/7","created_at":CREATED,"updated_at":CREATED})
+}
+
+fn github_review() -> Value {
+    json!({"id":25,"user":{"login":"reviewer"},"state":"APPROVED","body":"looks good","commit_id":HEAD,"submitted_at":CREATED})
+}
+
+fn github_scope() -> identity::AccountScope {
+    let api = InstanceOrigin::parse("https://api.github.com").unwrap();
+    let web = InstanceOrigin::parse("https://github.com").unwrap();
+    let instance = identity::ProviderInstance::new(
+        identity::ProviderKind::GitHub,
+        identity::Deployment::Cloud,
+        api,
+        web,
+    );
+    identity::AccountScope::new(instance, identity::AccountId::new("12345").unwrap())
+}
+
+fn gitlab_scope() -> identity::AccountScope {
+    let api = InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap();
+    let web = InstanceOrigin::parse("https://gitlab.com").unwrap();
+    let instance = identity::ProviderInstance::new(
+        identity::ProviderKind::GitLab,
+        identity::Deployment::Cloud,
+        api,
+        web,
+    );
+    identity::AccountScope::new(instance, identity::AccountId::new("12345").unwrap())
+}
+
+fn fixture_client(scope: &identity::AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::default_for(scope.instance().kind()),
+        ApiToken::new(FIXTURE_TOKEN).unwrap(),
+    )
+    .unwrap();
+    ApiClient::new(credential, transport).unwrap()
+}
+
+async fn service_with_connection(
+    scope: &identity::AccountScope,
+    adapter: Adapter,
+    kind: ProviderKind,
+    deployment: ProviderDeployment,
+) -> (tempfile::TempDir, ProviderService) {
+    let directory = tempfile::tempdir().unwrap();
+    let database =
+        Arc::new(store::open_or_create(&directory.path().join("provider.redb")).unwrap());
+    let service = ProviderService::new(database).unwrap();
+    let account = ProviderAccount {
+        connection_id: scope.id(),
+        kind,
+        deployment,
+        account_id: scope.account().as_str().to_string(),
+        login: "fixture".to_string(),
+        api_origin: scope.instance().origin().canonical(),
+        web_origin: scope.instance().web_origin().canonical(),
+        server_version: None,
+    };
+    let connection = Arc::new(Connection::new(account, adapter, true));
+    service.state.lock().await.connections.insert(scope.id(), connection);
+    (directory, service)
+}
+
+struct SeedIds {
+    repository: RecordId,
+    pull_request: RecordId,
+}
+
+async fn seeded_store() -> (tempfile::TempDir, Arc<SqlStore>, SeedIds) {
+    let directory = tempfile::tempdir().unwrap();
+    let sql = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let repository_id = RecordId::generate().unwrap();
+    let worktree_id = RecordId::generate().unwrap();
+    let account_id = RecordId::generate().unwrap();
+    let provider_repository_id = RecordId::generate().unwrap();
+    let pull_request_id = RecordId::generate().unwrap();
+
+    sql.upsert_repository(store::RepositoryRecord {
+        id: repository_id.clone(),
+        canonical_git_dir: store::LocalDirectoryPath::parse("/workspace/ngg/.git").unwrap(),
+        display_name: "ngg".to_string(),
+        last_opened_at: BASE_TIMESTAMP,
+        pinned_rank: None,
+    })
+    .await
+    .unwrap();
+    sql.upsert_worktree(store::WorktreeRecord {
+        id: worktree_id,
+        repository_id: repository_id.clone(),
+        last_known_path: store::LocalDirectoryPath::parse("/workspace/ngg").unwrap(),
+        last_seen_at: BASE_TIMESTAMP,
+        presence: store::WorktreePresence::Present,
+    })
+    .await
+    .unwrap();
+    sql.upsert_provider_account(store::ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: "github.com".to_string(),
+        remote_account_id: "1".to_string(),
+        credential_reference: store::CredentialReference::parse("keychain:github.com/ngg").unwrap(),
+    })
+    .await
+    .unwrap();
+    sql.upsert_provider_repository(store::ProviderRepositoryRecord {
+        id: provider_repository_id.clone(),
+        provider_account_id: account_id,
+        remote_repository_id: "42".to_string(),
+        display_name: "group/project".to_string(),
+    })
+    .await
+    .unwrap();
+    let _ = sql
+        .upsert_pull_request(store::PullRequestRecord {
+            id: pull_request_id.clone(),
+            provider_repository_id,
+            remote_pull_request_id: "pr-7".to_string(),
+            number: 7,
+            title: "Review".to_string(),
+            state: store::PullRequestState::Open,
+            head_oid: store::CommitOid::parse(HEAD).unwrap(),
+            fetched_at: BASE_TIMESTAMP,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+        })
+        .await
+        .unwrap();
+    (directory, sql, SeedIds { repository: repository_id, pull_request: pull_request_id })
+}
+
+fn fresh_id() -> String {
+    RecordId::generate().unwrap().as_str().to_string()
+}
+
+fn comment_dto(
+    draft_id: &str,
+    path: &str,
+    side: shared_types::DiffSide,
+    line: i32,
+    anchor_head: &str,
+) -> DraftCommentDto {
+    DraftCommentDto {
+        id: fresh_id(),
+        review_draft_id: draft_id.to_string(),
+        path: path.to_string(),
+        side,
+        line_start: line,
+        line_end: line,
+        context_hash: "a".repeat(64),
+        body: "note".to_string(),
+        anchor_head_oid: anchor_head.to_string(),
+        anchor_state: AnchorStateDto::Fresh,
+        updated_at: BASE_TIMESTAMP,
+    }
+}
+
+fn draft_dto(
+    id: &str,
+    ids: &SeedIds,
+    head: &str,
+    state: ReviewDraftStateDto,
+    verdict: ReviewDraftVerdictDto,
+    comments: Vec<DraftCommentDto>,
+) -> ReviewDraftDto {
+    ReviewDraftDto {
+        id: id.to_string(),
+        pull_request_id: ids.pull_request.as_str().to_string(),
+        local_repository_id: ids.repository.as_str().to_string(),
+        worktree_id: None,
+        base_oid: BASE.to_string(),
+        head_oid: head.to_string(),
+        state,
+        verdict,
+        body: "review body".to_string(),
+        updated_at: BASE_TIMESTAMP,
+        comments,
+    }
+}
+
+fn provider_repository(connection_id: String) -> ProviderRepository {
+    ProviderRepository {
+        connection_id,
+        remote_id: "42".to_string(),
+        full_path: "group/project".to_string(),
+        web_url: "https://github.com/group/project".to_string(),
+        can_write: true,
+    }
+}
+
+fn stage_all(repo: &git2::Repository) {
+    let mut index = repo.index().unwrap();
+    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+    index.write().unwrap();
+}
+
+fn commit(repo: &git2::Repository, message: &str, parent: Option<git2::Oid>) -> git2::Oid {
+    let mut index = repo.index().unwrap();
+    let tree_oid = index.write_tree().unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
+    let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
+    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parents).unwrap()
+}
+
+fn base_lines() -> Vec<&'static str> {
+    vec![
+        "fn alpha() {",
+        "    let one = 1;",
+        "    let two = 2;",
+        TARGET_LINE,
+        "    let four = 4;",
+        "    let five = 5;",
+        "    let six = 6;",
+        "}",
+    ]
+}
+
+fn write_lines(directory: &Path, name: &str, lines: &[&str]) {
+    std::fs::write(directory.join(name), format!("{}\n", lines.join("\n"))).unwrap();
+}
+
+fn resolve_anchor_plan(
+    repo_path: &str,
+    plan: &AnchorReconciliationPlan,
+) -> Vec<shared_types::AnchorResolution> {
+    plan.stale_requests()
+        .iter()
+        .map(|request| {
+            let previous_source =
+                git_engine::read_blob_text_at(repo_path, &request.anchor_head_oid, &request.path)
+                    .unwrap()
+                    .unwrap();
+            let previous_text = git_engine::RevisionText::from_text(&previous_source).unwrap();
+            let next_text = git_engine::read_blob_text_at(repo_path, &plan.head_oid, &request.path)
+                .unwrap()
+                .map(|text| git_engine::RevisionText::from_text(&text).unwrap());
+            let anchor = git_engine::build_anchor(
+                &git_engine::AnchorRequest {
+                    file_path: &request.path,
+                    side: request.side,
+                    line_start: request.line_start,
+                    line_end: request.line_end,
+                    base_oid: &plan.base_oid,
+                    head_oid: &request.anchor_head_oid,
+                },
+                &previous_text,
+            )
+            .unwrap();
+            let transition = shared_types::HeadTransition {
+                previous_base_oid: plan.base_oid.clone(),
+                previous_head_oid: request.anchor_head_oid.clone(),
+                next_base_oid: plan.base_oid.clone(),
+                next_head_oid: plan.head_oid.clone(),
+                renames: Vec::new(),
+            };
+            git_engine::reconcile_anchor(&git_engine::AnchorReconciliationRequest {
+                anchor: &anchor,
+                transition: &transition,
+                previous: &previous_text,
+                next: next_text.as_ref(),
+            })
+            .unwrap()
+        })
+        .collect()
+}
+
+fn git_fixture() -> (tempfile::TempDir, String, String) {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(directory.path()).unwrap();
+    let lines = base_lines();
+    write_lines(directory.path(), UNCHANGED_PATH, &lines);
+    write_lines(directory.path(), MOVED_PATH, &lines);
+    write_lines(directory.path(), DELETED_PATH, &["only line", "second line"]);
+    stage_all(&repo);
+    let old = commit(&repo, "old", None);
+
+    let mut moved = vec!["use std::fmt;", ""];
+    moved.extend_from_slice(&lines);
+    write_lines(directory.path(), MOVED_PATH, &moved);
+    std::fs::remove_file(directory.path().join(DELETED_PATH)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.remove_path(Path::new(DELETED_PATH)).unwrap();
+    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+    index.write().unwrap();
+    let new = commit(&repo, "new", Some(old));
+    (directory, old.to_string(), new.to_string())
+}
+
+#[tokio::test]
+async fn save_review_draft_round_trips_comments_and_both_sides() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let comments = vec![
+        comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::Old, 4, HEAD),
+        comment_dto(&draft_id, "src/other.rs", shared_types::DiffSide::New, 9, HEAD),
+    ];
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Commented,
+        comments,
+    );
+
+    let returned = save_review_draft_impl(&sql, sent.clone()).await.unwrap();
+    assert_eq!(returned, sent);
+    assert_eq!(returned.comments.len(), TWO_COMMENTS);
+    assert!(returned.comments.iter().any(|c| c.side == shared_types::DiffSide::Old));
+    assert!(returned.comments.iter().any(|c| c.side == shared_types::DiffSide::New));
+    assert!(returned.comments.iter().all(|c| c.anchor_state == AnchorStateDto::Fresh));
+}
+
+#[tokio::test]
+async fn deleting_a_single_comment_reports_whether_a_row_matched() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let comments = vec![
+        comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 4, HEAD),
+        comment_dto(&draft_id, "src/other.rs", shared_types::DiffSide::New, 9, HEAD),
+    ];
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Commented,
+        comments,
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+    let record_id = RecordId::parse(&returned.id).unwrap();
+    let comment_id = returned.comments[0].id.clone();
+
+    assert!(delete_draft_comment_impl(&sql, comment_id.clone()).await.unwrap());
+    assert_eq!(sql.list_draft_comments(record_id.clone()).await.unwrap().len(), TWO_COMMENTS - 1);
+    assert!(!delete_draft_comment_impl(&sql, comment_id).await.unwrap());
+    assert_eq!(sql.list_draft_comments(record_id).await.unwrap().len(), TWO_COMMENTS - 1);
+}
+
+#[tokio::test]
+async fn discarding_a_draft_is_refused_once_it_is_submitting() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Commented,
+        Vec::new(),
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+    let record_id = RecordId::parse(&returned.id).unwrap();
+
+    discard_review_draft_impl(&sql, returned.id.clone(), &TestClock::new(BASE_TIMESTAMP))
+        .await
+        .unwrap();
+    let stored = sql.find_review_draft(record_id.clone()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Discarded);
+    assert!(discard_review_draft_impl(&sql, returned.id.clone(), &TestClock::new(BASE_TIMESTAMP))
+        .await
+        .is_err());
+
+    let in_flight = draft_dto(
+        &fresh_id(),
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Submitting,
+        ReviewDraftVerdictDto::Commented,
+        Vec::new(),
+    );
+    let in_flight = save_review_draft_impl(&sql, in_flight).await.unwrap();
+    assert!(discard_review_draft_impl(&sql, in_flight.id.clone(), &TestClock::new(BASE_TIMESTAMP))
+        .await
+        .is_err());
+    let still =
+        sql.find_review_draft(RecordId::parse(&in_flight.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(still.state, store::ReviewDraftState::Submitting);
+}
+
+#[tokio::test]
+async fn submitting_a_github_draft_sends_every_comment_and_marks_it_submitted() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let comments = vec![
+        comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD),
+        comment_dto(&draft_id, "src/other.rs", shared_types::DiffSide::New, 9, HEAD),
+    ];
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Approved,
+        comments,
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull()),
+        response(github_review()),
+    ]);
+    let adapter =
+        Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let receipt =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+            .await
+            .unwrap();
+    assert!(receipt.confirmed);
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Submitted);
+
+    let requests = transport.requests.lock().unwrap();
+    let post =
+        requests.iter().find(|request| request.method() == Method::POST).expect("review POST");
+    let payload: Value = serde_json::from_slice(post.body().unwrap().as_bytes().unwrap()).unwrap();
+    let sent_comments = payload["comments"].as_array().expect("comments array");
+    assert_eq!(returned.comments.len(), TWO_COMMENTS);
+    assert_eq!(sent_comments.len(), returned.comments.len());
+    assert_eq!(sent_comments[0]["path"], "src/main.rs");
+    assert_eq!(sent_comments[0]["line"], 7);
+    assert_eq!(sent_comments[0]["side"], "RIGHT");
+    assert_eq!(sent_comments[1]["path"], "src/other.rs");
+    assert_eq!(sent_comments[1]["line"], 9);
+    assert_eq!(sent_comments[1]["side"], "RIGHT");
+}
+
+#[tokio::test]
+async fn an_uncertain_github_write_leaves_the_draft_submitting() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Commented,
+        vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull()),
+        response(json!({})),
+    ]);
+    let adapter = Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport)).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let receipt =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+            .await
+            .unwrap();
+    assert!(!receipt.confirmed);
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Submitting);
+}
+
+#[tokio::test]
+async fn a_hard_github_failure_reverts_the_draft_to_drafting() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Commented,
+        vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let transport =
+        ScriptedTransport::new(vec![Err(TransportFault::new(ConnectionFailure::Trust))]);
+    let adapter = Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport)).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let result =
+        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request).await;
+    assert!(result.is_err());
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Drafting);
+}
+
+#[tokio::test]
+async fn submitting_inline_comments_to_gitlab_is_refused_before_the_network() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        HEAD,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Commented,
+        vec![comment_dto(&draft_id, "src/main.rs", shared_types::DiffSide::New, 7, HEAD)],
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = gitlab_scope();
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter =
+        Adapter::GitLab(GitlabAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitLab, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let error = submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::Validation);
+    assert!(transport.requests.lock().unwrap().is_empty());
+
+    let stored =
+        sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
+    assert_eq!(stored.state, store::ReviewDraftState::Drafting);
+}
+
+#[tokio::test]
+async fn reconciling_anchors_reports_unchanged_relocated_and_orphaned() {
+    let (git_directory, old_head, new_head) = git_fixture();
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let comments = vec![
+        comment_dto(&draft_id, UNCHANGED_PATH, shared_types::DiffSide::New, 4, &old_head),
+        comment_dto(&draft_id, MOVED_PATH, shared_types::DiffSide::New, 4, &old_head),
+        comment_dto(&draft_id, DELETED_PATH, shared_types::DiffSide::New, 1, &old_head),
+    ];
+    let sent = draft_dto(
+        &draft_id,
+        &ids,
+        &new_head,
+        ReviewDraftStateDto::Drafting,
+        ReviewDraftVerdictDto::Commented,
+        comments,
+    );
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+    assert_eq!(returned.comments.len(), THREE_COMMENTS);
+    assert!(returned.comments.iter().all(|c| c.anchor_state == AnchorStateDto::Stale));
+
+    let unchanged_id =
+        returned.comments.iter().find(|c| c.path == UNCHANGED_PATH).unwrap().id.clone();
+    let moved_id = returned.comments.iter().find(|c| c.path == MOVED_PATH).unwrap().id.clone();
+    let deleted_id = returned.comments.iter().find(|c| c.path == DELETED_PATH).unwrap().id.clone();
+
+    let repo_path = git_directory.path().to_str().unwrap().to_string();
+    let plan = plan_review_draft_anchors(&sql, returned.id.clone()).await.unwrap();
+    assert_eq!(plan.stale_requests().len(), THREE_COMMENTS);
+    let resolutions = resolve_anchor_plan(&repo_path, &plan);
+    let response =
+        apply_review_draft_anchors(&sql, plan, resolutions, &TestClock::new(BASE_TIMESTAMP))
+            .await
+            .unwrap();
+    assert_eq!(response.outcomes.len(), THREE_COMMENTS);
+
+    let mut unchanged = 0usize;
+    let mut relocated = 0usize;
+    let mut orphaned = 0usize;
+    for outcome in &response.outcomes {
+        match outcome {
+            DraftCommentAnchorOutcome::Unchanged { comment_id } if *comment_id == unchanged_id => {
+                unchanged += 1;
+            }
+            DraftCommentAnchorOutcome::Relocated {
+                comment_id,
+                line_start,
+                line_end,
+                line_shift,
+            } if *comment_id == moved_id => {
+                assert_eq!(*line_start, MOVED_LINE_COUNT);
+                assert_eq!(*line_end, MOVED_LINE_COUNT);
+                assert_eq!(*line_shift, MOVED_LINE_SHIFT);
+                relocated += 1;
+            }
+            DraftCommentAnchorOutcome::Orphaned { comment_id, reason, .. }
+                if *comment_id == deleted_id =>
+            {
+                assert_eq!(*reason, shared_types::AnchorOrphanReason::FileRemoved);
+                orphaned += 1;
+            }
+            other => panic!("unexpected anchor outcome: {other:?}"),
+        }
+    }
+    assert_eq!(unchanged, 1);
+    assert_eq!(relocated, 1);
+    assert_eq!(orphaned, 1);
+
+    let stored = sql.list_draft_comments(RecordId::parse(&returned.id).unwrap()).await.unwrap();
+    let moved_stored = stored.iter().find(|s| s.comment.id.as_str() == moved_id.as_str()).unwrap();
+    assert_eq!(moved_stored.anchor_state, store::AnchorState::Fresh);
+    assert_eq!(moved_stored.comment.line_start, MOVED_LINE_COUNT);
+    let deleted_stored =
+        stored.iter().find(|s| s.comment.id.as_str() == deleted_id.as_str()).unwrap();
+    assert_eq!(deleted_stored.anchor_state, store::AnchorState::Stale);
+}
+
+#[test]
+fn a_review_anchor_rejection_maps_to_its_own_ipc_code() {
+    let error = shared_errors::Error::ReviewAnchor {
+        reason: shared_errors::ReviewAnchorRejection::LineRangeInverted,
+    };
+    let mapped = IpcError::from(&error);
+    assert_eq!(mapped.code, IpcErrorCode::ReviewAnchorRejected);
+}

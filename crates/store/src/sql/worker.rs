@@ -335,6 +335,49 @@ impl SqlStore {
         self.call(move |connection| store::count_draft_comments(connection, &review_draft_id)).await
     }
 
+    pub async fn transition_review_draft_state(
+        &self,
+        id: RecordId,
+        expected: ReviewDraftState,
+        next: ReviewDraftState,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::transition_review_draft_state(connection, &id, expected, next, updated_at)
+        })
+        .await
+    }
+
+    pub async fn discard_review_draft(&self, id: RecordId, discarded_at: i64) -> Result<()> {
+        self.call(move |connection| store::discard_review_draft(connection, &id, discarded_at))
+            .await
+    }
+
+    pub async fn delete_draft_comment(&self, comment_id: RecordId) -> Result<bool> {
+        self.call(move |connection| store::delete_draft_comment(connection, &comment_id)).await
+    }
+
+    pub async fn relocate_draft_comment(
+        &self,
+        comment_id: RecordId,
+        line_start: i32,
+        line_end: i32,
+        anchor_head_oid: CommitOid,
+        relocated_at: i64,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::relocate_draft_comment(
+                connection,
+                &comment_id,
+                line_start,
+                line_end,
+                &anchor_head_oid,
+                relocated_at,
+            )
+        })
+        .await
+    }
+
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
         self.call(move |connection| store::upsert_saved_pr_view(connection, &record)).await
     }

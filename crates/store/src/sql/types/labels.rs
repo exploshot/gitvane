@@ -60,6 +60,7 @@ labelled_enum!(ReviewDraftState {
     Drafting => "drafting",
     Submitting => "submitting",
     Submitted => "submitted",
+    Discarded => "discarded",
 });
 
 labelled_enum!(ReviewDraftVerdict {

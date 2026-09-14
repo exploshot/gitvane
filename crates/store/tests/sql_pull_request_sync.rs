@@ -1346,6 +1346,10 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     assert_eq!(sync_state.revision, 5);
     assert_eq!(sync_state.status, PullRequestSyncStatus::Complete);
 
+    let migration7_down =
+        include_str!("../migrations/00000000000007_review_draft_discarded_state/down.sql");
+    upgraded.batch_execute(migration7_down).expect("migration 7 down executed");
+
     let migration6_down =
         include_str!("../migrations/00000000000006_pull_request_sync_failure_page_cap/down.sql");
     upgraded.batch_execute(migration6_down).expect("migration 6 down executed");

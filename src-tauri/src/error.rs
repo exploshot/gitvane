@@ -66,6 +66,7 @@ pub enum IpcErrorCode {
     RemoteHostSpecs,
     RepositoryConfiguration,
     AccountRegistry,
+    ReviewAnchorRejected,
     NotFound,
     Unknown,
 }
@@ -194,6 +195,7 @@ impl From<&shared_errors::Error> for IpcError {
             }
             shared_errors::Error::AccountRegistry { .. } => IpcErrorCode::AccountRegistry,
             shared_errors::Error::SubtreeMergeConflict { .. } => IpcErrorCode::Conflict,
+            shared_errors::Error::ReviewAnchor { .. } => IpcErrorCode::ReviewAnchorRejected,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message, refusal, remote_connect: None, remote_clone }

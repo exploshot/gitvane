@@ -39,6 +39,7 @@ pub mod pr_query;
 pub mod provider;
 mod pull;
 pub mod pull_request_ipc;
+pub mod review_draft_ipc;
 
 pub use pr_query::{
     PrQuery, PrQueryState, PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH,
@@ -49,6 +50,11 @@ pub use pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
     PrSyncStatus, PrSyncSummary, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,
     PULL_REQUEST_LIST_LIMIT,
+};
+pub use review_draft_ipc::{
+    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
+    ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
+    ReviewDraftVerdictDto, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 pub mod recovery;
 

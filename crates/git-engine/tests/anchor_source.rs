@@ -1,0 +1,106 @@
+pub mod common;
+
+use common::commit_all;
+use git2::Repository;
+use git_engine::{read_blob_text_at, MAX_BLOB_TEXT_BYTES};
+use shared_errors::Error;
+
+const TEXT_PATH: &str = "notes/alpha.txt";
+const MISSING_PATH: &str = "notes/missing.txt";
+const BINARY_PATH: &str = "assets/blob.bin";
+const OVERSIZED_PATH: &str = "assets/huge.txt";
+const TEXT_BODY: &str = "hello\nworld\n";
+const TRAVERSING_PATH: &str = "../outside/alpha.txt";
+const ABSOLUTE_PATH: &str = "/etc/passwd";
+const REJECTED_PATHS: &[&str] = &[
+    TRAVERSING_PATH,
+    ABSOLUTE_PATH,
+    "",
+    ".",
+    "..",
+    "./notes/alpha.txt",
+    "notes/../../etc/passwd",
+    "notes/./alpha.txt",
+    "notes//alpha.txt",
+    "notes/alpha.txt/",
+    "/",
+    "..\\outside\\alpha.txt",
+    "notes\\..\\..\\etc\\passwd",
+    "%2e%2e/outside/alpha.txt",
+    "%2E%2E/outside/alpha.txt",
+    "notes/%2e%2E/alpha.txt",
+    "notes/%2f%2e%2e%2falpha.txt",
+    "notes/%2e/alpha.txt",
+    "notes/%5c%2e%2e/alpha.txt",
+];
+
+fn commit_fixture(files: &[(&str, &[u8])]) -> (tempfile::TempDir, String) {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    for (relative, bytes) in files {
+        let full = directory.path().join(relative);
+        let parent = full.parent().expect("fixture parent");
+        std::fs::create_dir_all(parent).expect("fixture directory");
+        std::fs::write(&full, bytes).expect("fixture file");
+    }
+    let mut index = repo.index().expect("index");
+    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("stage fixture files");
+    index.write().expect("write index");
+    let oid = commit_all(&repo, "fixture", None);
+    (directory, oid.to_string())
+}
+
+#[test]
+fn reading_a_path_present_at_a_commit_returns_its_text() {
+    let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let path = directory.path().to_str().expect("UTF-8 path");
+
+    let text = read_blob_text_at(path, &oid, TEXT_PATH).expect("blob read");
+    assert_eq!(text, Some(TEXT_BODY.to_string()));
+}
+
+#[test]
+fn reading_a_path_absent_at_a_commit_returns_none() {
+    let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let path = directory.path().to_str().expect("UTF-8 path");
+
+    let text = read_blob_text_at(path, &oid, MISSING_PATH).expect("missing blob read");
+    assert_eq!(text, None);
+}
+
+#[test]
+fn reading_a_binary_blob_returns_none() {
+    let (directory, oid) = commit_fixture(&[(BINARY_PATH, b"\0binary\xff".as_slice())]);
+    let path = directory.path().to_str().expect("UTF-8 path");
+
+    let text = read_blob_text_at(path, &oid, BINARY_PATH).expect("binary blob read");
+    assert_eq!(text, None);
+}
+
+#[test]
+fn reading_an_oversized_blob_is_refused() {
+    let body = vec![b'a'; MAX_BLOB_TEXT_BYTES + 1];
+    assert!(body.len() > MAX_BLOB_TEXT_BYTES);
+    let (directory, oid) = commit_fixture(&[(OVERSIZED_PATH, body.as_slice())]);
+    let path = directory.path().to_str().expect("UTF-8 path");
+
+    let result = read_blob_text_at(path, &oid, OVERSIZED_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[test]
+fn a_traversing_or_absolute_path_does_not_resolve_as_a_tree_entry() {
+    let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
+    let path = directory.path().to_str().expect("UTF-8 path");
+
+    for rejected in REJECTED_PATHS {
+        let result = read_blob_text_at(path, &oid, rejected);
+        assert!(
+            matches!(result, Err(Error::Validation { .. })),
+            "path must be refused before any tree lookup: {rejected:?}"
+        );
+    }
+
+    let accepted = read_blob_text_at(path, &oid, TEXT_PATH).expect("safe path read");
+    assert_eq!(accepted, Some(TEXT_BODY.to_string()));
+}

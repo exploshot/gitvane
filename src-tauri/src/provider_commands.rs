@@ -998,74 +998,96 @@ pub async fn load_provider_review_page(
     Ok(page)
 }
 
+pub(crate) async fn submit_review_to_provider(
+    state: &ProviderService,
+    repository: shared_types::provider::ProviderRepository,
+    number: u64,
+    expected_head: String,
+    verdict: domain::ReviewVerdict,
+    body: String,
+    comments: Vec<domain::DraftComment>,
+) -> Result<ProviderReviewReceipt, IpcError> {
+    let connection = state.connection(&repository.connection_id).await?;
+    if !connection.can_review() {
+        return Err(invalid("This account is connected with read-only OAuth permissions.").into());
+    }
+    if matches!(&connection.adapter, Adapter::GitLab(_)) && !comments.is_empty() {
+        return Err(invalid(
+            "GitLab review submission does not support inline comments yet; remove this draft's comments or approve/comment without them",
+        )
+        .into());
+    }
+    let repository = repository_identity(&connection.adapter, &repository)?;
+    let receipt = match &connection.adapter {
+        Adapter::GitHub(adapter) => receipt(
+            adapter
+                .submit_review(
+                    &repository,
+                    number,
+                    &expected_head,
+                    domain::ReviewDraft {
+                        body,
+                        verdict,
+                        commit_oid: Some(expected_head.clone()),
+                        comments,
+                    },
+                )
+                .await?,
+            |review| review.id,
+        ),
+        Adapter::GitLab(adapter) => match verdict {
+            domain::ReviewVerdict::Commented => receipt(
+                adapter.submit_comment(&repository, number, &expected_head, &body).await?,
+                |comment| comment.id,
+            ),
+            domain::ReviewVerdict::Approved => {
+                if !body.trim().is_empty() {
+                    return Err(invalid(
+                        "GitLab approvals do not include comments. Send the comment separately.",
+                    )
+                    .into());
+                }
+                receipt(adapter.approve(&repository, number, &expected_head).await?, |_| {
+                    number.to_string()
+                })
+            }
+            domain::ReviewVerdict::ChangesRequested => {
+                return Err(invalid(
+                    "This GitLab adapter does not support request-changes reviews.",
+                )
+                .into())
+            }
+            domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
+                return Err(
+                    invalid("This GitLab adapter does not support that review verdict.").into()
+                )
+            }
+        },
+    };
+    Ok(receipt)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn submit_provider_review(
     state: State<'_, Arc<ProviderService>>,
     request: ProviderReviewSubmit,
 ) -> Result<ProviderReviewReceipt, IpcError> {
-    let connection = state.connection(&request.repository.connection_id).await?;
-    if !connection.can_review() {
-        return Err(invalid("This account is connected with read-only OAuth permissions.").into());
-    }
-    let repository = repository_identity(&connection.adapter, &request.repository)?;
-    let receipt = match &connection.adapter {
-        Adapter::GitHub(adapter) => {
-            let verdict = match request.action {
-                ProviderReviewAction::Comment => domain::ReviewVerdict::Commented,
-                ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
-                ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
-            };
-            receipt(
-                adapter
-                    .submit_review(
-                        &repository,
-                        request.number,
-                        &request.expected_head,
-                        domain::ReviewDraft {
-                            body: request.body,
-                            verdict,
-                            commit_oid: Some(request.expected_head.clone()),
-                            comments: Vec::new(),
-                        },
-                    )
-                    .await?,
-                |review| review.id,
-            )
-        }
-        Adapter::GitLab(adapter) => match request.action {
-            ProviderReviewAction::Comment => receipt(
-                adapter
-                    .submit_comment(
-                        &repository,
-                        request.number,
-                        &request.expected_head,
-                        &request.body,
-                    )
-                    .await?,
-                |comment| comment.id,
-            ),
-            ProviderReviewAction::Approve => {
-                if !request.body.trim().is_empty() {
-                    return Err(invalid(
-                        "GitLab approvals do not include comments. Send the comment separately.",
-                    )
-                    .into());
-                }
-                receipt(
-                    adapter.approve(&repository, request.number, &request.expected_head).await?,
-                    |_| request.number.to_string(),
-                )
-            }
-            ProviderReviewAction::RequestChanges => {
-                return Err(invalid(
-                    "This GitLab adapter does not support request-changes reviews.",
-                )
-                .into())
-            }
-        },
+    let verdict = match request.action {
+        ProviderReviewAction::Comment => domain::ReviewVerdict::Commented,
+        ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
+        ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
     };
-    Ok(receipt)
+    submit_review_to_provider(
+        &state,
+        request.repository,
+        request.number,
+        request.expected_head,
+        verdict,
+        request.body,
+        Vec::new(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1258,3 +1280,7 @@ mod oauth_session_tests;
 #[cfg(test)]
 #[path = "../tests/unit/provider_startup.rs"]
 mod startup_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/review_draft_commands.rs"]
+mod review_draft_command_tests;

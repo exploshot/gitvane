@@ -39,6 +39,9 @@ const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
 const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
+const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
+const DELETE_DRAFT_COMMENT_OPERATION: &str = "store_delete_draft_comment";
+const RELOCATE_DRAFT_COMMENT_OPERATION: &str = "store_relocate_draft_comment";
 const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
 const SEED_DEFAULT_PRESETS_OPERATION: &str = "store_seed_default_presets";
 const SAVED_PR_VIEW_NOT_FOUND: &str = "saved pr view was not found";
@@ -303,6 +306,74 @@ pub fn count_draft_comments(
     review_draft_id: &RecordId,
 ) -> Result<i64> {
     DraftCommentRepository::count_for_draft(connection, review_draft_id)
+}
+
+pub fn transition_review_draft_state(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+    expected: ReviewDraftState,
+    next: ReviewDraftState,
+    updated_at: i64,
+) -> Result<()> {
+    unwrap_transaction(
+        TRANSITION_REVIEW_DRAFT_STATE_OPERATION,
+        REVIEW_DRAFT_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            ReviewDraftRepository::transition_state(connection, id, expected, next, updated_at)?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn discard_review_draft(
+    connection: &mut SqliteConnection,
+    id: &RecordId,
+    discarded_at: i64,
+) -> Result<()> {
+    transition_review_draft_state(
+        connection,
+        id,
+        ReviewDraftState::Drafting,
+        ReviewDraftState::Discarded,
+        discarded_at,
+    )
+}
+
+pub fn delete_draft_comment(
+    connection: &mut SqliteConnection,
+    comment_id: &RecordId,
+) -> Result<bool> {
+    unwrap_transaction(
+        DELETE_DRAFT_COMMENT_OPERATION,
+        DRAFT_COMMENT_TABLE,
+        connection.transaction::<bool, SqlTransactionError, _>(|connection| {
+            Ok(DraftCommentRepository::delete_by_id(connection, comment_id)?)
+        }),
+    )
+}
+
+pub fn relocate_draft_comment(
+    connection: &mut SqliteConnection,
+    comment_id: &RecordId,
+    line_start: i32,
+    line_end: i32,
+    anchor_head_oid: &CommitOid,
+    relocated_at: i64,
+) -> Result<bool> {
+    unwrap_transaction(
+        RELOCATE_DRAFT_COMMENT_OPERATION,
+        DRAFT_COMMENT_TABLE,
+        connection.transaction::<bool, SqlTransactionError, _>(|connection| {
+            Ok(DraftCommentRepository::relocate(
+                connection,
+                comment_id,
+                line_start,
+                line_end,
+                anchor_head_oid,
+                relocated_at,
+            )?)
+        }),
+    )
 }
 
 pub fn upsert_saved_pr_view(

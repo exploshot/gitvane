@@ -17,6 +17,7 @@ const SECOND_REPO_DISPLAY_NAME: &str = "exploshot/second-repo";
 const EXPECTED_COLUMN_COUNT: usize = 9;
 const EXPECTED_INITIAL_POPULATION: usize = 2;
 const EXPECTED_REWRITE_POPULATION: usize = 1;
+const MIGRATIONS_REVERTED_TO_REACH_MIGRATION_TWO: usize = 2;
 
 const MIGRATION_2_UP: &str =
     include_str!("../migrations/00000000000002_pull_request_sync_state/up.sql");
@@ -131,6 +132,12 @@ fn seed_second_provider_repository(connection: &mut SqliteConnection) {
     store::upsert_provider_repository(connection, &second_repo).expect("second repo written");
 }
 
+fn revert_to_migration_two_schema(connection: &mut SqliteConnection) {
+    for _ in 0..MIGRATIONS_REVERTED_TO_REACH_MIGRATION_TWO {
+        connection.revert_last_migration(MIGRATIONS).expect("harness revert migration");
+    }
+}
+
 fn normalize_sql(sql: &str) -> String {
     sql.replace('"', "")
         .split_whitespace()
@@ -237,7 +244,7 @@ fn the_upgraded_table_preserves_every_pre_existing_sync_state_row() {
     let mut connection = open_test_connection(directory.path());
 
     connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
-    connection.revert_last_migration(MIGRATIONS).expect("harness revert migration 6");
+    revert_to_migration_two_schema(&mut connection);
 
     seed_base_entities(&mut connection);
     seed_second_provider_repository(&mut connection);
@@ -310,7 +317,7 @@ fn the_upgrade_rewrites_the_retired_interrupted_label() {
     let mut connection = open_test_connection(directory.path());
 
     connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
-    connection.revert_last_migration(MIGRATIONS).expect("harness revert migration 6");
+    revert_to_migration_two_schema(&mut connection);
 
     seed_base_entities(&mut connection);
 
@@ -387,7 +394,7 @@ fn the_downgrade_rewrites_the_page_cap_label_to_the_previous_variant() {
         .execute(&mut connection)
         .expect("insert offline row");
 
-    connection.revert_last_migration(MIGRATIONS).expect("harness revert migration 6");
+    revert_to_migration_two_schema(&mut connection);
 
     let post_down_rows = diesel::sql_query(SELECT_SYNC_STATE_ORDERED)
         .load::<SyncStateRow>(&mut connection)
@@ -426,7 +433,7 @@ fn the_downgraded_table_matches_the_migration_two_schema() {
     let mut connection = open_test_connection(directory.path());
 
     connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
-    connection.revert_last_migration(MIGRATIONS).expect("harness revert migration 6");
+    revert_to_migration_two_schema(&mut connection);
 
     let columns = diesel::sql_query(PRAGMA_TABLE_INFO_QUERY)
         .load::<ColumnInfo>(&mut connection)

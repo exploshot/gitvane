@@ -13,6 +13,7 @@ const INSERT_OPERATION: &str = "draft_comment_insert";
 const DELETE_OPERATION: &str = "draft_comment_delete";
 const LIST_OPERATION: &str = "draft_comment_list";
 const COUNT_OPERATION: &str = "draft_comment_count";
+const SAVE_OPERATION: &str = "draft_comment_save";
 const CEILING_EXCEEDED: &str = "review draft holds more comments than its ceiling allows";
 const MISSING_DRAFT_ANCHOR_STATE: AnchorState = AnchorState::Stale;
 
@@ -73,6 +74,42 @@ impl DraftCommentRepository {
         )
         .execute(conn)
         .map_err(|error| map_backend_error(DELETE_OPERATION, DRAFT_COMMENT_TABLE, error))
+    }
+
+    pub(crate) fn delete_by_id(conn: &mut SqliteConnection, comment_id: &RecordId) -> Result<bool> {
+        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
+
+        let deleted = diesel::delete(
+            draft_comment_dsl::draft_comment.filter(draft_comment_dsl::id.eq(comment_id)),
+        )
+        .execute(conn)
+        .map_err(|error| map_backend_error(DELETE_OPERATION, DRAFT_COMMENT_TABLE, error))?;
+        Ok(deleted > 0)
+    }
+
+    pub(crate) fn relocate(
+        conn: &mut SqliteConnection,
+        comment_id: &RecordId,
+        line_start: i32,
+        line_end: i32,
+        anchor_head_oid: &CommitOid,
+        updated_at: i64,
+    ) -> Result<bool> {
+        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
+
+        let updated = diesel::update(
+            draft_comment_dsl::draft_comment.filter(draft_comment_dsl::id.eq(comment_id)),
+        )
+        .set((
+            draft_comment_dsl::line_start.eq(line_start),
+            draft_comment_dsl::line_end.eq(line_end),
+            draft_comment_dsl::anchor_head_oid.eq(anchor_head_oid),
+            draft_comment_dsl::anchor_state.eq(AnchorState::Fresh),
+            draft_comment_dsl::updated_at.eq(updated_at),
+        ))
+        .execute(conn)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, DRAFT_COMMENT_TABLE, error))?;
+        Ok(updated > 0)
     }
 
     pub(crate) fn list_for_draft(

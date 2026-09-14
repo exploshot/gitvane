@@ -1171,7 +1171,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     ok_headers.insert(
         reqwest::header::HeaderName::from_static("link"),
         reqwest::header::HeaderValue::from_static(
-            "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all>; rel=\"next\"",
+            "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"",
         ),
     );
     let replies = vec![
@@ -1215,7 +1215,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
     assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
     let expected_checkpoint =
-        "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all";
+        "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc";
     assert_eq!(state.next_cursor.as_deref(), Some(expected_checkpoint));
 
     let resumed_state =

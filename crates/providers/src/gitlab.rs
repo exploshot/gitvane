@@ -20,6 +20,13 @@ const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 
+// see NGG-321: pin a stable order so resumed page-offset walks
+// cannot skip or duplicate items when the remote set changes.
+const GITLAB_ORDER_BY_KEY: &str = "order_by";
+const GITLAB_ORDER_BY_ID: &str = "id";
+const GITLAB_SORT_KEY: &str = "sort";
+const GITLAB_SORT_ASCENDING: &str = "asc";
+
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
 const DEVELOPER_ACCESS: u64 = 30;
@@ -633,5 +640,7 @@ pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRu
 pub(crate) fn gitlab_merge_requests_query(state: &'static str) -> Vec<(&'static str, String)> {
     let mut query = page_query();
     query.push((GITLAB_QUERY_STATE_KEY, state.to_owned()));
+    query.push((GITLAB_ORDER_BY_KEY, GITLAB_ORDER_BY_ID.to_owned()));
+    query.push((GITLAB_SORT_KEY, GITLAB_SORT_ASCENDING.to_owned()));
     query
 }

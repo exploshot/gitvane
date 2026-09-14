@@ -1333,7 +1333,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     let page2_items =
         json!([make_gitlab_mr_node(902, 2, 42, "MR 2", "opened", Some("author2"), &[])]);
     let next_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all>; rel=\"next\"";
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"";
     let replies = vec![
         gitlab_ok_response(page1_items, Some(next_link), &[]),
         gitlab_ok_response(page2_items, None, &[]),
@@ -1351,7 +1351,9 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     let cursor2 = page1.next.unwrap();
     assert_eq!(
         cursor2.checkpoint(),
-        Some("https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all")
+        Some(
+            "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc"
+        )
     );
 
     let page2 = adapter.sync_pull_requests(&repo, cursor2).await.unwrap().into_available().unwrap();
@@ -1359,6 +1361,82 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     assert_eq!(pop2, 1);
     assert!(page2.next.is_none());
     transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_gitlab_merge_request_query_pins_a_stable_sort_order() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", None, &[])]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    adapter.sync_pull_requests(&repo, cursor).await.unwrap();
+
+    let requests = transport.requests.lock().unwrap();
+    let population = requests.len();
+    assert_eq!(population, 1);
+    let sent_pairs: Vec<(String, String)> = requests[0].url().query_pairs().into_owned().collect();
+    assert!(
+        sent_pairs.iter().any(|(key, value)| key == "order_by" && value == "id"),
+        "merge_requests query must pin order_by=id: {sent_pairs:?}"
+    );
+    assert!(
+        sent_pairs.iter().any(|(key, value)| key == "sort" && value == "asc"),
+        "merge_requests query must pin sort=asc: {sent_pairs:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_gitlab_walk_observes_a_stable_non_duplicating_order() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+
+    let page1_items = json!([
+        make_gitlab_mr_node(10, 1, 42, "MR 10", "opened", None, &[]),
+        make_gitlab_mr_node(20, 2, 42, "MR 20", "opened", None, &[]),
+    ]);
+    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"";
+    let transport1 =
+        ScriptedTransport::new(vec![gitlab_ok_response(page1_items, Some(next_link), &[])]);
+    let clock1 = TestClock::new();
+    let sleeper1 = TestSleeper::new();
+    let adapter1 = test_gitlab_adapter(scope.clone(), transport1.clone(), clock1, sleeper1);
+
+    let cursor1 = PullRequestSyncCursor::first(adapter1.scope(), repo.remote_id());
+    let page1 =
+        adapter1.sync_pull_requests(&repo, cursor1).await.unwrap().into_available().unwrap();
+    let mut ids: Vec<i64> = page1.items.iter().map(|item| item.full_database_id.as_i64()).collect();
+    let checkpoint = page1.next.clone().unwrap();
+    transport1.assert_exhausted(1);
+
+    // Resume on a fresh adapter/transport, simulating a restarted process
+    // reading only the persisted checkpoint, after the remote grew.
+    let page2_items = json!([
+        make_gitlab_mr_node(30, 3, 42, "MR 30", "opened", None, &[]),
+        make_gitlab_mr_node(40, 4, 42, "MR 40", "opened", None, &[]),
+    ]);
+    let transport2 = ScriptedTransport::new(vec![gitlab_ok_response(page2_items, None, &[])]);
+    let clock2 = TestClock::new();
+    let sleeper2 = TestSleeper::new();
+    let adapter2 = test_gitlab_adapter(scope.clone(), transport2.clone(), clock2, sleeper2);
+
+    let page2 =
+        adapter2.sync_pull_requests(&repo, checkpoint).await.unwrap().into_available().unwrap();
+    ids.extend(page2.items.iter().map(|item| item.full_database_id.as_i64()));
+    transport2.assert_exhausted(1);
+    assert!(page2.next.is_none());
+
+    let population = ids.len();
+    assert_eq!(population, 4);
+    let unique: BTreeSet<_> = ids.iter().copied().collect();
+    assert_eq!(unique.len(), population, "resumed walk duplicated an item");
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    assert_eq!(ids, sorted, "resumed walk observed a non-monotonic order");
 }
 
 #[tokio::test]
@@ -1442,7 +1520,7 @@ async fn a_gitlab_link_header_repeating_a_fetched_page_is_rejected() {
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
     let repeated_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all>; rel=\"next\"";
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(repeated_link), &[])]);
     let clock = TestClock::new();
@@ -1465,7 +1543,7 @@ async fn a_gitlab_link_header_changing_query_filters_is_rejected() {
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
     let modified_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened>; rel=\"next\"";
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened&order_by=id&sort=asc>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(modified_link), &[])]);
     let clock = TestClock::new();

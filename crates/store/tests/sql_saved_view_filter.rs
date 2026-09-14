@@ -76,7 +76,9 @@ fn write(connection: &mut SqliteConnection, record: &PullRequestRecord) {
 }
 
 fn matching(connection: &mut SqliteConnection, filter: &PrQuery) -> Vec<PullRequestRecord> {
-    store::list_pull_requests_matching_filter(connection, filter).expect("filtered pull requests")
+    store::list_pull_requests_matching_filter(connection, filter)
+        .expect("filtered pull requests")
+        .pull_requests
 }
 
 fn seed_many(connection: &mut SqliteConnection, repository_id: &RecordId, count: usize) {
@@ -545,6 +547,76 @@ fn a_result_set_is_bounded_by_the_list_limit() {
     assert_eq!(matched.first().map(|row| row.number), Some(i32::try_from(seeded).expect("number")));
     assert_eq!(matched.last().map(|row| row.number), Some(2));
     assert!(!matched.iter().any(|row| row.number == 1));
+}
+
+#[test]
+fn the_plain_filter_path_reports_truncation_over_the_list_limit() {
+    const TRUNCATION_MARGIN: usize = 3;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let repository_id = seeded_id(FIRST_REPOSITORY_SEED);
+
+    let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("limit");
+    let seeded = limit + TRUNCATION_MARGIN;
+    seed_many(&mut connection, &repository_id, seeded);
+
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let seeded_count: i64 =
+        pr_dsl::pull_request.count().get_result(&mut connection).expect("count prs");
+    assert!(usize::try_from(seeded_count).expect("count as usize") >= limit + ONE_ROW);
+
+    let result = store::list_pull_requests_matching_filter(
+        &mut connection,
+        &PrQuery::State(PrQueryState::Open),
+    )
+    .expect("filtered pull requests");
+    assert!(result.truncated);
+    assert_eq!(result.pull_requests.len(), limit);
+}
+
+#[test]
+fn the_plain_filter_path_does_not_report_truncation_under_the_list_limit() {
+    const UNDER_LIMIT_COUNT: usize = 3;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let repository_id = seeded_id(FIRST_REPOSITORY_SEED);
+
+    seed_many(&mut connection, &repository_id, UNDER_LIMIT_COUNT);
+
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    let seeded_count: i64 =
+        pr_dsl::pull_request.count().get_result(&mut connection).expect("count prs");
+    assert_eq!(usize::try_from(seeded_count).expect("count as usize"), UNDER_LIMIT_COUNT);
+
+    let result = store::list_pull_requests_matching_filter(
+        &mut connection,
+        &PrQuery::State(PrQueryState::Open),
+    )
+    .expect("filtered pull requests");
+    assert!(!result.truncated);
+    assert_eq!(result.pull_requests.len(), UNDER_LIMIT_COUNT);
+}
+
+#[test]
+fn the_plain_filter_path_rejects_an_unsupported_predicate() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+
+    let result = store::list_pull_requests_matching_filter(
+        &mut connection,
+        &PrQuery::Assignee("someone".to_string()),
+    );
+    match result {
+        Err(shared_errors::Error::Validation { reason }) => {
+            assert!(reason.contains(UNSUPPORTED_ASSIGNEE));
+        }
+        other => panic!("expected Validation error, got {other:?}"),
+    }
 }
 
 #[test]

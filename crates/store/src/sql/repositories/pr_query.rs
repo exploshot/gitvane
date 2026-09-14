@@ -52,14 +52,6 @@ pub struct SavedPrViewMatches {
 pub(crate) struct PrQueryRepository;
 
 impl PrQueryRepository {
-    pub(crate) fn list_matching(
-        conn: &mut SqliteConnection,
-        filter: &PrQuery,
-    ) -> Result<Vec<PullRequestRecord>> {
-        let matches = Self::list_matching_scoped(conn, None, filter)?;
-        Ok(matches.pull_requests)
-    }
-
     pub(crate) fn list_matching_scoped(
         conn: &mut SqliteConnection,
         scope: Option<&RecordId>,

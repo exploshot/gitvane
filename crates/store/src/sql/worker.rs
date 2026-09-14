@@ -282,7 +282,7 @@ impl SqlStore {
     pub async fn list_pull_requests_matching_filter(
         &self,
         filter: PrQuery,
-    ) -> Result<Vec<PullRequestRecord>> {
+    ) -> Result<SavedPrViewMatches> {
         self.call(move |connection| store::list_pull_requests_matching_filter(connection, &filter))
             .await
     }

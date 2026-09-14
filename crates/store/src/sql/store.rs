@@ -220,8 +220,8 @@ pub fn list_pull_requests(
 pub fn list_pull_requests_matching_filter(
     connection: &mut SqliteConnection,
     filter: &PrQuery,
-) -> Result<Vec<PullRequestRecord>> {
-    PrQueryRepository::list_matching(connection, filter)
+) -> Result<SavedPrViewMatches> {
+    PrQueryRepository::list_matching_scoped(connection, None, filter)
 }
 
 pub fn find_pull_request(

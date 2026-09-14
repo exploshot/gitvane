@@ -9,7 +9,7 @@ use crate::sql::types::{
     ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
 };
 
-pub const MAX_TEXT_FIELD_BYTES: usize = 4_096;
+pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
 pub const MAX_BODY_BYTES: usize = 65_536;
 pub const MIN_LINE_NUMBER: i32 = 1;
 

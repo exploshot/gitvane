@@ -751,6 +751,29 @@ async fn a_partial_row_past_the_stall_bound_reads_as_not_in_progress_but_resumes
 }
 
 #[test]
+fn partial_sync_in_progress_holds_strictly_inside_the_stall_bound() {
+    const LAST_ATTEMPT_AT: i64 = BASE_TIMESTAMP + 500;
+    let strictly_inside_bound = LAST_ATTEMPT_AT + (PARTIAL_SYNC_STALL_BOUND_SECONDS / 2);
+
+    assert!(strictly_inside_bound > LAST_ATTEMPT_AT);
+    assert!(strictly_inside_bound < LAST_ATTEMPT_AT + PARTIAL_SYNC_STALL_BOUND_SECONDS);
+    assert!(partial_sync_in_progress(LAST_ATTEMPT_AT, strictly_inside_bound));
+}
+
+#[test]
+fn partial_sync_in_progress_clamps_a_backwards_clock_instead_of_wrapping() {
+    const LAST_ATTEMPT_AT: i64 = BASE_TIMESTAMP + 500;
+    let moderately_backwards_now = BASE_TIMESTAMP;
+    assert!(moderately_backwards_now < LAST_ATTEMPT_AT);
+    assert!(partial_sync_in_progress(LAST_ATTEMPT_AT, moderately_backwards_now));
+
+    let extreme_last_attempt_at = i64::MAX;
+    let extreme_backwards_now = i64::MIN;
+    assert!(extreme_backwards_now < extreme_last_attempt_at);
+    assert!(partial_sync_in_progress(extreme_last_attempt_at, extreme_backwards_now));
+}
+
+#[test]
 fn pr_stale_reason_exhaustively_covers_refresh_stalled() {
     let source = include_str!("../../crates/shared-types/src/pull_request_ipc.rs");
     let parsed = syn::parse_file(source).expect("valid shared-types pull_request_ipc source");

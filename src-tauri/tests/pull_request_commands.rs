@@ -524,6 +524,94 @@ async fn a_partial_refresh_reports_stale_with_the_last_page_timestamp() {
 }
 
 #[tokio::test]
+async fn a_partial_refresh_inside_the_stall_bound_reports_refresh_in_progress() {
+    let (_dir, store, scope) = setup_test_store().await;
+    const LAST_PAGE_AT: i64 = 1_700_000_333;
+
+    store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+
+    let observation = store::PullRequestObservation {
+        remote_pull_request_id: "pr-403".to_string(),
+        number: 3,
+        title: "PR 3".to_string(),
+        state: PullRequestState::Open,
+        head_oid: store::CommitOid::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+    };
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: 1,
+        expected_revision: 0,
+        items: vec![observation],
+        next_cursor: Some("next_checkpoint_3".to_string()),
+        observed_at: LAST_PAGE_AT,
+    };
+    store.ingest_pull_request_page(page).await.unwrap();
+
+    let inside_bound =
+        LAST_PAGE_AT + (ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS / 2);
+    assert!(inside_bound > LAST_PAGE_AT);
+    assert!(inside_bound < LAST_PAGE_AT + ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS);
+
+    let clock = TestClock::new(inside_bound);
+    let res =
+        list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
+    assert_eq!(
+        res.freshness,
+        PrCacheFreshness::Stale {
+            fetched_at: Some(LAST_PAGE_AT),
+            reason: PrStaleReason::RefreshInProgress,
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_partial_refresh_exactly_at_the_stall_bound_reports_refresh_in_progress() {
+    let (_dir, store, scope) = setup_test_store().await;
+    const LAST_PAGE_AT: i64 = 1_700_000_333;
+
+    store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+
+    let observation = store::PullRequestObservation {
+        remote_pull_request_id: "pr-404".to_string(),
+        number: 4,
+        title: "PR 4".to_string(),
+        state: PullRequestState::Open,
+        head_oid: store::CommitOid::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+    };
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: 1,
+        expected_revision: 0,
+        items: vec![observation],
+        next_cursor: Some("next_checkpoint_4".to_string()),
+        observed_at: LAST_PAGE_AT,
+    };
+    store.ingest_pull_request_page(page).await.unwrap();
+
+    let at_bound = LAST_PAGE_AT + ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS;
+    let clock = TestClock::new(at_bound);
+    let res =
+        list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
+    assert_eq!(
+        res.freshness,
+        PrCacheFreshness::Stale {
+            fetched_at: Some(LAST_PAGE_AT),
+            reason: PrStaleReason::RefreshInProgress,
+        }
+    );
+}
+
+#[tokio::test]
 async fn a_partial_refresh_past_the_stall_bound_reports_stalled_not_in_progress() {
     let (_dir, store, scope) = setup_test_store().await;
     const LAST_PAGE_AT: i64 = 1_700_000_333;

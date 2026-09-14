@@ -15,6 +15,7 @@ import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
+import { useProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import { restoreSession, useSessionPersistence } from '@/composables/useSessionPersistence'
@@ -25,6 +26,7 @@ import { useShellStore } from '@/stores/shell'
 useRepositoryAutoRefresh()
 useRemoteConnectionsWindow()
 useSessionPersistence()
+useProviderAccountsBootstrap()
 const shell = useShellStore()
 const settings = useSettingsStore()
 const { activeView, shortcutsModalOpen } = storeToRefs(shell)

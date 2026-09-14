@@ -7,18 +7,25 @@ use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{open_migrated, sql_database_path, MIGRATIONS, SQL_TABLE_NAMES};
 
-use crate::sql_support::{catalog, open_in, scratch, user_table_names};
+use crate::sql_support::{applied_migration_versions, catalog, open_in, scratch, user_table_names};
 
 const MIGRATIONS_DIRECTORY: &str = "migrations";
 const UP_FILE: &str = "up.sql";
 const DOWN_FILE: &str = "down.sql";
 const VERSION_SEPARATOR: char = '_';
 const MINIMUM_MIGRATIONS: usize = 1;
-const EMBEDDED_MIGRATION_COUNT: usize = 8;
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
 const INDEX_OBJECT_TYPE: &str = "index";
 const SAVED_VIEW_FILTER_INDEXES: [&str; 3] =
     ["pull_request_author", "saved_pr_view_provider_account_id", "saved_pr_view_unscoped_name"];
+
+fn directory_version(path: &std::path::Path) -> String {
+    let name = path.file_name().expect("directory name").to_string_lossy().to_string();
+    match name.split_once(VERSION_SEPARATOR) {
+        Some((version, _)) => version.to_string(),
+        None => name,
+    }
+}
 
 fn migration_directories() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(MIGRATIONS_DIRECTORY);
@@ -49,16 +56,8 @@ fn migration_versions_are_unique() {
     let directories = migration_directories();
     assert!(directories.len() >= MINIMUM_MIGRATIONS);
 
-    let mut versions: Vec<String> = directories
-        .iter()
-        .map(|path| {
-            let name = path.file_name().expect("directory name").to_string_lossy().to_string();
-            match name.split_once(VERSION_SEPARATOR) {
-                Some((version, _)) => version.to_string(),
-                None => name,
-            }
-        })
-        .collect();
+    let mut versions: Vec<String> =
+        directories.iter().map(|path| directory_version(path)).collect();
     let observed = versions.len();
     versions.sort();
     versions.dedup();
@@ -70,8 +69,17 @@ fn the_embedded_source_matches_the_directories_on_disk() {
     let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
         .expect("embedded migrations");
     let directories = migration_directories();
-    assert_eq!(embedded.len(), EMBEDDED_MIGRATION_COUNT);
+    assert!(directories.len() >= MINIMUM_MIGRATIONS);
     assert_eq!(embedded.len(), directories.len());
+
+    let scratch_directory = scratch();
+    let mut connection = open_in(scratch_directory.path());
+    let mut applied = applied_migration_versions(&mut connection);
+    applied.sort();
+    let mut directory_versions: Vec<String> =
+        directories.iter().map(|path| directory_version(path)).collect();
+    directory_versions.sort();
+    assert_eq!(applied, directory_versions);
 }
 
 #[test]

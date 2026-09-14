@@ -12,13 +12,14 @@ use store::{
     PullRequestSyncFailure, PullRequestSyncScope, PullRequestSyncStatus, RecordId,
     ReviewDraftRecord, ReviewDraftState, MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS,
     MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES,
+    SQL_TABLE_NAMES,
 };
 
 use crate::sql_support::{
-    draft_comment, open_in, provider_account, provider_repository, repository, review_draft,
-    scratch, seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
-    DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
-    PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
+    created_table_names, draft_comment, open_in, provider_account, provider_repository, repository,
+    revert_through, review_draft, scratch, seed_chain, seeded_id, seeded_oid, user_table_names,
+    worktree, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED,
+    PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";
@@ -33,6 +34,31 @@ const TIME_STEP_SECONDS: i64 = 10;
 const OVERSIZED_FIELD_LENGTH: usize = MAX_TEXT_FIELD_BYTES + 1;
 const OVERSIZED_PAGE_LENGTH: usize = MAX_PULL_REQUEST_PAGE_SIZE + 1;
 const SQLITE_FOREIGN_KEY_FAILURE: &str = "FOREIGN KEY constraint failed";
+const MIGRATION_1_UP: &str = include_str!("../migrations/00000000000001_initial/up.sql");
+const MIGRATION_2_UP: &str =
+    include_str!("../migrations/00000000000002_pull_request_sync_state/up.sql");
+const MIGRATION_2_DOWN: &str =
+    include_str!("../migrations/00000000000002_pull_request_sync_state/down.sql");
+const MIGRATION_RICH_PROJECTION_VERSION: &str = "00000000000003";
+const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
+
+fn sorted_table_names(names: &[String]) -> Vec<String> {
+    let mut sorted = names.to_vec();
+    sorted.sort();
+    sorted
+}
+
+fn sorted_expected_tables<'a>(sources: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut expected: Vec<String> = sources.into_iter().flat_map(created_table_names).collect();
+    expected.sort();
+    expected
+}
+
+fn migrated_table_names() -> Vec<String> {
+    let mut expected: Vec<String> = SQL_TABLE_NAMES.iter().map(|name| name.to_string()).collect();
+    expected.sort();
+    expected
+}
 
 fn primary_sync_scope() -> PullRequestSyncScope {
     PullRequestSyncScope {
@@ -1016,8 +1042,7 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     let mut connection = SqliteConnection::establish(path.to_str().expect("valid path"))
         .expect("raw connection established");
 
-    let initial_up = include_str!("../migrations/00000000000001_initial/up.sql");
-    connection.batch_execute(initial_up).expect("initial up migration executed");
+    connection.batch_execute(MIGRATION_1_UP).expect("initial up migration executed");
 
     connection
         .batch_execute(
@@ -1055,15 +1080,19 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     store::save_review_draft(&mut connection, &initial_draft, &initial_comments)
         .expect("initial draft saved");
 
+    let expected_pre_tables = sorted_expected_tables([MIGRATION_1_UP]);
+    assert!(!expected_pre_tables.is_empty());
     let pre_tables = user_table_names(&mut connection);
-    assert_eq!(pre_tables.len(), 8);
-    assert!(!pre_tables.iter().any(|name| name == "pull_request_sync_state"));
+    assert_eq!(sorted_table_names(&pre_tables), expected_pre_tables);
+    assert!(!pre_tables.iter().any(|name| name == PULL_REQUEST_SYNC_STATE_TABLE));
     drop(connection);
 
+    let expected_post_tables = migrated_table_names();
+    assert!(expected_post_tables.len() > expected_pre_tables.len());
     let mut upgraded = open_migrated(&path).expect("migrated to latest schema");
     let post_tables = user_table_names(&mut upgraded);
-    assert_eq!(post_tables.len(), 9);
-    assert!(post_tables.iter().any(|name| name == "pull_request_sync_state"));
+    assert_eq!(sorted_table_names(&post_tables), expected_post_tables);
+    assert!(post_tables.iter().any(|name| name == PULL_REQUEST_SYNC_STATE_TABLE));
 
     let repos = store::list_repositories(&mut upgraded).expect("repos listed");
     assert_eq!(repos.len(), 1);
@@ -1105,13 +1134,13 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
         .expect("sync state lookup");
     assert_eq!(sync_state, None);
 
-    let migration2_down =
-        include_str!("../migrations/00000000000002_pull_request_sync_state/down.sql");
-    upgraded.batch_execute(migration2_down).expect("migration 2 down executed");
+    upgraded.batch_execute(MIGRATION_2_DOWN).expect("migration 2 down executed");
 
+    let dropped_by_migration_2 = created_table_names(MIGRATION_2_UP);
+    assert!(!dropped_by_migration_2.is_empty());
     let rolled_back_tables = user_table_names(&mut upgraded);
-    assert_eq!(rolled_back_tables.len(), 8);
-    assert!(!rolled_back_tables.iter().any(|name| name == "pull_request_sync_state"));
+    assert_eq!(rolled_back_tables.len(), expected_post_tables.len() - dropped_by_migration_2.len());
+    assert!(!rolled_back_tables.iter().any(|name| name == PULL_REQUEST_SYNC_STATE_TABLE));
 
     let prs_after_down =
         store::list_pull_requests(&mut upgraded, &prov_repos[0].id).expect("prs listed after down");
@@ -1251,12 +1280,8 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     let mut connection = SqliteConnection::establish(path.to_str().expect("valid path"))
         .expect("raw connection established");
 
-    connection
-        .batch_execute(include_str!("../migrations/00000000000001_initial/up.sql"))
-        .expect("migration 1 up");
-    connection
-        .batch_execute(include_str!("../migrations/00000000000002_pull_request_sync_state/up.sql"))
-        .expect("migration 2 up");
+    connection.batch_execute(MIGRATION_1_UP).expect("migration 1 up");
+    connection.batch_execute(MIGRATION_2_UP).expect("migration 2 up");
 
     connection
         .batch_execute(
@@ -1311,13 +1336,17 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     store::save_review_draft(&mut connection, &initial_draft, &initial_comments)
         .expect("draft and comment saved");
 
+    let expected_pre_tables = sorted_expected_tables([MIGRATION_1_UP, MIGRATION_2_UP]);
+    assert!(!expected_pre_tables.is_empty());
     let pre_tables = user_table_names(&mut connection);
-    assert_eq!(pre_tables.len(), 9);
+    assert_eq!(sorted_table_names(&pre_tables), expected_pre_tables);
     drop(connection);
 
-    let mut upgraded = open_migrated(&path).expect("migrated to schema 3");
+    let expected_post_tables = migrated_table_names();
+    assert!(expected_post_tables.len() >= expected_pre_tables.len());
+    let mut upgraded = open_migrated(&path).expect("migrated to the latest schema");
     let post_tables = user_table_names(&mut upgraded);
-    assert_eq!(post_tables.len(), 9);
+    assert_eq!(sorted_table_names(&post_tables), expected_post_tables);
 
     let prs = store::list_pull_requests(&mut upgraded, &seeded_id(PROVIDER_REPOSITORY_ID_SEED))
         .expect("prs listed after migration 3");
@@ -1346,24 +1375,7 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     assert_eq!(sync_state.revision, 5);
     assert_eq!(sync_state.status, PullRequestSyncStatus::Complete);
 
-    let migration7_down =
-        include_str!("../migrations/00000000000007_review_draft_discarded_state/down.sql");
-    upgraded.batch_execute(migration7_down).expect("migration 7 down executed");
-
-    let migration6_down =
-        include_str!("../migrations/00000000000006_pull_request_sync_failure_page_cap/down.sql");
-    upgraded.batch_execute(migration6_down).expect("migration 6 down executed");
-
-    let migration5_down = include_str!("../migrations/00000000000005_saved_pr_view_scope/down.sql");
-    upgraded.batch_execute(migration5_down).expect("migration 5 down executed");
-
-    let migration4_down =
-        include_str!("../migrations/00000000000004_saved_pr_view_filter_indexes/down.sql");
-    upgraded.batch_execute(migration4_down).expect("migration 4 down executed");
-
-    let migration3_down =
-        include_str!("../migrations/00000000000003_pull_request_rich_projection/down.sql");
-    upgraded.batch_execute(migration3_down).expect("migration 3 down executed");
+    revert_through(&mut upgraded, MIGRATION_RICH_PROJECTION_VERSION);
 
     #[derive(QueryableByName)]
     struct TableInfoRow {

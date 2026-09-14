@@ -7,8 +7,8 @@ use diesel_migrations::MigrationHarness;
 use store::{sql_database_path, MIGRATIONS};
 
 use crate::sql_support::{
-    provider_account, provider_repository, repository, scratch, seeded_id, worktree,
-    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    provider_account, provider_repository, repository, revert_through, scratch, seeded_id,
+    worktree, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
 };
 
 const SECOND_REPOSITORY_SEED: &str = "ee";
@@ -17,7 +17,7 @@ const SECOND_REPO_DISPLAY_NAME: &str = "exploshot/second-repo";
 const EXPECTED_COLUMN_COUNT: usize = 9;
 const EXPECTED_INITIAL_POPULATION: usize = 2;
 const EXPECTED_REWRITE_POPULATION: usize = 1;
-const MIGRATIONS_REVERTED_TO_REACH_MIGRATION_TWO: usize = 2;
+const MIGRATION_PAGE_CAP_VERSION: &str = "00000000000006";
 
 const MIGRATION_2_UP: &str =
     include_str!("../migrations/00000000000002_pull_request_sync_state/up.sql");
@@ -133,9 +133,7 @@ fn seed_second_provider_repository(connection: &mut SqliteConnection) {
 }
 
 fn revert_to_migration_two_schema(connection: &mut SqliteConnection) {
-    for _ in 0..MIGRATIONS_REVERTED_TO_REACH_MIGRATION_TWO {
-        connection.revert_last_migration(MIGRATIONS).expect("harness revert migration");
-    }
+    revert_through(connection, MIGRATION_PAGE_CAP_VERSION);
 }
 
 fn normalize_sql(sql: &str) -> String {

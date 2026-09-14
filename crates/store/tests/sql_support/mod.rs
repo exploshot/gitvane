@@ -165,6 +165,53 @@ pub mod catalog {
 }
 
 pub const TABLE_OBJECT_TYPE: &str = "table";
+pub const CREATE_TABLE_PREFIX: &str = "CREATE TABLE ";
+pub const TABLE_NAME_TERMINATORS: [char; 2] = ['(', ';'];
+
+pub fn created_table_names(migration_sql: &str) -> Vec<String> {
+    migration_sql
+        .match_indices(CREATE_TABLE_PREFIX)
+        .filter_map(|(offset, _)| {
+            migration_sql[offset + CREATE_TABLE_PREFIX.len()..]
+                .split_whitespace()
+                .next()
+                .map(|token| token.trim_matches(&TABLE_NAME_TERMINATORS[..]).to_string())
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+pub fn applied_migration_versions(connection: &mut SqliteConnection) -> Vec<String> {
+    use diesel_migrations::MigrationHarness;
+
+    connection
+        .applied_migrations()
+        .expect("applied migrations")
+        .iter()
+        .map(|version| version.to_string())
+        .collect()
+}
+
+pub fn revert_through(connection: &mut SqliteConnection, version: &str) {
+    use diesel_migrations::MigrationHarness;
+
+    let applied = applied_migration_versions(connection);
+    assert!(
+        applied.iter().any(|candidate| candidate == version),
+        "migration {version} is not applied, so reverting through it proves nothing"
+    );
+
+    for _ in 0..applied.len() {
+        let reverted = connection
+            .revert_last_migration(store::MIGRATIONS)
+            .expect("harness revert migration")
+            .to_string();
+        if reverted == version {
+            return;
+        }
+    }
+    panic!("migration {version} was never reverted");
+}
 
 pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
     use diesel::prelude::*;

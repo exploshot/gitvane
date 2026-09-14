@@ -260,6 +260,11 @@ async fn a_reopened_store_does_not_reseed_the_default_presets() {
         for id in &owned {
             delete_saved_pr_view_impl(&store, account.clone(), id.clone()).await.unwrap();
         }
+        store.close().await.unwrap();
+        assert!(
+            list_saved_pr_views_impl(&store, account.clone(), &clock).await.is_err(),
+            "a closed store must refuse further work instead of holding the database file"
+        );
         account
     };
 
@@ -547,6 +552,12 @@ async fn a_reorder_survives_a_reopen_of_the_store() {
 
         let before = list_saved_pr_views_impl(&store, account.clone(), &clock).await.unwrap();
         assert_eq!(owned_order(&before), reversed);
+
+        store.close().await.unwrap();
+        assert!(
+            list_saved_pr_views_impl(&store, account.clone(), &clock).await.is_err(),
+            "a closed store must refuse further work instead of holding the database file"
+        );
 
         (account, reversed)
     };

@@ -1,0 +1,304 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import type { DraftCommentDto, ReviewDraftDto, ReviewDraftTabState, WorkspaceReview } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  saveReviewDraft: vi.fn(),
+  deleteDraftComment: vi.fn(),
+  discardReviewDraft: vi.fn(),
+  submitReviewDraft: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const { useReviewDraftsStore } = await import('@/stores/reviewDrafts')
+
+const TAB_ID = 'tab-1'
+
+// see NGG-341: register() can never resolve this today (it always returns
+// null); these fixtures fabricate a resolved link so the once-a-day-gated
+// save/delete/submit logic below can be exercised ahead of that ticket.
+const NGG_341_LOCAL_REPOSITORY_ID = 'ngg-341-pending-local-repo-id'
+const PLACEHOLDER_CONTEXT_HASH = 'placeholder-context-hash'
+
+function context(): WorkspaceReview {
+  return { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 42 }
+}
+
+function draft(overrides: Partial<ReviewDraftDto> = {}): ReviewDraftDto {
+  return {
+    id: 'draft-1',
+    pullRequestId: 'pr-1',
+    localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID,
+    worktreeId: null,
+    baseOid: 'a'.repeat(40),
+    headOid: 'b'.repeat(40),
+    state: 'drafting',
+    verdict: 'pending',
+    body: '',
+    updatedAt: 0,
+    comments: [],
+    ...overrides,
+  }
+}
+
+function comment(overrides: Partial<DraftCommentDto> = {}): DraftCommentDto {
+  return {
+    id: 'comment-1',
+    reviewDraftId: 'draft-1',
+    path: 'src/index.ts',
+    side: 'new',
+    lineStart: 10,
+    lineEnd: 10,
+    contextHash: PLACEHOLDER_CONTEXT_HASH,
+    body: 'left a note',
+    anchorHeadOid: 'b'.repeat(40),
+    anchorState: 'fresh',
+    updatedAt: 0,
+    ...overrides,
+  }
+}
+
+// see NGG-341: this seed bypasses register() to reach the currently
+// unreachable "linked" state; the register() test below asserts what a
+// real tab gets today (localRepositoryId: null, persistence unavailable).
+function seedAvailableRecord(store: ReturnType<typeof useReviewDraftsStore>, overrides: Partial<ReviewDraftTabState> = {}): void {
+  store.records[TAB_ID] = {
+    context: context(),
+    localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID,
+    pullRequestId: 'pr-1',
+    draft: null,
+    syncState: 'unsynced',
+    error: null,
+    submitting: false,
+    submitError: null,
+    receipt: null,
+    persistedCommentIds: {},
+    saveGeneration: 0,
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
+
+describe('useReviewDraftsStore register', () => {
+  it('gates persistence closed when no local repository id resolves (NGG-232, current production behavior)', () => {
+    const store = useReviewDraftsStore()
+    store.register(TAB_ID, context())
+    expect(store.records[TAB_ID]).toBeDefined()
+    expect(store.records[TAB_ID]?.localRepositoryId).toBeNull()
+    expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
+    expect(store.records[TAB_ID]?.error).toBe(REVIEW_DRAFT_COPY.unavailable)
+    expect(store.records[TAB_ID]?.persistedCommentIds).toEqual({})
+    expect(store.ensureDraft(TAB_ID, 'a'.repeat(40), 'b'.repeat(40))).toBeNull()
+  })
+})
+
+describe('useReviewDraftsStore comment submission (NGG-341-gated)', () => {
+  it('upserts a new comment and saves the draft via saveReviewDraft', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store)
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
+
+    const created = store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, contextHash: PLACEHOLDER_CONTEXT_HASH, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
+    })
+
+    expect(created).not.toBeNull()
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(1)
+
+    const saved = await store.saveDraftNow(TAB_ID)
+    expect(saved).toBe(true)
+    expect(commands.saveReviewDraft).toHaveBeenCalledTimes(1)
+    expect(commands.saveReviewDraft).toHaveBeenCalledWith(expect.objectContaining({
+      comments: expect.arrayContaining([expect.objectContaining({ path: 'src/index.ts', body: 'left a note' })]),
+    }))
+    expect(store.records[TAB_ID]?.syncState).toBe('saved')
+    expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
+  })
+})
+
+describe('useReviewDraftsStore draft comment deletion (NGG-341-gated)', () => {
+  it('calls deleteDraftComment for a comment the server has confirmed and removes it locally', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
+    commands.deleteDraftComment.mockResolvedValue({ status: 'ok', data: true })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [] }) })
+
+    const removed = await store.removeComment(TAB_ID, 'comment-1')
+
+    expect(removed).toBe(true)
+    expect(commands.deleteDraftComment).toHaveBeenCalledWith('comment-1')
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+  })
+
+  it('skips the IPC call for a comment the server has never confirmed persisted', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'unsynced' })
+
+    const removed = await store.removeComment(TAB_ID, 'comment-1')
+
+    expect(removed).toBe(true)
+    expect(commands.deleteDraftComment).not.toHaveBeenCalled()
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+  })
+
+  it('does not delete a comment added after the last confirmed save, even while the tab is marked saved (NGG-232 M2)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: draft({ comments: [comment(), comment({ id: 'comment-2' })] }),
+      syncState: 'saved',
+      persistedCommentIds: { 'comment-1': true },
+    })
+
+    const removed = await store.removeComment(TAB_ID, 'comment-2')
+
+    expect(removed).toBe(true)
+    expect(commands.deleteDraftComment).not.toHaveBeenCalled()
+  })
+
+  it('surfaces an IPC error while leaving the optimistic local removal in place', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved', persistedCommentIds: { 'comment-1': true } })
+    commands.deleteDraftComment.mockResolvedValue({ status: 'error', error: { code: 'not_found', message: 'gone' } })
+
+    const removed = await store.removeComment(TAB_ID, 'comment-1')
+
+    expect(removed).toBe(false)
+    expect(store.records[TAB_ID]?.error).toBe('gone')
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+  })
+})
+
+describe('useReviewDraftsStore save reconciliation (NGG-341-gated)', () => {
+  it('does not resurrect a comment deleted locally while its save was in flight (NGG-232 M3)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    let resolveSave: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft.mockImplementation(() => new Promise((resolve) => { resolveSave = resolve }))
+
+    const savePromise = store.saveDraftNow(TAB_ID)
+    const record = store.records[TAB_ID]
+    if (record?.draft) record.draft.comments = []
+    resolveSave({ status: 'ok', data: draft({ comments: [comment()] }) })
+    await savePromise
+
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(0)
+  })
+
+  it('drops a stale save response superseded by a newer save (NGG-232 M2/M3 generation guard)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    let resolveFirst: (value: { status: 'ok'; data: ReviewDraftDto }) => void = () => {}
+    commands.saveReviewDraft.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+    const firstSave = store.saveDraftNow(TAB_ID)
+    commands.saveReviewDraft.mockResolvedValueOnce({ status: 'ok', data: draft({ comments: [], body: 'second save' }) })
+    await store.saveDraftNow(TAB_ID)
+
+    resolveFirst({ status: 'ok', data: draft({ comments: [comment({ body: 'stale' })], body: 'stale save' }) })
+    await firstSave
+
+    expect(store.records[TAB_ID]?.draft?.body).toBe('second save')
+  })
+})
+
+describe('useReviewDraftsStore reply expansion (NGG-341-gated)', () => {
+  it('appends a reply as a new draft comment anchored at the same location', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment(), comment({ id: 'comment-2', body: 'reply body' })] }) })
+
+    store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, contextHash: PLACEHOLDER_CONTEXT_HASH, anchorHeadOid: 'b'.repeat(40), body: 'reply body',
+    })
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(2)
+
+    await store.saveDraftNow(TAB_ID)
+    expect(commands.saveReviewDraft).toHaveBeenCalledWith(expect.objectContaining({
+      comments: expect.arrayContaining([expect.objectContaining({ body: 'reply body' })]),
+    }))
+  })
+})
+
+describe('useReviewDraftsStore submitDraft', () => {
+  it('sets a visible submitError when the guard rejects the submission (NGG-232 C1)', async () => {
+    const store = useReviewDraftsStore()
+    store.register(TAB_ID, context())
+
+    const confirmed = await store.submitDraft(TAB_ID, 'approved', 'looks good')
+
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.unavailable)
+  })
+
+  it('saves then submits the draft and clears it once the provider confirms (NGG-341-gated)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
+    commands.submitReviewDraft.mockResolvedValue({ status: 'ok', data: { confirmed: true, receiptId: 'r1', detail: 'done' } })
+
+    const confirmed = await store.submitDraft(TAB_ID, 'approved', 'looks good')
+
+    expect(confirmed).toBe(true)
+    expect(commands.submitReviewDraft).toHaveBeenCalledWith(expect.objectContaining({ reviewDraftId: 'draft-1', number: 42 }))
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.records[TAB_ID]?.receipt).toEqual({ confirmed: true, receiptId: 'r1', detail: 'done' })
+  })
+
+  it('marks the outcome uncertain when the submit IPC call rejects (NGG-341-gated)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft() })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft() })
+    commands.submitReviewDraft.mockRejectedValue(new Error('network down'))
+
+    const confirmed = await store.submitDraft(TAB_ID, 'commented', '')
+
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe('network down')
+    expect(store.records[TAB_ID]?.receipt?.confirmed).toBe(false)
+  })
+})
+
+describe('useReviewDraftsStore discardDraft (NGG-341-gated)', () => {
+  it('discards the draft via IPC and resets sync state', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }), syncState: 'saved' })
+    commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+
+    const discarded = await store.discardDraft(TAB_ID)
+
+    expect(discarded).toBe(true)
+    expect(commands.discardReviewDraft).toHaveBeenCalledWith('draft-1')
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+  })
+})
+
+describe('useReviewDraftsStore close (NGG-232 M4)', () => {
+  it('flushes a pending debounced save before dropping the record (NGG-341-gated)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store)
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
+
+    store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, contextHash: PLACEHOLDER_CONTEXT_HASH, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
+    })
+    await store.close(TAB_ID)
+
+    expect(commands.saveReviewDraft).toHaveBeenCalledTimes(1)
+    expect(store.records[TAB_ID]).toBeUndefined()
+  })
+
+  it('drops the record immediately when there is no pending save', async () => {
+    const store = useReviewDraftsStore()
+    store.register(TAB_ID, context())
+
+    await store.close(TAB_ID)
+
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+    expect(store.records[TAB_ID]).toBeUndefined()
+  })
+})

@@ -1,0 +1,96 @@
+import type { ReviewDraftVerdictDto } from '@/types/generated/bindings'
+
+export const REVIEW_DRAFT_SAVE_DELAY_MS = 800
+
+export const REVIEW_DRAFT_COPY = {
+  pending: 'Pending',
+  open: 'Open',
+  resolved: 'Resolved',
+  reviewer: 'Reviewer',
+  author: 'Author',
+  reply: 'Reply',
+  resolve: 'Resolve',
+  reopen: 'Reopen',
+  cancel: 'Cancel',
+  addComment: 'Add comment',
+  saveDraft: 'Save draft',
+  saving: 'Saving…',
+  saved: 'Draft saved',
+  saveFailed: 'The draft could not be saved.',
+  deleteFailed: 'The draft comment could not be removed.',
+  write: 'Write',
+  preview: 'Preview',
+  bold: 'Bold',
+  italic: 'Italic',
+  code: 'Code',
+  link: 'Link',
+  placeholder: 'Leave a comment…',
+  emptyPreview: 'Nothing to preview yet.',
+  discardTitle: 'Discard this comment?',
+  discardBody: 'You have unsaved edits. Discarding removes them.',
+  discardConfirm: 'Discard',
+  keepEditing: 'Keep editing',
+  unavailable: 'Draft persistence is not available for this review tab yet because it is not linked '
+    + 'to a local repository. Comments stay in this session only and are lost when the tab is closed.',
+  finishReview: 'Finish review',
+  finishReviewTitle: 'Finish your review',
+  verdictLegend: 'Verdict',
+  verdictApproved: 'Approve',
+  verdictChangesRequested: 'Request changes',
+  verdictCommented: 'Comment only',
+  summaryLabel: 'Summary',
+  summaryPlaceholder: 'Summarize your review (optional)…',
+  pendingCommentsHeading: 'Pending comments',
+  pendingComments: (count: number) => `${count} pending ${count === 1 ? 'comment' : 'comments'} will be submitted with this review.`,
+  noPendingComments: 'No pending comments. This will submit as a standalone review.',
+  submit: 'Submit review',
+  submitting: 'Submitting…',
+  submitFailed: 'The review could not be submitted.',
+  submitUncertain: 'The submission outcome is uncertain. Check the provider before retrying.',
+  resolveUnsupported: 'Resolving threads from GitVane is not supported yet.',
+  replyRequiresDiff: 'Open this comment from the Files tab to reply with location context.',
+  editComment: 'Edit',
+  discardReview: 'Discard draft review',
+  discardReviewTitle: 'Discard this draft review?',
+  discardReviewBody: 'This removes the verdict, summary and all pending comments on this review.',
+  discardReviewConfirm: 'Discard review',
+} as const
+
+export interface MarkdownToolbarAction {
+  id: 'bold' | 'italic' | 'code' | 'link'
+  label: string
+  prefix: string
+  suffix: string
+  placeholder: string
+}
+
+export const MARKDOWN_TOOLBAR_ACTIONS: readonly MarkdownToolbarAction[] = [
+  { id: 'bold', label: REVIEW_DRAFT_COPY.bold, prefix: '**', suffix: '**', placeholder: 'bold text' },
+  { id: 'italic', label: REVIEW_DRAFT_COPY.italic, prefix: '*', suffix: '*', placeholder: 'italic text' },
+  { id: 'code', label: REVIEW_DRAFT_COPY.code, prefix: '`', suffix: '`', placeholder: 'code' },
+  { id: 'link', label: REVIEW_DRAFT_COPY.link, prefix: '[', suffix: '](https://)', placeholder: 'link text' },
+]
+
+export interface ReviewThreadComment {
+  id: string
+  author: string
+  body: string
+  createdAtSeconds: number
+  resolved: boolean
+  pending: boolean
+}
+
+export interface PendingCommentSummary {
+  id: string
+  path: string
+  line: number
+  body: string
+}
+
+export type SelectableVerdict = Extract<ReviewDraftVerdictDto, 'approved' | 'changesRequested' | 'commented'>
+
+export const REVIEW_DRAFT_VERDICT_OPTIONS: readonly { value: SelectableVerdict; label: string }[] = [
+  { value: 'approved', label: REVIEW_DRAFT_COPY.verdictApproved },
+  { value: 'changesRequested', label: REVIEW_DRAFT_COPY.verdictChangesRequested },
+  { value: 'commented', label: REVIEW_DRAFT_COPY.verdictCommented },
+]

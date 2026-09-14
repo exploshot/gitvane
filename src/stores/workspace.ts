@@ -23,6 +23,7 @@ import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { useConflictStore } from '@/stores/conflict'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
 import type { DiffFile, DiffFileSummary, IpcError, WorkspaceReview } from '@/types/generated/bindings'
@@ -202,6 +203,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       const id = `${WORKSPACE_TAB_ID_PREFIX}${this.sequence}`
       this.sequence += TAB_SEQUENCE_STEP
       useReviewTabsStore().register(id, review)
+      useReviewDraftsStore().register(id, review)
       useShellStore().registerTab(id)
       this.tabs.push({ id, kind: REVIEW_TAB_KIND, repoPath: null, review: { ...review }, label, available: true })
       this.activateTab(id)
@@ -314,6 +316,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       delete this.explorerScrolls[id]
       delete this.commitDrafts[id]
       useReviewTabsStore().close(id)
+      void useReviewDraftsStore().close(id)
       for (const [child, parent] of Object.entries(this.parentTabs)) {
         if (parent === id) delete this.parentTabs[child]
       }

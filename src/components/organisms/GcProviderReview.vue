@@ -3,14 +3,51 @@ import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import { computed, ref } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.vue'
+import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection } from '@/types/generated/bindings'
 
-const props = defineProps<{ detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind;
+const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
   section?: 'files' | 'comments' | 'checks'; selectedPath?: string | null }>()
 const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; refresh: []; back: []; section: [value: 'files' | 'comments' | 'checks']; selectedPath: [value: string | null] }>()
+
+const drafts = useReviewDraftsStore()
+const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
+const finishReviewOpen = ref(false)
+// see NGG-232 M6: only the review-workspace tab flow registers a
+// reviewDrafts record; GcPullRequestsView keeps the legacy form path.
+const hasDraftRecord = computed(() => props.id in drafts.records)
+const pendingComments = computed<readonly PendingCommentSummary[]>(() => (
+  drafts.records[props.id]?.draft?.comments.map((comment) => ({
+    id: comment.id,
+    path: comment.path,
+    line: comment.lineStart,
+    body: comment.body,
+  })) ?? []
+))
+function openFinishReview(): void {
+  if (props.detail.request.baseOid !== null) drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
+  finishReviewOpen.value = true
+}
+function closeFinishReview(): void { finishReviewOpen.value = false }
+async function submitFinishReview(verdict: SelectableVerdict, summary: string): Promise<void> {
+  const confirmed = await drafts.submitDraft(props.id, verdict, summary)
+  if (confirmed) finishReviewOpen.value = false
+}
+const confirmingDiscardReview = ref(false)
+function requestDiscardReview(): void { confirmingDiscardReview.value = true }
+function cancelDiscardReview(): void { confirmingDiscardReview.value = false }
+async function confirmDiscardReview(): Promise<void> {
+  confirmingDiscardReview.value = false
+  await drafts.discardDraft(props.id)
+}
 const localSection = ref<'files' | 'comments' | 'checks'>('files')
 const localPath = ref<string | null>(null)
 const section = computed({ get: () => props.section ?? localSection.value, set: (value: 'files' | 'comments' | 'checks') => { localSection.value = value; emit('section', value) } })
@@ -18,8 +55,12 @@ const selectedPath = computed({ get: () => props.selectedPath === undefined ? lo
 const reviewForm = ref<HTMLFormElement | null>(null)
 function showSection(value: 'files' | 'comments' | 'checks'): void { section.value = value }
 function focusReview(): void {
-  reviewForm.value?.scrollIntoView({ block: 'nearest' })
-  reviewForm.value?.querySelector('textarea')?.focus()
+  if (reviewForm.value) {
+    reviewForm.value.scrollIntoView({ block: 'nearest' })
+    reviewForm.value.querySelector('textarea')?.focus()
+    return
+  }
+  openFinishReview()
 }
 defineExpose({ showSection, focusReview })
 const checks = computed(() => [...props.detail.checks.items, ...props.detail.statuses.items])
@@ -45,7 +86,16 @@ function updateAction(event: Event): void {
       <div class="review-toolbar">
         <GcButton :disabled="submitting" @click="emit('back')">{{ copy.back }}</GcButton>
         <GcButton :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcButton>
+        <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
+        <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
         <a :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
+      </div>
+      <div v-if="confirmingDiscardReview" class="discard-review-confirm" role="alertdialog" :aria-label="draftCopy.discardReviewTitle">
+        <p>{{ draftCopy.discardReviewBody }}</p>
+        <div class="discard-review-confirm-actions">
+          <GcButton @click="cancelDiscardReview">{{ draftCopy.keepEditing }}</GcButton>
+          <GcButton variant="primary" @click="confirmDiscardReview">{{ draftCopy.discardReviewConfirm }}</GcButton>
+        </div>
       </div>
       <h2><span class="review-number">#{{ detail.request.number }}</span> {{ detail.request.title }}</h2>
       <p class="review-meta">{{ detail.request.author }} · {{ detail.request.sourceBranch }} → {{ detail.request.targetBranch }}
@@ -64,15 +114,15 @@ function updateAction(event: Event): void {
     </nav>
     <div v-if="section === 'files'" class="review-files">
       <GcButton v-if="detail.files.nextCursor" :disabled="busy" class="review-files-more" @click="emit('more', 'files')">{{ copy.more }}</GcButton>
-      <GcPrDiffViewer :files="detail.files.items" :selected-path="selectedPath" @selected-path="selectedPath = $event" />
+      <GcPrDiffViewer :files="detail.files.items" :selected-path="selectedPath" :review-tab-id="id"
+        :base-oid="detail.request.baseOid" :head-oid="detail.request.headOid" :comments="detail.comments.items"
+        :pr-author="detail.request.author" @selected-path="selectedPath = $event" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">
-      <article v-for="comment in detail.comments.items" :key="`${comment.threadId}:${comment.id}`">
-        <header><strong>{{ comment.author }}</strong><span>{{ comment.createdAt }}</span><span v-if="comment.resolved">{{ copy.resolved }}</span>
-          <span v-if="comment.headOid && comment.headOid !== detail.request.headOid">{{ copy.outdated }}</span></header>
-        <code v-if="comment.path">{{ comment.path }}<template v-if="comment.line !== null">:{{ comment.line }}</template></code>
-        <p>{{ comment.body }}</p>
-      </article>
+      <GcPrCommentThread v-for="group in commentGroups" :key="group.key" :comments="group.comments.map(toReviewThreadComment)"
+        :pr-author="detail.request.author" :resolved="group.comments.some(comment => comment.resolved === true)"
+        resolve-disabled :resolve-disabled-reason="draftCopy.resolveUnsupported"
+        reply-disabled :reply-disabled-reason="draftCopy.replyRequiresDiff" />
       <GcButton v-if="detail.comments.nextCursor" :disabled="busy" @click="emit('more', 'comments')">{{ copy.more }}</GcButton>
       <p v-if="!detail.comments.items.length && !detail.diagnostics.length" class="review-empty">{{ copy.noComments }}</p>
     </div>
@@ -86,7 +136,7 @@ function updateAction(event: Event): void {
       <GcButton v-if="detail.statuses.nextCursor" :disabled="busy" @click="emit('more', 'statuses')">{{ copy.more }}</GcButton>
       <p v-if="!checks.length && !detail.diagnostics.length" class="review-empty">{{ copy.noChecks }}</p>
     </div>
-    <form ref="reviewForm" class="review-submit" @submit.prevent="emit('submit')">
+    <form v-if="!hasDraftRecord" ref="reviewForm" class="review-submit" @submit.prevent="emit('submit')">
       <h3>{{ copy.review }}</h3>
       <label>{{ copy.reviewBody }}<textarea :value="draft" rows="4" maxlength="65536" :disabled="submitting" @input="updateDraft" /></label>
       <p v-if="approvalWithoutComment" class="review-meta">{{ copy.gitlabApproval }}</p>
@@ -96,6 +146,9 @@ function updateAction(event: Event): void {
       </div>
       <p v-if="receipt" role="status" :class="{ 'review-uncertain': !receipt.confirmed }">{{ receipt.confirmed ? copy.confirmed : copy.uncertain }} {{ receipt.detail }}</p>
     </form>
+    <GcPrFinishReviewModal :open="finishReviewOpen" :comments="pendingComments"
+      :submitting="drafts.records[id]?.submitting ?? false" :submit-error="drafts.records[id]?.submitError ?? null"
+      @close="closeFinishReview" @submit="submitFinishReview" />
   </section>
 </template>
 
@@ -103,6 +156,8 @@ function updateAction(event: Event): void {
 .provider-review { min-width: 0; }
 .review-header { padding: 20px 24px; }
 .review-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.discard-review-confirm { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--gc-bd); border-radius: 8px; font-size: 12px; }
+.discard-review-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 a { color: var(--gc-ac); font-size: 12px; }
 .review-toolbar a { margin-left: auto; }
 h2 { font-size: 19px; line-height: 1.5; font-weight: 650; }

@@ -6,19 +6,103 @@ import { storeToRefs } from 'pinia'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
+import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
+import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
+import { buildPlaceholderContextHash, resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
+import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
+import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { DIFF_NEXT_HUNK_SHORTCUT, DIFF_PREVIOUS_HUNK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, reviewDiffKindLabel } from '@/constants/reviewDiff'
+import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
-import type { ProviderChangedFile } from '@/types/generated/bindings'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment } from '@/types/generated/bindings'
 
-const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null }>()
+const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
+  reviewTabId?: string | null; baseOid?: string | null; headOid?: string | null
+  comments?: readonly ProviderReviewComment[]; prAuthor?: string }>()
 const emit = defineEmits<{ selectedPath: [value: string | null] }>()
 
 const preferences = useReviewDiffPreferencesStore()
 const { mode } = storeToRefs(preferences)
+const drafts = useReviewDraftsStore()
+
+const commentingKey = ref<string | null>(null)
+const replyingKey = ref<string | null>(null)
+const editingCommentId = ref<string | null>(null)
+const actionError = ref<string | null>(null)
+const draftRecord = computed(() => (props.reviewTabId ? drafts.records[props.reviewTabId] : undefined))
+const draftsUnavailable = computed(() => draftRecord.value?.syncState === 'unavailable')
+const draftsSaving = computed(() => draftRecord.value?.syncState === 'saving')
+function lineKey(line: DiffLine): string {
+  return `${resolveDiffSide(line)}:${resolveLineNumber(line)}`
+}
+function lineHasExpandedContent(path: string, line: DiffLine): boolean {
+  return commentsFor(path, line).length > 0
+    || publishedThreadFor(path, line).length > 0
+    || commentingKey.value === lineKey(line)
+    || replyingKey.value === lineKey(line)
+}
+function commentsFor(path: string, line: DiffLine): readonly { id: string; body: string }[] {
+  if (!props.reviewTabId) return []
+  const comments = drafts.records[props.reviewTabId]?.draft?.comments ?? []
+  const side = resolveDiffSide(line)
+  const lineNumber = resolveLineNumber(line)
+  return comments.filter((comment) => comment.path === path && comment.side === side
+    && comment.lineStart <= lineNumber && lineNumber <= comment.lineEnd)
+}
+// see NGG-232 L1: ProviderReviewComment has no side field (shared-types
+// provider.rs), so a same-line old/new-side collision can't be split here.
+function publishedThreadFor(path: string, line: DiffLine): readonly ProviderReviewComment[] {
+  const lineNumber = resolveLineNumber(line)
+  const all = props.comments ?? []
+  const roots = all.filter((comment) => comment.path === path && comment.line !== null && Number(comment.line) === lineNumber)
+  if (roots.length === 0) return []
+  const threadIds = new Set(roots.map((comment) => comment.threadId).filter((id): id is string => id !== null))
+  if (threadIds.size === 0) return roots
+  return all.filter((comment) => (comment.threadId !== null && threadIds.has(comment.threadId))
+    || (comment.path === path && comment.line !== null && Number(comment.line) === lineNumber))
+}
+function openComposer(line: DiffLine): void { actionError.value = null; commentingKey.value = lineKey(line); replyingKey.value = null }
+function closeComposer(): void { commentingKey.value = null }
+function openReply(line: DiffLine): void { actionError.value = null; replyingKey.value = lineKey(line); commentingKey.value = null }
+function closeReply(): void { replyingKey.value = null }
+function saveLineComment(hunk: DiffHunk, line: DiffLine, oldIndex: number | null, body: string): void {
+  const path = selectedFile.value?.path
+  if (!props.reviewTabId || !props.baseOid || !props.headOid || path === undefined || oldIndex === null) return
+  const lineNumber = resolveLineNumber(line)
+  const saved = drafts.upsertComment(props.reviewTabId, props.baseOid, props.headOid, {
+    path,
+    side: resolveDiffSide(line),
+    lineStart: lineNumber,
+    lineEnd: lineNumber,
+    contextHash: buildPlaceholderContextHash(hunk, oldIndex),
+    anchorHeadOid: props.headOid,
+    body,
+  })
+  if (saved === null) {
+    actionError.value = draftsUnavailable.value ? draftCopy.unavailable : draftCopy.saveFailed
+    return
+  }
+  actionError.value = null
+  closeComposer()
+  closeReply()
+}
+async function removeLineComment(commentId: string): Promise<void> {
+  if (!props.reviewTabId) return
+  const removed = await drafts.removeComment(props.reviewTabId, commentId)
+  actionError.value = removed ? null : draftCopy.deleteFailed
+}
+function startEditComment(commentId: string): void { editingCommentId.value = commentId }
+function cancelEditComment(): void { editingCommentId.value = null }
+function saveEditComment(commentId: string, body: string): void {
+  if (!props.reviewTabId) return
+  drafts.updateCommentBody(props.reviewTabId, commentId, body)
+  editingCommentId.value = null
+}
 
 const resolvedIndex = computed(() => {
   const index = props.files.findIndex(file => file.path === props.selectedPath)
@@ -111,7 +195,12 @@ function downloadPatch(): void {
         <GcButton :disabled="hunks.length === 0" @click="goToHunk(-1)">{{ REVIEW_DIFF_COPY.previousHunk }}</GcButton>
         <GcButton :disabled="hunks.length === 0" @click="goToHunk(1)">{{ REVIEW_DIFF_COPY.nextHunk }}</GcButton>
       </div>
-      <GcButton class="ml-auto" :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">{{ REVIEW_DIFF_COPY.downloadPatch }}</GcButton>
+      <div class="ml-auto flex items-center gap-gc-8">
+        <span v-if="draftsUnavailable" class="text-gc-11 text-tx3" role="status">{{ draftCopy.unavailable }}</span>
+        <span v-else-if="draftsSaving" class="text-gc-11 text-tx3" role="status">{{ draftCopy.saving }}</span>
+        <span v-else-if="draftRecord?.syncState === 'saved'" class="text-gc-11 text-tx3" role="status">{{ draftCopy.saved }}</span>
+        <GcButton :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">{{ REVIEW_DIFF_COPY.downloadPatch }}</GcButton>
+      </div>
     </div>
     <div class="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(160px,28%)_minmax(0,1fr)] gap-gc-12">
       <GcIsland role="listbox" :aria-label="REVIEW_DIFF_COPY.files" class="flex min-h-0 flex-col gap-gc-2 overflow-y-auto p-gc-8" tabindex="0" @keydown="onFileListKeydown">
@@ -140,7 +229,43 @@ function downloadPatch(): void {
               <summary :ref="instance => setHunkSummaryRef(instance, index)" class="cursor-pointer select-none break-words bg-elev p-gc-8 font-mono text-gc-11 text-tx2 focus-visible:outline focus-visible:outline-ac" @click="activeHunkIndex = index">
                 {{ REVIEW_DIFF_COPY.hunkSummary(index + 1, hunks.length) }} · {{ hunk.header }}
               </summary>
-              <GcDiffHunk v-if="isHunkOpen(index)" :hunk="hunk" :mode="mode" />
+              <GcDiffHunk v-if="isHunkOpen(index)" :hunk="hunk" :mode="mode">
+                <template v-if="reviewTabId && baseOid && headOid" #line-actions="{ hunk: lineHunk, line, oldIndex }">
+                  <div v-if="line && selectedFile" class="rv-line-actions" :class="{ 'rv-line-actions--expanded': lineHasExpandedContent(selectedFile.path, line) }">
+                    <GcPrCommentThread
+                      v-if="publishedThreadFor(selectedFile.path, line).length > 0"
+                      :comments="publishedThreadFor(selectedFile.path, line).map(toReviewThreadComment)"
+                      :pr-author="prAuthor ?? ''"
+                      :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
+                      resolve-disabled
+                      :resolve-disabled-reason="draftCopy.resolveUnsupported"
+                      :reply-disabled="draftsUnavailable"
+                      :reply-disabled-reason="draftCopy.unavailable"
+                      :replying="replyingKey === lineKey(line)"
+                      @start-reply="openReply(line)"
+                      @cancel-reply="closeReply"
+                      @reply="body => saveLineComment(lineHunk, line, oldIndex, body)"
+                    />
+                    <ul v-if="commentsFor(selectedFile.path, line).length > 0" class="rv-line-comments">
+                      <li v-for="comment in commentsFor(selectedFile.path, line)" :key="comment.id">
+                        <GcPrCommentComposer v-if="editingCommentId === comment.id" :initial-body="comment.body"
+                          :saving="draftsSaving" :save-label="draftCopy.saveDraft"
+                          @save="body => saveEditComment(comment.id, body)" @cancel="cancelEditComment" />
+                        <template v-else>
+                          <span class="rv-line-comment-pending">{{ draftCopy.pending }}</span>
+                          <div class="rv-line-comment-body" v-html="renderSafeMarkdown(comment.body)" />
+                          <button type="button" @click="startEditComment(comment.id)">{{ draftCopy.editComment }}</button>
+                          <button type="button" @click="void removeLineComment(comment.id)">{{ draftCopy.cancel }}</button>
+                        </template>
+                      </li>
+                    </ul>
+                    <GcPrCommentComposer v-if="commentingKey === lineKey(line)"
+                      :saving="draftsSaving" :save-label="draftCopy.addComment" @save="body => saveLineComment(lineHunk, line, oldIndex, body)" @cancel="closeComposer" />
+                    <button v-else type="button" class="rv-line-add" :disabled="draftsUnavailable" :title="draftsUnavailable ? draftCopy.unavailable : undefined" @click="openComposer(line)">{{ draftCopy.addComment }}</button>
+                    <p v-if="actionError && (commentingKey === lineKey(line) || replyingKey === lineKey(line))" role="alert" class="rv-line-error">{{ actionError }}</p>
+                  </div>
+                </template>
+              </GcDiffHunk>
             </details>
           </div>
         </template>
@@ -149,3 +274,18 @@ function downloadPatch(): void {
     </div>
   </section>
 </template>
+
+<style scoped>
+.rv-line-actions { position: relative; font-size: 12px; }
+.rv-line-actions--expanded { display: grid; gap: 4px; padding: 4px 0 6px var(--gc-size-44); }
+.rv-line-actions:not(.rv-line-actions--expanded) .rv-line-add { position: absolute; top: 0; left: var(--gc-size-44); }
+.rv-line-add { justify-self: flex-start; color: var(--gc-tx3); text-decoration: underline; opacity: 0; pointer-events: none; }
+.rv-line-add:disabled { text-decoration: none; cursor: not-allowed; }
+.diff-line:hover .rv-line-add, .diff-line:focus-within .rv-line-add, .rv-line-actions:focus-within .rv-line-add { opacity: 1; pointer-events: auto; }
+.rv-line-comments { display: grid; gap: 4px; }
+.rv-line-comments li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid var(--gc-bd); border-radius: 6px; padding: 4px 8px; }
+.rv-line-comment-pending { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--gc-ac); color: var(--gc-bg); }
+.rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rv-line-comments button { text-decoration: underline; }
+.rv-line-error { color: var(--gc-red); }
+</style>

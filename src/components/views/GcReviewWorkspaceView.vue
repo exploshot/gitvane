@@ -37,7 +37,7 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
         <GcButton :disabled="record.busy || providers.accountsLoading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
       </GcCard>
       <p v-if="record.busy || providers.accountsLoading" role="status">{{ PROVIDER_COPY.loading }}</p>
-      <GcProviderReview v-if="record.detail && account" :key="tab.id" ref="panel" :detail="record.detail" :kind="account.kind"
+      <GcProviderReview v-if="record.detail && account" :key="tab.id" ref="panel" :id="tab.id" :detail="record.detail" :kind="account.kind"
         :draft="draft.body" :action="draft.action" :busy="record.busy" :submitting="record.submitting" :receipt="record.receipt"
         :section="record.section" :selected-path="record.selectedPath"
         @section="record.section = $event" @selected-path="record.selectedPath = $event"

@@ -1,0 +1,163 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
+import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
+import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
+import type { ProviderReviewComment, ProviderReviewDetail } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  saveReviewDraft: vi.fn(),
+  deleteDraftComment: vi.fn(),
+  discardReviewDraft: vi.fn(),
+  submitReviewDraft: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const baseDetail: ProviderReviewDetail = {
+  request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false,
+    author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40),
+    fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '' },
+  files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null },
+  checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
+}
+
+// see NGG-341: no IPC resolves a local repository id yet; this fixture
+// fabricates the "linked" tab state to exercise the finish-review flow
+// ahead of that ticket, matching the pattern in reviewDrafts.spec.ts.
+const NGG_341_LOCAL_REPOSITORY_ID = 'ngg-341-pending-local-repo-id'
+const PLACEHOLDER_CONTEXT_HASH = 'placeholder-context-hash'
+
+function seedRecord(overrides: Partial<ReviewDraftTabState> = {}): void {
+  useReviewDraftsStore().records['tab-1'] = {
+    context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 },
+    localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID,
+    pullRequestId: 'pr-1',
+    draft: null,
+    syncState: 'unsynced',
+    error: null,
+    submitting: false,
+    submitError: null,
+    receipt: null,
+    persistedCommentIds: {},
+    saveGeneration: 0,
+    ...overrides,
+  } satisfies ReviewDraftTabState
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
+
+describe('GcProviderReview comments tab grouping', () => {
+  it('groups published comments by threadId and disables resolve/reply with the honest reasons', async () => {
+    const comments: ProviderReviewComment[] = [
+      { id: 'c1', author: 'octocat', body: 'first note', createdAt: '2024-01-01T00:00:00Z',
+        path: 'src/a.ts', line: 3, headOid: 'b'.repeat(40), threadId: 'thread-1', resolved: false },
+      { id: 'c2', author: 'author-user', body: 'reply note', createdAt: '2024-01-01T01:00:00Z',
+        path: 'src/a.ts', line: 3, headOid: 'b'.repeat(40), threadId: 'thread-1', resolved: false },
+      { id: 'c3', author: 'octocat', body: 'unrelated note', createdAt: '2024-01-02T00:00:00Z',
+        path: 'src/b.ts', line: 1, headOid: 'b'.repeat(40), threadId: null, resolved: true },
+    ]
+    const detail: ProviderReviewDetail = { ...baseDetail, comments: { items: comments, nextCursor: null } }
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null, section: 'comments' },
+    })
+
+    const threads = wrapper.findAllComponents(GcPrCommentThread)
+    expect(threads).toHaveLength(2)
+    expect(threads[0]!.props('comments')).toHaveLength(2)
+    expect(threads[1]!.props('comments')).toHaveLength(1)
+    for (const thread of threads) {
+      expect(thread.props('resolveDisabled')).toBe(true)
+      expect(thread.props('resolveDisabledReason')).toBe(draftCopy.resolveUnsupported)
+      expect(thread.props('replyDisabled')).toBe(true)
+      expect(thread.props('replyDisabledReason')).toBe(draftCopy.replyRequiresDiff)
+    }
+    wrapper.unmount()
+  })
+})
+
+describe('GcProviderReview finish review wiring', () => {
+  it('opens the finish review modal with pending draft comments and submits the chosen verdict', async () => {
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'drafting', verdict: 'pending', body: '', updatedAt: 0,
+      comments: [{ id: 'comment-1', reviewDraftId: 'draft-1', path: 'src/a.ts', side: 'new', lineStart: 3, lineEnd: 3,
+        contextHash: PLACEHOLDER_CONTEXT_HASH, body: 'left a note', anchorHeadOid: 'b'.repeat(40), anchorState: 'fresh', updatedAt: 0 }],
+    } })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: useReviewDraftsStore().records['tab-1']!.draft })
+    commands.submitReviewDraft.mockResolvedValue({ status: 'ok', data: { confirmed: true, receiptId: 'r1', detail: 'submitted' } })
+
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    const finishButton = wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)!
+    await finishButton.trigger('click')
+    const modal = wrapper.get('[data-ui="pr-finish-review-modal"]')
+    expect(modal.text()).toContain(draftCopy.pendingComments(1))
+
+    const submitButton = modal.findAll('button').find(button => button.text() === draftCopy.submit)!
+    await submitButton.trigger('click')
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(commands.submitReviewDraft).toHaveBeenCalledWith(expect.objectContaining({ reviewDraftId: 'draft-1', number: 7 }))
+    expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()
+    wrapper.unmount()
+  })
+})
+
+describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
+  it('shows only the legacy form when GcPullRequestsView drives this component without a reviewDrafts record', () => {
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    expect(wrapper.find('form.review-submit').exists()).toBe(true)
+    expect(wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)).toBeUndefined()
+    expect(wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('shows only the finish-review modal trigger once the tab workspace registers a reviewDrafts record', () => {
+    seedRecord()
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    expect(wrapper.find('form.review-submit').exists()).toBe(false)
+    expect(wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('offers to discard the draft review only once a comment or verdict exists', async () => {
+    seedRecord()
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+    expect(wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)).toBeUndefined()
+
+    const finishButton = wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)!
+    await finishButton.trigger('click')
+    const discardButton = wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)!
+    expect(discardButton).toBeDefined()
+    const draftId = useReviewDraftsStore().records['tab-1']?.draft?.id
+    expect(draftId).toBeDefined()
+
+    commands.discardReviewDraft.mockResolvedValue({ status: 'ok', data: null })
+    await discardButton.trigger('click')
+    const confirmButton = wrapper.get('.discard-review-confirm').findAll('button').find(button => button.text() === draftCopy.discardReviewConfirm)!
+    await confirmButton.trigger('click')
+    await Promise.resolve()
+
+    expect(commands.discardReviewDraft).toHaveBeenCalledWith(draftId)
+    wrapper.unmount()
+  })
+})

@@ -15,7 +15,7 @@ const detail: ProviderReviewDetail = {
 }
 describe('provider review permissions', () => {
   it('disables the submit action when the connected account has read-only capabilities', async () => {
-    const wrapper = mount(GcProviderReview, { global: { plugins: [createPinia()] }, props: { detail, draft: 'Preserved draft', action: 'comment', kind: 'gitLab',
+    const wrapper = mount(GcProviderReview, { global: { plugins: [createPinia()] }, props: { id: 'tab-1', detail, draft: 'Preserved draft', action: 'comment', kind: 'gitLab',
       busy: false, submitting: false, receipt: null } })
     const submit = wrapper.findAll('button').find(button => button.text() === copy.submit)!
     expect(submit.attributes('disabled')).toBeDefined()
@@ -37,7 +37,7 @@ describe('provider review permissions', () => {
       comments: { items: [{ id: 'thread-comment', threadId: 'thread', author: 'Reviewer', body: 'Please check this',
         createdAt: '', path: 'second.ts', line: 1, headOid: detail.request.headOid, resolved: false }], nextCursor: null },
     }
-    const wrapper = mount(GcProviderReview, { global: { plugins: [createPinia()] }, props: { detail: populated, draft: 'Kept draft', action: 'comment', kind: 'gitLab',
+    const wrapper = mount(GcProviderReview, { global: { plugins: [createPinia()] }, props: { id: 'tab-1', detail: populated, draft: 'Kept draft', action: 'comment', kind: 'gitLab',
       busy: false, submitting: false, receipt: null } })
     const files = wrapper.findAll('[role="option"]')
     expect(files.length).toBeGreaterThan(1)

@@ -1,10 +1,13 @@
 use std::num::NonZeroU32;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::error::IpcErrorCode;
+use crate::ipc::dispatch::{
+    grant_repository_identity, repository_identity_from_directory, GrantSource,
+};
 
 const UNIT_SEPARATOR_SYMBOL: char = '\u{241F}';
 const HEX_DIGEST_LEN: usize = 64;
@@ -56,6 +59,16 @@ fn commit_file(repo: &git2::Repository, directory: &Path, name: &str, lines: &[&
         .to_string()
 }
 
+// see NGG-342: unit-test processes start with an empty grant registry, so
+// every repo_path is refused (RepositoryNotInSession) until seeded here,
+// following the pattern in tests/unit/indexed_read_dispatch.rs.
+fn admitted_repository(directory: &tempfile::TempDir) -> PathBuf {
+    let canonical = directory.path().canonicalize().unwrap();
+    let identity = repository_identity_from_directory(&canonical).unwrap();
+    grant_repository_identity(identity, &canonical, GrantSource::UserDialog).unwrap();
+    canonical
+}
+
 fn line(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).unwrap()
 }
@@ -81,7 +94,8 @@ fn request(
 #[tokio::test]
 async fn command_digest_matches_the_engine_computation_and_an_independent_reference() {
     let directory = tempfile::tempdir().unwrap();
-    let repo = init_repo(directory.path());
+    let canonical = admitted_repository(&directory);
+    let repo = init_repo(&canonical);
     let lines = [
         "fn alpha() {",
         "    let one = 1;",
@@ -92,8 +106,8 @@ async fn command_digest_matches_the_engine_computation_and_an_independent_refere
         "    let six = 6;",
         "}",
     ];
-    let head = commit_file(&repo, directory.path(), "target.rs", &lines);
-    let repo_path = directory.path().to_str().unwrap().to_string();
+    let head = commit_file(&repo, &canonical, "target.rs", &lines);
+    let repo_path = canonical.to_str().unwrap().to_string();
 
     let expected_engine = git_engine::build_anchor(
         &git_engine::AnchorRequest {
@@ -124,7 +138,8 @@ async fn command_digest_matches_the_engine_computation_and_an_independent_refere
 #[tokio::test]
 async fn a_tab_indented_line_produces_a_digest_that_passes_store_validation() {
     let directory = tempfile::tempdir().unwrap();
-    let repo = init_repo(directory.path());
+    let canonical = admitted_repository(&directory);
+    let repo = init_repo(&canonical);
     let lines = [
         "fn alpha() {",
         "\tlet one = 1;",
@@ -133,8 +148,8 @@ async fn a_tab_indented_line_produces_a_digest_that_passes_store_validation() {
         "\tlet four = 4;",
         "}",
     ];
-    let head = commit_file(&repo, directory.path(), "indented.rs", &lines);
-    let repo_path = directory.path().to_str().unwrap().to_string();
+    let head = commit_file(&repo, &canonical, "indented.rs", &lines);
+    let repo_path = canonical.to_str().unwrap().to_string();
 
     let digest = compute_anchor_context_hash_impl(request(&repo_path, "indented.rs", &head, 4, 4))
         .await
@@ -147,7 +162,8 @@ async fn a_tab_indented_line_produces_a_digest_that_passes_store_validation() {
 #[tokio::test]
 async fn a_unit_separator_line_does_not_collide_with_its_split_halves() {
     let joined_directory = tempfile::tempdir().unwrap();
-    let joined_repo = init_repo(joined_directory.path());
+    let joined_canonical = admitted_repository(&joined_directory);
+    let joined_repo = init_repo(&joined_canonical);
     let joined_lines = [
         "fn alpha() {",
         &format!("a{UNIT_SEPARATOR_SYMBOL}b"),
@@ -155,15 +171,15 @@ async fn a_unit_separator_line_does_not_collide_with_its_split_halves() {
         "    let four = 4;",
         "}",
     ];
-    let joined_head =
-        commit_file(&joined_repo, joined_directory.path(), "joined.rs", &joined_lines);
-    let joined_repo_path = joined_directory.path().to_str().unwrap().to_string();
+    let joined_head = commit_file(&joined_repo, &joined_canonical, "joined.rs", &joined_lines);
+    let joined_repo_path = joined_canonical.to_str().unwrap().to_string();
 
     let split_directory = tempfile::tempdir().unwrap();
-    let split_repo = init_repo(split_directory.path());
+    let split_canonical = admitted_repository(&split_directory);
+    let split_repo = init_repo(&split_canonical);
     let split_lines = ["fn alpha() {", "a", "b", "    let target = 3;", "    let four = 4;", "}"];
-    let split_head = commit_file(&split_repo, split_directory.path(), "split.rs", &split_lines);
-    let split_repo_path = split_directory.path().to_str().unwrap().to_string();
+    let split_head = commit_file(&split_repo, &split_canonical, "split.rs", &split_lines);
+    let split_repo_path = split_canonical.to_str().unwrap().to_string();
 
     let joined_digest = compute_anchor_context_hash_impl(request(
         &joined_repo_path,
@@ -205,10 +221,11 @@ fn a_zero_line_number_cannot_be_deserialized_into_the_request() {
 #[tokio::test]
 async fn an_out_of_range_line_number_is_a_typed_error_not_a_clamp() {
     let directory = tempfile::tempdir().unwrap();
-    let repo = init_repo(directory.path());
+    let canonical = admitted_repository(&directory);
+    let repo = init_repo(&canonical);
     let lines = ["only line one", "only line two"];
-    let head = commit_file(&repo, directory.path(), "short.rs", &lines);
-    let repo_path = directory.path().to_str().unwrap().to_string();
+    let head = commit_file(&repo, &canonical, "short.rs", &lines);
+    let repo_path = canonical.to_str().unwrap().to_string();
 
     let error = compute_anchor_context_hash_impl(request(&repo_path, "short.rs", &head, 50, 50))
         .await

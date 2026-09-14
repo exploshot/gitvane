@@ -26,12 +26,22 @@ pub struct SavedPrViewDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SavedPrViewRejectionReason {
+    UnsupportedPredicate { predicate: String },
+    Undecodable { detail: String },
+}
+
+// see NGG-324: a rejected row is still owned and orderable, so it carries the
+// identity and position a reorder has to name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewRejectionDto {
     pub id: String,
     pub name: String,
+    pub sort_order: i32,
     pub origin: SavedPrViewOrigin,
-    pub reason: String,
+    pub reason: SavedPrViewRejectionReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -40,6 +50,8 @@ pub struct SavedPrViewPage {
     pub views: Vec<SavedPrViewDto>,
     pub rejected: Vec<SavedPrViewRejectionDto>,
     pub limit: u32,
+    // see NGG-324: owned rows exceeded SAVED_PR_VIEW_LIST_LIMIT
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

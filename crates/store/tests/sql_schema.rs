@@ -3,7 +3,7 @@ mod sql_support;
 use diesel::prelude::*;
 use store::sql_schema::{
     draft_comment, provider_account, provider_repository, pull_request, pull_request_sync_state,
-    repository, review_draft, saved_pr_view, worktree,
+    repository, review_draft, saved_pr_view, saved_pr_view_preset_seed, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -202,6 +202,17 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i32, i64)>(&mut connection)
         .expect("saved pr view projection");
     assert!(saved_views.is_empty());
+    covered += 1;
+
+    let preset_seeds = saved_pr_view_preset_seed::table
+        .select((
+            saved_pr_view_preset_seed::provider_account_id,
+            saved_pr_view_preset_seed::seeded_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64)>(&mut connection)
+        .expect("saved pr view preset seed projection");
+    assert!(preset_seeds.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

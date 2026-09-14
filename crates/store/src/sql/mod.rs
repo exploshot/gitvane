@@ -21,9 +21,10 @@ mod worker;
 pub use connection::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
 pub use error::REJECTED_VALUE_PREFIX_CHARS;
 pub use filter::{
-    parse_persisted_filter, unsupported_predicate_error, validate_supported, SavedPrViewFailure,
-    SavedPrViewLoad, SavedPrViewRecord, SavedViewFilter, SAVED_VIEW_FILTER_MAX_CLAUSES,
-    SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, UNSUPPORTED_ASSIGNEE,
+    parse_persisted_filter, unsupported_predicate, unsupported_predicate_error, validate_supported,
+    SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad, SavedPrViewRecord, SavedViewFilter,
+    UnsupportedPredicate, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
+    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, UNDECODABLE_FILTER_MESSAGE, UNSUPPORTED_ASSIGNEE,
     UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
     UNSUPPORTED_PREDICATE_MESSAGE, UNSUPPORTED_REVIEW_REQUESTED,
 };
@@ -40,7 +41,7 @@ pub use open::{
     WAL_SIDECAR_SUFFIX,
 };
 pub use presets::{
-    default_presets, preset_id, DefaultPresetSeed, DEFAULT_PRESET_COUNT,
+    default_presets, preset_id, DefaultPresetSeed, PresetSeedOutcome, DEFAULT_PRESET_COUNT,
     PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
     PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX,
     PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
@@ -75,14 +76,16 @@ pub use store::{
     list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
     list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views,
     load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account, relocate_draft_comment,
-    reorder_saved_pr_views, save_review_draft, seed_default_presets, transition_review_draft_state,
-    upsert_provider_account, upsert_provider_repository, upsert_pull_request, upsert_repository,
-    upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree,
+    reorder_saved_pr_views, save_review_draft, seed_default_presets, seed_default_presets_once,
+    transition_review_draft_state, upsert_provider_account, upsert_provider_repository,
+    upsert_pull_request, upsert_repository, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
+    upsert_worktree,
 };
 pub use tables::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
-    SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, WORKTREE_TABLE,
+    SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT,
+    SQL_TABLE_NAMES, WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath,

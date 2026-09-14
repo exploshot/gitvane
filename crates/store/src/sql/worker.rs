@@ -16,7 +16,7 @@ use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
-use crate::sql::presets::DefaultPresetSeed;
+use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::pull_request_cache::{
     self, PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
     PullRequestCacheTargetCursor, PullRequestCacheTargets, RegisteredPullRequestCache,
@@ -468,11 +468,15 @@ impl SqlStore {
         .await
     }
 
-    pub async fn seed_default_presets(
+    pub async fn seed_default_presets_once(
         &self,
         account: ProviderAccountRecord,
-    ) -> Result<DefaultPresetSeed> {
-        self.call(move |connection| store::seed_default_presets(connection, &account)).await
+        seeded_at: i64,
+    ) -> Result<PresetSeedOutcome> {
+        self.call(move |connection| {
+            store::seed_default_presets_once(connection, &account, seeded_at)
+        })
+        .await
     }
 
     pub async fn begin_pull_request_refresh(

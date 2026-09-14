@@ -8,4 +8,8 @@ pub enum SavedPrViewRejection {
     DuplicateInOrder { view_id: String },
     #[error("the requested order names {requested} views but the account owns {owned}")]
     OrderIncomplete { requested: usize, owned: usize },
+    #[error("the requested order names {requested} views but at most {limit} are addressable")]
+    OrderTooLarge { requested: usize, limit: usize },
+    #[error("this provider account already holds its limit of {limit} saved views")]
+    AccountLimitReached { limit: usize },
 }

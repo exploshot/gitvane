@@ -4,6 +4,7 @@ use shared_types::PrQuery;
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::presets;
 use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
@@ -46,9 +47,12 @@ const DELETE_DRAFT_COMMENT_OPERATION: &str = "store_delete_draft_comment";
 const RELOCATE_DRAFT_COMMENT_OPERATION: &str = "store_relocate_draft_comment";
 const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
 const SEED_DEFAULT_PRESETS_OPERATION: &str = "store_seed_default_presets";
+const SEED_DEFAULT_PRESETS_ONCE_OPERATION: &str = "store_seed_default_presets_once";
 const SAVED_PR_VIEW_NOT_FOUND: &str = "saved pr view was not found";
 const DELETE_SAVED_PR_VIEW_OPERATION: &str = "store_delete_saved_pr_view";
 const REORDER_SAVED_PR_VIEWS_OPERATION: &str = "store_reorder_saved_pr_views";
+const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
+    "saved view account limit is unrepresentable as usize";
 
 pub fn upsert_repository(
     connection: &mut SqliteConnection,
@@ -410,6 +414,18 @@ pub fn upsert_saved_pr_view_for_account(
                     },
                 }));
             }
+            if !SavedPrViewRepository::exists_owned(connection, account_id, &record.id)? {
+                let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).map_err(|_| {
+                    SqlTransactionError::Domain(Error::Validation {
+                        reason: SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE.to_string(),
+                    })
+                })?;
+                if SavedPrViewRepository::count_owned(connection, account_id)? >= limit {
+                    return Err(SqlTransactionError::Domain(Error::SavedPrView {
+                        reason: SavedPrViewRejection::AccountLimitReached { limit },
+                    }));
+                }
+            }
             SavedPrViewRepository::upsert(connection, record)?;
             Ok(())
         }),
@@ -500,6 +516,23 @@ pub fn list_pull_requests_matching_saved_view(
             }
         })?;
     PrQueryRepository::list_matching_scoped(connection, Some(scope), &view.filter)
+}
+
+pub fn seed_default_presets_once(
+    connection: &mut SqliteConnection,
+    account: &ProviderAccountRecord,
+    seeded_at: i64,
+) -> Result<presets::PresetSeedOutcome> {
+    unwrap_transaction(
+        SEED_DEFAULT_PRESETS_ONCE_OPERATION,
+        SAVED_PR_VIEW_TABLE,
+        connection.transaction::<presets::PresetSeedOutcome, SqlTransactionError, _>(
+            |connection| {
+                let outcome = presets::seed_default_presets_once(connection, account, seeded_at)?;
+                Ok(outcome)
+            },
+        ),
+    )
 }
 
 pub fn seed_default_presets(

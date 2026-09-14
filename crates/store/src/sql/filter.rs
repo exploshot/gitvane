@@ -12,6 +12,7 @@ pub const SAVED_VIEW_FILTER_MAX_CLAUSES: usize = shared_types::PR_QUERY_MAX_CLAU
 pub const SAVED_VIEW_FILTER_MAX_TEXT_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
 
 pub const UNSUPPORTED_PREDICATE_MESSAGE: &str = "predicate not supported by the current schema";
+pub const UNDECODABLE_FILTER_MESSAGE: &str = "stored saved view filter could not be decoded";
 pub const UNSUPPORTED_ASSIGNEE: &str = "assignee";
 pub const UNSUPPORTED_REVIEW_REQUESTED: &str = "review_requested";
 pub const UNSUPPORTED_CI_STATUS: &str = "ci_status";
@@ -47,17 +48,67 @@ pub struct SavedPrViewRecord {
     pub updated_at: i64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsupportedPredicate {
+    Assignee,
+    ReviewRequested,
+    CiStatus,
+    HasConflict,
+    IsStacked,
+}
+
+impl UnsupportedPredicate {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Assignee => UNSUPPORTED_ASSIGNEE,
+            Self::ReviewRequested => UNSUPPORTED_REVIEW_REQUESTED,
+            Self::CiStatus => UNSUPPORTED_CI_STATUS,
+            Self::HasConflict => UNSUPPORTED_HAS_CONFLICT,
+            Self::IsStacked => UNSUPPORTED_IS_STACKED,
+        }
+    }
+}
+
+impl std::fmt::Display for UnsupportedPredicate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+// see NGG-324: a rejected row stays owned and orderable, so the reason is typed
+// rather than a formatted string the caller has to parse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedPrViewDefect {
+    UnsupportedPredicate { predicate: UnsupportedPredicate },
+    Undecodable { detail: String },
+}
+
+impl std::fmt::Display for SavedPrViewDefect {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedPredicate { predicate } => {
+                write!(formatter, "{UNSUPPORTED_PREDICATE_MESSAGE}: {predicate}")
+            }
+            Self::Undecodable { detail } => {
+                write!(formatter, "{UNDECODABLE_FILTER_MESSAGE}: {detail}")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPrViewFailure {
     pub id: String,
     pub name: String,
-    pub error: Error,
+    pub sort_order: i32,
+    pub defect: SavedPrViewDefect,
 }
 
 #[derive(Debug)]
 pub struct SavedPrViewLoad {
     pub views: Vec<SavedPrViewRecord>,
     pub rejected: Vec<SavedPrViewFailure>,
+    pub truncated: bool,
 }
 
 impl SavedViewFilter {
@@ -161,29 +212,31 @@ pub fn parse_persisted_filter(raw: &str) -> Result<PrQuery> {
     }
 }
 
-pub fn validate_supported(query: &PrQuery) -> Result<()> {
+pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
     match query {
         PrQuery::And(children) | PrQuery::Or(children) => {
-            for child in children {
-                validate_supported(child)?;
-            }
-            Ok(())
+            children.iter().find_map(unsupported_predicate)
         }
-        PrQuery::Not(child) => validate_supported(child),
+        PrQuery::Not(child) => unsupported_predicate(child),
         PrQuery::Author(_)
         | PrQuery::State(_)
         | PrQuery::Label(_)
         | PrQuery::RepoPattern(_)
         | PrQuery::RepoIdEquals(_)
         | PrQuery::TitleContains(_)
-        | PrQuery::HeadOidEquals(_) => Ok(()),
-        PrQuery::Assignee(_) => Err(unsupported_predicate_error(UNSUPPORTED_ASSIGNEE)),
-        PrQuery::ReviewRequested(_) => {
-            Err(unsupported_predicate_error(UNSUPPORTED_REVIEW_REQUESTED))
-        }
-        PrQuery::CiStatus(_) => Err(unsupported_predicate_error(UNSUPPORTED_CI_STATUS)),
-        PrQuery::HasConflict(_) => Err(unsupported_predicate_error(UNSUPPORTED_HAS_CONFLICT)),
-        PrQuery::IsStacked(_) => Err(unsupported_predicate_error(UNSUPPORTED_IS_STACKED)),
+        | PrQuery::HeadOidEquals(_) => None,
+        PrQuery::Assignee(_) => Some(UnsupportedPredicate::Assignee),
+        PrQuery::ReviewRequested(_) => Some(UnsupportedPredicate::ReviewRequested),
+        PrQuery::CiStatus(_) => Some(UnsupportedPredicate::CiStatus),
+        PrQuery::HasConflict(_) => Some(UnsupportedPredicate::HasConflict),
+        PrQuery::IsStacked(_) => Some(UnsupportedPredicate::IsStacked),
+    }
+}
+
+pub fn validate_supported(query: &PrQuery) -> Result<()> {
+    match unsupported_predicate(query) {
+        Some(predicate) => Err(unsupported_predicate_error(predicate.name())),
+        None => Ok(()),
     }
 }
 

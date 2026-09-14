@@ -59,7 +59,8 @@ pub use review_draft_ipc::{
 };
 pub use saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
-    SavedPrViewRejectionDto, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
+    SavedPrViewRejectionDto, SavedPrViewRejectionReason, SAVED_PR_VIEW_LIST_LIMIT,
+    SAVED_PR_VIEW_MATCH_LIMIT,
 };
 pub mod recovery;
 

@@ -6,6 +6,7 @@ use shared_types::{PrQuery, PrQueryState};
 use crate::sql::error::map_backend_error;
 use crate::sql::filter::SavedPrViewRecord;
 use crate::sql::records::ProviderAccountRecord;
+use crate::sql::repositories::preset_seed::PresetSeedRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
 use crate::sql::tables::SAVED_PR_VIEW_TABLE;
@@ -49,6 +50,14 @@ pub fn preset_id(account_id: &RecordId, slot: u8) -> Result<RecordId> {
 pub struct DefaultPresetSeed {
     pub seeded: Vec<SavedPrViewRecord>,
     pub skipped: Vec<SavedPrViewRecord>,
+}
+
+// see NGG-324: seeding is a recorded per-account fact, never inferred from an
+// empty listing, so deleting every view does not resurrect the presets.
+#[derive(Debug)]
+pub enum PresetSeedOutcome {
+    Performed(DefaultPresetSeed),
+    AlreadySeeded,
 }
 
 pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrViewRecord>> {
@@ -135,4 +144,17 @@ pub fn seed_default_presets(
         seeded.push(record);
     }
     Ok(DefaultPresetSeed { seeded, skipped })
+}
+
+pub fn seed_default_presets_once(
+    conn: &mut diesel::SqliteConnection,
+    account: &ProviderAccountRecord,
+    seeded_at: i64,
+) -> Result<PresetSeedOutcome> {
+    if PresetSeedRepository::is_recorded(conn, &account.id)? {
+        return Ok(PresetSeedOutcome::AlreadySeeded);
+    }
+    let seed = seed_default_presets(conn, account)?;
+    PresetSeedRepository::record(conn, &account.id, seeded_at)?;
+    Ok(PresetSeedOutcome::Performed(seed))
 }

@@ -947,7 +947,7 @@ fn each_default_preset_reports_its_unsupported_predicate() {
             .iter()
             .find(|f| f.id == expected_id.as_str())
             .expect("missing failure for preset");
-        let failure_message = format!("{}", failure.error);
+        let failure_message = format!("{}", failure.defect);
         assert!(
             failure_message.contains(predicate_name),
             "failure for {expected_id} did not mention {predicate_name}: {failure_message}"
@@ -1237,7 +1237,7 @@ fn a_view_with_unsupported_has_conflict_reports_its_unsupported_predicate() {
     let failure = &loaded.rejected[0];
     assert_eq!(failure.id, view.id.as_str());
     assert_eq!(failure.name, view.name);
-    let failure_message = format!("{}", failure.error);
+    let failure_message = format!("{}", failure.defect);
     assert!(
         failure_message.contains(UNSUPPORTED_HAS_CONFLICT),
         "failure message {failure_message} did not contain {UNSUPPORTED_HAS_CONFLICT}"
@@ -1365,4 +1365,83 @@ fn a_legacy_unscoped_name_does_not_suppress_a_preset_for_an_account() {
 
     let ci_preset_id = preset_id(&account.id, PRESET_FAILING_CI_SLOT).expect("ci preset id");
     assert!(seeded.seeded.iter().any(|preset| preset.id == ci_preset_id));
+}
+
+#[test]
+fn recorded_preset_seeding_does_not_repeat_after_every_view_is_deleted() {
+    const SEEDED_AT: i64 = BASE_TIMESTAMP;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+
+    let first = store::seed_default_presets_once(&mut connection, &account, SEEDED_AT)
+        .expect("first seed once");
+    let seeded_count = match first {
+        store::PresetSeedOutcome::Performed(seed) => seed.seeded.len(),
+        store::PresetSeedOutcome::AlreadySeeded => panic!("a fresh account must seed its presets"),
+    };
+    assert_eq!(seeded_count, DEFAULT_PRESET_COUNT);
+
+    let before = store::load_saved_pr_views_owned_by_account(&mut connection, &account.id)
+        .expect("listing after the seed");
+    let owned: Vec<String> = before
+        .views
+        .iter()
+        .map(|view| view.id.as_str().to_string())
+        .chain(before.rejected.iter().map(|failure| failure.id.clone()))
+        .collect();
+    assert_eq!(owned.len(), DEFAULT_PRESET_COUNT);
+
+    for raw in &owned {
+        let id = RecordId::parse(raw).expect("owned view id");
+        store::delete_saved_pr_view(&mut connection, &account.id, &id).expect("view deleted");
+    }
+
+    let second = store::seed_default_presets_once(&mut connection, &account, SEEDED_AT + 1)
+        .expect("second seed once");
+    assert!(
+        matches!(second, store::PresetSeedOutcome::AlreadySeeded),
+        "a recorded seed must not run again"
+    );
+
+    let after = store::load_saved_pr_views_owned_by_account(&mut connection, &account.id)
+        .expect("listing after the deletes");
+    assert_eq!(after.views.len() + after.rejected.len(), 0);
+}
+
+#[test]
+fn a_rejected_preset_reports_a_typed_defect_with_its_stored_position() {
+    const SEEDED_AT: i64 = BASE_TIMESTAMP;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account = provider_account();
+    store::upsert_provider_account(&mut connection, &account).expect("account");
+    store::seed_default_presets_once(&mut connection, &account, SEEDED_AT).expect("seed once");
+
+    let loaded =
+        store::load_saved_pr_views_owned_by_account(&mut connection, &account.id).expect("listing");
+    assert_eq!(loaded.rejected.len(), DEFAULT_PRESET_COUNT);
+    assert!(!loaded.truncated);
+
+    let assigned_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("assigned preset");
+    let assigned = loaded
+        .rejected
+        .iter()
+        .find(|failure| failure.id == assigned_id.as_str())
+        .expect("assigned preset rejection");
+    assert_eq!(
+        assigned.defect,
+        store::SavedPrViewDefect::UnsupportedPredicate {
+            predicate: store::UnsupportedPredicate::Assignee
+        }
+    );
+
+    let mut positions: Vec<i32> =
+        loaded.rejected.iter().map(|failure| failure.sort_order).collect();
+    positions.sort_unstable();
+    positions.dedup();
+    assert_eq!(positions.len(), DEFAULT_PRESET_COUNT);
 }

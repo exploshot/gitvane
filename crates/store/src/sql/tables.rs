@@ -9,7 +9,8 @@ pub const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
 pub const DRAFT_COMMENT_TABLE: &str = "draft_comment";
 pub const SAVED_PR_VIEW_TABLE: &str = "saved_pr_view";
-pub const SQL_TABLE_NAMES: [&str; 9] = [
+pub const SAVED_PR_VIEW_PRESET_SEED_TABLE: &str = "saved_pr_view_preset_seed";
+pub const SQL_TABLE_NAMES: [&str; 10] = [
     REPOSITORY_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
@@ -19,4 +20,5 @@ pub const SQL_TABLE_NAMES: [&str; 9] = [
     REVIEW_DRAFT_TABLE,
     DRAFT_COMMENT_TABLE,
     SAVED_PR_VIEW_TABLE,
+    SAVED_PR_VIEW_PRESET_SEED_TABLE,
 ];

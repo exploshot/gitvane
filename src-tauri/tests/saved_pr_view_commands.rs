@@ -10,11 +10,13 @@ use providers::contract::time::Clock;
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::saved_pr_view_ipc::{
-    SavedPrViewInput, SavedPrViewOrigin, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
+    SavedPrViewInput, SavedPrViewOrigin, SavedPrViewPage, SavedPrViewRejectionReason,
+    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
 };
 use store::{
     open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
+    PullRequestRecord, PullRequestState, RecordId, SavedPrViewRecord, SqlStore, StoredDeployment,
+    StoredProviderKind,
 };
 use tempfile::TempDir;
 
@@ -28,6 +30,7 @@ const ACCOUNT_A_REMOTE: &str = "12345";
 const ACCOUNT_B_REMOTE: &str = "67890";
 const ACCOUNT_A_TITLE: &str = "account a change";
 const ACCOUNT_B_TITLE: &str = "account b change";
+const OVERFLOW_VIEW_NAME: &str = "written past the scoped bound";
 
 struct TestClock(AtomicI64);
 
@@ -142,11 +145,24 @@ fn expect_saved_view_rejection(error: Error) -> SavedPrViewRejection {
     }
 }
 
+fn owned_order(page: &SavedPrViewPage) -> Vec<String> {
+    let mut rows: Vec<(i32, String)> = page
+        .views
+        .iter()
+        .map(|view| (view.sort_order, view.id.clone()))
+        .chain(page.rejected.iter().map(|entry| (entry.sort_order, entry.id.clone())))
+        .collect();
+    rows.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
 #[tokio::test]
 async fn a_first_listing_for_an_account_seeds_the_default_presets() {
     let fixture = fixture().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
 
-    let page = list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+    let page =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
 
     let seeded = page.views.len() + page.rejected.len();
     assert_eq!(
@@ -160,21 +176,25 @@ async fn a_first_listing_for_an_account_seeds_the_default_presets() {
     );
     for rejection in &page.rejected {
         assert_eq!(rejection.origin, SavedPrViewOrigin::Preset, "{}", rejection.name);
-        assert!(
-            rejection.reason.contains(store::UNSUPPORTED_PREDICATE_MESSAGE),
-            "{}",
-            rejection.reason
-        );
+        match &rejection.reason {
+            SavedPrViewRejectionReason::UnsupportedPredicate { predicate } => {
+                assert!(!predicate.is_empty(), "{}", rejection.name);
+            }
+            other => panic!("a seeded preset reported {other:?}"),
+        }
     }
     assert_eq!(page.limit, SAVED_PR_VIEW_LIST_LIMIT);
+    assert!(!page.truncated);
+    assert_eq!(owned_order(&page).len(), store::DEFAULT_PRESET_COUNT);
 }
 
 #[tokio::test]
-async fn a_second_listing_does_not_clobber_a_user_edit_to_a_preset() {
+async fn an_edited_preset_survives_a_later_listing() {
     let fixture = fixture().await;
     let clock = TestClock::new(BASE_TIMESTAMP);
 
-    let first = list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+    let first =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     assert_eq!(first.rejected.len(), store::DEFAULT_PRESET_COUNT);
 
     let preset_id = first.rejected[0].id.clone();
@@ -188,12 +208,64 @@ async fn a_second_listing_does_not_clobber_a_user_edit_to_a_preset() {
         .await
         .unwrap();
 
-    let second = list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+    let second =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     let surviving: Vec<_> = second.views.iter().filter(|view| view.id == preset_id).collect();
     assert_eq!(surviving.len(), 1, "the edited preset must survive a re-listing");
     assert_eq!(surviving[0].name, "renamed preset");
     assert_eq!(surviving[0].origin, SavedPrViewOrigin::Preset);
     assert_eq!(second.views.len() + second.rejected.len(), store::DEFAULT_PRESET_COUNT);
+}
+
+#[tokio::test]
+async fn deleting_every_view_does_not_resurrect_the_default_presets() {
+    let fixture = fixture().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let seeded =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    let owned = owned_order(&seeded);
+    assert_eq!(owned.len(), store::DEFAULT_PRESET_COUNT);
+
+    for id in &owned {
+        delete_saved_pr_view_impl(&fixture.store, fixture.account_a.clone(), id.clone())
+            .await
+            .unwrap();
+    }
+
+    let after =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert_eq!(
+        after.views.len() + after.rejected.len(),
+        0,
+        "a deleted preset set must not be seeded again"
+    );
+}
+
+#[tokio::test]
+async fn a_reopened_store_does_not_reseed_the_default_presets() {
+    let dir = TempDir::new().unwrap();
+    let app_data_dir = dir.path().join("app_data");
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let account = {
+        let store = Arc::new(open_app_sql_store(&app_data_dir).unwrap());
+        let (account_id, _repository_id) =
+            register_account(&store, ACCOUNT_A_REMOTE, CREDENTIAL_A, "octocat/alpha").await;
+        let account = account_id.as_str().to_owned();
+
+        let seeded = list_saved_pr_views_impl(&store, account.clone(), &clock).await.unwrap();
+        let owned = owned_order(&seeded);
+        assert_eq!(owned.len(), store::DEFAULT_PRESET_COUNT);
+        for id in &owned {
+            delete_saved_pr_view_impl(&store, account.clone(), id.clone()).await.unwrap();
+        }
+        account
+    };
+
+    let reopened = Arc::new(open_app_sql_store(&app_data_dir).unwrap());
+    let page = list_saved_pr_views_impl(&reopened, account, &clock).await.unwrap();
+    assert_eq!(page.views.len() + page.rejected.len(), 0, "the seeding fact must survive a reopen");
 }
 
 #[tokio::test]
@@ -213,12 +285,12 @@ async fn an_upserted_view_is_listed_for_its_own_account_and_hidden_from_another(
     assert_eq!(created.origin, SavedPrViewOrigin::Custom);
 
     let owner_page =
-        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     let owned: Vec<_> = owner_page.views.iter().filter(|view| view.id == created.id).collect();
     assert_eq!(owned.len(), 1);
 
     let other_page =
-        list_saved_pr_views_impl(&fixture.store, fixture.account_b.clone()).await.unwrap();
+        list_saved_pr_views_impl(&fixture.store, fixture.account_b.clone(), &clock).await.unwrap();
     assert!(
         other_page.views.len() + other_page.rejected.len() >= store::DEFAULT_PRESET_COUNT,
         "the other account listing must be populated before asserting an absence"
@@ -244,14 +316,16 @@ async fn deleting_a_view_removes_it_from_the_owning_account_listing() {
     .await
     .unwrap();
 
-    let before = list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+    let before =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     assert_eq!(before.views.iter().filter(|view| view.id == created.id).count(), 1);
 
     delete_saved_pr_view_impl(&fixture.store, fixture.account_a.clone(), created.id.clone())
         .await
         .unwrap();
 
-    let after = list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+    let after =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     assert!(
         after.views.len() + after.rejected.len() > 0,
         "the listing must stay populated so the absence below is meaningful"
@@ -283,16 +357,16 @@ async fn deleting_a_view_from_another_account_is_a_typed_refusal() {
     ));
 
     let still_there =
-        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     assert_eq!(still_there.views.iter().filter(|view| view.id == created.id).count(), 1);
 }
 
 #[tokio::test]
-async fn reordering_from_another_account_is_a_typed_refusal() {
+async fn a_reorder_naming_a_view_owned_by_another_account_is_refused_as_not_owned() {
     let fixture = fixture().await;
     let clock = TestClock::new(BASE_TIMESTAMP);
 
-    let created = upsert_saved_pr_view_impl(
+    let foreign = upsert_saved_pr_view_impl(
         &fixture.store,
         fixture.account_a.clone(),
         supported_input("account a ordering", 0),
@@ -301,25 +375,43 @@ async fn reordering_from_another_account_is_a_typed_refusal() {
     .await
     .unwrap();
 
-    let error = reorder_saved_pr_views_impl(
-        &fixture.store,
-        fixture.account_b.clone(),
-        vec![created.id.clone()],
-        &clock,
-    )
-    .await
-    .expect_err("a cross-account reorder must not silently succeed");
-    assert!(matches!(
+    let listed =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_b.clone(), &clock).await.unwrap();
+    let owned = owned_order(&listed);
+    assert_eq!(owned.len(), store::DEFAULT_PRESET_COUNT);
+    assert!(!owned.contains(&foreign.id));
+
+    let mut requested = owned.clone();
+    requested.pop();
+    requested.push(foreign.id.clone());
+    assert_eq!(
+        requested.len(),
+        owned.len(),
+        "the cardinality must match so only the ownership check can refuse"
+    );
+
+    let error =
+        reorder_saved_pr_views_impl(&fixture.store, fixture.account_b.clone(), requested, &clock)
+            .await
+            .expect_err("a cross-account reorder must not silently succeed");
+    assert_eq!(
         expect_saved_view_rejection(error),
-        SavedPrViewRejection::OrderIncomplete { .. }
-            | SavedPrViewRejection::NotOwnedByAccount { .. }
-    ));
+        SavedPrViewRejection::NotOwnedByAccount { view_id: foreign.id.clone() }
+    );
+
+    let after =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_b.clone(), &clock).await.unwrap();
+    assert_eq!(owned_order(&after), owned, "a refused reorder must leave the order untouched");
 }
 
 #[tokio::test]
-async fn a_reorder_that_omits_an_owned_view_is_refused() {
+async fn a_reorder_that_omits_an_owned_view_is_refused_as_order_incomplete() {
     let fixture = fixture().await;
     let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let seeded =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert_eq!(owned_order(&seeded).len(), store::DEFAULT_PRESET_COUNT);
 
     let mut ids = Vec::new();
     for (index, name) in ["first", "second", "third"].into_iter().enumerate() {
@@ -335,18 +427,24 @@ async fn a_reorder_that_omits_an_owned_view_is_refused() {
     }
     assert_eq!(ids.len(), 3);
 
+    let expected_owned = store::DEFAULT_PRESET_COUNT + ids.len();
+    let listed =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert_eq!(owned_order(&listed).len(), expected_owned);
+
+    let requested = ids[..2].to_vec();
     let error = reorder_saved_pr_views_impl(
         &fixture.store,
         fixture.account_a.clone(),
-        ids[..2].to_vec(),
+        requested.clone(),
         &clock,
     )
     .await
     .expect_err("a partial order must be refused");
-    assert!(matches!(
+    assert_eq!(
         expect_saved_view_rejection(error),
-        SavedPrViewRejection::OrderIncomplete { .. }
-    ));
+        SavedPrViewRejection::OrderIncomplete { requested: requested.len(), owned: expected_owned }
+    );
 }
 
 #[tokio::test]
@@ -378,6 +476,41 @@ async fn a_reorder_naming_the_same_view_twice_is_refused() {
 }
 
 #[tokio::test]
+async fn a_listing_then_a_reorder_of_every_owned_view_succeeds() {
+    let fixture = fixture().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let seeded =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert_eq!(seeded.views.len(), 0, "every seeded preset is rejected by the current schema");
+    assert_eq!(seeded.rejected.len(), store::DEFAULT_PRESET_COUNT);
+
+    let custom = upsert_saved_pr_view_impl(
+        &fixture.store,
+        fixture.account_a.clone(),
+        supported_input("my open work", 0),
+        &clock,
+    )
+    .await
+    .unwrap();
+
+    let listed =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    let mut order = owned_order(&listed);
+    assert_eq!(order.len(), store::DEFAULT_PRESET_COUNT + 1);
+    assert!(order.contains(&custom.id));
+
+    order.reverse();
+    reorder_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), order.clone(), &clock)
+        .await
+        .expect("a reorder naming every listed view must be accepted");
+
+    let after =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert_eq!(owned_order(&after), order);
+}
+
+#[tokio::test]
 async fn a_reorder_survives_a_reopen_of_the_store() {
     let dir = TempDir::new().unwrap();
     let app_data_dir = dir.path().join("app_data");
@@ -389,9 +522,11 @@ async fn a_reorder_survives_a_reopen_of_the_store() {
             register_account(&store, ACCOUNT_A_REMOTE, CREDENTIAL_A, "octocat/alpha").await;
         let account = account_id.as_str().to_owned();
 
-        let mut ids = Vec::new();
+        let seeded = list_saved_pr_views_impl(&store, account.clone(), &clock).await.unwrap();
+        assert_eq!(owned_order(&seeded).len(), store::DEFAULT_PRESET_COUNT);
+
         for (index, name) in ["alpha", "beta", "gamma"].into_iter().enumerate() {
-            let created = upsert_saved_pr_view_impl(
+            upsert_saved_pr_view_impl(
                 &store,
                 account.clone(),
                 supported_input(name, index as i32),
@@ -399,30 +534,112 @@ async fn a_reorder_survives_a_reopen_of_the_store() {
             )
             .await
             .unwrap();
-            ids.push(created.id);
         }
-        assert_eq!(ids.len(), 3);
 
-        let mut reversed = ids.clone();
+        let listed = list_saved_pr_views_impl(&store, account.clone(), &clock).await.unwrap();
+        let mut reversed = owned_order(&listed);
+        assert_eq!(reversed.len(), store::DEFAULT_PRESET_COUNT + 3);
         reversed.reverse();
+
         reorder_saved_pr_views_impl(&store, account.clone(), reversed.clone(), &clock)
             .await
             .unwrap();
 
-        let before = list_saved_pr_views_impl(&store, account.clone()).await.unwrap();
-        let ordered: Vec<String> = before.views.iter().map(|view| view.id.clone()).collect();
-        assert_eq!(ordered, reversed);
+        let before = list_saved_pr_views_impl(&store, account.clone(), &clock).await.unwrap();
+        assert_eq!(owned_order(&before), reversed);
 
         (account, reversed)
     };
 
     let (account, expected) = prepared;
     let reopened = Arc::new(open_app_sql_store(&app_data_dir).unwrap());
-    let page = list_saved_pr_views_impl(&reopened, account).await.unwrap();
-    let ordered: Vec<String> = page.views.iter().map(|view| view.id.clone()).collect();
+    let page = list_saved_pr_views_impl(&reopened, account, &clock).await.unwrap();
+    let ordered = owned_order(&page);
     assert_eq!(ordered.len(), expected.len());
     assert!(!ordered.is_empty(), "a reopened listing with no rows cannot prove an order");
     assert_eq!(ordered, expected);
+}
+
+#[tokio::test]
+async fn an_order_longer_than_the_page_bound_is_refused_before_any_id_is_parsed() {
+    let fixture = fixture().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).unwrap();
+    let oversized: Vec<String> = (0..=limit).map(|index| format!("not an id {index}")).collect();
+    assert!(oversized.len() > limit);
+
+    let error = reorder_saved_pr_views_impl(
+        &fixture.store,
+        fixture.account_a.clone(),
+        oversized.clone(),
+        &clock,
+    )
+    .await
+    .expect_err("an order past the page bound must be refused");
+    assert_eq!(
+        expect_saved_view_rejection(error),
+        SavedPrViewRejection::OrderTooLarge { requested: oversized.len(), limit }
+    );
+}
+
+#[tokio::test]
+async fn an_account_cannot_own_more_views_than_a_listing_can_name() {
+    let fixture = fixture().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).unwrap();
+    let seeded =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    let already = owned_order(&seeded).len();
+    assert_eq!(already, store::DEFAULT_PRESET_COUNT);
+
+    for index in already..limit {
+        upsert_saved_pr_view_impl(
+            &fixture.store,
+            fixture.account_a.clone(),
+            supported_input(&format!("bulk view {index}"), index as i32),
+            &clock,
+        )
+        .await
+        .unwrap();
+    }
+
+    let full =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert_eq!(owned_order(&full).len(), limit);
+    assert!(!full.truncated);
+
+    let error = upsert_saved_pr_view_impl(
+        &fixture.store,
+        fixture.account_a.clone(),
+        supported_input("one view too many", 0),
+        &clock,
+    )
+    .await
+    .expect_err("an account at its bound must refuse another view");
+    assert_eq!(
+        expect_saved_view_rejection(error),
+        SavedPrViewRejection::AccountLimitReached { limit }
+    );
+
+    fixture
+        .store
+        .upsert_saved_pr_view(SavedPrViewRecord {
+            id: RecordId::generate().unwrap(),
+            provider_account_id: Some(RecordId::parse(&fixture.account_a).unwrap()),
+            name: OVERFLOW_VIEW_NAME.to_owned(),
+            filter: PrQuery::State(PrQueryState::Open),
+            sort_order: i32::MAX,
+            updated_at: BASE_TIMESTAMP,
+        })
+        .await
+        .unwrap();
+
+    let overflowed =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert_eq!(owned_order(&overflowed).len(), limit);
+    assert!(overflowed.truncated, "a listing that cannot name every owned row must say so");
 }
 
 #[tokio::test]
@@ -564,7 +781,8 @@ async fn an_upsert_naming_a_view_owned_by_another_account_is_refused() {
         SavedPrViewRejection::NotOwnedByAccount { .. }
     ));
 
-    let owner = list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone()).await.unwrap();
+    let owner =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
     let kept: Vec<_> = owner.views.iter().filter(|view| view.id == created.id).collect();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].name, "belongs to a");
@@ -573,9 +791,10 @@ async fn an_upsert_naming_a_view_owned_by_another_account_is_refused() {
 #[tokio::test]
 async fn an_unknown_provider_account_is_refused_rather_than_listed_empty() {
     let fixture = fixture().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
     let absent = RecordId::generate().unwrap().as_str().to_owned();
 
-    let error = list_saved_pr_views_impl(&fixture.store, absent)
+    let error = list_saved_pr_views_impl(&fixture.store, absent, &clock)
         .await
         .expect_err("an unknown account must not return an empty page");
     assert_eq!(ngg::error::IpcError::from(&error).code, IpcErrorCode::Validation);
@@ -593,6 +812,8 @@ fn every_saved_view_refusal_reaches_the_wire_as_a_typed_discriminant() {
             "duplicateInOrder",
         ),
         (SavedPrViewRejection::OrderIncomplete { requested: 2, owned: 3 }, "orderIncomplete"),
+        (SavedPrViewRejection::OrderTooLarge { requested: 300, limit: 256 }, "orderTooLarge"),
+        (SavedPrViewRejection::AccountLimitReached { limit: 256 }, "accountLimitReached"),
     ];
 
     let parsed = syn::parse_file(include_str!("../../crates/shared-errors/src/saved_pr_view.rs"))

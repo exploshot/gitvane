@@ -5,7 +5,10 @@ use shared_errors::{Error, Result, SavedPrViewRejection};
 
 use crate::sql::db_models::{DbNewSavedPrView, DbSavedPrView};
 use crate::sql::error::{bounded_value, map_backend_error};
-use crate::sql::filter::{SavedPrViewFailure, SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::filter::{
+    unsupported_predicate, SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad,
+    SavedPrViewRecord,
+};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::tables::SAVED_PR_VIEW_TABLE;
 use crate::sql::types::RecordId;
@@ -15,9 +18,11 @@ const LIST_OPERATION: &str = "saved_pr_view_list";
 const FIND_OPERATION: &str = "saved_pr_view_find";
 const DELETE_OPERATION: &str = "saved_pr_view_delete";
 const REORDER_OPERATION: &str = "saved_pr_view_reorder";
+const COUNT_OPERATION: &str = "saved_pr_view_count";
 const KEY_OWNED_ELSEWHERE: &str = "saved view name is already recorded against another record";
 const ORDER_POSITION_UNREPRESENTABLE: &str = "saved view order position exceeds the stored column";
 const OWNED_COUNT_UNREPRESENTABLE: &str = "saved view ownership count is unrepresentable as usize";
+const LIST_LIMIT_UNREPRESENTABLE: &str = "saved view page bound is unrepresentable as usize";
 
 pub(crate) struct SavedPrViewRepository;
 
@@ -90,14 +95,16 @@ impl SavedPrViewRepository {
             );
         }
 
-        let rows: Vec<DbSavedPrView> = query
+        let mut rows: Vec<DbSavedPrView> = query
             .select(DbSavedPrView::as_select())
             .order(saved_pr_view_dsl::sort_order.asc())
-            .limit(SAVED_PR_VIEW_LIST_LIMIT)
+            .then_order_by(saved_pr_view_dsl::id.asc())
+            .limit(SAVED_PR_VIEW_LIST_LIMIT + 1)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
 
-        Ok(collect(rows))
+        let truncated = truncate_to_page(&mut rows)?;
+        Ok(collect(truncated, rows))
     }
 
     pub(crate) fn load_owned(
@@ -106,16 +113,48 @@ impl SavedPrViewRepository {
     ) -> Result<SavedPrViewLoad> {
         use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
 
-        let rows: Vec<DbSavedPrView> = saved_pr_view_dsl::saved_pr_view
+        let mut rows: Vec<DbSavedPrView> = saved_pr_view_dsl::saved_pr_view
             .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
             .select(DbSavedPrView::as_select())
             .order(saved_pr_view_dsl::sort_order.asc())
             .then_order_by(saved_pr_view_dsl::id.asc())
-            .limit(SAVED_PR_VIEW_LIST_LIMIT)
+            .limit(SAVED_PR_VIEW_LIST_LIMIT + 1)
             .load(conn)
             .map_err(|error| map_backend_error(LIST_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
 
-        Ok(collect(rows))
+        let truncated = truncate_to_page(&mut rows)?;
+        Ok(collect(truncated, rows))
+    }
+
+    pub(crate) fn count_owned(conn: &mut SqliteConnection, account_id: &RecordId) -> Result<usize> {
+        use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+        let owned: i64 = saved_pr_view_dsl::saved_pr_view
+            .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
+            .count()
+            .get_result(conn)
+            .map_err(|error| map_backend_error(COUNT_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+
+        usize::try_from(owned)
+            .map_err(|_| Error::Validation { reason: OWNED_COUNT_UNREPRESENTABLE.to_string() })
+    }
+
+    pub(crate) fn exists_owned(
+        conn: &mut SqliteConnection,
+        account_id: &RecordId,
+        id: &RecordId,
+    ) -> Result<bool> {
+        use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
+
+        let found: Option<RecordId> = saved_pr_view_dsl::saved_pr_view
+            .filter(saved_pr_view_dsl::id.eq(id.as_str()))
+            .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
+            .select(saved_pr_view_dsl::id)
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(FIND_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
+
+        Ok(found.is_some())
     }
 
     pub(crate) fn owned_elsewhere(
@@ -180,13 +219,7 @@ impl SavedPrViewRepository {
             }
         }
 
-        let owned: i64 = saved_pr_view_dsl::saved_pr_view
-            .filter(saved_pr_view_dsl::provider_account_id.eq(account_id.as_str()))
-            .count()
-            .get_result(conn)
-            .map_err(|error| map_backend_error(REORDER_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
-        let owned = usize::try_from(owned)
-            .map_err(|_| Error::Validation { reason: OWNED_COUNT_UNREPRESENTABLE.to_string() })?;
+        let owned = Self::count_owned(conn, account_id)?;
 
         if ordered_ids.len() != owned {
             return Err(Error::SavedPrView {
@@ -271,18 +304,42 @@ impl SavedPrViewRepository {
     }
 }
 
-fn collect(rows: Vec<DbSavedPrView>) -> SavedPrViewLoad {
+fn truncate_to_page(rows: &mut Vec<DbSavedPrView>) -> Result<bool> {
+    let page = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT)
+        .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let truncated = rows.len() > page;
+    if truncated {
+        rows.truncate(page);
+    }
+    Ok(truncated)
+}
+
+fn collect(truncated: bool, rows: Vec<DbSavedPrView>) -> SavedPrViewLoad {
     let mut views = Vec::with_capacity(rows.len());
     let mut rejected = Vec::new();
     for row in rows {
         let identifier = row.id.to_string();
         let name = row.name.clone();
-        match row.into_record() {
-            Ok(record) => views.push(record),
-            Err(error) => rejected.push(SavedPrViewFailure { id: identifier, name, error }),
+        let sort_order = row.sort_order;
+        match row.into_record_allowing_unsupported() {
+            Ok(record) => match unsupported_predicate(&record.filter) {
+                Some(predicate) => rejected.push(SavedPrViewFailure {
+                    id: identifier,
+                    name,
+                    sort_order,
+                    defect: SavedPrViewDefect::UnsupportedPredicate { predicate },
+                }),
+                None => views.push(record),
+            },
+            Err(error) => rejected.push(SavedPrViewFailure {
+                id: identifier,
+                name,
+                sort_order,
+                defect: SavedPrViewDefect::Undecodable { detail: error.to_string() },
+            }),
         }
     }
-    SavedPrViewLoad { views, rejected }
+    SavedPrViewLoad { views, rejected, truncated }
 }
 
 fn not_owned(id: &RecordId) -> Error {

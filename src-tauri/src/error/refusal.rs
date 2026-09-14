@@ -19,6 +19,8 @@ pub enum IpcSavedPrViewRefusal {
     NotOwnedByAccount,
     DuplicateInOrder,
     OrderIncomplete,
+    OrderTooLarge,
+    AccountLimitReached,
 }
 
 impl From<&shared_errors::SavedPrViewRejection> for IpcSavedPrViewRefusal {
@@ -29,6 +31,10 @@ impl From<&shared_errors::SavedPrViewRejection> for IpcSavedPrViewRefusal {
             }
             shared_errors::SavedPrViewRejection::DuplicateInOrder { .. } => Self::DuplicateInOrder,
             shared_errors::SavedPrViewRejection::OrderIncomplete { .. } => Self::OrderIncomplete,
+            shared_errors::SavedPrViewRejection::OrderTooLarge { .. } => Self::OrderTooLarge,
+            shared_errors::SavedPrViewRejection::AccountLimitReached { .. } => {
+                Self::AccountLimitReached
+            }
         }
     }
 }

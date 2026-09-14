@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use providers::contract::time::{Clock, SystemClock};
-use shared_errors::Error;
+use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::PrQuery;
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
-    SavedPrViewRejectionDto, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
+    SavedPrViewRejectionDto, SavedPrViewRejectionReason, SAVED_PR_VIEW_LIST_LIMIT,
+    SAVED_PR_VIEW_MATCH_LIMIT,
 };
 use tauri::State;
 
@@ -24,6 +25,7 @@ const PRESET_SLOTS: [u8; store::DEFAULT_PRESET_COUNT] = [
 const UNKNOWN_PROVIDER_ACCOUNT: &str = "provider account is not registered in this store";
 const MATCH_COUNT_UNREPRESENTABLE: &str = "saved view match count is unrepresentable as u32";
 const STORED_VIEW_UNSCOPED: &str = "stored saved view carries no provider account";
+const ORDER_LIMIT_UNREPRESENTABLE: &str = "saved view order bound is unrepresentable as usize";
 
 fn preset_ids(account_id: &store::RecordId) -> Result<Vec<store::RecordId>, Error> {
     let mut ids = Vec::with_capacity(PRESET_SLOTS.len());
@@ -65,6 +67,19 @@ fn saved_view_dto(
     })
 }
 
+fn rejection_reason(defect: store::SavedPrViewDefect) -> SavedPrViewRejectionReason {
+    match defect {
+        store::SavedPrViewDefect::UnsupportedPredicate { predicate } => {
+            SavedPrViewRejectionReason::UnsupportedPredicate {
+                predicate: predicate.name().to_string(),
+            }
+        }
+        store::SavedPrViewDefect::Undecodable { detail } => {
+            SavedPrViewRejectionReason::Undecodable { detail }
+        }
+    }
+}
+
 fn rejection_dto(
     failure: store::SavedPrViewFailure,
     presets: &[store::RecordId],
@@ -74,8 +89,9 @@ fn rejection_dto(
     Ok(SavedPrViewRejectionDto {
         id: failure.id,
         name: failure.name,
+        sort_order: failure.sort_order,
         origin: marker,
-        reason: failure.error.to_string(),
+        reason: rejection_reason(failure.defect),
     })
 }
 
@@ -83,6 +99,7 @@ fn page(
     load: store::SavedPrViewLoad,
     presets: &[store::RecordId],
 ) -> Result<SavedPrViewPage, Error> {
+    let truncated = load.truncated;
     let mut views = Vec::with_capacity(load.views.len());
     for record in load.views {
         views.push(saved_view_dto(record, presets)?);
@@ -91,7 +108,7 @@ fn page(
     for failure in load.rejected {
         rejected.push(rejection_dto(failure, presets)?);
     }
-    Ok(SavedPrViewPage { views, rejected, limit: SAVED_PR_VIEW_LIST_LIMIT })
+    Ok(SavedPrViewPage { views, rejected, limit: SAVED_PR_VIEW_LIST_LIMIT, truncated })
 }
 
 async fn resolve_account(
@@ -115,16 +132,14 @@ fn validated_filter(filter: &PrQuery) -> Result<(), Error> {
 pub async fn list_saved_pr_views_impl(
     store: &store::SqlStore,
     provider_account_id: String,
+    clock: &dyn Clock,
 ) -> Result<SavedPrViewPage, Error> {
     let account = resolve_account(store, &provider_account_id).await?;
     let account_id = account.id.clone();
     let presets = preset_ids(&account_id)?;
 
-    let mut load = store.load_saved_pr_views_owned_by_account(account_id.clone()).await?;
-    if load.views.is_empty() && load.rejected.is_empty() {
-        store.seed_default_presets(account).await?;
-        load = store.load_saved_pr_views_owned_by_account(account_id).await?;
-    }
+    store.seed_default_presets_once(account, clock.unix_seconds()?).await?;
+    let load = store.load_saved_pr_views_owned_by_account(account_id).await?;
     page(load, &presets)
 }
 
@@ -174,6 +189,13 @@ pub async fn reorder_saved_pr_views_impl(
     clock: &dyn Clock,
 ) -> Result<(), Error> {
     let account = resolve_account(store, &provider_account_id).await?;
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT)
+        .map_err(|_| Error::Validation { reason: ORDER_LIMIT_UNREPRESENTABLE.to_string() })?;
+    if ordered_ids.len() > limit {
+        return Err(Error::SavedPrView {
+            reason: SavedPrViewRejection::OrderTooLarge { requested: ordered_ids.len(), limit },
+        });
+    }
     let mut ordered = Vec::with_capacity(ordered_ids.len());
     for raw in &ordered_ids {
         ordered.push(store::RecordId::parse(raw)?);
@@ -205,7 +227,9 @@ pub async fn list_saved_pr_views(
     store: State<'_, Arc<store::SqlStore>>,
     provider_account_id: String,
 ) -> Result<SavedPrViewPage, IpcError> {
-    list_saved_pr_views_impl(&store, provider_account_id).await.map_err(IpcError::from)
+    list_saved_pr_views_impl(&store, provider_account_id, &SystemClock)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

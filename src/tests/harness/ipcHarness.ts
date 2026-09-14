@@ -62,6 +62,13 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   discardReviewDraft: notFixtured('discardReviewDraft'),
   submitReviewDraft: notFixtured('submitReviewDraft'),
   reconcileReviewDraftAnchors: notFixtured('reconcileReviewDraftAnchors'),
+
+  listSavedPrViews: notFixtured('listSavedPrViews'),
+  upsertSavedPrView: notFixtured('upsertSavedPrView'),
+  deleteSavedPrView: notFixtured('deleteSavedPrView'),
+  reorderSavedPrViews: notFixtured('reorderSavedPrViews'),
+  previewSavedPrViewMatches: notFixtured('previewSavedPrViewMatches'),
+
   getProviderOauthAvailability: notFixtured('getProviderOauthAvailability'),
   beginProviderSignIn: notFixtured('beginProviderSignIn'),
   pollProviderSignIn: notFixtured('pollProviderSignIn'),

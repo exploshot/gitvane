@@ -105,6 +105,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    saved_pr_view_preset_seed (provider_account_id) {
+        provider_account_id -> Text,
+        seeded_at -> BigInt,
+    }
+}
+
+diesel::table! {
     worktree (id) {
         id -> Text,
         repository_id -> Text,
@@ -122,6 +129,7 @@ diesel::joinable!(review_draft -> pull_request (pull_request_id));
 diesel::joinable!(review_draft -> repository (local_repository_id));
 diesel::joinable!(review_draft -> worktree (worktree_id));
 diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
+diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_account_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
@@ -133,5 +141,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository,
     review_draft,
     saved_pr_view,
+    saved_pr_view_preset_seed,
     worktree,
 );

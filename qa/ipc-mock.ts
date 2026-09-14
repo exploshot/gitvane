@@ -300,6 +300,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   discard_review_draft: (): null => null,
   submit_review_draft: () => ({ confirmed: false, receiptId: null, detail: '' }),
   reconcile_review_draft_anchors: () => ({ outcomes: [] }),
+  compute_anchor_context_hash: (): string => 'a'.repeat(64),
   list_saved_pr_views: () => ({
     views: [], rejected: [], limit: 0, truncated: false,
   }),

@@ -53,7 +53,7 @@ pub use pull_request_ipc::{
     PULL_REQUEST_LIST_LIMIT,
 };
 pub use review_draft_ipc::{
-    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
+    AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
     ReviewDraftVerdictDto, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };

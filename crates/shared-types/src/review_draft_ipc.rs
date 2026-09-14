@@ -1,4 +1,18 @@
+use std::num::NonZeroU32;
+
 use specta::Type;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnchorContextHashRequest {
+    pub repo_path: String,
+    pub file_path: String,
+    pub side: crate::DiffSide,
+    pub line_start: NonZeroU32,
+    pub line_end: NonZeroU32,
+    pub base_oid: String,
+    pub head_oid: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

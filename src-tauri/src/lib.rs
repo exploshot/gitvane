@@ -55,6 +55,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_draft_commands::discard_review_draft,
             review_draft_commands::submit_review_draft,
             review_draft_commands::reconcile_review_draft_anchors,
+            review_draft_commands::compute_anchor_context_hash,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,

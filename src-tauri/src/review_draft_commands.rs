@@ -4,7 +4,7 @@ use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
 use shared_types::review_draft_ipc::{
-    AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
+    AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
     ReviewDraftVerdictDto, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
@@ -25,6 +25,14 @@ const UNREPRESENTABLE_PROVIDER_LINE: &str =
 const MISSING_PREVIOUS_TEXT: &str = "anchor source text is unavailable at the anchor head";
 const MISSING_ANCHOR_RESOLUTION: &str =
     "the repository anchor pass returned fewer resolutions than the plan requested";
+const MISSING_ANCHOR_SOURCE: &str = "anchor source text is unavailable at the requested revision";
+
+fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
+    match request.side {
+        shared_types::DiffSide::Old => request.base_oid.clone(),
+        shared_types::DiffSide::New => request.head_oid.clone(),
+    }
+}
 
 fn anchor_side(side: store::DiffSide) -> shared_types::DiffSide {
     match side {
@@ -521,3 +529,53 @@ pub async fn reconcile_review_draft_anchors(
     .await?;
     apply_review_draft_anchors(&store, plan, resolutions, &SystemClock).await
 }
+
+pub async fn compute_anchor_context_hash_impl(
+    request: AnchorContextHashRequest,
+) -> Result<String, IpcError> {
+    let workdir = request.repo_path.clone();
+    let repo_path = request.repo_path.clone();
+    let file_path = request.file_path.clone();
+    let side = request.side;
+    let line_start = request.line_start.get();
+    let line_end = request.line_end.get();
+    let base_oid = request.base_oid.clone();
+    let head_oid = request.head_oid.clone();
+    let revision_oid = anchor_revision_oid(&request);
+    run_repository_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move || -> shared_errors::Result<String> {
+            let source = git_engine::read_blob_text_at(&workdir, &revision_oid, &file_path)?
+                .ok_or_else(|| Error::Validation {
+                    reason: format!("{MISSING_ANCHOR_SOURCE}: {file_path}"),
+                })?;
+            let revision = git_engine::RevisionText::from_text(&source)?;
+            let anchor = git_engine::build_anchor(
+                &git_engine::AnchorRequest {
+                    file_path: &file_path,
+                    side,
+                    line_start,
+                    line_end,
+                    base_oid: &base_oid,
+                    head_oid: &head_oid,
+                },
+                &revision,
+            )?;
+            Ok(anchor.context_hash)
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn compute_anchor_context_hash(
+    request: AnchorContextHashRequest,
+) -> Result<String, IpcError> {
+    compute_anchor_context_hash_impl(request).await
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/anchor_context_hash.rs"]
+mod anchor_context_hash_tests;

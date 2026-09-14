@@ -26,6 +26,8 @@ pub enum PrSyncStatus {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum PrStaleReason {
     RefreshInProgress,
+    // see NGG-322: a Partial row past the stall bound, resumable
+    RefreshStalled,
     Authentication,
     RateLimited,
     Provider,

@@ -356,14 +356,22 @@ async fn a_listing_filters_by_state_and_reports_the_population() {
     sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
 
     let unfiltered =
-        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 10).await.unwrap();
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 10, &clock)
+            .await
+            .unwrap();
     assert_eq!(unfiltered.items.len(), TOTAL_POPULATION);
     assert_eq!(unfiltered.returned, TOTAL_POPULATION);
 
-    let open_prs =
-        list_cached_pull_requests_for_scope(&store, scope.clone(), Some(PrQueryState::Open), 0, 10)
-            .await
-            .unwrap();
+    let open_prs = list_cached_pull_requests_for_scope(
+        &store,
+        scope.clone(),
+        Some(PrQueryState::Open),
+        0,
+        10,
+        &clock,
+    )
+    .await
+    .unwrap();
     assert_eq!(open_prs.items.len(), OPEN_COUNT);
     assert_eq!(open_prs.returned, OPEN_COUNT);
 
@@ -373,6 +381,7 @@ async fn a_listing_filters_by_state_and_reports_the_population() {
         Some(PrQueryState::Merged),
         0,
         10,
+        &clock,
     )
     .await
     .unwrap();
@@ -385,6 +394,7 @@ async fn a_listing_filters_by_state_and_reports_the_population() {
         Some(PrQueryState::Closed),
         0,
         10,
+        &clock,
     )
     .await
     .unwrap();
@@ -411,10 +421,12 @@ async fn a_listing_page_window_is_stable_across_two_reads() {
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
     sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
 
-    let read_1 =
-        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 3).await.unwrap();
-    let read_2 =
-        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 3).await.unwrap();
+    let read_1 = list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 3, &clock)
+        .await
+        .unwrap();
+    let read_2 = list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 3, &clock)
+        .await
+        .unwrap();
 
     assert_eq!(read_1.items.len(), 3);
     assert_eq!(read_2.items.len(), 3);
@@ -429,15 +441,17 @@ async fn a_listing_page_window_is_stable_across_two_reads() {
 #[tokio::test]
 async fn a_listing_rejects_a_limit_over_the_page_maximum() {
     let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
 
     let res_oversized =
-        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 101).await;
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 101, &clock).await;
     match res_oversized {
         Err(Error::Validation { reason }) => assert!(reason.contains("1 and 100")),
         other => panic!("expected validation error for limit 101, got {:?}", other),
     }
 
-    let res_zero = list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 0).await;
+    let res_zero =
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 0, &clock).await;
     match res_zero {
         Err(Error::Validation { reason }) => assert!(reason.contains("1 and 100")),
         other => panic!("expected validation error for limit 0, got {:?}", other),
@@ -447,9 +461,10 @@ async fn a_listing_rejects_a_limit_over_the_page_maximum() {
 #[tokio::test]
 async fn a_listing_rejects_a_page_window_past_the_store_limit() {
     let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
 
     let res_past_limit =
-        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 21, 100).await;
+        list_cached_pull_requests_for_scope(&store, scope.clone(), None, 21, 100, &clock).await;
     match res_past_limit {
         Err(Error::Validation { reason }) => assert!(reason.contains("exceeds the store limit")),
         other => panic!("expected validation error for window past limit, got {:?}", other),
@@ -459,8 +474,10 @@ async fn a_listing_rejects_a_page_window_past_the_store_limit() {
 #[tokio::test]
 async fn a_listing_with_no_sync_state_reports_offline() {
     let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
 
-    let res = list_cached_pull_requests_for_scope(&store, scope, None, 0, 10).await.unwrap();
+    let res =
+        list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
     assert_eq!(res.freshness, PrCacheFreshness::Offline);
     assert!(res.items.is_empty());
 }
@@ -494,7 +511,9 @@ async fn a_partial_refresh_reports_stale_with_the_last_page_timestamp() {
     };
     store.ingest_pull_request_page(page).await.unwrap();
 
-    let res = list_cached_pull_requests_for_scope(&store, scope, None, 0, 10).await.unwrap();
+    let clock = TestClock::new(LAST_PAGE_AT);
+    let res =
+        list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
     assert_eq!(
         res.freshness,
         PrCacheFreshness::Stale {
@@ -502,6 +521,55 @@ async fn a_partial_refresh_reports_stale_with_the_last_page_timestamp() {
             reason: PrStaleReason::RefreshInProgress,
         }
     );
+}
+
+#[tokio::test]
+async fn a_partial_refresh_past_the_stall_bound_reports_stalled_not_in_progress() {
+    let (_dir, store, scope) = setup_test_store().await;
+    const LAST_PAGE_AT: i64 = 1_700_000_333;
+
+    store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+
+    let observation = store::PullRequestObservation {
+        remote_pull_request_id: "pr-402".to_string(),
+        number: 2,
+        title: "PR 2".to_string(),
+        state: PullRequestState::Open,
+        head_oid: store::CommitOid::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+    };
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: 1,
+        expected_revision: 0,
+        items: vec![observation],
+        next_cursor: Some("next_checkpoint_2".to_string()),
+        observed_at: LAST_PAGE_AT,
+    };
+    store.ingest_pull_request_page(page).await.unwrap();
+
+    let state_before = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(state_before.next_cursor.as_deref(), Some("next_checkpoint_2"));
+
+    let past_bound = LAST_PAGE_AT + ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS + 1;
+    let clock = TestClock::new(past_bound);
+    let res = list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 10, &clock)
+        .await
+        .unwrap();
+    assert_eq!(
+        res.freshness,
+        PrCacheFreshness::Stale {
+            fetched_at: Some(LAST_PAGE_AT),
+            reason: PrStaleReason::RefreshStalled,
+        }
+    );
+
+    let state_after = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state_after.next_cursor.as_deref(), Some("next_checkpoint_2"));
 }
 
 #[tokio::test]
@@ -519,11 +587,13 @@ async fn a_failed_refresh_reports_the_recorded_failure_as_the_stale_reason() {
 
     for (index, failure) in failures.into_iter().enumerate() {
         let (_dir, store, scope) = setup_test_store().await;
+        let clock = TestClock::new(BASE_TIMESTAMP);
         let failed_at = BASE_TIMESTAMP + 100 + index as i64;
         store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
         store.fail_pull_request_refresh(scope.clone(), 1, 0, failure, failed_at).await.unwrap();
 
-        let res = list_cached_pull_requests_for_scope(&store, scope, None, 0, 10).await.unwrap();
+        let res =
+            list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
 
         match failure {
             PullRequestSyncFailure::Offline => {
@@ -623,7 +693,7 @@ async fn a_listing_over_the_store_window_sets_truncated() {
         .map(|item| item.id.as_str().to_string())
         .collect();
 
-    let response = process_cache_snapshot(snapshot, None, 0, PAGE_LIMIT).unwrap();
+    let response = process_cache_snapshot(snapshot, None, 0, PAGE_LIMIT, BASE_TIMESTAMP).unwrap();
     assert!(response.truncated);
     assert_eq!(response.returned, PAGE_LIMIT as usize);
     assert_eq!(response.items.len(), PAGE_LIMIT as usize);
@@ -697,8 +767,17 @@ async fn a_concurrent_refresh_and_listing_both_complete() {
 
     let store_for_list = store;
     let scope_for_list = scope;
+    let clock_for_list = TestClock::new(BASE_TIMESTAMP);
     let list_task = tokio::spawn(async move {
-        list_cached_pull_requests_for_scope(&store_for_list, scope_for_list, None, 0, 10).await
+        list_cached_pull_requests_for_scope(
+            &store_for_list,
+            scope_for_list,
+            None,
+            0,
+            10,
+            &clock_for_list,
+        )
+        .await
     });
 
     let (refresh_join, list_join) = tokio::join!(refresh_task, list_task);
@@ -739,7 +818,7 @@ fn process_cache_snapshot_rejects_corrupt_sync_state() {
         }),
         next_cursor: None,
     };
-    let res = process_cache_snapshot(snapshot_failed_no_failure, None, 0, 10);
+    let res = process_cache_snapshot(snapshot_failed_no_failure, None, 0, 10, BASE_TIMESTAMP);
     assert!(res.is_err());
     assert!(matches!(res.unwrap_err(), Error::Store { .. }));
 
@@ -762,7 +841,7 @@ fn process_cache_snapshot_rejects_corrupt_sync_state() {
         }),
         next_cursor: None,
     };
-    let res = process_cache_snapshot(snapshot_complete_no_timestamp, None, 0, 10);
+    let res = process_cache_snapshot(snapshot_complete_no_timestamp, None, 0, 10, BASE_TIMESTAMP);
     assert!(res.is_err());
     assert!(matches!(res.unwrap_err(), Error::Store { .. }));
 }
@@ -834,6 +913,7 @@ async fn a_listing_for_repository_belonging_to_another_account_is_refused() {
         web_url: "https://github.com/octocat/hello-world".to_string(),
         can_write: true,
     };
+    let clock = TestClock::new(BASE_TIMESTAMP);
     let result = list_cached_pull_requests_for_connection(
         &store,
         &connection,
@@ -841,6 +921,7 @@ async fn a_listing_for_repository_belonging_to_another_account_is_refused() {
         None,
         0,
         10,
+        &clock,
     )
     .await;
     assert!(result.is_err());

@@ -47,6 +47,7 @@ export const PR_REVIEW_DECISION_TONE: Record<PrReviewDecision, StatusTone> = {
 
 export const PR_STALE_REASON_COPY: Record<PrStaleReason, string> = {
   refreshInProgress: 'sync in progress',
+  refreshStalled: 'sync stalled, retry needed',
   authentication: 'sign in again to refresh',
   rateLimited: 'provider rate limit reached',
   provider: 'provider error',

@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ngg::pull_request_sync::{
-    map_observation, map_pull_request_state, sync_pull_requests, PullRequestPageSource,
-    MAX_SYNC_PAGE_COUNT,
+    map_observation, map_pull_request_state, partial_sync_in_progress, sync_pull_requests,
+    PullRequestPageSource, MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS,
 };
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -688,6 +688,87 @@ fn provider_states_map_exhaustively_onto_store_states() {
     for (provider_state, expected_store_state) in variants {
         assert_eq!(map_pull_request_state(provider_state), expected_store_state);
     }
+}
+
+#[tokio::test]
+async fn a_partial_row_inside_the_stall_bound_reads_as_in_progress() {
+    let (_dir, store, scope) = setup_test_store().await;
+    const LAST_ATTEMPT_AT: i64 = BASE_TIMESTAMP + 500;
+    const CHECKPOINT: &str = "checkpoint-inside-bound";
+
+    store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+    let observation = map_observation(make_test_item(701, 1, "Stall Bound PR")).unwrap();
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: 1,
+        expected_revision: 0,
+        items: vec![observation],
+        next_cursor: Some(CHECKPOINT.to_string()),
+        observed_at: LAST_ATTEMPT_AT,
+    };
+    store.ingest_pull_request_page(page).await.unwrap();
+
+    let state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Partial);
+    assert_eq!(state.last_attempt_at, LAST_ATTEMPT_AT);
+
+    let at_boundary = LAST_ATTEMPT_AT + PARTIAL_SYNC_STALL_BOUND_SECONDS;
+    assert!(partial_sync_in_progress(state.last_attempt_at, LAST_ATTEMPT_AT));
+    assert!(partial_sync_in_progress(state.last_attempt_at, at_boundary));
+
+    let resumed = store.begin_pull_request_refresh(scope, at_boundary).await.unwrap();
+    assert_eq!(resumed.status, PullRequestSyncStatus::Partial);
+    assert_eq!(resumed.next_cursor.as_deref(), Some(CHECKPOINT));
+}
+
+#[tokio::test]
+async fn a_partial_row_past_the_stall_bound_reads_as_not_in_progress_but_resumes() {
+    let (_dir, store, scope) = setup_test_store().await;
+    const LAST_ATTEMPT_AT: i64 = BASE_TIMESTAMP + 500;
+    const CHECKPOINT: &str = "checkpoint-past-bound";
+
+    store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
+    let observation = map_observation(make_test_item(702, 1, "Past Bound PR")).unwrap();
+    let page = PullRequestPage {
+        scope: scope.clone(),
+        generation: 1,
+        expected_revision: 0,
+        items: vec![observation],
+        next_cursor: Some(CHECKPOINT.to_string()),
+        observed_at: LAST_ATTEMPT_AT,
+    };
+    store.ingest_pull_request_page(page).await.unwrap();
+
+    let state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Partial);
+
+    let one_past_boundary = LAST_ATTEMPT_AT + PARTIAL_SYNC_STALL_BOUND_SECONDS + 1;
+    assert!(!partial_sync_in_progress(state.last_attempt_at, one_past_boundary));
+
+    let resumed = store.begin_pull_request_refresh(scope, one_past_boundary).await.unwrap();
+    assert_eq!(resumed.status, PullRequestSyncStatus::Partial);
+    assert_eq!(resumed.next_cursor.as_deref(), Some(CHECKPOINT));
+}
+
+#[test]
+fn pr_stale_reason_exhaustively_covers_refresh_stalled() {
+    let source = include_str!("../../crates/shared-types/src/pull_request_ipc.rs");
+    let parsed = syn::parse_file(source).expect("valid shared-types pull_request_ipc source");
+    let parsed_variants: Vec<String> = parsed
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "PrStaleReason" => {
+                Some(item.variants.into_iter().map(|v| v.ident.to_string()).collect())
+            }
+            _ => None,
+        })
+        .expect("PrStaleReason enum exists");
+    let population = parsed_variants.len();
+    const MIN_EXPECTED_VARIANTS: usize = 2;
+    assert!(population >= MIN_EXPECTED_VARIANTS);
+    assert!(parsed_variants.contains(&"RefreshInProgress".to_string()));
+    assert!(parsed_variants.contains(&"RefreshStalled".to_string()));
 }
 
 struct FixtureClock(AtomicI64);

@@ -192,6 +192,7 @@ pub(crate) fn normalize_pull_request(record: store::PullRequestRecord) -> Normal
 
 pub fn derive_freshness(
     state: Option<&store::PullRequestSyncState>,
+    now: i64,
 ) -> Result<PrCacheFreshness, Error> {
     let state = match state {
         None => return Ok(PrCacheFreshness::Offline),
@@ -207,10 +208,15 @@ pub fn derive_freshness(
                 detail: "complete sync state missing last_complete_at".to_string(),
             }),
         },
-        store::PullRequestSyncStatus::Partial => Ok(PrCacheFreshness::Stale {
-            fetched_at: state.last_page_at,
-            reason: PrStaleReason::RefreshInProgress,
-        }),
+        store::PullRequestSyncStatus::Partial => {
+            let reason = if pull_request_sync::partial_sync_in_progress(state.last_attempt_at, now)
+            {
+                PrStaleReason::RefreshInProgress
+            } else {
+                PrStaleReason::RefreshStalled
+            };
+            Ok(PrCacheFreshness::Stale { fetched_at: state.last_page_at, reason })
+        }
         store::PullRequestSyncStatus::Failed => match state.failure {
             Some(store::PullRequestSyncFailure::Offline) => Ok(PrCacheFreshness::Offline),
             Some(store::PullRequestSyncFailure::Authentication) => Ok(PrCacheFreshness::Stale {
@@ -263,8 +269,9 @@ pub fn process_cache_snapshot(
     state_filter: Option<PrQueryState>,
     page: u32,
     limit: u32,
+    now: i64,
 ) -> Result<PrPageResponse, Error> {
-    let freshness = derive_freshness(snapshot.state.as_ref())?;
+    let freshness = derive_freshness(snapshot.state.as_ref(), now)?;
     let truncated = snapshot.next_cursor.is_some();
     let offset = (page as usize) * (limit as usize);
     let items: Vec<NormalizedPullRequest> = snapshot
@@ -335,10 +342,12 @@ pub async fn list_cached_pull_requests_for_scope(
     state_filter: Option<PrQueryState>,
     page: u32,
     limit: u32,
+    clock: &dyn Clock,
 ) -> Result<PrPageResponse, Error> {
     validate_page_bounds(page, limit)?;
     let snapshot = store.read_pull_request_cache(scope, None).await?;
-    process_cache_snapshot(snapshot, state_filter, page, limit)
+    let now = clock.unix_seconds()?;
+    process_cache_snapshot(snapshot, state_filter, page, limit, now)
 }
 
 pub async fn list_cached_pull_requests_for_connection(
@@ -348,12 +357,14 @@ pub async fn list_cached_pull_requests_for_connection(
     state_filter: Option<PrQueryState>,
     page: u32,
     limit: u32,
+    clock: &dyn Clock,
 ) -> Result<PrPageResponse, Error> {
     validate_page_bounds(page, limit)?;
     let _ = repository_identity(&connection.adapter, &repository)?;
     let scope = resolve_scope(store, &connection.adapter, &repository).await?;
     let snapshot = store.read_pull_request_cache(scope, None).await?;
-    process_cache_snapshot(snapshot, state_filter, page, limit)
+    let now = clock.unix_seconds()?;
+    process_cache_snapshot(snapshot, state_filter, page, limit, now)
 }
 
 pub async fn list_cached_pull_requests_impl(
@@ -372,6 +383,7 @@ pub async fn list_cached_pull_requests_impl(
         state_filter,
         page,
         limit,
+        &SystemClock,
     )
     .await
 }

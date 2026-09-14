@@ -22,6 +22,14 @@ const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and w
 const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";
 const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a checkpoint";
 
+// see NGG-322: a Partial row past this bound is resumable but no
+// longer counts as an active walk; the checkpoint is unaffected.
+pub const PARTIAL_SYNC_STALL_BOUND_SECONDS: i64 = 300;
+
+pub fn partial_sync_in_progress(last_attempt_at: i64, now: i64) -> bool {
+    now.saturating_sub(last_attempt_at) <= PARTIAL_SYNC_STALL_BOUND_SECONDS
+}
+
 pub fn map_pull_request_state(state: PullRequestSyncState) -> PullRequestState {
     match state {
         PullRequestSyncState::Open => PullRequestState::Open,

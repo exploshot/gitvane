@@ -154,6 +154,7 @@ fn an_unknown_field_on_a_page_response_is_refused() {
 fn stale_reason_wire_value(reason: PrStaleReason) -> &'static str {
     match reason {
         PrStaleReason::RefreshInProgress => "refreshInProgress",
+        PrStaleReason::RefreshStalled => "refreshStalled",
         PrStaleReason::Authentication => "authentication",
         PrStaleReason::RateLimited => "rateLimited",
         PrStaleReason::Provider => "provider",
@@ -166,13 +167,14 @@ fn stale_reason_wire_value(reason: PrStaleReason) -> &'static str {
 fn every_stale_reason_variant_serializes_distinctly() {
     let variants = [
         PrStaleReason::RefreshInProgress,
+        PrStaleReason::RefreshStalled,
         PrStaleReason::Authentication,
         PrStaleReason::RateLimited,
         PrStaleReason::Provider,
         PrStaleReason::InvalidPage,
         PrStaleReason::PageCap,
     ];
-    const EXPECTED_VARIANT_COUNT: usize = 6;
+    const EXPECTED_VARIANT_COUNT: usize = 7;
     assert_eq!(variants.len(), EXPECTED_VARIANT_COUNT);
 
     let mut distinct_serialized = HashSet::new();

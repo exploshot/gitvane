@@ -61,10 +61,15 @@ pub(crate) struct PrQueryRepository;
 impl PrQueryRepository {
     pub(crate) fn list_matching_scoped(
         conn: &mut SqliteConnection,
-        scope: Option<&RecordId>,
+        scope: Option<&[RecordId]>,
         filter: &PrQuery,
     ) -> Result<SavedPrViewMatches> {
         filter.validated()?;
+        if let Some(accounts) = scope {
+            if accounts.is_empty() {
+                return Ok(SavedPrViewMatches { pull_requests: Vec::new(), truncated: false });
+            }
+        }
         let predicate = translate(filter)?;
         let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT)
             .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
@@ -74,9 +79,9 @@ impl PrQueryRepository {
             .filter(predicate)
             .into_boxed();
 
-        if let Some(account_id) = scope {
-            query =
-                query.filter(provider_repository_dsl::provider_account_id.eq(account_id.as_str()));
+        if let Some(accounts) = scope {
+            let account_ids: Vec<&str> = accounts.iter().map(RecordId::as_str).collect();
+            query = query.filter(provider_repository_dsl::provider_account_id.eq_any(account_ids));
         }
 
         let mut rows: Vec<DbPullRequest> = query
@@ -102,19 +107,24 @@ impl PrQueryRepository {
 
     pub(crate) fn count_matching_scoped(
         conn: &mut SqliteConnection,
-        scope: Option<&RecordId>,
+        scope: Option<&[RecordId]>,
         filter: &PrQuery,
     ) -> Result<SavedPrViewMatchCount> {
         filter.validated()?;
+        if let Some(accounts) = scope {
+            if accounts.is_empty() {
+                return Ok(SavedPrViewMatchCount { matched: 0, truncated: false });
+            }
+        }
         let predicate = translate(filter)?;
         let mut query = pull_request_dsl::pull_request
             .inner_join(provider_repository_dsl::provider_repository)
             .filter(predicate)
             .into_boxed();
 
-        if let Some(account_id) = scope {
-            query =
-                query.filter(provider_repository_dsl::provider_account_id.eq(account_id.as_str()));
+        if let Some(accounts) = scope {
+            let account_ids: Vec<&str> = accounts.iter().map(RecordId::as_str).collect();
+            query = query.filter(provider_repository_dsl::provider_account_id.eq_any(account_ids));
         }
 
         let total: i64 = query

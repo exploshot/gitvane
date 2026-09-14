@@ -90,14 +90,15 @@ pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::schema as sql_schema;
 pub use sql::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_refresh, contain_job_panic,
-    count_draft_comments, count_pull_requests_matching_filter_for_account, default_presets,
+    count_draft_comments, count_pull_requests_matching_filter_for_accounts, default_presets,
     delete_draft_comment, delete_saved_pr_view, discard_review_draft, fail_pull_request_refresh,
     find_provider_account, find_provider_account_by_natural_key, find_provider_repository,
     find_pull_request, find_pull_request_sync_state, find_repository,
     find_repository_by_canonical_git_dir, find_review_draft, find_saved_pr_view,
     find_saved_pr_view_for_account, find_worktree, ingest_pull_request_page, list_draft_comments,
     list_provider_accounts, list_provider_repositories, list_pull_request_cache_targets,
-    list_pull_requests, list_pull_requests_matching_filter, list_pull_requests_matching_saved_view,
+    list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_saved_pr_views, load_saved_pr_views_for_account,
     load_saved_pr_views_owned_by_account, open_app_sql_store, open_migrated,

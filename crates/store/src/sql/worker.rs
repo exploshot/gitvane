@@ -308,6 +308,21 @@ impl SqlStore {
             .await
     }
 
+    pub async fn list_pull_requests_matching_filter_for_accounts(
+        &self,
+        account_ids: Vec<RecordId>,
+        filter: PrQuery,
+    ) -> Result<SavedPrViewMatches> {
+        self.call(move |connection| {
+            store::list_pull_requests_matching_filter_for_accounts(
+                connection,
+                &account_ids,
+                &filter,
+            )
+        })
+        .await
+    }
+
     pub async fn find_pull_request(&self, id: RecordId) -> Result<Option<PullRequestRecord>> {
         self.call(move |connection| store::find_pull_request(connection, &id)).await
     }
@@ -440,13 +455,17 @@ impl SqlStore {
         .await
     }
 
-    pub async fn count_pull_requests_matching_filter_for_account(
+    pub async fn count_pull_requests_matching_filter_for_accounts(
         &self,
-        account_id: RecordId,
+        account_ids: Vec<RecordId>,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatchCount> {
         self.call(move |connection| {
-            store::count_pull_requests_matching_filter_for_account(connection, &account_id, &filter)
+            store::count_pull_requests_matching_filter_for_accounts(
+                connection,
+                &account_ids,
+                &filter,
+            )
         })
         .await
     }

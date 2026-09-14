@@ -235,6 +235,14 @@ pub fn list_pull_requests_matching_filter(
     PrQueryRepository::list_matching_scoped(connection, None, filter)
 }
 
+pub fn list_pull_requests_matching_filter_for_accounts(
+    connection: &mut SqliteConnection,
+    account_ids: &[RecordId],
+    filter: &PrQuery,
+) -> Result<SavedPrViewMatches> {
+    PrQueryRepository::list_matching_scoped(connection, Some(account_ids), filter)
+}
+
 pub fn find_pull_request(
     connection: &mut SqliteConnection,
     id: &RecordId,
@@ -470,12 +478,12 @@ pub fn load_saved_pr_views_owned_by_account(
     SavedPrViewRepository::load_owned(connection, account_id)
 }
 
-pub fn count_pull_requests_matching_filter_for_account(
+pub fn count_pull_requests_matching_filter_for_accounts(
     connection: &mut SqliteConnection,
-    account_id: &RecordId,
+    account_ids: &[RecordId],
     filter: &PrQuery,
 ) -> Result<SavedPrViewMatchCount> {
-    PrQueryRepository::count_matching_scoped(connection, Some(account_id), filter)
+    PrQueryRepository::count_matching_scoped(connection, Some(account_ids), filter)
 }
 
 pub fn load_saved_pr_views(connection: &mut SqliteConnection) -> Result<SavedPrViewLoad> {
@@ -515,7 +523,11 @@ pub fn list_pull_requests_matching_saved_view(
                 reason: format!("{SAVED_PR_VIEW_NOT_FOUND}: {}", saved_view_id.as_str()),
             }
         })?;
-    PrQueryRepository::list_matching_scoped(connection, Some(scope), &view.filter)
+    PrQueryRepository::list_matching_scoped(
+        connection,
+        Some(std::slice::from_ref(scope)),
+        &view.filter,
+    )
 }
 
 pub fn seed_default_presets_once(

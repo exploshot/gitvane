@@ -211,7 +211,8 @@ pub async fn preview_saved_pr_view_matches_impl(
 ) -> Result<SavedPrViewMatchPreview, Error> {
     let account = resolve_account(store, &provider_account_id).await?;
     validated_filter(&filter)?;
-    let count = store.count_pull_requests_matching_filter_for_account(account.id, filter).await?;
+    let count =
+        store.count_pull_requests_matching_filter_for_accounts(vec![account.id], filter).await?;
     let matched = u32::try_from(count.matched)
         .map_err(|_| Error::Validation { reason: MATCH_COUNT_UNREPRESENTABLE.to_string() })?;
     Ok(SavedPrViewMatchPreview {

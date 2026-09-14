@@ -299,6 +299,18 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   discard_review_draft: (): null => null,
   submit_review_draft: () => ({ confirmed: false, receiptId: null, detail: '' }),
   reconcile_review_draft_anchors: () => ({ outcomes: [] }),
+  list_saved_pr_views: () => ({
+    views: [], rejected: [], limit: 0, truncated: false,
+  }),
+  upsert_saved_pr_view: () => ({
+    id: '', providerAccountId: '', name: '', filter: { state: 'open' },
+    sortOrder: 0, updatedAt: 0, origin: 'custom',
+  }),
+  delete_saved_pr_view: (): null => null,
+  reorder_saved_pr_views: (): null => null,
+  preview_saved_pr_view_matches: () => ({
+    matched: 0, truncated: false, limit: 0,
+  }),
   get_provider_oauth_availability: (): ProviderOAuthAvailability => ({ providers: [] }),
   begin_provider_sign_in: providerSignInStatus,
   poll_provider_sign_in: providerSignInStatus,

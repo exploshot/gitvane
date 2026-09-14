@@ -4,6 +4,9 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ngg::pull_request_commands::{
+    list_cached_pull_requests_for_scope, sync_pull_requests_with_source,
+};
 use ngg::pull_request_sync::{
     map_observation, map_pull_request_state, partial_sync_in_progress, sync_pull_requests,
     PullRequestPageSource, MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS,
@@ -32,6 +35,7 @@ use providers::transport::{
 use reqwest::header::HeaderMap;
 use reqwest::{Request, StatusCode};
 use shared_errors::{Error, Result};
+use shared_types::PrSyncSummary as PrSyncSummaryDto;
 use store::{
     open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
     PullRequestPage, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
@@ -402,6 +406,36 @@ async fn a_single_page_refresh_completes_and_records_freshness() {
     assert_eq!(state.generation, 1);
     assert_eq!(state.revision, 1);
     assert!(state.failure.is_none());
+}
+
+#[tokio::test]
+async fn a_synced_summary_and_cached_page_carry_the_registered_provider_account_id() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+    let expected_account_id = scope.provider_account_id.as_str().to_owned();
+
+    let page = PullRequestSyncPage {
+        items: vec![make_test_item(101, 1, "PR 1")],
+        next: None,
+        rate_limit: RateLimit::default(),
+    };
+    let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
+
+    let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+    match summary {
+        PrSyncSummaryDto::Synced { provider_account_id, .. } => {
+            assert_eq!(provider_account_id, expected_account_id);
+        }
+        PrSyncSummaryDto::Unsupported => {
+            panic!("expected a synced summary carrying the account id")
+        }
+    }
+
+    let response =
+        list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
+    assert_eq!(response.provider_account_id, expected_account_id);
 }
 
 #[tokio::test]

@@ -186,8 +186,16 @@ async fn a_refresh_over_one_page_reports_the_inserted_count_and_a_complete_statu
     let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
 
+    let expected_account_id = scope.provider_account_id.as_str().to_string();
     let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
-    assert_eq!(summary, PrSyncSummary::Synced { pages_walked: 1, status: PrSyncStatus::Complete });
+    assert_eq!(
+        summary,
+        PrSyncSummary::Synced {
+            pages_walked: 1,
+            status: PrSyncStatus::Complete,
+            provider_account_id: expected_account_id,
+        }
+    );
 
     let snapshot = store.read_pull_request_cache(scope, None).await.unwrap();
     assert_eq!(snapshot.items.len(), EXPECTED_COUNT);
@@ -223,13 +231,15 @@ async fn a_refresh_reports_pages_walked_for_a_multi_page_source() {
     ];
     assert_eq!(pages.len(), EXPECTED_PAGE_COUNT);
 
+    let expected_account_id = scope.provider_account_id.as_str().to_string();
     let source = ScriptedPageSource::new(provider_scope, repo_id, pages);
     let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
 
     match summary {
-        PrSyncSummary::Synced { pages_walked, status } => {
+        PrSyncSummary::Synced { pages_walked, status, provider_account_id } => {
             assert_eq!(pages_walked, EXPECTED_PAGE_COUNT);
             assert_eq!(status, PrSyncStatus::Complete);
+            assert_eq!(provider_account_id, expected_account_id);
         }
         PrSyncSummary::Unsupported => panic!("expected synced summary"),
     }
@@ -255,9 +265,17 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
             rate_limit: RateLimit::default(),
         }),
     ];
+    let expected_account_id = scope.provider_account_id.as_str().to_string();
     let source1 = ScriptedPageSource::new(provider_scope.clone(), repo_id.clone(), pages1);
     let summary1 = sync_pull_requests_with_source(&store, &scope, &source1, &clock).await.unwrap();
-    assert_eq!(summary1, PrSyncSummary::Synced { pages_walked: 2, status: PrSyncStatus::Complete });
+    assert_eq!(
+        summary1,
+        PrSyncSummary::Synced {
+            pages_walked: 2,
+            status: PrSyncStatus::Complete,
+            provider_account_id: expected_account_id.clone(),
+        }
+    );
 
     let cursor2 = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_2").unwrap();
     let pages2 = vec![
@@ -274,7 +292,14 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
     ];
     let source2 = ScriptedPageSource::new(provider_scope, repo_id, pages2);
     let summary2 = sync_pull_requests_with_source(&store, &scope, &source2, &clock).await.unwrap();
-    assert_eq!(summary2, PrSyncSummary::Synced { pages_walked: 2, status: PrSyncStatus::Complete });
+    assert_eq!(
+        summary2,
+        PrSyncSummary::Synced {
+            pages_walked: 2,
+            status: PrSyncStatus::Complete,
+            provider_account_id: expected_account_id,
+        }
+    );
 }
 
 #[tokio::test]
@@ -772,6 +797,7 @@ async fn a_listing_over_the_store_window_sets_truncated() {
         store.ingest_pull_request_page(page).await.unwrap();
     }
 
+    let expected_account_id = scope.provider_account_id.as_str().to_string();
     let snapshot = store.read_pull_request_cache(scope, None).await.unwrap();
     assert!(snapshot.next_cursor.is_some());
     assert_eq!(snapshot.items.len(), store::PULL_REQUEST_LIST_LIMIT as usize);
@@ -781,10 +807,19 @@ async fn a_listing_over_the_store_window_sets_truncated() {
         .map(|item| item.id.as_str().to_string())
         .collect();
 
-    let response = process_cache_snapshot(snapshot, None, 0, PAGE_LIMIT, BASE_TIMESTAMP).unwrap();
+    let response = process_cache_snapshot(
+        snapshot,
+        None,
+        0,
+        PAGE_LIMIT,
+        BASE_TIMESTAMP,
+        expected_account_id.clone(),
+    )
+    .unwrap();
     assert!(response.truncated);
     assert_eq!(response.returned, PAGE_LIMIT as usize);
     assert_eq!(response.items.len(), PAGE_LIMIT as usize);
+    assert_eq!(response.provider_account_id, expected_account_id);
     let actual_ids: Vec<String> = response.items.into_iter().map(|item| item.id).collect();
     assert_eq!(actual_ids, expected_ids);
 }
@@ -887,9 +922,10 @@ async fn a_concurrent_refresh_and_listing_both_complete() {
 
 #[test]
 fn process_cache_snapshot_rejects_corrupt_sync_state() {
+    let failed_account_id = RecordId::generate().unwrap();
     let snapshot_failed_no_failure = store::PullRequestCacheSnapshot {
         scope: PullRequestSyncScope {
-            provider_account_id: RecordId::generate().unwrap(),
+            provider_account_id: failed_account_id.clone(),
             provider_repository_id: RecordId::generate().unwrap(),
         },
         items: vec![],
@@ -906,13 +942,21 @@ fn process_cache_snapshot_rejects_corrupt_sync_state() {
         }),
         next_cursor: None,
     };
-    let res = process_cache_snapshot(snapshot_failed_no_failure, None, 0, 10, BASE_TIMESTAMP);
+    let res = process_cache_snapshot(
+        snapshot_failed_no_failure,
+        None,
+        0,
+        10,
+        BASE_TIMESTAMP,
+        failed_account_id.as_str().to_string(),
+    );
     assert!(res.is_err());
     assert!(matches!(res.unwrap_err(), Error::Store { .. }));
 
+    let complete_account_id = RecordId::generate().unwrap();
     let snapshot_complete_no_timestamp = store::PullRequestCacheSnapshot {
         scope: PullRequestSyncScope {
-            provider_account_id: RecordId::generate().unwrap(),
+            provider_account_id: complete_account_id.clone(),
             provider_repository_id: RecordId::generate().unwrap(),
         },
         items: vec![],
@@ -929,7 +973,14 @@ fn process_cache_snapshot_rejects_corrupt_sync_state() {
         }),
         next_cursor: None,
     };
-    let res = process_cache_snapshot(snapshot_complete_no_timestamp, None, 0, 10, BASE_TIMESTAMP);
+    let res = process_cache_snapshot(
+        snapshot_complete_no_timestamp,
+        None,
+        0,
+        10,
+        BASE_TIMESTAMP,
+        complete_account_id.as_str().to_string(),
+    );
     assert!(res.is_err());
     assert!(matches!(res.unwrap_err(), Error::Store { .. }));
 }

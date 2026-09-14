@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import { SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
@@ -40,11 +41,10 @@ beforeEach(() => {
 async function mountPanel() {
   const pinia = createPinia()
   setActivePinia(pinia)
-  const store = useSavedPrViewsStore()
-  store.setAccount(SAVED_PR_VIEW_ACCOUNT_ID)
-  await flushPromises()
+  usePullRequestDashboardStore().$patch({ accountId: SAVED_PR_VIEW_ACCOUNT_ID })
   const wrapper = mount(GcSavedPrViewPanel, { global: { plugins: [pinia] } })
   await flushPromises()
+  const store = useSavedPrViewsStore()
   return { wrapper, store }
 }
 

@@ -23,6 +23,8 @@ fn sample_normalized_pr(number: i32) -> NormalizedPullRequest {
     }
 }
 
+const SAMPLE_PROVIDER_ACCOUNT_ID: &str = "0123456789abcdef0123456789abcdef";
+
 fn sample_page_response(count: usize) -> PrPageResponse {
     let mut items = Vec::with_capacity(count);
     for i in 0..count {
@@ -35,6 +37,7 @@ fn sample_page_response(count: usize) -> PrPageResponse {
         returned: count,
         truncated: false,
         freshness: PrCacheFreshness::Fresh { fetched_at: 1_700_000_000 },
+        provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
     }
 }
 
@@ -95,9 +98,21 @@ fn a_freshness_dto_round_trips_through_json() {
 #[test]
 fn a_sync_summary_round_trips_through_json() {
     let variants = [
-        PrSyncSummary::Synced { pages_walked: 3, status: PrSyncStatus::Complete },
-        PrSyncSummary::Synced { pages_walked: 1, status: PrSyncStatus::Partial },
-        PrSyncSummary::Synced { pages_walked: 0, status: PrSyncStatus::Failed },
+        PrSyncSummary::Synced {
+            pages_walked: 3,
+            status: PrSyncStatus::Complete,
+            provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+        },
+        PrSyncSummary::Synced {
+            pages_walked: 1,
+            status: PrSyncStatus::Partial,
+            provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+        },
+        PrSyncSummary::Synced {
+            pages_walked: 0,
+            status: PrSyncStatus::Failed,
+            provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+        },
         PrSyncSummary::Unsupported,
     ];
     const EXPECTED_SUMMARY_COUNT: usize = 4;
@@ -116,11 +131,15 @@ fn a_sync_summary_round_trips_through_json() {
     let wire_synced = serde_json::to_string(&PrSyncSummary::Synced {
         pages_walked: 5,
         status: PrSyncStatus::Complete,
+        provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
     })
     .expect("serialize wire synced");
     assert!(wire_synced.contains("\"kind\":\"synced\""));
     assert!(wire_synced.contains("\"pagesWalked\":5"));
     assert!(wire_synced.contains("\"status\":\"complete\""));
+    assert!(
+        wire_synced.contains(&format!("\"providerAccountId\":\"{SAMPLE_PROVIDER_ACCOUNT_ID}\""))
+    );
 }
 
 #[test]

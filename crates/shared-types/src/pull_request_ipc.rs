@@ -67,6 +67,8 @@ pub enum PrSyncSummary {
         #[serde(rename = "pagesWalked")]
         pages_walked: usize,
         status: PrSyncStatus,
+        #[serde(rename = "providerAccountId")]
+        provider_account_id: String,
     },
     Unsupported,
 }
@@ -99,4 +101,5 @@ pub struct PrPageResponse {
     // see NGG-320: store cache window exceeded PULL_REQUEST_LIST_LIMIT
     pub truncated: bool,
     pub freshness: PrCacheFreshness,
+    pub provider_account_id: String,
 }

@@ -30,6 +30,9 @@ const otherRepository: ProviderRepository = {
   webUrl: 'https://github.com/group/other', canWrite: true,
 }
 
+const ACCOUNT_ID = 'account-1'
+const OTHER_ACCOUNT_ID = 'account-2'
+
 function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullRequest {
   return {
     id: overrides.id ?? `pr-${overrides.number ?? 1}`,
@@ -50,7 +53,11 @@ function pr(overrides: Partial<NormalizedPullRequest> = {}): NormalizedPullReque
 }
 
 function page(overrides: Partial<PrPageResponse> = {}): PrPageResponse {
-  return { items: [], page: 0, limit: 50, returned: 0, truncated: false, freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, ...overrides }
+  return {
+    items: [], page: 0, limit: 50, returned: 0, truncated: false,
+    freshness: { kind: 'fresh', fetchedAt: 1_700_000_000 }, providerAccountId: ACCOUNT_ID,
+    ...overrides,
+  }
 }
 
 beforeEach(() => {
@@ -104,7 +111,7 @@ describe('pull request dashboard store', () => {
     store.setRepository(repository)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
-    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 2, status: 'partial' })
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 2, status: 'partial', providerAccountId: ACCOUNT_ID })
     await store.refresh()
 
     expect(store.syncStatus).toBe('partial')
@@ -186,7 +193,7 @@ describe('pull request dashboard store', () => {
     const refreshing = store.refresh()
     expect(store.syncState).toBe('syncing')
 
-    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete' })
+    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID })
     await refreshing
 
     expect(store.syncState).toBe('idle')
@@ -293,5 +300,57 @@ describe('pull request dashboard store', () => {
     expect(store.syncState).toBe('idle')
     expect(store.syncError).toBeNull()
     expect(store.lastSyncSummary).toBeNull()
+  })
+
+  it('surfaces the provider account id carried by a cached listing', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page({ providerAccountId: ACCOUNT_ID }))
+    const store = usePullRequestDashboardStore()
+
+    expect(store.providerAccountId).toBeNull()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    expect(store.providerAccountId).toBe(ACCOUNT_ID)
+  })
+
+  it('surfaces the provider account id carried by a synced sync summary', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page({ providerAccountId: ACCOUNT_ID }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: OTHER_ACCOUNT_ID })
+    await store.refresh()
+
+    expect(store.providerAccountId).toBe(OTHER_ACCOUNT_ID)
+  })
+
+  it('clears the provider account id to unavailable on an unsupported sync', async () => {
+    api.listCachedPullRequests.mockResolvedValue(page({ providerAccountId: ACCOUNT_ID }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    expect(store.providerAccountId).toBe(ACCOUNT_ID)
+
+    api.syncPullRequests.mockResolvedValue({ kind: 'unsupported' })
+    await store.refresh()
+
+    expect(store.providerAccountId).toBeNull()
+  })
+
+  it('clears the provider account id to unavailable while the repository changes', async () => {
+    api.listCachedPullRequests.mockResolvedValueOnce(page({ providerAccountId: ACCOUNT_ID }))
+    let resolveOther!: (value: PrPageResponse) => void
+    api.listCachedPullRequests.mockImplementationOnce(() => new Promise<PrPageResponse>(resolve => { resolveOther = resolve }))
+    const store = usePullRequestDashboardStore()
+    store.setRepository(repository)
+    await vi.waitFor(() => expect(store.loadState).toBe('ready'))
+    expect(store.providerAccountId).toBe(ACCOUNT_ID)
+
+    store.setRepository(otherRepository)
+    expect(store.providerAccountId).toBeNull()
+
+    resolveOther(page({ providerAccountId: OTHER_ACCOUNT_ID }))
+    await vi.waitFor(() => expect(store.providerAccountId).toBe(OTHER_ACCOUNT_ID))
   })
 })

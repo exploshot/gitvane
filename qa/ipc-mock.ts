@@ -281,9 +281,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     checkId: '', lines: [], truncated: false, byteLength: 0, ansiStripped: false,
     searchHits: [], searchHitsTruncated: false,
   }),
-  sync_pull_requests: () => ({ kind: 'synced', pagesWalked: 0, status: 'complete' }),
+  sync_pull_requests: () => ({ kind: 'synced', pagesWalked: 0, status: 'complete', providerAccountId: '' }),
   list_cached_pull_requests: () => ({
     items: [], page: 1, limit: 0, returned: 0, truncated: false, freshness: { kind: 'offline' },
+    providerAccountId: '',
   }),
   get_pull_request_details: () => ({
     id: '', providerRepositoryId: '', remotePullRequestId: '', number: 0, title: '',

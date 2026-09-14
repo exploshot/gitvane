@@ -270,6 +270,7 @@ pub fn process_cache_snapshot(
     page: u32,
     limit: u32,
     now: i64,
+    provider_account_id: String,
 ) -> Result<PrPageResponse, Error> {
     let freshness = derive_freshness(snapshot.state.as_ref(), now)?;
     let truncated = snapshot.next_cursor.is_some();
@@ -287,7 +288,7 @@ pub fn process_cache_snapshot(
         .collect();
     let returned = items.len();
 
-    Ok(PrPageResponse { items, page, limit, returned, truncated, freshness })
+    Ok(PrPageResponse { items, page, limit, returned, truncated, freshness, provider_account_id })
 }
 
 pub async fn sync_pull_requests_with_source<S: PullRequestPageSource>(
@@ -300,7 +301,11 @@ pub async fn sync_pull_requests_with_source<S: PullRequestPageSource>(
     let state =
         pull_request_sync::sync_pull_requests(store, scope, &counting_source, clock).await?;
     let pages_walked = counting_source.pages_walked();
-    Ok(PrSyncSummary::Synced { pages_walked, status: map_sync_status(state.status) })
+    Ok(PrSyncSummary::Synced {
+        pages_walked,
+        status: map_sync_status(state.status),
+        provider_account_id: scope.provider_account_id.as_str().to_string(),
+    })
 }
 
 pub async fn sync_pull_requests_for_connection(
@@ -345,9 +350,10 @@ pub async fn list_cached_pull_requests_for_scope(
     clock: &dyn Clock,
 ) -> Result<PrPageResponse, Error> {
     validate_page_bounds(page, limit)?;
+    let provider_account_id = scope.provider_account_id.as_str().to_string();
     let snapshot = store.read_pull_request_cache(scope, None).await?;
     let now = clock.unix_seconds()?;
-    process_cache_snapshot(snapshot, state_filter, page, limit, now)
+    process_cache_snapshot(snapshot, state_filter, page, limit, now, provider_account_id)
 }
 
 pub async fn list_cached_pull_requests_for_connection(
@@ -362,9 +368,10 @@ pub async fn list_cached_pull_requests_for_connection(
     validate_page_bounds(page, limit)?;
     let _ = repository_identity(&connection.adapter, &repository)?;
     let scope = resolve_scope(store, &connection.adapter, &repository).await?;
+    let provider_account_id = scope.provider_account_id.as_str().to_string();
     let snapshot = store.read_pull_request_cache(scope, None).await?;
     let now = clock.unix_seconds()?;
-    process_cache_snapshot(snapshot, state_filter, page, limit, now)
+    process_cache_snapshot(snapshot, state_filter, page, limit, now, provider_account_id)
 }
 
 pub async fn list_cached_pull_requests_impl(

@@ -3,6 +3,7 @@ import { nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
 import type { SavedPrViewEntry } from '@/composables/savedPrViewOrder'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 
 const SELECTOR_ATTRIBUTE = 'data-saved-pr-view-id'
@@ -18,9 +19,15 @@ export interface SavedPrViewPanel {
 
 export function useSavedPrViewPanel(): SavedPrViewPanel {
   const store = useSavedPrViewsStore()
+  const dashboardStore = usePullRequestDashboardStore()
   const { entries } = storeToRefs(store)
+  const { providerAccountId } = storeToRefs(dashboardStore)
   const listRef = ref<HTMLElement | null>(null)
   const activeIndex = ref(0)
+
+  watch(providerAccountId, (accountId) => {
+    store.setAccount(accountId)
+  }, { immediate: true })
 
   watch(entries, (next) => {
     if (activeIndex.value > next.length - 1) activeIndex.value = Math.max(0, next.length - 1)

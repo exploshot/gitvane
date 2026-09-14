@@ -79,7 +79,9 @@ describe('useProviderAccountsBootstrap', () => {
     const providers = useProvidersStore(pinia)
 
     expect(() => mountBootstrap(pinia)).not.toThrow()
-    await expect(flushPromises()).resolves.toBeUndefined()
+    const pending = bootstrapProviderAccounts()
+    await expect(pending).resolves.toBeUndefined()
+    await flushPromises()
 
     expect(providers.accounts).toEqual([])
     expect(providers.accountsLoading).toBe(false)

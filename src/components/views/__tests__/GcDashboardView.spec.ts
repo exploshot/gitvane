@@ -6,7 +6,7 @@ import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { DASHBOARD_COPY } from '@/constants/copy'
-import { DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_CONNECTION_COPY, DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
 import { CLOCK_REFRESH_MS, DATE_FORMAT, RECENT_REPOSITORIES_KEY } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -39,8 +39,13 @@ describe('GcDashboardView', () => {
     expect(DASHBOARD_CONNECTIONS).toHaveLength(3)
     for (const connection of DASHBOARD_CONNECTIONS) {
       expect(wrapper.text()).toContain(connection.title)
+    }
+    const staticConnections = DASHBOARD_CONNECTIONS.filter((connection) => 'detail' in connection)
+    expect(staticConnections.length).toBeGreaterThanOrEqual(2)
+    for (const connection of staticConnections) {
       expect(wrapper.text()).toContain(connection.detail)
     }
+    expect(wrapper.text()).toContain(DASHBOARD_CONNECTION_COPY.connectAccount)
     expect(wrapper.text()).toContain(WORKSPACE_COPY.idle)
     expect(wrapper.text()).not.toContain(WORKSPACE_COPY.clear)
     expect(wrapper.text()).toContain(DASHBOARD_COPY.noRecent)

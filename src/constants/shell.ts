@@ -14,12 +14,18 @@ export const OPENED_DATE_FORMAT = { day: 'numeric', month: 'short' } as const
 export const HOUR_LOCALE = 'en'
 export const HOUR_FORMAT = { hour: 'numeric', hourCycle: 'h23' } as const
 
+export interface RailDestination {
+  view: ShellView
+  icon: IconName
+  blockedBy: string | null
+}
+
 export const RAIL_DESTINATIONS = [
-  { view: 'home', icon: 'home' },
-  { view: 'repository', icon: 'repository' },
-  { view: 'pullRequests', icon: 'pullRequests' },
-  { view: 'agents', icon: 'agents' },
-] as const satisfies readonly { view: ShellView; icon: IconName }[]
+  { view: 'home', icon: 'home', blockedBy: null },
+  { view: 'repository', icon: 'repository', blockedBy: null },
+  { view: 'pullRequests', icon: 'pullRequests', blockedBy: null },
+  { view: 'agents', icon: 'agents', blockedBy: 'NGG-46' },
+] as const satisfies readonly RailDestination[]
 
 export const NAVIGATION_HISTORY_LIMIT = 50
 

@@ -14,7 +14,7 @@ import {
   NAVIGATION_RAIL_TOP_INSET_CLASS,
   RAIL_DESTINATIONS,
 } from '@/constants/shell'
-import type { ShellView } from '@/constants/shell'
+import type { RailDestination, ShellView } from '@/constants/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -34,6 +34,11 @@ function navigate(view: ShellView): void {
   }
   if (view === 'home' || view === 'pullRequests' || repositoryOpen.value) shell.navigate({ view, surface: shell.repositorySurface })
 }
+function railLabel(destination: RailDestination): string {
+  return destination.blockedBy === null
+    ? SHELL_COPY[destination.view]
+    : `${SHELL_COPY[destination.view]} — ${SETTINGS_COPY.unavailableReason} ${destination.blockedBy}.`
+}
 </script>
 
 <template>
@@ -44,15 +49,20 @@ function navigate(view: ShellView): void {
   >
     <GcBrandMark class="mb-gc-16" />
     <div class="flex w-full flex-col items-center gap-[var(--gc-shell-rail-gap)]">
-      <GcRailItem
-        v-for="destination in RAIL_DESTINATIONS"
-        :key="destination.view"
-        :icon="destination.icon"
-        :label="SHELL_COPY[destination.view]"
-        :active="activeView === destination.view || (activeView === 'review' && destination.view === 'pullRequests')"
-        :dimmed="destination.view !== 'home' && destination.view !== 'pullRequests' && !repositoryOpen"
-        @select="navigate(destination.view)"
-      />
+      <div v-for="destination in RAIL_DESTINATIONS" :key="destination.view" class="relative">
+        <GcRailItem
+          :icon="destination.icon"
+          :label="railLabel(destination)"
+          :active="activeView === destination.view || (activeView === 'review' && destination.view === 'pullRequests')"
+          :dimmed="destination.view !== 'home' && destination.view !== 'pullRequests' && !repositoryOpen"
+          @select="navigate(destination.view)"
+        />
+        <span
+          v-if="destination.blockedBy !== null"
+          data-ui="rail-item.blocked-badge"
+          class="pointer-events-none absolute right-gc-8 top-gc-2 rounded-gc-4 bg-elev2 px-gc-4 py-gc-1 text-gc-9 font-semibold leading-none text-tx3"
+        >{{ destination.blockedBy }}</span>
+      </div>
     </div>
     <div class="mt-auto flex flex-col items-center gap-[var(--gc-shell-rail-bottom-gap)] pb-gc-4">
       <GcFeedbackButton />

@@ -101,6 +101,5 @@ export const DASHBOARD_COPY = {
   activityEmpty: 'Agent activity arrives with the orchestrator',
   dispatch: 'Dispatch an agent',
   dispatchDescription: 'Describe a task in natural language — it branches into a worktree and opens a local PR when done.',
-  dispatchAction: 'New agent task',
   storageUnavailable: 'Recent repositories could not be saved on this device.',
 } as const

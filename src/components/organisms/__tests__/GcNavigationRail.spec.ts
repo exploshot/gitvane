@@ -101,23 +101,49 @@ describe('GcNavigationRail', () => {
     expect(destinations.length).toBeGreaterThan(0)
     expect(destinations).toHaveLength(RAIL_DESTINATIONS.length)
     expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
-    for (const destination of destinations) {
-      expect(destination.get('button').element.disabled).toBe(destination.props('label') !== SHELL_COPY.home && destination.props('label') !== SHELL_COPY.pullRequests)
+    for (const [index, destination] of destinations.entries()) {
+      const view = RAIL_DESTINATIONS[index]!.view
+      expect(destination.get('button').element.disabled).toBe(view !== 'home' && view !== 'pullRequests')
       expect(destination.get('button').attributes('aria-label')).toBe(destination.props('label'))
       expect(destination.get('button').text()).toBe('')
-      expect(destination.get('button').attributes('aria-current')).toBe(
-        destination.props('label') === SHELL_COPY[shell.activeView] ? 'page' : undefined,
-      )
+      expect(destination.get('button').attributes('aria-current')).toBe(view === shell.activeView ? 'page' : undefined)
     }
 
     repository.repoPath = '/repository'
     await nextTick()
-    for (const destination of destinations) {
+    for (const [index, destination] of destinations.entries()) {
+      const view = RAIL_DESTINATIONS[index]!.view
       expect(destination.get('button').element.disabled).toBe(false)
       await destination.get('button').trigger('click')
       expect(destination.get('button').attributes('aria-current')).toBe('page')
       expect(wrapper.findAll('[aria-current="page"]')).toHaveLength(1)
-      expect(SHELL_COPY[shell.activeView]).toBe(destination.props('label'))
+      expect(shell.activeView).toBe(view)
+    }
+  })
+
+  it('marks a destination that declares a blocking ticket as visibly unavailable while keeping it navigable', async () => {
+    const pinia = createPinia()
+    const repository = useRepositoryStore(pinia)
+    const shell = useShellStore(pinia)
+    repository.repoPath = '/repository'
+    const wrapper = mount(GcNavigationRail, { global: { plugins: [pinia] } })
+    const blocked = RAIL_DESTINATIONS.filter(destination => destination.blockedBy !== null)
+
+    expect(blocked.length).toBeGreaterThan(0)
+    expect(blocked.map(destination => destination.view)).toContain('agents')
+
+    for (const destination of blocked) {
+      const index = RAIL_DESTINATIONS.findIndex(candidate => candidate.view === destination.view)
+      const item = wrapper.findAllComponents(GcRailItem)[index]!
+      const badge = item.element.parentElement!.querySelector('[data-ui="rail-item.blocked-badge"]')
+
+      expect(badge).not.toBeNull()
+      expect(badge!.textContent).toContain(destination.blockedBy)
+      expect(item.props('label')).toContain(destination.blockedBy)
+      expect(item.get('button').element.disabled).toBe(false)
+
+      await item.get('button').trigger('click')
+      expect(shell.activeView).toBe(destination.view)
     }
   })
 
@@ -141,8 +167,8 @@ describe('GcNavigationRail', () => {
     expect(wrapper.findAll('main')).toHaveLength(1)
     expect(wrapper.findAllComponents(GcTopBar)).toHaveLength(1)
     expect(wrapper.findAllComponents(GcStatusBar)).toHaveLength(1)
-    for (const destination of RAIL_DESTINATIONS) {
-      const item = destinations.find((candidate: VueWrapper<InstanceType<typeof GcRailItem>>) => candidate.props('label') === SHELL_COPY[destination.view])
+    for (const [index, destination] of RAIL_DESTINATIONS.entries()) {
+      const item: VueWrapper<InstanceType<typeof GcRailItem>> | undefined = destinations[index]
       expect(item).toBeDefined()
       await item!.get('button').trigger('click')
       expect(wrapper.get('main').findComponent(views[destination.view]).exists()).toBe(true)

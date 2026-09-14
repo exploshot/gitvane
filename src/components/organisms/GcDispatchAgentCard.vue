@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { DASHBOARD_COPY } from '@/constants/copy'
+import { SETTINGS_COPY } from '@/constants/settings'
+import { RAIL_DESTINATIONS } from '@/constants/shell'
+
+const agentsBlockedBy = RAIL_DESTINATIONS.find(destination => destination.view === 'agents')?.blockedBy ?? null
 </script>
 
 <template>
@@ -12,8 +15,8 @@ import { DASHBOARD_COPY } from '@/constants/copy'
       {{ DASHBOARD_COPY.dispatch }}
     </h2>
     <p class="mt-gc-6 text-gc-11_5 leading-gc-description text-tx2">{{ DASHBOARD_COPY.dispatchDescription }}</p>
-    <GcButton variant="ghost" disabled :title="DASHBOARD_COPY.activityEmpty" class="mt-gc-12 w-full !rounded-gc-9 !border-dispatch-button-border !text-gc-12_5 !text-ac2">
-      {{ DASHBOARD_COPY.dispatchAction }}
-    </GcButton>
+    <p v-if="agentsBlockedBy !== null" aria-disabled="true" class="mt-gc-12 text-gc-11_5 leading-gc-description text-tx3">
+      {{ SETTINGS_COPY.unavailableTitle }} — {{ SETTINGS_COPY.unavailableReason }} {{ agentsBlockedBy }}.
+    </p>
   </GcCard>
 </template>

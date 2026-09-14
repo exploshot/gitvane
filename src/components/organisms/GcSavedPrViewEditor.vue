@@ -1,0 +1,229 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
+import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
+import type { SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
+import {
+  SAVED_PR_VIEW_CLAUSE_FIELDS,
+  SAVED_PR_VIEW_COPY,
+  SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD,
+  SAVED_PR_VIEW_DEFAULT_STATE,
+  SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS,
+  SAVED_PR_VIEW_STATE_OPTIONS,
+} from '@/constants/savedPrViews'
+import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import type { SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
+
+const props = defineProps<{
+  open: boolean
+  entry: SavedPrViewEvaluableEntry | null
+  namespace: string
+  nextSortOrder: number
+  pending: boolean
+}>()
+
+const emit = defineEmits<{
+  close: []
+  submit: [input: SavedPrViewInput]
+}>()
+
+const store = useSavedPrViewsStore()
+const name = ref('')
+const clauses = ref<SavedPrViewDraftClause[]>([])
+const editable = ref(true)
+const preview = ref<SavedPrViewMatchPreview | null>(null)
+const previewing = ref(false)
+let previewTimer: ReturnType<typeof setTimeout> | null = null
+let previewGeneration = 0
+
+function defaultClause(): SavedPrViewDraftClause {
+  return { field: SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD, value: SAVED_PR_VIEW_DEFAULT_STATE }
+}
+
+const title = computed(() => (props.entry === null ? SAVED_PR_VIEW_COPY.createTitle : SAVED_PR_VIEW_COPY.editTitle))
+const query = computed(() => savedPrViewDraftToQuery(clauses.value))
+const submittable = computed(() => editable.value && name.value.trim().length > 0 && query.value !== null && !props.pending)
+
+const previewLabel = computed<string>(() => {
+  if (query.value === null) return SAVED_PR_VIEW_COPY.previewEmpty
+  if (previewing.value) return SAVED_PR_VIEW_COPY.previewPending
+  const matched = preview.value
+  if (matched === null) return SAVED_PR_VIEW_COPY.previewEmpty
+  return matched.truncated
+    ? SAVED_PR_VIEW_COPY.matchesTruncated(matched.limit)
+    : SAVED_PR_VIEW_COPY.matches(matched.matched)
+})
+
+function clearPreviewTimer(): void {
+  if (previewTimer === null) return
+  clearTimeout(previewTimer)
+  previewTimer = null
+}
+
+function reset(): void {
+  clearPreviewTimer()
+  previewGeneration++
+  preview.value = null
+  previewing.value = false
+  const entry = props.entry
+  if (entry === null) {
+    name.value = ''
+    clauses.value = [defaultClause()]
+    editable.value = true
+    return
+  }
+  const draft = savedPrViewQueryToDraft(entry.view.filter)
+  name.value = entry.name
+  editable.value = draft !== null
+  clauses.value = draft ?? []
+}
+
+watch(() => [props.open, props.entry] as const, ([open]) => { if (open) reset() }, { immediate: true })
+
+watch([() => props.open, query], ([open, next]) => {
+  clearPreviewTimer()
+  previewGeneration++
+  if (!open || next === null) {
+    preview.value = null
+    previewing.value = false
+    return
+  }
+  const generation = previewGeneration
+  previewing.value = true
+  previewTimer = setTimeout(() => {
+    void store.previewMatches(next).then((matched) => {
+      if (generation !== previewGeneration) return
+      preview.value = matched
+      previewing.value = false
+    })
+  }, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+}, { immediate: true })
+
+onBeforeUnmount(clearPreviewTimer)
+
+function addClause(): void {
+  clauses.value = [...clauses.value, defaultClause()]
+}
+
+function removeClause(index: number): void {
+  clauses.value = clauses.value.filter((_, position) => position !== index)
+}
+
+function setField(index: number, field: SavedPrViewClauseField): void {
+  clauses.value = clauses.value.map((clause, position) => (
+    position === index
+      ? { field, value: field === 'state' ? SAVED_PR_VIEW_DEFAULT_STATE : '' }
+      : clause
+  ))
+}
+
+function setValue(index: number, value: string): void {
+  clauses.value = clauses.value.map((clause, position) => (
+    position === index ? { field: clause.field, value } : clause
+  ))
+}
+
+function onFieldChange(index: number, event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLSelectElement)) return
+  const option = SAVED_PR_VIEW_CLAUSE_FIELDS.find(candidate => candidate.id === target.value)
+  if (option !== undefined) setField(index, option.id)
+}
+
+function onValueChange(index: number, event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) setValue(index, target.value)
+}
+
+function submit(): void {
+  const filter = query.value
+  if (!submittable.value || filter === null) return
+  emit('submit', {
+    id: props.entry?.id ?? null,
+    name: name.value.trim(),
+    filter,
+    sortOrder: props.entry?.sortOrder ?? props.nextSortOrder,
+  })
+}
+</script>
+
+<template>
+  <GcModal :open="open" :title="title" @close="emit('close')">
+    <form :data-ui="namespace" class="saved-view-editor" @submit.prevent="submit">
+      <label class="saved-view-field">
+        <span>{{ SAVED_PR_VIEW_COPY.nameLabel }}</span>
+        <input
+          v-model="name"
+          type="text"
+          :data-ui="`${namespace}.name`"
+          :placeholder="SAVED_PR_VIEW_COPY.namePlaceholder"
+          :disabled="!editable"
+        >
+      </label>
+
+      <p v-if="!editable" role="alert" :data-ui="`${namespace}.not-editable`" class="saved-view-editor-note">{{ SAVED_PR_VIEW_COPY.notEditable }}</p>
+
+      <fieldset v-else class="saved-view-conditions">
+        <legend>{{ SAVED_PR_VIEW_COPY.conditionsLabel }}</legend>
+        <div v-for="(clause, index) in clauses" :key="index" :data-ui="`${namespace}.clause`" class="saved-view-clause">
+          <label class="saved-view-clause-control">
+            <span class="sr-only">{{ SAVED_PR_VIEW_COPY.conditionFieldLabel }}</span>
+            <select :data-ui="`${namespace}.clause.field`" :value="clause.field" @change="onFieldChange(index, $event)">
+              <option v-for="field in SAVED_PR_VIEW_CLAUSE_FIELDS" :key="field.id" :value="field.id">{{ field.label }}</option>
+            </select>
+          </label>
+          <label class="saved-view-clause-control">
+            <span class="sr-only">{{ clause.field === 'state' ? SAVED_PR_VIEW_COPY.conditionStateLabel : SAVED_PR_VIEW_COPY.conditionValueLabel }}</span>
+            <select v-if="clause.field === 'state'" :data-ui="`${namespace}.clause.state`" :value="clause.value" @change="onValueChange(index, $event)">
+              <option v-for="option in SAVED_PR_VIEW_STATE_OPTIONS" :key="option.id" :value="option.id">{{ option.label }}</option>
+            </select>
+            <input
+              v-else
+              type="text"
+              :data-ui="`${namespace}.clause.value`"
+              :value="clause.value"
+              :placeholder="SAVED_PR_VIEW_COPY.conditionValuePlaceholder"
+              @input="onValueChange(index, $event)"
+            >
+          </label>
+          <button
+            type="button"
+            :data-ui="`${namespace}.clause.remove`"
+            :aria-label="SAVED_PR_VIEW_COPY.removeCondition"
+            class="saved-view-clause-remove"
+            @click="removeClause(index)"
+          >{{ SAVED_PR_VIEW_COPY.removeCondition }}</button>
+        </div>
+        <GcButton :data-ui="`${namespace}.add-clause`" @click="addClause">{{ SAVED_PR_VIEW_COPY.addCondition }}</GcButton>
+      </fieldset>
+
+      <p role="status" :data-ui="`${namespace}.preview`" class="saved-view-editor-preview">{{ previewLabel }}</p>
+
+      <div class="saved-view-editor-actions">
+        <GcButton :data-ui="`${namespace}.cancel`" @click="emit('close')">{{ SAVED_PR_VIEW_COPY.cancel }}</GcButton>
+        <GcButton variant="primary" :data-ui="`${namespace}.submit`" :disabled="!submittable" @click="submit">{{ SAVED_PR_VIEW_COPY.save }}</GcButton>
+      </div>
+    </form>
+  </GcModal>
+</template>
+
+<style scoped>
+.saved-view-editor { display: flex; flex-direction: column; gap: var(--gc-size-12); min-width: 320px; }
+.saved-view-field { display: flex; flex-direction: column; gap: var(--gc-size-4); font-size: var(--gc-size-11); }
+.saved-view-field input { border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); }
+.saved-view-conditions { display: flex; flex-direction: column; gap: var(--gc-size-6); border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); padding: var(--gc-size-8); }
+.saved-view-conditions legend { font-size: var(--gc-size-10); color: var(--gc-tx2); }
+.saved-view-clause { display: flex; align-items: center; gap: var(--gc-size-6); }
+.saved-view-clause-control { flex: 1; min-width: 0; }
+.saved-view-clause-control select, .saved-view-clause-control input { width: 100%; border: 1px solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-bg); color: var(--gc-tx); padding: var(--gc-size-4) var(--gc-size-6); font-size: var(--gc-size-11); }
+.saved-view-clause-remove { flex: none; font-size: var(--gc-size-10); color: var(--gc-tx2); }
+.saved-view-clause-remove:focus-visible { outline: 2px solid var(--gc-ac); outline-offset: -2px; }
+.saved-view-editor-preview { font-size: var(--gc-size-11); color: var(--gc-tx2); }
+.saved-view-editor-note { font-size: var(--gc-size-11); color: var(--gc-tx2); }
+.saved-view-editor-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-6); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>

@@ -1,0 +1,96 @@
+import type { PrFilterPillId } from '@/constants/pullRequestDashboard'
+import type { PrQueryState } from '@/types/generated/bindings'
+
+// see NGG-237
+export const SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS = 200
+export const SAVED_PR_VIEW_COUNT_BUDGET = 24
+
+export type SavedPrViewClauseField =
+  | 'state'
+  | 'author'
+  | 'label'
+  | 'titleContains'
+  | 'repoPattern'
+  | 'headOidEquals'
+
+export const SAVED_PR_VIEW_CLAUSE_FIELDS: readonly { id: SavedPrViewClauseField; label: string }[] = [
+  { id: 'state', label: 'State' },
+  { id: 'author', label: 'Author' },
+  { id: 'label', label: 'Label' },
+  { id: 'titleContains', label: 'Title contains' },
+  { id: 'repoPattern', label: 'Repository name contains' },
+  { id: 'headOidEquals', label: 'Head commit' },
+] as const
+
+export const SAVED_PR_VIEW_STATE_OPTIONS: readonly { id: PrQueryState; label: string }[] = [
+  { id: 'open', label: 'Open' },
+  { id: 'merged', label: 'Merged' },
+  { id: 'closed', label: 'Closed' },
+  { id: 'locked', label: 'Locked' },
+] as const
+
+export const SAVED_PR_VIEW_DEFAULT_CLAUSE_FIELD: SavedPrViewClauseField = 'state'
+export const SAVED_PR_VIEW_DEFAULT_STATE: PrQueryState = 'open'
+
+// see NGG-228: listCachedPullRequests filters by state only, and has no
+// 'locked' pill, so a locked view cannot drive the dashboard list.
+export const SAVED_PR_VIEW_PILL_FOR_STATE: Readonly<Partial<Record<PrQueryState, PrFilterPillId>>> = {
+  open: 'open',
+  merged: 'merged',
+  closed: 'closed',
+}
+
+// see NGG-324: the wire names an unsupported predicate by its stored key; an
+// unknown key is rendered generically rather than echoed into the UI.
+export const SAVED_PR_VIEW_PREDICATE_COPY: Readonly<Record<string, string>> = {
+  assignee: 'assignee',
+  review_requested: 'review requested',
+  ci_status: 'CI status',
+  has_conflict: 'conflict',
+  is_stacked: 'stacked branches',
+}
+
+export const SAVED_PR_VIEW_COPY = {
+  heading: 'PR views',
+  listLabel: 'Saved pull request views',
+  countUnknown: '—',
+  loading: 'Loading PR views…',
+  empty: 'No PR views yet.',
+  noAccount: 'PR views need a provider account. None is selected for this workspace yet.',
+  create: 'New view',
+  createTitle: 'New PR view',
+  editTitle: 'Edit PR view',
+  edit: 'Edit',
+  remove: 'Delete',
+  removeConfirm: 'Delete this view?',
+  removeConfirmYes: 'Yes, delete it',
+  removeConfirmCancel: 'Cancel',
+  moveUp: 'Move up',
+  moveDown: 'Move down',
+  reorderHint: 'Alt with the arrow keys reorders the focused view.',
+  notEvaluable: 'Not evaluable yet',
+  unsupported: (predicate: string) => `Needs ${predicate} support in the cache`,
+  undecodable: 'This view could not be read and needs to be recreated.',
+  unknownPredicate: 'an unsupported condition',
+  truncated: (limit: number) => `Only the first ${limit} views are shown. Reordering is off until the rest fit.`,
+  countsTruncated: (budget: number) => `Match counts are shown for the first ${budget} views.`,
+  matches: (matched: number) => `${matched} matching`,
+  matchesTruncated: (limit: number) => `${limit}+ matching`,
+  partiallyApplied: 'This view filters more than the pull request list can apply. The count is exact; the list is not.',
+  notApplied: 'This view cannot drive the pull request list yet. The count is exact.',
+  nameLabel: 'View name',
+  namePlaceholder: 'My review queue',
+  conditionsLabel: 'Conditions',
+  addCondition: 'Add condition',
+  removeCondition: 'Remove condition',
+  conditionFieldLabel: 'Condition field',
+  conditionValueLabel: 'Condition value',
+  conditionStateLabel: 'Pull request state',
+  conditionValuePlaceholder: 'Value',
+  save: 'Save view',
+  cancel: 'Cancel',
+  previewPending: 'Counting matches…',
+  previewEmpty: 'Add a condition to count matches.',
+  notEditable: 'This view uses conditions the rule builder cannot express. Editing it here would drop them.',
+  operationFailed: 'The PR view operation failed.',
+} as const

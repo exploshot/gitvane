@@ -1,0 +1,144 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcSavedPrViewEditor from '@/components/organisms/GcSavedPrViewEditor.vue'
+import { SAVED_PR_VIEW_COPY, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS } from '@/constants/savedPrViews'
+import { useSavedPrViewsStore } from '@/stores/savedPrViews'
+import {
+  SAVED_PR_VIEW_ACCOUNT_ID,
+  customView,
+  matchPreview,
+} from '@/tests/support/savedPrViewFixtures'
+import type { SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
+
+const mockCommands = vi.hoisted(() => ({ previewSavedPrViewMatches: vi.fn() }))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands) }
+})
+
+enableAutoUnmount(afterEach)
+
+const NAMESPACE = 'editor'
+
+function entryOf(filter: SavedPrViewEvaluableEntry['view']['filter']): SavedPrViewEvaluableEntry {
+  const view = customView({ filter })
+  return { kind: 'evaluable', id: view.id, name: view.name, sortOrder: view.sortOrder, origin: view.origin, view }
+}
+
+function mountEditor(entry: SavedPrViewEvaluableEntry | null) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useSavedPrViewsStore()
+  store.$patch({ providerAccountId: SAVED_PR_VIEW_ACCOUNT_ID })
+  const wrapper = mount(GcSavedPrViewEditor, {
+    props: { open: true, entry, namespace: NAMESPACE, nextSortOrder: 9, pending: false },
+    global: { plugins: [pinia], stubs: { teleport: true } },
+    attachTo: document.body,
+  })
+  return { wrapper, store }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  mockCommands.previewSavedPrViewMatches.mockReset()
+  mockCommands.previewSavedPrViewMatches.mockResolvedValue({ status: 'ok', data: matchPreview({ matched: 7 }) })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  document.body.innerHTML = ''
+})
+
+describe('GcSavedPrViewEditor', () => {
+  it('previews the match count for the opened draft and again after the draft changes', async () => {
+    const { wrapper } = mountEditor(null)
+
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+
+    expect(mockCommands.previewSavedPrViewMatches).toHaveBeenCalledTimes(1)
+    expect(mockCommands.previewSavedPrViewMatches.mock.calls[0]).toEqual([
+      SAVED_PR_VIEW_ACCOUNT_ID, { state: 'open' },
+    ])
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.matches(7))
+
+    mockCommands.previewSavedPrViewMatches.mockResolvedValue({
+      status: 'ok',
+      data: matchPreview({ matched: 1 }),
+    })
+    await wrapper.get('[data-ui="editor.clause.state"]').setValue('merged')
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+
+    expect(mockCommands.previewSavedPrViewMatches).toHaveBeenCalledTimes(2)
+    expect(mockCommands.previewSavedPrViewMatches.mock.calls[1]).toEqual([
+      SAVED_PR_VIEW_ACCOUNT_ID, { state: 'merged' },
+    ])
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.matches(1))
+  })
+
+  it('debounces the preview so one keystroke burst issues a single count', async () => {
+    const { wrapper } = mountEditor(null)
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+    const baseline = mockCommands.previewSavedPrViewMatches.mock.calls.length
+    expect(baseline).toBe(1)
+
+    await wrapper.get('[data-ui="editor.clause.field"]').setValue('author')
+    await wrapper.get('[data-ui="editor.clause.value"]').setValue('a')
+    await wrapper.get('[data-ui="editor.clause.value"]').setValue('ad')
+    await wrapper.get('[data-ui="editor.clause.value"]').setValue('ada')
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+
+    expect(mockCommands.previewSavedPrViewMatches.mock.calls.length).toBe(baseline + 1)
+    expect(mockCommands.previewSavedPrViewMatches.mock.calls[baseline]).toEqual([
+      SAVED_PR_VIEW_ACCOUNT_ID, { author: 'ada' },
+    ])
+  })
+
+  it('reports a truncated preview as a bound, never as an exact count', async () => {
+    mockCommands.previewSavedPrViewMatches.mockResolvedValue({
+      status: 'ok',
+      data: matchPreview({ matched: 2000, truncated: true }),
+    })
+    const { wrapper } = mountEditor(null)
+
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="editor.preview"]').text()).toBe(SAVED_PR_VIEW_COPY.matchesTruncated(2000))
+  })
+
+  it('emits the built filter and the edited id on submit', async () => {
+    const { wrapper } = mountEditor(entryOf({ state: 'open' }))
+    await vi.advanceTimersByTimeAsync(SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+
+    await wrapper.get('[data-ui="editor.add-clause"]').trigger('click')
+    await wrapper.findAll('[data-ui="editor.clause.field"]').at(1)?.setValue('author')
+    await wrapper.get('[data-ui="editor.clause.value"]').setValue('ada')
+    await wrapper.get('[data-ui="editor.submit"]').trigger('click')
+
+    const emitted = wrapper.emitted('submit')
+    expect(emitted).toHaveLength(1)
+    expect(emitted?.[0][0]).toEqual({
+      id: 'custom-1',
+      name: 'My queue',
+      filter: { and: [{ state: 'open' }, { author: 'ada' }] },
+      sortOrder: 4,
+    })
+  })
+
+  it('refuses to overwrite a filter the rule builder cannot express', async () => {
+    const { wrapper } = mountEditor(entryOf({ not: { state: 'open' } }))
+    await flushPromises()
+
+    expect(wrapper.get('[data-ui="editor.not-editable"]').text()).toBe(SAVED_PR_VIEW_COPY.notEditable)
+    expect(wrapper.findAll('[data-ui="editor.clause"]')).toHaveLength(0)
+    expect(wrapper.get('[data-ui="editor.submit"]').attributes('disabled')).toBeDefined()
+    expect(mockCommands.previewSavedPrViewMatches).not.toHaveBeenCalled()
+  })
+})

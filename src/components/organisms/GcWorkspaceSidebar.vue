@@ -14,6 +14,7 @@ import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
 import GcVirtualRemoteList from '@/components/molecules/GcVirtualRemoteList.vue'
 import GcStashSidebarGroup from '@/components/molecules/GcStashSidebarGroup.vue'
+import GcSavedPrViewPanel from '@/components/organisms/GcSavedPrViewPanel.vue'
 import GcSubtreeSidebarGroup from '@/components/molecules/GcSubtreeSidebarGroup.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
@@ -479,6 +480,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
         @drop="(index, oid) => emit('dropStash', index, oid)"
         @select="(oid, parentOid, untrackedParentOid) => emit('selectStash', oid, parentOid, untrackedParentOid)"
       />
+      <GcSavedPrViewPanel />
     </div>
 
     <footer class="mt-auto shrink-0 border-t border-bd p-gc-5">

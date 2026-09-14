@@ -655,6 +655,34 @@ async fn an_account_cannot_own_more_views_than_a_listing_can_name() {
 }
 
 #[tokio::test]
+async fn seeding_at_the_account_bound_never_exceeds_the_listing_limit() {
+    let fixture = fixture().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).unwrap();
+    for index in 0..limit {
+        upsert_saved_pr_view_impl(
+            &fixture.store,
+            fixture.account_a.clone(),
+            supported_input(&format!("bulk view {index}"), index as i32),
+            &clock,
+        )
+        .await
+        .unwrap();
+    }
+
+    let listed =
+        list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
+    assert!(!listed.truncated, "seeding pushed the account past the listing limit");
+    let order = owned_order(&listed);
+    assert_eq!(order.len(), limit);
+
+    reorder_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), order, &clock)
+        .await
+        .expect("a reorder naming the listed ids must succeed");
+}
+
+#[tokio::test]
 async fn an_unsupported_predicate_is_refused_rather_than_counted_as_zero() {
     let fixture = fixture().await;
     insert_pull_request(&fixture.store, &fixture.repository_a, 1, ACCOUNT_A_TITLE).await;

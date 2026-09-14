@@ -10,9 +10,11 @@ use super::*;
 struct Credentials {
     entries: Mutex<HashMap<String, OAuthCredentialEnvelope>>,
     fail_delete: AtomicBool,
+    loads: AtomicUsize,
 }
 impl OAuthCredentialStore for Credentials {
     fn load(&self, scope: &identity::AccountScope) -> Result<OAuthCredentialEnvelope, Error> {
+        self.loads.fetch_add(1, Ordering::SeqCst);
         self.entries
             .lock()
             .unwrap()
@@ -128,17 +130,18 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn restoring_retires_old_adapters_and_keeps_the_same_keychain_envelope() {
+async fn restoring_reuses_live_adapters_and_keeps_the_same_keychain_envelope() {
     let fixture = Fixture::new(ProviderKind::GitHub, false);
-    let old = fixture.session().await;
-    assert!(old.access_token().await.is_ok());
+    let live = fixture.session().await;
+    assert!(live.access_token().await.is_ok());
+    assert_eq!(fixture.credentials.loads.load(Ordering::SeqCst), 1);
     let listing = fixture.service.restore().await.unwrap();
     assert_eq!(listing.accounts.len(), 1);
     assert!(listing.unavailable.is_empty());
-    assert!(old.access_token().await.is_err());
+    assert!(live.access_token().await.is_ok());
     let replacement = fixture.session().await;
-    assert!(!Arc::ptr_eq(&old, &replacement));
-    assert!(replacement.access_token().await.is_ok());
+    assert!(Arc::ptr_eq(&live, &replacement));
+    assert_eq!(fixture.credentials.loads.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.credentials.entries.lock().unwrap().len(), 1);
 }
 

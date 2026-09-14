@@ -328,7 +328,8 @@ impl ProviderService {
             refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
             clock,
         });
-        let restored = restore_connections(&database, credentials.as_ref(), &sessions)?;
+        let restored =
+            restore_connections(&database, credentials.as_ref(), &sessions, &HashMap::new())?;
         Ok(Self { database, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
     }
 
@@ -338,16 +339,12 @@ impl ProviderService {
 
     pub async fn restore(&self) -> Result<ProviderAccountListing, Error> {
         let mut state = self.state.lock().await;
-        for connection in state.connections.values() {
-            if let Some(session) = &connection.session {
-                session.retire().await?;
-            }
-        }
+        let existing = state.connections.clone();
         let database = Arc::clone(&self.database);
         let credentials = Arc::clone(&self.credentials);
         let sessions = Arc::clone(&self.sessions);
         *state = tokio::task::spawn_blocking(move || {
-            restore_connections(&database, credentials.as_ref(), &sessions)
+            restore_connections(&database, credentials.as_ref(), &sessions, &existing)
         })
         .await
         .map_err(|_| invalid("Provider restoration task failed"))??;
@@ -453,7 +450,7 @@ impl ProviderService {
         {
             return Err(invalid("Provider account limit reached"));
         }
-        if let Some(previous) = state.connections.get(&account.connection_id) {
+        if let Some(previous) = state.connections.remove(&account.connection_id) {
             if let Some(session) = &previous.session {
                 session.retire().await?;
             }
@@ -565,7 +562,7 @@ impl ProviderService {
         }
         store::preflight_provider_profile(&self.database, &profile)?;
         let publication = completion.publication.acquire().await?;
-        if let Some(previous) = state.connections.get(&account.connection_id) {
+        if let Some(previous) = state.connections.remove(&account.connection_id) {
             if let Some(session) = &previous.session {
                 session.retire().await?;
             }
@@ -781,6 +778,7 @@ fn restore_connections(
     database: &store::StoreHandle,
     credentials: &dyn ApiCredentialStore,
     sessions: &Arc<SessionDependencies>,
+    existing: &HashMap<String, Arc<Connection>>,
 ) -> Result<ProviderConnections, Error> {
     let loaded = store::list_provider_profiles(database)?;
     let mut state = ProviderConnections {
@@ -796,6 +794,11 @@ fn restore_connections(
             .collect(),
     };
     for profile in loaded.profiles {
+        let connection_id = profile.account.connection_id.clone();
+        if let Some(connection) = existing.get(&connection_id) {
+            state.connections.insert(connection_id, Arc::clone(connection));
+            continue;
+        }
         match restore_connection(&profile, credentials, sessions) {
             Ok(connection) => {
                 state.connections.insert(profile.account.connection_id.clone(), connection);

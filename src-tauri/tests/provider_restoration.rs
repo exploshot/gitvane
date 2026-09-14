@@ -168,3 +168,74 @@ async fn failed_keychain_disconnect_keeps_profile_and_reports_an_unavailable_acc
     service.disconnect(&profile(1).account.connection_id).await.unwrap();
     assert_eq!(store::list_provider_profiles(&database).unwrap().profiles.len(), 0);
 }
+
+#[tokio::test]
+async fn repeated_restore_reuses_live_connections_without_rereading_the_keychain() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    for id in [1, 2] {
+        store::put_provider_profile(&database, &profile(id)).unwrap();
+    }
+    let credentials = Arc::new(Credentials::default());
+    for id in [1, 2] {
+        credentials.present.lock().unwrap().insert(profile(id).account.connection_id);
+    }
+    let service =
+        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 2);
+
+    let first = service.restore().await.unwrap();
+    assert_eq!(first.accounts.len(), 2);
+    assert!(first.unavailable.is_empty());
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 2);
+
+    let second = service.restore().await.unwrap();
+    assert_eq!(second.accounts.len(), 2);
+    assert!(second.unavailable.is_empty());
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn restore_retries_missing_credentials_but_never_reloads_connected_ones() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    for id in [1, 2] {
+        store::put_provider_profile(&database, &profile(id)).unwrap();
+    }
+    let credentials = Arc::new(Credentials::default());
+    credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
+    let service =
+        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 2);
+
+    let first = service.restore().await.unwrap();
+    assert_eq!(first.accounts.len(), 1);
+    assert_eq!(first.unavailable.len(), 1);
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 3);
+
+    credentials.present.lock().unwrap().insert(profile(2).account.connection_id);
+    let second = service.restore().await.unwrap();
+    assert_eq!(second.accounts.len(), 2);
+    assert!(second.unavailable.is_empty());
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn disconnect_drops_the_cached_connection_so_restore_cannot_resurrect_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    store::put_provider_profile(&database, &profile(1)).unwrap();
+    let credentials = Arc::new(Credentials::default());
+    credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
+    let service =
+        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 1);
+    assert_eq!(service.restore().await.unwrap().accounts.len(), 1);
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 1);
+
+    service.disconnect(&profile(1).account.connection_id).await.unwrap();
+    let after = service.restore().await.unwrap();
+    assert_eq!(after.accounts.len(), 0);
+    assert!(after.unavailable.is_empty());
+    assert_eq!(credentials.loaded.lock().unwrap().len(), 1);
+}

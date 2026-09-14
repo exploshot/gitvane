@@ -33,7 +33,7 @@ GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile generate-sql-schema check-sql-schema lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -66,12 +66,6 @@ generate-web-lockfile:
 
 generate-cargo-lockfile:
 	$(call export-lockfile,Cargo.lock,cargo-lock)
-
-generate-sql-schema:
-	$(call export-lockfile,crates/store/src/sql/schema.rs,sql-schema)
-
-check-sql-schema:
-	$(DAGGER_RUN) sql-schema-check --source=.
 
 .PHONY: test-store-sql
 test-store-sql: gate-lock-acquire

@@ -1,4 +1,5 @@
-// @generated automatically by Diesel CLI.
+// Hand-maintained: STRICT forbids BIGINT, so print-schema narrows i64 to i32.
+// Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
     draft_comment (id) {

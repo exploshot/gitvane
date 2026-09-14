@@ -188,11 +188,13 @@ class LaneWiring(unittest.TestCase):
         self.assertNotIn("'--test', MUSL_GATED_TEST", native.group(1))
         self.assertIn("'--test', MUSL_GATED_TEST", bundle.group(1))
 
-    def test_the_full_gate_runs_the_schema_drift_lane(self):
-        body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
-        runners = ts_source.lane_runners(body)
-        self.assertGreater(len(runners), 0)
-        self.assertEqual(runners.get('sqlSchema'), 'this.sqlSchemaCheck(source, runId)')
+    def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
+        lane = re.search(r'async storeSqlTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(lane)
+        targets = re.findall(r"'--test', '(\w+)'", lane.group(1))
+        self.assertGreater(len(targets), 1)
+        self.assertEqual(len(targets), len(set(targets)))
+        self.assertIn('sql_schema_conformance', targets)
 
     def test_every_verify_lane_is_run_id_threaded(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
@@ -219,11 +221,15 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('musl-clippy --source=.', lint.group(1))
         self.assertIn('lint-musl:\n\t$(DAGGER_RUN) musl-clippy --source=.', makefile)
 
-    def test_schema_drift_lane_diffs_the_committed_file_and_counts_tables(self):
-        self.assertIn('SQL_SCHEMA_DRIFT', self.text)
-        self.assertIn('diff -u ${SQL_SCHEMA_PATH} ${SQL_SCHEMA_GENERATED}', self.text)
-        self.assertIn('SQL_SCHEMA_TABLE_QUERY', self.text)
-        self.assertIn('SQL_SCHEMA_TABLE_MISMATCH', self.text)
+    def test_no_lane_regenerates_or_diffs_the_hand_maintained_schema(self):
+        makefile = (ROOT / 'Makefile').read_text()
+        self.assertIn('storeSqlTests', self.text)
+        self.assertIn('store-sql-tests', makefile)
+        retired = ('schema.patch', 'print-schema', 'diesel_cli', 'sqlSchema', 'sql-schema')
+        for token in retired:
+            with self.subTest(token=token):
+                self.assertNotIn(token, self.text)
+                self.assertNotIn(token, makefile)
 
     def test_ci_test_source_mounts_every_file_these_tests_read(self):
         includes = re.search(r'const CI_TEST_SOURCE = (\[[^\]]*\])', self.text)

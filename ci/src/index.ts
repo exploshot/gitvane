@@ -39,23 +39,6 @@ const AGENTQ_WEB_LOCKFILE_INVALID = 'tools/agent-queue/web/pnpm-lock.yaml: lockf
 const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
-const DIESEL_CLI_VERSION = '2.3.3'
-const SQL_STORE_DIR = '/src/crates/store'
-const SQL_MIGRATIONS_DIR = '/src/crates/store/migrations'
-const SQL_SCHEMA_DATABASE = '/tmp/schema-probe.sqlite3'
-const SQL_SCHEMA_PATH = '/src/crates/store/src/sql/schema.rs'
-const SQL_SCHEMA_GENERATED = '/tmp/schema-generated.rs'
-const SQL_SCHEMA_RUSTFMT_CONFIG = '/src/rustfmt.toml'
-const SQL_SCHEMA_RUSTFMT_EDITION = '2021'
-const SQL_SCHEMA_SOURCE = ['crates/store/migrations/**', 'crates/store/diesel.toml', 'crates/store/schema.patch', 'crates/store/src/sql/schema.rs', 'rustfmt.toml', 'rust-toolchain.toml']
-const SQL_SCHEMA_TABLE_BLOCK = 'diesel::table! {'
-const SQL_SCHEMA_TABLE_QUERY = "select count(*) from sqlite_master where type = 'table' and name not like 'sqlite_%'"
-const SQL_SCHEMA_NO_MIGRATIONS = 'crates/store/migrations: no up.sql migration to apply'
-const SQL_SCHEMA_NO_TABLES = 'crates/store/migrations: the applied migrations created no table'
-const SQL_SCHEMA_TABLE_MISMATCH = 'crates/store/src/sql/schema.rs: print-schema emitted fewer diesel::table! blocks than the migrated database has tables'
-const SQL_SCHEMA_DRIFT = 'crates/store/src/sql/schema.rs: committed schema differs from diesel print-schema plus schema.patch'
-const SQL_SCHEMA_REGENERATED = 'crates/store/src/sql/schema.rs regenerated; diesel::table! blocks:'
-const SQL_SCHEMA_MATCHED = 'crates/store/src/sql/schema.rs matches the migrations; diesel::table! blocks:'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
@@ -321,50 +304,6 @@ export class Ci {
       .file(AGENTQ_WEB_LOCKFILE)
   }
 
-  private dieselContainer(): Container {
-    return dag.container()
-      .from(RUST_IMAGE)
-      .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'sqlite3', 'libsqlite3-dev'])
-      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
-      .withExec(['cargo', 'install', 'diesel_cli', '--version', DIESEL_CLI_VERSION, '--no-default-features', '--features', 'sqlite', '--locked'])
-  }
-
-  private sqlSchemaContainer(source: Directory): Container {
-    return this.dieselContainer()
-      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: SQL_SCHEMA_SOURCE }))
-      .withWorkdir(SQL_STORE_DIR)
-      .withEnvVariable('DATABASE_URL', SQL_SCHEMA_DATABASE)
-      .withExec(['sh', '-ec', [
-        `set -- ${SQL_MIGRATIONS_DIR}/*/up.sql`,
-        `test -f "$1" || { echo '${SQL_SCHEMA_NO_MIGRATIONS}' >&2; exit 1; }`,
-        `for migration in "$@"; do sqlite3 ${SQL_SCHEMA_DATABASE} ".read $migration"; done`,
-        `tables=$(sqlite3 ${SQL_SCHEMA_DATABASE} "${SQL_SCHEMA_TABLE_QUERY}")`,
-        `test "$tables" -ge 1 || { echo '${SQL_SCHEMA_NO_TABLES}' >&2; exit 1; }`,
-        `diesel print-schema > ${SQL_SCHEMA_GENERATED}`,
-        `rustfmt --edition ${SQL_SCHEMA_RUSTFMT_EDITION} --config-path ${SQL_SCHEMA_RUSTFMT_CONFIG} ${SQL_SCHEMA_GENERATED}`,
-        `blocks=$(grep -c '^${SQL_SCHEMA_TABLE_BLOCK}$' ${SQL_SCHEMA_GENERATED} || true)`,
-        `test "$blocks" -eq "$tables" || { echo '${SQL_SCHEMA_TABLE_MISMATCH}' "$blocks of $tables" >&2; exit 1; }`,
-        `echo '${SQL_SCHEMA_REGENERATED}' "$blocks"`,
-      ].join('\n')])
-  }
-
-  @func()
-  sqlSchema(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
-    return this.sqlSchemaContainer(source).file(SQL_SCHEMA_GENERATED)
-  }
-
-  @func()
-  async sqlSchemaCheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.sqlSchemaContainer(source), runId)
-      .withExec(['sh', '-ec', [
-        `diff -u ${SQL_SCHEMA_PATH} ${SQL_SCHEMA_GENERATED} || { echo '${SQL_SCHEMA_DRIFT}' >&2; exit 1; }`,
-        `blocks=$(grep -c '^${SQL_SCHEMA_TABLE_BLOCK}$' ${SQL_SCHEMA_PATH} || true)`,
-        `echo '${SQL_SCHEMA_MATCHED}' "$blocks"`,
-      ].join('\n')])
-      .stdout()
-  }
-
   @func()
   cargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
     return this.rustToolchainContainer(source)
@@ -429,7 +368,8 @@ export class Ci {
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store',
         '--test', 'sql_schema', '--test', 'sql_pull_request_sync', '--test', 'sql_migrations',
         '--test', 'sql_roundtrip', '--test', 'sql_types', '--test', 'sql_permissions',
-        '--test', 'sql_worker', '--test', 'sql_backup', '--test', 'sql_invariants', '--no-fail-fast'])
+        '--test', 'sql_worker', '--test', 'sql_backup', '--test', 'sql_invariants',
+        '--test', 'sql_schema_conformance', '--no-fail-fast'])
       .stdout()
   }
 
@@ -600,7 +540,6 @@ export class Ci {
       agentqWeb: () => this.agentqWeb(source, runId),
       tauriMcp: () => this.tauriMcpTests(source, runId),
       ciTests: () => this.ciTests(source, runId),
-      sqlSchema: () => this.sqlSchemaCheck(source, runId),
     }
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
       ? VERIFY_LANE_NAMES

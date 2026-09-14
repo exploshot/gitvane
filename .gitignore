@@ -15,6 +15,7 @@ ci/node_modules
 ci/dist
 src-tauri/target
 src-tauri/gen
+src-tauri/tauri.macos.conf.json
 
 
 /qa/output/

@@ -53,6 +53,9 @@
       "rpm": {
         "depends": ["desktop-file-utils", "xdg-utils"]
       }
+    },
+    "macOS": {
+      "entitlements": "entitlements.plist"
     }
   }
 }

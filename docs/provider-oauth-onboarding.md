@@ -90,6 +90,110 @@ exposes deletion failures for retry. Legacy manually supplied tokens remain an
 explicit, collapsed advanced option; the v1 profile migration preserves their
 original storage format.
 
+## macOS keychain "Always Allow" persistence across dev rebuilds (NGG-337)
+
+macOS binds a keychain item's Access Control List grant to the *code identity*
+of the process that was granted access, not to the app's bundle identifier.
+`tauri dev` (and `pnpm dev:mcp`) produce an unsigned binary by default, so every
+rebuild is a different code identity and any "Always Allow" grant on the
+`com.gitvane.provider.oauth-credential.v1` / `com.gitvane.provider.api-token.v1`
+keychain items (`crates/providers/src/contract/credential_owner.rs:7-8`) stops
+matching immediately. NGG-332 removed the redundant per-view-mount keychain read;
+this section removes the per-rebuild identity change, which is the second,
+independent cause named in NGG-337.
+
+The fix is a **stable** local code-signing identity, not notarization or
+distribution signing (that remains NGG-38's scope). Ad-hoc signing
+(`signingIdentity: "-"`) does **not** fix this: `codesign -s -` derives its
+designated requirement from the binary's own hash, which changes on every
+rebuild, so the ACL still stops matching. A real (even self-signed) certificate's
+designated requirement is anchored to the certificate itself and stays constant
+across rebuilds.
+
+### One-time setup (each developer, once per machine)
+
+1. Open **Keychain Access** → menu **Keychain Access ▸ Certificate Assistant ▸
+   Create a Certificate…**.
+2. Name it something recognizable, e.g. `GitVane Local Dev`. Identity Type:
+   **Self Signed Root**. Certificate Type: **Code Signing**. Leave "Let me
+   override defaults" unchecked.
+3. Trust it for code signing: open the new certificate in Keychain Access
+   (`login` keychain, `My Certificates`), expand **Trust**, set
+   **Code Signing** to **Always Trust**, close and authenticate.
+4. Verify it is usable: `security find-identity -v -p codesigning` should list
+   it.
+5. Point the build at it: copy `src-tauri/tauri.macos.conf.json.example` to
+   `src-tauri/tauri.macos.conf.json` (gitignored — this file is never committed
+   and never contains anyone else's certificate name) and set
+   `bundle.macOS.signingIdentity` to the exact Common Name from step 2. This is
+   the one setup step; it feeds both mechanisms below.
+
+### Two separate mechanisms — dev and bundle are different code paths
+
+`bundle.macOS.signingIdentity` / `bundle.macOS.entitlements` in
+`src-tauri/tauri.conf.json` and `src-tauri/tauri.mcp.conf.json` are **bundler**
+inputs only. `tauri-cli`'s `tauri_config_to_bundle_settings` feeds them into
+`BundleSettings` for `tauri build`/`tauri bundle`
+(`crates/tauri-cli/src/interface/rust.rs`, `dev` branch); they cover NGG-38's
+distribution/notarization builds. Tauri does auto-merge
+`tauri.macos.conf.json` into the resolved config for every macOS invocation
+(`tauri-utils::config::parse::read_from`), so the merge itself is real — but
+**`tauri dev` never reads `bundle.macOS` at all.** `tauri-cli`'s dev path is
+`Rust::run_dev` → `desktop::run_dev`
+(`crates/tauri-cli/src/interface/rust/desktop.rs`), which shells out to a plain
+`cargo run` (`build_cmd.arg(if dev { "run" } else { "build" })`) with no
+codesign step and no reference to entitlements. Setting only `bundle.macOS`
+does not change what `pnpm dev:mcp` produces: still unsigned, still a fresh
+identity every rebuild, still a prompt every launch.
+
+The mechanism that actually covers `tauri dev` is `.cargo/config.toml`
+(repo root): `target.aarch64-apple-darwin.runner` and
+`target.x86_64-apple-darwin.runner` point at
+`tools/macos-dev-codesign-runner.sh`. Because the dev path is literally
+`cargo run`, cargo passes the freshly built binary to that runner script
+before executing it; the script codesigns the binary in place with the same
+identity (read from `src-tauri/tauri.macos.conf.json` — the one setup step
+above — via a small inline `python3 -c` JSON read, no new dependency) and the
+checked-in `src-tauri/entitlements.plist`, then `exec`s the binary unchanged.
+`cargo test` on macOS routes through the same runner; the script's only job on
+a rebuild is to make the resulting binary's designated requirement match the
+previous one, so it does not change test behavior.
+
+The script no-ops (prints one `gitvane: macos dev codesign skipped (...)` line
+to stderr, then `exec`s the original binary with all arguments forwarded
+unchanged) when: `src-tauri/tauri.macos.conf.json` does not exist (fresh
+checkout — the file is gitignored and this repo ships no default), `codesign`
+is not on `PATH`, or the configured identity is not found by
+`security find-identity -v -p codesigning`. `target.*.runner` is only set for
+the two macOS host triples in `.cargo/config.toml`, so Linux and CI builds
+never invoke this script at all. A machine with no override file therefore
+behaves exactly as before this ticket: unsigned dev build, no signing
+attempted, no new failure mode.
+
+`src-tauri/entitlements.plist` is an intentionally empty `<dict/>`.
+`keychain-access-groups` is for sharing keychain items *across different app
+identities/binaries*, which is not this problem: a single app just needs its
+own designated requirement to stop changing every rebuild, and macOS already
+grants an app its own default keychain access group without that entitlement.
+The dev runner script does not set `--options runtime` (hardened runtime):
+that would disable debugger attachment (`lldb`) on the dev binary unless a
+`get-task-allow` entitlement were added back, which is unnecessary for this
+fix and out of scope here.
+
+### Verification (marc, after setting this up)
+
+1. Do steps 1-5 above once.
+2. `pnpm dev:mcp`.
+3. Connect a GitHub or GitLab account, click **Always Allow** on the keychain
+   prompt(s).
+4. Quit the app.
+5. `pnpm dev:mcp` again (this rebuilds the binary).
+6. Open the Pull requests view.
+7. Expect **zero** keychain prompts. Any prompt means either the certificate
+   Common Name in `tauri.macos.conf.json` does not exactly match the trusted
+   certificate, or the certificate is not trusted for code signing (repeat step
+   3 of setup).
+
 ## Acceptance evidence
 
 **Fixture-covered (automated, not live):** GitHub and GitLab client ID resolution

@@ -48,6 +48,7 @@ fn second_repository() -> ProviderRepositoryRecord {
     record.id = seeded_id(SECOND_REPOSITORY_SEED);
     record.remote_repository_id = SECOND_REMOTE_REPOSITORY_ID.to_string();
     record.display_name = SECOND_REPOSITORY_DISPLAY_NAME.to_string();
+    record.full_path = SECOND_REPOSITORY_DISPLAY_NAME.to_string();
     record
 }
 

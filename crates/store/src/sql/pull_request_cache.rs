@@ -3,8 +3,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{
-    DbNewProviderAccount, DbNewProviderRepository, DbProviderAccount, DbProviderRepository,
-    DbPullRequest, DbPullRequestSyncState,
+    DbNewProviderAccount, DbProviderAccount, DbProviderRepository, DbPullRequest,
+    DbPullRequestSyncState,
 };
 use crate::sql::error::{bounded_value, unwrap_transaction, SqlTransactionError};
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
@@ -13,8 +13,11 @@ use crate::sql::records::{
     validate_text_field, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     MAX_TEXT_FIELD_BYTES,
 };
+use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
-use crate::sql::types::{CredentialReference, RecordId, StoredDeployment, StoredProviderKind};
+use crate::sql::types::{
+    CredentialReference, ProviderHost, RecordId, StoredDeployment, StoredProviderKind,
+};
 
 pub const REGISTER_CACHE_OPERATION: &str = "pull_request_cache_register";
 pub const REBIND_ACCOUNT_OPERATION: &str = "pull_request_cache_rebind_account";
@@ -34,19 +37,20 @@ const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request cache page limit is not r
 pub struct PullRequestCacheRegistration {
     pub provider_kind: StoredProviderKind,
     pub deployment: StoredDeployment,
-    pub host: String,
+    pub host: ProviderHost,
     pub remote_account_id: String,
     pub credential_reference: CredentialReference,
     pub remote_repository_id: String,
     pub display_name: String,
+    pub full_path: String,
 }
 
 impl PullRequestCacheRegistration {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.host, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.remote_repository_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.display_name, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.full_path, MAX_TEXT_FIELD_BYTES)?;
         Ok(())
     }
 }
@@ -110,7 +114,7 @@ pub struct PullRequestCacheTarget {
     pub provider_repository_id: RecordId,
     pub provider_kind: StoredProviderKind,
     pub deployment: StoredDeployment,
-    pub host: String,
+    pub host: ProviderHost,
     pub remote_account_id: String,
     pub remote_repository_id: String,
     pub display_name: String,
@@ -194,37 +198,26 @@ pub fn register_pull_request_cache(
                 }
             };
 
-            let existing_repo: Option<DbProviderRepository> = repo_dsl::provider_repository
+            let recorded_repository_id: Option<RecordId> = repo_dsl::provider_repository
                 .filter(repo_dsl::provider_account_id.eq(&account.id))
                 .filter(repo_dsl::remote_repository_id.eq(&registration.remote_repository_id))
-                .select(DbProviderRepository::as_select())
+                .select(repo_dsl::id)
                 .first(conn)
                 .optional()?;
 
-            let repository = match existing_repo {
-                Some(existing) => {
-                    let mut repo = existing.into_record();
-                    if repo.display_name != registration.display_name {
-                        diesel::update(repo_dsl::provider_repository.find(&repo.id))
-                            .set(repo_dsl::display_name.eq(&registration.display_name))
-                            .execute(conn)?;
-                        repo.display_name = registration.display_name.clone();
-                    }
-                    repo
-                }
-                None => {
-                    let new_repo = ProviderRepositoryRecord {
-                        id: RecordId::generate()?,
-                        provider_account_id: account.id.clone(),
-                        remote_repository_id: registration.remote_repository_id.clone(),
-                        display_name: registration.display_name.clone(),
-                    };
-                    diesel::insert_into(repo_dsl::provider_repository)
-                        .values(DbNewProviderRepository::from_record(&new_repo))
-                        .execute(conn)?;
-                    new_repo
-                }
+            // see NGG-344: one code path enforces both natural keys, so a
+            // full_path owned elsewhere refuses in the domain, not the backend.
+            let repository = ProviderRepositoryRecord {
+                id: match recorded_repository_id {
+                    Some(recorded) => recorded,
+                    None => RecordId::generate()?,
+                },
+                provider_account_id: account.id.clone(),
+                remote_repository_id: registration.remote_repository_id.clone(),
+                display_name: registration.display_name.clone(),
+                full_path: registration.full_path.clone(),
             };
+            ProviderRepositoryRepository::upsert(conn, &repository)?;
 
             Ok(RegisteredPullRequestCache { account, repository })
         }),

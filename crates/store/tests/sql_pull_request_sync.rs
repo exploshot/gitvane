@@ -16,10 +16,11 @@ use store::{
 };
 
 use crate::sql_support::{
-    created_table_names, draft_comment, open_in, provider_account, provider_repository, repository,
-    revert_through, review_draft, scratch, seed_chain, seeded_id, seeded_oid, user_table_names,
-    worktree, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED,
-    PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
+    created_table_names, draft_comment, insert_provider_repository_before_full_path, open_in,
+    provider_account, provider_repository, repository, revert_through, review_draft, scratch,
+    seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
+    DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";
@@ -41,6 +42,7 @@ const MIGRATION_2_DOWN: &str =
     include_str!("../migrations/00000000000002_pull_request_sync_state/down.sql");
 const MIGRATION_RICH_PROJECTION_VERSION: &str = "00000000000003";
 const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
+const SECONDARY_REPO_FULL_PATH: &str = "exploshot/secondary-repo";
 
 fn sorted_table_names(names: &[String]) -> Vec<String> {
     let mut sorted = names.to_vec();
@@ -577,6 +579,8 @@ fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
     let mut second_provider_repo = provider_repository();
     second_provider_repo.id = second_repo_id.clone();
     second_provider_repo.remote_repository_id = "secondary-repo".to_string();
+    second_provider_repo.display_name = SECONDARY_REPO_FULL_PATH.to_string();
+    second_provider_repo.full_path = SECONDARY_REPO_FULL_PATH.to_string();
     store::upsert_provider_repository(&mut reopened, &second_provider_repo)
         .expect("second provider repo written");
 
@@ -1074,7 +1078,7 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     store::upsert_repository(&mut connection, &repository()).expect("repository written");
     store::upsert_worktree(&mut connection, &worktree()).expect("worktree written");
     store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
-    store::upsert_provider_repository(&mut connection, &provider_repository())
+    insert_provider_repository_before_full_path(&mut connection, &provider_repository())
         .expect("provider repository written");
     diesel::sql_query(
         "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at) \
@@ -1123,7 +1127,8 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     assert_eq!(accounts[0].id, seeded_id(PROVIDER_ACCOUNT_ID_SEED));
 
     let prov_repos = store::list_provider_repositories(&mut upgraded, &accounts[0].id)
-        .expect("provider repos listed");
+        .expect("provider repos listed")
+        .repositories;
     assert_eq!(prov_repos.len(), 1);
     assert_eq!(prov_repos[0].id, seeded_id(PROVIDER_REPOSITORY_ID_SEED));
 
@@ -1313,7 +1318,7 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     store::upsert_repository(&mut connection, &repository()).expect("repository written");
     store::upsert_worktree(&mut connection, &worktree()).expect("worktree written");
     store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
-    store::upsert_provider_repository(&mut connection, &provider_repository())
+    insert_provider_repository_before_full_path(&mut connection, &provider_repository())
         .expect("provider repository written");
 
     diesel::sql_query(

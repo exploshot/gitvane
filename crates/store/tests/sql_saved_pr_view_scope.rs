@@ -7,7 +7,8 @@ use shared_types::{PrQuery, PrQueryState};
 use store::{open_migrated, sql_database_path};
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, saved_pr_view, scratch, seeded_id,
+    insert_provider_repository_before_full_path, open_in, provider_account, provider_repository,
+    saved_pr_view, scratch, seeded_id,
 };
 
 const ACCOUNT1_VIEW_POPULATION: usize = 2;
@@ -350,7 +351,8 @@ fn a_pre_migration_unscoped_view_is_evaluable_afterwards() {
     let account = provider_account();
     let repository = provider_repository();
     store::upsert_provider_account(&mut connection, &account).expect("account inserted");
-    store::upsert_provider_repository(&mut connection, &repository).expect("repository inserted");
+    insert_provider_repository_before_full_path(&mut connection, &repository)
+        .expect("repository inserted");
 
     let pr1 = crate::sql_support::pull_request(&crate::sql_support::seeded_oid("a1"));
     let mut pr2 = crate::sql_support::pull_request(&crate::sql_support::seeded_oid("a2"));

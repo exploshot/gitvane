@@ -4,6 +4,7 @@ use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 use shared_errors::{Error, Result};
 
 use crate::sql::error::{sql_err, sql_failure};
+use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::sqlite_catalog::sqlite_master;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 
@@ -41,7 +42,7 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
     if applied > embedded {
         return Err(Error::Migration { version_found: applied, version_expected: embedded });
     }
-    Ok(())
+    ProviderAccountRepository::verify_host_conformance(connection)
 }
 
 pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()> {

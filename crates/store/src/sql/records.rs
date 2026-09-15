@@ -4,7 +4,7 @@ use crate::sql::limits::{
     MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS, MAX_SERIALIZED_LABELS_JSON_BYTES,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
     PullRequestReviewDecision, PullRequestState, RecordId, RepoRelativePath, ReviewDraftState,
     ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
 };
@@ -20,6 +20,7 @@ const INVERTED_LINE_RANGE: &str = "comment line range must not be inverted";
 const NEGATIVE_LINE: &str = "comment line numbers must be positive";
 const FOREIGN_DRAFT_COMMENT: &str = "draft comment does not belong to the draft it is saved with";
 const NEGATIVE_PROVIDER_TIMESTAMP: &str = "provider updated timestamp must not be negative";
+const NEGATIVE_LINK_UPDATED_AT: &str = "repository provider link updated_at must not be negative";
 const EMPTY_LABEL: &str = "pull request label must not be empty";
 const OVERSIZED_LABEL: &str = "pull request label exceeds byte limit";
 const CONTROL_IN_LABEL: &str = "pull request label must not contain control characters";
@@ -51,7 +52,7 @@ pub struct ProviderAccountRecord {
     pub id: RecordId,
     pub provider_kind: StoredProviderKind,
     pub deployment: StoredDeployment,
-    pub host: String,
+    pub host: ProviderHost,
     pub remote_account_id: String,
     pub credential_reference: CredentialReference,
 }
@@ -62,6 +63,28 @@ pub struct ProviderRepositoryRecord {
     pub provider_account_id: RecordId,
     pub remote_repository_id: String,
     pub display_name: String,
+    pub full_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRepositoryListing {
+    pub repositories: Vec<ProviderRepositoryRecord>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryProviderLinkRecord {
+    pub id: RecordId,
+    pub local_repository_id: RecordId,
+    pub provider_repository_id: RecordId,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryProviderLinkOutcome {
+    Linked(RepositoryProviderLinkRecord),
+    AlreadyLinkedElsewhere(RepositoryProviderLinkRecord),
+    ProviderRepositoryAlreadyLinked(RepositoryProviderLinkRecord),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,7 +170,6 @@ impl RepositoryRecord {
 
 impl ProviderAccountRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.host, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)
     }
 }
@@ -155,7 +177,8 @@ impl ProviderAccountRecord {
 impl ProviderRepositoryRecord {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.remote_repository_id, MAX_TEXT_FIELD_BYTES)?;
-        validate_text_field(&self.display_name, MAX_TEXT_FIELD_BYTES)
+        validate_text_field(&self.display_name, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.full_path, MAX_TEXT_FIELD_BYTES)
     }
 }
 
@@ -239,6 +262,17 @@ pub(crate) fn validate_rich_pr_fields(
         }
     }
     Ok(())
+}
+
+impl RepositoryProviderLinkRecord {
+    pub fn validated(&self) -> Result<()> {
+        if self.updated_at < 0 {
+            return Err(Error::Validation {
+                reason: format!("{NEGATIVE_LINK_UPDATED_AT}: {}", self.updated_at),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl PullRequestRecord {

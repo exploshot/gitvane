@@ -34,6 +34,7 @@ diesel::table! {
         provider_account_id -> Text,
         remote_repository_id -> Text,
         display_name -> Text,
+        full_path -> Text,
     }
 }
 
@@ -76,6 +77,15 @@ diesel::table! {
         display_name -> Text,
         last_opened_at -> BigInt,
         pinned_rank -> Nullable<Integer>,
+    }
+}
+
+diesel::table! {
+    repository_provider_link (id) {
+        id -> Text,
+        local_repository_id -> Text,
+        provider_repository_id -> Text,
+        updated_at -> BigInt,
     }
 }
 
@@ -126,6 +136,8 @@ diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
 diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
 diesel::joinable!(pull_request_sync_state -> provider_repository (provider_repository_id));
+diesel::joinable!(repository_provider_link -> repository (local_repository_id));
+diesel::joinable!(repository_provider_link -> provider_repository (provider_repository_id));
 diesel::joinable!(review_draft -> pull_request (pull_request_id));
 diesel::joinable!(review_draft -> repository (local_repository_id));
 diesel::joinable!(review_draft -> worktree (worktree_id));
@@ -140,6 +152,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     pull_request,
     pull_request_sync_state,
     repository,
+    repository_provider_link,
     review_draft,
     saved_pr_view,
     saved_pr_view_preset_seed,

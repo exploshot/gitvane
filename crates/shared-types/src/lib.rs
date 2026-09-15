@@ -941,3 +941,9 @@ pub use issue_tracker::{
     TrackerField, TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
     TrackerUnavailableReason,
 };
+
+mod repository_provider_link;
+pub use repository_provider_link::{
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
+    ReverseRepositoryLinkResolution, UnrecognizedRemote,
+};

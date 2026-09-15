@@ -9,6 +9,7 @@ pub mod gitlab;
 mod gitlab_sync;
 pub mod issue_tracker;
 pub mod oauth;
+mod provider_link;
 pub mod transport;
 mod wire;
 pub mod youtrack;
@@ -18,6 +19,10 @@ use git_engine::{
     SecretBytes,
 };
 use shared_errors::{Error, Result};
+
+pub use provider_link::{
+    parse_remote_repository_identity, RemoteRepositoryIdentity, MALFORMED_REMOTE_PATH,
+};
 
 const KEYCHAIN_SERVICE_PREFIX: &str = "com.gitvane.git.credentials.v1";
 const INVALID_ACCOUNT: &str = "invalid credential account";

@@ -3,7 +3,8 @@ mod sql_support;
 use diesel::prelude::*;
 use store::sql_schema::{
     draft_comment, provider_account, provider_repository, pull_request, pull_request_sync_state,
-    repository, review_draft, saved_pr_view, saved_pr_view_preset_seed, worktree,
+    repository, repository_provider_link, review_draft, saved_pr_view, saved_pr_view_preset_seed,
+    worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -66,9 +67,10 @@ fn every_declared_column_survives_the_applied_migrations() {
             provider_repository::provider_account_id,
             provider_repository::remote_repository_id,
             provider_repository::display_name,
+            provider_repository::full_path,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String)>(&mut connection)
+        .load::<(String, String, String, String, String)>(&mut connection)
         .expect("provider repository projection");
     assert!(provider_repositories.is_empty());
     covered += 1;
@@ -213,6 +215,19 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64)>(&mut connection)
         .expect("saved pr view preset seed projection");
     assert!(preset_seeds.is_empty());
+    covered += 1;
+
+    let repository_provider_links = repository_provider_link::table
+        .select((
+            repository_provider_link::id,
+            repository_provider_link::local_repository_id,
+            repository_provider_link::provider_repository_id,
+            repository_provider_link::updated_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, i64)>(&mut connection)
+        .expect("repository provider link projection");
+    assert!(repository_provider_links.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

@@ -20,7 +20,7 @@ const MAX_HOST_LENGTH: usize = 253;
 const MAX_HOST_LABEL_LENGTH: usize = 63;
 const MALFORMED_REMOTE_URL: &str =
     "remote URL must not be empty or contain NUL or control characters";
-const UNSUPPORTED_REMOTE_SCHEME: &str =
+pub const UNSUPPORTED_REMOTE_SCHEME: &str =
     "remote URL scheme is not supported; use an https://, ssh:// or scp-style remote";
 const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
 const UNSUPPORTED_IPV6_HOST: &str =
@@ -86,7 +86,7 @@ impl RemoteIdentity {
         Self { scheme, host, port }
     }
 
-    pub(crate) fn parse(url: &str) -> Result<Self> {
+    pub fn parse(url: &str) -> Result<Self> {
         if url.is_empty() || url.as_bytes().contains(&0) || url.chars().any(char::is_control) {
             return Err(Error::Validation { reason: MALFORMED_REMOTE_URL.to_string() });
         }

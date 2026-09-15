@@ -5,15 +5,15 @@ use crate::sql::filter::{parse_persisted_filter, validate_supported, SavedPrView
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
     deserialize_labels, serialize_labels, DraftCommentRecord, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestRecord, RepositoryRecord, ReviewDraftRecord,
-    StoredDraftComment, WorktreeRecord,
+    ProviderRepositoryRecord, PullRequestRecord, RepositoryProviderLinkRecord, RepositoryRecord,
+    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::schema::{
     draft_comment, provider_account, provider_repository, pull_request, pull_request_sync_state,
-    repository, review_draft, saved_pr_view, worktree,
+    repository, repository_provider_link, review_draft, saved_pr_view, worktree,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
     PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
     RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
     StoredProviderKind, WorktreePresence,
@@ -70,7 +70,7 @@ pub(crate) struct DbProviderAccount {
     pub(crate) id: RecordId,
     pub(crate) provider_kind: StoredProviderKind,
     pub(crate) deployment: StoredDeployment,
-    pub(crate) host: String,
+    pub(crate) host: ProviderHost,
     pub(crate) remote_account_id: String,
     pub(crate) credential_reference: CredentialReference,
 }
@@ -82,7 +82,7 @@ pub(crate) struct DbNewProviderAccount {
     pub(crate) id: RecordId,
     pub(crate) provider_kind: StoredProviderKind,
     pub(crate) deployment: StoredDeployment,
-    pub(crate) host: String,
+    pub(crate) host: ProviderHost,
     pub(crate) remote_account_id: String,
     pub(crate) credential_reference: CredentialReference,
 }
@@ -95,6 +95,7 @@ pub(crate) struct DbProviderRepository {
     pub(crate) provider_account_id: RecordId,
     pub(crate) remote_repository_id: String,
     pub(crate) display_name: String,
+    pub(crate) full_path: String,
 }
 
 #[derive(Debug, Insertable)]
@@ -105,6 +106,27 @@ pub(crate) struct DbNewProviderRepository {
     pub(crate) provider_account_id: RecordId,
     pub(crate) remote_repository_id: String,
     pub(crate) display_name: String,
+    pub(crate) full_path: String,
+}
+
+#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[diesel(table_name = repository_provider_link)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbRepositoryProviderLink {
+    pub(crate) id: RecordId,
+    pub(crate) local_repository_id: RecordId,
+    pub(crate) provider_repository_id: RecordId,
+    pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = repository_provider_link)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbNewRepositoryProviderLink {
+    pub(crate) id: RecordId,
+    pub(crate) local_repository_id: RecordId,
+    pub(crate) provider_repository_id: RecordId,
+    pub(crate) updated_at: i64,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable)]
@@ -347,6 +369,7 @@ impl DbProviderRepository {
             provider_account_id: self.provider_account_id,
             remote_repository_id: self.remote_repository_id,
             display_name: self.display_name,
+            full_path: self.full_path,
         }
     }
 }
@@ -358,6 +381,29 @@ impl DbNewProviderRepository {
             provider_account_id: record.provider_account_id.clone(),
             remote_repository_id: record.remote_repository_id.clone(),
             display_name: record.display_name.clone(),
+            full_path: record.full_path.clone(),
+        }
+    }
+}
+
+impl DbRepositoryProviderLink {
+    pub(crate) fn into_record(self) -> RepositoryProviderLinkRecord {
+        RepositoryProviderLinkRecord {
+            id: self.id,
+            local_repository_id: self.local_repository_id,
+            provider_repository_id: self.provider_repository_id,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+impl DbNewRepositoryProviderLink {
+    pub(crate) fn from_record(record: &RepositoryProviderLinkRecord) -> Self {
+        Self {
+            id: record.id.clone(),
+            local_repository_id: record.local_repository_id.clone(),
+            provider_repository_id: record.provider_repository_id.clone(),
+            updated_at: record.updated_at,
         }
     }
 }

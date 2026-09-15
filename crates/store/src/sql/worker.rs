@@ -26,7 +26,8 @@ use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
@@ -34,8 +35,8 @@ use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, PullRequestSyncFailure,
-    RecordId, ReviewDraftState, StoredProviderKind,
+    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
+    PullRequestSyncFailure, RecordId, ReviewDraftState, StoredProviderKind,
 };
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
@@ -254,7 +255,7 @@ impl SqlStore {
     pub async fn find_provider_account_by_natural_key(
         &self,
         provider_kind: StoredProviderKind,
-        host: String,
+        host: ProviderHost,
         remote_account_id: String,
     ) -> Result<Option<ProviderAccountRecord>> {
         self.call(move |connection| {
@@ -275,9 +276,24 @@ impl SqlStore {
     pub async fn list_provider_repositories(
         &self,
         provider_account_id: RecordId,
-    ) -> Result<Vec<ProviderRepositoryRecord>> {
+    ) -> Result<ProviderRepositoryListing> {
         self.call(move |connection| {
             store::list_provider_repositories(connection, &provider_account_id)
+        })
+        .await
+    }
+
+    pub async fn find_provider_repository_by_full_path(
+        &self,
+        provider_account_id: RecordId,
+        full_path: String,
+    ) -> Result<Option<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_provider_repository_by_full_path(
+                connection,
+                &provider_account_id,
+                &full_path,
+            )
         })
         .await
     }
@@ -287,6 +303,43 @@ impl SqlStore {
         id: RecordId,
     ) -> Result<Option<ProviderRepositoryRecord>> {
         self.call(move |connection| store::find_provider_repository(connection, &id)).await
+    }
+
+    pub async fn find_provider_accounts_by_host(
+        &self,
+        host: ProviderHost,
+    ) -> Result<Vec<ProviderAccountRecord>> {
+        self.call(move |connection| store::find_provider_accounts_by_host(connection, &host)).await
+    }
+
+    pub async fn find_repository_provider_link_by_provider_repository(
+        &self,
+        provider_repository_id: RecordId,
+    ) -> Result<Option<RepositoryProviderLinkRecord>> {
+        self.call(move |connection| {
+            store::find_repository_provider_link_by_provider_repository(
+                connection,
+                &provider_repository_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn persist_repository_provider_link(
+        &self,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        updated_at: i64,
+    ) -> Result<RepositoryProviderLinkOutcome> {
+        self.call(move |connection| {
+            store::persist_repository_provider_link(
+                connection,
+                &repository,
+                &provider_repository,
+                updated_at,
+            )
+        })
+        .await
     }
 
     pub async fn upsert_pull_request(

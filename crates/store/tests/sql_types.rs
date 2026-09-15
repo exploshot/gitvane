@@ -1,9 +1,9 @@
 use shared_errors::Error;
 use store::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, PullRequestState,
-    RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, SavedViewFilter,
-    StoredDeployment, StoredProviderKind, WorktreePresence, MAX_PATH_BYTES, RECORD_ID_LENGTH,
-    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHORT_OID_LENGTH,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
+    PullRequestState, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
+    SavedViewFilter, StoredDeployment, StoredProviderKind, WorktreePresence, MAX_PATH_BYTES,
+    MAX_PROVIDER_HOST_BYTES, RECORD_ID_LENGTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHORT_OID_LENGTH,
 };
 
 const UNKNOWN_LABEL: &str = "not_a_variant";
@@ -197,4 +197,85 @@ fn a_saved_view_filter_refuses_empty_groups_and_oversized_needles() {
         "oversized filter needle",
     );
     assert!(SavedViewFilter::StateEquals(PullRequestState::Open).validated().is_ok());
+}
+
+// see NGG-344: the stored host and the looked-up host must normalize to one
+// byte sequence, because SQLite compares text with BINARY collation.
+const HOST_EQUIVALENCE_CASES: [(&str, &str); 5] = [
+    ("GitHub.com", "github.com"),
+    ("git.Example.Internal", "git.example.internal"),
+    ("gitlab.corp.", "gitlab.corp"),
+    ("git_lab.corp", "git_lab.corp"),
+    ("[FD00::1]", "[fd00::1]"),
+];
+
+const REJECTED_HOSTS: [&str; 17] = [
+    "",
+    "https://github.com",
+    "github.com/api",
+    "github.com?query=1",
+    "github.com:8443",
+    "github.com:443",
+    "GITHUB.COM:443",
+    "user@github.com",
+    "-github.com",
+    "github-.com",
+    "git hub.com",
+    "github\u{7f}.com",
+    "[fd00::1",
+    "fd00::1]",
+    "[not-an-address]",
+    "gitlab.corp..",
+    ".",
+];
+
+const MIXED_CASE_HOST: &str = "GitHub.com";
+const TRAILING_DOT_HOST: &str = "gitlab.corp.";
+const UNDERSCORE_LABEL_HOST: &str = "git_lab.corp";
+const ADDRESS_LITERAL_HOST: &str = "[FD00::1]";
+
+#[test]
+fn provider_host_normalizes_case_trailing_dot_and_address_literals() {
+    let distinct_inputs: std::collections::HashSet<&str> =
+        HOST_EQUIVALENCE_CASES.iter().map(|(raw, _)| *raw).collect();
+    assert_eq!(
+        distinct_inputs.len(),
+        HOST_EQUIVALENCE_CASES.len(),
+        "the equivalence table must not repeat an input"
+    );
+    for required in
+        [MIXED_CASE_HOST, TRAILING_DOT_HOST, UNDERSCORE_LABEL_HOST, ADDRESS_LITERAL_HOST]
+    {
+        assert!(
+            distinct_inputs.contains(required),
+            "the equivalence table must exercise {required}"
+        );
+    }
+    for (raw, expected) in HOST_EQUIVALENCE_CASES {
+        let parsed = ProviderHost::parse(raw).expect("host accepted");
+        assert_eq!(parsed.as_str(), expected, "normalization mismatch for {raw}");
+        assert_eq!(parsed, ProviderHost::parse(expected).expect("host accepted"));
+    }
+}
+
+#[test]
+fn provider_host_rejects_anything_that_is_not_a_bare_dns_name_or_address_literal() {
+    let distinct: std::collections::HashSet<&str> = REJECTED_HOSTS.iter().copied().collect();
+    assert_eq!(distinct.len(), REJECTED_HOSTS.len(), "the rejection table must not repeat a case");
+    assert!(
+        REJECTED_HOSTS.iter().any(|raw| raw.contains(':')),
+        "the rejection table must exercise a port suffix"
+    );
+    assert!(
+        REJECTED_HOSTS.iter().any(|raw| raw.chars().any(char::is_control)),
+        "the rejection table must exercise a control character"
+    );
+    let mut refused = 0usize;
+    for raw in REJECTED_HOSTS {
+        assert_validation(ProviderHost::parse(raw), &format!("provider host {raw:?}"));
+        refused += 1;
+    }
+    assert_eq!(refused, REJECTED_HOSTS.len());
+    let oversize = PADDING_CHARACTER.repeat(MAX_PROVIDER_HOST_BYTES + OVERSIZE_MARGIN);
+    assert_validation(ProviderHost::parse(&oversize), "an oversize provider host");
 }

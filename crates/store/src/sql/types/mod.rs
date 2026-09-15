@@ -1,4 +1,5 @@
 mod credential;
+mod host;
 mod ids;
 mod labels;
 mod oid;
@@ -8,6 +9,7 @@ pub use credential::{
     CredentialReference, CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
     CREDENTIAL_REFERENCE_SCHEME,
 };
+pub use host::{ProviderHost, MAX_PROVIDER_HOST_BYTES};
 pub use ids::{RecordId, RECORD_ID_BYTES, RECORD_ID_LENGTH};
 pub use labels::{
     AnchorState, DiffSide, PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure,

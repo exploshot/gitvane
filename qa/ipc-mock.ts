@@ -18,10 +18,12 @@ import type {
   FeedbackKind,
   FeedbackReceipt,
   FetchOutcome,
+  ForwardRepositoryLinkOutcome,
   GraphPage,
   HistoryIndexStatus,
   IpcError,
   JobProgress,
+  LinkedProviderRepository,
   MergeConflict,
   OperationConsequence,
   PatchApplyOutcome,
@@ -55,6 +57,7 @@ import type {
   RepositoryGrantList,
   RepositoryStatus,
   RepositoryWatchSubscription,
+  ReverseRepositoryLinkResolution,
   SshConfigHosts,
   StoreIdentity,
   StashEntry,
@@ -82,6 +85,9 @@ const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const MAIN_BRANCH = 'main'
 const TRACKER_CONNECTION: TrackerConnection = { connectionId: 'qa-youtrack', baseUrl: 'https://tracker.example.invalid/', label: 'QA tracker' }
+const LINKED_PROVIDER_REPOSITORY: LinkedProviderRepository = {
+  providerAccountId: 'qa-provider-account', host: 'github.com', fullPath: 'gitvane/gitvane',
+}
 const TRACKER_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII='
 const NO_FIXTURE = 'NGG-62: no fixture for command'
 const FORCED_FAILURE = 'NGG-62: forced failure for command'
@@ -454,6 +460,15 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   open_repository: (): null => null,
   list_repository_grants: (): RepositoryGrantList => ({ grants: [], unreadableCount: 0 }),
   revoke_repository_grant: (): boolean => false,
+  resolve_repository_provider_link: (): ForwardRepositoryLinkOutcome => ({
+    resolution: { kind: 'resolved', repository: LINKED_PROVIDER_REPOSITORY },
+    unrecognizedRemotes: [],
+    unconnectedHosts: [],
+  }),
+  resolve_local_repository_for_provider_remote: (): ReverseRepositoryLinkResolution => ({
+    kind: 'resolved',
+    repoPath: DEFAULT_PATH,
+  }),
   register_window: (): null => null,
   connect: (): RemoteConnectionCatalog => ({
     schemaVersion: 0, sessionId: '', incarnation: '', daemonVersion: '', repositories: [],

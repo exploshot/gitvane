@@ -170,6 +170,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   openRepository: notFixtured('openRepository'),
   listRepositoryGrants: notFixtured('listRepositoryGrants'),
   revokeRepositoryGrant: notFixtured('revokeRepositoryGrant'),
+  resolveRepositoryProviderLink: notFixtured('resolveRepositoryProviderLink'),
+  resolveLocalRepositoryForProviderRemote: notFixtured('resolveLocalRepositoryForProviderRemote'),
   registerWindow: notFixtured('registerWindow'),
   listRemoteWorkerProfiles: notFixtured('listRemoteWorkerProfiles'),
   launchRemoteWorker: notFixtured('launchRemoteWorker'),

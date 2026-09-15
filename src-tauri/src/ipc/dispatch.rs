@@ -120,6 +120,20 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
 {
+    repository_operation_on(scheduler(), repo_path, kind, move |_| operation()).await
+}
+
+// see NGG-344: the admitted common dir is the repository identity a caller
+// may persist; a second canonicalize would key a worktree, not its repository.
+pub async fn run_repository_identity_operation<T, F>(
+    repo_path: String,
+    kind: GitOperationKind,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
+{
     repository_operation_on(scheduler(), repo_path, kind, operation).await
 }
 
@@ -131,7 +145,7 @@ async fn repository_operation_on<T, F>(
 ) -> Result<T, IpcError>
 where
     T: Serialize + Send + 'static,
-    F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
+    F: FnOnce(PathBuf) -> shared_errors::Result<T> + Send + 'static,
 {
     require_read_kind(kind)?;
     let admission_kind = if kind == GitOperationKind::IndexedRead {
@@ -141,13 +155,14 @@ where
     };
     let AdmissionIdentity { common: identity, admission, .. } =
         identity_on(scheduler, repo_path, admission_kind).await?;
+    let repository_identity = identity.clone();
     scheduler
-        .run(kind, Some(identity.clone()), None, move |_| {
+        .run(kind, Some(identity), None, move |_| {
             log_scope_result(
                 admission.local(),
                 repository_scope().validate_repository_admission(&admission),
             )?;
-            operation()
+            operation(repository_identity)
         })
         .await
 }

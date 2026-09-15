@@ -3,20 +3,43 @@ use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{DbNewProviderAccount, DbProviderAccount};
 use crate::sql::error::{bounded_value, map_backend_error};
-use crate::sql::limits::PROVIDER_ACCOUNT_LIST_LIMIT;
+use crate::sql::limits::{PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT};
 use crate::sql::records::ProviderAccountRecord;
 use crate::sql::tables::PROVIDER_ACCOUNT_TABLE;
-use crate::sql::types::{RecordId, StoredProviderKind};
+use crate::sql::types::{ProviderHost, RecordId, StoredProviderKind};
 
 const UPSERT_OPERATION: &str = "provider_account_upsert";
 const LIST_OPERATION: &str = "provider_account_list";
 const FIND_OPERATION: &str = "provider_account_find";
+const CONFORMANCE_OPERATION: &str = "provider_account_host_conformance";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider account natural key is already recorded against another record";
+const HOST_NOT_NORMALIZED: &str = "stored provider account host is not normalized";
 
 pub(crate) struct ProviderAccountRepository;
 
 impl ProviderAccountRepository {
+    // see NGG-344: the host column predates ProviderHost, so a row the type
+    // cannot hold is named here instead of failing every read of the table.
+    pub(crate) fn verify_host_conformance(conn: &mut SqliteConnection) -> Result<()> {
+        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
+
+        let stored: Vec<(RecordId, String)> = provider_account_dsl::provider_account
+            .select((provider_account_dsl::id, provider_account_dsl::host))
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(CONFORMANCE_OPERATION, PROVIDER_ACCOUNT_TABLE, error)
+            })?;
+        for (id, host) in stored {
+            let normalized = ProviderHost::parse(&host)
+                .map_err(|error| non_conforming_host(&id, &host, &error.to_string()))?;
+            if normalized.as_str() != host {
+                return Err(non_conforming_host(&id, &host, HOST_NOT_NORMALIZED));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn upsert(
         conn: &mut SqliteConnection,
         record: &ProviderAccountRecord,
@@ -34,7 +57,7 @@ impl ProviderAccountRepository {
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
         if owner.is_some_and(|existing| existing != record.id) {
             return Err(Error::Validation {
-                reason: format!("{KEY_OWNED_ELSEWHERE}: {}", bounded_value(&record.host)),
+                reason: format!("{KEY_OWNED_ELSEWHERE}: {}", bounded_value(record.host.as_str())),
             });
         }
 
@@ -86,10 +109,29 @@ impl ProviderAccountRepository {
         Ok(row.map(DbProviderAccount::into_record))
     }
 
+    // see NGG-344: multiple accounts share UNIQUE(provider_kind, host,
+    // remote_account_id), so a host may resolve to several connected
+    // accounts; callers must treat more than one as ambiguous, never pick.
+    pub(crate) fn find_all_by_host(
+        conn: &mut SqliteConnection,
+        host: &ProviderHost,
+    ) -> Result<Vec<ProviderAccountRecord>> {
+        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
+
+        let rows: Vec<DbProviderAccount> = provider_account_dsl::provider_account
+            .filter(provider_account_dsl::host.eq(host))
+            .select(DbProviderAccount::as_select())
+            .order(provider_account_dsl::id.asc())
+            .limit(PROVIDER_ACCOUNT_PER_HOST_LIMIT)
+            .load(conn)
+            .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
+        Ok(rows.into_iter().map(DbProviderAccount::into_record).collect())
+    }
+
     pub(crate) fn find_by_natural_key(
         conn: &mut SqliteConnection,
         provider_kind: StoredProviderKind,
-        host: &str,
+        host: &ProviderHost,
         remote_account_id: &str,
     ) -> Result<Option<ProviderAccountRecord>> {
         use crate::sql::schema::provider_account::dsl as provider_account_dsl;
@@ -104,4 +146,8 @@ impl ProviderAccountRepository {
             .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
         Ok(row.map(DbProviderAccount::into_record))
     }
+}
+
+fn non_conforming_host(id: &RecordId, host: &str, detail: &str) -> Error {
+    Error::Validation { reason: format!("{detail}: id {id}, host {}", bounded_value(host)) }
 }

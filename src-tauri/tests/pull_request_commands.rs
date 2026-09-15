@@ -143,7 +143,7 @@ async fn setup_test_store() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope) {
         id: account_id.clone(),
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: "api.github.com".to_owned(),
+        host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "12345".to_owned(),
         credential_reference: CredentialReference::parse(
             "keychain:owner-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -157,6 +157,7 @@ async fn setup_test_store() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope) {
         provider_account_id: account_id.clone(),
         remote_repository_id: "42".to_owned(),
         display_name: "octocat/hello-world".to_owned(),
+        full_path: "octocat/hello-world".to_owned(),
     };
     sql_store.upsert_provider_repository(repo_record).await.unwrap();
 

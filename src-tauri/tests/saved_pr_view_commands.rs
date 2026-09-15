@@ -69,7 +69,7 @@ async fn register_account(
             id: account_id.clone(),
             provider_kind: StoredProviderKind::GitHub,
             deployment: StoredDeployment::Cloud,
-            host: "api.github.com".to_owned(),
+            host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
             remote_account_id: remote_account_id.to_owned(),
             credential_reference: CredentialReference::parse(credential).unwrap(),
         })
@@ -82,6 +82,7 @@ async fn register_account(
             provider_account_id: account_id.clone(),
             remote_repository_id: remote_account_id.to_owned(),
             display_name: display_name.to_owned(),
+            full_path: display_name.to_owned(),
         })
         .await
         .unwrap();

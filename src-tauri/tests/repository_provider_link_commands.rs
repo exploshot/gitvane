@@ -1,0 +1,895 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ngg::pull_request_commands::account_git_host;
+use ngg::repository_provider_link_commands::{
+    partition_remote_identities, resolve_forward_link, resolve_reverse_link,
+    RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery,
+};
+use providers::contract::identity;
+use providers::oauth::config::{api_origin, web_origin};
+use providers::transport::origin::InstanceOrigin;
+use shared_errors::Error;
+use shared_types::ForwardRepositoryLinkResolution;
+use shared_types::ReverseRepositoryLinkResolution;
+use store::{
+    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderHost,
+    ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
+    StoredProviderKind,
+};
+use tempfile::TempDir;
+
+const GITHUB_HOST: &str = "github.com";
+const GITLAB_HOST: &str = "gitlab.com";
+const REPO_FULL_PATH: &str = "exploshot/gitvane";
+const OTHER_FULL_PATH: &str = "exploshot/other-repo";
+const FOLDED_FULL_PATH: &str = "gitlab/exploshot/gitvane";
+const CLONE_NAME: &str = "gitvane";
+const CLONE_B_NAME: &str = "gitvane-clone-b";
+const LINKED_WORKTREE_NAME: &str = "review";
+const BASE_TIMESTAMP: i64 = 1_700_000_000;
+const LOCAL_MIRROR_REMOTE_URL: &str = "/srv/mirror.git";
+const UNPARSEABLE_REMOTE_URL: &str = "not-a-remote-url";
+const OWNERLESS_REMOTE_URL: &str = "https://github.com/mirror.git";
+const GITHUB_CLONE_URL: &str = "git@github.com:exploshot/gitvane.git";
+const GITHUB_ACCOUNT_ID: &str = "1001";
+const REPO_REMOTE_NUMBER: u64 = 4_242;
+const OTHER_REPO_REMOTE_NUMBER: u64 = 4_243;
+const FIXTURE_AUTHOR: &str = "fixture";
+const FIXTURE_EMAIL: &str = "fixture@example.invalid";
+const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
+
+fn reported(reason: &str) -> String {
+    Error::Validation { reason: reason.to_string() }.to_string()
+}
+
+fn provider_host(raw: &str) -> ProviderHost {
+    ProviderHost::parse(raw).expect("provider host")
+}
+
+fn github_cloud_scope(account: &str) -> identity::AccountScope {
+    let kind = identity::ProviderKind::GitHub;
+    let api = InstanceOrigin::parse(api_origin(kind)).expect("api origin");
+    let web = InstanceOrigin::parse(web_origin(kind)).expect("web origin");
+    let instance = identity::ProviderInstance::new(kind, identity::Deployment::Cloud, api, web);
+    identity::AccountScope::new(instance, identity::AccountId::new(account).expect("account id"))
+}
+
+async fn setup_store() -> (TempDir, Arc<SqlStore>) {
+    let temp_dir = TempDir::new().expect("temporary directory");
+    let app_data_dir = temp_dir.path().join("app_data");
+    let sql_store = Arc::new(open_app_sql_store(&app_data_dir).expect("sql store opened"));
+    (temp_dir, sql_store)
+}
+
+fn credential(seed: &str) -> CredentialReference {
+    let repeated = seed.repeat(64 / seed.len() + 1);
+    CredentialReference::parse(&format!("keychain:owner-v1-{}", &repeated[..64]))
+        .expect("credential reference")
+}
+
+// see NGG-344: G1 - the fixture identity comes from the production chokepoint
+// helper, so a canonical_git_dir no production path can produce fails here.
+struct LocalClone {
+    root: TempDir,
+    worktree: PathBuf,
+    canonical_git_dir: String,
+    display_name: String,
+}
+
+fn commit_empty_tree(repository: &git2::Repository) {
+    let mut index = repository.index().expect("repository index");
+    let tree_id = index.write_tree().expect("empty tree written");
+    let tree = repository.find_tree(tree_id).expect("empty tree");
+    let signature = git2::Signature::now(FIXTURE_AUTHOR, FIXTURE_EMAIL).expect("signature");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, FIXTURE_COMMIT_MESSAGE, &tree, &[])
+        .expect("initial commit");
+}
+
+fn local_clone(name: &str) -> LocalClone {
+    let root = TempDir::new().expect("clone root");
+    let worktree = root.path().join(name);
+    std::fs::create_dir_all(&worktree).expect("clone directory");
+    let repository = git2::Repository::init(&worktree).expect("git repository");
+    commit_empty_tree(&repository);
+    drop(repository);
+    let worktree_path = worktree.to_str().expect("utf-8 clone path");
+    let identity = git_engine::repository_identity(worktree_path).expect("repository identity");
+    let canonical_git_dir = identity.to_str().expect("utf-8 identity path").to_string();
+    LocalClone { root, worktree, canonical_git_dir, display_name: name.to_string() }
+}
+
+fn linked_worktree_identity(clone: &LocalClone, name: &str) -> String {
+    let path = clone.root.path().join(name);
+    let repository = git2::Repository::open(&clone.worktree).expect("git repository reopened");
+    repository.worktree(name, &path, None).expect("linked worktree added");
+    let worktree_path = path.to_str().expect("utf-8 worktree path");
+    git_engine::repository_identity(worktree_path)
+        .expect("worktree repository identity")
+        .to_str()
+        .expect("utf-8 identity path")
+        .to_string()
+}
+
+async fn seed_provider_account(store: &SqlStore, host: &str, remote_account_id: &str) -> RecordId {
+    let id = RecordId::generate().expect("record id");
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: id.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: provider_host(host),
+            remote_account_id: remote_account_id.to_string(),
+            credential_reference: credential(remote_account_id),
+        })
+        .await
+        .expect("provider account seeded");
+    id
+}
+
+// see NGG-344: C2 - remote_repository_id carries the provider numeric id and
+// full_path carries owner/name, exactly as the production cache writes them.
+fn cached_provider_repository(
+    provider_account_id: RecordId,
+    remote_number: u64,
+    full_path: &str,
+) -> ProviderRepositoryRecord {
+    let remote_id = identity::RemoteRepositoryId::from_number(remote_number);
+    ProviderRepositoryRecord {
+        id: RecordId::generate().expect("record id"),
+        provider_account_id,
+        remote_repository_id: remote_id.as_str().to_string(),
+        display_name: full_path.to_string(),
+        full_path: full_path.to_string(),
+    }
+}
+
+async fn cache_provider_repository(
+    store: &SqlStore,
+    provider_account_id: RecordId,
+    remote_number: u64,
+    full_path: &str,
+) {
+    store
+        .upsert_provider_repository(cached_provider_repository(
+            provider_account_id,
+            remote_number,
+            full_path,
+        ))
+        .await
+        .expect("provider repository cached");
+}
+
+async fn register_through_pull_request_cache(
+    store: &SqlStore,
+    scope: &identity::AccountScope,
+    remote_number: u64,
+    full_path: &str,
+) -> store::RegisteredPullRequestCache {
+    let host = account_git_host(scope).expect("derived provider host");
+    let remote_id = identity::RemoteRepositoryId::from_number(remote_number);
+    store
+        .register_pull_request_cache(store::PullRequestCacheRegistration {
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host,
+            remote_account_id: scope.account().as_str().to_string(),
+            credential_reference: credential(scope.account().as_str()),
+            remote_repository_id: remote_id.as_str().to_string(),
+            display_name: full_path.to_string(),
+            full_path: full_path.to_string(),
+        })
+        .await
+        .expect("pull request cache registered")
+}
+
+fn discovery_at(
+    canonical_git_dir: &str,
+    display_name: &str,
+    identities: Vec<(&str, &str)>,
+) -> RepositoryLinkDiscovery {
+    RepositoryLinkDiscovery {
+        canonical_git_dir: canonical_git_dir.to_string(),
+        display_name: display_name.to_string(),
+        identities: identities
+            .into_iter()
+            .map(|(host, full_path)| RemoteRepositoryIdentitySnapshot {
+                host: host.to_string(),
+                full_path: full_path.to_string(),
+            })
+            .collect(),
+        failures: Vec::new(),
+    }
+}
+
+fn discovery_for(clone: &LocalClone, identities: Vec<(&str, &str)>) -> RepositoryLinkDiscovery {
+    discovery_at(&clone.canonical_git_dir, &clone.display_name, identities)
+}
+
+#[tokio::test]
+async fn resolve_forward_link_matches_single_connected_account_and_persists() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let account_id = seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.host, GITHUB_HOST);
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+
+    let local_directory =
+        store::LocalDirectoryPath::parse(&clone.canonical_git_dir).expect("canonical git dir");
+    let persisted = store
+        .find_repository_by_canonical_git_dir(local_directory)
+        .await
+        .expect("repository lookup")
+        .expect("repository row persisted by forward resolution");
+    assert_eq!(persisted.canonical_git_dir.as_str(), clone.canonical_git_dir);
+}
+
+// see NGG-344: M5 containment - a single candidate with no cached
+// provider-repository row must refuse, not silently trust the folding.
+#[tokio::test]
+async fn resolve_forward_link_with_single_uncached_candidate_is_unverified() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    seed_provider_account(&store, GITHUB_HOST, "1001").await;
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Unverified { repository } => {
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected Unverified, got {other:?}"),
+    }
+
+    let local_directory =
+        store::LocalDirectoryPath::parse(&clone.canonical_git_dir).expect("canonical git dir");
+    let persisted = store
+        .find_repository_by_canonical_git_dir(local_directory)
+        .await
+        .expect("repository lookup");
+    assert!(persisted.is_none(), "an unverified resolution must not persist a link");
+}
+
+// see NGG-347: M2 containment - a folded full_path from discovery must not
+// match a cache row keyed by the unfolded path; refuse instead of resolving.
+#[tokio::test]
+async fn resolve_forward_link_with_folded_full_path_mismatch_against_cache_is_unverified() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let account_id = seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, FOLDED_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Unverified { repository } => {
+            assert_eq!(repository.full_path, FOLDED_FULL_PATH);
+        }
+        other => panic!("expected Unverified, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn resolve_forward_link_with_no_remotes_reports_no_remote() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+
+    let discovery = discovery_for(&clone, vec![]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::NoRemote);
+    assert!(outcome.unrecognized_remotes.is_empty());
+    assert!(outcome.unconnected_hosts.is_empty());
+}
+
+#[tokio::test]
+async fn resolve_forward_link_with_unparseable_remotes_reports_unrecognized_remotes() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+
+    let remotes = vec![
+        git_engine::RemoteEntry {
+            name: "mirror".to_string(),
+            sanitized_url: LOCAL_MIRROR_REMOTE_URL.to_string(),
+        },
+        git_engine::RemoteEntry {
+            name: "broken".to_string(),
+            sanitized_url: UNPARSEABLE_REMOTE_URL.to_string(),
+        },
+    ];
+    let (identities, failures) = partition_remote_identities(&remotes);
+    assert!(identities.is_empty(), "no remote in this table is parseable");
+    assert_eq!(failures.len(), remotes.len(), "every remote must be reported as a failure");
+
+    let discovery = RepositoryLinkDiscovery {
+        canonical_git_dir: clone.canonical_git_dir.clone(),
+        display_name: clone.display_name.clone(),
+        identities,
+        failures,
+    };
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::UnrecognizedRemotes);
+    assert_eq!(outcome.unrecognized_remotes.len(), remotes.len());
+    let reported: Vec<&str> =
+        outcome.unrecognized_remotes.iter().map(|remote| remote.sanitized_url.as_str()).collect();
+    assert!(reported.contains(&LOCAL_MIRROR_REMOTE_URL));
+    assert!(reported.contains(&UNPARSEABLE_REMOTE_URL));
+    assert!(outcome.unrecognized_remotes.iter().all(|remote| !remote.reason.is_empty()));
+}
+
+// see NGG-344: M1 - the failure reason reaches the caller verbatim instead of
+// collapsing into a count derived by subtraction.
+#[tokio::test]
+async fn resolve_forward_link_carries_each_failure_reason_verbatim() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+
+    let remotes = vec![git_engine::RemoteEntry {
+        name: "ownerless".to_string(),
+        sanitized_url: OWNERLESS_REMOTE_URL.to_string(),
+    }];
+    let (identities, failures) = partition_remote_identities(&remotes);
+    assert!(identities.is_empty(), "an owner-less remote path must not parse");
+    assert_eq!(failures.len(), remotes.len(), "every remote must be reported as a failure");
+    assert_eq!(failures[0].reason, reported(providers::MALFORMED_REMOTE_PATH));
+
+    let discovery = RepositoryLinkDiscovery {
+        canonical_git_dir: clone.canonical_git_dir.clone(),
+        display_name: clone.display_name.clone(),
+        identities,
+        failures: failures.clone(),
+    };
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::UnrecognizedRemotes);
+    assert_eq!(outcome.unrecognized_remotes, failures);
+}
+
+// see NGG-344: M3 - one unreadable remote must not block an otherwise
+// unambiguous link; it is reported alongside the resolution instead.
+#[tokio::test]
+async fn resolve_forward_link_resolves_and_reports_when_some_remotes_fail_to_parse() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let account_id = seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+
+    let remotes = vec![
+        git_engine::RemoteEntry {
+            name: "origin".to_string(),
+            sanitized_url: format!("https://{GITHUB_HOST}/{REPO_FULL_PATH}"),
+        },
+        git_engine::RemoteEntry {
+            name: "mirror".to_string(),
+            sanitized_url: LOCAL_MIRROR_REMOTE_URL.to_string(),
+        },
+    ];
+    let (identities, failures) = partition_remote_identities(&remotes);
+    assert_eq!(identities.len(), 1, "exactly one remote should parse");
+    assert_eq!(failures.len(), 1, "exactly one remote should fail to parse");
+    assert_eq!(failures[0].sanitized_url, LOCAL_MIRROR_REMOTE_URL);
+    assert_eq!(
+        failures[0].reason,
+        reported(git_engine::UNSUPPORTED_REMOTE_SCHEME),
+        "the failure reason must be the production rejection, not a paraphrase"
+    );
+
+    let discovery = RepositoryLinkDiscovery {
+        canonical_git_dir: clone.canonical_git_dir.clone(),
+        display_name: clone.display_name.clone(),
+        identities,
+        failures,
+    };
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match &outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected Resolved despite one unreadable remote, got {other:?}"),
+    }
+    assert_eq!(
+        outcome.unrecognized_remotes.len(),
+        1,
+        "the unreadable remote must stay visible in the success path"
+    );
+    assert_eq!(outcome.unrecognized_remotes[0].sanitized_url, LOCAL_MIRROR_REMOTE_URL);
+}
+
+#[tokio::test]
+async fn resolve_forward_link_with_unconnected_host_reports_unconnected_hosts() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+
+    let discovery = discovery_for(&clone, vec![(GITLAB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::UnconnectedHost);
+    assert_eq!(outcome.unconnected_hosts, vec![GITLAB_HOST.to_string()]);
+}
+
+// see NGG-344: M4 - an unconnected host alongside a connected one must be
+// reported with the resolution, not dropped because something else matched.
+#[tokio::test]
+async fn resolve_forward_link_reports_an_unconnected_host_alongside_a_resolution() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let account_id = seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+
+    let discovery =
+        discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH), (GITLAB_HOST, OTHER_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match &outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.host, GITHUB_HOST);
+        }
+        other => panic!("expected Resolved against the connected host, got {other:?}"),
+    }
+    assert_eq!(
+        outcome.unconnected_hosts,
+        vec![GITLAB_HOST.to_string()],
+        "the unconnected host must stay visible in the success path"
+    );
+}
+
+#[tokio::test]
+async fn resolve_forward_link_with_multiple_candidates_is_ambiguous() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    seed_provider_account(&store, GITHUB_HOST, "1002").await;
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
+            assert_eq!(candidates.len(), 2);
+        }
+        other => panic!("expected Ambiguous, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn resolve_forward_link_deduplicates_identical_candidates_across_remotes() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let account_id = seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    cache_provider_repository(&store, account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+
+    let discovery =
+        discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH), (GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+}
+
+// see NGG-344: two remotes resolving to two genuinely different provider
+// repositories under one account must be Ambiguous, not deduplicated away.
+#[tokio::test]
+async fn resolve_forward_link_with_two_remotes_to_different_provider_repositories_is_ambiguous() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    seed_provider_account(&store, GITHUB_HOST, "1001").await;
+
+    let discovery =
+        discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH), (GITHUB_HOST, OTHER_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
+            assert_eq!(candidates.len(), 2);
+            let mut paths: Vec<&str> = candidates.iter().map(|c| c.full_path.as_str()).collect();
+            paths.sort_unstable();
+            assert_eq!(paths, vec![REPO_FULL_PATH, OTHER_FULL_PATH]);
+        }
+        other => panic!("expected Ambiguous, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn resolve_forward_link_uses_cached_provider_repository_to_disambiguate() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let cached_account = seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    seed_provider_account(&store, GITHUB_HOST, "1002").await;
+    cache_provider_repository(&store, cached_account.clone(), REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+        .await;
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.provider_account_id, cached_account.as_str());
+        }
+        other => panic!("expected Resolved via cache disambiguation, got {other:?}"),
+    }
+}
+
+async fn seed_known_clone(store: &SqlStore, clone: &LocalClone) {
+    let account_id = seed_provider_account(store, GITHUB_HOST, "1001").await;
+    let repository_id = RecordId::generate().expect("record id");
+    store
+        .persist_repository_provider_link(
+            RepositoryRecord {
+                id: repository_id,
+                canonical_git_dir: store::LocalDirectoryPath::parse(&clone.canonical_git_dir)
+                    .expect("canonical git dir"),
+                display_name: clone.display_name.clone(),
+                last_opened_at: BASE_TIMESTAMP,
+                pinned_rank: None,
+            },
+            cached_provider_repository(account_id, REPO_REMOTE_NUMBER, REPO_FULL_PATH),
+            BASE_TIMESTAMP,
+        )
+        .await
+        .expect("link seeded");
+}
+
+#[tokio::test]
+async fn resolve_forward_link_reports_already_linked_elsewhere() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    seed_known_clone(&store, &clone).await;
+    let account_id = store
+        .find_provider_accounts_by_host(provider_host(GITHUB_HOST))
+        .await
+        .expect("accounts lookup")
+        .remove(0)
+        .id;
+    cache_provider_repository(&store, account_id, OTHER_REPO_REMOTE_NUMBER, OTHER_FULL_PATH).await;
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, OTHER_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { repository } => {
+            assert_eq!(repository.full_path, OTHER_FULL_PATH);
+        }
+        other => panic!("expected AlreadyLinkedElsewhere, got {other:?}"),
+    }
+}
+
+// see NGG-344: M3 - a different local clone (clone B) resolving to a
+// provider repository already linked to a different local clone (clone A)
+// must be typed, not a raw store validation error.
+#[tokio::test]
+async fn resolve_forward_link_reports_provider_repository_already_linked_from_a_different_clone() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let clone_b = local_clone(CLONE_B_NAME);
+    seed_known_clone(&store, &clone).await;
+    assert_ne!(
+        clone_b.canonical_git_dir, clone.canonical_git_dir,
+        "two independent clones must not share a repository identity"
+    );
+
+    let discovery = discovery_for(&clone_b, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected ProviderRepositoryAlreadyLinked, got {other:?}"),
+    }
+
+    let clone_b_directory = store::LocalDirectoryPath::parse(&clone_b.canonical_git_dir)
+        .expect("clone b canonical git dir");
+    let persisted = store
+        .find_repository_by_canonical_git_dir(clone_b_directory)
+        .await
+        .expect("repository lookup");
+    assert!(persisted.is_none(), "a refused link must leave no repository row behind");
+}
+
+#[tokio::test]
+async fn resolve_reverse_link_finds_known_clone() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    seed_known_clone(&store, &clone).await;
+
+    let outcome =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+
+    match outcome {
+        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
+            assert_eq!(repo_path, clone.canonical_git_dir);
+        }
+        other => panic!("expected Resolved, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn resolve_reverse_link_reports_not_local_when_repository_is_uncached() {
+    let (_temp_dir, store) = setup_store().await;
+    seed_provider_account(&store, GITHUB_HOST, "1001").await;
+
+    let outcome =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+
+    assert_eq!(outcome, ReverseRepositoryLinkResolution::NotLocal);
+}
+
+#[tokio::test]
+async fn resolve_reverse_link_reports_unconnected_host_when_no_account_matches() {
+    let (_temp_dir, store) = setup_store().await;
+
+    let outcome =
+        resolve_reverse_link(&store, provider_host(GITLAB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+
+    match outcome {
+        ReverseRepositoryLinkResolution::UnconnectedHost { host } => {
+            assert_eq!(host, GITLAB_HOST);
+        }
+        other => panic!("expected UnconnectedHost, got {other:?}"),
+    }
+}
+
+// see NGG-344: C1 - the account host is derived through the production path,
+// never seeded as a literal, so an API-origin regression fails this test.
+#[tokio::test]
+async fn resolve_forward_link_matches_a_github_cloud_account_seeded_through_production_derivation()
+{
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let derived_host = account_git_host(&scope).expect("derived provider host");
+
+    let account_id = RecordId::generate().expect("record id");
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: derived_host.clone(),
+            remote_account_id: scope.account().as_str().to_string(),
+            credential_reference: credential(GITHUB_ACCOUNT_ID),
+        })
+        .await
+        .expect("provider account seeded");
+
+    let remotes = vec![git_engine::RemoteEntry {
+        name: "origin".to_string(),
+        sanitized_url: GITHUB_CLONE_URL.to_string(),
+    }];
+    let (identities, failures) = partition_remote_identities(&remotes);
+    assert_eq!(identities.len(), remotes.len(), "the clone URL must parse into one identity");
+    assert!(failures.is_empty(), "the clone URL must not be reported as unrecognized");
+    assert_eq!(
+        provider_host(&identities[0].host),
+        derived_host,
+        "the git remote host and the derived account host must be the same key"
+    );
+
+    cache_provider_repository(
+        &store,
+        account_id.clone(),
+        REPO_REMOTE_NUMBER,
+        &identities[0].full_path,
+    )
+    .await;
+
+    let full_path = identities[0].full_path.clone();
+    let discovery = RepositoryLinkDiscovery {
+        canonical_git_dir: clone.canonical_git_dir.clone(),
+        display_name: clone.display_name.clone(),
+        identities,
+        failures,
+    };
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.provider_account_id, account_id.as_str());
+            assert_eq!(repository.full_path, full_path);
+        }
+        other => panic!("expected Resolved against the derived account host, got {other:?}"),
+    }
+    assert!(outcome.unconnected_hosts.is_empty(), "the clone host must resolve to an account");
+}
+
+// see NGG-344: M3 - several cached matches narrow the ambiguity; the wider
+// unverified candidate list must not be handed back in their place.
+#[tokio::test]
+async fn resolve_forward_link_with_several_cached_matches_offers_only_the_narrowed_candidates() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let first_cached = seed_provider_account(&store, GITHUB_HOST, "1001").await;
+    let second_cached = seed_provider_account(&store, GITHUB_HOST, "1002").await;
+    seed_provider_account(&store, GITHUB_HOST, "1003").await;
+    for account in [first_cached.clone(), second_cached.clone()] {
+        cache_provider_repository(&store, account, REPO_REMOTE_NUMBER, REPO_FULL_PATH).await;
+    }
+
+    let connected = store
+        .find_provider_accounts_by_host(provider_host(GITHUB_HOST))
+        .await
+        .expect("accounts lookup");
+    assert_eq!(connected.len(), 3, "the narrowing must have a wider set to narrow from");
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
+            let mut offered: Vec<&str> =
+                candidates.iter().map(|entry| entry.provider_account_id.as_str()).collect();
+            offered.sort_unstable();
+            let mut expected = vec![first_cached.as_str(), second_cached.as_str()];
+            expected.sort_unstable();
+            assert_eq!(offered, expected, "only the cache-narrowed accounts may be offered");
+        }
+        other => panic!("expected Ambiguous over the narrowed set, got {other:?}"),
+    }
+}
+
+// see NGG-344: C2 - the row under test is written by the production cache
+// registration with a numeric remote id, never by a fixture literal.
+#[tokio::test]
+async fn resolve_links_a_provider_repository_registered_through_the_pull_request_cache() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let registered =
+        register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+            .await;
+    assert_eq!(registered.repository.full_path, REPO_FULL_PATH);
+    assert!(
+        !registered.repository.remote_repository_id.contains('/'),
+        "the cache must persist the provider numeric id, not an owner/name"
+    );
+    identity::RemoteRepositoryId::new(&registered.repository.remote_repository_id)
+        .expect("the persisted remote id must satisfy the provider contract");
+
+    let remotes = vec![git_engine::RemoteEntry {
+        name: "origin".to_string(),
+        sanitized_url: GITHUB_CLONE_URL.to_string(),
+    }];
+    let (identities, failures) = partition_remote_identities(&remotes);
+    assert_eq!(identities.len(), remotes.len(), "the clone URL must parse into one identity");
+    assert!(failures.is_empty(), "the clone URL must not be reported as unrecognized");
+    assert_eq!(
+        identities[0].full_path, REPO_FULL_PATH,
+        "the git remote and the registered repository must fold to one full path"
+    );
+
+    let discovery = RepositoryLinkDiscovery {
+        canonical_git_dir: clone.canonical_git_dir.clone(),
+        display_name: clone.display_name.clone(),
+        identities,
+        failures,
+    };
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.provider_account_id, registered.account.id.as_str());
+            assert_eq!(repository.full_path, REPO_FULL_PATH);
+        }
+        other => panic!("expected Resolved from the cache-registered row, got {other:?}"),
+    }
+
+    let reverse =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    match reverse {
+        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
+            assert_eq!(repo_path, clone.canonical_git_dir);
+        }
+        other => panic!("expected the reverse link to resolve, got {other:?}"),
+    }
+}
+
+// see NGG-344: C2 - an uncached remote must stay Unverified instead of
+// fabricating a provider repository row keyed by owner/name.
+#[tokio::test]
+async fn no_forward_resolution_persists_an_owner_name_as_a_remote_repository_id() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let registered =
+        register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+            .await;
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, OTHER_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Unverified { repository } => {
+            assert_eq!(repository.full_path, OTHER_FULL_PATH);
+        }
+        other => panic!("expected Unverified for an uncached remote, got {other:?}"),
+    }
+
+    let listing = store
+        .list_provider_repositories(registered.account.id.clone())
+        .await
+        .expect("provider repositories listed");
+    assert!(!listing.has_more, "the fixture must fit inside one page");
+    assert_eq!(
+        listing.repositories.len(),
+        1,
+        "an unverified resolution must not fabricate a provider repository row"
+    );
+    for record in &listing.repositories {
+        assert!(
+            !record.remote_repository_id.contains('/'),
+            "a persisted remote repository id must never carry an owner/name"
+        );
+        identity::RemoteRepositoryId::new(&record.remote_repository_id)
+            .expect("every persisted remote id must satisfy the provider contract");
+    }
+}
+
+// see NGG-344: G1 - both worktrees of one repository share the admitted
+// common dir, so they resolve to one repository row and one link.
+#[tokio::test]
+async fn two_worktrees_of_one_repository_resolve_to_one_repository_row_and_one_link() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let linked_worktree = linked_worktree_identity(&clone, LINKED_WORKTREE_NAME);
+    assert_eq!(
+        linked_worktree, clone.canonical_git_dir,
+        "every worktree of one repository must report the same identity"
+    );
+
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let registered =
+        register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+            .await;
+
+    let worktrees =
+        [(clone.canonical_git_dir.clone(), CLONE_NAME), (linked_worktree, LINKED_WORKTREE_NAME)];
+    assert_eq!(worktrees.len(), 2, "the test must resolve both worktrees");
+    for (canonical_git_dir, display_name) in worktrees {
+        let discovery =
+            discovery_at(&canonical_git_dir, display_name, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+        let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+        match outcome.resolution {
+            ForwardRepositoryLinkResolution::Resolved { repository } => {
+                assert_eq!(repository.full_path, REPO_FULL_PATH);
+            }
+            other => panic!("expected Resolved for every worktree, got {other:?}"),
+        }
+    }
+
+    let repositories = store.list_repositories().await.expect("repositories listed");
+    assert_eq!(repositories.len(), 1, "two worktrees must share one repository row");
+    assert_eq!(repositories[0].canonical_git_dir.as_str(), clone.canonical_git_dir);
+
+    let link = store
+        .find_repository_provider_link_by_provider_repository(registered.repository.id.clone())
+        .await
+        .expect("link lookup")
+        .expect("the registered provider repository must be linked");
+    assert_eq!(link.local_repository_id, repositories[0].id);
+}

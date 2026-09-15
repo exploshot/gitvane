@@ -21,8 +21,9 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 6] = [
+const CHOKEPOINTS: [&str; 7] = [
     "run_repository_operation",
+    "run_repository_identity_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_mutation",

@@ -67,7 +67,7 @@ pub fn provider_account() -> ProviderAccountRecord {
         id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: "github.com".to_string(),
+        host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "4711".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/ngg")
             .expect("credential reference"),
@@ -80,6 +80,7 @@ pub fn provider_repository() -> ProviderRepositoryRecord {
         provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
         remote_repository_id: "99001".to_string(),
         display_name: "exploshot/ngg".to_string(),
+        full_path: "exploshot/ngg".to_string(),
     }
 }
 
@@ -152,6 +153,24 @@ pub fn seed_chain(connection: &mut SqliteConnection, head: &CommitOid) {
     store::upsert_provider_repository(connection, &provider_repository())
         .expect("provider repository written");
     store::upsert_pull_request(connection, &pull_request(head)).expect("pull request written");
+}
+
+pub const PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH: &str =
+    "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name) \
+     VALUES ($1, $2, $3, $4)";
+
+pub fn insert_provider_repository_before_full_path(
+    connection: &mut SqliteConnection,
+    record: &ProviderRepositoryRecord,
+) -> diesel::QueryResult<usize> {
+    use diesel::prelude::*;
+
+    diesel::sql_query(PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH)
+        .bind::<diesel::sql_types::Text, _>(record.id.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.provider_account_id.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.remote_repository_id.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.display_name.as_str())
+        .execute(connection)
 }
 
 pub mod catalog {

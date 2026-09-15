@@ -13,6 +13,7 @@ pub mod pull_request_commands;
 pub mod pull_request_sync;
 pub mod remote_connections;
 pub mod remote_consent;
+pub mod repository_provider_link_commands;
 pub mod repository_watch;
 pub mod review_draft_commands;
 pub mod saved_pr_view_commands;
@@ -159,6 +160,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::open_repository,
             ipc::list_repository_grants,
             ipc::revoke_repository_grant,
+            repository_provider_link_commands::resolve_repository_provider_link,
+            repository_provider_link_commands::resolve_local_repository_for_provider_remote,
             remote_connections::register_window,
             remote_connections::connect,
             remote_connections::close_window,

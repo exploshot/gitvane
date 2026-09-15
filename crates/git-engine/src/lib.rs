@@ -55,7 +55,7 @@ pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use consequences::preview_destructive_operation;
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
-    RemoteIntent, RemoteScheme, SecretBytes,
+    RemoteIntent, RemoteScheme, SecretBytes, UNSUPPORTED_REMOTE_SCHEME,
 };
 pub use diff::{
     diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff, get_diff_file,
@@ -71,6 +71,7 @@ pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
     execute_rebase_plan, list_rebase_recoveries, parse_rebase_plan,
 };
+pub use remote_guard::is_scp_like_remote_url;
 pub use remotes::{
     fetch_remote, list_remotes, push_branch, FetchOutcome, FetchRequest, PushOutcome, PushRequest,
     RefUpdate, RemoteEntry,

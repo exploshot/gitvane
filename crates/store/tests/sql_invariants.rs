@@ -3,12 +3,15 @@ mod sql_support;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_errors::Error;
-use store::{AnchorState, RecordId, ReviewDraftState, MAX_DRAFT_COMMENTS_PER_DRAFT};
+use store::{
+    AnchorState, RecordId, RepositoryProviderLinkOutcome, ReviewDraftState,
+    MAX_DRAFT_COMMENTS_PER_DRAFT,
+};
 
 use crate::sql_support::{
-    draft_comment, open_in, repository, review_draft, saved_pr_view, scratch, seed_chain,
-    seeded_id, seeded_oid, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PULL_REQUEST_ID_SEED,
-    REVIEW_DRAFT_ID_SEED,
+    draft_comment, open_in, provider_account, provider_repository, repository, review_draft,
+    saved_pr_view, scratch, seed_chain, seeded_id, seeded_oid, BASE_TIMESTAMP,
+    DRAFT_COMMENT_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";
@@ -32,6 +35,7 @@ const ONE_ROW: usize = 1;
 const TWO_ROWS: usize = 2;
 const BROKEN_VIEW_SORT_ORDER: i32 = 1;
 const RECORD_ID_HEX_WIDTH: usize = 32;
+const NEGATIVE_LINK_TIMESTAMP: i64 = -1;
 
 fn indexed_id(index: usize) -> RecordId {
     RecordId::parse(&format!("{index:0width$x}", index = index, width = RECORD_ID_HEX_WIDTH))
@@ -364,4 +368,51 @@ fn a_rejected_value_never_reaches_the_error_text_in_full() {
     };
     assert!(rendered.len() < MAX_RENDERED_ERROR_CHARS, "rendered {} chars", rendered.len());
     assert!(!rendered.contains(overlong.as_str()));
+}
+
+// see NGG-344: the updated_at guard on RepositoryProviderLinkRecord.
+#[test]
+fn a_repository_provider_link_with_a_negative_updated_at_is_refused() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let local = repository();
+    let remote = provider_repository();
+    store::upsert_provider_account(&mut connection, &provider_account())
+        .expect("provider account written");
+
+    match store::persist_repository_provider_link(
+        &mut connection,
+        &local,
+        &remote,
+        NEGATIVE_LINK_TIMESTAMP,
+    ) {
+        Ok(accepted) => panic!("a negative link timestamp was accepted: {accepted:?}"),
+        Err(Error::Validation { reason }) => {
+            assert!(
+                reason.contains(&NEGATIVE_LINK_TIMESTAMP.to_string()),
+                "the refusal must name the rejected timestamp, got: {reason}"
+            );
+        }
+        Err(other) => panic!("a negative link timestamp produced the wrong variant: {other:?}"),
+    }
+
+    assert_eq!(
+        store::find_repository_provider_link_by_provider_repository(&mut connection, &remote.id)
+            .expect("link lookup"),
+        None,
+        "a refused link must leave no row behind"
+    );
+    assert_eq!(
+        store::find_repository(&mut connection, &local.id).expect("repository lookup"),
+        None,
+        "a refused link must roll back the repository written in the same transaction"
+    );
+
+    let accepted =
+        store::persist_repository_provider_link(&mut connection, &local, &remote, BASE_TIMESTAMP)
+            .expect("a non-negative link timestamp is accepted");
+    assert!(
+        matches!(accepted, RepositoryProviderLinkOutcome::Linked(_)),
+        "the guard must reject only the negative timestamp, got {accepted:?}"
+    );
 }

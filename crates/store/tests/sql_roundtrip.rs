@@ -98,7 +98,8 @@ fn a_provider_repository_round_trips_under_its_account() {
     let listed =
         store::list_provider_repositories(&mut connection, &seeded_id(PROVIDER_ACCOUNT_ID_SEED))
             .expect("provider repository listing");
-    assert_eq!(listed.len(), SINGLE_ROW);
+    assert!(!listed.has_more, "a single row cannot overflow the page");
+    assert_eq!(listed.repositories.len(), SINGLE_ROW);
     assert_eq!(
         store::find_provider_repository(&mut connection, &seeded_id(PROVIDER_REPOSITORY_ID_SEED))
             .expect("provider repository lookup"),

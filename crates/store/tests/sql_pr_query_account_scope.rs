@@ -34,7 +34,7 @@ fn second_account() -> ProviderAccountRecord {
         id: seeded_id(SECOND_ACCOUNT_ID_SEED),
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: SECOND_ACCOUNT_HOST.to_string(),
+        host: store::ProviderHost::parse(SECOND_ACCOUNT_HOST).expect("fixture provider host"),
         remote_account_id: SECOND_REMOTE_ACCOUNT_ID.to_string(),
         credential_reference: CredentialReference::parse(SECOND_ACCOUNT_CREDENTIAL)
             .expect("second account credential reference"),
@@ -47,6 +47,7 @@ fn second_provider_repository() -> ProviderRepositoryRecord {
         provider_account_id: seeded_id(SECOND_ACCOUNT_ID_SEED),
         remote_repository_id: SECOND_REMOTE_REPOSITORY_ID.to_string(),
         display_name: SECOND_REPOSITORY_DISPLAY_NAME.to_string(),
+        full_path: SECOND_REPOSITORY_DISPLAY_NAME.to_string(),
     }
 }
 

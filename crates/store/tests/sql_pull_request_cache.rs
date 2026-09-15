@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use shared_errors::Error;
 use store::{
     list_provider_accounts, list_provider_repositories, list_pull_request_cache_targets,
     open_app_sql_store, read_pull_request_cache, rebind_pull_request_cache_account,
@@ -28,15 +29,16 @@ fn test_registration_stable_first_repeat_and_rename_display() {
     let initial_registration = PullRequestCacheRegistration {
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: "github.com".to_string(),
+        host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "acct-100".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/first").unwrap(),
         remote_repository_id: "repo-200".to_string(),
         display_name: "org/repo-initial".to_string(),
+        full_path: "org/repo-initial".to_string(),
     };
 
     let first_result = register_pull_request_cache(&mut connection, &initial_registration).unwrap();
-    assert_eq!(first_result.account.host, "github.com");
+    assert_eq!(first_result.account.host.as_str(), "github.com");
     assert_eq!(first_result.account.remote_account_id, "acct-100");
     assert_eq!(first_result.repository.remote_repository_id, "repo-200");
     assert_eq!(first_result.repository.display_name, "org/repo-initial");
@@ -49,19 +51,24 @@ fn test_registration_stable_first_repeat_and_rename_display() {
 
     let mut rename_registration = initial_registration.clone();
     rename_registration.display_name = "org/repo-renamed".to_string();
+    rename_registration.full_path = "org/repo-renamed".to_string();
     let rename_result = register_pull_request_cache(&mut connection, &rename_registration).unwrap();
     assert_eq!(rename_result.account.id, first_result.account.id);
     assert_eq!(rename_result.repository.id, first_result.repository.id);
     assert_eq!(rename_result.repository.display_name, "org/repo-renamed");
+    assert_eq!(rename_result.repository.full_path, "org/repo-renamed");
 
     let accounts = list_provider_accounts(&mut connection).unwrap();
     let expected_accounts = 1;
     assert_eq!(accounts.len(), expected_accounts);
 
-    let repos = list_provider_repositories(&mut connection, &first_result.account.id).unwrap();
+    let listing = list_provider_repositories(&mut connection, &first_result.account.id).unwrap();
+    assert!(!listing.has_more, "one registered repository cannot overflow the page");
+    let repos = listing.repositories;
     let expected_repos = 1;
     assert_eq!(repos.len(), expected_repos);
     assert_eq!(repos[0].display_name, "org/repo-renamed");
+    assert_eq!(repos[0].full_path, "org/repo-renamed");
 }
 
 #[test]
@@ -72,11 +79,12 @@ fn test_registration_mismatch_and_induced_rollback() {
     let base_registration = PullRequestCacheRegistration {
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: "github.com".to_string(),
+        host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "acct-mismatch".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/base").unwrap(),
         remote_repository_id: "repo-mismatch".to_string(),
         display_name: "org/repo".to_string(),
+        full_path: "org/repo".to_string(),
     };
 
     let registered = register_pull_request_cache(&mut connection, &base_registration).unwrap();
@@ -107,11 +115,12 @@ fn test_registration_mismatch_and_induced_rollback() {
     let new_account_registration = PullRequestCacheRegistration {
         provider_kind: StoredProviderKind::GitLab,
         deployment: StoredDeployment::SelfHosted,
-        host: "gitlab.corp.com".to_string(),
+        host: store::ProviderHost::parse("gitlab.corp.com").expect("fixture provider host"),
         remote_account_id: "corp-42".to_string(),
         credential_reference: CredentialReference::parse("keychain:gitlab.corp.com/token").unwrap(),
         remote_repository_id: "corp-repo-99".to_string(),
         display_name: "corp/repo".to_string(),
+        full_path: "corp/repo".to_string(),
     };
 
     let induced_err = register_pull_request_cache(&mut connection, &new_account_registration);
@@ -149,7 +158,8 @@ fn test_rebind_explicit_cas_and_retained_chain() {
     assert!(stale_err.is_err());
 
     let mut wrong_host = original_account.clone();
-    wrong_host.host = "github.enterprise.com".to_string();
+    wrong_host.host =
+        store::ProviderHost::parse("github.enterprise.com").expect("fixture provider host");
     assert!(
         rebind_pull_request_cache_account(&mut connection, &wrong_host, &replacement_cred).is_err()
     );
@@ -188,6 +198,7 @@ fn test_rebind_explicit_cas_and_retained_chain() {
         credential_reference: replacement_cred.clone(),
         remote_repository_id: original_repo.remote_repository_id.clone(),
         display_name: original_repo.display_name.clone(),
+        full_path: original_repo.full_path.clone(),
     };
     let post_rebind_result =
         register_pull_request_cache(&mut connection, &registration_after_rebind).unwrap();
@@ -220,6 +231,7 @@ fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
         provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
         remote_repository_id: "empty-repo".to_string(),
         display_name: "empty/repo".to_string(),
+        full_path: "empty/repo".to_string(),
     };
     store::upsert_provider_repository(&mut connection, &empty_repo).unwrap();
 
@@ -313,7 +325,7 @@ fn test_targets_pagination_multi_scope_and_no_secrets() {
         id: acct1_id.clone(),
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: "github.com".to_string(),
+        host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "user-alpha".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/secret1").unwrap(),
     };
@@ -324,7 +336,7 @@ fn test_targets_pagination_multi_scope_and_no_secrets() {
         id: acct2_id.clone(),
         provider_kind: StoredProviderKind::GitLab,
         deployment: StoredDeployment::SelfHosted,
-        host: "gitlab.local".to_string(),
+        host: store::ProviderHost::parse("gitlab.local").expect("fixture provider host"),
         remote_account_id: "user-beta".to_string(),
         credential_reference: CredentialReference::parse("keychain:gitlab.local/secret2").unwrap(),
     };
@@ -339,12 +351,14 @@ fn test_targets_pagination_multi_scope_and_no_secrets() {
                 let repo_id = RecordId::generate().expect("record id");
                 let remote_id = format!("remote-repo-{i}");
                 let display = format!("repo/item-{i}");
+                let full_path = display.clone();
                 diesel::insert_into(repo_dsl::provider_repository)
                     .values((
                         repo_dsl::id.eq(repo_id),
                         repo_dsl::provider_account_id.eq(owner_id),
                         repo_dsl::remote_repository_id.eq(remote_id),
                         repo_dsl::display_name.eq(display),
+                        repo_dsl::full_path.eq(full_path),
                     ))
                     .execute(conn)?;
             }
@@ -375,7 +389,7 @@ fn test_targets_pagination_multi_scope_and_no_secrets() {
     assert_eq!(seen_ids.len(), total_targets);
 
     let sample = &page1.targets[0];
-    assert!(!sample.host.is_empty());
+    assert!(!sample.host.as_str().is_empty());
     assert!(!sample.remote_account_id.is_empty());
     assert!(!sample.remote_repository_id.is_empty());
     assert!(!sample.display_name.is_empty());
@@ -390,14 +404,15 @@ async fn test_async_sql_store_end_to_end() {
     let registration = PullRequestCacheRegistration {
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
-        host: "github.com".to_string(),
+        host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "async-user".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/async-init").unwrap(),
         remote_repository_id: "async-repo-1".to_string(),
         display_name: "async/repo".to_string(),
+        full_path: "async/repo".to_string(),
     };
     let registered = store.register_pull_request_cache(registration).await.unwrap();
-    assert_eq!(registered.account.host, "github.com");
+    assert_eq!(registered.account.host.as_str(), "github.com");
     assert_eq!(registered.repository.display_name, "async/repo");
 
     let replacement_cred = CredentialReference::parse("keychain:github.com/async-rebound").unwrap();
@@ -421,4 +436,55 @@ async fn test_async_sql_store_end_to_end() {
     assert_eq!(targets.targets.len(), 1);
     assert_eq!(targets.targets[0].provider_repository_id, registered.repository.id);
     assert!(targets.next_cursor.is_none());
+}
+
+fn assert_domain_refusal(outcome: Result<impl std::fmt::Debug, Error>, needle: &str) {
+    match outcome {
+        Ok(accepted) => panic!("the refusal was accepted: {accepted:?}"),
+        Err(Error::Validation { reason }) => {
+            assert!(reason.contains(needle), "refusal reason {reason} lacks {needle}")
+        }
+        Err(other) => panic!("the refusal produced the wrong variant: {other:?}"),
+    }
+}
+
+// see NGG-344: the cache write goes through the typed upsert, so both natural
+// keys refuse in the domain instead of surfacing a backend constraint.
+#[test]
+fn test_registration_refuses_a_full_path_owned_by_another_repository_of_the_account() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+
+    let first_registration = PullRequestCacheRegistration {
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
+        remote_account_id: "acct-full-path".to_string(),
+        credential_reference: CredentialReference::parse("keychain:github.com/full").unwrap(),
+        remote_repository_id: "repo-first".to_string(),
+        display_name: "org/shared-path".to_string(),
+        full_path: "org/shared-path".to_string(),
+    };
+    let registered = register_pull_request_cache(&mut connection, &first_registration).unwrap();
+    assert_eq!(registered.repository.full_path, "org/shared-path");
+
+    let mut colliding_registration = first_registration.clone();
+    colliding_registration.remote_repository_id = "repo-second".to_string();
+    assert_ne!(
+        colliding_registration.remote_repository_id, first_registration.remote_repository_id,
+        "the collision must come from full_path, not from the remote repository id"
+    );
+    assert_eq!(colliding_registration.full_path, first_registration.full_path);
+
+    assert_domain_refusal(
+        register_pull_request_cache(&mut connection, &colliding_registration),
+        "full path",
+    );
+
+    let listing = list_provider_repositories(&mut connection, &registered.account.id).unwrap();
+    assert!(!listing.has_more);
+    let expected_repos = 1;
+    assert_eq!(listing.repositories.len(), expected_repos, "repos: {:?}", listing.repositories);
+    assert_eq!(listing.repositories[0].id, registered.repository.id);
+    assert_eq!(listing.repositories[0].remote_repository_id, "repo-first");
 }

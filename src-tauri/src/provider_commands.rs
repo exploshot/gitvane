@@ -238,7 +238,7 @@ struct ProviderConnections {
 pub(crate) struct ConnectedAccountIdentity {
     pub(crate) provider_kind: store::StoredProviderKind,
     pub(crate) deployment: store::StoredDeployment,
-    pub(crate) host: String,
+    pub(crate) host: store::ProviderHost,
     pub(crate) remote_account_id: String,
 }
 
@@ -410,7 +410,7 @@ impl ProviderService {
         Ok(ConnectedAccountIdentity {
             provider_kind,
             deployment,
-            host: scope.instance().origin().host().to_string(),
+            host: crate::pull_request_commands::account_git_host(scope)?,
             remote_account_id: scope.account().as_str().to_string(),
         })
     }

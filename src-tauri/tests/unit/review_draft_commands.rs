@@ -34,7 +34,7 @@ const EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS: usize = 3;
 const MISMATCHED_PULL_REQUEST_NUMBER: u64 = 999;
 const MISMATCHED_REMOTE_REPOSITORY_ID: &str = "other-repository";
 const SEEDED_PROVIDER_ACCOUNT_ID: &str = "12345";
-const SEEDED_PROVIDER_ACCOUNT_HOST: &str = "api.github.com";
+const SEEDED_PROVIDER_ACCOUNT_HOST: &str = "github.com";
 const GITLAB_PROVIDER_ACCOUNT_HOST: &str = "gitlab.com";
 const MISMATCHED_CONNECTION_ACCOUNT_ID: &str = "67890";
 const MOVED_LINE_COUNT: i32 = 6;
@@ -227,7 +227,7 @@ async fn seeded_store_for_provider(
         id: account_id.clone(),
         provider_kind,
         deployment: store::StoredDeployment::Cloud,
-        host: host.to_string(),
+        host: store::ProviderHost::parse(host).expect("fixture provider host"),
         remote_account_id: SEEDED_PROVIDER_ACCOUNT_ID.to_string(),
         credential_reference: store::CredentialReference::parse(credential_reference).unwrap(),
     })
@@ -238,6 +238,7 @@ async fn seeded_store_for_provider(
         provider_account_id: account_id,
         remote_repository_id: "42".to_string(),
         display_name: "group/project".to_string(),
+        full_path: "group/project".to_string(),
     })
     .await
     .unwrap();

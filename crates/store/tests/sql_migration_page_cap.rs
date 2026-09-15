@@ -7,8 +7,9 @@ use diesel_migrations::MigrationHarness;
 use store::{sql_database_path, MIGRATIONS};
 
 use crate::sql_support::{
-    provider_account, provider_repository, repository, revert_through, scratch, seeded_id,
-    worktree, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    insert_provider_repository_before_full_path, provider_account, provider_repository, repository,
+    revert_through, scratch, seeded_id, worktree, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED,
+    PROVIDER_REPOSITORY_ID_SEED,
 };
 
 const SECOND_REPOSITORY_SEED: &str = "ee";
@@ -114,22 +115,42 @@ fn open_test_connection(directory_path: &std::path::Path) -> SqliteConnection {
     connection
 }
 
-fn seed_base_entities(connection: &mut SqliteConnection) {
+fn seed_entities_without_provider_repository(connection: &mut SqliteConnection) {
     store::upsert_repository(connection, &repository()).expect("repository");
     store::upsert_worktree(connection, &worktree()).expect("worktree");
     store::upsert_provider_account(connection, &provider_account()).expect("provider account");
+}
+
+fn seed_base_entities(connection: &mut SqliteConnection) {
+    seed_entities_without_provider_repository(connection);
     store::upsert_provider_repository(connection, &provider_repository())
         .expect("provider repository");
 }
 
-fn seed_second_provider_repository(connection: &mut SqliteConnection) {
-    let second_repo = store::ProviderRepositoryRecord {
+fn seed_base_entities_before_full_path(connection: &mut SqliteConnection) {
+    seed_entities_without_provider_repository(connection);
+    insert_provider_repository_before_full_path(connection, &provider_repository())
+        .expect("provider repository");
+}
+
+fn second_provider_repository() -> store::ProviderRepositoryRecord {
+    store::ProviderRepositoryRecord {
         id: seeded_id(SECOND_REPOSITORY_SEED),
         provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
         remote_repository_id: SECOND_REMOTE_REPO_ID.to_string(),
         display_name: SECOND_REPO_DISPLAY_NAME.to_string(),
-    };
-    store::upsert_provider_repository(connection, &second_repo).expect("second repo written");
+        full_path: SECOND_REPO_DISPLAY_NAME.to_string(),
+    }
+}
+
+fn seed_second_provider_repository(connection: &mut SqliteConnection) {
+    store::upsert_provider_repository(connection, &second_provider_repository())
+        .expect("second repo written");
+}
+
+fn seed_second_provider_repository_before_full_path(connection: &mut SqliteConnection) {
+    insert_provider_repository_before_full_path(connection, &second_provider_repository())
+        .expect("second repo written");
 }
 
 fn revert_to_migration_two_schema(connection: &mut SqliteConnection) {
@@ -244,8 +265,8 @@ fn the_upgraded_table_preserves_every_pre_existing_sync_state_row() {
     connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     revert_to_migration_two_schema(&mut connection);
 
-    seed_base_entities(&mut connection);
-    seed_second_provider_repository(&mut connection);
+    seed_base_entities_before_full_path(&mut connection);
+    seed_second_provider_repository_before_full_path(&mut connection);
 
     let first_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str().to_owned();
     let second_id = seeded_id(SECOND_REPOSITORY_SEED).as_str().to_owned();
@@ -317,7 +338,7 @@ fn the_upgrade_rewrites_the_retired_interrupted_label() {
     connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     revert_to_migration_two_schema(&mut connection);
 
-    seed_base_entities(&mut connection);
+    seed_base_entities_before_full_path(&mut connection);
 
     let repo_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str().to_owned();
 
@@ -487,7 +508,7 @@ fn the_downgraded_table_matches_the_migration_two_schema() {
     assert!(ddl_row.sql.contains(EXPECTED_MIGRATION_2_CHECK_LAST_COMPLETE));
     assert!(ddl_row.sql.contains(EXPECTED_MIGRATION_2_CHECK_FAILURE));
 
-    seed_base_entities(&mut connection);
+    seed_base_entities_before_full_path(&mut connection);
 
     let repo_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str().to_owned();
 

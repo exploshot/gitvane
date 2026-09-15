@@ -112,6 +112,12 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
     }
 }
 
+// see NGG-344: the account row is keyed by the git remote host, never the
+// API origin host, so a clone of github.com resolves to its account.
+pub fn account_git_host(scope: &identity::AccountScope) -> Result<store::ProviderHost, Error> {
+    store::ProviderHost::parse(scope.instance().web_origin().host())
+}
+
 pub(crate) async fn resolve_scope(
     store: &store::SqlStore,
     adapter: &Adapter,
@@ -126,7 +132,7 @@ pub(crate) async fn resolve_scope(
         identity::Deployment::Cloud => store::StoredDeployment::Cloud,
         identity::Deployment::SelfHosted => store::StoredDeployment::SelfHosted,
     };
-    let host = scope.instance().origin().host().to_string();
+    let host = account_git_host(scope)?;
     let remote_account_id = scope.account().as_str().to_string();
     let credential_owner = CredentialOwner::for_api(scope);
     let reference_str = credential_owner.reference()?;
@@ -140,6 +146,7 @@ pub(crate) async fn resolve_scope(
         credential_reference,
         remote_repository_id: repository.remote_id.clone(),
         display_name: repository.full_path.clone(),
+        full_path: repository.full_path.clone(),
     };
 
     let registered = store.register_pull_request_cache(registration).await?;

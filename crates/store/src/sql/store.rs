@@ -10,7 +10,8 @@ use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
+    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
@@ -21,23 +22,25 @@ use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
 use crate::sql::repositories::repository::RepositoryRepository;
+use crate::sql::repositories::repository_provider_link::RepositoryProviderLinkRepository;
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
-    SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
+    REPOSITORY_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, PullRequestSyncFailure, RecordId, ReviewDraftState,
-    StoredProviderKind,
+    AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
+    ReviewDraftState, StoredProviderKind,
 };
 
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
 const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
 const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
+const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
 const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
@@ -143,7 +146,7 @@ pub fn find_provider_account(
 pub fn find_provider_account_by_natural_key(
     connection: &mut SqliteConnection,
     provider_kind: StoredProviderKind,
-    host: &str,
+    host: &ProviderHost,
     remote_account_id: &str,
 ) -> Result<Option<ProviderAccountRecord>> {
     ProviderAccountRepository::find_by_natural_key(
@@ -171,8 +174,20 @@ pub fn upsert_provider_repository(
 pub fn list_provider_repositories(
     connection: &mut SqliteConnection,
     provider_account_id: &RecordId,
-) -> Result<Vec<ProviderRepositoryRecord>> {
+) -> Result<ProviderRepositoryListing> {
     ProviderRepositoryRepository::list_for_account(connection, provider_account_id)
+}
+
+pub fn find_provider_repository_by_full_path(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+    full_path: &str,
+) -> Result<Option<ProviderRepositoryRecord>> {
+    ProviderRepositoryRepository::find_by_account_and_full_path(
+        connection,
+        provider_account_id,
+        full_path,
+    )
 }
 
 pub fn find_provider_repository(
@@ -180,6 +195,81 @@ pub fn find_provider_repository(
     id: &RecordId,
 ) -> Result<Option<ProviderRepositoryRecord>> {
     ProviderRepositoryRepository::find(connection, id)
+}
+
+pub fn find_provider_accounts_by_host(
+    connection: &mut SqliteConnection,
+    host: &ProviderHost,
+) -> Result<Vec<ProviderAccountRecord>> {
+    ProviderAccountRepository::find_all_by_host(connection, host)
+}
+
+pub fn find_repository_provider_link_by_provider_repository(
+    connection: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+) -> Result<Option<RepositoryProviderLinkRecord>> {
+    RepositoryProviderLinkRepository::find_by_provider_repository(
+        connection,
+        provider_repository_id,
+    )
+}
+
+pub fn persist_repository_provider_link(
+    connection: &mut SqliteConnection,
+    repository: &RepositoryRecord,
+    provider_repository: &ProviderRepositoryRecord,
+    updated_at: i64,
+) -> Result<RepositoryProviderLinkOutcome> {
+    unwrap_transaction(
+        PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION,
+        REPOSITORY_PROVIDER_LINK_TABLE,
+        connection.transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
+            |connection| {
+                // see NGG-344: ownership is decided before any row is written,
+                // so a refused link leaves no repository behind.
+                let existing_link = RepositoryProviderLinkRepository::find_by_local_repository(
+                    connection,
+                    &repository.id,
+                )?;
+                let reused_link_id = match existing_link {
+                    Some(existing) if existing.provider_repository_id != provider_repository.id => {
+                        return Ok(RepositoryProviderLinkOutcome::AlreadyLinkedElsewhere(existing));
+                    }
+                    Some(existing) => Some(existing.id),
+                    None => {
+                        let provider_owner =
+                            RepositoryProviderLinkRepository::find_by_provider_repository(
+                                connection,
+                                &provider_repository.id,
+                            )?;
+                        if let Some(owner) = provider_owner {
+                            return Ok(
+                                RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
+                                    owner,
+                                ),
+                            );
+                        }
+                        None
+                    }
+                };
+
+                RepositoryRepository::upsert(connection, repository)?;
+                ProviderRepositoryRepository::upsert(connection, provider_repository)?;
+                let id = match reused_link_id {
+                    Some(existing_id) => existing_id,
+                    None => RecordId::generate()?,
+                };
+                let record = RepositoryProviderLinkRecord {
+                    id,
+                    local_repository_id: repository.id.clone(),
+                    provider_repository_id: provider_repository.id.clone(),
+                    updated_at,
+                };
+                RepositoryProviderLinkRepository::upsert(connection, &record)?;
+                Ok(RepositoryProviderLinkOutcome::Linked(record))
+            },
+        ),
+    )
 }
 
 pub fn upsert_pull_request(

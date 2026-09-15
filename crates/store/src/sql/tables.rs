@@ -6,18 +6,20 @@ pub const PROVIDER_ACCOUNT_TABLE: &str = "provider_account";
 pub const PROVIDER_REPOSITORY_TABLE: &str = "provider_repository";
 pub const REPOSITORY_PROVIDER_LINK_TABLE: &str = "repository_provider_link";
 pub const PULL_REQUEST_TABLE: &str = "pull_request";
+pub const PULL_REQUEST_REVIEWER_TABLE: &str = "pull_request_reviewer";
 pub const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
 pub const DRAFT_COMMENT_TABLE: &str = "draft_comment";
 pub const SAVED_PR_VIEW_TABLE: &str = "saved_pr_view";
 pub const SAVED_PR_VIEW_PRESET_SEED_TABLE: &str = "saved_pr_view_preset_seed";
-pub const SQL_TABLE_NAMES: [&str; 11] = [
+pub const SQL_TABLE_NAMES: [&str; 12] = [
     REPOSITORY_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
     PROVIDER_REPOSITORY_TABLE,
     REPOSITORY_PROVIDER_LINK_TABLE,
     PULL_REQUEST_TABLE,
+    PULL_REQUEST_REVIEWER_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE,
     REVIEW_DRAFT_TABLE,
     DRAFT_COMMENT_TABLE,

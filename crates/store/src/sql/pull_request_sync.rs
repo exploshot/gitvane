@@ -8,9 +8,13 @@ use crate::sql::db_models::{DbNewPullRequestSyncState, DbPullRequestSyncState};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::MAX_PULL_REQUEST_PAGE_SIZE;
 use crate::sql::records::{
-    validate_rich_pr_fields, validate_text_field, PullRequestRecord, MAX_TEXT_FIELD_BYTES,
+    validate_reviewers, validate_rich_pr_fields, validate_text_field, PullRequestRecord,
+    PullRequestReviewer, MAX_TEXT_FIELD_BYTES,
 };
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
+use crate::sql::repositories::pull_request_reviewer::{
+    PullRequestReviewerRepository, ReviewerReplacement,
+};
 use crate::sql::tables::{
     PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
 };
@@ -51,6 +55,7 @@ pub struct PullRequestObservation {
     pub labels: Option<Vec<String>>,
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
+    pub reviewers: Option<Vec<PullRequestReviewer>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +79,7 @@ pub struct PullRequestPageOutcome {
     pub inserted: usize,
     pub updated: usize,
     pub reconciliation: HeadReconciliation,
+    pub reviewer_replacement: ReviewerReplacement,
     pub state: PullRequestSyncState,
 }
 
@@ -99,6 +105,9 @@ impl PullRequestObservation {
         }
         validate_text_field(&self.remote_pull_request_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)?;
+        if let Some(reviewers) = &self.reviewers {
+            validate_reviewers(reviewers)?;
+        }
         validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)
     }
 }
@@ -303,6 +312,7 @@ pub(crate) fn ingest_page(
     let mut inserted = 0usize;
     let mut updated = 0usize;
     let mut total_reconciliation = HeadReconciliation { advanced_drafts: 0, staled_comments: 0 };
+    let mut total_reviewers = ReviewerReplacement { removed: 0, inserted: 0 };
 
     for item in &page.items {
         let existing_id: Option<RecordId> = pull_request_dsl::pull_request
@@ -341,6 +351,14 @@ pub(crate) fn ingest_page(
             &record.head_oid,
             page.observed_at,
         )?;
+
+        if let Some(reviewers) = &item.reviewers {
+            let replacement = PullRequestReviewerRepository::replace_for_pull_request(
+                conn, &record.id, reviewers,
+            )?;
+            total_reviewers.removed += replacement.removed;
+            total_reviewers.inserted += replacement.inserted;
+        }
 
         if was_inserted {
             inserted += 1;
@@ -395,6 +413,7 @@ pub(crate) fn ingest_page(
         inserted,
         updated,
         reconciliation: total_reconciliation,
+        reviewer_replacement: total_reviewers,
         state: new_state,
     })
 }

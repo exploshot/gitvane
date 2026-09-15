@@ -11,6 +11,7 @@ use crate::sql_support::{open_in, revert_through, scratch, seeded_id};
 
 const HOST_NORMALIZATION_VERSION: &str = "00000000000013";
 const CREDENTIAL: &str = "keychain:github.com/ngg";
+const ACCOUNT_LOGIN: &str = "octocat";
 const UNREPRESENTABLE_ACCOUNT_SEED: &str = "c8";
 const UNREPRESENTABLE_STORED_HOST: &str = "git hub.com";
 const UNREPRESENTABLE_REMOTE_ID: &str = "4720";
@@ -58,6 +59,7 @@ fn account_record(seed: &str, remote: &str, host: &str) -> ProviderAccountRecord
         remote_account_id: remote.to_string(),
         credential_reference: CredentialReference::parse(CREDENTIAL)
             .expect("fixture credential reference"),
+        login: Some(ACCOUNT_LOGIN.to_string()),
     }
 }
 

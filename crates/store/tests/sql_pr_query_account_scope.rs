@@ -20,6 +20,7 @@ const SECOND_REMOTE_REPOSITORY_ID: &str = "99010";
 const SECOND_ACCOUNT_HOST: &str = "github.com";
 const SECOND_REPOSITORY_DISPLAY_NAME: &str = "exploshot/second-account";
 const SECOND_ACCOUNT_CREDENTIAL: &str = "keychain:github.com/second-account";
+const SECOND_ACCOUNT_LOGIN: &str = "hubot";
 const FIRST_PR_ID_SEED: &str = "e5";
 const SECOND_PR_ID_SEED: &str = "e6";
 const FIRST_PR_NUMBER: i32 = 22;
@@ -38,6 +39,7 @@ fn second_account() -> ProviderAccountRecord {
         remote_account_id: SECOND_REMOTE_ACCOUNT_ID.to_string(),
         credential_reference: CredentialReference::parse(SECOND_ACCOUNT_CREDENTIAL)
             .expect("second account credential reference"),
+        login: Some(SECOND_ACCOUNT_LOGIN.to_string()),
     }
 }
 

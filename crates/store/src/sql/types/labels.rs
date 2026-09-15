@@ -111,3 +111,14 @@ labelled_enum!(PullRequestReviewDecision {
     ChangesRequested => "changes_requested",
     ReviewRequired => "review_required",
 });
+
+labelled_enum!(PullRequestReviewerKind { User => "user", Team => "team" });
+
+labelled_enum!(PullRequestReviewerState {
+    Requested => "requested",
+    Approved => "approved",
+    ChangesRequested => "changes_requested",
+    Commented => "commented",
+    Pending => "pending",
+    Dismissed => "dismissed",
+});

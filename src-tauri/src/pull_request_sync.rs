@@ -3,7 +3,9 @@ use std::pin::Pin;
 
 use providers::contract::{
     sync::{
-        PullRequestReviewDecision as ProviderReviewDecision, PullRequestSyncCursor,
+        PullRequestReviewDecision as ProviderReviewDecision,
+        PullRequestReviewer as ProviderReviewer, PullRequestReviewerKind as ProviderReviewerKind,
+        PullRequestReviewerState as ProviderReviewerState, PullRequestSyncCursor,
         PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState,
     },
     time::Clock,
@@ -11,9 +13,10 @@ use providers::contract::{
 use shared_errors::{Error, Result};
 use store::{
     CommitOid, PullRequestObservation, PullRequestPage,
-    PullRequestReviewDecision as StoreReviewDecision, PullRequestState, PullRequestSyncFailure,
-    PullRequestSyncScope, PullRequestSyncState as StoreSyncState, SqlStore,
-    PULL_REQUEST_SYNC_STATE_TABLE,
+    PullRequestReviewDecision as StoreReviewDecision, PullRequestReviewer as StoreReviewer,
+    PullRequestReviewerKind as StoreReviewerKind, PullRequestReviewerState as StoreReviewerState,
+    PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
+    PullRequestSyncState as StoreSyncState, SqlStore, PULL_REQUEST_SYNC_STATE_TABLE,
 };
 
 pub const MAX_SYNC_PAGE_COUNT: usize = 500;
@@ -46,6 +49,32 @@ pub fn map_review_decision(decision: ProviderReviewDecision) -> StoreReviewDecis
     }
 }
 
+pub fn map_reviewer_kind(kind: ProviderReviewerKind) -> StoreReviewerKind {
+    match kind {
+        ProviderReviewerKind::User => StoreReviewerKind::User,
+        ProviderReviewerKind::Team => StoreReviewerKind::Team,
+    }
+}
+
+pub fn map_reviewer_state(state: ProviderReviewerState) -> StoreReviewerState {
+    match state {
+        ProviderReviewerState::Requested => StoreReviewerState::Requested,
+        ProviderReviewerState::Pending => StoreReviewerState::Pending,
+        ProviderReviewerState::Commented => StoreReviewerState::Commented,
+        ProviderReviewerState::Approved => StoreReviewerState::Approved,
+        ProviderReviewerState::ChangesRequested => StoreReviewerState::ChangesRequested,
+        ProviderReviewerState::Dismissed => StoreReviewerState::Dismissed,
+    }
+}
+
+pub fn map_reviewer(reviewer: ProviderReviewer) -> StoreReviewer {
+    StoreReviewer {
+        login: reviewer.login,
+        kind: map_reviewer_kind(reviewer.kind),
+        state: map_reviewer_state(reviewer.state),
+    }
+}
+
 pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservation> {
     let number = i32::try_from(item.number)
         .map_err(|_| Error::Validation { reason: PR_NUMBER_OUT_OF_RANGE.to_owned() })?;
@@ -54,6 +83,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
     let state = map_pull_request_state(item.state);
     let review_decision = item.review_decision.map(map_review_decision);
     let labels = Some(item.labels.into_iter().map(|l| l.as_str().to_owned()).collect());
+    let reviewers = item.reviewers.map(|set| set.into_iter().map(map_reviewer).collect::<Vec<_>>());
     let provider_updated_at = Some(item.updated_at.epoch_seconds());
     let observation = PullRequestObservation {
         remote_pull_request_id: item.full_database_id.to_canonical_decimal(),
@@ -66,6 +96,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
         labels,
         review_decision,
         provider_updated_at,
+        reviewers,
     };
     observation.validated()?;
     Ok(observation)

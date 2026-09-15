@@ -121,7 +121,7 @@ impl GitHubSyncRequest {
     }
 }
 
-const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!) {
+const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
     pullRequests(first: $pageSize, states: [OPEN, MERGED, CLOSED], after: $cursor) {
@@ -137,6 +137,25 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         updatedAt
         labels(first: $labelSize) {
           nodes { name }
+          pageInfo { hasNextPage }
+        }
+        reviewRequests(first: $reviewerSize) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Bot { login }
+              ... on Mannequin { login }
+              ... on Team { slug }
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+        latestReviews(first: $reviewerSize) {
+          nodes {
+            state
+            author { login }
+          }
           pageInfo { hasNextPage }
         }
       }
@@ -491,6 +510,7 @@ impl ApiClient {
                 "cursor": request.cursor(),
                 "pageSize": crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
                 "labelSize": crate::contract::sync::MAX_SYNC_LABELS,
+                "reviewerSize": crate::contract::sync::MAX_SYNC_REVIEWERS,
             }
         });
         let bytes = serde_json::to_vec(&payload)

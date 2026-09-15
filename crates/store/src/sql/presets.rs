@@ -35,6 +35,7 @@ const PRESET_SORT_ORDER_STACKED: i32 = 3;
 const DEFAULT_PRESET_TIMESTAMP: i64 = 0;
 const FIND_OPERATION: &str = "saved_pr_view_find";
 const PRESET_LIMIT_UNREPRESENTABLE: &str = "saved view list limit is unrepresentable as usize";
+pub const PRESET_LOGIN_ABSENT: &str = "provider account has no stored login to seed presets from";
 const HASH_PAYLOAD_PREFIX: &[u8] = b"saved_pr_view:preset:";
 const PRESET_HASH_BYTES_TAKEN: usize = 8;
 
@@ -63,7 +64,13 @@ pub enum PresetSeedOutcome {
     AlreadySeeded,
 }
 
+// see NGG-339: every identity preset names the authenticated login, never the
+// numeric remote_account_id, which no reviewer or assignee column ever holds.
 pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrViewRecord>> {
+    let login = account
+        .login
+        .clone()
+        .ok_or_else(|| Error::Validation { reason: PRESET_LOGIN_ABSENT.to_string() })?;
     let assigned_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT)?;
     let review_id = preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT)?;
     let ci_id = preset_id(&account.id, PRESET_FAILING_CI_SLOT)?;
@@ -75,7 +82,7 @@ pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrVie
         name: PRESET_ASSIGNED_TO_ME_NAME.to_string(),
         filter: PrQuery::And(vec![
             PrQuery::State(PrQueryState::Open),
-            PrQuery::Assignee(account.remote_account_id.clone()),
+            PrQuery::Assignee(login.clone()),
         ]),
         sort_order: PRESET_SORT_ORDER_ASSIGNED,
         updated_at: DEFAULT_PRESET_TIMESTAMP,
@@ -87,7 +94,7 @@ pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrVie
         name: PRESET_REVIEW_REQUESTED_NAME.to_string(),
         filter: PrQuery::And(vec![
             PrQuery::State(PrQueryState::Open),
-            PrQuery::ReviewRequested(account.remote_account_id.clone()),
+            PrQuery::ReviewRequested(login),
         ]),
         sort_order: PRESET_SORT_ORDER_REVIEW,
         updated_at: DEFAULT_PRESET_TIMESTAMP,
@@ -145,6 +152,11 @@ fn seed_default_presets_within_limit(
     conn: &mut diesel::SqliteConnection,
     account: &ProviderAccountRecord,
 ) -> Result<(DefaultPresetSeed, bool)> {
+    // see NGG-339: without a login the identity presets cannot match, so the
+    // seed defers unrecorded and retries once a reconnect stores the login.
+    if account.login.is_none() {
+        return Ok((DefaultPresetSeed { seeded: Vec::new(), skipped: Vec::new() }, true));
+    }
     let records = default_presets(account)?;
     let mut seeded = Vec::with_capacity(records.len());
     let mut skipped = Vec::new();

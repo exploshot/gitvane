@@ -28,9 +28,13 @@ const CREDENTIAL_B: &str =
     "keychain:owner-v1-fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 const ACCOUNT_A_REMOTE: &str = "12345";
 const ACCOUNT_B_REMOTE: &str = "67890";
+const ACCOUNT_LOGIN: &str = "octocat";
 const ACCOUNT_A_TITLE: &str = "account a change";
 const ACCOUNT_B_TITLE: &str = "account b change";
 const OVERFLOW_VIEW_NAME: &str = "written past the scoped bound";
+// see NGG-339: review-requested is the only default preset the schema can translate.
+const SUPPORTED_PRESET_COUNT: usize = 1;
+const UNSUPPORTED_PRESET_COUNT: usize = store::DEFAULT_PRESET_COUNT - SUPPORTED_PRESET_COUNT;
 
 struct TestClock(AtomicI64);
 
@@ -72,6 +76,7 @@ async fn register_account(
             host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
             remote_account_id: remote_account_id.to_owned(),
             credential_reference: CredentialReference::parse(credential).unwrap(),
+            login: Some(ACCOUNT_LOGIN.to_string()),
         })
         .await
         .unwrap();
@@ -171,9 +176,11 @@ async fn a_first_listing_for_an_account_seeds_the_default_presets() {
         store::DEFAULT_PRESET_COUNT,
         "the first listing must seed exactly the default preset set"
     );
-    assert!(
-        !page.rejected.is_empty(),
-        "every seeded preset uses a predicate the schema does not support yet"
+    assert_eq!(page.views.len(), SUPPORTED_PRESET_COUNT);
+    assert_eq!(
+        page.rejected.len(),
+        UNSUPPORTED_PRESET_COUNT,
+        "every seeded preset but review-requested names a predicate without a column"
     );
     for rejection in &page.rejected {
         assert_eq!(rejection.origin, SavedPrViewOrigin::Preset, "{}", rejection.name);
@@ -196,7 +203,7 @@ async fn an_edited_preset_survives_a_later_listing() {
 
     let first =
         list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
-    assert_eq!(first.rejected.len(), store::DEFAULT_PRESET_COUNT);
+    assert_eq!(first.rejected.len(), UNSUPPORTED_PRESET_COUNT);
 
     let preset_id = first.rejected[0].id.clone();
     let edited = SavedPrViewInput {
@@ -488,8 +495,8 @@ async fn a_listing_then_a_reorder_of_every_owned_view_succeeds() {
 
     let seeded =
         list_saved_pr_views_impl(&fixture.store, fixture.account_a.clone(), &clock).await.unwrap();
-    assert_eq!(seeded.views.len(), 0, "every seeded preset is rejected by the current schema");
-    assert_eq!(seeded.rejected.len(), store::DEFAULT_PRESET_COUNT);
+    assert_eq!(seeded.views.len(), SUPPORTED_PRESET_COUNT);
+    assert_eq!(seeded.rejected.len(), UNSUPPORTED_PRESET_COUNT);
 
     let custom = upsert_saved_pr_view_impl(
         &fixture.store,

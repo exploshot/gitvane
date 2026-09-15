@@ -87,6 +87,7 @@ fn observation_item(
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     }
 }
 
@@ -493,6 +494,7 @@ fn all_or_nothing_rollback_on_induced_sql_failure_and_validation() {
                 labels: None,
                 review_decision: None,
                 provider_updated_at: None,
+                reviewers: None,
             },
         ],
         next_cursor: None,
@@ -2019,6 +2021,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: Some(too_many),
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2034,6 +2037,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: Some(vec![long_label]),
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2048,6 +2052,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: Some(vec!["".to_string()]),
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2062,6 +2067,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: Some(vec!["bad\tlabel".to_string()]),
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2076,6 +2082,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: Some(vec!["dup".to_string(), "dup".to_string()]),
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2094,6 +2101,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: Some(big_labels),
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2108,6 +2116,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 
@@ -2122,6 +2131,7 @@ fn rich_fields_validation_bounds_and_stored_json_failures() {
         labels: None,
         review_decision: None,
         provider_updated_at: Some(-1),
+        reviewers: None,
     };
     assert!(matches!(obs.validated(), Err(Error::Validation { .. })));
 

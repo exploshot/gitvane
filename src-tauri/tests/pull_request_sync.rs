@@ -8,8 +8,9 @@ use ngg::pull_request_commands::{
     list_cached_pull_requests_for_scope, sync_pull_requests_with_source,
 };
 use ngg::pull_request_sync::{
-    map_observation, map_pull_request_state, partial_sync_in_progress, sync_pull_requests,
-    PullRequestPageSource, MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS,
+    map_observation, map_pull_request_state, map_reviewer_kind, map_reviewer_state,
+    partial_sync_in_progress, sync_pull_requests, PullRequestPageSource, MAX_SYNC_PAGE_COUNT,
+    PARTIAL_SYNC_STALL_BOUND_SECONDS,
 };
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -18,7 +19,8 @@ use providers::contract::{
         RepositoryIdentity, RepositoryLocator,
     },
     sync::{
-        FullDatabaseId, PullRequestLabel, PullRequestReviewDecision, PullRequestSyncCursor,
+        FullDatabaseId, PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer,
+        PullRequestReviewerKind, PullRequestReviewerState, PullRequestSyncCursor,
         PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState,
     },
     time::{Clock, SleepFuture, Sleeper, Timestamp},
@@ -38,8 +40,10 @@ use shared_errors::{Error, Result};
 use shared_types::PrSyncSummary as PrSyncSummaryDto;
 use store::{
     open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
-    PullRequestPage, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
-    PullRequestSyncStatus, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
+    PullRequestPage, PullRequestReviewerKind as StoreReviewerKind,
+    PullRequestReviewerState as StoreReviewerState, PullRequestState, PullRequestSyncFailure,
+    PullRequestSyncScope, PullRequestSyncStatus, RecordId, SqlStore, StoredDeployment,
+    StoredProviderKind,
 };
 use tempfile::TempDir;
 
@@ -47,6 +51,7 @@ const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
+const ACCOUNT_LOGIN: &str = "octocat";
 
 struct TestClock(AtomicI64);
 
@@ -344,6 +349,7 @@ fn make_test_item(id: i64, number: u32, title: &str) -> PullRequestSyncItem {
         author: Some("octocat".to_owned()),
         review_decision: Some(PullRequestReviewDecision::Approved),
         labels: vec![PullRequestLabel::new("bug").unwrap()],
+        reviewers: None,
         updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
     }
 }
@@ -363,6 +369,7 @@ async fn setup_test_store() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope) {
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "12345".to_owned(),
         credential_reference: CredentialReference::parse("keychain:github.com/test").unwrap(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
     };
     sql_store.upsert_provider_account(account_record).await.unwrap();
 
@@ -725,6 +732,84 @@ fn provider_states_map_exhaustively_onto_store_states() {
     }
 }
 
+fn provider_enum_variant_count(name: &str) -> usize {
+    let source = include_str!("../../crates/providers/src/contract/sync.rs");
+    let parsed = syn::parse_file(source).expect("valid providers contract sync source");
+    parsed
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == name => Some(item.variants.len()),
+            _ => None,
+        })
+        .expect("the named provider enum exists")
+}
+
+#[test]
+fn provider_reviewer_kinds_map_exhaustively_onto_store_kinds() {
+    let variants = [
+        (PullRequestReviewerKind::User, StoreReviewerKind::User),
+        (PullRequestReviewerKind::Team, StoreReviewerKind::Team),
+    ];
+    let population = variants.len();
+    assert_eq!(population, provider_enum_variant_count("PullRequestReviewerKind"));
+    for (provider_kind, expected) in variants {
+        assert_eq!(map_reviewer_kind(provider_kind), expected);
+    }
+}
+
+#[test]
+fn provider_reviewer_states_map_exhaustively_onto_store_states() {
+    let variants = [
+        (PullRequestReviewerState::Requested, StoreReviewerState::Requested),
+        (PullRequestReviewerState::Pending, StoreReviewerState::Pending),
+        (PullRequestReviewerState::Commented, StoreReviewerState::Commented),
+        (PullRequestReviewerState::Approved, StoreReviewerState::Approved),
+        (PullRequestReviewerState::ChangesRequested, StoreReviewerState::ChangesRequested),
+        (PullRequestReviewerState::Dismissed, StoreReviewerState::Dismissed),
+    ];
+    let population = variants.len();
+    assert_eq!(population, provider_enum_variant_count("PullRequestReviewerState"));
+    for (provider_state, expected) in variants {
+        assert_eq!(map_reviewer_state(provider_state), expected);
+    }
+}
+
+// see NGG-339: an absent reviewer set is the provider saying nothing, which the
+// store must be able to tell apart from a reported empty set.
+#[test]
+fn an_observation_carries_the_reviewer_set_the_provider_reported() {
+    let mut item = make_test_item(4_100, 41, "PR With Reviewers");
+    item.reviewers = Some(vec![
+        PullRequestReviewer::new(
+            PullRequestReviewerKind::User,
+            "octocat",
+            PullRequestReviewerState::Requested,
+        )
+        .unwrap(),
+        PullRequestReviewer::new(
+            PullRequestReviewerKind::Team,
+            "platform",
+            PullRequestReviewerState::Approved,
+        )
+        .unwrap(),
+    ]);
+
+    let observation = map_observation(item).expect("observation mapped");
+    let reviewers = observation.reviewers.expect("a reported reviewer set");
+    assert_eq!(reviewers.len(), 2);
+    assert_eq!(reviewers[0].login, "octocat");
+    assert_eq!(reviewers[0].kind, StoreReviewerKind::User);
+    assert_eq!(reviewers[0].state, StoreReviewerState::Requested);
+    assert_eq!(reviewers[1].login, "platform");
+    assert_eq!(reviewers[1].kind, StoreReviewerKind::Team);
+    assert_eq!(reviewers[1].state, StoreReviewerState::Approved);
+
+    let silent = map_observation(make_test_item(4_101, 42, "PR Without Reviewers"))
+        .expect("observation mapped");
+    assert_eq!(silent.reviewers, None);
+}
+
 #[tokio::test]
 async fn a_partial_row_inside_the_stall_bound_reads_as_in_progress() {
     let (_dir, store, scope) = setup_test_store().await;
@@ -938,6 +1023,8 @@ fn fixture_github_pr_node() -> serde_json::Value {
         "author": { "login": "developer" },
         "reviewDecision": serde_json::Value::Null,
         "updatedAt": "2026-09-06T12:00:00Z",
+        "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "labels": {
             "nodes": [{ "name": "feature" }],
             "pageInfo": { "hasNextPage": false }
@@ -956,6 +1043,8 @@ fn fixture_github_pr_node_merged() -> serde_json::Value {
         "author": { "login": "developer" },
         "reviewDecision": serde_json::Value::Null,
         "updatedAt": "2026-09-06T12:00:00Z",
+        "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "labels": {
             "nodes": [{ "name": "feature" }],
             "pageInfo": { "hasNextPage": false }

@@ -11,5 +11,7 @@ pub const MAX_DRAFT_COMMENTS_PER_DRAFT: i64 = 1_000;
 pub const MAX_PULL_REQUEST_PAGE_SIZE: usize = 100;
 pub const PULL_REQUEST_PAGE_LIMIT: usize = 100;
 pub const MAX_PULL_REQUEST_LABELS: usize = 100;
+pub const MAX_PULL_REQUEST_REVIEWERS: usize = 100;
+pub const PULL_REQUEST_REVIEWER_LIST_LIMIT: i64 = 100;
 pub const MAX_LABEL_BYTES: usize = shared_types::PR_QUERY_MAX_LABEL_BYTES;
 pub const MAX_SERIALIZED_LABELS_JSON_BYTES: usize = 16_384;

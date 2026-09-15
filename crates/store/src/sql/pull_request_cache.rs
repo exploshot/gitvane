@@ -10,8 +10,8 @@ use crate::sql::error::{bounded_value, unwrap_transaction, SqlTransactionError};
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
 use crate::sql::records::{
-    validate_text_field, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    MAX_TEXT_FIELD_BYTES,
+    validate_login, validate_text_field, ProviderAccountRecord, ProviderRepositoryRecord,
+    PullRequestRecord, MAX_TEXT_FIELD_BYTES,
 };
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
@@ -40,6 +40,7 @@ pub struct PullRequestCacheRegistration {
     pub host: ProviderHost,
     pub remote_account_id: String,
     pub credential_reference: CredentialReference,
+    pub login: Option<String>,
     pub remote_repository_id: String,
     pub display_name: String,
     pub full_path: String,
@@ -51,7 +52,10 @@ impl PullRequestCacheRegistration {
         validate_text_field(&self.remote_repository_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.display_name, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.full_path, MAX_TEXT_FIELD_BYTES)?;
-        Ok(())
+        match &self.login {
+            Some(login) => validate_login(login),
+            None => Ok(()),
+        }
     }
 }
 
@@ -180,7 +184,17 @@ pub fn register_pull_request_cache(
                             ),
                         }));
                     }
-                    existing.into_record()
+                    let mut recorded = existing.into_record();
+                    // see NGG-339: backfills a row written before migration 15,
+                    // which holds no login for a reviewer filter to compare.
+                    let connected = registration.login.as_deref();
+                    if connected.is_some() && recorded.login.as_deref() != connected {
+                        diesel::update(account_dsl::provider_account.find(&recorded.id))
+                            .set(account_dsl::login.eq(connected))
+                            .execute(conn)?;
+                        recorded.login = registration.login.clone();
+                    }
+                    recorded
                 }
                 None => {
                     let new_account = ProviderAccountRecord {
@@ -190,6 +204,7 @@ pub fn register_pull_request_cache(
                         host: registration.host.clone(),
                         remote_account_id: registration.remote_account_id.clone(),
                         credential_reference: registration.credential_reference.clone(),
+                        login: registration.login.clone(),
                     };
                     diesel::insert_into(account_dsl::provider_account)
                         .values(DbNewProviderAccount::from_record(&new_account))

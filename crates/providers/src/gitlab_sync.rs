@@ -8,9 +8,10 @@ use crate::contract::{
     capability::CapabilityOutcome,
     identity::{ProviderInstance, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
     sync::{
-        bounded_title, checked_labels, checked_pr_number, FullDatabaseId, PullRequestLabel,
-        PullRequestReviewDecision, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
-        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS,
+        bounded_title, checked_labels, checked_pr_number, checked_reviewers, FullDatabaseId,
+        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
+        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
     },
     time::{Timestamp, MIN_EPOCH_SECONDS},
 };
@@ -189,6 +190,7 @@ fn parse_gitlab_item(
         }
         Some(_) => return Err(wire::rejected("labels")),
     };
+    let reviewers = parse_gitlab_reviewers(value)?;
     let updated_at = Timestamp::from_field(value, "updated_at")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updated_at"));
@@ -203,6 +205,31 @@ fn parse_gitlab_item(
         author,
         review_decision,
         labels,
+        reviewers,
         updated_at,
     })
+}
+
+// see NGG-339: GitLab reports only the requested set, never a per-reviewer
+// verdict, and has no team-request shape; an absent field stays absent.
+fn parse_gitlab_reviewers(value: &Value) -> Result<Option<Vec<PullRequestReviewer>>> {
+    let nodes = match value.get("reviewers") {
+        None => return Ok(None),
+        Some(Value::Null) => return Ok(Some(Vec::new())),
+        Some(Value::Array(nodes)) => nodes,
+        Some(_) => return Err(wire::rejected("reviewers")),
+    };
+    if nodes.len() > MAX_SYNC_REVIEWERS {
+        return Err(wire::rejected("reviewers"));
+    }
+    let mut parsed = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let login = wire::text(node, "username")?;
+        parsed.push(PullRequestReviewer::new(
+            PullRequestReviewerKind::User,
+            &login,
+            PullRequestReviewerState::Requested,
+        )?);
+    }
+    Ok(Some(checked_reviewers(parsed)?))
 }

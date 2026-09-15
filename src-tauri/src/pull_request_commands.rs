@@ -20,7 +20,7 @@ use shared_types::pull_request_ipc::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::provider_commands::{repository_identity, Adapter, Connection, ProviderService};
+use crate::provider_commands::{connected_login, repository_identity, Connection, ProviderService};
 use crate::pull_request_sync::{self, PullRequestPageSource};
 
 const _: () =
@@ -120,10 +120,10 @@ pub fn account_git_host(scope: &identity::AccountScope) -> Result<store::Provide
 
 pub(crate) async fn resolve_scope(
     store: &store::SqlStore,
-    adapter: &Adapter,
+    connection: &Connection,
     repository: &ProviderRepository,
 ) -> Result<store::PullRequestSyncScope, Error> {
-    let scope = adapter.scope();
+    let scope = connection.adapter.scope();
     let provider_kind = match scope.instance().kind() {
         identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
         identity::ProviderKind::GitLab => store::StoredProviderKind::GitLab,
@@ -144,6 +144,7 @@ pub(crate) async fn resolve_scope(
         host,
         remote_account_id,
         credential_reference,
+        login: connected_login(&connection.account),
         remote_repository_id: repository.remote_id.clone(),
         display_name: repository.full_path.clone(),
         full_path: repository.full_path.clone(),
@@ -325,7 +326,7 @@ pub async fn sync_pull_requests_for_connection(
     if !connection.adapter.capabilities().supports(Capability::ChangeRequestSync) {
         return Ok(PrSyncSummary::Unsupported);
     }
-    let scope = resolve_scope(store, &connection.adapter, &repository).await?;
+    let scope = resolve_scope(store, &connection, &repository).await?;
     let source = ProviderPullRequestPageSource::new(connection, identity);
     sync_pull_requests_with_source(store, &scope, &source, clock).await
 }
@@ -374,7 +375,7 @@ pub async fn list_cached_pull_requests_for_connection(
 ) -> Result<PrPageResponse, Error> {
     validate_page_bounds(page, limit)?;
     let _ = repository_identity(&connection.adapter, &repository)?;
-    let scope = resolve_scope(store, &connection.adapter, &repository).await?;
+    let scope = resolve_scope(store, connection, &repository).await?;
     let provider_account_id = scope.provider_account_id.as_str().to_string();
     let snapshot = store.read_pull_request_cache(scope, None).await?;
     let now = clock.unix_seconds()?;

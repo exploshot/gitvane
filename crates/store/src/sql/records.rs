@@ -1,12 +1,14 @@
 use shared_errors::{Error, Result};
 
 use crate::sql::limits::{
-    MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS, MAX_SERIALIZED_LABELS_JSON_BYTES,
+    MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_REVIEWERS,
+    MAX_SERIALIZED_LABELS_JSON_BYTES,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestReviewDecision, PullRequestState, RecordId, RepoRelativePath, ReviewDraftState,
-    ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
+    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
+    RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
+    StoredProviderKind, WorktreePresence,
 };
 
 pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
@@ -28,6 +30,10 @@ const DUPLICATE_LABEL: &str = "pull request label list contains duplicate";
 const TOO_MANY_LABELS: &str = "pull request label count exceeds limit";
 const OVERSIZED_LABELS_JSON: &str = "serialized labels json exceeds byte limit";
 const MALFORMED_LABELS_JSON: &str = "serialized labels json is invalid";
+const PATH_LIKE_LOGIN: &str = "provider login must not look like a path";
+const DUPLICATE_REVIEWER: &str = "pull request reviewer set contains duplicate";
+const TOO_MANY_REVIEWERS: &str = "pull request reviewer count exceeds limit";
+const LOGIN_FORBIDDEN: [char; 3] = ['/', '\\', ':'];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryRecord {
@@ -55,6 +61,7 @@ pub struct ProviderAccountRecord {
     pub host: ProviderHost,
     pub remote_account_id: String,
     pub credential_reference: CredentialReference,
+    pub login: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +109,13 @@ pub struct PullRequestRecord {
     pub labels: Option<Vec<String>>,
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PullRequestReviewer {
+    pub login: String,
+    pub kind: PullRequestReviewerKind,
+    pub state: PullRequestReviewerState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,7 +184,11 @@ impl RepositoryRecord {
 
 impl ProviderAccountRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)
+        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
+        match &self.login {
+            Some(login) => validate_login(login),
+            None => Ok(()),
+        }
     }
 }
 
@@ -281,6 +299,43 @@ impl PullRequestRecord {
         validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)?;
         validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)
     }
+}
+
+impl PullRequestReviewer {
+    pub fn validated(&self) -> Result<()> {
+        validate_login(&self.login)
+    }
+}
+
+// see NGG-339: a login is provider-supplied text that a saved filter compares
+// against pull_request_reviewer.reviewer_login, so both sides share one guard.
+pub(crate) fn validate_login(login: &str) -> Result<()> {
+    validate_text_field(login, MAX_TEXT_FIELD_BYTES)?;
+    if login.chars().any(|character| LOGIN_FORBIDDEN.contains(&character)) {
+        return Err(Error::Validation { reason: format!("{PATH_LIKE_LOGIN}: {login}") });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_reviewers(reviewers: &[PullRequestReviewer]) -> Result<()> {
+    if reviewers.len() > MAX_PULL_REQUEST_REVIEWERS {
+        return Err(Error::Validation {
+            reason: format!(
+                "{TOO_MANY_REVIEWERS}: {} exceeds {MAX_PULL_REQUEST_REVIEWERS}",
+                reviewers.len()
+            ),
+        });
+    }
+    let mut seen = std::collections::HashSet::with_capacity(reviewers.len());
+    for reviewer in reviewers {
+        reviewer.validated()?;
+        if !seen.insert((reviewer.kind, reviewer.login.as_str())) {
+            return Err(Error::Validation {
+                reason: format!("{DUPLICATE_REVIEWER}: {} {}", reviewer.kind, reviewer.login),
+            });
+        }
+    }
+    Ok(())
 }
 
 impl ReviewDraftRecord {

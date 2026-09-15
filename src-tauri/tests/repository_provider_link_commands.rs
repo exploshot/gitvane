@@ -33,6 +33,7 @@ const UNPARSEABLE_REMOTE_URL: &str = "not-a-remote-url";
 const OWNERLESS_REMOTE_URL: &str = "https://github.com/mirror.git";
 const GITHUB_CLONE_URL: &str = "git@github.com:exploshot/gitvane.git";
 const GITHUB_ACCOUNT_ID: &str = "1001";
+const ACCOUNT_LOGIN: &str = "exploshot";
 const REPO_REMOTE_NUMBER: u64 = 4_242;
 const OTHER_REPO_REMOTE_NUMBER: u64 = 4_243;
 const FIXTURE_AUTHOR: &str = "fixture";
@@ -122,6 +123,7 @@ async fn seed_provider_account(store: &SqlStore, host: &str, remote_account_id: 
             host: provider_host(host),
             remote_account_id: remote_account_id.to_string(),
             credential_reference: credential(remote_account_id),
+            login: Some(ACCOUNT_LOGIN.to_string()),
         })
         .await
         .expect("provider account seeded");
@@ -176,6 +178,7 @@ async fn register_through_pull_request_cache(
             host,
             remote_account_id: scope.account().as_str().to_string(),
             credential_reference: credential(scope.account().as_str()),
+            login: Some(ACCOUNT_LOGIN.to_string()),
             remote_repository_id: remote_id.as_str().to_string(),
             display_name: full_path.to_string(),
             full_path: full_path.to_string(),
@@ -673,6 +676,7 @@ async fn resolve_forward_link_matches_a_github_cloud_account_seeded_through_prod
             host: derived_host.clone(),
             remote_account_id: scope.account().as_str().to_string(),
             credential_reference: credential(GITHUB_ACCOUNT_ID),
+            login: Some(ACCOUNT_LOGIN.to_string()),
         })
         .await
         .expect("provider account seeded");

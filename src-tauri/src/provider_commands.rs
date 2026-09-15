@@ -234,6 +234,16 @@ struct ProviderConnections {
     unavailable: Vec<ProviderAccountUnavailable>,
 }
 
+// see NGG-339: a saved reviewer filter needs the login, and an absent one stays
+// absent rather than becoming a placeholder that could never match.
+pub(crate) fn connected_login(account: &ProviderAccount) -> Option<String> {
+    let login = account.login.trim();
+    if login.is_empty() {
+        return None;
+    }
+    Some(login.to_string())
+}
+
 // NGG-345: the identity a connected account's own credential is bound to.
 pub(crate) struct ConnectedAccountIdentity {
     pub(crate) provider_kind: store::StoredProviderKind,

@@ -7,11 +7,11 @@ use store::{
     parse_persisted_filter, preset_id, ProviderRepositoryRecord, PullRequestRecord,
     PullRequestState, RecordId, SavedViewFilter, DEFAULT_PRESET_COUNT, MAX_LABEL_BYTES,
     PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
-    PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX, PRESET_REVIEW_REQUESTED_SLOT,
-    PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT, SAVED_PR_VIEW_LIST_LIMIT,
-    SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
-    UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
-    UNSUPPORTED_REVIEW_REQUESTED,
+    PRESET_FAILING_CI_SLOT, PRESET_ID_PREFIX, PRESET_REVIEW_REQUESTED_NAME,
+    PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_SLOT, PULL_REQUEST_LIST_LIMIT,
+    SAVED_PR_VIEW_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
+    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS,
+    UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
 };
 
 use crate::sql_support::{
@@ -35,6 +35,10 @@ const HIGHER_ID_SEED: &str = "88";
 const TIED_NUMBER: i32 = 7;
 const RENAMED_PRESET_NAME: &str = "Renamed Failing CI";
 const RENAMED_PRESET_SORT_ORDER: i32 = 9;
+// see NGG-339: the review-requested preset is the only default that the schema can
+// translate; the rest still name predicates without a column.
+const SUPPORTED_PRESET_COUNT: usize = 1;
+const UNSUPPORTED_PRESET_COUNT: usize = DEFAULT_PRESET_COUNT - SUPPORTED_PRESET_COUNT;
 
 fn seed_provider(connection: &mut SqliteConnection) {
     store::upsert_provider_account(connection, &provider_account())
@@ -921,26 +925,36 @@ fn each_default_preset_reports_its_unsupported_predicate() {
     let mut connection = open_in(directory.path());
     let account = provider_account();
     store::upsert_provider_account(&mut connection, &account).expect("account");
-    store::seed_default_presets(&mut connection, &account).expect("seed presets");
+    let seeded = store::seed_default_presets(&mut connection, &account).expect("seed presets");
+    assert_eq!(seeded.seeded.len(), DEFAULT_PRESET_COUNT);
 
     let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
         .expect("loaded presets");
-    assert_eq!(loaded.views.len(), 0);
-    assert_eq!(loaded.rejected.len(), DEFAULT_PRESET_COUNT);
+    assert_eq!(loaded.views.len(), SUPPORTED_PRESET_COUNT);
+    assert_eq!(loaded.rejected.len(), UNSUPPORTED_PRESET_COUNT);
+    assert_eq!(loaded.views.len() + loaded.rejected.len(), seeded.seeded.len());
+
+    let review_id = preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT).expect("review preset");
+    let review = loaded
+        .views
+        .iter()
+        .find(|view| view.id == review_id)
+        .expect("review requested preset must load");
+    assert_eq!(review.name, PRESET_REVIEW_REQUESTED_NAME);
+    assert!(
+        !loaded.rejected.iter().any(|failure| failure.id == review_id.as_str()),
+        "review requested preset must no longer be rejected"
+    );
 
     let expected_predicates = [
         (preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("p1"), UNSUPPORTED_ASSIGNEE),
-        (
-            preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT).expect("p2"),
-            UNSUPPORTED_REVIEW_REQUESTED,
-        ),
         (preset_id(&account.id, PRESET_FAILING_CI_SLOT).expect("p3"), UNSUPPORTED_CI_STATUS),
         (
             preset_id(&account.id, PRESET_STACKED_ON_MY_BRANCHES_SLOT).expect("p4"),
             UNSUPPORTED_IS_STACKED,
         ),
     ];
-    assert_eq!(expected_predicates.len(), DEFAULT_PRESET_COUNT);
+    assert_eq!(expected_predicates.len(), UNSUPPORTED_PRESET_COUNT);
 
     for (expected_id, predicate_name) in expected_predicates {
         let failure = loaded
@@ -1211,8 +1225,8 @@ fn seeding_default_presets_is_idempotent_and_never_duplicates() {
 
     let loaded = store::load_saved_pr_views_for_account(&mut connection, &account.id)
         .expect("loaded presets");
-    assert_eq!(loaded.views.len(), 0);
-    assert_eq!(loaded.rejected.len(), DEFAULT_PRESET_COUNT);
+    assert_eq!(loaded.views.len(), SUPPORTED_PRESET_COUNT);
+    assert_eq!(loaded.rejected.len(), UNSUPPORTED_PRESET_COUNT);
 }
 
 #[test]
@@ -1425,7 +1439,8 @@ fn a_rejected_preset_reports_a_typed_defect_with_its_stored_position() {
 
     let loaded =
         store::load_saved_pr_views_owned_by_account(&mut connection, &account.id).expect("listing");
-    assert_eq!(loaded.rejected.len(), DEFAULT_PRESET_COUNT);
+    assert_eq!(loaded.views.len(), SUPPORTED_PRESET_COUNT);
+    assert_eq!(loaded.rejected.len(), UNSUPPORTED_PRESET_COUNT);
     assert!(!loaded.truncated);
 
     let assigned_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT).expect("assigned preset");
@@ -1445,7 +1460,7 @@ fn a_rejected_preset_reports_a_typed_defect_with_its_stored_position() {
         loaded.rejected.iter().map(|failure| failure.sort_order).collect();
     positions.sort_unstable();
     positions.dedup();
-    assert_eq!(positions.len(), DEFAULT_PRESET_COUNT);
+    assert_eq!(positions.len(), UNSUPPORTED_PRESET_COUNT);
 }
 
 fn owned_view_count(connection: &mut SqliteConnection, account_id: &RecordId) -> usize {

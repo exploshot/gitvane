@@ -46,6 +46,7 @@ use tempfile::TempDir;
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
+const ACCOUNT_LOGIN: &str = "octocat";
 
 struct TestClock(AtomicI64);
 
@@ -127,6 +128,7 @@ fn make_test_item(
         author: Some("octocat".to_owned()),
         review_decision: Some(PullRequestReviewDecision::Approved),
         labels: vec![PullRequestLabel::new("bug").unwrap()],
+        reviewers: None,
         updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
     }
 }
@@ -149,6 +151,7 @@ async fn setup_test_store() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope) {
             "keychain:owner-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .unwrap(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
     };
     sql_store.upsert_provider_account(account_record).await.unwrap();
 
@@ -526,6 +529,7 @@ async fn a_partial_refresh_reports_stale_with_the_last_page_timestamp() {
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -567,6 +571,7 @@ async fn a_partial_refresh_inside_the_stall_bound_reports_refresh_in_progress() 
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -613,6 +618,7 @@ async fn a_partial_refresh_exactly_at_the_stall_bound_reports_refresh_in_progres
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -655,6 +661,7 @@ async fn a_partial_refresh_past_the_stall_bound_reports_stalled_not_in_progress(
         labels: None,
         review_decision: None,
         provider_updated_at: None,
+        reviewers: None,
     };
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -776,6 +783,7 @@ async fn a_listing_over_the_store_window_sets_truncated() {
             labels: None,
             review_decision: None,
             provider_updated_at: None,
+            reviewers: None,
         })
         .collect();
     assert_eq!(all_items.len(), TOTAL_ITEMS);

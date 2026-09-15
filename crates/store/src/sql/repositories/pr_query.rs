@@ -11,14 +11,14 @@ use crate::sql::error::map_backend_error;
 use crate::sql::filter::{
     stored_pull_request_state, unsupported_predicate_error, UNSUPPORTED_ASSIGNEE,
     UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
-    UNSUPPORTED_REVIEW_REQUESTED,
 };
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::PullRequestRecord;
 use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
+use crate::sql::schema::pull_request_reviewer::dsl as pull_request_reviewer_dsl;
 use crate::sql::tables::PULL_REQUEST_TABLE;
-use crate::sql::types::RecordId;
+use crate::sql::types::{PullRequestReviewerKind, PullRequestReviewerState, RecordId};
 
 const LIST_OPERATION: &str = "pull_request_filter_list";
 const COUNT_OPERATION: &str = "pull_request_filter_count";
@@ -181,10 +181,21 @@ fn translate(query: &PrQuery) -> Result<FilterPredicate> {
             let predicate = pull_request_dsl::head_oid.eq(text.clone());
             Ok(Box::new(predicate))
         }
-        PrQuery::Assignee(_) => Err(unsupported_predicate_error(UNSUPPORTED_ASSIGNEE)),
-        PrQuery::ReviewRequested(_) => {
-            Err(unsupported_predicate_error(UNSUPPORTED_REVIEW_REQUESTED))
+        PrQuery::ReviewRequested(login) => {
+            // see NGG-339: the request must still be outstanding, or an answered
+            // review keeps reading as work the reviewer has yet to do.
+            let outstanding = pull_request_reviewer_dsl::review_state
+                .eq(PullRequestReviewerState::Requested)
+                .or(pull_request_reviewer_dsl::review_state.eq(PullRequestReviewerState::Pending));
+            let requested_of = pull_request_reviewer_dsl::pull_request_reviewer
+                .filter(pull_request_reviewer_dsl::reviewer_login.eq(login.clone()))
+                .filter(pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::User))
+                .filter(outstanding)
+                .select(pull_request_reviewer_dsl::pull_request_id);
+            let predicate = pull_request_dsl::id.eq_any(requested_of);
+            Ok(Box::new(predicate))
         }
+        PrQuery::Assignee(_) => Err(unsupported_predicate_error(UNSUPPORTED_ASSIGNEE)),
         PrQuery::CiStatus(_) => Err(unsupported_predicate_error(UNSUPPORTED_CI_STATUS)),
         PrQuery::HasConflict(_) => Err(unsupported_predicate_error(UNSUPPORTED_HAS_CONFLICT)),
         PrQuery::IsStacked(_) => Err(unsupported_predicate_error(UNSUPPORTED_IS_STACKED)),

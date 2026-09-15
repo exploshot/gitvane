@@ -21,6 +21,9 @@ use crate::sql_support::{
     PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
 };
 
+const ACCOUNT_LOGIN: &str = "octocat";
+const OTHER_LOGIN: &str = "hubot";
+
 #[test]
 fn test_registration_stable_first_repeat_and_rename_display() {
     let dir = scratch();
@@ -32,6 +35,7 @@ fn test_registration_stable_first_repeat_and_rename_display() {
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "acct-100".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/first").unwrap(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
         remote_repository_id: "repo-200".to_string(),
         display_name: "org/repo-initial".to_string(),
         full_path: "org/repo-initial".to_string(),
@@ -82,6 +86,7 @@ fn test_registration_mismatch_and_induced_rollback() {
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "acct-mismatch".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/base").unwrap(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
         remote_repository_id: "repo-mismatch".to_string(),
         display_name: "org/repo".to_string(),
         full_path: "org/repo".to_string(),
@@ -118,6 +123,7 @@ fn test_registration_mismatch_and_induced_rollback() {
         host: store::ProviderHost::parse("gitlab.corp.com").expect("fixture provider host"),
         remote_account_id: "corp-42".to_string(),
         credential_reference: CredentialReference::parse("keychain:gitlab.corp.com/token").unwrap(),
+        login: Some(OTHER_LOGIN.to_string()),
         remote_repository_id: "corp-repo-99".to_string(),
         display_name: "corp/repo".to_string(),
         full_path: "corp/repo".to_string(),
@@ -196,6 +202,7 @@ fn test_rebind_explicit_cas_and_retained_chain() {
         host: original_account.host.clone(),
         remote_account_id: original_account.remote_account_id.clone(),
         credential_reference: replacement_cred.clone(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
         remote_repository_id: original_repo.remote_repository_id.clone(),
         display_name: original_repo.display_name.clone(),
         full_path: original_repo.full_path.clone(),
@@ -328,6 +335,7 @@ fn test_targets_pagination_multi_scope_and_no_secrets() {
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "user-alpha".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/secret1").unwrap(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
     };
     store::upsert_provider_account(&mut connection, &acct1).unwrap();
 
@@ -339,6 +347,7 @@ fn test_targets_pagination_multi_scope_and_no_secrets() {
         host: store::ProviderHost::parse("gitlab.local").expect("fixture provider host"),
         remote_account_id: "user-beta".to_string(),
         credential_reference: CredentialReference::parse("keychain:gitlab.local/secret2").unwrap(),
+        login: Some(OTHER_LOGIN.to_string()),
     };
     store::upsert_provider_account(&mut connection, &acct2).unwrap();
 
@@ -407,6 +416,7 @@ async fn test_async_sql_store_end_to_end() {
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "async-user".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/async-init").unwrap(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
         remote_repository_id: "async-repo-1".to_string(),
         display_name: "async/repo".to_string(),
         full_path: "async/repo".to_string(),
@@ -461,6 +471,7 @@ fn test_registration_refuses_a_full_path_owned_by_another_repository_of_the_acco
         host: store::ProviderHost::parse("github.com").expect("fixture provider host"),
         remote_account_id: "acct-full-path".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/full").unwrap(),
+        login: Some(ACCOUNT_LOGIN.to_string()),
         remote_repository_id: "repo-first".to_string(),
         display_name: "org/shared-path".to_string(),
         full_path: "org/shared-path".to_string(),

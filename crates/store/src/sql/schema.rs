@@ -25,6 +25,7 @@ diesel::table! {
         host -> Text,
         remote_account_id -> Text,
         credential_reference -> Text,
+        login -> Nullable<Text>,
     }
 }
 
@@ -53,6 +54,15 @@ diesel::table! {
         labels_json -> Nullable<Text>,
         review_decision -> Nullable<Text>,
         provider_updated_at -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    pull_request_reviewer (pull_request_id, reviewer_kind, reviewer_login) {
+        pull_request_id -> Text,
+        reviewer_kind -> Text,
+        reviewer_login -> Text,
+        review_state -> Text,
     }
 }
 
@@ -135,6 +145,7 @@ diesel::table! {
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
 diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
+diesel::joinable!(pull_request_reviewer -> pull_request (pull_request_id));
 diesel::joinable!(pull_request_sync_state -> provider_repository (provider_repository_id));
 diesel::joinable!(repository_provider_link -> repository (local_repository_id));
 diesel::joinable!(repository_provider_link -> provider_repository (provider_repository_id));
@@ -150,6 +161,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     provider_account,
     provider_repository,
     pull_request,
+    pull_request_reviewer,
     pull_request_sync_state,
     repository,
     repository_provider_link,

@@ -5,18 +5,19 @@ use crate::sql::filter::{parse_persisted_filter, validate_supported, SavedPrView
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
     deserialize_labels, serialize_labels, DraftCommentRecord, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestRecord, RepositoryProviderLinkRecord, RepositoryRecord,
-    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkRecord,
+    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::schema::{
-    draft_comment, provider_account, provider_repository, pull_request, pull_request_sync_state,
-    repository, repository_provider_link, review_draft, saved_pr_view, worktree,
+    draft_comment, provider_account, provider_repository, pull_request, pull_request_reviewer,
+    pull_request_sync_state, repository, repository_provider_link, review_draft, saved_pr_view,
+    worktree,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
-    RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
-    StoredProviderKind, WorktreePresence,
+    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
+    PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
+    ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
 };
 
 #[derive(Debug, Queryable, Selectable, Identifiable)]
@@ -73,6 +74,7 @@ pub(crate) struct DbProviderAccount {
     pub(crate) host: ProviderHost,
     pub(crate) remote_account_id: String,
     pub(crate) credential_reference: CredentialReference,
+    pub(crate) login: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -85,6 +87,7 @@ pub(crate) struct DbNewProviderAccount {
     pub(crate) host: ProviderHost,
     pub(crate) remote_account_id: String,
     pub(crate) credential_reference: CredentialReference,
+    pub(crate) login: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable)]
@@ -165,6 +168,25 @@ pub(crate) struct DbNewPullRequest {
     pub(crate) labels_json: Option<String>,
     pub(crate) review_decision: Option<PullRequestReviewDecision>,
     pub(crate) provider_updated_at: Option<i64>,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = pull_request_reviewer)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbPullRequestReviewer {
+    pub(crate) reviewer_kind: PullRequestReviewerKind,
+    pub(crate) reviewer_login: String,
+    pub(crate) review_state: PullRequestReviewerState,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = pull_request_reviewer)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbNewPullRequestReviewer {
+    pub(crate) pull_request_id: RecordId,
+    pub(crate) reviewer_kind: PullRequestReviewerKind,
+    pub(crate) reviewer_login: String,
+    pub(crate) review_state: PullRequestReviewerState,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable)]
@@ -345,6 +367,7 @@ impl DbProviderAccount {
             host: self.host,
             remote_account_id: self.remote_account_id,
             credential_reference: self.credential_reference,
+            login: self.login,
         }
     }
 }
@@ -358,6 +381,7 @@ impl DbNewProviderAccount {
             host: record.host.clone(),
             remote_account_id: record.remote_account_id.clone(),
             credential_reference: record.credential_reference.clone(),
+            login: record.login.clone(),
         }
     }
 }
@@ -455,6 +479,29 @@ impl DbNewPullRequest {
             review_decision: record.review_decision,
             provider_updated_at: record.provider_updated_at,
         })
+    }
+}
+
+impl DbPullRequestReviewer {
+    pub(crate) fn into_record(self) -> Result<PullRequestReviewer> {
+        let record = PullRequestReviewer {
+            login: self.reviewer_login,
+            kind: self.reviewer_kind,
+            state: self.review_state,
+        };
+        record.validated()?;
+        Ok(record)
+    }
+}
+
+impl DbNewPullRequestReviewer {
+    pub(crate) fn from_record(pull_request_id: &RecordId, record: &PullRequestReviewer) -> Self {
+        Self {
+            pull_request_id: pull_request_id.clone(),
+            reviewer_kind: record.kind,
+            reviewer_login: record.login.clone(),
+            review_state: record.state,
+        }
     }
 }
 

@@ -12,8 +12,10 @@ use providers::contract::{
         RepositoryIdentity, RepositoryLocator,
     },
     sync::{
-        checked_labels, PullRequestLabel, PullRequestReviewDecision, PullRequestSyncCursor,
+        checked_labels, PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer,
+        PullRequestReviewerKind, PullRequestReviewerState, PullRequestSyncCursor,
         PullRequestSyncState, MAX_LABELS_SERIALIZED_BYTES, MAX_SYNC_CURSOR_BYTES, MAX_SYNC_LABELS,
+        MAX_SYNC_REVIEWERS,
     },
     time::{Clock, SleepFuture, Sleeper},
 };
@@ -284,6 +286,8 @@ fn make_pr_node(
         "author": author_val,
         "reviewDecision": decision,
         "updatedAt": "2026-09-12T12:00:00Z",
+        "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
         "labels": {
             "nodes": label_nodes,
             "pageInfo": { "hasNextPage": false }
@@ -431,6 +435,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(body1["variables"]["name"], "hello-world");
     assert_eq!(body1["variables"]["pageSize"], 100);
     assert_eq!(body1["variables"]["labelSize"], 100);
+    assert_eq!(body1["variables"]["reviewerSize"], 100);
     assert!(body1["variables"]["cursor"].is_null());
 
     let req_page2_gql = &requests[3];
@@ -772,6 +777,8 @@ async fn test_table_malformed_items() {
             "author": { "login": "octocat" },
             "reviewDecision": "APPROVED",
             "updatedAt": time,
+            "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+            "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
             "labels": { "nodes": [], "pageInfo": { "hasNextPage": false } }
         });
         let data = json!({
@@ -848,6 +855,8 @@ async fn test_labels_validation() {
                     "author": { "login": "octocat" },
                     "reviewDecision": "APPROVED",
                     "updatedAt": "2026-09-12T12:00:00Z",
+                    "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+                    "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
                     "labels": {
                         "nodes": [{ "name": "bug" }],
                         "pageInfo": { "hasNextPage": true }
@@ -1706,4 +1715,227 @@ async fn a_gitlab_terminal_503_after_429_exhausts_to_provider_error() {
     assert!(matches!(err, Error::Provider { .. }));
     assert!(!matches!(err, Error::RateLimited { .. }));
     transport.assert_exhausted(4);
+}
+
+fn requested_user(type_name: &str, login: &str) -> Value {
+    json!({ "requestedReviewer": { "__typename": type_name, "login": login } })
+}
+
+fn requested_team(slug: &str) -> Value {
+    json!({ "requestedReviewer": { "__typename": "Team", "slug": slug } })
+}
+
+fn submitted_review(login: Option<&str>, state: &str) -> Value {
+    json!({ "state": state, "author": login.map(|name| json!({ "login": name })) })
+}
+
+fn with_reviewer_connections(mut node: Value, requests: Vec<Value>, latest: Vec<Value>) -> Value {
+    node["reviewRequests"] = json!({ "nodes": requests, "pageInfo": { "hasNextPage": false } });
+    node["latestReviews"] = json!({ "nodes": latest, "pageInfo": { "hasNextPage": false } });
+    node
+}
+
+fn github_single_node_payload(node: Value) -> Value {
+    json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": [node],
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    })
+}
+
+async fn github_reviewers_for(node: Value) -> Result<Option<Vec<PullRequestReviewer>>> {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(github_single_node_payload(node), &[]),
+    ]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let outcome = adapter.sync_pull_requests(&repo, cursor).await;
+    transport.assert_exhausted(2);
+    let page = outcome?.into_available().expect("an available github page");
+    assert_eq!(page.items.len(), 1);
+    Ok(page.items[0].reviewers.clone())
+}
+
+// see NGG-339: an outstanding re-request must not read as the stale verdict of
+// the review it supersedes.
+#[tokio::test]
+async fn a_github_page_merges_requested_reviewers_over_submitted_review_states() {
+    let node = with_reviewer_connections(
+        make_pr_node(2001, 11, "PR With Reviewers", "OPEN", Some("author1"), None, &[]),
+        vec![
+            requested_user("User", "octocat"),
+            requested_user("Bot", "dependabot"),
+            requested_team("platform"),
+        ],
+        vec![
+            submitted_review(Some("hubot"), "APPROVED"),
+            submitted_review(Some("octocat"), "CHANGES_REQUESTED"),
+        ],
+    );
+
+    let reviewers = github_reviewers_for(node).await.expect("github reviewers").expect("a set");
+    assert_eq!(reviewers.len(), 4);
+    assert_eq!(
+        reviewers,
+        vec![
+            PullRequestReviewer::new(
+                PullRequestReviewerKind::User,
+                "dependabot",
+                PullRequestReviewerState::Requested
+            )
+            .unwrap(),
+            PullRequestReviewer::new(
+                PullRequestReviewerKind::User,
+                "hubot",
+                PullRequestReviewerState::Approved
+            )
+            .unwrap(),
+            PullRequestReviewer::new(
+                PullRequestReviewerKind::User,
+                "octocat",
+                PullRequestReviewerState::Requested
+            )
+            .unwrap(),
+            PullRequestReviewer::new(
+                PullRequestReviewerKind::Team,
+                "platform",
+                PullRequestReviewerState::Requested
+            )
+            .unwrap(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_github_review_without_an_author_contributes_no_reviewer() {
+    let node = with_reviewer_connections(
+        make_pr_node(2002, 12, "PR With A Ghost Review", "OPEN", Some("author1"), None, &[]),
+        Vec::new(),
+        vec![submitted_review(None, "COMMENTED"), submitted_review(Some("hubot"), "COMMENTED")],
+    );
+
+    let reviewers = github_reviewers_for(node).await.expect("github reviewers").expect("a set");
+    assert_eq!(reviewers.len(), 1, "only the authored review survives: {reviewers:?}");
+    assert_eq!(reviewers[0].login, "hubot");
+    assert_eq!(reviewers[0].state, PullRequestReviewerState::Commented);
+}
+
+#[tokio::test]
+async fn a_github_reviewer_of_an_unknown_type_is_rejected() {
+    let node = with_reviewer_connections(
+        make_pr_node(2003, 13, "PR With An Unknown Reviewer", "OPEN", Some("author1"), None, &[]),
+        vec![json!({
+            "requestedReviewer": { "__typename": "Enterprise", "login": "acme" }
+        })],
+        Vec::new(),
+    );
+
+    let error = github_reviewers_for(node).await.expect_err("an unknown reviewer type");
+    assert!(error.to_string().contains("requestedReviewer"), "{error}");
+}
+
+#[tokio::test]
+async fn a_github_reviewer_state_outside_the_closed_set_is_rejected() {
+    let node = with_reviewer_connections(
+        make_pr_node(2004, 14, "PR With An Unknown State", "OPEN", Some("author1"), None, &[]),
+        Vec::new(),
+        vec![submitted_review(Some("hubot"), "ESCALATED")],
+    );
+
+    let error = github_reviewers_for(node).await.expect_err("an unknown review state");
+    assert!(error.to_string().contains("latestReviews.state"), "{error}");
+}
+
+#[tokio::test]
+async fn a_truncated_github_reviewer_connection_is_rejected() {
+    let mut node =
+        make_pr_node(2005, 15, "PR With More Reviewers", "OPEN", Some("author1"), None, &[]);
+    node["reviewRequests"] = json!({
+        "nodes": [requested_user("User", "octocat")],
+        "pageInfo": { "hasNextPage": true }
+    });
+
+    let error = github_reviewers_for(node).await.expect_err("a truncated reviewer connection");
+    assert!(error.to_string().contains("reviewRequests"), "{error}");
+}
+
+async fn gitlab_reviewers_for(node: Value) -> Result<Option<Vec<PullRequestReviewer>>> {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(json!([node]), None, &[])]);
+    let clock = TestClock::new();
+    let sleeper = TestSleeper::new();
+    let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let outcome = adapter.sync_pull_requests(&repo, cursor).await;
+    transport.assert_exhausted(1);
+    let page = outcome?.into_available().expect("an available gitlab page");
+    assert_eq!(page.items.len(), 1);
+    Ok(page.items[0].reviewers.clone())
+}
+
+// see NGG-339: GitLab reports the requested set only, so every mapped reviewer
+// is a requested user and an absent field stays absent.
+#[tokio::test]
+async fn a_gitlab_merge_request_maps_its_reviewers_as_requested_users() {
+    let mut node = make_gitlab_mr_node(910, 21, 42, "MR With Reviewers", "opened", None, &[]);
+    node["reviewers"] = json!([{ "username": "octocat" }, { "username": "hubot" }]);
+
+    let reviewers = gitlab_reviewers_for(node).await.expect("gitlab reviewers").expect("a set");
+    assert_eq!(reviewers.len(), 2);
+    assert_eq!(
+        reviewers,
+        vec![
+            PullRequestReviewer::new(
+                PullRequestReviewerKind::User,
+                "octocat",
+                PullRequestReviewerState::Requested
+            )
+            .unwrap(),
+            PullRequestReviewer::new(
+                PullRequestReviewerKind::User,
+                "hubot",
+                PullRequestReviewerState::Requested
+            )
+            .unwrap(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_gitlab_merge_request_without_a_reviewers_field_reports_no_reviewer_set() {
+    let node = make_gitlab_mr_node(911, 22, 42, "MR Without Reviewers", "opened", None, &[]);
+    assert!(node.get("reviewers").is_none(), "the fixture must omit the field");
+
+    let reviewers = gitlab_reviewers_for(node).await.expect("gitlab reviewers");
+    assert_eq!(reviewers, None);
+}
+
+#[tokio::test]
+async fn a_gitlab_null_reviewers_field_reports_an_empty_set() {
+    let mut node = make_gitlab_mr_node(912, 23, 42, "MR With Null Reviewers", "opened", None, &[]);
+    node["reviewers"] = Value::Null;
+
+    let reviewers = gitlab_reviewers_for(node).await.expect("gitlab reviewers").expect("a set");
+    assert!(reviewers.is_empty(), "an explicit null must clear the set: {reviewers:?}");
+}
+
+#[tokio::test]
+async fn a_gitlab_reviewers_field_over_the_cap_is_rejected() {
+    let mut node = make_gitlab_mr_node(913, 24, 42, "MR With Too Many", "opened", None, &[]);
+    let oversized: Vec<Value> = (0..=MAX_SYNC_REVIEWERS)
+        .map(|index| json!({ "username": format!("reviewer-{index}") }))
+        .collect();
+    assert_eq!(oversized.len(), MAX_SYNC_REVIEWERS + 1);
+    node["reviewers"] = Value::Array(oversized);
+
+    let error = gitlab_reviewers_for(node).await.expect_err("an oversized reviewer set");
+    assert!(error.to_string().contains("reviewers"), "{error}");
 }

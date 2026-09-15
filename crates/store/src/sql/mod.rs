@@ -26,14 +26,14 @@ pub use filter::{
     UnsupportedPredicate, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
     SAVED_VIEW_FILTER_MAX_TEXT_BYTES, UNDECODABLE_FILTER_MESSAGE, UNSUPPORTED_ASSIGNEE,
     UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
-    UNSUPPORTED_PREDICATE_MESSAGE, UNSUPPORTED_REVIEW_REQUESTED,
+    UNSUPPORTED_PREDICATE_MESSAGE,
 };
 pub use limits::{
     DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_LABEL_BYTES,
-    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_SERIALIZED_LABELS_JSON_BYTES,
-    PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
-    PULL_REQUEST_PAGE_LIMIT, REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT,
-    SAVED_PR_VIEW_LIST_LIMIT, WORKTREE_LIST_LIMIT,
+    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
+    MAX_SERIALIZED_LABELS_JSON_BYTES, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT,
+    PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_PAGE_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
+    REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, SAVED_PR_VIEW_LIST_LIMIT, WORKTREE_LIST_LIMIT,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use open::{
@@ -43,7 +43,7 @@ pub use open::{
 pub use presets::{
     default_presets, preset_id, DefaultPresetSeed, PresetSeedOutcome, DEFAULT_PRESET_COUNT,
     PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
-    PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX,
+    PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX, PRESET_LOGIN_ABSENT,
     PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT,
 };
@@ -59,13 +59,14 @@ pub use pull_request_sync::{
 };
 pub use records::{
     validate_body_field, validate_text_field, DraftCommentRecord, ProviderAccountRecord,
-    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord,
+    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer,
     RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
     ReviewDraftRecord, StoredDraftComment, WorktreeRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES,
     MIN_LINE_NUMBER,
 };
 pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 pub use repositories::pull_request::HeadReconciliation;
+pub use repositories::pull_request_reviewer::ReviewerReplacement;
 pub use store::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,
     confirm_review_draft_submission, count_draft_comments,
@@ -76,30 +77,32 @@ pub use store::{
     find_repository, find_repository_by_canonical_git_dir,
     find_repository_provider_link_by_provider_repository, find_review_draft, find_saved_pr_view,
     find_saved_pr_view_for_account, find_worktree, ingest_pull_request_page, list_draft_comments,
-    list_provider_accounts, list_provider_repositories, list_pull_requests,
-    list_pull_requests_matching_filter, list_pull_requests_matching_filter_for_accounts,
-    list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
-    list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views,
-    load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
-    persist_repository_provider_link, relocate_draft_comment, reopen_unconfirmed_review_draft,
-    reorder_saved_pr_views, save_review_draft, seed_default_presets, seed_default_presets_once,
-    transition_review_draft_state, upsert_provider_account, upsert_provider_repository,
-    upsert_pull_request, upsert_repository, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
-    upsert_worktree,
+    list_provider_accounts, list_provider_repositories, list_pull_request_reviewers,
+    list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
+    list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
+    list_worktrees, load_saved_pr_views, load_saved_pr_views_for_account,
+    load_saved_pr_views_owned_by_account, persist_repository_provider_link, relocate_draft_comment,
+    reopen_unconfirmed_review_draft, reorder_saved_pr_views, save_review_draft,
+    seed_default_presets, seed_default_presets_once, transition_review_draft_state,
+    upsert_provider_account, upsert_provider_repository, upsert_pull_request, upsert_repository,
+    upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree,
 };
 pub use tables::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
-    REPOSITORY_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE,
-    SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, WORKTREE_TABLE,
+    PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
+    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
+    SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT,
+    SQL_TABLE_NAMES, WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
-    RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
-    StoredProviderKind, WorktreePresence, CREDENTIAL_REFERENCE_MAX_BYTES,
-    CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH,
-    MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES, RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
+    PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
+    ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
+    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
+    CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH, MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES,
+    RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 pub use worker::{
     contain_job_panic, open_app_sql_store, SqlStore, CONNECTION_CLOSED, SQL_WORKER_QUEUE_CAPACITY,

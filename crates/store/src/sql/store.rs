@@ -11,8 +11,9 @@ use crate::sql::pull_request_sync::{
 };
 use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
+    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
+    WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
 use crate::sql::repositories::pr_query::{
@@ -21,6 +22,7 @@ use crate::sql::repositories::pr_query::{
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
+use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::repositories::repository::RepositoryRepository;
 use crate::sql::repositories::repository_provider_link::RepositoryProviderLinkRepository;
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
@@ -318,6 +320,13 @@ pub fn list_pull_requests(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRecord>> {
     PullRequestRepository::list_for_provider_repository(connection, provider_repository_id)
+}
+
+pub fn list_pull_request_reviewers(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+) -> Result<Vec<PullRequestReviewer>> {
+    PullRequestReviewerRepository::list_for_pull_request(connection, pull_request_id)
 }
 
 pub fn list_pull_requests_matching_filter(

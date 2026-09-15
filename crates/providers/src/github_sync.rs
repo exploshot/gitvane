@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -7,9 +7,10 @@ use crate::contract::{
     capability::{Capability, CapabilityOutcome},
     identity::{AccountScope, Deployment, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
     sync::{
-        bounded_title, checked_labels, checked_pr_number, FullDatabaseId, PullRequestLabel,
-        PullRequestReviewDecision, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
-        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS,
+        bounded_title, checked_labels, checked_pr_number, checked_reviewers, FullDatabaseId,
+        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncItem, PullRequestSyncPage,
+        PullRequestSyncState, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
     },
     time::{Timestamp, MIN_EPOCH_SECONDS},
 };
@@ -73,6 +74,80 @@ fn required_nullable<'a>(value: &'a Value, field: &str) -> Result<Option<&'a Val
     }
 }
 
+const REQUESTED_REVIEWER_USER_TYPES: [&str; 3] = ["User", "Bot", "Mannequin"];
+const REQUESTED_REVIEWER_TEAM_TYPE: &str = "Team";
+
+fn bounded_connection_nodes<'a>(
+    value: &'a Value,
+    field: &str,
+    limit: usize,
+) -> Result<&'a Vec<Value>> {
+    let connection = required(value, field)?;
+    let page_info = required(connection, "pageInfo")?;
+    if wire::flag(page_info, "hasNextPage")? {
+        return Err(wire::rejected(field));
+    }
+    let nodes = required(connection, "nodes")?.as_array().ok_or_else(|| wire::rejected(field))?;
+    if nodes.len() > limit {
+        return Err(wire::rejected(field));
+    }
+    Ok(nodes)
+}
+
+fn parse_requested_reviewer(node: &Value) -> Result<(PullRequestReviewerKind, String)> {
+    let reviewer = required_nullable(node, "requestedReviewer")?
+        .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
+    let type_name = wire::text(reviewer, "__typename")?;
+    if REQUESTED_REVIEWER_USER_TYPES.contains(&type_name.as_str()) {
+        return Ok((PullRequestReviewerKind::User, wire::text(reviewer, "login")?));
+    }
+    if type_name == REQUESTED_REVIEWER_TEAM_TYPE {
+        return Ok((PullRequestReviewerKind::Team, wire::text(reviewer, "slug")?));
+    }
+    Err(wire::rejected("reviewRequests.requestedReviewer.__typename"))
+}
+
+fn parse_review_state(raw: &str) -> Result<PullRequestReviewerState> {
+    match raw {
+        "PENDING" => Ok(PullRequestReviewerState::Pending),
+        "COMMENTED" => Ok(PullRequestReviewerState::Commented),
+        "APPROVED" => Ok(PullRequestReviewerState::Approved),
+        "CHANGES_REQUESTED" => Ok(PullRequestReviewerState::ChangesRequested),
+        "DISMISSED" => Ok(PullRequestReviewerState::Dismissed),
+        _ => Err(wire::rejected("latestReviews.state")),
+    }
+}
+
+// see NGG-339: reviewRequests wins over latestReviews, so a re-request after a
+// submitted review reads as outstanding rather than as the stale verdict.
+fn parse_reviewers(value: &Value) -> Result<Vec<PullRequestReviewer>> {
+    let mut merged: BTreeMap<(PullRequestReviewerKind, String), PullRequestReviewerState> =
+        BTreeMap::new();
+    for node in bounded_connection_nodes(value, "latestReviews", MAX_SYNC_REVIEWERS)? {
+        let state = parse_review_state(
+            required(node, "state")?
+                .as_str()
+                .ok_or_else(|| wire::rejected("latestReviews.state"))?,
+        )?;
+        match required_nullable(node, "author")? {
+            None => (),
+            Some(author) => {
+                let login = wire::text(author, "login")?;
+                merged.insert((PullRequestReviewerKind::User, login), state);
+            }
+        }
+    }
+    for node in bounded_connection_nodes(value, "reviewRequests", MAX_SYNC_REVIEWERS)? {
+        let (kind, login) = parse_requested_reviewer(node)?;
+        merged.insert((kind, login), PullRequestReviewerState::Requested);
+    }
+    let reviewers = merged
+        .into_iter()
+        .map(|((kind, login), state)| PullRequestReviewer::new(kind, &login, state))
+        .collect::<Result<Vec<_>>>()?;
+    checked_reviewers(reviewers)
+}
+
 fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     if !value.is_object() {
         return Err(wire::rejected("pullRequests.nodes.item"));
@@ -117,6 +192,7 @@ fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         .map(|node| PullRequestLabel::new(&wire::text(node, "name")?))
         .collect::<Result<Vec<_>>>()?;
     let labels = checked_labels(labels)?;
+    let reviewers = Some(parse_reviewers(value)?);
     let updated_at = Timestamp::from_field(value, "updatedAt")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updatedAt"));
@@ -131,6 +207,7 @@ fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
         author,
         review_decision,
         labels,
+        reviewers,
         updated_at,
     })
 }

@@ -15,6 +15,8 @@ pub const MAX_LABELS_SERIALIZED_BYTES: usize = 16_384;
 pub const MAX_TITLE_BYTES: usize = 4_096;
 pub const MAX_SYNC_CURSOR_BYTES: usize = 2_048;
 pub const MAX_PULL_REQUESTS_PER_PAGE: usize = 100;
+pub const MAX_SYNC_REVIEWERS: usize = 100;
+pub const MAX_REVIEWER_LOGIN_BYTES: usize = 256;
 const MAX_FULL_DATABASE_ID_DIGITS: usize = 19;
 
 const INVALID_FULL_DATABASE_ID: &str = "pull request fullDatabaseId is invalid";
@@ -22,6 +24,8 @@ const INVALID_PR_NUMBER: &str = "pull request number is invalid";
 const INVALID_TITLE: &str = "pull request title is invalid";
 const INVALID_LABEL: &str = "pull request label is invalid";
 const INVALID_LABELS: &str = "pull request labels are invalid";
+const INVALID_REVIEWER: &str = "pull request reviewer is invalid";
+const INVALID_REVIEWERS: &str = "pull request reviewers are invalid";
 const INVALID_CURSOR: &str = "pull request sync cursor is invalid";
 const CURSOR_SCOPE_MISMATCH: &str = "pull request sync cursor does not match the current account";
 const CURSOR_REPOSITORY_MISMATCH: &str =
@@ -86,6 +90,49 @@ pub enum PullRequestReviewDecision {
     ReviewRequired,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PullRequestReviewerKind {
+    User,
+    Team,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PullRequestReviewerState {
+    Requested,
+    Pending,
+    Commented,
+    Approved,
+    ChangesRequested,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PullRequestReviewer {
+    pub kind: PullRequestReviewerKind,
+    pub login: String,
+    pub state: PullRequestReviewerState,
+}
+
+impl PullRequestReviewer {
+    pub fn new(
+        kind: PullRequestReviewerKind,
+        raw_login: &str,
+        state: PullRequestReviewerState,
+    ) -> Result<Self> {
+        let acceptable = !raw_login.is_empty()
+            && raw_login.len() <= MAX_REVIEWER_LOGIN_BYTES
+            && !raw_login.chars().any(char::is_control)
+            && !raw_login.contains('/')
+            && !raw_login.contains('\\')
+            && !raw_login.contains(':')
+            && !raw_login.contains("..");
+        if !acceptable {
+            return Err(invalid(INVALID_REVIEWER));
+        }
+        Ok(Self { kind, login: raw_login.to_owned(), state })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PullRequestLabel(String);
 
@@ -134,6 +181,19 @@ pub fn checked_labels(labels: Vec<PullRequestLabel>) -> Result<Vec<PullRequestLa
     Ok(labels)
 }
 
+pub fn checked_reviewers(reviewers: Vec<PullRequestReviewer>) -> Result<Vec<PullRequestReviewer>> {
+    if reviewers.len() > MAX_SYNC_REVIEWERS {
+        return Err(invalid(INVALID_REVIEWERS));
+    }
+    let mut seen = BTreeSet::new();
+    for reviewer in &reviewers {
+        if !seen.insert((reviewer.kind, reviewer.login.as_str())) {
+            return Err(invalid(INVALID_REVIEWERS));
+        }
+    }
+    Ok(reviewers)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSyncItem {
     pub full_database_id: FullDatabaseId,
@@ -145,6 +205,7 @@ pub struct PullRequestSyncItem {
     pub author: Option<String>,
     pub review_decision: Option<PullRequestReviewDecision>,
     pub labels: Vec<PullRequestLabel>,
+    pub reviewers: Option<Vec<PullRequestReviewer>>,
     pub updated_at: Timestamp,
 }
 

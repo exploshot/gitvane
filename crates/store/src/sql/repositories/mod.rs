@@ -4,6 +4,7 @@ pub(crate) mod preset_seed;
 pub(crate) mod provider_account;
 pub(crate) mod provider_repository;
 pub(crate) mod pull_request;
+pub(crate) mod pull_request_reviewer;
 pub(crate) mod repository;
 pub(crate) mod repository_provider_link;
 pub(crate) mod review_draft;

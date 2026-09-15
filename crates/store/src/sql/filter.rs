@@ -14,7 +14,6 @@ pub const SAVED_VIEW_FILTER_MAX_TEXT_BYTES: usize = shared_types::PR_QUERY_MAX_T
 pub const UNSUPPORTED_PREDICATE_MESSAGE: &str = "predicate not supported by the current schema";
 pub const UNDECODABLE_FILTER_MESSAGE: &str = "stored saved view filter could not be decoded";
 pub const UNSUPPORTED_ASSIGNEE: &str = "assignee";
-pub const UNSUPPORTED_REVIEW_REQUESTED: &str = "review_requested";
 pub const UNSUPPORTED_CI_STATUS: &str = "ci_status";
 pub const UNSUPPORTED_HAS_CONFLICT: &str = "has_conflict";
 pub const UNSUPPORTED_IS_STACKED: &str = "is_stacked";
@@ -51,7 +50,6 @@ pub struct SavedPrViewRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnsupportedPredicate {
     Assignee,
-    ReviewRequested,
     CiStatus,
     HasConflict,
     IsStacked,
@@ -61,7 +59,6 @@ impl UnsupportedPredicate {
     pub fn name(self) -> &'static str {
         match self {
             Self::Assignee => UNSUPPORTED_ASSIGNEE,
-            Self::ReviewRequested => UNSUPPORTED_REVIEW_REQUESTED,
             Self::CiStatus => UNSUPPORTED_CI_STATUS,
             Self::HasConflict => UNSUPPORTED_HAS_CONFLICT,
             Self::IsStacked => UNSUPPORTED_IS_STACKED,
@@ -224,9 +221,9 @@ pub fn unsupported_predicate(query: &PrQuery) -> Option<UnsupportedPredicate> {
         | PrQuery::RepoPattern(_)
         | PrQuery::RepoIdEquals(_)
         | PrQuery::TitleContains(_)
-        | PrQuery::HeadOidEquals(_) => None,
+        | PrQuery::HeadOidEquals(_)
+        | PrQuery::ReviewRequested(_) => None,
         PrQuery::Assignee(_) => Some(UnsupportedPredicate::Assignee),
-        PrQuery::ReviewRequested(_) => Some(UnsupportedPredicate::ReviewRequested),
         PrQuery::CiStatus(_) => Some(UnsupportedPredicate::CiStatus),
         PrQuery::HasConflict(_) => Some(UnsupportedPredicate::HasConflict),
         PrQuery::IsStacked(_) => Some(UnsupportedPredicate::IsStacked),

@@ -68,6 +68,7 @@ impl ProviderAccountRepository {
                 provider_account_dsl::host.eq(&record.host),
                 provider_account_dsl::remote_account_id.eq(&record.remote_account_id),
                 provider_account_dsl::credential_reference.eq(&record.credential_reference),
+                provider_account_dsl::login.eq(record.login.as_deref()),
             ))
             .execute(conn)
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;

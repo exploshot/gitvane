@@ -2,9 +2,9 @@ mod sql_support;
 
 use diesel::prelude::*;
 use store::sql_schema::{
-    draft_comment, provider_account, provider_repository, pull_request, pull_request_sync_state,
-    repository, repository_provider_link, review_draft, saved_pr_view, saved_pr_view_preset_seed,
-    worktree,
+    draft_comment, provider_account, provider_repository, pull_request, pull_request_reviewer,
+    pull_request_sync_state, repository, repository_provider_link, review_draft, saved_pr_view,
+    saved_pr_view_preset_seed, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -54,9 +54,10 @@ fn every_declared_column_survives_the_applied_migrations() {
             provider_account::host,
             provider_account::remote_account_id,
             provider_account::credential_reference,
+            provider_account::login,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String)>(&mut connection)
+        .load::<(String, String, String, String, String, String, Option<String>)>(&mut connection)
         .expect("provider account projection");
     assert!(accounts.is_empty());
     covered += 1;
@@ -228,6 +229,19 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i64)>(&mut connection)
         .expect("repository provider link projection");
     assert!(repository_provider_links.is_empty());
+    covered += 1;
+
+    let pull_request_reviewers = pull_request_reviewer::table
+        .select((
+            pull_request_reviewer::pull_request_id,
+            pull_request_reviewer::reviewer_kind,
+            pull_request_reviewer::reviewer_login,
+            pull_request_reviewer::review_state,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String)>(&mut connection)
+        .expect("pull request reviewer projection");
+    assert!(pull_request_reviewers.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

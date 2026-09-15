@@ -21,6 +21,7 @@ pub const PULL_REQUEST_ID_SEED: &str = "e5";
 pub const REVIEW_DRAFT_ID_SEED: &str = "f6";
 pub const DRAFT_COMMENT_ID_SEED: &str = "07";
 pub const SAVED_VIEW_ID_SEED: &str = "18";
+pub const PROVIDER_ACCOUNT_LOGIN: &str = "octocat";
 pub const BASE_TIMESTAMP: i64 = 1_700_000_000;
 
 pub fn scratch() -> TempDir {
@@ -71,6 +72,7 @@ pub fn provider_account() -> ProviderAccountRecord {
         remote_account_id: "4711".to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/ngg")
             .expect("credential reference"),
+        login: Some(PROVIDER_ACCOUNT_LOGIN.to_string()),
     }
 }
 

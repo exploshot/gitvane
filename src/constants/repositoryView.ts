@@ -1,5 +1,6 @@
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { REBASE_COPY } from '@/constants/rebase'
+import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import type { IconName } from '@/constants/shell'
 import type { DiffLineOrigin } from '@/types/generated/bindings'
 
@@ -101,6 +102,7 @@ export const REPOSITORY_SURFACES = [
   { id: 'rebase', label: REBASE_COPY.heading, icon: 'branch' },
   { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
   { id: 'compare', label: 'Compare revisions', icon: 'file' },
+  { id: 'pullRequests', label: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, icon: 'pullRequests' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 
 export type RepositorySurface = typeof REPOSITORY_SURFACES[number]['id']

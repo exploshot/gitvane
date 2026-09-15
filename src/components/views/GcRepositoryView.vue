@@ -22,6 +22,7 @@ import GcConflictResolutionPanel from '@/components/organisms/GcConflictResoluti
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
@@ -760,6 +761,7 @@ watch(tab, async value => {
         </div>
         <GcDiffViewer :fixed-target="activeStashPreview !== null" />
       </div>
+      <GcRepositoryPullRequestsPanel v-else-if="surface === 'pullRequests'" :repo-path="repoPath" />
       <GcConflictResolutionPanel v-else :repo-path="repoPath" :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
     </div>
   </div>

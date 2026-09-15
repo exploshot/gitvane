@@ -9,6 +9,14 @@ const sources = import.meta.glob<string>(['/src/components/**/*.vue', '/src/App.
   query: '?raw', import: 'default', eager: true,
 })
 
+const TEMPLATE_ELEMENT_NODE_TYPE = 1
+
+interface TemplateAstNode {
+  readonly type: number
+  readonly tag?: string
+  readonly children?: readonly TemplateAstNode[]
+}
+
 function mountedImports(path: string, source: string): string[] {
   const { descriptor, errors } = parse(source, { filename: path })
   expect(errors).toEqual([])
@@ -28,16 +36,16 @@ function mountedImports(path: string, source: string): string[] {
       imports.set(name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).slice(1), target)
     }
   }
-  if (descriptor.template === null) return []
-  const document = new DOMParser().parseFromString(`<body>${descriptor.template.content}</body>`, 'text/html')
+  if (descriptor.template === null || descriptor.template.ast === undefined) return []
   const mounted = new Set<string>()
-  function visit(element: Element): void {
-    const target = imports.get(element.localName)
-    if (target !== undefined) mounted.add(target)
-    const children = element instanceof HTMLTemplateElement ? element.content.children : element.children
-    for (const child of children) visit(child)
+  function visit(node: TemplateAstNode): void {
+    if (node.type === TEMPLATE_ELEMENT_NODE_TYPE && node.tag !== undefined) {
+      const target = imports.get(node.tag.toLowerCase())
+      if (target !== undefined) mounted.add(target)
+    }
+    for (const child of node.children ?? []) visit(child)
   }
-  visit(document.body)
+  visit(descriptor.template.ast as unknown as TemplateAstNode)
   return [...mounted]
 }
 

@@ -32,6 +32,13 @@ function rendered(body: string): string {
 function submitReply(body: string): void {
   emit('reply', body)
 }
+function toggleResolved(): void {
+  if (props.resolved) {
+    emit('reopen')
+    return
+  }
+  emit('resolve')
+}
 
 const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
 </script>
@@ -40,14 +47,14 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
   <div class="rv-thread" data-ui="pr-comment-thread">
     <div class="rv-thread-header">
       <span class="rv-thread-status" :class="{ resolved }">{{ statusLabel }}</span>
-      <GcButton size="row" :disabled="resolveDisabled" :title="resolveDisabled ? resolveDisabledReason : undefined" @click="emit(resolved ? 'reopen' : 'resolve')">{{ resolved ? copy.reopen : copy.resolve }}</GcButton>
+      <GcButton size="row" :disabled="resolveDisabled" :title="resolveDisabled ? resolveDisabledReason : undefined" @click="toggleResolved">{{ resolved ? copy.reopen : copy.resolve }}</GcButton>
     </div>
     <article v-for="comment in comments" :key="comment.id" class="rv-thread-comment">
       <header>
         <strong>{{ comment.author }}</strong>
         <span class="rv-thread-role">{{ badge(comment.author) }}</span>
         <span v-if="comment.pending" class="rv-thread-pending">{{ copy.pending }}</span>
-        <time>{{ relativeLong(comment.createdAtSeconds, Date.now()) }}</time>
+        <time v-if="comment.createdAtSeconds !== null">{{ relativeLong(comment.createdAtSeconds, Date.now()) }}</time>
         <button v-if="comment.pending" type="button" class="rv-thread-delete" @click="emit('deleteComment', comment.id)">{{ copy.cancel }}</button>
       </header>
       <div class="rv-thread-body" v-html="rendered(comment.body)" />

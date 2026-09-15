@@ -11,7 +11,7 @@ import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
-import { buildPlaceholderContextHash, resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
+import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { DIFF_NEXT_HUNK_SHORTCUT, DIFF_PREVIOUS_HUNK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
@@ -19,7 +19,7 @@ import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, reviewDiffKindLabel } from 
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
-import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment } from '@/types/generated/bindings'
+import type { DiffLine, ProviderChangedFile, ProviderReviewComment } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
   reviewTabId?: string | null; baseOid?: string | null; headOid?: string | null
@@ -37,8 +37,16 @@ const actionError = ref<string | null>(null)
 const draftRecord = computed(() => (props.reviewTabId ? drafts.records[props.reviewTabId] : undefined))
 const draftsUnavailable = computed(() => draftRecord.value?.syncState === 'unavailable')
 const draftsSaving = computed(() => draftRecord.value?.syncState === 'saving')
+// see NGG-232 M3: backend rejects content mutation outside Drafting
+// (draft_comment.rs ensure_content_mutable); mirror that in the UI gate.
+const draftLocked = computed(() => {
+  const state = draftRecord.value?.draft?.state
+  return state !== undefined && state !== 'drafting'
+})
+const commentActionsDisabled = computed(() => draftsUnavailable.value || draftLocked.value)
 function lineKey(line: DiffLine): string {
-  return `${resolveDiffSide(line)}:${resolveLineNumber(line)}`
+  const lineNumber = resolveLineNumber(line)
+  return lineNumber === null ? `${resolveDiffSide(line)}:none:${line.content}` : `${resolveDiffSide(line)}:${lineNumber}`
 }
 function lineHasExpandedContent(path: string, line: DiffLine): boolean {
   return commentsFor(path, line).length > 0
@@ -48,9 +56,10 @@ function lineHasExpandedContent(path: string, line: DiffLine): boolean {
 }
 function commentsFor(path: string, line: DiffLine): readonly { id: string; body: string }[] {
   if (!props.reviewTabId) return []
+  const lineNumber = resolveLineNumber(line)
+  if (lineNumber === null) return []
   const comments = drafts.records[props.reviewTabId]?.draft?.comments ?? []
   const side = resolveDiffSide(line)
-  const lineNumber = resolveLineNumber(line)
   return comments.filter((comment) => comment.path === path && comment.side === side
     && comment.lineStart <= lineNumber && lineNumber <= comment.lineEnd)
 }
@@ -58,6 +67,7 @@ function commentsFor(path: string, line: DiffLine): readonly { id: string; body:
 // provider.rs), so a same-line old/new-side collision can't be split here.
 function publishedThreadFor(path: string, line: DiffLine): readonly ProviderReviewComment[] {
   const lineNumber = resolveLineNumber(line)
+  if (lineNumber === null) return []
   const all = props.comments ?? []
   const roots = all.filter((comment) => comment.path === path && comment.line !== null && Number(comment.line) === lineNumber)
   if (roots.length === 0) return []
@@ -66,21 +76,54 @@ function publishedThreadFor(path: string, line: DiffLine): readonly ProviderRevi
   return all.filter((comment) => (comment.threadId !== null && threadIds.has(comment.threadId))
     || (comment.path === path && comment.line !== null && Number(comment.line) === lineNumber))
 }
-function openComposer(line: DiffLine): void { actionError.value = null; commentingKey.value = lineKey(line); replyingKey.value = null }
+function openComposer(line: DiffLine): void {
+  if (commentActionsDisabled.value) return
+  actionError.value = null
+  commentingKey.value = lineKey(line)
+  replyingKey.value = null
+}
 function closeComposer(): void { commentingKey.value = null }
-function openReply(line: DiffLine): void { actionError.value = null; replyingKey.value = lineKey(line); commentingKey.value = null }
+function openReply(line: DiffLine): void {
+  if (commentActionsDisabled.value) return
+  actionError.value = null
+  replyingKey.value = lineKey(line)
+  commentingKey.value = null
+}
 function closeReply(): void { replyingKey.value = null }
-function saveLineComment(hunk: DiffHunk, line: DiffLine, oldIndex: number | null, body: string): void {
+// see NGG-232 M4/M5: refuse with a stated reason instead of silently
+// discarding — no placeholder hash, no anchoring at a fabricated line 0.
+async function saveLineComment(line: DiffLine, body: string): Promise<void> {
   const path = selectedFile.value?.path
-  if (!props.reviewTabId || !props.baseOid || !props.headOid || path === undefined || oldIndex === null) return
+  const reviewTabId = props.reviewTabId
+  const baseOid = props.baseOid
+  const headOid = props.headOid
+  if (!reviewTabId || !baseOid || !headOid || path === undefined) return
+  if (commentActionsDisabled.value) { actionError.value = draftCopy.unavailable; return }
   const lineNumber = resolveLineNumber(line)
-  const saved = drafts.upsertComment(props.reviewTabId, props.baseOid, props.headOid, {
+  if (lineNumber === null) {
+    actionError.value = draftCopy.anchorUnavailable
+    return
+  }
+  const side = resolveDiffSide(line)
+  let contextHash: string | null
+  try {
+    contextHash = await drafts.resolveAnchorContextHash(reviewTabId, path, side, lineNumber, baseOid, headOid)
+  } catch {
+    // see NGG-232 round3: a thrown error is a real backend failure, distinct
+    // from the structural "cannot anchor yet" null case below.
+    actionError.value = draftCopy.anchorCheckFailed
+    return
+  }
+  if (contextHash === null) {
+    actionError.value = draftCopy.anchorUnavailable
+    return
+  }
+  const saved = drafts.upsertComment(reviewTabId, baseOid, headOid, contextHash, {
     path,
-    side: resolveDiffSide(line),
+    side,
     lineStart: lineNumber,
     lineEnd: lineNumber,
-    contextHash: buildPlaceholderContextHash(hunk, oldIndex),
-    anchorHeadOid: props.headOid,
+    anchorHeadOid: headOid,
     body,
   })
   if (saved === null) {
@@ -92,14 +135,17 @@ function saveLineComment(hunk: DiffHunk, line: DiffLine, oldIndex: number | null
   closeReply()
 }
 async function removeLineComment(commentId: string): Promise<void> {
-  if (!props.reviewTabId) return
+  if (!props.reviewTabId || commentActionsDisabled.value) return
   const removed = await drafts.removeComment(props.reviewTabId, commentId)
   actionError.value = removed ? null : draftCopy.deleteFailed
 }
-function startEditComment(commentId: string): void { editingCommentId.value = commentId }
+function startEditComment(commentId: string): void {
+  if (commentActionsDisabled.value) return
+  editingCommentId.value = commentId
+}
 function cancelEditComment(): void { editingCommentId.value = null }
 function saveEditComment(commentId: string, body: string): void {
-  if (!props.reviewTabId) return
+  if (!props.reviewTabId || commentActionsDisabled.value) return
   drafts.updateCommentBody(props.reviewTabId, commentId, body)
   editingCommentId.value = null
 }
@@ -230,7 +276,7 @@ function downloadPatch(): void {
                 {{ REVIEW_DIFF_COPY.hunkSummary(index + 1, hunks.length) }} · {{ hunk.header }}
               </summary>
               <GcDiffHunk v-if="isHunkOpen(index)" :hunk="hunk" :mode="mode">
-                <template v-if="reviewTabId && baseOid && headOid" #line-actions="{ hunk: lineHunk, line, oldIndex }">
+                <template v-if="reviewTabId && baseOid && headOid" #line-actions="{ line }">
                   <div v-if="line && selectedFile" class="rv-line-actions" :class="{ 'rv-line-actions--expanded': lineHasExpandedContent(selectedFile.path, line) }">
                     <GcPrCommentThread
                       v-if="publishedThreadFor(selectedFile.path, line).length > 0"
@@ -239,12 +285,12 @@ function downloadPatch(): void {
                       :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
                       resolve-disabled
                       :resolve-disabled-reason="draftCopy.resolveUnsupported"
-                      :reply-disabled="draftsUnavailable"
-                      :reply-disabled-reason="draftCopy.unavailable"
+                      :reply-disabled="commentActionsDisabled"
+                      :reply-disabled-reason="draftsUnavailable ? draftCopy.unavailable : draftCopy.unconfirmedTitle"
                       :replying="replyingKey === lineKey(line)"
                       @start-reply="openReply(line)"
                       @cancel-reply="closeReply"
-                      @reply="body => saveLineComment(lineHunk, line, oldIndex, body)"
+                      @reply="body => void saveLineComment(line, body)"
                     />
                     <ul v-if="commentsFor(selectedFile.path, line).length > 0" class="rv-line-comments">
                       <li v-for="comment in commentsFor(selectedFile.path, line)" :key="comment.id">
@@ -254,14 +300,14 @@ function downloadPatch(): void {
                         <template v-else>
                           <span class="rv-line-comment-pending">{{ draftCopy.pending }}</span>
                           <div class="rv-line-comment-body" v-html="renderSafeMarkdown(comment.body)" />
-                          <button type="button" @click="startEditComment(comment.id)">{{ draftCopy.editComment }}</button>
-                          <button type="button" @click="void removeLineComment(comment.id)">{{ draftCopy.cancel }}</button>
+                          <button type="button" :disabled="commentActionsDisabled" @click="startEditComment(comment.id)">{{ draftCopy.editComment }}</button>
+                          <button type="button" :disabled="commentActionsDisabled" @click="void removeLineComment(comment.id)">{{ draftCopy.cancel }}</button>
                         </template>
                       </li>
                     </ul>
                     <GcPrCommentComposer v-if="commentingKey === lineKey(line)"
-                      :saving="draftsSaving" :save-label="draftCopy.addComment" @save="body => saveLineComment(lineHunk, line, oldIndex, body)" @cancel="closeComposer" />
-                    <button v-else type="button" class="rv-line-add" :disabled="draftsUnavailable" :title="draftsUnavailable ? draftCopy.unavailable : undefined" @click="openComposer(line)">{{ draftCopy.addComment }}</button>
+                      :saving="draftsSaving" :save-label="draftCopy.addComment" @save="body => void saveLineComment(line, body)" @cancel="closeComposer" />
+                    <button v-else type="button" class="rv-line-add" :disabled="commentActionsDisabled" :title="draftsUnavailable ? draftCopy.unavailable : (draftLocked ? draftCopy.unconfirmedTitle : undefined)" @click="openComposer(line)">{{ draftCopy.addComment }}</button>
                     <p v-if="actionError && (commentingKey === lineKey(line) || replyingKey === lineKey(line))" role="alert" class="rv-line-error">{{ actionError }}</p>
                   </div>
                 </template>

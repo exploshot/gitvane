@@ -2,13 +2,18 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
-import type { DraftCommentDto, ReviewDraftDto, ReviewDraftTabState, WorkspaceReview } from '@/types/generated/bindings'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
+import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
+import type { DraftCommentDto, ReviewDraftDto, WorkspaceReview } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
   deleteDraftComment: vi.fn(),
   discardReviewDraft: vi.fn(),
   submitReviewDraft: vi.fn(),
+  confirmReviewDraftSubmission: vi.fn(),
+  reopenUnconfirmedReviewDraft: vi.fn(),
+  computeAnchorContextHash: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -24,6 +29,14 @@ const PLACEHOLDER_CONTEXT_HASH = 'placeholder-context-hash'
 
 function context(): WorkspaceReview {
   return { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 42 }
+}
+
+// see NGG-232 m7: submitDraft now resolves the real ProviderRepository from
+// the dashboard store instead of fabricating webUrl/canWrite; seed it here.
+function seedProviderRepository(): void {
+  usePullRequestDashboardStore().setRepository({
+    connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', webUrl: 'https://example.test/octo/repo', canWrite: true,
+  })
 }
 
 function draft(overrides: Partial<ReviewDraftDto> = {}): ReviewDraftDto {
@@ -104,8 +117,8 @@ describe('useReviewDraftsStore comment submission (NGG-341-gated)', () => {
     seedAvailableRecord(store)
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
 
-    const created = store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
-      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, contextHash: PLACEHOLDER_CONTEXT_HASH, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
+    const created = store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), PLACEHOLDER_CONTEXT_HASH, {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
     })
 
     expect(created).not.toBeNull()
@@ -212,8 +225,8 @@ describe('useReviewDraftsStore reply expansion (NGG-341-gated)', () => {
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment(), comment({ id: 'comment-2', body: 'reply body' })] }) })
 
-    store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
-      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, contextHash: PLACEHOLDER_CONTEXT_HASH, anchorHeadOid: 'b'.repeat(40), body: 'reply body',
+    store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), PLACEHOLDER_CONTEXT_HASH, {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, anchorHeadOid: 'b'.repeat(40), body: 'reply body',
     })
     expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(2)
 
@@ -238,6 +251,7 @@ describe('useReviewDraftsStore submitDraft', () => {
   it('saves then submits the draft and clears it once the provider confirms (NGG-341-gated)', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    seedProviderRepository()
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
     commands.submitReviewDraft.mockResolvedValue({ status: 'ok', data: { confirmed: true, receiptId: 'r1', detail: 'done' } })
 
@@ -252,6 +266,7 @@ describe('useReviewDraftsStore submitDraft', () => {
   it('marks the outcome uncertain when the submit IPC call rejects (NGG-341-gated)', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { draft: draft() })
+    seedProviderRepository()
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft() })
     commands.submitReviewDraft.mockRejectedValue(new Error('network down'))
 
@@ -260,6 +275,72 @@ describe('useReviewDraftsStore submitDraft', () => {
     expect(confirmed).toBe(false)
     expect(store.records[TAB_ID]?.submitError).toBe('network down')
     expect(store.records[TAB_ID]?.receipt?.confirmed).toBe(false)
+  })
+
+  it('refuses to submit without clobbering state when no dashboard repository resolves (NGG-232 m7)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft() })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft() })
+
+    const confirmed = await store.submitDraft(TAB_ID, 'approved', 'looks good')
+
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.unavailable)
+    expect(commands.submitReviewDraft).not.toHaveBeenCalled()
+  })
+
+  it('does not clobber the in-flight submitError on a concurrent double call (NGG-232 m1)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft(), submitting: true, submitError: 'first attempt failed' })
+
+    const confirmed = await store.submitDraft(TAB_ID, 'approved', 'looks good')
+
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe('first attempt failed')
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+    expect(commands.submitReviewDraft).not.toHaveBeenCalled()
+  })
+
+  it('marks the draft unconfirmed instead of re-enabling editing when the provider does not confirm (NGG-232 M2/M3)', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft() })
+    seedProviderRepository()
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft() })
+    commands.submitReviewDraft.mockResolvedValue({ status: 'ok', data: { confirmed: false, receiptId: null, detail: 'pending' } })
+
+    const confirmed = await store.submitDraft(TAB_ID, 'approved', 'looks good')
+
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.draft?.state).toBe('unconfirmed')
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.submitUncertain)
+  })
+})
+
+describe('useReviewDraftsStore confirmSubmission / reopenDraft (NGG-232 M2)', () => {
+  it('confirmSubmission clears the draft once the provider confirms the submission went through', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: { ...draft(), state: 'unconfirmed' }, submitError: REVIEW_DRAFT_COPY.submitUncertain })
+    commands.confirmReviewDraftSubmission.mockResolvedValue({ status: 'ok', data: null })
+
+    const confirmed = await store.confirmSubmission(TAB_ID)
+
+    expect(confirmed).toBe(true)
+    expect(commands.confirmReviewDraftSubmission).toHaveBeenCalledWith('draft-1')
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.records[TAB_ID]?.submitError).toBeNull()
+  })
+
+  it('reopenDraft returns the draft to Drafting so content can be edited again', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: { ...draft(), state: 'unconfirmed' }, submitError: REVIEW_DRAFT_COPY.submitUncertain })
+    commands.reopenUnconfirmedReviewDraft.mockResolvedValue({ status: 'ok', data: draft() })
+
+    const reopened = await store.reopenDraft(TAB_ID)
+
+    expect(reopened).toBe(true)
+    expect(commands.reopenUnconfirmedReviewDraft).toHaveBeenCalledWith('draft-1')
+    expect(store.records[TAB_ID]?.draft?.state).toBe('drafting')
+    expect(store.records[TAB_ID]?.submitError).toBeNull()
   })
 })
 
@@ -277,14 +358,32 @@ describe('useReviewDraftsStore discardDraft (NGG-341-gated)', () => {
   })
 })
 
+describe('useReviewDraftsStore saveDraftNow payload shape (NGG-232 C2)', () => {
+  it('sends exactly the SaveReviewDraftRequest fields, never the ReviewDraftDto state field', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { draft: draft({ comments: [comment()] }) })
+    commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
+
+    await store.saveDraftNow(TAB_ID)
+
+    expect(commands.saveReviewDraft).toHaveBeenCalledTimes(1)
+    const payload = commands.saveReviewDraft.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(Object.keys(payload).sort()).toEqual([
+      'baseOid', 'body', 'comments', 'headOid', 'id', 'localRepositoryId',
+      'pullRequestId', 'updatedAt', 'verdict', 'worktreeId',
+    ].sort())
+    expect(payload).not.toHaveProperty('state')
+  })
+})
+
 describe('useReviewDraftsStore close (NGG-232 M4)', () => {
   it('flushes a pending debounced save before dropping the record (NGG-341-gated)', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store)
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: draft({ comments: [comment()] }) })
 
-    store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
-      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, contextHash: PLACEHOLDER_CONTEXT_HASH, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
+    store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), PLACEHOLDER_CONTEXT_HASH, {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
     })
     await store.close(TAB_ID)
 

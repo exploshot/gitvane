@@ -21,9 +21,13 @@ const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderRevie
 const drafts = useReviewDraftsStore()
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const finishReviewOpen = ref(false)
-// see NGG-232 M6: only the review-workspace tab flow registers a
-// reviewDrafts record; GcPullRequestsView keeps the legacy form path.
-const hasDraftRecord = computed(() => props.id in drafts.records)
+// see NGG-232 C3/round3: needs localRepositoryId (NGG-341) AND pullRequestId
+// (absent on session-restore/global-search tabs) to ever save or submit via
+// ensureDraft; keep the legacy submit form visible until both resolve.
+const hasDraftRecord = computed(() => {
+  const record = drafts.records[props.id]
+  return record !== undefined && record.localRepositoryId !== null && record.pullRequestId !== null
+})
 const pendingComments = computed<readonly PendingCommentSummary[]>(() => (
   drafts.records[props.id]?.draft?.comments.map((comment) => ({
     id: comment.id,
@@ -32,14 +36,29 @@ const pendingComments = computed<readonly PendingCommentSummary[]>(() => (
     body: comment.body,
   })) ?? []
 ))
+// see NGG-232 m8: a review with no baseOid can never anchor a draft; don't
+// open a modal that promises a flow ensureDraft was just refused for.
 function openFinishReview(): void {
-  if (props.detail.request.baseOid !== null) drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
+  if (props.detail.request.baseOid === null) return
+  drafts.ensureDraft(props.id, props.detail.request.baseOid, props.detail.request.headOid)
   finishReviewOpen.value = true
 }
 function closeFinishReview(): void { finishReviewOpen.value = false }
 async function submitFinishReview(verdict: SelectableVerdict, summary: string): Promise<void> {
   const confirmed = await drafts.submitDraft(props.id, verdict, summary)
   if (confirmed) finishReviewOpen.value = false
+}
+// see NGG-232 M2: the backend-authoritative exit path out of Unconfirmed —
+// confirmReviewDraftSubmission / reopenUnconfirmedReviewDraft had no caller.
+const isUnconfirmed = computed(() => drafts.records[props.id]?.draft?.state === 'unconfirmed')
+const unconfirmedBusy = ref(false)
+async function confirmDraftSubmitted(): Promise<void> {
+  unconfirmedBusy.value = true
+  try { await drafts.confirmSubmission(props.id) } finally { unconfirmedBusy.value = false }
+}
+async function reopenDraftSubmission(): Promise<void> {
+  unconfirmedBusy.value = true
+  try { await drafts.reopenDraft(props.id) } finally { unconfirmedBusy.value = false }
 }
 const confirmingDiscardReview = ref(false)
 function requestDiscardReview(): void { confirmingDiscardReview.value = true }
@@ -86,9 +105,16 @@ function updateAction(event: Event): void {
       <div class="review-toolbar">
         <GcButton :disabled="submitting" @click="emit('back')">{{ copy.back }}</GcButton>
         <GcButton :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcButton>
-        <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
-        <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
+        <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy || isUnconfirmed" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
+        <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy || isUnconfirmed" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
         <a :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
+      </div>
+      <div v-if="isUnconfirmed" class="discard-review-confirm" role="alert" :aria-label="draftCopy.unconfirmedTitle">
+        <p><strong>{{ draftCopy.unconfirmedTitle }}</strong> {{ draftCopy.unconfirmedBody }}</p>
+        <div class="discard-review-confirm-actions">
+          <GcButton :disabled="unconfirmedBusy" @click="reopenDraftSubmission">{{ draftCopy.reopenSubmission }}</GcButton>
+          <GcButton variant="primary" :disabled="unconfirmedBusy" @click="confirmDraftSubmitted">{{ draftCopy.confirmSubmitted }}</GcButton>
+        </div>
       </div>
       <div v-if="confirmingDiscardReview" class="discard-review-confirm" role="alertdialog" :aria-label="draftCopy.discardReviewTitle">
         <p>{{ draftCopy.discardReviewBody }}</p>

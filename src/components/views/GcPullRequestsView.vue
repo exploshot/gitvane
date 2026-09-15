@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -24,6 +24,9 @@ function selectRepository(event: Event): void {
   const repository = providers.repositories.find((repository) => repository.remoteId === id)
   if (repository) void providers.selectRepository(repository)
 }
+// see NGG-232 C1: providers.draftKey is non-null whenever providers.review
+// is set (loadReview requires repository), which GcCard's v-if guarantees.
+const reviewId = computed(() => providers.draftKey ?? '')
 </script>
 
 <template>
@@ -54,7 +57,7 @@ function selectRepository(event: Event): void {
       </GcCard>
       <p v-if="providers.busy" class="provider-loading" role="status">{{ copy.loading }}</p>
       <GcCard v-if="providers.review && providers.account">
-        <GcProviderReview ref="reviewPanel" :detail="providers.review" :draft="providers.draftBody" :action="providers.action" :kind="providers.account.kind" :busy="providers.busy" :submitting="providers.submitting" :receipt="providers.receipt"
+        <GcProviderReview ref="reviewPanel" :id="reviewId" :detail="providers.review" :draft="providers.draftBody" :action="providers.action" :kind="providers.account.kind" :busy="providers.busy" :submitting="providers.submitting" :receipt="providers.receipt"
           @draft="providers.setDraft" @action="providers.action = $event" @more="providers.loadMore" @submit="providers.submit" @back="providers.closeReview" @refresh="providers.loadReview(providers.review.request.number)" />
       </GcCard>
       <template v-else-if="providers.repository">

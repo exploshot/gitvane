@@ -5,7 +5,7 @@ import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
-import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useReviewTabsStore, REVIEW_TAB_COPY } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
@@ -149,7 +149,7 @@ describe('independent provider review tabs', () => {
     wrapper.unmount()
     const remounted = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     expect(remounted.getComponent(GcProviderReview).props('draft')).toBe('Do not persist this draft')
-    expect(remounted.text()).toContain('not restored after restarting')
+    expect(remounted.text()).toContain(REVIEW_TAB_COPY.runtimeDraft)
     expect(JSON.stringify(sessionSnapshot())).not.toContain('Do not persist this draft')
     remounted.unmount()
   })

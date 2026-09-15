@@ -9,6 +9,7 @@ import type {
   ProviderRepository,
   ReviewDraftDto,
   ReviewDraftVerdictDto,
+  SaveReviewDraftRequest,
   SubmitReviewDraftReceipt,
   WorkspaceReview,
 } from '@/types/generated/bindings'
@@ -20,7 +21,6 @@ export interface NewDraftCommentInput {
   side: DiffSide
   lineStart: number
   lineEnd: number
-  contextHash: string
   anchorHeadOid: string
   body: string
 }
@@ -47,12 +47,15 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : REVIEW_DRAFT_COPY.saveFailed
 }
 
-function repositoryFrom(context: WorkspaceReview): ProviderRepository {
-  return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
-}
-
 // see NGG-341: no IPC resolves a WorkspaceReview to a local repository id yet
 function resolveLocalRepositoryId(_context: WorkspaceReview): string | null {
+  return null
+}
+
+// see NGG-341: same gap as resolveLocalRepositoryId — no filesystem path is
+// resolvable for a review tab, so anchor-hash and repo-relative IPC calls
+// must refuse rather than send a placeholder path.
+function resolveRepoPath(_context: WorkspaceReview): string | null {
   return null
 }
 
@@ -61,6 +64,30 @@ function resolvePullRequestId(context: WorkspaceReview): string | null {
   const repository = dashboard.repository
   if (repository === null || repository.connectionId !== context.connectionId || repository.remoteId !== context.remoteId) return null
   return dashboard.items.find((item) => item.number === context.number)?.id ?? null
+}
+
+// see NGG-232 m7: use the real fetched ProviderRepository instead of
+// fabricating webUrl/canWrite; refuse the submission when it is unknown.
+function resolveProviderRepository(context: WorkspaceReview): ProviderRepository | null {
+  const dashboard = usePullRequestDashboardStore()
+  const repository = dashboard.repository
+  if (repository === null || repository.connectionId !== context.connectionId || repository.remoteId !== context.remoteId) return null
+  return repository
+}
+
+function toSaveRequest(draft: ReviewDraftDto): SaveReviewDraftRequest {
+  return {
+    id: draft.id,
+    pullRequestId: draft.pullRequestId,
+    localRepositoryId: draft.localRepositoryId,
+    worktreeId: draft.worktreeId,
+    baseOid: draft.baseOid,
+    headOid: draft.headOid,
+    verdict: draft.verdict,
+    body: draft.body,
+    updatedAt: draft.updatedAt,
+    comments: draft.comments,
+  }
 }
 
 // see NGG-232 M3: keep comments the user added since the last save and drop
@@ -97,11 +124,11 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     },
     async close(id: string): Promise<void> {
       const timer = this.timers[id]
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        delete this.timers[id]
-        await this.saveDraftNow(id)
-      }
+      const record = this.records[id]
+      if (timer !== undefined) { clearTimeout(timer); delete this.timers[id] }
+      // see NGG-232 m6: also flush a draft stuck in `error` with no pending
+      // timer, instead of dropping the user's last edit on tab close.
+      if (timer !== undefined || record?.syncState === 'error') await this.saveDraftNow(id)
       delete this.records[id]
     },
     ensureDraft(id: string, baseOid: string, headOid: string): ReviewDraftDto | null {
@@ -131,7 +158,9 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (timer !== undefined) clearTimeout(timer)
       this.timers[id] = setTimeout(() => { void this.saveDraftNow(id) }, REVIEW_DRAFT_SAVE_DELAY_MS)
     },
-    upsertComment(id: string, baseOid: string, headOid: string, input: NewDraftCommentInput): DraftCommentDto | null {
+    // see NGG-232 M4/M5: contextHash is resolved via resolveAnchorContextHash
+    // (the real computeAnchorContextHash IPC) before this is ever called.
+    upsertComment(id: string, baseOid: string, headOid: string, contextHash: string, input: NewDraftCommentInput): DraftCommentDto | null {
       const draft = this.ensureDraft(id, baseOid, headOid)
       if (draft === null) return null
       const comment: DraftCommentDto = {
@@ -141,7 +170,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         side: input.side,
         lineStart: input.lineStart,
         lineEnd: input.lineEnd,
-        contextHash: input.contextHash,
+        contextHash,
         body: input.body,
         anchorHeadOid: input.anchorHeadOid,
         anchorState: 'fresh',
@@ -150,6 +179,26 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       draft.comments = [...draft.comments, comment]
       this.scheduleSave(id)
       return comment
+    },
+    // see NGG-232 M4: repo path (compute_anchor_context_hash) is unresolved
+    // until NGG-341 lands, so `null` means "can't anchor yet." A thrown
+    // error is a real backend failure; round3 stops collapsing the two.
+    async resolveAnchorContextHash(id: string, path: string, side: DiffSide, lineNumber: number, baseOid: string, headOid: string): Promise<string | null> {
+      const record = this.records[id]
+      if (record === undefined || lineNumber <= 0) return null
+      const repoPath = resolveRepoPath(record.context)
+      if (repoPath === null) return null
+      const result = await commands.computeAnchorContextHash({
+        repoPath,
+        filePath: path,
+        side,
+        lineStart: lineNumber,
+        lineEnd: lineNumber,
+        baseOid,
+        headOid,
+      })
+      if (result.status === 'error') throw new Error(result.error.message)
+      return result.data
     },
     updateCommentBody(id: string, commentId: string, body: string): void {
       const draft = this.records[id]?.draft
@@ -185,7 +234,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       record.syncState = 'saving'
       const generation = ++record.saveGeneration
       try {
-        const result = await commands.saveReviewDraft(draft)
+        const result = await commands.saveReviewDraft(toSaveRequest(draft))
         if (record.saveGeneration !== generation) return true
         if (result.status === 'error') { record.syncState = 'error'; record.error = result.error.message; return false }
         record.draft = reconcileDraft(draft, result.data)
@@ -214,9 +263,17 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     },
     async submitDraft(id: string, verdict: ReviewDraftVerdictDto, body: string): Promise<boolean> {
       const record = this.records[id]
-      const draft = record?.draft
-      if (record === undefined || draft === undefined || draft === null || record.submitting) {
-        if (record !== undefined) record.submitError = record.error ?? REVIEW_DRAFT_COPY.unavailable
+      // see NGG-232 m1: a double-click while a submit is already in flight
+      // must not clobber the in-flight submitError with an unrelated one.
+      if (record === undefined || record.submitting) return false
+      const draft = record.draft
+      if (draft === undefined || draft === null) {
+        record.submitError = record.error ?? REVIEW_DRAFT_COPY.unavailable
+        return false
+      }
+      const repository = resolveProviderRepository(record.context)
+      if (repository === null) {
+        record.submitError = REVIEW_DRAFT_COPY.unavailable
         return false
       }
       record.submitting = true
@@ -228,18 +285,56 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         if (!saved) { record.submitError = REVIEW_DRAFT_COPY.saveFailed; return false }
         const result = await commands.submitReviewDraft({
           reviewDraftId: draft.id,
-          repository: repositoryFrom(record.context),
+          repository,
           number: record.context.number,
         })
         if (result.status === 'error') { record.submitError = result.error.message; return false }
         record.receipt = result.data
-        if (result.data.confirmed) { record.draft = null; record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced' }
+        if (result.data.confirmed) {
+          record.draft = null
+          record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
+        } else if (record.draft !== null) {
+          // see NGG-232 M2/M3: review_draft_commands.rs moves an unconfirmed
+          // submission to Unconfirmed server-side; mirror that so the UI can
+          // surface it and offer reopenDraft instead of a silent re-enable.
+          record.draft = { ...record.draft, state: 'unconfirmed' }
+          record.submitError = REVIEW_DRAFT_COPY.submitUncertain
+        }
         return result.data.confirmed
       } catch (error) {
         record.submitError = message(error)
         record.receipt = { confirmed: false, receiptId: null, detail: REVIEW_DRAFT_COPY.submitUncertain }
         return false
       } finally { record.submitting = false }
+    },
+    // see NGG-232 M2/NGG-348: the exit path out of Unconfirmed the backend
+    // already exposes via reopenUnconfirmedReviewDraft; had zero callers.
+    async reopenDraft(id: string): Promise<boolean> {
+      const record = this.records[id]
+      const draft = record?.draft
+      if (record === undefined || draft === undefined || draft === null) return false
+      try {
+        const result = await commands.reopenUnconfirmedReviewDraft(draft.id)
+        if (result.status === 'error') { record.error = result.error.message; return false }
+        record.draft = { ...draft, state: 'drafting' }
+        record.receipt = null
+        record.submitError = null
+        return true
+      } catch (error) { record.error = message(error); return false }
+    },
+    async confirmSubmission(id: string): Promise<boolean> {
+      const record = this.records[id]
+      const draft = record?.draft
+      if (record === undefined || draft === undefined || draft === null) return false
+      try {
+        const result = await commands.confirmReviewDraftSubmission(draft.id)
+        if (result.status === 'error') { record.error = result.error.message; return false }
+        record.draft = null
+        record.receipt = null
+        record.submitError = null
+        record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
+        return true
+      } catch (error) { record.error = message(error); return false }
     },
   },
 })

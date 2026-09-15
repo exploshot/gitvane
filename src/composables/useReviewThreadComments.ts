@@ -1,12 +1,17 @@
 import type { ReviewThreadComment } from '@/constants/reviewDrafts'
 import type { ProviderReviewComment } from '@/types/generated/bindings'
 
+function parseCreatedAtSeconds(createdAt: string): number | null {
+  const milliseconds = new Date(createdAt).getTime()
+  return Number.isFinite(milliseconds) ? Math.floor(milliseconds / 1000) : null
+}
+
 export function toReviewThreadComment(comment: ProviderReviewComment): ReviewThreadComment {
   return {
     id: comment.id,
     author: comment.author,
     body: comment.body,
-    createdAtSeconds: Math.floor(new Date(comment.createdAt).getTime() / 1000),
+    createdAtSeconds: parseCreatedAtSeconds(comment.createdAt),
     resolved: comment.resolved ?? false,
     pending: false,
   }

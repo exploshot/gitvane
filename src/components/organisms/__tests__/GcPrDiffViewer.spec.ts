@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,8 +16,18 @@ const commands = vi.hoisted(() => ({
   deleteDraftComment: vi.fn(),
   discardReviewDraft: vi.fn(),
   submitReviewDraft: vi.fn(),
+  confirmReviewDraftSubmission: vi.fn(),
+  reopenUnconfirmedReviewDraft: vi.fn(),
+  computeAnchorContextHash: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+// see NGG-232 M4: the real anchor context hash needs a filesystem repo path
+// (compute_anchor_context_hash) that NGG-341/NGG-344 do not yet resolve for a
+// review tab; stub the store action here the same way seedDraftRecord already
+// fabricates a "linked" local repository id ahead of NGG-341, so the rest of
+// the composer flow stays exercisable without fabricating data in production.
+const NGG_341_344_PENDING_CONTEXT_HASH = 'ngg-341-344-pending-context-hash'
 
 const files: ProviderChangedFile[] = [
   { path: 'src/a.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: '@@ -1,1 +1,1 @@\n-old\n+new\n' },
@@ -44,6 +54,7 @@ const singleLineFile: ProviderChangedFile[] = [
 // fabricates the "linked" state to exercise the composer UI ahead of that
 // ticket; the "gates the composer" test below covers the real register() path.
 function seedDraftRecord(id: string): void {
+  vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockResolvedValue(NGG_341_344_PENDING_CONTEXT_HASH)
   useReviewDraftsStore().records[id] = {
     context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
     localRepositoryId: 'ngg-341-pending-local-repo-id',
@@ -146,6 +157,7 @@ describe('GcPrDiffViewer', () => {
     await wrapper.get('textarea').setValue('nice catch')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
     await save.trigger('click')
+    await flushPromises()
 
     const draft = useReviewDraftsStore().records['tab-1']?.draft
     expect(draft?.comments).toHaveLength(1)
@@ -166,10 +178,12 @@ describe('GcPrDiffViewer', () => {
     await wrapper.get('textarea').setValue('temporary note')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
     await save.trigger('click')
+    await flushPromises()
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments).toHaveLength(1)
 
     const remove = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.cancel && button.classes().length === 0)!
     await remove.trigger('click')
+    await flushPromises()
 
     expect(useReviewDraftsStore().records['tab-1']?.draft?.comments).toHaveLength(0)
     expect(commands.deleteDraftComment).not.toHaveBeenCalled()
@@ -194,6 +208,7 @@ describe('GcPrDiffViewer', () => {
     await wrapper.get('textarea').setValue('will do')
     const replySave = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.reply).at(-1)!
     await replySave.trigger('click')
+    await flushPromises()
 
     const draft = useReviewDraftsStore().records['tab-1']?.draft
     expect(draft?.comments).toHaveLength(1)
@@ -217,6 +232,70 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('refuses to save a line comment with a stated reason when the anchor context hash cannot be resolved (NGG-232 M4/M5)', async () => {
+    useReviewDraftsStore().records['tab-1'] = {
+      context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
+      localRepositoryId: 'ngg-341-pending-local-repo-id',
+      pullRequestId: 'pr-1',
+      draft: null,
+      syncState: 'unsynced',
+      error: null,
+      submitting: false,
+      submitError: null,
+      receipt: null,
+      persistedCommentIds: {},
+      saveGeneration: 0,
+    } satisfies ReviewDraftTabState
+    const wrapper = mount(GcPrDiffViewer, {
+      props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
+    })
+    const trigger = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    await trigger.trigger('click')
+    await wrapper.get('textarea').setValue('nice catch')
+    const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
+    await save.trigger('click')
+    await flushPromises()
+
+    expect(useReviewDraftsStore().records['tab-1']?.draft?.comments ?? []).toHaveLength(0)
+    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.anchorUnavailable)
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+    await useReviewDraftsStore().close('tab-1')
+    wrapper.unmount()
+  })
+
+  it('reports a distinct reason when the anchor check itself fails, instead of the structural "cannot anchor" copy (NGG-232 round3)', async () => {
+    useReviewDraftsStore().records['tab-1'] = {
+      context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
+      localRepositoryId: 'ngg-341-pending-local-repo-id',
+      pullRequestId: 'pr-1',
+      draft: null,
+      syncState: 'unsynced',
+      error: null,
+      submitting: false,
+      submitError: null,
+      receipt: null,
+      persistedCommentIds: {},
+      saveGeneration: 0,
+    } satisfies ReviewDraftTabState
+    vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockRejectedValue(new Error('backend unreachable'))
+    const wrapper = mount(GcPrDiffViewer, {
+      props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
+    })
+    const trigger = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    await trigger.trigger('click')
+    await wrapper.get('textarea').setValue('nice catch')
+    const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
+    await save.trigger('click')
+    await flushPromises()
+
+    expect(useReviewDraftsStore().records['tab-1']?.draft?.comments ?? []).toHaveLength(0)
+    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.anchorCheckFailed)
+    expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.anchorUnavailable)
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+    await useReviewDraftsStore().close('tab-1')
+    wrapper.unmount()
+  })
+
   it('edits an existing pending draft comment in place (NGG-232 L4 updateCommentBody wiring)', async () => {
     seedDraftRecord('tab-1')
     const wrapper = mount(GcPrDiffViewer, {
@@ -227,6 +306,7 @@ describe('GcPrDiffViewer', () => {
     await wrapper.get('textarea').setValue('first draft')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
     await save.trigger('click')
+    await flushPromises()
 
     const editButton = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.editComment)!
     await editButton.trigger('click')

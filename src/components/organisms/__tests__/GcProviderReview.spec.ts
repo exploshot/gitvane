@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { ProviderReviewComment, ProviderReviewDetail } from '@/types/generated/bindings'
@@ -14,6 +15,9 @@ const commands = vi.hoisted(() => ({
   deleteDraftComment: vi.fn(),
   discardReviewDraft: vi.fn(),
   submitReviewDraft: vi.fn(),
+  confirmReviewDraftSubmission: vi.fn(),
+  reopenUnconfirmedReviewDraft: vi.fn(),
+  computeAnchorContextHash: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -30,6 +34,14 @@ const baseDetail: ProviderReviewDetail = {
 // ahead of that ticket, matching the pattern in reviewDrafts.spec.ts.
 const NGG_341_LOCAL_REPOSITORY_ID = 'ngg-341-pending-local-repo-id'
 const PLACEHOLDER_CONTEXT_HASH = 'placeholder-context-hash'
+
+// see NGG-232 m7: submitDraft now resolves the real ProviderRepository from
+// the dashboard store instead of fabricating webUrl/canWrite; seed it here.
+function seedProviderRepository(): void {
+  usePullRequestDashboardStore().setRepository({
+    connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', webUrl: 'https://example.test/octo/repo', canWrite: true,
+  })
+}
 
 function seedRecord(overrides: Partial<ReviewDraftTabState> = {}): void {
   useReviewDraftsStore().records['tab-1'] = {
@@ -90,14 +102,16 @@ describe('GcProviderReview finish review wiring', () => {
       comments: [{ id: 'comment-1', reviewDraftId: 'draft-1', path: 'src/a.ts', side: 'new', lineStart: 3, lineEnd: 3,
         contextHash: PLACEHOLDER_CONTEXT_HASH, body: 'left a note', anchorHeadOid: 'b'.repeat(40), anchorState: 'fresh', updatedAt: 0 }],
     } })
+    seedProviderRepository()
     commands.saveReviewDraft.mockResolvedValue({ status: 'ok', data: useReviewDraftsStore().records['tab-1']!.draft })
     commands.submitReviewDraft.mockResolvedValue({ status: 'ok', data: { confirmed: true, receiptId: 'r1', detail: 'submitted' } })
 
     const wrapper = mount(GcProviderReview, {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+      global: { stubs: { teleport: true } },
     })
 
-    const finishButton = wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)!
+    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
     await finishButton.trigger('click')
     const modal = wrapper.get('[data-ui="pr-finish-review-modal"]')
     expect(modal.text()).toContain(draftCopy.pendingComments(1))
@@ -116,6 +130,18 @@ describe('GcProviderReview finish review wiring', () => {
 
 describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
   it('shows only the legacy form when GcPullRequestsView drives this component without a reviewDrafts record', () => {
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    expect(wrapper.find('form.review-submit').exists()).toBe(true)
+    expect(wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)).toBeUndefined()
+    expect(wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('shows only the legacy form when localRepositoryId resolves but pullRequestId does not (session-restore/global-search tabs, NGG-232 round3)', () => {
+    seedRecord({ pullRequestId: null })
     const wrapper = mount(GcProviderReview, {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })
@@ -158,6 +184,71 @@ describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
     await Promise.resolve()
 
     expect(commands.discardReviewDraft).toHaveBeenCalledWith(draftId)
+    wrapper.unmount()
+  })
+})
+
+describe('GcProviderReview finish review guard (NGG-232 m8)', () => {
+  it('does not open the finish review modal when the pull request has no baseOid', async () => {
+    seedRecord()
+    const detail: ProviderReviewDetail = { ...baseDetail, request: { ...baseDetail.request, baseOid: null } }
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    const finishButton = wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)!
+    await finishButton.trigger('click')
+
+    expect(wrapper.find('[data-ui="pr-finish-review-modal"]').exists()).toBe(false)
+    expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()
+    wrapper.unmount()
+  })
+})
+
+describe('GcProviderReview unconfirmed submission exit path (NGG-232 M2)', () => {
+  it('shows the unconfirmed banner and reopens the draft for editing', async () => {
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'unconfirmed', verdict: 'approved', body: '', updatedAt: 0,
+      comments: [],
+    }, submitError: draftCopy.submitUncertain })
+    commands.reopenUnconfirmedReviewDraft.mockResolvedValue({ status: 'ok', data: useReviewDraftsStore().records['tab-1']!.draft })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    const banner = wrapper.get('[role="alert"]')
+    expect(banner.text()).toContain(draftCopy.unconfirmedTitle)
+    const finishButton = wrapper.findAll('button').find(button => button.text().startsWith(draftCopy.finishReview))!
+    expect(finishButton.attributes('disabled')).toBeDefined()
+
+    const reopenButton = banner.findAll('button').find(button => button.text() === draftCopy.reopenSubmission)!
+    await reopenButton.trigger('click')
+    await Promise.resolve()
+
+    expect(commands.reopenUnconfirmedReviewDraft).toHaveBeenCalledWith('draft-1')
+    expect(useReviewDraftsStore().records['tab-1']?.draft?.state).toBe('drafting')
+    wrapper.unmount()
+  })
+
+  it('confirms the submission went through and clears the draft', async () => {
+    seedRecord({ draft: {
+      id: 'draft-1', pullRequestId: 'pr-1', localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID, worktreeId: null,
+      baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), state: 'unconfirmed', verdict: 'approved', body: '', updatedAt: 0,
+      comments: [],
+    }, submitError: draftCopy.submitUncertain })
+    commands.confirmReviewDraftSubmission.mockResolvedValue({ status: 'ok', data: null })
+    const wrapper = mount(GcProviderReview, {
+      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+    })
+
+    const banner = wrapper.get('[role="alert"]')
+    const confirmButton = banner.findAll('button').find(button => button.text() === draftCopy.confirmSubmitted)!
+    await confirmButton.trigger('click')
+    await Promise.resolve()
+
+    expect(commands.confirmReviewDraftSubmission).toHaveBeenCalledWith('draft-1')
+    expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()
     wrapper.unmount()
   })
 })

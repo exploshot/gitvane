@@ -255,6 +255,44 @@ pub fn revert_through(connection: &mut SqliteConnection, version: &str) {
     panic!("migration {version} was never reverted");
 }
 
+pub fn revert_after(connection: &mut SqliteConnection, version: &str) {
+    use diesel_migrations::MigrationHarness;
+
+    let applied = applied_migration_versions(connection);
+    assert!(
+        applied.iter().any(|candidate| candidate == version),
+        "migration {version} is not applied, so reverting after it proves nothing"
+    );
+
+    for _ in 0..applied.len() {
+        let latest = applied_migration_versions(connection)
+            .into_iter()
+            .max()
+            .expect("at least one applied migration");
+        if latest == version {
+            return;
+        }
+        connection.revert_last_migration(store::MIGRATIONS).expect("harness revert migration");
+    }
+    panic!("migration {version} never became the latest applied migration");
+}
+
+pub fn apply_next_migration(connection: &mut SqliteConnection) -> String {
+    use diesel_migrations::MigrationHarness;
+
+    connection
+        .run_next_migration(store::MIGRATIONS)
+        .expect("harness apply next migration")
+        .to_string()
+}
+
+pub fn added_names(after: &[String], before: &[String]) -> Vec<String> {
+    let mut added: Vec<String> =
+        after.iter().filter(|name| !before.contains(name)).cloned().collect();
+    added.sort();
+    added
+}
+
 pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
     use diesel::prelude::*;
 

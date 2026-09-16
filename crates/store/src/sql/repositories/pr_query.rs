@@ -32,11 +32,11 @@ diesel::define_sql_function! {
     ) -> diesel::sql_types::Integer;
 }
 
-type FilterSource = InnerJoinQuerySource<
+pub(crate) type FilterSource = InnerJoinQuerySource<
     crate::sql::schema::pull_request::table,
     crate::sql::schema::provider_repository::table,
 >;
-type FilterPredicate = Box<dyn BoxableExpression<FilterSource, Sqlite, SqlType = Bool>>;
+pub(crate) type FilterPredicate = Box<dyn BoxableExpression<FilterSource, Sqlite, SqlType = Bool>>;
 
 #[derive(Clone, Copy)]
 enum GroupKind {
@@ -139,7 +139,7 @@ impl PrQueryRepository {
     }
 }
 
-fn translate(query: &PrQuery) -> Result<FilterPredicate> {
+pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
     match query {
         PrQuery::And(children) => combine(children, GroupKind::And),
         PrQuery::Or(children) => combine(children, GroupKind::Or),

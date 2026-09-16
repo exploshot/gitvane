@@ -1,4 +1,5 @@
 mod backup;
+pub mod conditional_validators;
 mod connection;
 mod db_models;
 mod error;
@@ -8,6 +9,8 @@ mod migrate;
 mod open;
 mod presets;
 pub mod pull_request_cache;
+pub mod pull_request_inbox;
+pub mod pull_request_inbox_filters;
 pub mod pull_request_sync;
 mod records;
 mod repositories;
@@ -18,6 +21,12 @@ mod tables;
 mod types;
 mod worker;
 
+pub use conditional_validators::{
+    delete_conditional_validator, delete_conditional_validators_for_scope,
+    load_conditional_validators, upsert_conditional_validator,
+    DELETE_CONDITIONAL_VALIDATOR_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
+    LOAD_CONDITIONAL_VALIDATORS_OPERATION, UPSERT_CONDITIONAL_VALIDATOR_OPERATION,
+};
 pub use connection::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
 pub use error::REJECTED_VALUE_PREFIX_CHARS;
 pub use filter::{
@@ -29,11 +38,12 @@ pub use filter::{
     UNSUPPORTED_PREDICATE_MESSAGE,
 };
 pub use limits::{
-    DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_LABEL_BYTES,
+    DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_LABEL_BYTES, MAX_PR_INBOX_ACCOUNTS,
     MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_SERIALIZED_LABELS_JSON_BYTES, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT,
     PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_PAGE_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
-    REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, SAVED_PR_VIEW_LIST_LIMIT, WORKTREE_LIST_LIMIT,
+    REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
+    SAVED_PR_VIEW_LIST_LIMIT, WORKTREE_LIST_LIMIT,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use open::{
@@ -53,6 +63,23 @@ pub use pull_request_cache::{
     PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
     PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,
     RegisteredPullRequestCache,
+};
+pub use pull_request_inbox::{
+    apply_pull_request_inbox_page, begin_pull_request_inbox_sweep, finish_pull_request_inbox_sweep,
+    list_pull_request_inbox, PullRequestInboxListing, PullRequestInboxObservation,
+    PullRequestInboxPageOutcome, PullRequestInboxRow, PullRequestInboxState, PullRequestInboxSweep,
+    PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome, APPLY_INBOX_PAGE_OPERATION,
+    BEGIN_INBOX_SWEEP_OPERATION, FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION,
+    LIST_INBOX_OPERATION,
+};
+pub use pull_request_inbox_filters::{
+    delete_saved_pr_inbox_filter, get_pr_inbox_last_used_filter, load_saved_pr_inbox_filters,
+    reorder_saved_pr_inbox_filters, set_pr_inbox_last_used_filter, upsert_saved_pr_inbox_filter,
+    PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
+    DELETE_SAVED_INBOX_FILTER_OPERATION, GET_LAST_USED_INBOX_FILTER_OPERATION,
+    LAST_USED_INBOX_FILTER_SLOT, LOAD_SAVED_INBOX_FILTERS_OPERATION,
+    REORDER_SAVED_INBOX_FILTERS_OPERATION, SET_LAST_USED_INBOX_FILTER_OPERATION,
+    UPSERT_SAVED_INBOX_FILTER_OPERATION,
 };
 pub use pull_request_sync::{
     PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,
@@ -91,20 +118,21 @@ pub use store::{
     upsert_worktree,
 };
 pub use tables::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
-    PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
-    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
-    SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT,
-    SQL_TABLE_NAMES, WORKTREE_TABLE,
+    CONDITIONAL_REQUEST_VALIDATOR_TABLE, DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE,
+    PROVIDER_REPOSITORY_TABLE, PR_INBOX_LAST_USED_FILTER_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE,
+    PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
+    PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
+    SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE,
+    SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
-    PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
-    ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
-    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
-    CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH, MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES,
-    RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    PullRequestInboxBucket, PullRequestInboxStatus, PullRequestReviewDecision,
+    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncFailure,
+    PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
+    StoredDeployment, StoredProviderKind, WorktreePresence, CREDENTIAL_REFERENCE_MAX_BYTES,
+    CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH,
+    MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES, RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 pub use worker::{
     contain_job_panic, open_app_sql_store, SqlStore, CONNECTION_CLOSED, SQL_WORKER_QUEUE_CAPACITY,

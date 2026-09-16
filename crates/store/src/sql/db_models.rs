@@ -9,15 +9,17 @@ use crate::sql::records::{
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::schema::{
-    draft_comment, provider_account, provider_repository, pull_request, pull_request_reviewer,
-    pull_request_sync_state, repository, repository_provider_link, review_draft, saved_pr_view,
-    worktree,
+    conditional_request_validator, draft_comment, pr_inbox_last_used_filter, provider_account,
+    provider_repository, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_reviewer, pull_request_sync_state, repository, repository_provider_link,
+    review_draft, saved_pr_inbox_filter, saved_pr_view, worktree,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
-    PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
-    ReviewDraftVerdict, StoredDeployment, StoredProviderKind, WorktreePresence,
+    PullRequestInboxBucket, PullRequestInboxStatus, PullRequestReviewDecision,
+    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncFailure,
+    PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
+    StoredDeployment, StoredProviderKind, WorktreePresence,
 };
 
 #[derive(Debug, Queryable, Selectable, Identifiable)]
@@ -277,6 +279,65 @@ pub(crate) struct DbNewSavedPrView {
     pub(crate) validated_filter_json: String,
     pub(crate) sort_order: i32,
     pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = pull_request_inbox_entry)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbNewPullRequestInboxEntry {
+    pub(crate) provider_account_id: RecordId,
+    pub(crate) bucket: PullRequestInboxBucket,
+    pub(crate) pull_request_id: RecordId,
+    pub(crate) is_draft: bool,
+    pub(crate) sweep_generation: i64,
+}
+
+#[derive(Debug, Queryable, Selectable, Insertable)]
+#[diesel(table_name = pull_request_inbox_state)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbPullRequestInboxState {
+    pub(crate) provider_account_id: RecordId,
+    pub(crate) bucket: PullRequestInboxBucket,
+    pub(crate) sweep_generation: i64,
+    pub(crate) status: PullRequestInboxStatus,
+    pub(crate) failure: Option<PullRequestSyncFailure>,
+    pub(crate) last_attempt_at: i64,
+    pub(crate) last_complete_at: Option<i64>,
+}
+
+#[derive(Debug, Queryable, Selectable, Insertable)]
+#[diesel(table_name = saved_pr_inbox_filter)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbSavedPrInboxFilter {
+    pub(crate) id: RecordId,
+    pub(crate) name: String,
+    pub(crate) validated_filter_json: Option<String>,
+    pub(crate) include_drafts: bool,
+    pub(crate) sort_order: i32,
+    pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Queryable, Selectable, Insertable)]
+#[diesel(table_name = pr_inbox_last_used_filter)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbPrInboxLastUsedFilter {
+    pub(crate) slot: i32,
+    pub(crate) bucket: PullRequestInboxBucket,
+    pub(crate) validated_filter_json: Option<String>,
+    pub(crate) include_drafts: bool,
+    pub(crate) saved_filter_id: Option<RecordId>,
+    pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Queryable, Selectable, Insertable)]
+#[diesel(table_name = conditional_request_validator)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbConditionalRequestValidator {
+    pub(crate) account_scope: String,
+    pub(crate) request_key: String,
+    pub(crate) etag: Option<String>,
+    pub(crate) last_modified: Option<String>,
+    pub(crate) stored_at: i64,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable)]

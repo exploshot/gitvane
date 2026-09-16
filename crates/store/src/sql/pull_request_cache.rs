@@ -260,34 +260,50 @@ pub fn register_pull_request_cache(
         REGISTER_CACHE_OPERATION,
         PROVIDER_ACCOUNT_TABLE,
         connection.transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(|conn| {
-            use crate::sql::schema::provider_repository::dsl as repo_dsl;
-
             let account = register_account(conn, &account_registration)?;
-
-            let recorded_repository_id: Option<RecordId> = repo_dsl::provider_repository
-                .filter(repo_dsl::provider_account_id.eq(&account.id))
-                .filter(repo_dsl::remote_repository_id.eq(&registration.remote_repository_id))
-                .select(repo_dsl::id)
-                .first(conn)
-                .optional()?;
-
-            // see NGG-344: one code path enforces both natural keys, so a
-            // full_path owned elsewhere refuses in the domain, not the backend.
-            let repository = ProviderRepositoryRecord {
-                id: match recorded_repository_id {
-                    Some(recorded) => recorded,
-                    None => RecordId::generate()?,
-                },
-                provider_account_id: account.id.clone(),
-                remote_repository_id: registration.remote_repository_id.clone(),
-                display_name: registration.display_name.clone(),
-                full_path: registration.full_path.clone(),
-            };
-            ProviderRepositoryRepository::upsert(conn, &repository)?;
+            let repository = register_account_repository(
+                conn,
+                &account.id,
+                &registration.remote_repository_id,
+                &registration.display_name,
+                &registration.full_path,
+            )?;
 
             Ok(RegisteredPullRequestCache { account, repository })
         }),
     )
+}
+
+pub(crate) fn register_account_repository(
+    conn: &mut SqliteConnection,
+    account_id: &RecordId,
+    remote_repository_id: &str,
+    display_name: &str,
+    full_path: &str,
+) -> std::result::Result<ProviderRepositoryRecord, SqlTransactionError> {
+    use crate::sql::schema::provider_repository::dsl as repo_dsl;
+
+    let recorded_repository_id: Option<RecordId> = repo_dsl::provider_repository
+        .filter(repo_dsl::provider_account_id.eq(account_id))
+        .filter(repo_dsl::remote_repository_id.eq(remote_repository_id))
+        .select(repo_dsl::id)
+        .first(conn)
+        .optional()?;
+
+    // see NGG-344: one code path enforces both natural keys, so a
+    // full_path owned elsewhere refuses in the domain, not the backend.
+    let repository = ProviderRepositoryRecord {
+        id: match recorded_repository_id {
+            Some(recorded) => recorded,
+            None => RecordId::generate()?,
+        },
+        provider_account_id: account_id.clone(),
+        remote_repository_id: remote_repository_id.to_string(),
+        display_name: display_name.to_string(),
+        full_path: full_path.to_string(),
+    };
+    ProviderRepositoryRepository::upsert(conn, &repository)?;
+    Ok(repository)
 }
 
 // see NGG-226: composition must revoke and join account before calling rebind

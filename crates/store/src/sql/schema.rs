@@ -2,6 +2,16 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    conditional_request_validator (account_scope, request_key) {
+        account_scope -> Text,
+        request_key -> Text,
+        etag -> Nullable<Text>,
+        last_modified -> Nullable<Text>,
+        stored_at -> BigInt,
+    }
+}
+
+diesel::table! {
     draft_comment (id) {
         id -> Text,
         review_draft_id -> Text,
@@ -13,6 +23,17 @@ diesel::table! {
         body -> Text,
         anchor_head_oid -> Text,
         anchor_state -> Text,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    pr_inbox_last_used_filter (slot) {
+        slot -> Integer,
+        bucket -> Text,
+        validated_filter_json -> Nullable<Text>,
+        include_drafts -> Bool,
+        saved_filter_id -> Nullable<Text>,
         updated_at -> BigInt,
     }
 }
@@ -54,6 +75,28 @@ diesel::table! {
         labels_json -> Nullable<Text>,
         review_decision -> Nullable<Text>,
         provider_updated_at -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
+    pull_request_inbox_entry (provider_account_id, bucket, pull_request_id) {
+        provider_account_id -> Text,
+        bucket -> Text,
+        pull_request_id -> Text,
+        is_draft -> Bool,
+        sweep_generation -> BigInt,
+    }
+}
+
+diesel::table! {
+    pull_request_inbox_state (provider_account_id, bucket) {
+        provider_account_id -> Text,
+        bucket -> Text,
+        sweep_generation -> BigInt,
+        status -> Text,
+        failure -> Nullable<Text>,
+        last_attempt_at -> BigInt,
+        last_complete_at -> Nullable<BigInt>,
     }
 }
 
@@ -115,6 +158,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    saved_pr_inbox_filter (id) {
+        id -> Text,
+        name -> Text,
+        validated_filter_json -> Nullable<Text>,
+        include_drafts -> Bool,
+        sort_order -> Integer,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
     saved_pr_view (id) {
         id -> Text,
         provider_account_id -> Nullable<Text>,
@@ -143,8 +197,12 @@ diesel::table! {
 }
 
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
+diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
 diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
+diesel::joinable!(pull_request_inbox_entry -> provider_account (provider_account_id));
+diesel::joinable!(pull_request_inbox_entry -> pull_request (pull_request_id));
+diesel::joinable!(pull_request_inbox_state -> provider_account (provider_account_id));
 diesel::joinable!(pull_request_reviewer -> pull_request (pull_request_id));
 diesel::joinable!(pull_request_sync_state -> provider_repository (provider_repository_id));
 diesel::joinable!(repository_provider_link -> repository (local_repository_id));
@@ -157,15 +215,20 @@ diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_accoun
 diesel::joinable!(worktree -> repository (repository_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    conditional_request_validator,
     draft_comment,
+    pr_inbox_last_used_filter,
     provider_account,
     provider_repository,
     pull_request,
+    pull_request_inbox_entry,
+    pull_request_inbox_state,
     pull_request_reviewer,
     pull_request_sync_state,
     repository,
     repository_provider_link,
     review_draft,
+    saved_pr_inbox_filter,
     saved_pr_view,
     saved_pr_view_preset_seed,
     worktree,

@@ -106,6 +106,18 @@ impl PullRequestSyncFailure {
     }
 }
 
+labelled_enum!(PullRequestInboxBucket {
+    Authored => "authored",
+    ReviewRequested => "review_requested",
+});
+
+labelled_enum!(PullRequestInboxStatus {
+    Partial => "partial",
+    Complete => "complete",
+    Truncated => "truncated",
+    Failed => "failed",
+});
+
 labelled_enum!(PullRequestReviewDecision {
     Approved => "approved",
     ChangesRequested => "changes_requested",

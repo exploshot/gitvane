@@ -7,11 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
-use shared_types::PrQuery;
+use shared_types::{ConditionalValidatorRecord, PrInboxFilter, PrQuery};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::create_private_directory;
 use crate::sql::backup::{backup_to, RestoreCandidate};
+use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
@@ -22,6 +23,13 @@ use crate::sql::pull_request_cache::{
     self, ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
     PullRequestCacheSnapshot, PullRequestCacheTargetCursor, PullRequestCacheTargets,
     RegisteredPullRequestCache,
+};
+use crate::sql::pull_request_inbox::{
+    self, PullRequestInboxListing, PullRequestInboxObservation, PullRequestInboxPageOutcome,
+    PullRequestInboxSweep, PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome,
+};
+use crate::sql::pull_request_inbox_filters::{
+    self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
 };
 use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
@@ -37,7 +45,7 @@ use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
-    PullRequestSyncFailure, RecordId, ReviewDraftState, StoredProviderKind,
+    PullRequestInboxBucket, PullRequestSyncFailure, RecordId, ReviewDraftState, StoredProviderKind,
 };
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
@@ -742,6 +750,176 @@ impl SqlStore {
 
     pub async fn close(&self) -> Result<()> {
         self.with_state(WorkerState::close).await
+    }
+
+    pub async fn begin_pull_request_inbox_sweep(
+        &self,
+        provider_account_id: RecordId,
+        bucket: PullRequestInboxBucket,
+        started_at: i64,
+    ) -> Result<PullRequestInboxSweep> {
+        self.call(move |connection| {
+            pull_request_inbox::begin_pull_request_inbox_sweep(
+                connection,
+                &provider_account_id,
+                bucket,
+                started_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn apply_pull_request_inbox_page(
+        &self,
+        sweep: PullRequestInboxSweep,
+        items: Vec<PullRequestInboxObservation>,
+        observed_at: i64,
+    ) -> Result<PullRequestInboxPageOutcome> {
+        self.call(move |connection| {
+            pull_request_inbox::apply_pull_request_inbox_page(
+                connection,
+                &sweep,
+                &items,
+                observed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn finish_pull_request_inbox_sweep(
+        &self,
+        sweep: PullRequestInboxSweep,
+        outcome: PullRequestInboxSweepOutcome,
+        finished_at: i64,
+    ) -> Result<PullRequestInboxSweepFinish> {
+        self.call(move |connection| {
+            pull_request_inbox::finish_pull_request_inbox_sweep(
+                connection,
+                &sweep,
+                outcome,
+                finished_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn list_pull_request_inbox(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        bucket: PullRequestInboxBucket,
+        filter: PrInboxFilter,
+        limit: u32,
+    ) -> Result<PullRequestInboxListing> {
+        self.call(move |connection| {
+            pull_request_inbox::list_pull_request_inbox(
+                connection,
+                &provider_account_ids,
+                bucket,
+                &filter,
+                limit,
+            )
+        })
+        .await
+    }
+
+    pub async fn upsert_saved_pr_inbox_filter(
+        &self,
+        record: SavedPrInboxFilterRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            pull_request_inbox_filters::upsert_saved_pr_inbox_filter(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn load_saved_pr_inbox_filters(&self) -> Result<SavedPrInboxFilterLoad> {
+        self.call(pull_request_inbox_filters::load_saved_pr_inbox_filters).await
+    }
+
+    pub async fn delete_saved_pr_inbox_filter(&self, id: RecordId) -> Result<()> {
+        self.call(move |connection| {
+            pull_request_inbox_filters::delete_saved_pr_inbox_filter(connection, &id)
+        })
+        .await
+    }
+
+    pub async fn reorder_saved_pr_inbox_filters(
+        &self,
+        ordered_ids: Vec<RecordId>,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            pull_request_inbox_filters::reorder_saved_pr_inbox_filters(
+                connection,
+                &ordered_ids,
+                updated_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn get_pr_inbox_last_used_filter(
+        &self,
+    ) -> Result<Option<PrInboxLastUsedFilterRecord>> {
+        self.call(pull_request_inbox_filters::get_pr_inbox_last_used_filter).await
+    }
+
+    pub async fn set_pr_inbox_last_used_filter(
+        &self,
+        record: PrInboxLastUsedFilterRecord,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            pull_request_inbox_filters::set_pr_inbox_last_used_filter(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn upsert_conditional_validator(
+        &self,
+        record: ConditionalValidatorRecord,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            conditional_validators::upsert_conditional_validator(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn load_conditional_validators(
+        &self,
+        account_scope: String,
+    ) -> Result<Vec<ConditionalValidatorRecord>> {
+        self.call(move |connection| {
+            conditional_validators::load_conditional_validators(connection, &account_scope)
+        })
+        .await
+    }
+
+    pub async fn delete_conditional_validator(
+        &self,
+        account_scope: String,
+        request_key: String,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            conditional_validators::delete_conditional_validator(
+                connection,
+                &account_scope,
+                &request_key,
+            )
+        })
+        .await
+    }
+
+    pub async fn delete_conditional_validators_for_scope(
+        &self,
+        account_scope: String,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            conditional_validators::delete_conditional_validators_for_scope(
+                connection,
+                &account_scope,
+            )
+        })
+        .await
     }
 
     async fn call<T, F>(&self, work: F) -> Result<T>

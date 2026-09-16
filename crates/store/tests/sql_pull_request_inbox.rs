@@ -1,0 +1,675 @@
+// see NGG-329
+mod sql_support;
+
+use diesel::prelude::*;
+use shared_types::{PrInboxFilter, PrQuery, PR_INBOX_LIST_LIMIT};
+use store::{
+    CredentialReference, ProviderAccountRecord, PullRequestInboxBucket, PullRequestInboxListing,
+    PullRequestInboxObservation, PullRequestInboxStatus, PullRequestInboxSweep,
+    PullRequestInboxSweepOutcome, PullRequestObservation, PullRequestState, PullRequestSyncFailure,
+    RecordId, FIRST_INBOX_SWEEP_GENERATION,
+};
+
+use crate::sql_support::{
+    open_in, provider_account, scratch, seeded_id, seeded_oid, BASE_TIMESTAMP,
+    PROVIDER_ACCOUNT_ID_SEED,
+};
+
+const SECOND_ACCOUNT_ID_SEED: &str = "c4";
+const SECOND_ACCOUNT_REMOTE_ID: &str = "4712";
+const SECOND_ACCOUNT_CREDENTIAL: &str = "keychain:github.com/ngg-second";
+const HEAD_SEED: &str = "aa";
+const FIRST_REPOSITORY_REMOTE_ID: &str = "repo-1";
+const FIRST_REPOSITORY_FULL_PATH: &str = "exploshot/ngg";
+const SECOND_REPOSITORY_REMOTE_ID: &str = "repo-2";
+const SECOND_REPOSITORY_FULL_PATH: &str = "exploshot/second";
+const SECOND_ACCOUNT_REPOSITORY_REMOTE_ID: &str = "repo-3";
+const SECOND_ACCOUNT_REPOSITORY_FULL_PATH: &str = "octo/elsewhere";
+const RECREATED_REPOSITORY_REMOTE_ID: &str = "repo-9";
+const STEP: i64 = 10;
+const LIST_LIMIT: u32 = PR_INBOX_LIST_LIMIT;
+const NARROW_LIMIT: u32 = 2;
+const FIRST_SWEEP_POPULATION: usize = 3;
+const SHRUNK_SWEEP_POPULATION: usize = 2;
+const NEWER_TITLE: &str = "newer title";
+const OLDER_TITLE: &str = "older title";
+const NEWER_UPDATED_AT: i64 = 2_000;
+const OLDER_UPDATED_AT: i64 = 1_000;
+const TITLE_NEEDLE: &str = "needle";
+
+fn second_account() -> ProviderAccountRecord {
+    ProviderAccountRecord {
+        id: seeded_id(SECOND_ACCOUNT_ID_SEED),
+        remote_account_id: SECOND_ACCOUNT_REMOTE_ID.to_string(),
+        credential_reference: CredentialReference::parse(SECOND_ACCOUNT_CREDENTIAL)
+            .expect("second credential reference"),
+        ..provider_account()
+    }
+}
+
+fn open_with_accounts(directory: &std::path::Path) -> SqliteConnection {
+    let mut connection = open_in(directory);
+    store::upsert_provider_account(&mut connection, &provider_account()).expect("first account");
+    store::upsert_provider_account(&mut connection, &second_account()).expect("second account");
+    connection
+}
+
+fn first_account_id() -> RecordId {
+    seeded_id(PROVIDER_ACCOUNT_ID_SEED)
+}
+
+fn second_account_id() -> RecordId {
+    seeded_id(SECOND_ACCOUNT_ID_SEED)
+}
+
+fn no_filter() -> PrInboxFilter {
+    PrInboxFilter { query: None, include_drafts: false }
+}
+
+struct Item<'a> {
+    repository_remote_id: &'a str,
+    repository_full_path: &'a str,
+    key: &'a str,
+    number: i32,
+    title: &'a str,
+    state: PullRequestState,
+    updated_at: Option<i64>,
+    is_draft: bool,
+}
+
+fn open_item<'a>(key: &'a str, number: i32, updated_at: i64) -> Item<'a> {
+    Item {
+        repository_remote_id: FIRST_REPOSITORY_REMOTE_ID,
+        repository_full_path: FIRST_REPOSITORY_FULL_PATH,
+        key,
+        number,
+        title: key,
+        state: PullRequestState::Open,
+        updated_at: Some(updated_at),
+        is_draft: false,
+    }
+}
+
+fn observe(item: &Item<'_>) -> PullRequestInboxObservation {
+    PullRequestInboxObservation {
+        repository_remote_id: item.repository_remote_id.to_string(),
+        repository_full_path: item.repository_full_path.to_string(),
+        is_draft: item.is_draft,
+        pull_request: PullRequestObservation {
+            remote_pull_request_id: item.key.to_string(),
+            number: item.number,
+            title: item.title.to_string(),
+            state: item.state,
+            head_oid: seeded_oid(HEAD_SEED),
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: item.updated_at,
+            reviewers: None,
+        },
+    }
+}
+
+fn sweep(
+    connection: &mut SqliteConnection,
+    account: &RecordId,
+    bucket: PullRequestInboxBucket,
+    items: &[Item<'_>],
+    outcome: PullRequestInboxSweepOutcome,
+    at: i64,
+) -> usize {
+    let begun = store::begin_pull_request_inbox_sweep(connection, account, bucket, at)
+        .expect("inbox sweep begun");
+    let observations: Vec<PullRequestInboxObservation> = items.iter().map(observe).collect();
+    store::apply_pull_request_inbox_page(connection, &begun, &observations, at + 1)
+        .expect("inbox page applied");
+    store::finish_pull_request_inbox_sweep(connection, &begun, outcome, at + 2)
+        .expect("inbox sweep finished")
+        .evicted
+}
+
+fn list(
+    connection: &mut SqliteConnection,
+    accounts: &[RecordId],
+    bucket: PullRequestInboxBucket,
+    filter: &PrInboxFilter,
+    limit: u32,
+) -> PullRequestInboxListing {
+    store::list_pull_request_inbox(connection, accounts, bucket, filter, limit)
+        .expect("inbox listed")
+}
+
+fn titles(listing: &PullRequestInboxListing) -> Vec<String> {
+    listing.rows.iter().map(|row| row.pull_request.title.clone()).collect()
+}
+
+fn sync_state_rows(connection: &mut SqliteConnection) -> i64 {
+    use store::sql_schema::pull_request_sync_state::dsl as sync;
+
+    sync::pull_request_sync_state.count().get_result(connection).expect("sync state count")
+}
+
+#[test]
+fn a_complete_sweep_evicts_absent_entries_while_a_truncated_sweep_keeps_them() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let all = [open_item("pr-1", 1, 100), open_item("pr-2", 2, 200), open_item("pr-3", 3, 300)];
+    let shrunk = [open_item("pr-1", 1, 100), open_item("pr-2", 2, 200)];
+
+    let first = sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &all,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    );
+    assert_eq!(first, 0);
+    let listed = list(
+        &mut connection,
+        std::slice::from_ref(&account),
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.rows.len(), FIRST_SWEEP_POPULATION);
+    assert_eq!(listed.authored_count, 3);
+    assert_eq!(listed.review_requested_count, 0);
+    assert!(!listed.truncated);
+
+    let truncated = sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &shrunk,
+        PullRequestInboxSweepOutcome::Truncated,
+        BASE_TIMESTAMP + STEP,
+    );
+    assert_eq!(truncated, 0);
+    let after_truncated = list(
+        &mut connection,
+        std::slice::from_ref(&account),
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(after_truncated.rows.len(), FIRST_SWEEP_POPULATION);
+    assert_eq!(after_truncated.states.len(), 1);
+    assert_eq!(after_truncated.states[0].status, PullRequestInboxStatus::Truncated);
+    assert_eq!(after_truncated.states[0].last_complete_at, Some(BASE_TIMESTAMP + 2));
+
+    let complete = sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &shrunk,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + 2 * STEP,
+    );
+    assert_eq!(complete, 1);
+    let after_complete = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(after_complete.rows.len(), SHRUNK_SWEEP_POPULATION);
+    assert_eq!(titles(&after_complete), vec!["pr-2".to_string(), "pr-1".to_string()]);
+    assert_eq!(after_complete.states.len(), 1);
+    assert_eq!(after_complete.states[0].status, PullRequestInboxStatus::Complete);
+    assert_eq!(after_complete.states[0].sweep_generation, FIRST_INBOX_SWEEP_GENERATION + 2);
+    assert_eq!(sync_state_rows(&mut connection), 0);
+}
+
+#[test]
+fn a_superseded_or_finished_sweep_is_fenced_and_closed_pull_requests_are_excluded() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+
+    let stale = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::ReviewRequested,
+        BASE_TIMESTAMP,
+    )
+    .expect("first sweep begun");
+    assert_eq!(stale.generation, FIRST_INBOX_SWEEP_GENERATION);
+    let current = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::ReviewRequested,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second sweep begun");
+    assert_eq!(current.generation, FIRST_INBOX_SWEEP_GENERATION + 1);
+
+    let open = open_item("pr-open", 1, 100);
+    let closed = Item { state: PullRequestState::Closed, ..open_item("pr-closed", 2, 200) };
+    let page = vec![observe(&open), observe(&closed)];
+    assert_eq!(page.len(), 2);
+
+    assert!(store::apply_pull_request_inbox_page(&mut connection, &stale, &page, BASE_TIMESTAMP)
+        .is_err());
+    assert!(store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &stale,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP
+    )
+    .is_err());
+
+    let applied =
+        store::apply_pull_request_inbox_page(&mut connection, &current, &page, BASE_TIMESTAMP)
+            .expect("current sweep page applied");
+    assert_eq!(applied.applied, 2);
+    assert_eq!(applied.skipped_stale, 0);
+    assert_eq!(applied.skipped_path_conflict, 0);
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &current,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("current sweep finished");
+    assert!(store::apply_pull_request_inbox_page(&mut connection, &current, &page, BASE_TIMESTAMP)
+        .is_err());
+
+    let listed = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::ReviewRequested,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.rows.len(), 1);
+    assert_eq!(titles(&listed), vec!["pr-open".to_string()]);
+    assert_eq!(listed.review_requested_count, 1);
+    assert_eq!(listed.authored_count, 0);
+}
+
+#[test]
+fn a_failed_sweep_records_its_failure_and_keeps_the_last_complete_time() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let items = [open_item("pr-1", 1, 100)];
+
+    sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &items,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    );
+    let begun = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second sweep begun");
+    let finished = store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &begun,
+        PullRequestInboxSweepOutcome::Failed(PullRequestSyncFailure::RateLimited),
+        BASE_TIMESTAMP + 2 * STEP,
+    )
+    .expect("failed sweep finished");
+
+    assert_eq!(finished.evicted, 0);
+    assert_eq!(finished.state.status, PullRequestInboxStatus::Failed);
+    assert_eq!(finished.state.failure, Some(PullRequestSyncFailure::RateLimited));
+    assert_eq!(finished.state.last_complete_at, Some(BASE_TIMESTAMP + 2));
+    let listed = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.rows.len(), 1);
+}
+
+#[test]
+fn rows_are_ordered_newest_first_across_repositories_and_tagged_with_their_source() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let items = [
+        open_item("pr-old", 1, 100),
+        Item {
+            repository_remote_id: SECOND_REPOSITORY_REMOTE_ID,
+            repository_full_path: SECOND_REPOSITORY_FULL_PATH,
+            ..open_item("pr-middle", 7, 200)
+        },
+        open_item("pr-new", 2, 300),
+    ];
+    sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &items,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    );
+
+    let listed = list(
+        &mut connection,
+        std::slice::from_ref(&account),
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.rows.len(), 3);
+    assert_eq!(
+        titles(&listed),
+        vec!["pr-new".to_string(), "pr-middle".to_string(), "pr-old".to_string()]
+    );
+    let sources: Vec<(&str, &str)> = listed
+        .rows
+        .iter()
+        .map(|row| (row.repository_remote_id.as_str(), row.repository_full_path.as_str()))
+        .collect();
+    assert_eq!(
+        sources,
+        vec![
+            (FIRST_REPOSITORY_REMOTE_ID, FIRST_REPOSITORY_FULL_PATH),
+            (SECOND_REPOSITORY_REMOTE_ID, SECOND_REPOSITORY_FULL_PATH),
+            (FIRST_REPOSITORY_REMOTE_ID, FIRST_REPOSITORY_FULL_PATH),
+        ]
+    );
+    assert!(listed.rows.iter().all(|row| row.provider_account_id == account));
+    assert!(listed.rows.iter().all(|row| row.bucket == PullRequestInboxBucket::Authored));
+
+    let narrow = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        NARROW_LIMIT,
+    );
+    assert_eq!(narrow.rows.len(), 2);
+    assert!(narrow.truncated);
+    assert_eq!(narrow.authored_count, 3);
+}
+
+#[test]
+fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let first = first_account_id();
+    let second = second_account_id();
+
+    let first_authored = [
+        Item { title: "needle one", ..open_item("pr-1", 1, 100) },
+        Item { is_draft: true, title: "draft needle", ..open_item("pr-2", 2, 200) },
+        Item { title: "plain", ..open_item("pr-3", 3, 300) },
+    ];
+    let first_review = [open_item("pr-9", 9, 400)];
+    let second_authored = [Item {
+        repository_remote_id: SECOND_ACCOUNT_REPOSITORY_REMOTE_ID,
+        repository_full_path: SECOND_ACCOUNT_REPOSITORY_FULL_PATH,
+        title: "second needle",
+        ..open_item("pr-1", 1, 500)
+    }];
+    for (account, bucket, items) in [
+        (&first, PullRequestInboxBucket::Authored, &first_authored[..]),
+        (&first, PullRequestInboxBucket::ReviewRequested, &first_review[..]),
+        (&second, PullRequestInboxBucket::Authored, &second_authored[..]),
+    ] {
+        sweep(
+            &mut connection,
+            account,
+            bucket,
+            items,
+            PullRequestInboxSweepOutcome::Complete,
+            BASE_TIMESTAMP,
+        );
+    }
+
+    let both = [first.clone(), second.clone(), first.clone()];
+    let combined =
+        list(&mut connection, &both, PullRequestInboxBucket::Authored, &no_filter(), LIST_LIMIT);
+    assert_eq!(combined.rows.len(), 3);
+    assert_eq!(combined.authored_count, 3);
+    assert_eq!(combined.review_requested_count, 1);
+    assert_eq!(combined.states.len(), 3);
+    assert_eq!(combined.rows.iter().filter(|row| row.provider_account_id == second).count(), 1);
+    assert!(combined.rows.iter().all(|row| !row.is_draft));
+
+    let with_drafts = PrInboxFilter { query: None, include_drafts: true };
+    let drafted =
+        list(&mut connection, &both, PullRequestInboxBucket::Authored, &with_drafts, LIST_LIMIT);
+    assert_eq!(drafted.rows.len(), 4);
+    assert_eq!(drafted.authored_count, 4);
+    assert_eq!(drafted.rows.iter().filter(|row| row.is_draft).count(), 1);
+
+    let only_first = list(
+        &mut connection,
+        std::slice::from_ref(&first),
+        PullRequestInboxBucket::Authored,
+        &with_drafts,
+        LIST_LIMIT,
+    );
+    assert_eq!(only_first.rows.len(), 3);
+    assert!(only_first.rows.iter().all(|row| row.provider_account_id == first));
+
+    let needle = PrInboxFilter {
+        query: Some(PrQuery::TitleContains(TITLE_NEEDLE.to_string())),
+        include_drafts: false,
+    };
+    let queried =
+        list(&mut connection, &both, PullRequestInboxBucket::Authored, &needle, LIST_LIMIT);
+    assert_eq!(queried.rows.len(), 2);
+    assert_eq!(titles(&queried), vec!["second needle".to_string(), "needle one".to_string()]);
+    assert_eq!(queried.authored_count, 2);
+    assert_eq!(queried.review_requested_count, 0);
+
+    let empty =
+        list(&mut connection, &[], PullRequestInboxBucket::Authored, &no_filter(), LIST_LIMIT);
+    assert!(empty.rows.is_empty());
+    assert!(empty.states.is_empty());
+    assert!(store::list_pull_request_inbox(
+        &mut connection,
+        &both,
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        0
+    )
+    .is_err());
+    assert!(store::list_pull_request_inbox(
+        &mut connection,
+        &both,
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        PR_INBOX_LIST_LIMIT + 1
+    )
+    .is_err());
+}
+
+#[test]
+fn an_older_provider_update_never_overwrites_a_newer_row() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let newer = Item { title: NEWER_TITLE, ..open_item("pr-1", 1, NEWER_UPDATED_AT) };
+    sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &[newer],
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    );
+    let listed = list(
+        &mut connection,
+        std::slice::from_ref(&account),
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.rows.len(), 1);
+    let pull_request_id = listed.rows[0].pull_request.id.clone();
+
+    let begun = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second sweep begun");
+    let older = Item { title: OLDER_TITLE, ..open_item("pr-1", 1, OLDER_UPDATED_AT) };
+    let unknown_time = Item { title: OLDER_TITLE, updated_at: None, ..open_item("pr-1", 1, 0) };
+    let stale_outcome = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &begun,
+        &[observe(&older)],
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("stale page applied");
+    assert_eq!(stale_outcome.applied, 0);
+    assert_eq!(stale_outcome.skipped_stale, 1);
+    let undated_outcome = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &begun,
+        &[observe(&unknown_time)],
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("undated page applied");
+    assert_eq!(undated_outcome.skipped_stale, 1);
+
+    let kept = store::find_pull_request(&mut connection, &pull_request_id)
+        .expect("pull request lookup")
+        .expect("pull request present");
+    assert_eq!(kept.title, NEWER_TITLE);
+    assert_eq!(kept.provider_updated_at, Some(NEWER_UPDATED_AT));
+
+    let same_time = Item { title: OLDER_TITLE, ..open_item("pr-1", 1, NEWER_UPDATED_AT) };
+    let equal_outcome = store::apply_pull_request_inbox_page(
+        &mut connection,
+        &begun,
+        &[observe(&same_time)],
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("equal-time page applied");
+    assert_eq!(equal_outcome.applied, 1);
+    let finished = store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &begun,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + 2 * STEP,
+    )
+    .expect("second sweep finished");
+    assert_eq!(finished.evicted, 0);
+
+    let refreshed = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(refreshed.rows.len(), 1);
+    assert_eq!(titles(&refreshed), vec![OLDER_TITLE.to_string()]);
+    assert_eq!(refreshed.rows[0].pull_request.id, pull_request_id);
+    assert_eq!(sync_state_rows(&mut connection), 0);
+}
+
+#[test]
+fn a_page_with_a_duplicate_natural_key_is_rejected_before_any_write() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    let begun: PullRequestInboxSweep = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP,
+    )
+    .expect("sweep begun");
+    let page = vec![observe(&open_item("pr-1", 1, 100)), observe(&open_item("pr-1", 1, 200))];
+    assert_eq!(page.len(), 2);
+
+    assert!(store::apply_pull_request_inbox_page(&mut connection, &begun, &page, BASE_TIMESTAMP)
+        .is_err());
+    store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &begun,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("sweep finished");
+    let listed = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.states.len(), 1);
+    assert!(listed.rows.is_empty());
+}
+
+#[test]
+fn a_full_path_still_owned_by_another_remote_skips_only_that_item() {
+    let directory = scratch();
+    let mut connection = open_with_accounts(directory.path());
+    let account = first_account_id();
+    sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &[open_item("pr-renamed-away", 1, 100)],
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    );
+
+    let recreated = Item {
+        repository_remote_id: RECREATED_REPOSITORY_REMOTE_ID,
+        ..open_item("pr-recreated", 1, 200)
+    };
+    let unrelated = Item {
+        repository_remote_id: SECOND_REPOSITORY_REMOTE_ID,
+        repository_full_path: SECOND_REPOSITORY_FULL_PATH,
+        ..open_item("pr-unrelated", 2, 300)
+    };
+    let page = vec![observe(&recreated), observe(&unrelated)];
+    assert_eq!(page.len(), 2);
+    let begun = store::begin_pull_request_inbox_sweep(
+        &mut connection,
+        &account,
+        PullRequestInboxBucket::Authored,
+        BASE_TIMESTAMP + STEP,
+    )
+    .expect("second sweep begun");
+    let outcome =
+        store::apply_pull_request_inbox_page(&mut connection, &begun, &page, BASE_TIMESTAMP + STEP)
+            .expect("a path conflict does not fail the page");
+    assert_eq!(outcome.applied, 1);
+    assert_eq!(outcome.skipped_path_conflict, 1);
+    assert_eq!(outcome.skipped_stale, 0);
+    let finished = store::finish_pull_request_inbox_sweep(
+        &mut connection,
+        &begun,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP + 2 * STEP,
+    )
+    .expect("second sweep finished");
+    assert_eq!(finished.evicted, 1);
+
+    let listed = list(
+        &mut connection,
+        &[account],
+        PullRequestInboxBucket::Authored,
+        &no_filter(),
+        LIST_LIMIT,
+    );
+    assert_eq!(listed.rows.len(), 1);
+    assert_eq!(titles(&listed), vec!["pr-unrelated".to_string()]);
+    assert_eq!(listed.rows[0].repository_remote_id, SECOND_REPOSITORY_REMOTE_ID);
+}

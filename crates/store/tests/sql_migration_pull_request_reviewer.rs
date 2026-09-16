@@ -4,7 +4,10 @@ mod sql_support;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 
-use crate::sql_support::{catalog, open_in, revert_through, scratch, seeded_id, user_table_names};
+use crate::sql_support::{
+    added_names, apply_next_migration, catalog, open_in, revert_after, revert_through, scratch,
+    seeded_id, user_table_names,
+};
 
 const REVIEWER_VERSION: &str = "00000000000014";
 const REVIEWER_TABLE: &str = "pull_request_reviewer";
@@ -123,7 +126,7 @@ fn upgrading_past_the_reviewer_migration_adds_the_table_to_a_populated_database(
         "the migration must have legacy pull requests to carry forward"
     );
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    assert_eq!(apply_next_migration(&mut connection), REVIEWER_VERSION);
 
     let after_tables = user_table_names(&mut connection);
     assert!(
@@ -131,11 +134,12 @@ fn upgrading_past_the_reviewer_migration_adds_the_table_to_a_populated_database(
         "the migration must create {REVIEWER_TABLE}: {after_tables:?}"
     );
     assert_eq!(after_tables.len(), before_tables.len() + 1);
-    assert_eq!(after_tables.len(), store::SQL_TABLE_NAMES.len());
+    assert_eq!(added_names(&after_tables, &before_tables), vec![REVIEWER_TABLE.to_string()]);
     assert!(catalog_names(&mut connection, INDEX_OBJECT_TYPE)
         .iter()
         .any(|name| name == REVIEWER_LOGIN_INDEX));
     assert_eq!(pull_request_numbers(&mut connection), before);
+    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
 
     let existing =
         store::list_pull_request_reviewers(&mut connection, &seeded_id(FIRST_PULL_REQUEST_SEED))
@@ -248,6 +252,7 @@ fn reverting_the_reviewer_migration_drops_the_table_and_index_and_keeps_every_pu
     connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
     insert_reviewer(&mut connection, FIRST_PULL_REQUEST_SEED, "user", REVIEWER_LOGIN, "requested")
         .expect("reviewer inserted");
+    revert_after(&mut connection, REVIEWER_VERSION);
 
     let seeded_tables = user_table_names(&mut connection);
     assert!(seeded_tables.iter().any(|name| name == REVIEWER_TABLE));
@@ -272,6 +277,7 @@ fn reverting_the_reviewer_migration_drops_the_table_and_index_and_keeps_every_pu
         "the down must drop {REVIEWER_LOGIN_INDEX}: {reverted_indexes:?}"
     );
     assert_eq!(reverted_tables.len(), seeded_tables.len() - 1);
+    assert_eq!(added_names(&seeded_tables, &reverted_tables), vec![REVIEWER_TABLE.to_string()]);
     assert_eq!(
         pull_request_numbers(&mut connection),
         before,

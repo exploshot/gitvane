@@ -12,7 +12,12 @@ pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
 pub const DRAFT_COMMENT_TABLE: &str = "draft_comment";
 pub const SAVED_PR_VIEW_TABLE: &str = "saved_pr_view";
 pub const SAVED_PR_VIEW_PRESET_SEED_TABLE: &str = "saved_pr_view_preset_seed";
-pub const SQL_TABLE_NAMES: [&str; 12] = [
+pub const PULL_REQUEST_INBOX_ENTRY_TABLE: &str = "pull_request_inbox_entry";
+pub const PULL_REQUEST_INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
+pub const SAVED_PR_INBOX_FILTER_TABLE: &str = "saved_pr_inbox_filter";
+pub const PR_INBOX_LAST_USED_FILTER_TABLE: &str = "pr_inbox_last_used_filter";
+pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_validator";
+pub const SQL_TABLE_NAMES: [&str; 17] = [
     REPOSITORY_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
@@ -25,4 +30,9 @@ pub const SQL_TABLE_NAMES: [&str; 12] = [
     DRAFT_COMMENT_TABLE,
     SAVED_PR_VIEW_TABLE,
     SAVED_PR_VIEW_PRESET_SEED_TABLE,
+    PULL_REQUEST_INBOX_ENTRY_TABLE,
+    PULL_REQUEST_INBOX_STATE_TABLE,
+    SAVED_PR_INBOX_FILTER_TABLE,
+    PR_INBOX_LAST_USED_FILTER_TABLE,
+    CONDITIONAL_REQUEST_VALIDATOR_TABLE,
 ];

@@ -2,9 +2,10 @@ mod sql_support;
 
 use diesel::prelude::*;
 use store::sql_schema::{
-    draft_comment, provider_account, provider_repository, pull_request, pull_request_reviewer,
-    pull_request_sync_state, repository, repository_provider_link, review_draft, saved_pr_view,
-    saved_pr_view_preset_seed, worktree,
+    conditional_request_validator, draft_comment, pr_inbox_last_used_filter, provider_account,
+    provider_repository, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_reviewer, pull_request_sync_state, repository, repository_provider_link,
+    review_draft, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -242,6 +243,80 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, String)>(&mut connection)
         .expect("pull request reviewer projection");
     assert!(pull_request_reviewers.is_empty());
+    covered += 1;
+
+    let inbox_entries = pull_request_inbox_entry::table
+        .select((
+            pull_request_inbox_entry::provider_account_id,
+            pull_request_inbox_entry::bucket,
+            pull_request_inbox_entry::pull_request_id,
+            pull_request_inbox_entry::is_draft,
+            pull_request_inbox_entry::sweep_generation,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, bool, i64)>(&mut connection)
+        .expect("pull request inbox entry projection");
+    assert!(inbox_entries.is_empty());
+    covered += 1;
+
+    let inbox_states = pull_request_inbox_state::table
+        .select((
+            pull_request_inbox_state::provider_account_id,
+            pull_request_inbox_state::bucket,
+            pull_request_inbox_state::sweep_generation,
+            pull_request_inbox_state::status,
+            pull_request_inbox_state::failure,
+            pull_request_inbox_state::last_attempt_at,
+            pull_request_inbox_state::last_complete_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, i64, String, Option<String>, i64, Option<i64>)>(&mut connection)
+        .expect("pull request inbox state projection");
+    assert!(inbox_states.is_empty());
+    covered += 1;
+
+    let saved_inbox_filters = saved_pr_inbox_filter::table
+        .select((
+            saved_pr_inbox_filter::id,
+            saved_pr_inbox_filter::name,
+            saved_pr_inbox_filter::validated_filter_json,
+            saved_pr_inbox_filter::include_drafts,
+            saved_pr_inbox_filter::sort_order,
+            saved_pr_inbox_filter::updated_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, Option<String>, bool, i32, i64)>(&mut connection)
+        .expect("saved pr inbox filter projection");
+    assert!(saved_inbox_filters.is_empty());
+    covered += 1;
+
+    let last_used_filters = pr_inbox_last_used_filter::table
+        .select((
+            pr_inbox_last_used_filter::slot,
+            pr_inbox_last_used_filter::bucket,
+            pr_inbox_last_used_filter::validated_filter_json,
+            pr_inbox_last_used_filter::include_drafts,
+            pr_inbox_last_used_filter::saved_filter_id,
+            pr_inbox_last_used_filter::updated_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i32, String, Option<String>, bool, Option<String>, i64)>(&mut connection)
+        .expect("pr inbox last used filter projection");
+    assert!(last_used_filters.is_empty());
+    covered += 1;
+
+    let validators = conditional_request_validator::table
+        .select((
+            conditional_request_validator::account_scope,
+            conditional_request_validator::request_key,
+            conditional_request_validator::etag,
+            conditional_request_validator::last_modified,
+            conditional_request_validator::stored_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, Option<String>, Option<String>, i64)>(&mut connection)
+        .expect("conditional request validator projection");
+    assert!(validators.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

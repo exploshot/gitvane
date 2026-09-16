@@ -11,7 +11,7 @@ import {
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderAccountView } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ listProviderAccounts: vi.fn(), listProviderRepositories: vi.fn() }))
+const commands = vi.hoisted(() => ({ listProviderAccounts: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const STORED_ACCOUNTS: ProviderAccountView[] = [
@@ -27,7 +27,6 @@ function mountBootstrap(pinia: ReturnType<typeof createPinia>) {
 beforeEach(() => {
   vi.resetAllMocks()
   resetProviderAccountsBootstrap()
-  commands.listProviderRepositories.mockResolvedValue({ status: 'ok', data: { items: [], nextCursor: null } })
 })
 
 describe('useProviderAccountsBootstrap', () => {

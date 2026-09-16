@@ -1,0 +1,187 @@
+import { commands } from '@/types/generated/bindings'
+import type {
+  IpcError,
+  NormalizedPullRequest,
+  PrInboxAccountState,
+  PrInboxAccountStatus,
+  PrInboxBucket,
+  PrInboxChangedEvent,
+  PrInboxLastUsedFilter,
+  PrInboxListRequest,
+  PrInboxPage,
+  PrInboxPollOutcome,
+  PrInboxRow,
+  PrInboxSyncSummary,
+  PrQueryState,
+  PrReviewDecision,
+  Result,
+  SavedPrInboxFilterDto,
+  SavedPrInboxFilterInput,
+  SavedPrInboxFilterPage,
+  SavedPrViewOrigin,
+} from '@/types/generated/bindings'
+import { PR_INBOX_BUCKET_COPY, PR_INBOX_COPY, PR_INBOX_STALE_REASON_COPY } from '@/constants/pullRequestInbox'
+
+// see NGG-329: single seam for inbox IPC; provider-sourced rows are
+// validated here before any store or component reads them.
+export class PullRequestInboxApiError extends Error {
+  readonly ipcError: IpcError
+
+  constructor(ipcError: IpcError) {
+    super(ipcError.message)
+    this.ipcError = ipcError
+  }
+}
+
+const PULL_REQUEST_STATES = { open: true, merged: true, closed: true, locked: true } as const satisfies Record<PrQueryState, true>
+const REVIEW_DECISIONS = { approved: true, changesRequested: true, reviewRequired: true } as const satisfies Record<PrReviewDecision, true>
+const SAVED_FILTER_ORIGINS = { preset: true, custom: true } as const satisfies Record<SavedPrViewOrigin, true>
+
+type Fields = Record<string, unknown>
+
+function fields(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+function optionalText(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
+}
+
+function integer(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value)
+}
+
+function count(value: unknown): value is number {
+  return integer(value) && value >= 0
+}
+
+function optionalInteger(value: unknown): value is number | null {
+  return value === null || integer(value)
+}
+
+function member<T extends string>(values: Readonly<Record<T, unknown>>, value: unknown): value is T {
+  return typeof value === 'string' && Object.hasOwn(values, value)
+}
+
+function isBucket(value: unknown): value is PrInboxBucket {
+  return member(PR_INBOX_BUCKET_COPY, value)
+}
+
+function isPullRequest(value: unknown): value is NormalizedPullRequest {
+  return fields(value) && text(value.id) && text(value.providerRepositoryId) && text(value.remotePullRequestId)
+    && integer(value.number) && typeof value.title === 'string' && member(PULL_REQUEST_STATES, value.state)
+    && text(value.headOid) && integer(value.fetchedAt) && optionalText(value.baseOid) && optionalText(value.author)
+    && (value.labels === null || (Array.isArray(value.labels) && value.labels.every((label) => typeof label === 'string')))
+    && (value.reviewDecision === null || member(REVIEW_DECISIONS, value.reviewDecision))
+    && optionalInteger(value.providerUpdatedAt)
+}
+
+function isRow(value: unknown): value is PrInboxRow {
+  return fields(value) && isPullRequest(value.pullRequest) && typeof value.isDraft === 'boolean'
+    && text(value.connectionId) && text(value.providerAccountId)
+    && text(value.repositoryRemoteId) && text(value.repositoryFullPath)
+}
+
+function isAccountState(value: unknown): value is PrInboxAccountState {
+  if (!fields(value)) return false
+  switch (value.kind) {
+    case 'neverSynced': case 'partial': case 'complete': case 'truncated': case 'reconnectRequired': return true
+    case 'failed': return member(PR_INBOX_STALE_REASON_COPY, value.reason)
+    default: return false
+  }
+}
+
+function isAccountStatus(value: unknown): value is PrInboxAccountStatus {
+  return fields(value) && text(value.connectionId) && optionalText(value.providerAccountId)
+    && (value.bucket === null || isBucket(value.bucket)) && isAccountState(value.state)
+    && optionalInteger(value.lastCompleteAt)
+}
+
+function isAccountStatuses(value: unknown): value is PrInboxAccountStatus[] {
+  return Array.isArray(value) && value.every(isAccountStatus)
+}
+
+export function isPrInboxPage(value: unknown): value is PrInboxPage {
+  return fields(value) && isBucket(value.bucket) && Array.isArray(value.items) && value.items.every(isRow)
+    && count(value.authoredCount) && count(value.reviewRequestedCount) && typeof value.truncated === 'boolean'
+    && isAccountStatuses(value.accounts)
+}
+
+export function isPrInboxChangedEvent(value: unknown): value is PrInboxChangedEvent {
+  return fields(value) && Array.isArray(value.connectionIds) && value.connectionIds.every(text)
+}
+
+function isPollOutcome(value: unknown): value is PrInboxPollOutcome {
+  return fields(value) && typeof value.changed === 'boolean' && count(value.nextPollAfterSeconds)
+}
+
+function isSyncSummary(value: unknown): value is PrInboxSyncSummary {
+  return fields(value) && typeof value.changed === 'boolean' && isAccountStatuses(value.accounts)
+}
+
+function isFilterShape(value: unknown): boolean {
+  return fields(value) && typeof value.includeDrafts === 'boolean' && (value.query === null || fields(value.query))
+}
+
+function isSavedFilter(value: unknown): value is SavedPrInboxFilterDto {
+  return fields(value) && text(value.id) && typeof value.name === 'string' && isFilterShape(value.filter)
+    && integer(value.sortOrder) && integer(value.updatedAt) && member(SAVED_FILTER_ORIGINS, value.origin)
+}
+
+function isSavedFilterPage(value: unknown): value is SavedPrInboxFilterPage {
+  return fields(value) && Array.isArray(value.filters) && value.filters.every(isSavedFilter)
+    && Array.isArray(value.rejected) && value.rejected.every((entry) => fields(entry) && text(entry.id))
+    && count(value.limit) && typeof value.truncated === 'boolean'
+}
+
+function isLastUsed(value: unknown): value is PrInboxLastUsedFilter {
+  return fields(value) && isBucket(value.bucket) && isFilterShape(value.filter)
+    && optionalText(value.savedFilterId) && integer(value.updatedAt)
+}
+
+function unwrap<T>(result: Result<T, IpcError>): T {
+  if (result.status === 'error') throw new PullRequestInboxApiError(result.error)
+  return result.data
+}
+
+function validated<T>(value: unknown, guard: (candidate: unknown) => candidate is T): T {
+  if (!guard(value)) throw new PullRequestInboxApiError({ code: 'validation', message: PR_INBOX_COPY.invalidPayload })
+  return value
+}
+
+export async function sweepPullRequestInbox(): Promise<PrInboxSyncSummary> {
+  return validated(unwrap(await commands.sweepPullRequestInbox()), isSyncSummary)
+}
+
+export async function pollPullRequestInbox(): Promise<PrInboxPollOutcome> {
+  return validated(unwrap(await commands.pollPullRequestInbox()), isPollOutcome)
+}
+
+export async function listPullRequestInbox(request: PrInboxListRequest): Promise<PrInboxPage> {
+  return validated(unwrap(await commands.listPullRequestInbox(request)), isPrInboxPage)
+}
+
+export async function listSavedPrInboxFilters(): Promise<SavedPrInboxFilterPage> {
+  return validated(unwrap(await commands.listSavedPrInboxFilters()), isSavedFilterPage)
+}
+
+export async function upsertSavedPrInboxFilter(filter: SavedPrInboxFilterInput): Promise<SavedPrInboxFilterDto> {
+  return validated(unwrap(await commands.upsertSavedPrInboxFilter(filter)), isSavedFilter)
+}
+
+export async function deleteSavedPrInboxFilter(filterId: string): Promise<void> {
+  unwrap(await commands.deleteSavedPrInboxFilter(filterId))
+}
+
+export async function getPrInboxLastUsedFilter(): Promise<PrInboxLastUsedFilter | null> {
+  const value = unwrap(await commands.getPrInboxLastUsedFilter())
+  return value === null ? null : validated(value, isLastUsed)
+}
+
+export async function setPrInboxLastUsedFilter(lastUsed: PrInboxLastUsedFilter): Promise<PrInboxLastUsedFilter> {
+  return validated(unwrap(await commands.setPrInboxLastUsedFilter(lastUsed)), isLastUsed)
+}

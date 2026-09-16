@@ -269,7 +269,9 @@ async fn seed_validators(sql: &store::SqlStore, connection: &Connection) -> Resu
     connection
         .validators_seeded
         .get_or_try_init(|| async {
-            let records = sql.load_conditional_validators(connection.adapter.scope().id()).await?;
+            let mut records =
+                sql.load_conditional_validators(connection.adapter.scope().id()).await?;
+            records.sort_by_key(|record| record.stored_at());
             let captures: Vec<ValidatorCapture> = records
                 .into_iter()
                 .map(|record| ValidatorCapture::Stored(Box::new(record)))
@@ -639,23 +641,35 @@ impl ProviderService {
             if connected.contains(connection_id) || !unavailable.contains(connection_id) {
                 continue;
             }
-            let scope = profile_scope(&profile)?;
-            let identity = scope_identity(&scope)?;
-            let registered = self
-                .sql
-                .find_provider_account_by_natural_key(
-                    identity.provider_kind,
-                    identity.host,
-                    identity.remote_account_id,
-                )
-                .await?;
             accounts.push(ReconnectAccount {
                 connection_id: connection_id.clone(),
-                provider_account_id: registered.map(|record| record.id),
+                provider_account_id: self.registered_account_id(&profile).await?,
             });
         }
         accounts.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
         Ok(accounts)
+    }
+
+    // see NGG-329: a profile the store accepts but the provider parser rejects
+    // was never registered; its parse failure is already its unavailable row.
+    async fn registered_account_id(
+        &self,
+        profile: &ProviderProfile,
+    ) -> Result<Option<store::RecordId>, Error> {
+        let identity = match profile_scope(profile).and_then(|scope| scope_identity(&scope)) {
+            Ok(identity) => identity,
+            Err(Error::Validation { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let registered = self
+            .sql
+            .find_provider_account_by_natural_key(
+                identity.provider_kind,
+                identity.host,
+                identity.remote_account_id,
+            )
+            .await?;
+        Ok(registered.map(|record| record.id))
     }
 
     async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccountView, Error> {
@@ -1627,6 +1641,10 @@ mod oauth_session_tests;
 #[cfg(test)]
 #[path = "../tests/unit/provider_startup.rs"]
 mod startup_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/provider_validator_seeding.rs"]
+mod validator_seeding_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/review_draft_commands.rs"]

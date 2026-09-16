@@ -72,6 +72,16 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   reorderSavedPrViews: notFixtured('reorderSavedPrViews'),
   previewSavedPrViewMatches: notFixtured('previewSavedPrViewMatches'),
 
+  sweepPullRequestInbox: notFixtured('sweepPullRequestInbox'),
+  pollPullRequestInbox: notFixtured('pollPullRequestInbox'),
+  listPullRequestInbox: notFixtured('listPullRequestInbox'),
+  listSavedPrInboxFilters: notFixtured('listSavedPrInboxFilters'),
+  upsertSavedPrInboxFilter: notFixtured('upsertSavedPrInboxFilter'),
+  deleteSavedPrInboxFilter: notFixtured('deleteSavedPrInboxFilter'),
+  reorderSavedPrInboxFilters: notFixtured('reorderSavedPrInboxFilters'),
+  getPrInboxLastUsedFilter: notFixtured('getPrInboxLastUsedFilter'),
+  setPrInboxLastUsedFilter: notFixtured('setPrInboxLastUsedFilter'),
+
   getProviderOauthAvailability: notFixtured('getProviderOauthAvailability'),
   beginProviderSignIn: notFixtured('beginProviderSignIn'),
   pollProviderSignIn: notFixtured('pollProviderSignIn'),

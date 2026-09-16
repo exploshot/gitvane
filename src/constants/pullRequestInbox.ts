@@ -1,0 +1,69 @@
+import type { PrInboxBucket, PrInboxStaleReason } from '@/types/generated/bindings'
+
+export const PR_INBOX_LIST_LIMIT = 1000
+export const PR_INBOX_CHANGED_EVENT = 'pr-inbox-changed'
+export const PR_INBOX_ROW_HEIGHT_PX = 44
+export const PR_INBOX_OVERSCAN_ROWS = 6
+export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
+export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
+export const PR_INBOX_SERVER_STAMPED_AT = 0
+export const PR_INBOX_FIRST_SORT_ORDER = 0
+export const PR_INBOX_SORT_ORDER_STEP = 1
+export const PR_INBOX_DEFAULT_BUCKET: PrInboxBucket = 'authored'
+export const PR_INBOX_BUCKETS: readonly PrInboxBucket[] = ['authored', 'reviewRequested']
+
+export const PR_INBOX_POLL = {
+  immediateAt: 0,
+  minimumDelayMs: 0,
+  floorMs: 60_000,
+  backoffMs: 300_000,
+  millisecondsPerSecond: 1000,
+} as const
+
+export const PR_INBOX_BUCKET_COPY: Record<PrInboxBucket, string> = {
+  authored: 'My Pull Requests',
+  reviewRequested: 'Needs My Review',
+}
+
+export const PR_INBOX_STALE_REASON_COPY: Record<PrInboxStaleReason, string> = {
+  refreshStalled: 'sync stalled, retry needed',
+  authentication: 'sign in again to refresh',
+  rateLimited: 'provider rate limit reached',
+  offline: 'provider unreachable',
+  provider: 'provider error',
+  invalidPage: 'provider returned an invalid page',
+  pageCap: 'sync stopped at the page cap',
+}
+
+export const PR_INBOX_COPY = {
+  tabs: 'Pull request inbox',
+  draft: 'Draft',
+  loading: 'Loading pull requests…',
+  syncing: 'Syncing pull requests…',
+  refresh: 'Refresh',
+  empty: 'No open pull requests in this bucket.',
+  emptyDetail: 'Pull requests from every connected account appear here.',
+  truncated: 'Only the most recent pull requests are shown. Narrow the filter to see others.',
+  reconnect: 'Reconnect this account in Settings → Git host accounts to include its pull requests.',
+  neverSynced: 'This account has not synced yet. Refresh to load its pull requests.',
+  failed: (reason: string) => `Some pull requests could not be refreshed: ${reason}.`,
+  accountTruncated: 'An account returned more pull requests than one sync covers.',
+  unknownAuthor: 'Unknown author',
+  filterTitle: 'Title contains',
+  filterRepository: 'Repository contains',
+  includeDrafts: 'Include drafts',
+  applyFilter: 'Apply filter',
+  clearFilter: 'Clear filter',
+  savedFilters: 'Saved filters',
+  noSavedFilter: 'Unsaved filter',
+  filterName: 'Filter name',
+  saveFilter: 'Save filter',
+  deleteFilter: 'Delete saved filter',
+  rejectedFilters: (count: number) => `${count} saved filter(s) could not be loaded.`,
+  unsupportedFilter: 'This filter uses conditions this view cannot edit; it is applied as saved.',
+  invalidPayload: 'The pull request inbox returned malformed data.',
+  operationFailed: 'Pull request inbox operation failed.',
+  eventsUnavailable: 'Live pull request updates are unavailable; refreshing on a timer instead.',
+  pollFailed: 'Automatic pull request refresh failed; retrying later.',
+  syncFailed: (reason: string) => `Pull request refresh failed: ${reason}`,
+} as const

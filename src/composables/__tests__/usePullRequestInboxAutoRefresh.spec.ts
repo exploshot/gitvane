@@ -1,0 +1,220 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import type { Pinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent } from 'vue'
+
+import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
+import { PR_INBOX_CHANGED_EVENT, PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+
+type ChangedHandler = (event: { payload: unknown }) => void
+
+const tauri = vi.hoisted(() => ({
+  isTauri: vi.fn(),
+  listen: vi.fn(),
+  unlisten: vi.fn(),
+}))
+const mockCommands = vi.hoisted(() => ({ pollPullRequestInbox: vi.fn() }))
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => ({ ...(await importOriginal<typeof import('@tauri-apps/api/core')>()), isTauri: tauri.isTauri }))
+vi.mock('@tauri-apps/api/event', async (importOriginal) => ({ ...(await importOriginal<typeof import('@tauri-apps/api/event')>()), listen: tauri.listen }))
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands) }
+})
+
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+const SECONDS_ABOVE_FLOOR = 120
+const SECONDS_BELOW_FLOOR = 5
+let wrapper: VueWrapper | undefined
+let visibility: 'visible' | 'hidden'
+let changedHandler: ChangedHandler | undefined
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  visibility = 'visible'
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+  tauri.isTauri.mockReset().mockReturnValue(false)
+  tauri.unlisten.mockReset()
+  changedHandler = undefined
+  tauri.listen.mockReset().mockImplementation(async (_name: string, handler: ChangedHandler) => {
+    changedHandler = handler
+    return tauri.unlisten
+  })
+  mockCommands.pollPullRequestInbox.mockReset().mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: PR_INBOX_POLL.floorMs / PR_INBOX_POLL.millisecondsPerSecond }))
+})
+afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.useRealTimers() })
+
+async function setup(pinia = createPinia()) {
+  const store = usePullRequestInboxStore(pinia)
+  const load = vi.spyOn(store, 'load').mockResolvedValue(undefined)
+  wrapper = mountAgain(pinia)
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
+  return { store, load, pinia }
+}
+
+function mountAgain(pinia: Pinia): VueWrapper {
+  return mount(defineComponent({ setup() { usePullRequestInboxAutoRefresh(); return () => null } }), { global: { plugins: [pinia] } })
+}
+
+function setVisibility(next: 'visible' | 'hidden'): void {
+  visibility = next
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+function emitChanged(payload: unknown): void {
+  const handler = changedHandler
+  if (handler === undefined) throw new Error('Expected the pr-inbox-changed listener to be registered')
+  handler({ payload })
+}
+
+describe('pull request inbox auto refresh', () => {
+  it('polls once on first mount and then waits the sixty second floor', async () => {
+    await setup()
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs - 1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits the provider interval when it exceeds the floor', async () => {
+    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
+    await setup()
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond - 1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+
+  it('clamps a provider interval below the floor to sixty seconds', async () => {
+    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: false, nextPollAfterSeconds: SECONDS_BELOW_FLOOR }))
+    await setup()
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(SECONDS_BELOW_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not poll again when the view remounts inside the backend interval', async () => {
+    const { pinia } = await setup()
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    for (let remount = 0; remount < 3; remount += 1) {
+      wrapper?.unmount()
+      wrapper = mountAgain(pinia)
+      await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs / 4)
+    }
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs / 4)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes on the remaining interval after a short hide instead of polling immediately', async () => {
+    await setup()
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    setVisibility('hidden')
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs / 2)
+    setVisibility('visible')
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs / 2 - 1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+
+  it('polls nothing while hidden and polls once when an overdue window becomes visible', async () => {
+    await setup()
+    setVisibility('hidden')
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.backoffMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    for (let toggle = 0; toggle < 5; toggle += 1) {
+      setVisibility('visible')
+      await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
+      setVisibility('hidden')
+      setVisibility('visible')
+    }
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs - 1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+
+  it('never runs a second poll while one is in flight across rapid visibility toggles', async () => {
+    const release: Array<(value: unknown) => void> = []
+    mockCommands.pollPullRequestInbox.mockImplementationOnce(() => new Promise((resolve) => { release.push(resolve) }))
+    await setup()
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    for (let toggle = 0; toggle < 5; toggle += 1) {
+      setVisibility('hidden')
+      setVisibility('visible')
+      await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    }
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(release).toHaveLength(1)
+    release[0]?.(ok({ changed: false, nextPollAfterSeconds: SECONDS_BELOW_FLOOR }))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.minimumDelayMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+    for (let toggle = 0; toggle < 5; toggle += 1) {
+      setVisibility('hidden')
+      setVisibility('visible')
+    }
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs - 1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+
+  it('reloads on the changed event and leaves changed reloads to the event while listening', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    mockCommands.pollPullRequestInbox.mockResolvedValue(ok({ changed: true, nextPollAfterSeconds: SECONDS_ABOVE_FLOOR }))
+    const { load, store } = await setup()
+    expect(tauri.listen).toHaveBeenCalledWith(PR_INBOX_CHANGED_EVENT, expect.any(Function))
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(load).toHaveBeenCalledTimes(0)
+    emitChanged({ connectionIds: ['github|account-1'] })
+    expect(load).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(SECONDS_ABOVE_FLOOR * PR_INBOX_POLL.millisecondsPerSecond)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
+    emitChanged({ connectionIds: [7] })
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(store.error).toBe(PR_INBOX_COPY.invalidPayload)
+  })
+
+  it('reloads account status after an unchanged poll', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    const { load } = await setup()
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.floorMs)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops polling and unlistens on unmount', async () => {
+    tauri.isTauri.mockReturnValue(true)
+    await setup()
+    expect(tauri.listen).toHaveBeenCalledTimes(1)
+    const polls = mockCommands.pollPullRequestInbox.mock.calls.length
+    expect(polls).toBe(1)
+    wrapper?.unmount()
+    wrapper = undefined
+    expect(tauri.unlisten).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.backoffMs * 2)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(polls)
+  })
+
+  it('reports a failed poll and backs off before retrying', async () => {
+    mockCommands.pollPullRequestInbox.mockRejectedValueOnce(new Error('offline'))
+    const { store } = await setup()
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(store.error).toBe(PR_INBOX_COPY.pollFailed)
+    await vi.advanceTimersByTimeAsync(PR_INBOX_POLL.backoffMs - 1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mockCommands.pollPullRequestInbox).toHaveBeenCalledTimes(2)
+  })
+})

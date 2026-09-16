@@ -8,12 +8,12 @@ import {
   GLOBAL_SEARCH_COPY, GLOBAL_SEARCH_FIRST_INDEX, GLOBAL_SEARCH_RESULT_LIMIT,
 } from '@/constants/globalSearch'
 import type { GlobalSearchSectionId } from '@/constants/globalSearch'
-import { useProvidersStore } from '@/stores/providers'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { TabId } from '@/stores/workspace'
-import type { BranchRef, ProviderChangeRequest } from '@/types/generated/bindings'
+import type { BranchRef } from '@/types/generated/bindings'
 
 export interface GlobalSearchResult {
   id: string
@@ -38,7 +38,7 @@ export function useGlobalSearch() {
   const repository = useRepositoryStore()
   const { localBranches, remoteBranches, tags, repoPath } = storeToRefs(repository)
   const recent = useRecentRepositories()
-  const providers = useProvidersStore()
+  const inbox = usePullRequestInboxStore()
   const navigation = useRepositoryNavigation()
   const query = ref('')
   const activeIndex = ref(GLOBAL_SEARCH_FIRST_INDEX)
@@ -66,19 +66,6 @@ export function useGlobalSearch() {
     }
   }
 
-  function openPullRequest(request: ProviderChangeRequest): void {
-    const changeRepository = providers.repository
-    if (changeRepository === null) return
-    const shell = useShellStore()
-    useWorkspaceStore().openReviewTab({
-      connectionId: changeRepository.connectionId,
-      remoteId: changeRepository.remoteId,
-      fullPath: changeRepository.fullPath,
-      number: request.number,
-    }, `#${request.number} ${request.title}`)
-    shell.navigate({ view: 'review', surface: shell.repositorySurface })
-  }
-
   const repositoryResults = computed<GlobalSearchResult[]>(() => recent.repositories
     .filter((entry) => matches(query.value, entry.path))
     .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
@@ -104,14 +91,14 @@ export function useGlobalSearch() {
       }))
   })
 
-  const pullRequestResults = computed<GlobalSearchResult[]>(() => providers.requests
-    .filter((request) => matches(query.value, request.title, String(request.number), request.sourceBranch))
+  const pullRequestResults = computed<GlobalSearchResult[]>(() => inbox.rows
+    .filter((row) => matches(query.value, row.pullRequest.title, String(row.pullRequest.number), row.repositoryFullPath))
     .slice(0, GLOBAL_SEARCH_RESULT_LIMIT)
-    .map((request) => ({
-      id: `pull-request:${request.id}`,
-      label: `#${request.number} ${request.title}`,
-      detail: `${request.sourceBranch} → ${request.targetBranch}`,
-      activate: () => openPullRequest(request),
+    .map((row) => ({
+      id: `pull-request:${row.connectionId}:${row.pullRequest.id}`,
+      label: `#${row.pullRequest.number} ${row.pullRequest.title}`,
+      detail: row.repositoryFullPath,
+      activate: () => inbox.openRow(row),
     })))
 
   const sections = computed<GlobalSearchSection[]>(() => ([

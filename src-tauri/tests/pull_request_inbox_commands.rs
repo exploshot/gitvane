@@ -50,7 +50,8 @@ const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const GITHUB_HOST: &str = "github.com";
 const SQL_APP_DIRECTORY: &str = "app";
-const SIGNAL_REQUEST_KEY: &str = "GET https://api.github.com/notifications";
+const DEEP_PATH_ORIGIN: &str = "https://git.example.com:443/a/b/c/d/e/f/g/h/i";
+const SIGNAL_REQUEST_KEY: &str = "https://api.github.com/notifications";
 const SIGNAL_ETAG: &str = "\"inbox-etag\"";
 const PROVIDER_POLL_SECONDS: u64 = 120;
 const BUCKET_COUNT: usize = 2;
@@ -199,6 +200,14 @@ fn profile(id: u64) -> ProviderProfile {
         trusted_root_pem: None,
         oauth: None,
     }
+}
+
+fn deep_path_profile(id: u64) -> ProviderProfile {
+    let mut deep = profile(id);
+    deep.account.api_origin = DEEP_PATH_ORIGIN.into();
+    deep.account.web_origin = DEEP_PATH_ORIGIN.into();
+    deep.account.connection_id = format!("github|{DEEP_PATH_ORIGIN}|{id}");
+    deep
 }
 
 fn sql_store(directory: &TempDir) -> Arc<SqlStore> {
@@ -385,6 +394,32 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         authored.items.iter().map(|row| row.connection_id.as_str()).collect();
     assert_eq!(owners, HashSet::from(["first", "second"]));
     assert_eq!(authored.accounts.len(), expected_statuses);
+}
+
+#[tokio::test]
+async fn an_account_that_was_never_swept_is_reported_as_never_synced() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_account_id = register_account(&store, "1501").await;
+    let connected = vec![account_id("unswept", &provider_account_id)];
+
+    let listing = list_pull_request_inbox_with(
+        &store,
+        &connected,
+        &[],
+        PrInboxListRequest { bucket: PrInboxBucket::Authored, filter: every_row(), limit: 50 },
+        &clock,
+    )
+    .await
+    .unwrap();
+
+    assert!(listing.items.is_empty());
+    let expected_statuses = BUCKET_COUNT;
+    assert_eq!(listing.accounts.len(), expected_statuses);
+    assert!(listing.accounts.iter().all(|status| status.state == PrInboxAccountState::NeverSynced
+        && status.last_complete_at.is_none()
+        && status.bucket.is_some()));
 }
 
 #[tokio::test]
@@ -616,6 +651,9 @@ async fn restored_account_without_credentials_is_reported_as_reconnect_required(
     for id in [7, 8, 9] {
         store::put_provider_profile(&database, &profile(id)).unwrap();
     }
+    store::validate_provider_profile(&deep_path_profile(10)).unwrap();
+    assert!(InstanceOrigin::parse(DEEP_PATH_ORIGIN).is_err());
+    store::put_provider_profile(&database, &deep_path_profile(10)).unwrap();
     let sql = sql_store(&directory);
     let registered = register_account(&sql, "7").await;
     let credentials = Arc::new(Credentials::default());
@@ -624,7 +662,7 @@ async fn restored_account_without_credentials_is_reported_as_reconnect_required(
         ProviderService::with_credentials(Arc::clone(&database), Arc::clone(&sql), credentials)
             .unwrap();
     let listing = service.accounts().await.unwrap();
-    let expected_unavailable = 2;
+    let expected_unavailable = 3;
     assert_eq!(listing.unavailable.len(), expected_unavailable);
 
     let mut reconnect = service.reconnect_required().await.unwrap();
@@ -637,6 +675,10 @@ async fn restored_account_without_credentials_is_reported_as_reconnect_required(
         },
         ReconnectAccount {
             connection_id: profile(8).account.connection_id,
+            provider_account_id: None,
+        },
+        ReconnectAccount {
+            connection_id: deep_path_profile(10).account.connection_id,
             provider_account_id: None,
         },
     ];

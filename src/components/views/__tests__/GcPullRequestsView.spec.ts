@@ -1,0 +1,82 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
+import { PR_INBOX_BUCKETS } from '@/constants/pullRequestInbox'
+import { PROVIDER_COPY } from '@/constants/providers'
+import { useShellStore } from '@/stores/shell'
+import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import type { ProviderAccountView } from '@/types/generated/bindings'
+
+const mockCommands = vi.hoisted(() => ({
+  listProviderAccounts: vi.fn(),
+  sweepPullRequestInbox: vi.fn(),
+  listPullRequestInbox: vi.fn(),
+  listSavedPrInboxFilters: vi.fn(),
+  getPrInboxLastUsedFilter: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands) }
+})
+vi.mock('@/composables/usePullRequestInboxAutoRefresh', () => ({ usePullRequestInboxAutoRefresh: vi.fn() }))
+
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  for (const command of Object.values(mockCommands)) command.mockReset()
+  mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [account], unavailable: [] }))
+  mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1), inboxRow(2, { isDraft: true })])))
+  mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [], changed: false }))
+  mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [], rejected: [], limit: 50, truncated: false }))
+  mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok(null))
+})
+
+describe('GcPullRequestsView', () => {
+  it('shows restoration pending instead of claiming no accounts before credential loading settles', async () => {
+    let release!: (value: unknown) => void
+    mockCommands.listProviderAccounts.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+    const wrapper = mount(GcPullRequestsView)
+    expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    await flushPromises()
+    expect(wrapper.get('[data-ui="provider.accounts-loading"]').text()).toBe(PROVIDER_COPY.restoringAccounts)
+    expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
+    release(ok({ accounts: [], unavailable: [] }))
+    await flushPromises()
+    expect(wrapper.find('[data-ui="provider.accounts-loading"]').exists()).toBe(false)
+    expect(wrapper.get('[data-ui="provider.no-accounts"]').text()).toBe(PROVIDER_COPY.noAccountsSettings)
+    expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(false)
+  })
+
+  it('renders the cross-repository inbox without a repository picker or repository path field', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(true)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
+    expect(wrapper.findAll('[data-ui="pr-inbox.bucket"]')).toHaveLength(PR_INBOX_BUCKETS.length)
+    const selects = wrapper.findAll('select')
+    expect(selects).toHaveLength(1)
+    expect(selects.at(0)?.attributes('data-ui')).toBe('pr-inbox.saved-filters')
+    const inputs = wrapper.findAll('input')
+    expect(inputs.length).toBeGreaterThanOrEqual(4)
+    expect(wrapper.text()).not.toContain('Repository path')
+    expect(inputs.filter((input) => input.attributes('placeholder') !== undefined)).toHaveLength(0)
+  })
+
+  it('opens an inbox row in the review workspace', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const rows = wrapper.findAll('[data-ui="pr-inbox.row"]')
+    expect(rows).toHaveLength(2)
+    await rows.at(0)?.trigger('click')
+    expect(useShellStore().activeView).toBe('review')
+  })
+})

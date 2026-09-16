@@ -171,6 +171,23 @@ fn observation(item: PullRequestInboxItem) -> Result<store::PullRequestInboxObse
     })
 }
 
+// see NGG-329: only provider faults become a failed sweep; store and clock
+// faults propagate instead of being reported as provider failures.
+fn failed_sweep(error: &Error) -> store::PullRequestInboxSweepOutcome {
+    store::PullRequestInboxSweepOutcome::Failed(classify_error_to_sync_failure(error))
+}
+
+fn checked_next(
+    next: &PullRequestInboxCursor,
+    scope: &AccountScope,
+    bucket: PrInboxBucket,
+) -> Result<(), Error> {
+    next.verify(scope, bucket)?;
+    next.checkpoint()
+        .ok_or_else(|| Error::Validation { reason: MISSING_NEXT_CHECKPOINT.to_string() })?;
+    Ok(())
+}
+
 async fn walk_bucket<S: PullRequestInboxSource>(
     store: &store::SqlStore,
     sweep: &store::PullRequestInboxSweep,
@@ -181,7 +198,11 @@ async fn walk_bucket<S: PullRequestInboxSource>(
 ) -> Result<store::PullRequestInboxSweepOutcome, Error> {
     let mut cursor = PullRequestInboxCursor::first(source.scope(), bucket);
     for _ in 0..MAX_PR_INBOX_PAGES_PER_BUCKET {
-        let page = match source.fetch_page(bucket, cursor).await? {
+        let fetched = match source.fetch_page(bucket, cursor).await {
+            Ok(fetched) => fetched,
+            Err(error) => return Ok(failed_sweep(&error)),
+        };
+        let page = match fetched {
             CapabilityOutcome::Available(page) => page,
             CapabilityOutcome::Unavailable { .. } => {
                 return Ok(store::PullRequestInboxSweepOutcome::Failed(
@@ -190,7 +211,11 @@ async fn walk_bucket<S: PullRequestInboxSource>(
             }
         };
         let (items, next, _) = page.into_parts();
-        let observations = items.into_iter().map(observation).collect::<Result<Vec<_>, Error>>()?;
+        let observations =
+            match items.into_iter().map(observation).collect::<Result<Vec<_>, Error>>() {
+                Ok(observations) => observations,
+                Err(error) => return Ok(failed_sweep(&error)),
+            };
         let outcome = store
             .apply_pull_request_inbox_page(sweep.clone(), observations, clock.unix_seconds()?)
             .await?;
@@ -198,9 +223,9 @@ async fn walk_bucket<S: PullRequestInboxSource>(
         let Some(next) = next else {
             return Ok(store::PullRequestInboxSweepOutcome::Complete);
         };
-        next.verify(source.scope(), bucket)?;
-        next.checkpoint()
-            .ok_or_else(|| Error::Validation { reason: MISSING_NEXT_CHECKPOINT.to_string() })?;
+        if let Err(error) = checked_next(&next, source.scope(), bucket) {
+            return Ok(failed_sweep(&error));
+        }
         cursor = next;
     }
     Ok(store::PullRequestInboxSweepOutcome::Truncated)
@@ -221,12 +246,7 @@ async fn sweep_bucket<S: PullRequestInboxSource>(
         )
         .await?;
     let mut applied = 0;
-    let outcome = match walk_bucket(store, &sweep, source, bucket, clock, &mut applied).await {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            store::PullRequestInboxSweepOutcome::Failed(classify_error_to_sync_failure(&error))
-        }
-    };
+    let outcome = walk_bucket(store, &sweep, source, bucket, clock, &mut applied).await?;
     let finish =
         store.finish_pull_request_inbox_sweep(sweep, outcome, clock.unix_seconds()?).await?;
     Ok(BucketSweep { state: finish.state, changed: applied > 0 || finish.evicted > 0 })
@@ -367,7 +387,7 @@ async fn account_statuses(
             let (state, last_complete_at) =
                 match find_state(connected_states, &account.provider_account_id, bucket) {
                     Some(stored) => (account_state(stored, now)?, stored.last_complete_at),
-                    None => (PrInboxAccountState::Partial, None),
+                    None => (PrInboxAccountState::NeverSynced, None),
                 };
             statuses.push(PrInboxAccountStatus {
                 connection_id: account.connection_id.clone(),
@@ -750,7 +770,7 @@ pub async fn sweep_pull_request_inbox(
 #[tauri::command]
 #[specta::specta]
 pub async fn poll_pull_request_inbox(
-    app: AppHandle,
+    app: tauri::AppHandle,
     provider: State<'_, Arc<ProviderService>>,
     store: State<'_, Arc<store::SqlStore>>,
     gate: State<'_, Arc<PullRequestInboxGate>>,

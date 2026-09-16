@@ -6,7 +6,7 @@ import type { ProviderAccountView, ProviderSignInStatus } from '@/types/generate
 
 const commands = vi.hoisted(() => ({
   beginProviderSignIn: vi.fn(), pollProviderSignIn: vi.fn(), cancelProviderSignIn: vi.fn(),
-  listProviderRepositories: vi.fn(), connectProvider: vi.fn(), getProviderOauthAvailability: vi.fn(),
+  connectProvider: vi.fn(), getProviderOauthAvailability: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const account: ProviderAccountView = {
@@ -28,7 +28,6 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   vi.useFakeTimers()
-  commands.listProviderRepositories.mockResolvedValue({ status: 'ok', data: { items: [], nextCursor: null } })
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -38,7 +37,6 @@ describe('browser sign-in lifecycle', () => {
     const store = useProvidersStore()
     await store.startSignIn('gitHub', 'full')
     expect(store.accounts).toEqual([account])
-    expect(store.accountId).toBe(account.connectionId)
     expect(store.signingIn).toBe(false)
     expect(commands.pollProviderSignIn).not.toHaveBeenCalled()
     expect(commands.connectProvider).not.toHaveBeenCalled()
@@ -69,7 +67,6 @@ describe('browser sign-in lifecycle', () => {
     await store.cancelSignIn()
     expect(store.signIn?.state).toBe('connected')
     expect(store.accounts).toEqual([account])
-    expect(store.accountId).toBe(account.connectionId)
   })
 
   it('keeps an attempt available for cancellation when status polling rejects', async () => {

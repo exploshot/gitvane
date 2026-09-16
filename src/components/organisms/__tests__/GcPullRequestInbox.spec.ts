@@ -1,0 +1,171 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
+import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
+import { useProvidersStore } from '@/stores/providers'
+import { prInboxFilterFromFields } from '@/stores/pullRequestInbox'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import type { PrInboxAccountStatus, PrInboxLastUsedFilter, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
+
+const mockCommands = vi.hoisted(() => ({
+  sweepPullRequestInbox: vi.fn(),
+  listPullRequestInbox: vi.fn(),
+  listSavedPrInboxFilters: vi.fn(),
+  upsertSavedPrInboxFilter: vi.fn(),
+  getPrInboxLastUsedFilter: vi.fn(),
+  setPrInboxLastUsedFilter: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands) }
+})
+vi.mock('@/composables/usePullRequestInboxAutoRefresh', () => ({ usePullRequestInboxAutoRefresh: vi.fn() }))
+
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
+const updatedRow = inboxRow(11, { repositoryFullPath: 'acme/widgets' }, 'Fix widget')
+const rows = [
+  { ...updatedRow, pullRequest: { ...updatedRow.pullRequest, providerUpdatedAt: 1_700_000_000 } },
+  inboxRow(12, { isDraft: true, repositoryFullPath: 'acme/gadgets', repositoryRemoteId: 'remote-repository-2' }, 'Draft gadget'),
+  inboxRow(13, { connectionId: 'gitlab|account-2', repositoryFullPath: 'group/sub/tools', repositoryRemoteId: 'remote-repository-3' }, 'Tool change'),
+]
+const statuses: PrInboxAccountStatus[] = [
+  { connectionId: 'github|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null },
+  { connectionId: 'gitlab|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null },
+  { connectionId: 'gitlab|account-2', providerAccountId: 'provider_account:2', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1 },
+  { connectionId: 'github|unswept', providerAccountId: 'provider_account:3', bucket: 'authored', state: { kind: 'neverSynced' }, lastCompleteAt: null },
+]
+
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  for (const command of Object.values(mockCommands)) command.mockReset()
+  useProvidersStore().accounts = [account]
+  mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, statuses)))
+  mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: statuses, changed: false }))
+  mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [], rejected: [], limit: 50, truncated: false }))
+  mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok(null))
+  mockCommands.setPrInboxLastUsedFilter.mockImplementation(async (lastUsed: PrInboxLastUsedFilter) => ok({ ...lastUsed, updatedAt: 5 }))
+  mockCommands.upsertSavedPrInboxFilter.mockImplementation(async (input: SavedPrInboxFilterInput) =>
+    ok({ id: 'saved-1', name: input.name, filter: input.filter, sortOrder: input.sortOrder, updatedAt: 5, origin: 'custom' }))
+})
+
+async function mountInbox() {
+  const wrapper = mount(GcPullRequestInbox)
+  await flushPromises()
+  return wrapper
+}
+
+describe('GcPullRequestInbox', () => {
+  it('renders both buckets and tags every row with its source repository', async () => {
+    const wrapper = await mountInbox()
+    const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
+    expect(tabs).toHaveLength(PR_INBOX_BUCKETS.length)
+    expect(tabs.map((tab) => tab.attributes('data-bucket'))).toEqual(['authored', 'reviewRequested'])
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)
+    expect(wrapper.findAll('[data-ui="pr-inbox.repository"]').map((label) => label.text())).toEqual(['acme/widgets', 'acme/gadgets', 'group/sub/tools'])
+  })
+
+  it('marks only draft pull requests as drafts', async () => {
+    const wrapper = await mountInbox()
+    const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
+    expect(renderedRows).toHaveLength(3)
+    const drafts = wrapper.findAll('[data-ui="pr-inbox.draft"]')
+    expect(drafts).toHaveLength(1)
+    expect(drafts.at(0)?.text()).toBe(PR_INBOX_COPY.draft)
+    expect(renderedRows.at(1)?.find('[data-ui="pr-inbox.draft"]').exists()).toBe(true)
+  })
+
+  it('shows one reconnect row per restored account and a failure banner per failed account', async () => {
+    const wrapper = await mountInbox()
+    const reconnect = wrapper.findAll('[data-ui="pr-inbox.reconnect-row"]')
+    expect(reconnect).toHaveLength(2)
+    expect(reconnect.map((row) => row.text())).toEqual([
+      `github|restored: ${PR_INBOX_COPY.reconnect}`, `gitlab|restored: ${PR_INBOX_COPY.reconnect}`,
+    ])
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+  })
+
+  it('reports an account with no stored sweep status as never synced', async () => {
+    const wrapper = await mountInbox()
+    const neverSynced = wrapper.findAll('[data-ui="pr-inbox.never-synced-row"]')
+    expect(neverSynced).toHaveLength(1)
+    expect(neverSynced.at(0)?.text()).toBe(`github|unswept: ${PR_INBOX_COPY.neverSynced}`)
+  })
+
+  it('switches buckets from the tab list', async () => {
+    const wrapper = await mountInbox()
+    await wrapper.get('[data-bucket="reviewRequested"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith(expect.objectContaining({ bucket: 'reviewRequested' }))
+    expect(wrapper.get('[data-bucket="reviewRequested"]').attributes('aria-selected')).toBe('true')
+  })
+
+  it('applies and saves a custom filter that becomes the last used filter', async () => {
+    const wrapper = await mountInbox()
+    await wrapper.get('[data-ui="pr-inbox.filter-title"]').setValue('widget')
+    await wrapper.get('[data-ui="pr-inbox.filter-repository"]').setValue('acme')
+    await wrapper.get('[data-ui="pr-inbox.filter-drafts"]').setValue(false)
+    await wrapper.get('[data-ui="pr-inbox.filter-apply"]').trigger('click')
+    await flushPromises()
+    const filter = prInboxFilterFromFields({ title: 'widget', repository: 'acme' }, false)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenLastCalledWith(expect.objectContaining({ filter }))
+    await wrapper.get('[data-ui="pr-inbox.filter-name"]').setValue('Acme widgets')
+    await wrapper.get('[data-ui="pr-inbox.filter-save"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledTimes(1)
+    expect(mockCommands.upsertSavedPrInboxFilter).toHaveBeenCalledWith({ id: null, name: 'Acme widgets', filter, sortOrder: 0 })
+    const options = wrapper.findAll('[data-ui="pr-inbox.saved-filters"] option')
+    expect(options.map((option) => option.text())).toEqual([PR_INBOX_COPY.noSavedFilter, 'Acme widgets'])
+    expect(mockCommands.setPrInboxLastUsedFilter).toHaveBeenLastCalledWith({ bucket: 'authored', filter, savedFilterId: 'saved-1', updatedAt: 0 })
+  })
+
+  it('mounts from the cache without forcing a provider sweep', async () => {
+    const first = await mountInbox()
+    first.unmount()
+    await mountInbox()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(0)
+  })
+
+  it('shows a refresh failure and reloads account status', async () => {
+    const wrapper = await mountInbox()
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(1)
+    mockCommands.sweepPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'Sweep rejected' } })
+    await wrapper.get('[data-ui="pr-inbox.refresh"]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.sweepPullRequestInbox).toHaveBeenCalledTimes(1)
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledTimes(2)
+    const alerts = wrapper.findAll('[data-ui="pr-inbox.sync-error"]')
+    expect(alerts).toHaveLength(1)
+    expect(alerts.at(0)?.text()).toBe(PR_INBOX_COPY.syncFailed('Sweep rejected'))
+  })
+
+  it('labels only provider update times, never the local fetch time', async () => {
+    const wrapper = await mountInbox()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(3)
+    const labels = wrapper.findAll('[data-ui="pr-inbox.updated"]')
+    expect(labels).toHaveLength(1)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]').at(0)?.find('[data-ui="pr-inbox.updated"]').exists()).toBe(true)
+  })
+
+  it('opens a row as a review tab', async () => {
+    const wrapper = await mountInbox()
+    const openReviewTab = vi.spyOn(useWorkspaceStore(), 'openReviewTab')
+    const renderedRows = wrapper.findAll('[data-ui="pr-inbox.row"]')
+    expect(renderedRows).toHaveLength(3)
+    await renderedRows.at(2)?.trigger('click')
+    expect(openReviewTab).toHaveBeenCalledTimes(1)
+    expect(openReviewTab).toHaveBeenCalledWith(
+      { connectionId: 'gitlab|account-2', remoteId: 'remote-repository-3', fullPath: 'group/sub/tools', number: 13 }, '#13 Tool change',
+    )
+    expect(useShellStore().activeView).toBe('review')
+  })
+})

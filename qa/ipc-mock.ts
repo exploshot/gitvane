@@ -322,6 +322,21 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   preview_saved_pr_view_matches: () => ({
     matched: 0, truncated: false, limit: 0,
   }),
+  sweep_pull_request_inbox: () => ({ accounts: [], changed: false }),
+  poll_pull_request_inbox: () => ({ changed: false, nextPollAfterSeconds: 60 }),
+  list_pull_request_inbox: () => ({
+    bucket: 'authored', items: [], authoredCount: 0, reviewRequestedCount: 0, truncated: false, accounts: [],
+  }),
+  list_saved_pr_inbox_filters: () => ({ filters: [], rejected: [], limit: 0, truncated: false }),
+  upsert_saved_pr_inbox_filter: () => ({
+    id: 'qa-saved-inbox-filter', name: 'QA inbox filter', filter: { query: null, includeDrafts: true }, sortOrder: 0, updatedAt: 0, origin: 'custom',
+  }),
+  delete_saved_pr_inbox_filter: (): null => null,
+  reorder_saved_pr_inbox_filters: (): null => null,
+  get_pr_inbox_last_used_filter: (): null => null,
+  set_pr_inbox_last_used_filter: () => ({
+    bucket: 'authored', filter: { query: null, includeDrafts: true }, savedFilterId: null, updatedAt: 0,
+  }),
   get_provider_oauth_availability: (): ProviderOAuthAvailability => ({ providers: [] }),
   begin_provider_sign_in: providerSignInStatus,
   poll_provider_sign_in: providerSignInStatus,

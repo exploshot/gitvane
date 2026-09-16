@@ -30,10 +30,10 @@ function toggleConnect(): void {
           <h4 class="gc-settings-label">{{ entry.connectionId }}</h4>
           <p class="gc-settings-description">{{ entry.detail }}</p>
         </div>
-        <button v-if="entry.canDisconnect" type="button" class="gc-settings-button" :disabled="providers.busy || providers.submitting" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</button>
+        <button v-if="entry.canDisconnect" type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</button>
       </div>
       <div class="gc-settings-row">
-        <button type="button" class="gc-settings-button" :disabled="providers.busy || providers.submitting" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</button>
+        <button type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.loadAccounts()">{{ copy.retryAccounts }}</button>
       </div>
     </template>
     <div v-for="account in providers.accounts" :key="account.connectionId" class="gc-settings-row" data-settings-accounts-account>
@@ -41,11 +41,11 @@ function toggleConnect(): void {
         <h4 class="gc-settings-label">{{ account.login }}</h4>
         <p class="gc-settings-description">{{ account.webOrigin }}</p>
       </div>
-      <button type="button" class="gc-settings-button" :disabled="providers.busy || providers.submitting" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</button>
+      <button type="button" class="gc-settings-button" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</button>
     </div>
     <p v-if="!providers.accounts.length && !providers.accountsLoading" class="gc-settings-row gc-settings-description">{{ copy.noAccounts }}</p>
     <div class="gc-settings-row">
-      <button type="button" class="gc-settings-button" data-settings-accounts-toggle :disabled="providers.submitting" @click="toggleConnect">{{ showConnect ? copy.closeConnect : copy.addAccount }}</button>
+      <button type="button" class="gc-settings-button" data-settings-accounts-toggle @click="toggleConnect">{{ showConnect ? copy.closeConnect : copy.addAccount }}</button>
     </div>
   </GcSettingsGroup>
   <GcProviderConnectionForm v-if="!providers.accounts.length || showConnect" :busy="providers.connecting" @connect="connect" />

@@ -1,0 +1,275 @@
+import { defineStore } from 'pinia'
+
+import {
+  getPrInboxLastUsedFilter,
+  listPullRequestInbox,
+  listSavedPrInboxFilters,
+  deleteSavedPrInboxFilter,
+  setPrInboxLastUsedFilter,
+  sweepPullRequestInbox,
+  upsertSavedPrInboxFilter,
+} from '@/api/pullRequestInbox'
+import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import {
+  PR_INBOX_COPY,
+  PR_INBOX_DEFAULT_BUCKET,
+  PR_INBOX_FIRST_SORT_ORDER,
+  PR_INBOX_LIST_LIMIT,
+  PR_INBOX_POLL,
+  PR_INBOX_SERVER_STAMPED_AT,
+  PR_INBOX_SORT_ORDER_STEP,
+} from '@/constants/pullRequestInbox'
+import { useShellStore } from '@/stores/shell'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type {
+  PrInboxAccountStatus,
+  PrInboxBucket,
+  PrInboxFilter,
+  PrInboxPage,
+  PrInboxRow,
+  SavedPrInboxFilterDto,
+} from '@/types/generated/bindings'
+
+export interface PrInboxFilterFields {
+  title: string
+  repository: string
+}
+
+interface PullRequestInboxState {
+  bucket: PrInboxBucket
+  pages: Record<PrInboxBucket, PrInboxPage | null>
+  loading: boolean
+  syncing: boolean
+  polling: boolean
+  nextPollAt: number
+  error: string | null
+  syncError: string | null
+  generation: number
+  selectionRevision: number
+  restored: boolean
+  filter: PrInboxFilter
+  savedFilterId: string | null
+  savedFilters: SavedPrInboxFilterDto[]
+  rejectedFilterCount: number
+}
+
+export const EMPTY_PR_INBOX_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
+
+export function prInboxFilterFromFields(fields: PrInboxFilterFields, includeDrafts: boolean): PrInboxFilter {
+  const clauses = [
+    { field: 'titleContains' as const, value: fields.title },
+    { field: 'repoPattern' as const, value: fields.repository },
+  ].filter((clause) => clause.value.trim().length > 0)
+  return { query: savedPrViewDraftToQuery(clauses), includeDrafts }
+}
+
+export function prInboxFieldsFromFilter(filter: PrInboxFilter): PrInboxFilterFields | null {
+  if (filter.query === null) return { title: '', repository: '' }
+  const draft = savedPrViewQueryToDraft(filter.query)
+  if (draft === null) return null
+  const title = draft.filter((clause) => clause.field === 'titleContains')
+  const repository = draft.filter((clause) => clause.field === 'repoPattern')
+  if (title.length > 1 || repository.length > 1 || title.length + repository.length !== draft.length) return null
+  return { title: title.at(0)?.value ?? '', repository: repository.at(0)?.value ?? '' }
+}
+
+function rowKey(row: PrInboxRow): string {
+  return JSON.stringify([row.repositoryRemoteId, row.repositoryFullPath, row.pullRequest.number])
+}
+
+const lastUsedWrites = new WeakMap<object, Promise<void>>()
+
+function message(reason: unknown): string {
+  return reason instanceof Error ? reason.message : PR_INBOX_COPY.operationFailed
+}
+
+export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
+  state: (): PullRequestInboxState => ({
+    bucket: PR_INBOX_DEFAULT_BUCKET,
+    pages: { authored: null, reviewRequested: null },
+    loading: false,
+    syncing: false,
+    polling: false,
+    nextPollAt: PR_INBOX_POLL.immediateAt,
+    error: null,
+    syncError: null,
+    generation: 0,
+    selectionRevision: 0,
+    restored: false,
+    filter: { ...EMPTY_PR_INBOX_FILTER },
+    savedFilterId: null,
+    savedFilters: [],
+    rejectedFilterCount: 0,
+  }),
+  getters: {
+    page(state): PrInboxPage | null {
+      return state.pages[state.bucket]
+    },
+    rows(): PrInboxRow[] {
+      const seen = new Set<string>()
+      return (this.page?.items ?? []).filter((row) => {
+        const key = rowKey(row)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    },
+    accountStatuses(): PrInboxAccountStatus[] {
+      return this.page?.accounts ?? []
+    },
+    reconnectAccounts(): PrInboxAccountStatus[] {
+      const seen = new Set<string>()
+      return this.accountStatuses.filter((status) => {
+        if (status.state.kind !== 'reconnectRequired' || seen.has(status.connectionId)) return false
+        seen.add(status.connectionId)
+        return true
+      })
+    },
+    neverSyncedAccounts(): PrInboxAccountStatus[] {
+      const seen = new Set<string>()
+      return this.accountStatuses.filter((status) => {
+        if (status.state.kind !== 'neverSynced' || seen.has(status.connectionId)) return false
+        seen.add(status.connectionId)
+        return true
+      })
+    },
+    failedAccounts(): PrInboxAccountStatus[] {
+      return this.accountStatuses.filter((status) => status.state.kind === 'failed')
+    },
+    accountTruncated(): boolean {
+      return this.accountStatuses.some((status) => status.state.kind === 'truncated')
+    },
+    counts(): Record<PrInboxBucket, number | null> {
+      const latest = this.page ?? this.pages.authored ?? this.pages.reviewRequested
+      if (latest === null) return { authored: null, reviewRequested: null }
+      const counts = { authored: latest.authoredCount, reviewRequested: latest.reviewRequestedCount }
+      if (this.page !== null && !this.page.truncated) counts[this.bucket] = this.rows.length
+      return counts
+    },
+    filterFields(state): PrInboxFilterFields | null {
+      return prInboxFieldsFromFilter(state.filter)
+    },
+  },
+  actions: {
+    async initialize(): Promise<void> {
+      if (!this.restored) await this.restoreLastUsed()
+      await this.load()
+    },
+    async restoreLastUsed(): Promise<void> {
+      const revision = this.selectionRevision
+      try {
+        const [lastUsed, saved] = await Promise.all([getPrInboxLastUsedFilter(), listSavedPrInboxFilters()])
+        this.savedFilters = saved.filters
+        this.rejectedFilterCount = saved.rejected.length
+        if (lastUsed !== null && revision === this.selectionRevision) {
+          this.bucket = lastUsed.bucket
+          this.filter = lastUsed.filter
+          this.savedFilterId = saved.filters.some((entry) => entry.id === lastUsed.savedFilterId) ? lastUsed.savedFilterId : null
+        }
+        this.restored = true
+      } catch (reason: unknown) {
+        this.error = message(reason)
+      }
+    },
+    async load(): Promise<void> {
+      const generation = ++this.generation
+      const bucket = this.bucket
+      this.loading = true
+      try {
+        const page = await listPullRequestInbox({ bucket, filter: this.filter, limit: PR_INBOX_LIST_LIMIT })
+        if (generation !== this.generation) return
+        this.pages[bucket] = page
+        this.error = null
+      } catch (reason: unknown) {
+        if (generation === this.generation) this.error = message(reason)
+      } finally {
+        if (generation === this.generation) this.loading = false
+      }
+    },
+    async sweep(): Promise<void> {
+      if (this.syncing) return
+      this.syncing = true
+      this.syncError = null
+      try {
+        await sweepPullRequestInbox()
+      } catch (reason: unknown) {
+        this.syncError = message(reason)
+      } finally {
+        this.syncing = false
+      }
+      await this.load()
+    },
+    async selectBucket(bucket: PrInboxBucket): Promise<void> {
+      if (bucket === this.bucket) return
+      this.selectionRevision += 1
+      this.bucket = bucket
+      await Promise.all([this.load(), this.rememberFilter()])
+    },
+    async applyFilter(filter: PrInboxFilter, savedFilterId: string | null = null): Promise<void> {
+      this.selectionRevision += 1
+      this.filter = filter
+      this.savedFilterId = savedFilterId
+      await Promise.all([this.load(), this.rememberFilter()])
+    },
+    async selectSavedFilter(id: string | null): Promise<void> {
+      if (id === null) { await this.applyFilter(this.filter); return }
+      const saved = this.savedFilters.find((entry) => entry.id === id)
+      if (saved === undefined) { this.error = PR_INBOX_COPY.operationFailed; return }
+      await this.applyFilter(saved.filter, saved.id)
+    },
+    async saveFilter(name: string): Promise<void> {
+      const trimmed = name.trim()
+      if (trimmed.length === 0) return
+      const existing = this.savedFilters.find((entry) => entry.id === this.savedFilterId && entry.name === trimmed)
+      const sortOrder = existing?.sortOrder ?? this.savedFilters.reduce(
+        (highest, entry) => Math.max(highest, entry.sortOrder + PR_INBOX_SORT_ORDER_STEP), PR_INBOX_FIRST_SORT_ORDER,
+      )
+      try {
+        const saved = await upsertSavedPrInboxFilter({ id: existing?.id ?? null, name: trimmed, filter: this.filter, sortOrder })
+        this.savedFilters = [...this.savedFilters.filter((entry) => entry.id !== saved.id), saved]
+          .sort((left, right) => left.sortOrder - right.sortOrder)
+        this.savedFilterId = saved.id
+        this.error = null
+        await this.rememberFilter()
+      } catch (reason: unknown) {
+        this.error = message(reason)
+      }
+    },
+    async deleteFilter(id: string): Promise<void> {
+      try {
+        await deleteSavedPrInboxFilter(id)
+        this.savedFilters = this.savedFilters.filter((entry) => entry.id !== id)
+        if (this.savedFilterId === id) {
+          this.savedFilterId = null
+          await this.rememberFilter()
+        }
+      } catch (reason: unknown) {
+        this.error = message(reason)
+      }
+    },
+    rememberFilter(): Promise<void> {
+      const lastUsed = {
+        bucket: this.bucket, filter: this.filter, savedFilterId: this.savedFilterId, updatedAt: PR_INBOX_SERVER_STAMPED_AT,
+      }
+      const write = (lastUsedWrites.get(this) ?? Promise.resolve()).then(async () => {
+        try {
+          await setPrInboxLastUsedFilter(lastUsed)
+        } catch (reason: unknown) {
+          this.error = message(reason)
+        }
+      })
+      lastUsedWrites.set(this, write)
+      return write
+    },
+    openRow(row: PrInboxRow): void {
+      const shell = useShellStore()
+      useWorkspaceStore().openReviewTab({
+        connectionId: row.connectionId,
+        remoteId: row.repositoryRemoteId,
+        fullPath: row.repositoryFullPath,
+        number: row.pullRequest.number,
+      }, `#${row.pullRequest.number} ${row.pullRequest.title}`)
+      shell.navigate({ view: 'review', surface: shell.repositorySurface })
+    },
+  },
+})

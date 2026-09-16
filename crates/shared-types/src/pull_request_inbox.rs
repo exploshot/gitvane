@@ -48,6 +48,7 @@ pub struct PrInboxRow {
     deny_unknown_fields
 )]
 pub enum PrInboxAccountState {
+    NeverSynced,
     Partial,
     Complete,
     Truncated,

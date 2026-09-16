@@ -50,6 +50,7 @@ fn status(bucket: PrInboxBucket, state: PrInboxAccountState) -> PrInboxAccountSt
 
 fn state_kind(state: &PrInboxAccountState) -> &'static str {
     match state {
+        PrInboxAccountState::NeverSynced => "neverSynced",
         PrInboxAccountState::Partial => "partial",
         PrInboxAccountState::Complete => "complete",
         PrInboxAccountState::Truncated => "truncated",
@@ -61,13 +62,14 @@ fn state_kind(state: &PrInboxAccountState) -> &'static str {
 #[test]
 fn every_account_state_round_trips_with_a_distinct_kind_tag() {
     let variants = [
+        PrInboxAccountState::NeverSynced,
         PrInboxAccountState::Partial,
         PrInboxAccountState::Complete,
         PrInboxAccountState::Truncated,
         PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited },
         PrInboxAccountState::ReconnectRequired,
     ];
-    const EXPECTED_STATE_COUNT: usize = 5;
+    const EXPECTED_STATE_COUNT: usize = 6;
     assert_eq!(variants.len(), EXPECTED_STATE_COUNT);
     let mut tags = HashSet::new();
     for variant in &variants {

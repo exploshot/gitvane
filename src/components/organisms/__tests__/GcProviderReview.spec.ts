@@ -128,7 +128,7 @@ describe('GcProviderReview finish review wiring', () => {
 })
 
 describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
-  it('shows only the legacy form when GcPullRequestsView drives this component without a reviewDrafts record', () => {
+  it('shows only the legacy form without a reviewDrafts record', () => {
     const wrapper = mount(GcProviderReview, {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })

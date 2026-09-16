@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcGlobalSearch from '@/components/organisms/GcGlobalSearch.vue'
 import { GLOBAL_SEARCH_COPY } from '@/constants/globalSearch'
-import { useProvidersStore } from '@/stores/providers'
+import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
+import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { useRecentRepositories } from '@/composables/useRecentRepositories'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { ProviderChangeRequest } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
@@ -19,11 +19,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const main = { ...makeBranch('main', rootCommit.sha), fullName: 'refs/heads/main', isHead: true }
 const topic = makeBranch('topic', 'c'.repeat(40))
-const pullRequest: ProviderChangeRequest = {
-  id: 'pr-1', number: 42, title: 'Add search', body: '', state: 'open', draft: false, author: 'ada',
-  sourceBranch: 'topic', targetBranch: 'main', headOid: topic.targetSha, baseOid: null, fromFork: false,
-  webUrl: 'https://example.com/pr/42', updatedAt: '2026-09-12T00:00:00Z',
-}
+const pullRequest = inboxRow(42, { repositoryFullPath: 'acme/topic' }, 'Add search')
 
 enableAutoUnmount(afterEach)
 afterEach(() => { document.body.innerHTML = '' })
@@ -68,8 +64,7 @@ describe('GcGlobalSearch', () => {
     const repository = useRepositoryStore()
     repository.$patch({ repoPath: '/repo', branches: [main, topic] })
     useRecentRepositories().recordRepository('/other-repo', 1)
-    const providers = useProvidersStore()
-    providers.$patch({ requests: [pullRequest] })
+    usePullRequestInboxStore().pages.authored = inboxPage('authored', [pullRequest])
     const wrapper = mountSearch()
     await open(wrapper)
     await wrapper.get('[data-ui="global-search.input"]').setValue('topic')

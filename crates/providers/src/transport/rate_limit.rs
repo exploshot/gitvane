@@ -7,6 +7,7 @@ use crate::{
     contract::{identity::AccountScope, time::Timestamp},
     transport::{
         bounded::BoundedFifoMap,
+        diagnostics::is_secondary_rate_limit,
         headers::{
             decimal, read_first_numeric_header, HeaderReading,
             MAX_HEADER_DIGITS as MAX_RATE_LIMIT_HEADER_DIGITS, RATE_LIMIT_LIMIT_HEADERS,
@@ -202,8 +203,42 @@ impl RateLimitLedger {
         );
         let exhausted = remaining == Some(EXHAUSTED_BUDGET);
         let limited = status == StatusCode::TOO_MANY_REQUESTS
-            || (status == StatusCode::FORBIDDEN && exhausted);
+            || (status == StatusCode::FORBIDDEN && exhausted)
+            || is_secondary_rate_limit(status, headers);
         let cool_off = cool_off_seconds(headers, now, &mut header_faults);
+        self.record(scope, remaining, limited, cool_off, header_faults, now)
+    }
+
+    // see NGG-336: a body-only GitHub secondary limit gets the minimum cool-off.
+    pub fn observe_secondary_limit(
+        &self,
+        scope: &AccountScope,
+        headers: &HeaderMap,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
+        let mut header_faults = Vec::new();
+        let remaining = numeric_or_fault(
+            headers,
+            &RATE_LIMIT_REMAINING_HEADERS,
+            RateLimitHeaderFault::Remaining,
+            &mut header_faults,
+        );
+        let cool_off = match retry_advice(headers).seconds() {
+            Some(seconds) => seconds.clamp(MIN_RATE_LIMIT_COOLOFF_SECONDS, MAX_RETRY_AFTER_SECONDS),
+            None => MIN_RATE_LIMIT_COOLOFF_SECONDS,
+        };
+        self.record(scope, remaining, true, cool_off, header_faults, now)
+    }
+
+    fn record(
+        &self,
+        scope: &AccountScope,
+        remaining: Option<u64>,
+        limited: bool,
+        cool_off: u64,
+        header_faults: Vec<RateLimitHeaderFault>,
+        now: &Timestamp,
+    ) -> Result<RateLimitVerdict> {
         let mut accounts = self.locked()?;
         let in_force = accounts
             .get(&scope.id())

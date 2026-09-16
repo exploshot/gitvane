@@ -3,7 +3,7 @@ use std::error::Error as StdError;
 use reqwest::{header::HeaderMap, StatusCode};
 
 use crate::transport::headers::{
-    read_first_numeric_header, HeaderReading, RATE_LIMIT_REMAINING_HEADERS,
+    read_first_numeric_header, HeaderReading, RATE_LIMIT_REMAINING_HEADERS, RETRY_AFTER_HEADER,
 };
 
 pub const MAX_DIAGNOSTIC_CHAIN_BYTES: usize = 4_096;
@@ -175,6 +175,7 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
     ConnectionFailure::Unclassified
 }
 
+const NOT_MODIFIED: u16 = 304;
 const UNAUTHORIZED: u16 = 401;
 const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
@@ -183,6 +184,20 @@ const CONFLICT: u16 = 409;
 const UNPROCESSABLE: u16 = 422;
 const TOO_MANY_REQUESTS: u16 = 429;
 const EXHAUSTED_BUDGET: u64 = 0;
+pub const MAX_RATE_LIMIT_MESSAGE_SCAN_BYTES: usize = 4_096;
+const SECONDARY_RATE_LIMIT_MARKERS: [&[u8]; 2] = [b"secondary rate limit", b"abuse detection"];
+
+pub fn is_secondary_rate_limit(status: StatusCode, headers: &HeaderMap) -> bool {
+    status.as_u16() == FORBIDDEN && headers.contains_key(RETRY_AFTER_HEADER)
+}
+
+fn names_secondary_rate_limit(body: &[u8]) -> bool {
+    let scanned = &body[..body.len().min(MAX_RATE_LIMIT_MESSAGE_SCAN_BYTES)];
+    let lowered = scanned.to_ascii_lowercase();
+    SECONDARY_RATE_LIMIT_MARKERS
+        .iter()
+        .any(|marker| lowered.windows(marker.len()).any(|window| window == *marker))
+}
 
 pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<ConnectionFailure> {
     let code = status.as_u16();
@@ -195,7 +210,9 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
     match code {
         _ if status.is_redirection() => Some(ConnectionFailure::Redirect),
         TOO_MANY_REQUESTS => Some(ConnectionFailure::RateLimited),
-        FORBIDDEN if exhausted => Some(ConnectionFailure::RateLimited),
+        FORBIDDEN if exhausted || is_secondary_rate_limit(status, headers) => {
+            Some(ConnectionFailure::RateLimited)
+        }
         UNAUTHORIZED => Some(ConnectionFailure::Authentication),
         PROXY_AUTHENTICATION => Some(ConnectionFailure::Proxy),
         FORBIDDEN => Some(ConnectionFailure::Authorization),
@@ -203,6 +220,35 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
         _ if status.is_server_error() => Some(ConnectionFailure::ServerUnavailable),
         _ => Some(ConnectionFailure::Protocol),
     }
+}
+
+// see NGG-336: a GitHub secondary limit may carry only its message body.
+pub fn classify_response(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Option<ConnectionFailure> {
+    if is_body_secondary_rate_limit(status, headers, body) {
+        return Some(ConnectionFailure::RateLimited);
+    }
+    classify_status(status, headers)
+}
+
+pub fn is_body_secondary_rate_limit(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> bool {
+    classify_status(status, headers) == Some(ConnectionFailure::Authorization)
+        && names_secondary_rate_limit(body)
+}
+
+pub fn classify_conditional_response(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+    validator_sent: bool,
+) -> Option<ConnectionFailure> {
+    if validator_sent && status.as_u16() == NOT_MODIFIED {
+        return None;
+    }
+    classify_response(status, headers, body)
 }
 
 pub fn status_delivery(status: StatusCode) -> WriteDelivery {

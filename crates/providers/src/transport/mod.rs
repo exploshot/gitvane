@@ -1,5 +1,6 @@
 pub mod backoff;
 pub mod bounded;
+pub mod conditional;
 pub mod diagnostics;
 pub mod headers;
 pub mod jitter;
@@ -19,21 +20,29 @@ use reqwest::{
 };
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
 
 use crate::contract::{
     auth::BoundCredential,
     dto::{WriteOutcome, UNCERTAIN_WRITE},
     identity::{AccountScope, ProviderKind},
+    inbox::checked_inbox_cursor,
     time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
 use backoff::{
     BackoffPolicy, RetryContext, RetryDecision, RetrySchedule, RetryStop, MAX_CALL_DEADLINE,
     MAX_CALL_DEADLINE_SECONDS,
 };
+use conditional::{
+    quoted_fingerprint, ConditionalOutcome, ProbeFingerprint, RequestKey, ValidatorCache,
+    ValidatorCapture,
+};
 use diagnostics::{
-    classify_status, classify_transport, status_delivery, ConnectionFailure, ErrorSignature,
+    classify_conditional_response, classify_response, classify_status, classify_transport,
+    is_body_secondary_rate_limit, status_delivery, ConnectionFailure, ErrorSignature,
     WriteDelivery,
 };
+use headers::poll_interval as read_poll_interval;
 use jitter::{Jitter, SystemJitter};
 use pagination::{next_page, Page, PageCursor, RateLimit};
 use rate_limit::{
@@ -66,7 +75,12 @@ const UNTRUSTED_REDIRECT_HOST: &str =
 const GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX: &str = ".blob.core.windows.net";
 pub const CLOUD_GITHUB_API_ORIGIN: &str = "https://api.github.com:443";
 const MALFORMED_GRAPHQL_ENVELOPE: &str = "the provider GraphQL response envelope is malformed";
-const GRAPHQL_ERRORS: &str = "the provider returned GraphQL errors for the pull request sync page";
+const GRAPHQL_ERRORS: &str = "the provider returned GraphQL errors for the query";
+const STALE_NOT_MODIFIED: &str =
+    "the provider answered not-modified for a validator that is no longer cached";
+const AUTHORED_INBOX_SEARCH: &str = "is:pr is:open archived:false author:@me sort:created-desc";
+const REVIEW_REQUESTED_INBOX_SEARCH: &str =
+    "is:pr is:open archived:false review-requested:@me sort:created-desc";
 const INVALID_OWNER: &str = "invalid repository owner";
 const INVALID_NAME: &str = "invalid repository name";
 const INVALID_SYNC_CURSOR: &str = "invalid sync cursor";
@@ -77,7 +91,7 @@ pub fn is_cloud_github_api(origin: &crate::transport::origin::InstanceOrigin) ->
 
 // see NGG-226: unforgeable parameters for fixed GraphQL PR sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GitHubSyncRequest {
+pub struct GitHubSyncRequest {
     owner: String,
     name: String,
     cursor: Option<String>,
@@ -120,6 +134,121 @@ impl GitHubSyncRequest {
         self.cursor.as_deref()
     }
 }
+
+// see NGG-329: fixed GraphQL search for one inbox bucket; no caller text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubInboxRequest {
+    bucket: PrInboxBucket,
+    cursor: Option<String>,
+}
+
+impl GitHubInboxRequest {
+    pub fn new(bucket: PrInboxBucket, cursor: Option<&str>) -> Result<Self> {
+        let cursor = match cursor {
+            Some(raw) => Some(checked_inbox_cursor(raw)?.to_owned()),
+            None => None,
+        };
+        Ok(Self { bucket, cursor })
+    }
+
+    pub fn bucket(&self) -> PrInboxBucket {
+        self.bucket
+    }
+
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+
+    pub fn search(&self) -> &'static str {
+        match self.bucket {
+            PrInboxBucket::Authored => AUTHORED_INBOX_SEARCH,
+            PrInboxBucket::ReviewRequested => REVIEW_REQUESTED_INBOX_SEARCH,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitHubGraphQlRequest {
+    Sync(GitHubSyncRequest),
+    Inbox(GitHubInboxRequest),
+}
+
+impl GitHubGraphQlRequest {
+    fn payload(&self) -> Value {
+        let page_size = crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE;
+        let label_size = crate::contract::sync::MAX_SYNC_LABELS;
+        let reviewer_size = crate::contract::sync::MAX_SYNC_REVIEWERS;
+        match self {
+            Self::Sync(request) => serde_json::json!({
+                "query": SYNC_QUERY,
+                "variables": {
+                    "owner": request.owner(),
+                    "name": request.name(),
+                    "cursor": request.cursor(),
+                    "pageSize": page_size,
+                    "labelSize": label_size,
+                    "reviewerSize": reviewer_size,
+                }
+            }),
+            Self::Inbox(request) => serde_json::json!({
+                "query": INBOX_QUERY,
+                "variables": {
+                    "search": request.search(),
+                    "cursor": request.cursor(),
+                    "pageSize": page_size,
+                    "labelSize": label_size,
+                    "reviewerSize": reviewer_size,
+                }
+            }),
+        }
+    }
+}
+
+const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+  search(query: $search, type: ISSUE, first: $pageSize, after: $cursor) {
+    nodes {
+      __typename
+      ... on PullRequest {
+        fullDatabaseId
+        number
+        title
+        state
+        isDraft
+        headRefOid
+        baseRefOid
+        author { login }
+        reviewDecision
+        updatedAt
+        repository { databaseId nameWithOwner isArchived }
+        labels(first: $labelSize) {
+          nodes { name }
+          pageInfo { hasNextPage }
+        }
+        reviewRequests(first: $reviewerSize) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Bot { login }
+              ... on Mannequin { login }
+              ... on Team { slug }
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+        latestReviews(first: $reviewerSize) {
+          nodes {
+            state
+            author { login }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"#;
 
 const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
   repository(owner: $owner, name: $name) {
@@ -212,9 +341,10 @@ impl Attempted {
     }
 }
 
-pub(crate) struct GraphQlResponse {
+pub struct GraphQlResponse {
     pub value: Value,
     pub rate_limit: RateLimit,
+    pub headers: HeaderMap,
 }
 
 pub type ResponseFuture<'a> = Pin<Box<dyn Future<Output = TransportResult> + Send + 'a>>;
@@ -304,6 +434,7 @@ pub struct ApiClient {
     clock: Arc<dyn Clock>,
     sleeper: Arc<dyn Sleeper>,
     jitter: Arc<dyn Jitter>,
+    validators: Arc<ValidatorCache>,
 }
 
 impl ApiClient {
@@ -316,7 +447,123 @@ impl ApiClient {
             clock: Arc::new(SystemClock),
             sleeper: Arc::new(TokioSleeper),
             jitter: Arc::new(SystemJitter),
+            validators: Arc::new(ValidatorCache::new()?),
         })
+    }
+
+    // see NGG-336: seed from store records; persist `validator_records`.
+    pub fn with_validators(self, records: &[ConditionalValidatorRecord]) -> Result<Self> {
+        self.validators.seed(&self.scope().id(), records)?;
+        Ok(self)
+    }
+
+    pub fn validator_records(&self) -> Result<Vec<ConditionalValidatorRecord>> {
+        self.validators.records(&self.scope().id())
+    }
+
+    // see NGG-336: commit a signal's pending captures after its sweep succeeds.
+    pub fn commit_validators(&self, pending: &[ValidatorCapture]) -> Result<()> {
+        self.validators.commit(&self.scope().id(), pending)
+    }
+
+    pub async fn conditional_get(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<ConditionalOutcome> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        let key = RequestKey::for_url(&url)?;
+        let sent = self.validators.lookup(&key)?;
+        let conditional_headers = match &sent {
+            Some(validator) => validator.request_headers()?,
+            None => HeaderMap::new(),
+        };
+        let Some(response) = self.probe_response(url, &conditional_headers, sent.is_some()).await?
+        else {
+            return Ok(ConditionalOutcome::Unavailable);
+        };
+        let poll_interval = read_poll_interval(&response.headers)?;
+        if let (StatusCode::NOT_MODIFIED, Some(validator)) = (response.status, &sent) {
+            if !self.validators.holds(&key, validator)? {
+                return Err(invalid(STALE_NOT_MODIFIED));
+            }
+            return Ok(ConditionalOutcome::NotModified { poll_interval });
+        }
+        let rate_limit = RateLimit::from_headers(&response.headers)?;
+        let value = decode_response(&response)?;
+        let validator = ValidatorCache::capture(
+            &self.scope().id(),
+            &key,
+            &response.headers,
+            self.clock.unix_seconds()?,
+        )?;
+        Ok(ConditionalOutcome::Modified { value, poll_interval, rate_limit, validator })
+    }
+
+    // see NGG-336: an unconditional probe compared by a caller fingerprint.
+    pub async fn fingerprint_get(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        fingerprint: ProbeFingerprint,
+    ) -> Result<ConditionalOutcome> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        let key = RequestKey::for_url(&url)?;
+        let Some(response) = self.probe_response(url, &HeaderMap::new(), false).await? else {
+            return Ok(ConditionalOutcome::Unavailable);
+        };
+        let poll_interval = read_poll_interval(&response.headers)?;
+        let rate_limit = RateLimit::from_headers(&response.headers)?;
+        let value = decode_response(&response)?;
+        let observed = fingerprint(&value, &response.headers)?;
+        if let Some(current) = &observed {
+            if self.validators.holds_fingerprint(&key, &quoted_fingerprint(current))? {
+                return Ok(ConditionalOutcome::NotModified { poll_interval });
+            }
+        }
+        let validator = ValidatorCache::capture_fingerprint(
+            &self.scope().id(),
+            &key,
+            observed,
+            self.clock.unix_seconds()?,
+        )?;
+        Ok(ConditionalOutcome::Modified { value, poll_interval, rate_limit, validator })
+    }
+
+    async fn probe_response(
+        &self,
+        url: Url,
+        conditional_headers: &HeaderMap,
+        validator_sent: bool,
+    ) -> Result<Option<HttpResponse>> {
+        let attempted = self
+            .attempt_classified(Method::GET, Method::GET, url, None, conditional_headers)
+            .await
+            .map_err(|refused| refused.error)?;
+        if let Some(fault) = attempted.post_commit_fault {
+            return Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault));
+        }
+        let response = attempted.response;
+        match classify_conditional_response(
+            response.status,
+            &response.headers,
+            &response.body,
+            validator_sent,
+        ) {
+            None => Ok(Some(response)),
+            Some(ConnectionFailure::Authorization) => Ok(None),
+            Some(_)
+                if matches!(
+                    response.status,
+                    StatusCode::NOT_FOUND
+                        | StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::NOT_IMPLEMENTED
+                ) =>
+            {
+                Ok(None)
+            }
+            Some(failure) => Err(failure_error(self.scope().instance().kind().label(), failure)),
+        }
     }
 
     pub fn with_retry_environment(
@@ -501,25 +748,22 @@ impl ApiClient {
         &self,
         request: &GitHubSyncRequest,
     ) -> Result<GraphQlResponse> {
+        self.execute_github_graphql(&GitHubGraphQlRequest::Sync(request.clone())).await
+    }
+
+    // see NGG-329: closed set of read-only GraphQL queries, retried like GET.
+    pub async fn execute_github_graphql(
+        &self,
+        request: &GitHubGraphQlRequest,
+    ) -> Result<GraphQlResponse> {
         let url = self.credential.origin().resolve(&["graphql"], &[])?;
-        let payload = serde_json::json!({
-            "query": SYNC_QUERY,
-            "variables": {
-                "owner": request.owner(),
-                "name": request.name(),
-                "cursor": request.cursor(),
-                "pageSize": crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
-                "labelSize": crate::contract::sync::MAX_SYNC_LABELS,
-                "reviewerSize": crate::contract::sync::MAX_SYNC_REVIEWERS,
-            }
-        });
-        let bytes = serde_json::to_vec(&payload)
+        let bytes = serde_json::to_vec(&request.payload())
             .map_err(|_| invalid("provider request could not be encoded"))?;
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
         }
         let attempted = self
-            .attempt_classified(Method::POST, Method::GET, url, Some(bytes))
+            .attempt_classified(Method::POST, Method::GET, url, Some(bytes), &HeaderMap::new())
             .await
             .map_err(|refused| refused.error)?;
         match attempted.post_commit_fault {
@@ -531,7 +775,7 @@ impl ApiClient {
                 let rate_limit = RateLimit::from_headers(&attempted.response.headers)?;
                 let value = decode_response(&attempted.response)?;
                 validate_graphql_envelope(&value)?;
-                Ok(GraphQlResponse { value, rate_limit })
+                Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
             }
         }
     }
@@ -558,7 +802,7 @@ impl ApiClient {
         body: Option<Vec<u8>>,
     ) -> std::result::Result<Attempted, RefusedCall> {
         let classify = method.clone();
-        self.attempt_classified(method, classify, url, body).await
+        self.attempt_classified(method, classify, url, body, &HeaderMap::new()).await
     }
 
     // see NGG-226: classify drives retry safety (backoff::idempotent_method);
@@ -569,7 +813,9 @@ impl ApiClient {
         classify: Method,
         url: Url,
         body: Option<Vec<u8>>,
+        conditional: &HeaderMap,
     ) -> std::result::Result<Attempted, RefusedCall> {
+        let validator_sent = !conditional.is_empty();
         let mut schedule =
             RetrySchedule::new(BackoffPolicy::bounded(), self.sleeper.clone(), self.jitter.clone());
         let provider = self.scope().instance().kind().label().to_string();
@@ -600,7 +846,7 @@ impl ApiClient {
                 return Err(refused(error, WriteDelivery::NeverSent));
             }
             let request = self
-                .signed_request(&method, &url, body.as_ref())
+                .signed_request(&method, &url, body.as_ref(), conditional)
                 .await
                 .map_err(|error| refused(error, WriteDelivery::NeverSent))?;
             let response = match self.transport.send(request).await {
@@ -625,14 +871,17 @@ impl ApiClient {
                 }
             };
             delivery = status_delivery(response.status);
-            let Some(failure) = classify_status(response.status, &response.headers) else {
-                let post_commit_fault =
-                    self.observe_delivery(response.status, &response.headers).err();
+            let Some(failure) = classify_conditional_response(
+                response.status,
+                &response.headers,
+                &response.body,
+                validator_sent,
+            ) else {
+                let post_commit_fault = self.observe_delivery(&response).err();
                 return Ok(Attempted { response, post_commit_fault });
             };
-            let verdict = self
-                .observe_delivery(response.status, &response.headers)
-                .map_err(|error| refused(error, delivery))?;
+            let verdict =
+                self.observe_delivery(&response).map_err(|error| refused(error, delivery))?;
             rate_limited_active = failure == ConnectionFailure::RateLimited
                 || matches!(verdict.status, RateLimitStatus::Limited { .. });
             if !failure.retryable() {
@@ -670,13 +919,16 @@ impl ApiClient {
         }
     }
 
-    fn observe_delivery(
-        &self,
-        status: StatusCode,
-        headers: &HeaderMap,
-    ) -> Result<RateLimitVerdict> {
+    fn observe_delivery(&self, response: &HttpResponse) -> Result<RateLimitVerdict> {
         let observed_at = self.clock.now()?;
-        self.rate_limits.observe(self.scope(), status, headers, &observed_at)
+        if is_body_secondary_rate_limit(response.status, &response.headers, &response.body) {
+            return self.rate_limits.observe_secondary_limit(
+                self.scope(),
+                &response.headers,
+                &observed_at,
+            );
+        }
+        self.rate_limits.observe(self.scope(), response.status, &response.headers, &observed_at)
     }
 
     async fn signed_request(
@@ -684,6 +936,7 @@ impl ApiClient {
         method: &Method,
         url: &Url,
         body: Option<&Vec<u8>>,
+        conditional: &HeaderMap,
     ) -> Result<Request> {
         let (name, value) = match &self.session {
             None => self.credential.authorize(url)?,
@@ -705,6 +958,7 @@ impl ApiClient {
                 headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
             }
         }
+        headers.extend(conditional.clone());
         if let Some(body) = body {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON_CONTENT_TYPE));
             *request.body_mut() = Some(body.clone().into());
@@ -718,16 +972,20 @@ impl ApiClient {
 }
 
 fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
-    match classify_status(response.status, &response.headers) {
-        Some(ConnectionFailure::RateLimited) => {
-            let detail = ConnectionFailure::RateLimited.detail().to_string();
-            Err(rate_limited_refusal(provider, detail))
-        }
-        Some(failure) => Err(Error::Provider {
-            provider: provider.to_string(),
-            detail: failure.detail().to_string(),
-        }),
+    match classify_response(response.status, &response.headers, &response.body) {
+        Some(failure) => Err(failure_error(provider, failure)),
         None => Ok(()),
+    }
+}
+
+fn failure_error(provider: &str, failure: ConnectionFailure) -> Error {
+    match failure {
+        ConnectionFailure::RateLimited => {
+            rate_limited_refusal(provider, ConnectionFailure::RateLimited.detail().to_string())
+        }
+        failure => {
+            Error::Provider { provider: provider.to_string(), detail: failure.detail().to_string() }
+        }
     }
 }
 

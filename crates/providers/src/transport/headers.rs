@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use reqwest::header::HeaderMap;
 use shared_errors::{Error, Result};
+use shared_types::pull_request_inbox::MAX_CONDITIONAL_VALIDATOR_BYTES;
 
 pub const MAX_HEADER_DIGITS: usize = 18;
 pub const RATE_LIMIT_LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit-limit"];
@@ -7,10 +10,23 @@ pub const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] =
     ["x-ratelimit-remaining", "ratelimit-remaining"];
 pub const RATE_LIMIT_RESET_HEADERS: [&str; 2] = ["x-ratelimit-reset", "ratelimit-reset"];
 pub const RETRY_AFTER_HEADER: &str = "retry-after";
+pub const ETAG_HEADER: &str = "etag";
+pub const LAST_MODIFIED_HEADER: &str = "last-modified";
+pub const IF_NONE_MATCH_HEADER: &str = "if-none-match";
+pub const IF_MODIFIED_SINCE_HEADER: &str = "if-modified-since";
+pub const POLL_INTERVAL_HEADER: &str = "x-poll-interval";
+pub const MAX_VALIDATOR_BYTES: usize = MAX_CONDITIONAL_VALIDATOR_BYTES;
+pub const MIN_POLL_INTERVAL_SECONDS: u64 = 60;
+pub const MAX_POLL_INTERVAL_SECONDS: u64 = 3_600;
 
 const DECIMAL_RADIX: u64 = 10;
 const ASCII_ZERO: u8 = b'0';
 const MALFORMED_NUMERIC_HEADER: &str = "provider numeric header is malformed";
+const MALFORMED_POLL_INTERVAL: &str = "provider poll interval header is malformed";
+const WEAK_ETAG_PREFIX: &[u8] = b"W/";
+const ETAG_QUOTE: u8 = b'"';
+const HEADER_SPACE: u8 = b' ';
+const MIN_QUOTED_ETAG_BYTES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderReading {
@@ -66,4 +82,87 @@ pub fn numeric_header(headers: &HeaderMap, name: &str) -> Result<Option<u64>> {
 
 pub fn first_numeric_header(headers: &HeaderMap, names: &[&str]) -> Result<Option<u64>> {
     resolved(read_first_numeric_header(headers, names))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValidatorReading {
+    Absent,
+    Valid(String),
+    Malformed,
+}
+
+fn single_header<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+) -> Option<std::result::Result<&'a [u8], ()>> {
+    let mut values = headers.get_all(name).iter();
+    let first = values.next()?;
+    if values.next().is_some() {
+        return Some(Err(()));
+    }
+    Some(Ok(first.as_bytes()))
+}
+
+fn is_quoted_opaque_tag(opaque: &[u8]) -> bool {
+    opaque.len() >= MIN_QUOTED_ETAG_BYTES
+        && opaque.first() == Some(&ETAG_QUOTE)
+        && opaque.last() == Some(&ETAG_QUOTE)
+        && opaque[1..opaque.len() - 1]
+            .iter()
+            .all(|byte| byte.is_ascii_graphic() && *byte != ETAG_QUOTE)
+}
+
+pub fn is_valid_etag(raw: &[u8]) -> bool {
+    if raw.len() > MAX_VALIDATOR_BYTES {
+        return false;
+    }
+    match raw.strip_prefix(WEAK_ETAG_PREFIX) {
+        Some(weak) => is_quoted_opaque_tag(weak),
+        None => is_quoted_opaque_tag(raw),
+    }
+}
+
+pub fn is_valid_last_modified(raw: &[u8]) -> bool {
+    !raw.is_empty()
+        && raw.len() <= MAX_VALIDATOR_BYTES
+        && raw.first() != Some(&HEADER_SPACE)
+        && raw.last() != Some(&HEADER_SPACE)
+        && raw.iter().all(|byte| byte.is_ascii_graphic() || *byte == HEADER_SPACE)
+}
+
+fn read_validator(headers: &HeaderMap, name: &str, accepts: fn(&[u8]) -> bool) -> ValidatorReading {
+    match single_header(headers, name) {
+        None => ValidatorReading::Absent,
+        Some(Err(())) => ValidatorReading::Malformed,
+        Some(Ok(raw)) if accepts(raw) => match std::str::from_utf8(raw) {
+            Ok(text) => ValidatorReading::Valid(text.to_owned()),
+            Err(_) => ValidatorReading::Malformed,
+        },
+        Some(Ok(_)) => ValidatorReading::Malformed,
+    }
+}
+
+pub fn read_etag(headers: &HeaderMap) -> ValidatorReading {
+    read_validator(headers, ETAG_HEADER, is_valid_etag)
+}
+
+pub fn read_last_modified(headers: &HeaderMap) -> ValidatorReading {
+    read_validator(headers, LAST_MODIFIED_HEADER, is_valid_last_modified)
+}
+
+pub fn clamp_poll_interval(seconds: u64) -> Duration {
+    Duration::from_secs(seconds.clamp(MIN_POLL_INTERVAL_SECONDS, MAX_POLL_INTERVAL_SECONDS))
+}
+
+pub fn poll_interval(headers: &HeaderMap) -> Result<Option<Duration>> {
+    if headers.get_all(POLL_INTERVAL_HEADER).iter().count() > 1 {
+        return Err(Error::Validation { reason: MALFORMED_POLL_INTERVAL.to_owned() });
+    }
+    match read_numeric_header(headers, POLL_INTERVAL_HEADER) {
+        HeaderReading::Absent => Ok(None),
+        HeaderReading::Value(seconds) => Ok(Some(clamp_poll_interval(seconds))),
+        HeaderReading::Malformed => {
+            Err(Error::Validation { reason: MALFORMED_POLL_INTERVAL.to_owned() })
+        }
+    }
 }

@@ -57,3 +57,23 @@ impl<V> BoundedFifoMap<V> {
         }
     }
 }
+
+impl<V> BoundedFifoMap<V> {
+    pub fn remove(&mut self, key: &str) -> Option<V> {
+        let removed = self.entries.remove(key)?;
+        self.order.retain(|candidate| candidate != key);
+        Some(removed)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn ordered(&self) -> impl Iterator<Item = (&str, &V)> {
+        self.order.iter().filter_map(|key| self.entries.get(key).map(|value| (key.as_str(), value)))
+    }
+}

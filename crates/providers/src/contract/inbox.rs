@@ -71,22 +71,26 @@ pub enum PullRequestInboxCursor {
     Next(PullRequestInboxToken),
 }
 
+pub fn checked_inbox_cursor(raw: &str) -> Result<&str> {
+    let acceptable = !raw.is_empty()
+        && raw.len() <= MAX_INBOX_CURSOR_BYTES
+        && raw.bytes().all(|byte| byte.is_ascii_graphic());
+    if !acceptable {
+        return Err(invalid(INVALID_INBOX_CURSOR));
+    }
+    Ok(raw)
+}
+
 impl PullRequestInboxCursor {
     pub fn first(scope: &AccountScope, bucket: PrInboxBucket) -> Self {
         Self::First { scope: scope.clone(), bucket }
     }
 
     pub fn next(scope: &AccountScope, bucket: PrInboxBucket, end_cursor: &str) -> Result<Self> {
-        let acceptable = !end_cursor.is_empty()
-            && end_cursor.len() <= MAX_INBOX_CURSOR_BYTES
-            && end_cursor.bytes().all(|byte| byte.is_ascii_graphic());
-        if !acceptable {
-            return Err(invalid(INVALID_INBOX_CURSOR));
-        }
         Ok(Self::Next(PullRequestInboxToken {
             scope: scope.clone(),
             bucket,
-            end_cursor: end_cursor.to_owned(),
+            end_cursor: checked_inbox_cursor(end_cursor)?.to_owned(),
         }))
     }
 

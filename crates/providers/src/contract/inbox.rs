@@ -1,0 +1,166 @@
+use std::time::Duration;
+
+use shared_errors::{Error, Result};
+use shared_types::PrInboxBucket;
+
+use crate::contract::{
+    identity::{AccountScope, RemoteRepositoryId, RepositoryLocator},
+    sync::{PullRequestSyncItem, MAX_PULL_REQUESTS_PER_PAGE},
+};
+use crate::transport::pagination::RateLimit;
+
+pub const MAX_INBOX_CURSOR_BYTES: usize = 512;
+
+const UNASSIGNED_REPOSITORY_ID: u64 = 0;
+const INVALID_INBOX_REPOSITORY_ID: &str = "pull request inbox repository identifier is invalid";
+const INVALID_INBOX_CURSOR: &str = "pull request inbox cursor is invalid";
+const INBOX_CURSOR_SCOPE_MISMATCH: &str =
+    "pull request inbox cursor does not match the current account";
+const INBOX_CURSOR_BUCKET_MISMATCH: &str =
+    "pull request inbox cursor does not match the requested bucket";
+const INBOX_PAGE_TOO_LARGE: &str = "pull request inbox page exceeds the item bound";
+
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InboxRepositoryRef {
+    remote_id: RemoteRepositoryId,
+    locator: RepositoryLocator,
+}
+
+impl InboxRepositoryRef {
+    pub fn parse(remote_id: u64, full_path: &str) -> Result<Self> {
+        if remote_id == UNASSIGNED_REPOSITORY_ID {
+            return Err(invalid(INVALID_INBOX_REPOSITORY_ID));
+        }
+        Ok(Self {
+            remote_id: RemoteRepositoryId::from_number(remote_id),
+            locator: RepositoryLocator::parse(full_path)?,
+        })
+    }
+
+    pub fn remote_id(&self) -> &RemoteRepositoryId {
+        &self.remote_id
+    }
+
+    pub fn locator(&self) -> &RepositoryLocator {
+        &self.locator
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestInboxItem {
+    pub repository: InboxRepositoryRef,
+    pub item: PullRequestSyncItem,
+    pub is_draft: bool,
+}
+
+// see NGG-329: bound to exact account scope and bucket, like NGG-226 sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestInboxToken {
+    scope: AccountScope,
+    bucket: PrInboxBucket,
+    end_cursor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestInboxCursor {
+    First { scope: AccountScope, bucket: PrInboxBucket },
+    Next(PullRequestInboxToken),
+}
+
+impl PullRequestInboxCursor {
+    pub fn first(scope: &AccountScope, bucket: PrInboxBucket) -> Self {
+        Self::First { scope: scope.clone(), bucket }
+    }
+
+    pub fn next(scope: &AccountScope, bucket: PrInboxBucket, end_cursor: &str) -> Result<Self> {
+        let acceptable = !end_cursor.is_empty()
+            && end_cursor.len() <= MAX_INBOX_CURSOR_BYTES
+            && end_cursor.bytes().all(|byte| byte.is_ascii_graphic());
+        if !acceptable {
+            return Err(invalid(INVALID_INBOX_CURSOR));
+        }
+        Ok(Self::Next(PullRequestInboxToken {
+            scope: scope.clone(),
+            bucket,
+            end_cursor: end_cursor.to_owned(),
+        }))
+    }
+
+    pub fn checkpoint(&self) -> Option<&str> {
+        match self {
+            Self::First { .. } => None,
+            Self::Next(token) => Some(&token.end_cursor),
+        }
+    }
+
+    pub fn bucket(&self) -> PrInboxBucket {
+        match self {
+            Self::First { bucket, .. } => *bucket,
+            Self::Next(token) => token.bucket,
+        }
+    }
+
+    pub fn verify(&self, scope: &AccountScope, bucket: PrInboxBucket) -> Result<()> {
+        let (bound_scope, bound_bucket) = match self {
+            Self::First { scope, bucket } => (scope, *bucket),
+            Self::Next(token) => (&token.scope, token.bucket),
+        };
+        if bound_scope != scope {
+            return Err(invalid(INBOX_CURSOR_SCOPE_MISMATCH));
+        }
+        if bound_bucket != bucket {
+            return Err(invalid(INBOX_CURSOR_BUCKET_MISMATCH));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestInboxPage {
+    items: Vec<PullRequestInboxItem>,
+    next: Option<PullRequestInboxCursor>,
+    rate_limit: RateLimit,
+}
+
+impl PullRequestInboxPage {
+    pub fn new(
+        items: Vec<PullRequestInboxItem>,
+        next: Option<PullRequestInboxCursor>,
+        rate_limit: RateLimit,
+    ) -> Result<Self> {
+        if items.len() > MAX_PULL_REQUESTS_PER_PAGE {
+            return Err(invalid(INBOX_PAGE_TOO_LARGE));
+        }
+        Ok(Self { items, next, rate_limit })
+    }
+
+    pub fn items(&self) -> &[PullRequestInboxItem] {
+        &self.items
+    }
+
+    pub fn next(&self) -> Option<&PullRequestInboxCursor> {
+        self.next.as_ref()
+    }
+
+    pub fn rate_limit(&self) -> &RateLimit {
+        &self.rate_limit
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (Vec<PullRequestInboxItem>, Option<PullRequestInboxCursor>, RateLimit) {
+        (self.items, self.next, self.rate_limit)
+    }
+}
+
+// see NGG-336
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxSignal {
+    Changed { poll_interval: Option<Duration> },
+    Unchanged { poll_interval: Option<Duration> },
+    Unsupported,
+}

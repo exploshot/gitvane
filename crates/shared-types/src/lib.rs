@@ -38,6 +38,7 @@ pub use identity::{RepositoryIdentity, RepositoryIdentityError};
 pub mod pr_query;
 pub mod provider;
 mod pull;
+pub mod pull_request_inbox;
 pub mod pull_request_ipc;
 pub mod review_draft_ipc;
 pub mod saved_pr_view_ipc;
@@ -47,6 +48,14 @@ pub use pr_query::{
     PR_QUERY_MAX_LABEL_BYTES, PR_QUERY_MAX_TEXT_BYTES,
 };
 pub use pull::{PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus};
+pub use pull_request_inbox::{
+    ConditionalValidatorRecord, PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket,
+    PrInboxFilter, PrInboxLastUsedFilter, PrInboxListRequest, PrInboxPage, PrInboxPollOutcome,
+    PrInboxRow, PrInboxSyncSummary, SavedPrInboxFilterDto, SavedPrInboxFilterInput,
+    SavedPrInboxFilterPage, SavedPrInboxFilterRejectionDto, MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES,
+    MAX_CONDITIONAL_REQUEST_KEY_BYTES, MAX_CONDITIONAL_VALIDATORS, MAX_CONDITIONAL_VALIDATOR_BYTES,
+    MAX_PR_INBOX_PAGES_PER_BUCKET, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT,
+};
 pub use pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
     PrSyncStatus, PrSyncSummary, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,

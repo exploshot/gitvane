@@ -1,0 +1,241 @@
+use std::collections::HashSet;
+
+use shared_types::{
+    ConditionalValidatorRecord, NormalizedPullRequest, PrInboxAccountState, PrInboxAccountStatus,
+    PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter, PrInboxPage, PrInboxPollOutcome,
+    PrInboxRow, PrInboxSyncSummary, PrQuery, PrQueryState, PrStaleReason, SavedPrInboxFilterDto,
+    SavedPrViewOrigin, MAX_CONDITIONAL_VALIDATOR_BYTES,
+};
+
+const CONNECTION_ID: &str = "connection-1";
+const PROVIDER_ACCOUNT_ID: &str = "0123456789abcdef0123456789abcdef";
+
+fn sample_row(number: i32) -> PrInboxRow {
+    PrInboxRow {
+        pull_request: NormalizedPullRequest {
+            id: format!("pr-{number}"),
+            provider_repository_id: "fedcba9876543210fedcba9876543210".to_string(),
+            remote_pull_request_id: format!("remote-{number}"),
+            number,
+            title: format!("Title {number}"),
+            state: PrQueryState::Open,
+            head_oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+            fetched_at: 1_700_000_000,
+            base_oid: None,
+            author: Some("octocat".to_string()),
+            labels: None,
+            review_decision: None,
+            provider_updated_at: Some(1_700_000_100),
+        },
+        is_draft: number % 2 == 0,
+        connection_id: CONNECTION_ID.to_string(),
+        provider_account_id: PROVIDER_ACCOUNT_ID.to_string(),
+        repository_remote_id: "1296269".to_string(),
+        repository_full_path: "octocat/hello-world".to_string(),
+    }
+}
+
+fn status(bucket: PrInboxBucket, state: PrInboxAccountState) -> PrInboxAccountStatus {
+    PrInboxAccountStatus {
+        connection_id: CONNECTION_ID.to_string(),
+        provider_account_id: PROVIDER_ACCOUNT_ID.to_string(),
+        bucket,
+        state,
+        last_complete_at: Some(1_700_000_200),
+    }
+}
+
+fn state_kind(state: &PrInboxAccountState) -> &'static str {
+    match state {
+        PrInboxAccountState::Partial => "partial",
+        PrInboxAccountState::Complete => "complete",
+        PrInboxAccountState::Truncated => "truncated",
+        PrInboxAccountState::Failed { .. } => "failed",
+        PrInboxAccountState::ReconnectRequired => "reconnectRequired",
+    }
+}
+
+#[test]
+fn every_account_state_round_trips_with_a_distinct_kind_tag() {
+    let variants = [
+        PrInboxAccountState::Partial,
+        PrInboxAccountState::Complete,
+        PrInboxAccountState::Truncated,
+        PrInboxAccountState::Failed { reason: PrStaleReason::RateLimited },
+        PrInboxAccountState::ReconnectRequired,
+    ];
+    const EXPECTED_STATE_COUNT: usize = 5;
+    assert_eq!(variants.len(), EXPECTED_STATE_COUNT);
+    let mut tags = HashSet::new();
+    for variant in &variants {
+        let serialized = serde_json::to_string(variant).expect("serialize state");
+        assert!(serialized.contains(&format!("\"kind\":\"{}\"", state_kind(variant))));
+        tags.insert(serialized.clone());
+        let deserialized: PrInboxAccountState =
+            serde_json::from_str(&serialized).expect("deserialize state");
+        assert_eq!(deserialized, *variant);
+    }
+    assert_eq!(tags.len(), EXPECTED_STATE_COUNT);
+
+    let failed =
+        serde_json::to_string(&PrInboxAccountState::Failed { reason: PrStaleReason::PageCap })
+            .expect("serialize failed");
+    assert_eq!(failed, "{\"kind\":\"failed\",\"reason\":\"pageCap\"}");
+}
+
+#[test]
+fn both_buckets_serialize_distinctly() {
+    let buckets = [PrInboxBucket::Authored, PrInboxBucket::ReviewRequested];
+    const EXPECTED_BUCKET_COUNT: usize = 2;
+    let wire: HashSet<String> = buckets
+        .iter()
+        .map(|bucket| serde_json::to_string(bucket).expect("serialize bucket"))
+        .collect();
+    assert_eq!(wire.len(), EXPECTED_BUCKET_COUNT);
+    assert!(wire.contains("\"authored\""));
+    assert!(wire.contains("\"reviewRequested\""));
+}
+
+#[test]
+fn an_inbox_page_round_trips_through_json() {
+    const EXPECTED_ROW_COUNT: usize = 3;
+    const EXPECTED_ACCOUNT_COUNT: usize = 2;
+    let page = PrInboxPage {
+        bucket: PrInboxBucket::ReviewRequested,
+        items: (1..=EXPECTED_ROW_COUNT as i32).map(sample_row).collect(),
+        authored_count: 4,
+        review_requested_count: EXPECTED_ROW_COUNT as u32,
+        truncated: false,
+        accounts: vec![
+            status(PrInboxBucket::Authored, PrInboxAccountState::Complete),
+            status(
+                PrInboxBucket::ReviewRequested,
+                PrInboxAccountState::Failed { reason: PrStaleReason::Authentication },
+            ),
+        ],
+    };
+    assert_eq!(page.items.len(), EXPECTED_ROW_COUNT);
+    assert_eq!(page.accounts.len(), EXPECTED_ACCOUNT_COUNT);
+
+    let serialized = serde_json::to_string(&page).expect("serialize page");
+    assert!(serialized.contains("\"isDraft\":true"));
+    assert!(serialized.contains("\"repositoryFullPath\":\"octocat/hello-world\""));
+    assert!(serialized.contains("\"reviewRequestedCount\":3"));
+    let deserialized: PrInboxPage = serde_json::from_str(&serialized).expect("deserialize page");
+    assert_eq!(deserialized, page);
+    assert_eq!(deserialized.items.len(), EXPECTED_ROW_COUNT);
+}
+
+#[test]
+fn an_unknown_field_on_an_inbox_row_is_refused() {
+    let serialized = serde_json::to_string(&sample_row(1)).expect("serialize row");
+    let mut object: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&serialized).expect("parse row");
+    object.insert("unexpectedAdditionalField".to_string(), serde_json::Value::Bool(true));
+    let corrupted = serde_json::to_string(&object).expect("serialize corrupted row");
+    let error = serde_json::from_str::<PrInboxRow>(&corrupted).unwrap_err().to_string();
+    assert!(error.contains("unknown field `unexpectedAdditionalField`"));
+}
+
+#[test]
+fn sync_summary_and_poll_outcome_round_trip() {
+    let summary = PrInboxSyncSummary {
+        accounts: vec![status(PrInboxBucket::Authored, PrInboxAccountState::ReconnectRequired)],
+        changed: true,
+    };
+    const EXPECTED_SUMMARY_ACCOUNTS: usize = 1;
+    assert_eq!(summary.accounts.len(), EXPECTED_SUMMARY_ACCOUNTS);
+    let serialized = serde_json::to_string(&summary).expect("serialize summary");
+    let deserialized: PrInboxSyncSummary =
+        serde_json::from_str(&serialized).expect("deserialize summary");
+    assert_eq!(deserialized, summary);
+
+    let outcome = PrInboxPollOutcome { changed: false, next_poll_after_seconds: 60 };
+    let wire = serde_json::to_string(&outcome).expect("serialize outcome");
+    assert_eq!(wire, "{\"changed\":false,\"nextPollAfterSeconds\":60}");
+    let back: PrInboxPollOutcome = serde_json::from_str(&wire).expect("deserialize outcome");
+    assert_eq!(back, outcome);
+}
+
+fn draft_filter() -> PrInboxFilter {
+    PrInboxFilter {
+        query: Some(PrQuery::And(vec![
+            PrQuery::Label("needs-review".to_string()),
+            PrQuery::Not(Box::new(PrQuery::Author("dependabot".to_string()))),
+        ])),
+        include_drafts: false,
+    }
+}
+
+#[test]
+fn a_saved_filter_and_the_last_used_filter_round_trip() {
+    let saved = SavedPrInboxFilterDto {
+        id: "filter-1".to_string(),
+        name: "Needs review".to_string(),
+        filter: draft_filter(),
+        sort_order: 0,
+        updated_at: 1_700_000_300,
+        origin: SavedPrViewOrigin::Custom,
+    };
+    let wire = serde_json::to_string(&saved).expect("serialize saved filter");
+    assert!(wire.contains("\"includeDrafts\":false"));
+    let back: SavedPrInboxFilterDto = serde_json::from_str(&wire).expect("deserialize saved");
+    assert_eq!(back, saved);
+
+    let unsaved = PrInboxLastUsedFilter {
+        bucket: PrInboxBucket::ReviewRequested,
+        filter: draft_filter(),
+        saved_filter_id: None,
+        updated_at: 1_700_000_400,
+    };
+    let wire = serde_json::to_string(&unsaved).expect("serialize last used");
+    assert!(wire.contains("\"savedFilterId\":null"));
+    let back: PrInboxLastUsedFilter = serde_json::from_str(&wire).expect("deserialize last used");
+    assert_eq!(back, unsaved);
+}
+
+#[test]
+fn a_validator_record_round_trips_and_invalid_records_are_refused() {
+    let scope = "github|https://api.github.com/|octocat";
+    let key = "https://api.github.com/notifications?participating=true&per_page=1";
+    let record = ConditionalValidatorRecord::new(
+        scope.to_string(),
+        key.to_string(),
+        Some("W/\"abc\"".to_string()),
+        Some("Wed, 21 Oct 2015 07:28:00 GMT".to_string()),
+        1_700_000_500,
+    )
+    .expect("valid record");
+    let wire = serde_json::to_string(&record).expect("serialize record");
+    let back: ConditionalValidatorRecord = serde_json::from_str(&wire).expect("deserialize");
+    assert_eq!(back, record);
+    assert_eq!(back.request_key(), key);
+
+    let oversized = "a".repeat(MAX_CONDITIONAL_VALIDATOR_BYTES + 1);
+    let rejected = [
+        ConditionalValidatorRecord::new(scope.into(), key.into(), None, None, 0),
+        ConditionalValidatorRecord::new(String::new(), key.into(), Some("\"a\"".into()), None, 0),
+        ConditionalValidatorRecord::new(
+            scope.into(),
+            "has space".into(),
+            Some("\"a\"".into()),
+            None,
+            0,
+        ),
+        ConditionalValidatorRecord::new(scope.into(), key.into(), Some(oversized), None, 0),
+        ConditionalValidatorRecord::new(scope.into(), key.into(), Some("\"a\nb\"".into()), None, 0),
+        ConditionalValidatorRecord::new(
+            scope.into(),
+            key.into(),
+            None,
+            Some("line\nbreak".into()),
+            0,
+        ),
+    ];
+    const EXPECTED_REJECTED: usize = 6;
+    assert_eq!(rejected.len(), EXPECTED_REJECTED);
+    assert_eq!(rejected.iter().filter(|result| result.is_err()).count(), EXPECTED_REJECTED);
+
+    let tampered = wire.replace(key, "tampered key");
+    assert!(serde_json::from_str::<ConditionalValidatorRecord>(&tampered).is_err());
+}

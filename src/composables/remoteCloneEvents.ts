@@ -1,5 +1,5 @@
 import { CLONE_FAILURES, CLONE_STAGES, REMOTE_CLONE_PROTOCOL_VERSION } from '@/constants/remoteClone'
-import type { CloneFailure, CloneProgressFrame, CloneStage } from '@/types/generated/bindings'
+import type { CloneFailure, CloneProgressFrame, CloneStage, LocalCloneProgressEvent } from '@/types/generated/bindings'
 
 // see NGG-285/remote_protocol.rs:9-11: opaque identifiers are 16-128 bytes
 // of [A-Za-z0-9_-]; a request-id sequence is a positive decimal with no
@@ -62,5 +62,13 @@ export function isCloneProgressFrame(value: unknown): value is CloneProgressFram
   if (typeof value.incarnation !== 'string' || !IDENTIFIER.test(value.incarnation)) return false
   if (typeof value.jobId !== 'string' || !IDENTIFIER.test(value.jobId)) return false
   if (typeof value.sequence !== 'string' || !SEQUENCE.test(value.sequence)) return false
+  return isCloneJobUpdateFrame(value.update)
+}
+
+// see NGG-346: local_clone.rs emits no session/incarnation/sequence - the
+// window's own listener lifecycle, not a session, bounds a local clone job.
+export function isLocalCloneProgressEvent(value: unknown): value is LocalCloneProgressEvent {
+  if (!record(value) || !keys(value, ['jobId', 'update'])) return false
+  if (typeof value.jobId !== 'string' || !IDENTIFIER.test(value.jobId)) return false
   return isCloneJobUpdateFrame(value.update)
 }

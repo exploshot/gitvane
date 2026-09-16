@@ -4,6 +4,8 @@ import type { CloneCredentialMode, CloneDepthMode, CloneFailure, CloneStage, Rem
 export const REMOTE_CLONE_SCHEMA_VERSION = 1
 export const REMOTE_CLONE_PROTOCOL_VERSION = 2
 export const REMOTE_CLONE_PROGRESS_EVENT = 'remote-clone-progress-event'
+// see NGG-346: crates/shared-types/src/remote_clone.rs:30
+export const LOCAL_CLONE_PROGRESS_EVENT = 'local-clone-progress-event'
 export const REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE: CloneCredentialMode = 'hostCredentials'
 export const REMOTE_CLONE_DEFAULT_DEPTH_MODE: CloneDepthMode = 'full'
 

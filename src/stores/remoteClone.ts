@@ -11,19 +11,24 @@ export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded'
 
 const TERMINAL_STATUSES: readonly CloneJobStatus[] = ['succeeded', 'cancelled', 'failed']
 
-export interface CloneJobRecord {
+// see NGG-335: the shape GcCloneProgress.vue renders, shared by the remote
+// (session/incarnation-scoped) and local (single-host) clone job records.
+export interface CloneProgressJob {
   jobId: string
-  sessionId: string
-  incarnation: string
   url: string
   destination: string
   status: CloneJobStatus
   stage: CloneStage | null
   completedUnits: number
   totalUnits: number | null
-  headOid: string | null
   failure: CloneFailure | null
   failureDetail: string | null
+}
+
+export interface CloneJobRecord extends CloneProgressJob {
+  sessionId: string
+  incarnation: string
+  headOid: string | null
   lastSequence: number
 }
 

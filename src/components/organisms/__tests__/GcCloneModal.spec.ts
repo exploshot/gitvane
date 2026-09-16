@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
-import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY } from '@/constants/remoteClone'
+import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY } from '@/constants/localClone'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
-const commands = vi.hoisted(() => ({ startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(), startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const SESSION = 'session_a_1234567'
@@ -57,14 +60,112 @@ describe('GcCloneModal', () => {
     expect(wrapper.find('[data-ui="clone-modal.panel-remote"]').exists()).toBe(true)
   })
 
-  it('keeps the Local tab clone action disabled with the unwired-local-clone copy', async () => {
+  it('disables the local start action until both fields are valid', async () => {
     const { wrapper } = mountModal()
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
-    const start = wrapper.get('[data-ui="clone-modal.local-start"]')
-    expect(start.attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-ui="clone-modal.local-unavailable"]').text()).toBe(CLONE_MODAL_COPY.localUnavailable)
+    expect(wrapper.get('[data-ui="clone-modal.local-start"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue('relative/not/absolute')
+    expect(wrapper.get('[data-ui="clone-modal.local-start"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    expect(wrapper.get('[data-ui="clone-modal.local-start"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('starts a local clone from valid form input and shows the running stage', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    const { wrapper, pinia } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    expect(commands.startLocalClone).toHaveBeenCalledWith(expect.objectContaining({ url: URL, destination: DESTINATION }))
+    const { useLocalCloneStore } = await import('@/stores/localClone')
+    const localClones = useLocalCloneStore(pinia)
+    localClones.applyProgressEvent({
+      jobId: JOB, update: { kind: 'progress', value: { stage: 'receiving', completedUnits: 3, totalUnits: 9 } },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-progress.units"]').text()).toBe('(3/9)')
+    expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
+  })
+
+  it('shows the completed message with no Open action after a local clone succeeds', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    const { wrapper, pinia } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    const { useLocalCloneStore } = await import('@/stores/localClone')
+    const localClones = useLocalCloneStore(pinia)
+    localClones.applyProgressEvent({
+      jobId: JOB, update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DESTINATION } },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-progress.terminal"]').text()).toContain(REMOTE_CLONE_COPY.succeeded)
+    expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
+  })
+
+  it('keeps a local listener failure visible across form resets and clone attempts', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    const { wrapper, pinia } = mountModal()
+    const { useLocalCloneStore } = await import('@/stores/localClone')
+    const localClones = useLocalCloneStore(pinia)
+    localClones.listenerError = LOCAL_CLONE_COPY.notificationsUnavailable
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-ui="clone-modal.local-listener-error"]').text()).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-modal.local-listener-error"]').text()).toBe(LOCAL_CLONE_COPY.notificationsUnavailable)
+  })
+
+  it('shows the consent-declined failure reason for a refused local clone start', async () => {
+    commands.startLocalClone.mockResolvedValue({
+      status: 'error',
+      error: { code: 'remote_clone', message: 'local clone consent was declined', remoteClone: { schemaVersion: 1, code: 'consentDeclined' } },
+    })
+    const { wrapper } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-modal.local-start-error"]').text()).toBe(REMOTE_CLONE_REFUSAL_COPY.consentDeclined)
+  })
+
+  it('reaches a terminal failed state with mapped failure copy from a local clone progress event', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
+    const { wrapper, pinia } = mountModal()
+    const instance = wrapper.vm as unknown as { show: () => void }
+    instance.show()
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-ui="clone-modal.local-url"]').setValue(URL)
+    await wrapper.get('[data-ui="clone-modal.local-destination"]').setValue(DESTINATION)
+    await wrapper.get('[data-ui="clone-modal.local-start"]').trigger('click')
+    await flushPromises()
+    const { useLocalCloneStore } = await import('@/stores/localClone')
+    const localClones = useLocalCloneStore(pinia)
+    localClones.applyProgressEvent({
+      jobId: JOB, update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'already exists' } },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="clone-progress.terminal"]').text()).toContain(LOCAL_CLONE_FAILURE_COPY.destinationConflict)
+    expect(wrapper.get('[data-ui="clone-progress.terminal-detail"]').text()).toBe('already exists')
+    expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
   })
 
   it('closes itself, records a return intent, and asks the topbar to open the connect dialog', async () => {

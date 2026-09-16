@@ -3,10 +3,11 @@ import { computed } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import { REMOTE_CLONE_COPY as copy, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_STAGE_COPY } from '@/constants/remoteClone'
-import type { CloneJobRecord } from '@/stores/remoteClone'
+import { REMOTE_CLONE_COPY as copy, REMOTE_CLONE_STAGE_COPY } from '@/constants/remoteClone'
+import type { CloneProgressJob } from '@/stores/remoteClone'
+import type { CloneFailure } from '@/types/generated/bindings'
 
-const props = defineProps<{ job: CloneJobRecord }>()
+const props = defineProps<{ job: CloneProgressJob, failureCopy: Record<CloneFailure, string> }>()
 const emit = defineEmits<{ cancel: [] }>()
 
 const canShowCancel = computed(() =>
@@ -18,7 +19,7 @@ const terminalMessage = computed(() => {
   if (props.job.status === 'succeeded') return copy.succeeded
   if (props.job.status === 'cancelled') return copy.cancelled
   if (props.job.status === 'failed') {
-    return props.job.failure === null ? copy.startFailed : REMOTE_CLONE_FAILURE_COPY[props.job.failure]
+    return props.job.failure === null ? copy.startFailed : props.failureCopy[props.job.failure]
   }
   return null
 })

@@ -10,7 +10,6 @@ export const CLONE_MODAL_COPY = {
   tabRemote: 'Remote',
   sourceUrlLabel: 'Repository URL',
   destinationLabel: 'Destination path',
-  localUnavailable: 'Cloning to a local destination is not wired up yet.',
   remoteNoSession: 'Connect to a remote host before cloning to it.',
   remoteConnectAction: 'Connect a remote host',
 } as const

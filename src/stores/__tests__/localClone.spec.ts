@@ -1,0 +1,182 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { LocalCloneProgressEvent } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const { useLocalCloneStore } = await import('@/stores/localClone')
+
+const JOB = 'local-clone-fixture-one'
+const DRAFT = { url: 'https://example.com/org/repo.git', destination: '/srv/repo' }
+
+function event(overrides: Partial<LocalCloneProgressEvent> = {}): LocalCloneProgressEvent {
+  return {
+    jobId: JOB,
+    update: { kind: 'progress', value: { stage: 'counting', completedUnits: 1, totalUnits: 10 } },
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
+
+describe('useLocalCloneStore startClone', () => {
+  it('starts a job keyed by the returned job id on success', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    const jobId = await store.startClone(DRAFT)
+    expect(jobId).toBe(JOB)
+    expect(store.jobFor(JOB)).toMatchObject({ jobId: JOB, url: DRAFT.url, status: 'starting' })
+    expect(commands.startLocalClone).toHaveBeenCalledWith(expect.objectContaining({ url: DRAFT.url, destination: DRAFT.destination }))
+  })
+
+  it('records the typed refusal on an IPC error and starts no job', async () => {
+    const error = {
+      code: 'remote_clone', message: 'local clone consent was declined',
+      remoteClone: { schemaVersion: 1, code: 'consentDeclined' },
+    }
+    commands.startLocalClone.mockResolvedValue({ status: 'error', error })
+    const store = useLocalCloneStore()
+    const jobId = await store.startClone(DRAFT)
+    expect(jobId).toBeNull()
+    expect(store.startError).toEqual(error)
+    expect(store.jobFor(JOB)).toBeNull()
+  })
+
+  it('surfaces a thrown IPC rejection as a start error', async () => {
+    commands.startLocalClone.mockRejectedValue(new Error('ipc channel closed'))
+    const store = useLocalCloneStore()
+    const jobId = await store.startClone(DRAFT)
+    expect(jobId).toBeNull()
+    expect(store.startError).toEqual({ code: 'ipc', message: 'ipc channel closed' })
+  })
+
+  it('applies a failure event that arrives before the start promise resolves', async () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startLocalClone.mockImplementation(
+      () => new Promise(resolve => { resolveStart = resolve }),
+    )
+    const store = useLocalCloneStore()
+    const startPromise = store.startClone(DRAFT)
+    store.applyProgressEvent(event({
+      update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'already exists' } },
+    }))
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const jobId = await startPromise
+    expect(jobId).toBe(JOB)
+    const job = store.jobFor(JOB)
+    expect(job?.status).toBe('failed')
+    expect(job?.failure).toBe('destinationConflict')
+    expect(job?.failureDetail).toBe('already exists')
+  })
+})
+
+describe('useLocalCloneStore cancelClone', () => {
+  it('marks the job cancelling when the backend accepts the cancel request', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    commands.cancelLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, accepted: true } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const accepted = await store.cancelClone(JOB)
+    expect(accepted).toBe(true)
+    expect(store.jobFor(JOB)?.status).toBe('cancelling')
+    expect(commands.cancelLocalClone).toHaveBeenCalledWith(JOB)
+  })
+
+  it('leaves the job unchanged when the backend rejects the cancel request', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    commands.cancelLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, accepted: false } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const accepted = await store.cancelClone(JOB)
+    expect(accepted).toBe(false)
+    expect(store.jobFor(JOB)?.status).toBe('starting')
+  })
+
+  it('is a no-op for an unknown job id', async () => {
+    const store = useLocalCloneStore()
+    const accepted = await store.cancelClone('unknown-job-id-here')
+    expect(accepted).toBe(false)
+    expect(commands.cancelLocalClone).not.toHaveBeenCalled()
+  })
+
+  it('is a no-op once the job already reached a terminal status', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'cancelled' } } }))
+    const accepted = await store.cancelClone(JOB)
+    expect(accepted).toBe(false)
+    expect(commands.cancelLocalClone).not.toHaveBeenCalled()
+  })
+})
+
+describe('useLocalCloneStore applyProgressEvent', () => {
+  it('applies progress updates to the tracked job', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    store.applyProgressEvent(event({ update: { kind: 'progress', value: { stage: 'counting', completedUnits: 2, totalUnits: 10 } } }))
+    store.applyProgressEvent(event({ update: { kind: 'progress', value: { stage: 'receiving', completedUnits: 6, totalUnits: 10 } } }))
+    const job = store.jobFor(JOB)
+    expect(job?.status).toBe('running')
+    expect(job?.stage).toBe('receiving')
+    expect(job?.completedUnits).toBe(6)
+  })
+
+  it('buffers an event for an unknown job without creating one', async () => {
+    const store = useLocalCloneStore()
+    store.applyProgressEvent(event({ jobId: 'no-such-job-exists-x' }))
+    expect(store.jobFor('no-such-job-exists-x')).toBeNull()
+  })
+
+  it('drops every event after the job reaches a terminal update', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'succeeded', headOid: null, destination: DRAFT.destination } } }))
+    store.applyProgressEvent(event({ update: { kind: 'progress', value: { stage: 'checkingOut', completedUnits: 9, totalUnits: 10 } } }))
+    const job = store.jobFor(JOB)
+    expect(job?.status).toBe('succeeded')
+    expect(job?.completedUnits).toBe(0)
+  })
+
+  it('records the head oid and destination on success', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    const headOid = 'a'.repeat(40)
+    store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'succeeded', headOid, destination: '/srv/repo-final' } } }))
+    const job = store.jobFor(JOB)
+    expect(job?.status).toBe('succeeded')
+    expect(job?.headOid).toBe(headOid)
+    expect(job?.destination).toBe('/srv/repo-final')
+  })
+
+  it('records a cancelled completion', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    store.applyProgressEvent(event({ update: { kind: 'finished', value: { type: 'cancelled' } } }))
+    expect(store.jobFor(JOB)?.status).toBe('cancelled')
+  })
+
+  it('records the failure code and detail on a failed completion', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    await store.startClone(DRAFT)
+    store.applyProgressEvent(event({
+      update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'already exists' } },
+    }))
+    const job = store.jobFor(JOB)
+    expect(job?.status).toBe('failed')
+    expect(job?.failure).toBe('destinationConflict')
+    expect(job?.failureDetail).toBe('already exists')
+  })
+})

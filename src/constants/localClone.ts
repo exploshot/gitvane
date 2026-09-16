@@ -1,0 +1,18 @@
+import type { CloneFailure } from '@/types/generated/bindings'
+
+// see NGG-335 review B/N1: local_clone.rs clones onto this machine, not a
+// remote host - constants/remoteClone.ts copy that names "the remote host"
+// is wrong here and must not be reused for the Local tab.
+export const LOCAL_CLONE_COPY = {
+  destinationInvalid: 'Enter an absolute destination path on this machine.',
+  notificationsUnavailable: 'Local clone progress notifications unavailable.',
+} as const
+
+export const LOCAL_CLONE_FAILURE_COPY: Record<CloneFailure, string> = {
+  destinationRefused: 'The destination path was refused.',
+  destinationConflict: 'Something already exists at that destination.',
+  authenticationRejected: 'The clone credentials were rejected.',
+  hostUnreachable: 'The repository could not be reached during the clone.',
+  gitFailed: 'The git clone process failed.',
+  daemonRefused: 'The local clone request was refused.',
+}

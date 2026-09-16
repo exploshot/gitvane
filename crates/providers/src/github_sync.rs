@@ -61,12 +61,12 @@ impl GithubAdapter {
     }
 }
 
-fn required<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {
+pub(crate) fn required<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {
     value.get(field).ok_or_else(|| wire::rejected(field))
 }
 
 // see NGG-226: distinguishes an absent field from an explicit JSON null.
-fn required_nullable<'a>(value: &'a Value, field: &str) -> Result<Option<&'a Value>> {
+pub(crate) fn required_nullable<'a>(value: &'a Value, field: &str) -> Result<Option<&'a Value>> {
     match value.get(field) {
         None => Err(wire::rejected(field)),
         Some(Value::Null) => Ok(None),
@@ -148,7 +148,7 @@ fn parse_reviewers(value: &Value) -> Result<Vec<PullRequestReviewer>> {
     checked_reviewers(reviewers)
 }
 
-fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
+pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     if !value.is_object() {
         return Err(wire::rejected("pullRequests.nodes.item"));
     }

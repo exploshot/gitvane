@@ -78,7 +78,7 @@ fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url
     Ok(url)
 }
 
-fn extract_page_number(url: &Url) -> Result<u32> {
+pub(crate) fn extract_page_number(url: &Url) -> Result<u32> {
     for (key, val) in url.query_pairs() {
         if key == "page" {
             let parsed = val
@@ -105,15 +105,9 @@ fn parse_gitlab_sync_page(
     }
     let items = nodes
         .iter()
-        .map(|node| parse_gitlab_item(node, repository.remote_id()))
+        .map(|node| parse_gitlab_item_for_project(node, repository.remote_id()))
         .collect::<Result<Vec<_>>>()?;
-
-    let mut seen = BTreeSet::new();
-    for item in &items {
-        if !seen.insert(item.full_database_id.as_i64()) {
-            return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
-        }
-    }
+    reject_duplicate_items(items.iter())?;
 
     let next = match page_next {
         Some(next_url) => {
@@ -131,7 +125,19 @@ fn parse_gitlab_sync_page(
     Ok((items, next))
 }
 
-fn parse_gitlab_item(
+pub(crate) fn reject_duplicate_items<'a>(
+    items: impl Iterator<Item = &'a PullRequestSyncItem>,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for item in items {
+        if !seen.insert(item.full_database_id.as_i64()) {
+            return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_gitlab_item_for_project(
     value: &Value,
     repository_id: &RemoteRepositoryId,
 ) -> Result<PullRequestSyncItem> {

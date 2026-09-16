@@ -144,4 +144,24 @@ impl ProviderRepositoryRepository {
             .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_REPOSITORY_TABLE, error))?;
         Ok(row.map(DbProviderRepository::into_record))
     }
+
+    pub(crate) fn find_by_account_and_remote_repository_id(
+        conn: &mut SqliteConnection,
+        provider_account_id: &RecordId,
+        remote_repository_id: &str,
+    ) -> Result<Option<ProviderRepositoryRecord>> {
+        use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
+
+        const FIND_BY_REMOTE_ID_OPERATION: &str = "provider_repository_find_by_remote_id";
+        let row: Option<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .filter(provider_repository_dsl::provider_account_id.eq(provider_account_id))
+            .filter(provider_repository_dsl::remote_repository_id.eq(remote_repository_id))
+            .select(DbProviderRepository::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(FIND_BY_REMOTE_ID_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
+            })?;
+        Ok(row.map(DbProviderRepository::into_record))
+    }
 }

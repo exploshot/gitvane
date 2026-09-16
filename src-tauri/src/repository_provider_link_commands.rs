@@ -6,12 +6,13 @@ use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
-    ReverseRepositoryLinkResolution, UnrecognizedRemote,
+    ReverseRepositoryLinkResolution, ReviewTabRepositoryResolution, UnrecognizedRemote,
 };
 use tauri::State;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{run_repository_identity_operation, GitOperationKind};
+use crate::provider_commands::ProviderService;
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const UNNAMEABLE_REPOSITORY_PATH: &str = "repository path has no final component to name it";
@@ -19,6 +20,14 @@ const CLOCK_OPERATION: &str = "repository_provider_link_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const REVERSE_LINK_OPERATION: &str = "resolve_reverse_repository_provider_link";
 const DANGLING_LINK_REPOSITORY: &str =
+    "repository provider link references a repository that is absent";
+pub const REVIEW_TAB_RESOLUTION_OPERATION: &str = "resolve_review_tab_repository";
+pub const REVIEW_TAB_ACCOUNT_NOT_IN_STORE: &str =
+    "provider account for this connection is not recorded in the local store";
+pub const REVIEW_TAB_REPO_NOT_CACHED: &str =
+    "provider repository for this pull request is not in the local cache";
+pub const REVIEW_TAB_NO_LOCAL_LINK: &str = "provider repository is not linked to a local clone";
+pub const REVIEW_TAB_DANGLING_LINK: &str =
     "repository provider link references a repository that is absent";
 
 #[derive(Debug, Clone, Serialize)]
@@ -312,4 +321,74 @@ pub async fn resolve_local_repository_for_provider_remote(
         providers::parse_remote_repository_identity(&remote_url).map_err(IpcError::from)?;
     let host = store::ProviderHost::parse(identity.host()).map_err(IpcError::from)?;
     resolve_reverse_link(store.inner(), host, identity.full_path()).await
+}
+
+pub async fn resolve_review_tab_repository_impl(
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    connection_id: String,
+    remote_id: String,
+) -> Result<ReviewTabRepositoryResolution, IpcError> {
+    let identity =
+        provider.connected_account_identity(&connection_id).await.map_err(IpcError::from)?;
+    let account = store
+        .find_provider_account_by_natural_key(
+            identity.provider_kind,
+            identity.host,
+            identity.remote_account_id,
+        )
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| {
+            IpcError::not_found(format!(
+                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_ACCOUNT_NOT_IN_STORE}: \
+                 connection {connection_id}"
+            ))
+        })?;
+    let provider_repository = store
+        .find_provider_repository_by_remote_id(account.id.clone(), remote_id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| {
+            IpcError::not_found(format!(
+                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_REPO_NOT_CACHED}: \
+                 remote_id {remote_id}"
+            ))
+        })?;
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| {
+            IpcError::not_found(format!(
+                "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_NO_LOCAL_LINK}: \
+                 remote_id {remote_id}"
+            ))
+        })?;
+    let local_repository_id = link.local_repository_id.clone();
+    let repository =
+        store.find_repository(link.local_repository_id).await.map_err(IpcError::from)?.ok_or_else(
+            || {
+                IpcError::from(Error::Store {
+                    operation: REVIEW_TAB_RESOLUTION_OPERATION,
+                    table: store::REPOSITORY_TABLE.to_string(),
+                    detail: format!("{REVIEW_TAB_DANGLING_LINK}: {local_repository_id}"),
+                })
+            },
+        )?;
+    Ok(ReviewTabRepositoryResolution {
+        local_repository_id: local_repository_id.as_str().to_string(),
+        repo_path: repository.canonical_git_dir.as_str().to_string(),
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_review_tab_repository(
+    connection_id: String,
+    remote_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<ReviewTabRepositoryResolution, IpcError> {
+    resolve_review_tab_repository_impl(store.inner(), &provider, connection_id, remote_id).await
 }

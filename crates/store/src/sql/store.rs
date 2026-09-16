@@ -192,6 +192,18 @@ pub fn find_provider_repository_by_full_path(
     )
 }
 
+pub fn find_provider_repository_by_remote_id(
+    connection: &mut SqliteConnection,
+    provider_account_id: &RecordId,
+    remote_repository_id: &str,
+) -> Result<Option<ProviderRepositoryRecord>> {
+    ProviderRepositoryRepository::find_by_account_and_remote_repository_id(
+        connection,
+        provider_account_id,
+        remote_repository_id,
+    )
+}
+
 pub fn find_provider_repository(
     connection: &mut SqliteConnection,
     id: &RecordId,

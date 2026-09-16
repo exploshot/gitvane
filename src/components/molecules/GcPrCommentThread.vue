@@ -59,7 +59,7 @@ const statusLabel = computed(() => (props.resolved ? copy.resolved : copy.open))
       </header>
       <div class="rv-thread-body" v-html="rendered(comment.body)" />
     </article>
-    <GcPrCommentComposer v-if="replying" :save-label="copy.reply" @save="submitReply" @cancel="emit('cancelReply')" />
+    <GcPrCommentComposer v-if="replying" :save-label="copy.reply" :disabled="replyDisabled" :disabled-reason="replyDisabledReason" @save="submitReply" @cancel="emit('cancelReply')" />
     <GcButton v-else size="row" class="rv-thread-reply-trigger" :disabled="replyDisabled" :title="replyDisabled ? replyDisabledReason : undefined" @click="emit('startReply')">{{ copy.reply }}</GcButton>
   </div>
 </template>

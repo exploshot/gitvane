@@ -298,6 +298,21 @@ impl SqlStore {
         .await
     }
 
+    pub async fn find_provider_repository_by_remote_id(
+        &self,
+        provider_account_id: RecordId,
+        remote_repository_id: String,
+    ) -> Result<Option<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_provider_repository_by_remote_id(
+                connection,
+                &provider_account_id,
+                &remote_repository_id,
+            )
+        })
+        .await
+    }
+
     pub async fn find_provider_repository(
         &self,
         id: RecordId,

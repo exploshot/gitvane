@@ -945,5 +945,5 @@ pub use issue_tracker::{
 mod repository_provider_link;
 pub use repository_provider_link::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
-    ReverseRepositoryLinkResolution, UnrecognizedRemote,
+    ReverseRepositoryLinkResolution, ReviewTabRepositoryResolution, UnrecognizedRemote,
 };

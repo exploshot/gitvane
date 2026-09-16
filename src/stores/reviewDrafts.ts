@@ -14,7 +14,7 @@ import type {
   WorkspaceReview,
 } from '@/types/generated/bindings'
 
-export type ReviewDraftSyncState = 'unavailable' | 'unsynced' | 'saving' | 'saved' | 'error'
+export type ReviewDraftSyncState = 'resolving' | 'unavailable' | 'unsynced' | 'saving' | 'saved' | 'error'
 
 export interface NewDraftCommentInput {
   path: string
@@ -28,6 +28,7 @@ export interface NewDraftCommentInput {
 export interface ReviewDraftTabState {
   context: WorkspaceReview
   localRepositoryId: string | null
+  repoPath: string | null
   pullRequestId: string | null
   draft: ReviewDraftDto | null
   syncState: ReviewDraftSyncState
@@ -47,16 +48,20 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : REVIEW_DRAFT_COPY.saveFailed
 }
 
-// see NGG-341: no IPC resolves a WorkspaceReview to a local repository id yet
-function resolveLocalRepositoryId(_context: WorkspaceReview): string | null {
-  return null
-}
 
-// see NGG-341: same gap as resolveLocalRepositoryId — no filesystem path is
-// resolvable for a review tab, so anchor-hash and repo-relative IPC calls
-// must refuse rather than send a placeholder path.
-function resolveRepoPath(_context: WorkspaceReview): string | null {
-  return null
+async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id: string | null, error: string | null, repoPath: string | null }> {
+  try {
+    const resolution = await commands.resolveReviewTabRepository(
+      context.connectionId,
+      context.remoteId
+    )
+    if (resolution.status === 'error') {
+      return { id: null, error: resolution.error.message, repoPath: null }
+    }
+    return { id: resolution.data.localRepositoryId, error: null, repoPath: resolution.data.repoPath }
+  } catch (err) {
+    return { id: null, error: message(err), repoPath: null }
+  }
 }
 
 function resolvePullRequestId(context: WorkspaceReview): string | null {
@@ -106,20 +111,34 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     timers: {} as Record<string, ReturnType<typeof setTimeout> | undefined>,
   }),
   actions: {
-    register(id: string, context: WorkspaceReview): void {
-      const localRepositoryId = resolveLocalRepositoryId(context)
+    async register(id: string, context: WorkspaceReview): Promise<void> {
       this.records[id] = {
         context: { ...context },
-        localRepositoryId,
+        localRepositoryId: null,
+        repoPath: null,
         pullRequestId: resolvePullRequestId(context),
         draft: null,
-        syncState: localRepositoryId === null ? 'unavailable' : 'unsynced',
-        error: localRepositoryId === null ? REVIEW_DRAFT_COPY.unavailable : null,
+        syncState: 'resolving',
+        error: null,
         submitting: false,
         submitError: null,
         receipt: null,
         persistedCommentIds: {},
         saveGeneration: 0,
+      }
+
+      const { id: localRepositoryId, error: repoError, repoPath } = await resolveLocalRepositoryId(context)
+      const record = this.records[id]
+      if (record) {
+        record.localRepositoryId = localRepositoryId
+        record.repoPath = repoPath
+        if (localRepositoryId !== null) {
+          record.syncState = 'unsynced'
+          record.error = null
+        } else {
+          record.syncState = 'unavailable'
+          record.error = repoError ?? REVIEW_DRAFT_COPY.unavailable
+        }
       }
     },
     async close(id: string): Promise<void> {
@@ -180,14 +199,11 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       this.scheduleSave(id)
       return comment
     },
-    // see NGG-232 M4: repo path (compute_anchor_context_hash) is unresolved
-    // until NGG-341 lands, so `null` means "can't anchor yet." A thrown
-    // error is a real backend failure; round3 stops collapsing the two.
     async resolveAnchorContextHash(id: string, path: string, side: DiffSide, lineNumber: number, baseOid: string, headOid: string): Promise<string | null> {
       const record = this.records[id]
       if (record === undefined || lineNumber <= 0) return null
-      const repoPath = resolveRepoPath(record.context)
-      if (repoPath === null) return null
+      const repoPath = record.repoPath
+      if (repoPath == null) return null
       const result = await commands.computeAnchorContextHash({
         repoPath,
         filePath: path,

@@ -36,6 +36,7 @@ const editingCommentId = ref<string | null>(null)
 const actionError = ref<string | null>(null)
 const draftRecord = computed(() => (props.reviewTabId ? drafts.records[props.reviewTabId] : undefined))
 const draftsUnavailable = computed(() => draftRecord.value?.syncState === 'unavailable')
+const draftsResolving = computed(() => draftRecord.value?.syncState === 'resolving')
 const draftsSaving = computed(() => draftRecord.value?.syncState === 'saving')
 // see NGG-232 M3: backend rejects content mutation outside Drafting
 // (draft_comment.rs ensure_content_mutable); mirror that in the UI gate.
@@ -43,7 +44,7 @@ const draftLocked = computed(() => {
   const state = draftRecord.value?.draft?.state
   return state !== undefined && state !== 'drafting'
 })
-const commentActionsDisabled = computed(() => draftsUnavailable.value || draftLocked.value)
+const commentActionsDisabled = computed(() => draftsUnavailable.value || draftsResolving.value || draftLocked.value)
 function lineKey(line: DiffLine): string {
   const lineNumber = resolveLineNumber(line)
   return lineNumber === null ? `${resolveDiffSide(line)}:none:${line.content}` : `${resolveDiffSide(line)}:${lineNumber}`
@@ -127,7 +128,7 @@ async function saveLineComment(line: DiffLine, body: string): Promise<void> {
     body,
   })
   if (saved === null) {
-    actionError.value = draftsUnavailable.value ? draftCopy.unavailable : draftCopy.saveFailed
+    actionError.value = draftsUnavailable.value ? (draftRecord.value?.error ?? draftCopy.unavailable) : draftCopy.saveFailed
     return
   }
   actionError.value = null
@@ -242,7 +243,7 @@ function downloadPatch(): void {
         <GcButton :disabled="hunks.length === 0" @click="goToHunk(1)">{{ REVIEW_DIFF_COPY.nextHunk }}</GcButton>
       </div>
       <div class="ml-auto flex items-center gap-gc-8">
-        <span v-if="draftsUnavailable" class="text-gc-11 text-tx3" role="status">{{ draftCopy.unavailable }}</span>
+        <span v-if="draftsUnavailable" class="text-gc-11 text-tx3" role="status">{{ draftRecord?.error ?? draftCopy.unavailable }}</span>
         <span v-else-if="draftsSaving" class="text-gc-11 text-tx3" role="status">{{ draftCopy.saving }}</span>
         <span v-else-if="draftRecord?.syncState === 'saved'" class="text-gc-11 text-tx3" role="status">{{ draftCopy.saved }}</span>
         <GcButton :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">{{ REVIEW_DIFF_COPY.downloadPatch }}</GcButton>
@@ -286,7 +287,7 @@ function downloadPatch(): void {
                       resolve-disabled
                       :resolve-disabled-reason="draftCopy.resolveUnsupported"
                       :reply-disabled="commentActionsDisabled"
-                      :reply-disabled-reason="draftsUnavailable ? draftCopy.unavailable : draftCopy.unconfirmedTitle"
+                      :reply-disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : draftCopy.unconfirmedTitle"
                       :replying="replyingKey === lineKey(line)"
                       @start-reply="openReply(line)"
                       @cancel-reply="closeReply"
@@ -296,6 +297,7 @@ function downloadPatch(): void {
                       <li v-for="comment in commentsFor(selectedFile.path, line)" :key="comment.id">
                         <GcPrCommentComposer v-if="editingCommentId === comment.id" :initial-body="comment.body"
                           :saving="draftsSaving" :save-label="draftCopy.saveDraft"
+                          :disabled="commentActionsDisabled" :disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : (draftLocked ? draftCopy.unconfirmedTitle : undefined)"
                           @save="body => saveEditComment(comment.id, body)" @cancel="cancelEditComment" />
                         <template v-else>
                           <span class="rv-line-comment-pending">{{ draftCopy.pending }}</span>
@@ -306,8 +308,10 @@ function downloadPatch(): void {
                       </li>
                     </ul>
                     <GcPrCommentComposer v-if="commentingKey === lineKey(line)"
-                      :saving="draftsSaving" :save-label="draftCopy.addComment" @save="body => void saveLineComment(line, body)" @cancel="closeComposer" />
-                    <button v-else type="button" class="rv-line-add" :disabled="commentActionsDisabled" :title="draftsUnavailable ? draftCopy.unavailable : (draftLocked ? draftCopy.unconfirmedTitle : undefined)" @click="openComposer(line)">{{ draftCopy.addComment }}</button>
+                      :saving="draftsSaving" :save-label="draftCopy.addComment"
+                      :disabled="commentActionsDisabled" :disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : (draftLocked ? draftCopy.unconfirmedTitle : undefined)"
+                      @save="body => void saveLineComment(line, body)" @cancel="closeComposer" />
+                    <button v-else type="button" class="rv-line-add" :disabled="commentActionsDisabled" :title="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : (draftLocked ? draftCopy.unconfirmedTitle : undefined)" @click="openComposer(line)">{{ draftCopy.addComment }}</button>
                     <p v-if="actionError && (commentingKey === lineKey(line) || replyingKey === lineKey(line))" role="alert" class="rv-line-error">{{ actionError }}</p>
                   </div>
                 </template>

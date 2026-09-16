@@ -8,6 +8,7 @@ import type { DraftCommentDto, ReviewDraftDto, WorkspaceReview } from '@/types/g
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
+  resolveReviewTabRepository: vi.fn().mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } }),
   deleteDraftComment: vi.fn(),
   discardReviewDraft: vi.fn(),
   submitReviewDraft: vi.fn(),
@@ -21,9 +22,7 @@ const { useReviewDraftsStore } = await import('@/stores/reviewDrafts')
 
 const TAB_ID = 'tab-1'
 
-// see NGG-341: register() can never resolve this today (it always returns
-// null); these fixtures fabricate a resolved link so the once-a-day-gated
-// save/delete/submit logic below can be exercised ahead of that ticket.
+
 const NGG_341_LOCAL_REPOSITORY_ID = 'ngg-341-pending-local-repo-id'
 const PLACEHOLDER_CONTEXT_HASH = 'placeholder-context-hash'
 
@@ -73,13 +72,12 @@ function comment(overrides: Partial<DraftCommentDto> = {}): DraftCommentDto {
   }
 }
 
-// see NGG-341: this seed bypasses register() to reach the currently
-// unreachable "linked" state; the register() test below asserts what a
-// real tab gets today (localRepositoryId: null, persistence unavailable).
+
 function seedAvailableRecord(store: ReturnType<typeof useReviewDraftsStore>, overrides: Partial<ReviewDraftTabState> = {}): void {
   store.records[TAB_ID] = {
     context: context(),
     localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID,
+    repoPath: null,
     pullRequestId: 'pr-1',
     draft: null,
     syncState: 'unsynced',
@@ -99,15 +97,25 @@ beforeEach(() => {
 })
 
 describe('useReviewDraftsStore register', () => {
-  it('gates persistence closed when no local repository id resolves (NGG-232, current production behavior)', () => {
+  it('gates persistence closed when no local repository id resolves (NGG-232, current production behavior)', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: 'not found' } })
     const store = useReviewDraftsStore()
-    store.register(TAB_ID, context())
+    await store.register(TAB_ID, context())
     expect(store.records[TAB_ID]).toBeDefined()
     expect(store.records[TAB_ID]?.localRepositoryId).toBeNull()
     expect(store.records[TAB_ID]?.syncState).toBe('unavailable')
-    expect(store.records[TAB_ID]?.error).toBe(REVIEW_DRAFT_COPY.unavailable)
+    expect(store.records[TAB_ID]?.error).toBe('not found')
     expect(store.records[TAB_ID]?.persistedCommentIds).toEqual({})
     expect(store.ensureDraft(TAB_ID, 'a'.repeat(40), 'b'.repeat(40))).toBeNull()
+  })
+
+  it('leaves record.error null and syncState not unavailable when resolution is ok', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } })
+    const store = useReviewDraftsStore()
+    await store.register(TAB_ID, context())
+    const record = store.records[TAB_ID]
+    expect(record?.error).toBeNull()
+    expect(record?.syncState).not.toBe('unavailable')
   })
 })
 
@@ -239,13 +247,15 @@ describe('useReviewDraftsStore reply expansion (NGG-341-gated)', () => {
 
 describe('useReviewDraftsStore submitDraft', () => {
   it('sets a visible submitError when the guard rejects the submission (NGG-232 C1)', async () => {
+    const MOCK_RESOLUTION_ERROR = 'not found'
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: MOCK_RESOLUTION_ERROR } })
     const store = useReviewDraftsStore()
-    store.register(TAB_ID, context())
+    await store.register(TAB_ID, context())
 
     const confirmed = await store.submitDraft(TAB_ID, 'approved', 'looks good')
 
     expect(confirmed).toBe(false)
-    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.unavailable)
+    expect(store.records[TAB_ID]?.submitError).toBe(MOCK_RESOLUTION_ERROR)
   })
 
   it('saves then submits the draft and clears it once the provider confirms (NGG-341-gated)', async () => {
@@ -393,11 +403,34 @@ describe('useReviewDraftsStore close (NGG-232 M4)', () => {
 
   it('drops the record immediately when there is no pending save', async () => {
     const store = useReviewDraftsStore()
-    store.register(TAB_ID, context())
+    await store.register(TAB_ID, context())
 
     await store.close(TAB_ID)
 
     expect(commands.saveReviewDraft).not.toHaveBeenCalled()
     expect(store.records[TAB_ID]).toBeUndefined()
+  })
+
+  describe('register', () => {
+    it('sets unsynced and localRepositoryId when resolved', async () => {
+      commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } })
+      const store = useReviewDraftsStore()
+      await store.register(TAB_ID, context())
+      const record = store.records[TAB_ID]
+      expect(record?.localRepositoryId).toBe('repo-id')
+      expect(record?.repoPath).toBe('/path')
+      expect(record?.syncState).toBe('unsynced')
+      expect(record?.error).toBeNull()
+    })
+
+    it('sets unavailable and assigns resolution error when resolution fails', async () => {
+      commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: 'not found' } })
+      const store = useReviewDraftsStore()
+      await store.register(TAB_ID, context())
+      const record = store.records[TAB_ID]
+      expect(record?.localRepositoryId).toBeNull()
+      expect(record?.syncState).toBe('unavailable')
+      expect(record?.error).toBe('not found')
+    })
   })
 })

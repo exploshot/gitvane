@@ -13,6 +13,7 @@ import type { ProviderChangedFile, ProviderReviewComment } from '@/types/generat
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
+  resolveReviewTabRepository: vi.fn().mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'repo-id', repoPath: '/path' } }),
   deleteDraftComment: vi.fn(),
   discardReviewDraft: vi.fn(),
   submitReviewDraft: vi.fn(),
@@ -22,11 +23,7 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-// see NGG-232 M4: the real anchor context hash needs a filesystem repo path
-// (compute_anchor_context_hash) that NGG-341/NGG-344 do not yet resolve for a
-// review tab; stub the store action here the same way seedDraftRecord already
-// fabricates a "linked" local repository id ahead of NGG-341, so the rest of
-// the composer flow stays exercisable without fabricating data in production.
+
 const NGG_341_344_PENDING_CONTEXT_HASH = 'ngg-341-344-pending-context-hash'
 
 const files: ProviderChangedFile[] = [
@@ -50,14 +47,13 @@ const singleLineFile: ProviderChangedFile[] = [
   { path: 'src/single.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false, patch: '@@ -0,0 +1,1 @@\n+only line\n' },
 ]
 
-// see NGG-341: register() cannot resolve a local repository id yet, so this
-// fabricates the "linked" state to exercise the composer UI ahead of that
-// ticket; the "gates the composer" test below covers the real register() path.
+
 function seedDraftRecord(id: string): void {
   vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockResolvedValue(NGG_341_344_PENDING_CONTEXT_HASH)
   useReviewDraftsStore().records[id] = {
     context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
     localRepositoryId: 'ngg-341-pending-local-repo-id',
+    repoPath: null,
     pullRequestId: 'pr-1',
     draft: null,
     syncState: 'unsynced',
@@ -219,11 +215,14 @@ describe('GcPrDiffViewer', () => {
   })
 
   it('gates the composer with a stated reason when no local repository id resolves (NGG-232 current production behavior)', async () => {
-    useReviewDraftsStore().register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 })
+    const MOCK_RESOLUTION_ERROR = 'not found'
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: MOCK_RESOLUTION_ERROR } })
+    await useReviewDraftsStore().register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 })
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.unavailable)
+    await flushPromises()
+    expect(wrapper.text()).toContain(MOCK_RESOLUTION_ERROR)
     const addButton = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
     expect(addButton.attributes('disabled')).toBeDefined()
     await addButton.trigger('click')
@@ -236,6 +235,7 @@ describe('GcPrDiffViewer', () => {
     useReviewDraftsStore().records['tab-1'] = {
       context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
       localRepositoryId: 'ngg-341-pending-local-repo-id',
+      repoPath: null,
       pullRequestId: 'pr-1',
       draft: null,
       syncState: 'unsynced',
@@ -267,6 +267,7 @@ describe('GcPrDiffViewer', () => {
     useReviewDraftsStore().records['tab-1'] = {
       context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 },
       localRepositoryId: 'ngg-341-pending-local-repo-id',
+      repoPath: null,
       pullRequestId: 'pr-1',
       draft: null,
       syncState: 'unsynced',

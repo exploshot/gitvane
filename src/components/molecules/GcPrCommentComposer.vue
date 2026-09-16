@@ -5,10 +5,12 @@ import GcButton from '@/components/atoms/GcButton.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { MARKDOWN_TOOLBAR_ACTIONS, REVIEW_DRAFT_COPY as copy } from '@/constants/reviewDrafts'
 
-const props = withDefaults(defineProps<{ initialBody?: string; saving?: boolean; saveLabel?: string }>(), {
+const props = withDefaults(defineProps<{ initialBody?: string; saving?: boolean; saveLabel?: string; disabled?: boolean; disabledReason?: string | null }>(), {
   initialBody: '',
   saving: false,
   saveLabel: undefined,
+  disabled: false,
+  disabledReason: null,
 })
 const emit = defineEmits<{ save: [body: string]; cancel: [] }>()
 
@@ -20,7 +22,7 @@ const textarea = ref<HTMLTextAreaElement | null>(null)
 const dirty = computed(() => body.value.trim() !== props.initialBody.trim())
 const preview = computed(() => renderSafeMarkdown(body.value))
 const resolvedSaveLabel = computed(() => props.saveLabel ?? copy.saveDraft)
-const canSubmit = computed(() => !props.saving && body.value.trim().length > 0)
+const canSubmit = computed(() => !props.saving && !props.disabled && body.value.trim().length > 0)
 
 watch(() => props.initialBody, (value) => { body.value = value })
 
@@ -71,12 +73,13 @@ defineExpose({ focus: () => textarea.value?.focus() })
         <button type="button" role="tab" :aria-selected="mode === 'preview'" :class="{ active: mode === 'preview' }" @click="mode = 'preview'">{{ copy.preview }}</button>
       </div>
       <div v-if="mode === 'write'" class="rv-composer-toolbar" role="toolbar">
-        <button v-for="action in MARKDOWN_TOOLBAR_ACTIONS" :key="action.id" type="button" :aria-label="action.label" :title="action.label" @click="applyToolbarAction(action)">
+        <button v-for="action in MARKDOWN_TOOLBAR_ACTIONS" :key="action.id" type="button" :disabled="saving || disabled" :aria-label="action.label" :title="action.label" @click="applyToolbarAction(action)">
           {{ action.label.charAt(0) }}
         </button>
       </div>
-      <textarea v-if="mode === 'write'" ref="textarea" v-model="body" class="rv-composer-input" rows="4" :placeholder="copy.placeholder" :disabled="saving" />
+      <textarea v-if="mode === 'write'" ref="textarea" v-model="body" class="rv-composer-input" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" />
       <div v-else class="rv-composer-preview" v-html="preview.length ? preview : `<p>${copy.emptyPreview}</p>`" />
+      <p v-if="disabled && disabledReason" class="rv-composer-error">{{ disabledReason }}</p>
       <div class="rv-composer-actions">
         <GcButton :disabled="saving" @click="requestCancel">{{ copy.cancel }}</GcButton>
         <GcButton variant="primary" :disabled="!canSubmit" @click="submit">{{ saving ? copy.saving : resolvedSaveLabel }}</GcButton>
@@ -101,4 +104,5 @@ defineExpose({ focus: () => textarea.value?.focus() })
 .rv-composer-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .rv-composer-confirm { display: grid; gap: 8px; font-size: 12px; }
 .rv-composer-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.rv-composer-error { color: var(--gc-red); font-size: 12px; }
 </style>

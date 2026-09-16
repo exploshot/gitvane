@@ -58,3 +58,10 @@ pub enum ReverseRepositoryLinkResolution {
     },
     NotLocal,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewTabRepositoryResolution {
+    pub local_repository_id: String,
+    pub repo_path: String,
+}

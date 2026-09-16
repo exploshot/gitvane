@@ -58,6 +58,7 @@ import type {
   RepositoryStatus,
   RepositoryWatchSubscription,
   ReverseRepositoryLinkResolution,
+  ReviewTabRepositoryResolution,
   SshConfigHosts,
   StoreIdentity,
   StashEntry,
@@ -465,6 +466,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     unrecognizedRemotes: [],
     unconnectedHosts: [],
   }),
+  resolve_review_tab_repository: (): ReviewTabRepositoryResolution => ({ localRepositoryId: 'qa-repo-id', repoPath: DEFAULT_PATH }),
   resolve_local_repository_for_provider_remote: (): ReverseRepositoryLinkResolution => ({
     kind: 'resolved',
     repoPath: DEFAULT_PATH,

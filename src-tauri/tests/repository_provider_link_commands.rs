@@ -13,8 +13,8 @@ use shared_errors::Error;
 use shared_types::ForwardRepositoryLinkResolution;
 use shared_types::ReverseRepositoryLinkResolution;
 use store::{
-    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
+    open_app_sql_store, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
     StoredProviderKind,
 };
 use tempfile::TempDir;
@@ -896,4 +896,183 @@ async fn two_worktrees_of_one_repository_resolve_to_one_repository_row_and_one_l
         .expect("link lookup")
         .expect("the registered provider repository must be linked");
     assert_eq!(link.local_repository_id, repositories[0].id);
+}
+
+use ngg::provider_commands::ProviderService;
+use ngg::repository_provider_link_commands::resolve_review_tab_repository_impl;
+use providers::contract::auth::{ApiCredentialStore, ApiToken};
+use providers::contract::identity::AccountScope;
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
+
+#[derive(Default)]
+struct Credentials {
+    present: std::sync::Mutex<std::collections::HashSet<String>>,
+    loaded: std::sync::Mutex<Vec<String>>,
+}
+impl ApiCredentialStore for Credentials {
+    fn load(&self, scope: &AccountScope) -> shared_errors::Result<ApiToken> {
+        self.loaded.lock().unwrap().push(scope.id());
+        if !self.present.lock().unwrap().contains(&scope.id()) {
+            return Err(shared_errors::Error::Provider {
+                provider: "fixture".into(),
+                detail: "API credential is not connected".into(),
+            });
+        }
+        ApiToken::new("fixture-credential-never-in-profile")
+    }
+    fn save(&self, scope: &AccountScope, _token: &ApiToken) -> shared_errors::Result<()> {
+        self.present.lock().unwrap().insert(scope.id());
+        Ok(())
+    }
+    fn disconnect(&self, scope: &AccountScope) -> shared_errors::Result<()> {
+        self.present.lock().unwrap().remove(&scope.id());
+        Ok(())
+    }
+}
+
+async fn setup_provider(temp_dir: &tempfile::TempDir, connection_id: &str) -> ProviderService {
+    let app_data_dir = temp_dir.path().join("app_data");
+    let database = Arc::new(store::open_app_store(&app_data_dir).expect("redb"));
+    let credentials = Arc::new(Credentials::default());
+    credentials
+        .present
+        .lock()
+        .expect("credentials lock")
+        .insert(github_cloud_scope(GITHUB_ACCOUNT_ID).id());
+
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: connection_id.to_string(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: GITHUB_ACCOUNT_ID.into(),
+            login: ACCOUNT_LOGIN.into(),
+            api_origin: InstanceOrigin::parse(api_origin(
+                providers::contract::identity::ProviderKind::GitHub,
+            ))
+            .expect("api origin")
+            .canonical(),
+            web_origin: InstanceOrigin::parse(web_origin(
+                providers::contract::identity::ProviderKind::GitHub,
+            ))
+            .expect("web origin")
+            .canonical(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::OAuth,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(&database, &profile).expect("provider profile inserted");
+
+    let service =
+        ProviderService::with_credentials(database, credentials).expect("provider service created");
+    service.restore().await.expect("provider service restored");
+    service
+}
+
+#[tokio::test]
+async fn resolve_review_tab_repository_resolves_when_present() {
+    let (root, store) = setup_store().await;
+    let connection_id = github_cloud_scope(GITHUB_ACCOUNT_ID).id();
+    let remote_id = "remote-123";
+    let provider = setup_provider(&root, &connection_id).await;
+
+    let account = ProviderAccountRecord {
+        id: RecordId::generate().expect("record id"),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: provider_host(GITHUB_HOST),
+        remote_account_id: GITHUB_ACCOUNT_ID.into(),
+        credential_reference: credential(GITHUB_ACCOUNT_ID),
+        login: Some(ACCOUNT_LOGIN.into()),
+    };
+    store.upsert_provider_account(account.clone()).await.expect("account inserted");
+
+    let repo_id = RecordId::generate().expect("record id");
+    let provider_repository = ProviderRepositoryRecord {
+        id: repo_id.clone(),
+        provider_account_id: account.id,
+        remote_repository_id: remote_id.into(),
+        display_name: "gitvane".into(),
+        full_path: REPO_FULL_PATH.into(),
+    };
+    store
+        .upsert_provider_repository(provider_repository.clone())
+        .await
+        .expect("provider repository inserted");
+
+    let local = RepositoryRecord {
+        id: RecordId::generate().expect("record id"),
+        canonical_git_dir: LocalDirectoryPath::parse("/tmp/fake").expect("path"),
+        display_name: "fake".into(),
+        last_opened_at: 0,
+        pinned_rank: None,
+    };
+
+    store
+        .persist_repository_provider_link(local.clone(), provider_repository, BASE_TIMESTAMP)
+        .await
+        .expect("link inserted");
+
+    let resolution = resolve_review_tab_repository_impl(
+        &store,
+        &provider,
+        connection_id.clone(),
+        remote_id.into(),
+    )
+    .await
+    .expect("resolution successful");
+
+    assert_eq!(resolution.local_repository_id, local.id.as_str());
+    assert_eq!(resolution.repo_path, "/tmp/fake");
+}
+
+#[tokio::test]
+async fn resolve_review_tab_repository_fails_when_repository_not_local() {
+    let (root, store) = setup_store().await;
+    let connection_id = github_cloud_scope(GITHUB_ACCOUNT_ID).id();
+    let remote_id = "remote-123";
+    let provider = setup_provider(&root, &connection_id).await;
+
+    let account = ProviderAccountRecord {
+        id: RecordId::generate().expect("record id"),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: provider_host(GITHUB_HOST),
+        remote_account_id: GITHUB_ACCOUNT_ID.into(),
+        credential_reference: credential(GITHUB_ACCOUNT_ID),
+        login: Some(ACCOUNT_LOGIN.into()),
+    };
+    store.upsert_provider_account(account.clone()).await.expect("account inserted");
+
+    store
+        .upsert_provider_repository(ProviderRepositoryRecord {
+            id: RecordId::generate().expect("record id"),
+            provider_account_id: account.id,
+            remote_repository_id: remote_id.into(),
+            display_name: "gitvane".into(),
+            full_path: REPO_FULL_PATH.into(),
+        })
+        .await
+        .expect("provider repository inserted");
+
+    let error = resolve_review_tab_repository_impl(
+        &store,
+        &provider,
+        connection_id.clone(),
+        remote_id.into(),
+    )
+    .await
+    .expect_err("resolution should fail");
+
+    assert!(error
+        .message
+        .contains(ngg::repository_provider_link_commands::REVIEW_TAB_RESOLUTION_OPERATION));
+    assert!(error
+        .message
+        .contains(ngg::repository_provider_link_commands::REVIEW_TAB_NO_LOCAL_LINK));
 }

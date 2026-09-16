@@ -29,9 +29,7 @@ const baseDetail: ProviderReviewDetail = {
   checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
 }
 
-// see NGG-341: no IPC resolves a local repository id yet; this fixture
-// fabricates the "linked" tab state to exercise the finish-review flow
-// ahead of that ticket, matching the pattern in reviewDrafts.spec.ts.
+
 const NGG_341_LOCAL_REPOSITORY_ID = 'ngg-341-pending-local-repo-id'
 const PLACEHOLDER_CONTEXT_HASH = 'placeholder-context-hash'
 
@@ -47,6 +45,7 @@ function seedRecord(overrides: Partial<ReviewDraftTabState> = {}): void {
   useReviewDraftsStore().records['tab-1'] = {
     context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 7 },
     localRepositoryId: NGG_341_LOCAL_REPOSITORY_ID,
+    repoPath: null,
     pullRequestId: 'pr-1',
     draft: null,
     syncState: 'unsynced',

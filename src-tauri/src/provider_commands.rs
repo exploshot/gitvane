@@ -6,6 +6,7 @@ use providers::contract::{
     capability::{CapabilityOutcome, CapabilitySet},
     credential_owner::CredentialOwner,
     dto as domain, identity,
+    inbox::{PullRequestInboxCursor, PullRequestInboxPage},
     sync::{PullRequestSyncCursor, PullRequestSyncPage},
     time::{Clock, SystemClock},
 };
@@ -18,6 +19,7 @@ use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
 use providers::transport::{
+    conditional::{InboxSignalPoll, ValidatorCapture},
     origin::InstanceOrigin,
     pagination::{Page, PageCursor},
     refresh::{RefreshLimiter, MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS},
@@ -25,9 +27,11 @@ use providers::transport::{
 };
 use shared_errors::Error;
 use shared_types::provider::*;
+use shared_types::pull_request_inbox::PrInboxBucket;
 use tauri::State;
 
 use crate::error::IpcError;
+use crate::pull_request_inbox_commands::ReconnectAccount;
 
 const MAX_CONNECTIONS: usize = 16;
 const CONNECT_PENDING_ACCOUNT: &str = "pending";
@@ -60,6 +64,28 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.sync_pull_requests(repository, cursor).await,
             Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+        }
+    }
+    pub(crate) async fn list_pull_request_inbox_page(
+        &self,
+        bucket: PrInboxBucket,
+        cursor: PullRequestInboxCursor,
+    ) -> Result<CapabilityOutcome<PullRequestInboxPage>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
+            Self::GitLab(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
+        }
+    }
+    pub(crate) async fn poll_inbox_signal(&self) -> Result<InboxSignalPoll, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.poll_inbox_signal().await,
+            Self::GitLab(adapter) => adapter.poll_inbox_signal().await,
+        }
+    }
+    pub(crate) fn commit_inbox_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.commit_inbox_signal(pending),
+            Self::GitLab(adapter) => adapter.commit_inbox_signal(pending),
         }
     }
     fn save(&self, credentials: &dyn ApiCredentialStore) -> Result<(), Error> {
@@ -209,12 +235,19 @@ pub struct Connection {
     pub(crate) account: ProviderAccount,
     pub(crate) adapter: Adapter,
     verified: tokio::sync::Mutex<bool>,
+    validators_seeded: tokio::sync::OnceCell<()>,
     session: Option<Arc<OAuthSession>>,
 }
 
 impl Connection {
     pub fn new(account: ProviderAccount, adapter: Adapter, verified: bool) -> Self {
-        Self { account, adapter, verified: tokio::sync::Mutex::new(verified), session: None }
+        Self {
+            account,
+            adapter,
+            verified: tokio::sync::Mutex::new(verified),
+            validators_seeded: tokio::sync::OnceCell::new(),
+            session: None,
+        }
     }
 
     fn can_review(&self) -> bool {
@@ -229,6 +262,22 @@ impl Connection {
             }
         }
     }
+}
+
+// see NGG-336: the one path that loads an account's persisted validators.
+async fn seed_validators(sql: &store::SqlStore, connection: &Connection) -> Result<(), Error> {
+    connection
+        .validators_seeded
+        .get_or_try_init(|| async {
+            let records = sql.load_conditional_validators(connection.adapter.scope().id()).await?;
+            let captures: Vec<ValidatorCapture> = records
+                .into_iter()
+                .map(|record| ValidatorCapture::Stored(Box::new(record)))
+                .collect();
+            connection.adapter.commit_inbox_signal(&captures)
+        })
+        .await?;
+    Ok(())
 }
 
 struct ProviderConnections {
@@ -469,8 +518,9 @@ impl ProviderService {
             refresh_limiter: oauth_refresh_limiter(Arc::clone(&clock))?,
             clock,
         });
+        let loaded = store::list_provider_profiles(&database)?;
         let restored =
-            restore_connections(&database, credentials.as_ref(), &sessions, &HashMap::new())?;
+            restore_connections(loaded, credentials.as_ref(), &sessions, &HashMap::new())?;
         Ok(Self { database, sql, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
     }
 
@@ -503,15 +553,25 @@ impl ProviderService {
             let mut state = self.state.lock().await;
             let existing = state.connections.clone();
             let database = Arc::clone(&self.database);
+            let loaded =
+                tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+                    .await
+                    .map_err(|_| invalid("Provider restoration task failed"))??;
             let credentials = Arc::clone(&self.credentials);
             let sessions = Arc::clone(&self.sessions);
             let mut restored = tokio::task::spawn_blocking(move || {
-                restore_connections(&database, credentials.as_ref(), &sessions, &existing)
+                restore_connections(loaded, credentials.as_ref(), &sessions, &existing)
             })
             .await
             .map_err(|_| invalid("Provider restoration task failed"))??;
             restored.account_ids = retained_account_ids(&state, &restored);
             *state = restored;
+            let restored: Vec<Arc<Connection>> = state.connections.values().cloned().collect();
+            for connection in restored {
+                if let Err(error) = seed_validators(&self.sql, &connection).await {
+                    mark_unavailable(&mut state, &connection.account.connection_id, &error);
+                }
+            }
         }
         self.accounts().await
     }
@@ -539,6 +599,7 @@ impl ProviderService {
                 *verified = true;
             }
         }
+        seed_validators(&self.sql, &connection).await?;
         Ok(connection)
     }
 
@@ -556,6 +617,45 @@ impl ProviderService {
             .cloned()
             .ok_or_else(|| invalid("Provider account is not connected"))?;
         scope_identity(connection.adapter.scope())
+    }
+
+    // see NGG-329: a restored profile without a live connection must be
+    // reconnected; one never registered is reported without an account id.
+    pub async fn reconnect_required(&self) -> Result<Vec<ReconnectAccount>, Error> {
+        let (connected, unavailable) = {
+            let state = self.state.lock().await;
+            let connected: Vec<String> = state.connections.keys().cloned().collect();
+            let unavailable: Vec<String> =
+                state.unavailable.iter().map(|entry| entry.connection_id.clone()).collect();
+            (connected, unavailable)
+        };
+        let database = Arc::clone(&self.database);
+        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+            .await
+            .map_err(|_| invalid("Provider profile listing task failed"))??;
+        let mut accounts = Vec::new();
+        for profile in loaded.profiles {
+            let connection_id = &profile.account.connection_id;
+            if connected.contains(connection_id) || !unavailable.contains(connection_id) {
+                continue;
+            }
+            let scope = profile_scope(&profile)?;
+            let identity = scope_identity(&scope)?;
+            let registered = self
+                .sql
+                .find_provider_account_by_natural_key(
+                    identity.provider_kind,
+                    identity.host,
+                    identity.remote_account_id,
+                )
+                .await?;
+            accounts.push(ReconnectAccount {
+                connection_id: connection_id.clone(),
+                provider_account_id: registered.map(|record| record.id),
+            });
+        }
+        accounts.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+        Ok(accounts)
     }
 
     async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccountView, Error> {
@@ -624,8 +724,10 @@ impl ProviderService {
             account: account.clone(),
             adapter,
             verified: tokio::sync::Mutex::new(true),
+            validators_seeded: tokio::sync::OnceCell::new(),
             session: None,
         });
+        seed_validators(&self.sql, &connection).await?;
         {
             let mut state = self.state.lock().await;
             if state.connections.len() >= MAX_CONNECTIONS
@@ -744,8 +846,10 @@ impl ProviderService {
             account: account.clone(),
             adapter,
             verified: tokio::sync::Mutex::new(true),
+            validators_seeded: tokio::sync::OnceCell::new(),
             session: Some(session),
         });
+        seed_validators(&self.sql, &connection).await?;
         let publication = {
             let mut state = self.state.lock().await;
             if state.connections.len() >= MAX_CONNECTIONS
@@ -784,6 +888,7 @@ impl ProviderService {
 
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().await;
+        self.sql.delete_conditional_validators_for_scope(id.to_string()).await?;
         if let Some(connection) = state.connections.get(id) {
             if let Some(session) = &connection.session {
                 if let Err(error) = session.disconnect().await {
@@ -1008,17 +1113,17 @@ fn restore_connection(
         account: profile.account.clone(),
         adapter,
         verified: tokio::sync::Mutex::new(false),
+        validators_seeded: tokio::sync::OnceCell::new(),
         session: restored_session,
     }))
 }
 
 fn restore_connections(
-    database: &store::StoreHandle,
+    loaded: store::ProviderProfileLoad,
     credentials: &dyn ApiCredentialStore,
     sessions: &Arc<SessionDependencies>,
     existing: &HashMap<String, Arc<Connection>>,
 ) -> Result<ProviderConnections, Error> {
-    let loaded = store::list_provider_profiles(database)?;
     let mut state = ProviderConnections {
         connections: HashMap::new(),
         account_ids: HashMap::new(),

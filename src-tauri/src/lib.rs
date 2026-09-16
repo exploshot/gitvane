@@ -10,6 +10,7 @@ pub mod local_clone;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
+pub mod pull_request_inbox_commands;
 pub mod pull_request_sync;
 pub mod remote_connections;
 pub mod remote_consent;
@@ -47,6 +48,15 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             pull_request_commands::sync_pull_requests,
             pull_request_commands::list_cached_pull_requests,
             pull_request_commands::get_pull_request_details,
+            pull_request_inbox_commands::sweep_pull_request_inbox,
+            pull_request_inbox_commands::poll_pull_request_inbox,
+            pull_request_inbox_commands::list_pull_request_inbox,
+            pull_request_inbox_commands::list_saved_pr_inbox_filters,
+            pull_request_inbox_commands::upsert_saved_pr_inbox_filter,
+            pull_request_inbox_commands::delete_saved_pr_inbox_filter,
+            pull_request_inbox_commands::reorder_saved_pr_inbox_filters,
+            pull_request_inbox_commands::get_pr_inbox_last_used_filter,
+            pull_request_inbox_commands::set_pr_inbox_last_used_filter,
             saved_pr_view_commands::list_saved_pr_views,
             saved_pr_view_commands::upsert_saved_pr_view,
             saved_pr_view_commands::delete_saved_pr_view,
@@ -188,6 +198,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::remote_clone::RemoteCloneFailure>()
         .typ::<shared_types::remote_clone::CloneProgressFrame>()
         .typ::<shared_types::remote_clone::LocalCloneProgressEvent>()
+        .typ::<shared_types::pull_request_inbox::PrInboxChangedEvent>()
         .typ::<remote_connections::workers::RemoteWorkerOutputEvent>()
         .typ::<shared_types::remote_consent::RemoteDeploymentTarget>()
         .typ::<shared_types::remote_consent::RemoteDeploymentConsentRequest>()

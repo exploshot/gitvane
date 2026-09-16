@@ -63,6 +63,7 @@ const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
 const DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED: &str =
     "remote deployment consent service state is already managed";
 const LOCAL_CLONE_REGISTRY_ALREADY_MANAGED: &str = "local clone registry state is already managed";
+const PR_INBOX_GATE_ALREADY_MANAGED: &str = "pull request inbox gate state is already managed";
 // see NGG-269: the artifact verifier refuses a `..` component.
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root has no parent";
@@ -272,6 +273,14 @@ fn main() {
             if !local_clone_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {
                     detail: LOCAL_CLONE_REGISTRY_ALREADY_MANAGED.to_string(),
+                }));
+            }
+            let inbox_gate_managed = app.manage(Arc::new(
+                ngg::pull_request_inbox_commands::PullRequestInboxGate::default(),
+            ));
+            if !inbox_gate_managed {
+                return Err(Box::new(shared_errors::Error::Ipc {
+                    detail: PR_INBOX_GATE_ALREADY_MANAGED.to_string(),
                 }));
             }
             Ok(())

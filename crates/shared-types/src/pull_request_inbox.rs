@@ -3,7 +3,7 @@ use specta::Type;
 
 use crate::{
     pr_query::PrQuery,
-    pull_request_ipc::{NormalizedPullRequest, PrStaleReason},
+    pull_request_ipc::NormalizedPullRequest,
     saved_pr_view_ipc::{SavedPrViewOrigin, SavedPrViewRejectionReason},
 };
 
@@ -14,6 +14,7 @@ pub const MAX_CONDITIONAL_REQUEST_KEY_BYTES: usize = 2_048;
 pub const MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES: usize = 1_024;
 pub const MAX_CONDITIONAL_VALIDATOR_BYTES: usize = 256;
 pub const MAX_CONDITIONAL_VALIDATORS: usize = 64;
+pub const PR_INBOX_CHANGED_EVENT: &str = "pr-inbox-changed";
 
 const INVALID_ACCOUNT_SCOPE: &str = "conditional validator account scope is invalid";
 const INVALID_REQUEST_KEY: &str = "conditional validator request key is invalid";
@@ -50,16 +51,30 @@ pub enum PrInboxAccountState {
     Partial,
     Complete,
     Truncated,
-    Failed { reason: PrStaleReason },
+    Failed { reason: PrInboxStaleReason },
     ReconnectRequired,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PrInboxStaleReason {
+    RefreshStalled,
+    Authentication,
+    RateLimited,
+    Offline,
+    Provider,
+    InvalidPage,
+    PageCap,
+}
+
+// see NGG-329: a reconnect status is one per account, so it has no bucket,
+// and a restored account may never have been registered in the store.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxAccountStatus {
     pub connection_id: String,
-    pub provider_account_id: String,
-    pub bucket: PrInboxBucket,
+    pub provider_account_id: Option<String>,
+    pub bucket: Option<PrInboxBucket>,
     pub state: PrInboxAccountState,
     pub last_complete_at: Option<i64>,
 }
@@ -80,6 +95,12 @@ pub struct PrInboxPage {
 pub struct PrInboxSyncSummary {
     pub accounts: Vec<PrInboxAccountStatus>,
     pub changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxChangedEvent {
+    pub connection_ids: Vec<String>,
 }
 
 // see NGG-336

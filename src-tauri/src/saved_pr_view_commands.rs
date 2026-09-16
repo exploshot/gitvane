@@ -67,7 +67,7 @@ fn saved_view_dto(
     })
 }
 
-fn rejection_reason(defect: store::SavedPrViewDefect) -> SavedPrViewRejectionReason {
+pub(crate) fn rejection_reason(defect: store::SavedPrViewDefect) -> SavedPrViewRejectionReason {
     match defect {
         store::SavedPrViewDefect::UnsupportedPredicate { predicate } => {
             SavedPrViewRejectionReason::UnsupportedPredicate {

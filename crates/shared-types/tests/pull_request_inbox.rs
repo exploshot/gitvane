@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 
+use shared_types::pull_request_inbox::{
+    PrInboxChangedEvent, PrInboxStaleReason, PR_INBOX_CHANGED_EVENT,
+};
 use shared_types::{
     ConditionalValidatorRecord, NormalizedPullRequest, PrInboxAccountState, PrInboxAccountStatus,
     PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter, PrInboxPage, PrInboxPollOutcome,
-    PrInboxRow, PrInboxSyncSummary, PrQuery, PrQueryState, PrStaleReason, SavedPrInboxFilterDto,
+    PrInboxRow, PrInboxSyncSummary, PrQuery, PrQueryState, SavedPrInboxFilterDto,
     SavedPrViewOrigin, MAX_CONDITIONAL_VALIDATOR_BYTES,
 };
 
@@ -38,8 +41,8 @@ fn sample_row(number: i32) -> PrInboxRow {
 fn status(bucket: PrInboxBucket, state: PrInboxAccountState) -> PrInboxAccountStatus {
     PrInboxAccountStatus {
         connection_id: CONNECTION_ID.to_string(),
-        provider_account_id: PROVIDER_ACCOUNT_ID.to_string(),
-        bucket,
+        provider_account_id: Some(PROVIDER_ACCOUNT_ID.to_string()),
+        bucket: Some(bucket),
         state,
         last_complete_at: Some(1_700_000_200),
     }
@@ -61,7 +64,7 @@ fn every_account_state_round_trips_with_a_distinct_kind_tag() {
         PrInboxAccountState::Partial,
         PrInboxAccountState::Complete,
         PrInboxAccountState::Truncated,
-        PrInboxAccountState::Failed { reason: PrStaleReason::RateLimited },
+        PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited },
         PrInboxAccountState::ReconnectRequired,
     ];
     const EXPECTED_STATE_COUNT: usize = 5;
@@ -78,7 +81,7 @@ fn every_account_state_round_trips_with_a_distinct_kind_tag() {
     assert_eq!(tags.len(), EXPECTED_STATE_COUNT);
 
     let failed =
-        serde_json::to_string(&PrInboxAccountState::Failed { reason: PrStaleReason::PageCap })
+        serde_json::to_string(&PrInboxAccountState::Failed { reason: PrInboxStaleReason::PageCap })
             .expect("serialize failed");
     assert_eq!(failed, "{\"kind\":\"failed\",\"reason\":\"pageCap\"}");
 }
@@ -110,7 +113,7 @@ fn an_inbox_page_round_trips_through_json() {
             status(PrInboxBucket::Authored, PrInboxAccountState::Complete),
             status(
                 PrInboxBucket::ReviewRequested,
-                PrInboxAccountState::Failed { reason: PrStaleReason::Authentication },
+                PrInboxAccountState::Failed { reason: PrInboxStaleReason::Authentication },
             ),
         ],
     };
@@ -140,12 +143,20 @@ fn an_unknown_field_on_an_inbox_row_is_refused() {
 #[test]
 fn sync_summary_and_poll_outcome_round_trip() {
     let summary = PrInboxSyncSummary {
-        accounts: vec![status(PrInboxBucket::Authored, PrInboxAccountState::ReconnectRequired)],
+        accounts: vec![PrInboxAccountStatus {
+            connection_id: CONNECTION_ID.to_string(),
+            provider_account_id: None,
+            bucket: None,
+            state: PrInboxAccountState::ReconnectRequired,
+            last_complete_at: None,
+        }],
         changed: true,
     };
     const EXPECTED_SUMMARY_ACCOUNTS: usize = 1;
     assert_eq!(summary.accounts.len(), EXPECTED_SUMMARY_ACCOUNTS);
     let serialized = serde_json::to_string(&summary).expect("serialize summary");
+    assert!(serialized.contains("\"providerAccountId\":null"));
+    assert!(serialized.contains("\"bucket\":null"));
     let deserialized: PrInboxSyncSummary =
         serde_json::from_str(&serialized).expect("deserialize summary");
     assert_eq!(deserialized, summary);
@@ -238,4 +249,42 @@ fn a_validator_record_round_trips_and_invalid_records_are_refused() {
 
     let tampered = wire.replace(key, "tampered key");
     assert!(serde_json::from_str::<ConditionalValidatorRecord>(&tampered).is_err());
+}
+
+#[test]
+fn every_inbox_stale_reason_serializes_distinctly_including_offline() {
+    let reasons = [
+        PrInboxStaleReason::RefreshStalled,
+        PrInboxStaleReason::Authentication,
+        PrInboxStaleReason::RateLimited,
+        PrInboxStaleReason::Offline,
+        PrInboxStaleReason::Provider,
+        PrInboxStaleReason::InvalidPage,
+        PrInboxStaleReason::PageCap,
+    ];
+    const EXPECTED_REASON_COUNT: usize = 7;
+    assert_eq!(reasons.len(), EXPECTED_REASON_COUNT);
+    let wire: HashSet<String> = reasons
+        .iter()
+        .map(|reason| serde_json::to_string(reason).expect("serialize reason"))
+        .collect();
+    assert_eq!(wire.len(), EXPECTED_REASON_COUNT);
+    let offline =
+        serde_json::to_string(&PrInboxAccountState::Failed { reason: PrInboxStaleReason::Offline })
+            .expect("serialize offline");
+    assert_eq!(offline, "{\"kind\":\"failed\",\"reason\":\"offline\"}");
+}
+
+#[test]
+fn the_inbox_changed_event_names_the_changed_accounts() {
+    let event = PrInboxChangedEvent {
+        connection_ids: vec![CONNECTION_ID.to_string(), "connection-2".to_string()],
+    };
+    const EXPECTED_CHANGED_ACCOUNTS: usize = 2;
+    assert_eq!(event.connection_ids.len(), EXPECTED_CHANGED_ACCOUNTS);
+    assert_eq!(PR_INBOX_CHANGED_EVENT, "pr-inbox-changed");
+    let wire = serde_json::to_string(&event).expect("serialize event");
+    assert_eq!(wire, "{\"connectionIds\":[\"connection-1\",\"connection-2\"]}");
+    let back: PrInboxChangedEvent = serde_json::from_str(&wire).expect("deserialize event");
+    assert_eq!(back, event);
 }

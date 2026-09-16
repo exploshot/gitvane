@@ -1,0 +1,685 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ngg::provider_commands::ProviderService;
+use ngg::pull_request_inbox_commands::{
+    delete_saved_pr_inbox_filter_impl, get_pr_inbox_last_used_filter_impl,
+    list_pull_request_inbox_with, list_saved_pr_inbox_filters_impl, poll_pull_request_inbox_with,
+    reorder_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
+    sweep_pull_request_inbox_with, upsert_saved_pr_inbox_filter_impl, InboxAccount, InboxAccountId,
+    PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource, ReconnectAccount,
+    MIN_PR_INBOX_POLL_SECONDS,
+};
+use providers::contract::{
+    auth::{ApiCredentialStore, ApiToken},
+    capability::CapabilityOutcome,
+    identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
+    inbox::{
+        InboxRepositoryRef, InboxSignal, PullRequestInboxCursor, PullRequestInboxItem,
+        PullRequestInboxPage,
+    },
+    sync::{FullDatabaseId, PullRequestSyncItem, PullRequestSyncState},
+    time::{Clock, Timestamp},
+};
+use providers::transport::conditional::{InboxSignalPoll, ValidatorCapture};
+use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::RateLimit;
+use shared_errors::{Error, Result};
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind as ProfileKind, ProviderProfile,
+    ProviderTokenKind,
+};
+use shared_types::pull_request_inbox::{
+    ConditionalValidatorRecord, PrInboxAccountState, PrInboxBucket, PrInboxFilter,
+    PrInboxLastUsedFilter, PrInboxListRequest, SavedPrInboxFilterInput,
+};
+use shared_types::pull_request_inbox::{PrInboxChangedEvent, PrInboxStaleReason};
+use shared_types::saved_pr_view_ipc::SavedPrViewOrigin;
+use store::{
+    open_app_sql_store, CredentialReference, ProviderAccountRecord, RecordId, SqlStore,
+    StoredDeployment, StoredProviderKind,
+};
+use tempfile::TempDir;
+
+const BASE_TIMESTAMP: i64 = 1_700_000_000;
+const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const GITHUB_HOST: &str = "github.com";
+const SQL_APP_DIRECTORY: &str = "app";
+const SIGNAL_REQUEST_KEY: &str = "GET https://api.github.com/notifications";
+const SIGNAL_ETAG: &str = "\"inbox-etag\"";
+const PROVIDER_POLL_SECONDS: u64 = 120;
+const BUCKET_COUNT: usize = 2;
+
+struct TestClock(AtomicI64);
+
+impl TestClock {
+    fn new(start: i64) -> Self {
+        Self(AtomicI64::new(start))
+    }
+}
+
+impl Clock for TestClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(self.0.fetch_add(1, Ordering::SeqCst))
+    }
+}
+
+type ScriptedPage = Result<CapabilityOutcome<PullRequestInboxPage>>;
+type FakeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
+
+struct FakeSource {
+    scope: AccountScope,
+    pages: Mutex<HashMap<PrInboxBucket, VecDeque<ScriptedPage>>>,
+    signals: Mutex<VecDeque<Result<InboxSignalPoll>>>,
+    commits: Mutex<Vec<Vec<ValidatorCapture>>>,
+    fetches: AtomicUsize,
+}
+
+impl FakeSource {
+    fn new(remote_account: &str) -> Self {
+        Self {
+            scope: account_scope(remote_account),
+            pages: Mutex::new(HashMap::new()),
+            signals: Mutex::new(VecDeque::new()),
+            commits: Mutex::new(Vec::new()),
+            fetches: AtomicUsize::new(0),
+        }
+    }
+
+    fn script_page(&self, bucket: PrInboxBucket, page: ScriptedPage) {
+        self.pages.lock().unwrap().entry(bucket).or_default().push_back(page);
+    }
+
+    fn script_signal(&self, signal: Result<InboxSignalPoll>) {
+        self.signals.lock().unwrap().push_back(signal);
+    }
+}
+
+impl PullRequestInboxSource for FakeSource {
+    fn scope(&self) -> &AccountScope {
+        &self.scope
+    }
+
+    fn fetch_page(
+        &self,
+        bucket: PrInboxBucket,
+        _cursor: PullRequestInboxCursor,
+    ) -> FakeFuture<'_, CapabilityOutcome<PullRequestInboxPage>> {
+        self.fetches.fetch_add(1, Ordering::SeqCst);
+        let scripted = self.pages.lock().unwrap().get_mut(&bucket).and_then(VecDeque::pop_front);
+        Box::pin(async move {
+            match scripted {
+                Some(page) => page,
+                None => Ok(CapabilityOutcome::Available(page(Vec::new()))),
+            }
+        })
+    }
+
+    fn poll_signal(&self) -> FakeFuture<'_, InboxSignalPoll> {
+        let scripted = self.signals.lock().unwrap().pop_front().unwrap();
+        Box::pin(async move { scripted })
+    }
+
+    fn commit_signal(&self, pending: &[ValidatorCapture]) -> Result<()> {
+        self.commits.lock().unwrap().push(pending.to_vec());
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct RecordingSink(Mutex<Vec<PrInboxChangedEvent>>);
+
+impl RecordingSink {
+    fn events(&self) -> Vec<PrInboxChangedEvent> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl PrInboxChangeSink for RecordingSink {
+    fn inbox_changed(&self, event: PrInboxChangedEvent) -> Result<()> {
+        self.0.lock().unwrap().push(event);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Credentials {
+    present: Mutex<HashSet<String>>,
+}
+
+impl ApiCredentialStore for Credentials {
+    fn load(&self, scope: &AccountScope) -> Result<ApiToken> {
+        if !self.present.lock().unwrap().contains(&scope.id()) {
+            return Err(Error::Provider {
+                provider: "fixture".into(),
+                detail: "API credential is not connected".into(),
+            });
+        }
+        ApiToken::new("fixture-credential-never-in-profile")
+    }
+    fn save(&self, scope: &AccountScope, _token: &ApiToken) -> Result<()> {
+        self.present.lock().unwrap().insert(scope.id());
+        Ok(())
+    }
+    fn disconnect(&self, scope: &AccountScope) -> Result<()> {
+        self.present.lock().unwrap().remove(&scope.id());
+        Ok(())
+    }
+}
+
+fn account_scope(remote_account: &str) -> AccountScope {
+    let instance = ProviderInstance::new(
+        ProviderKind::GitHub,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://api.github.com").unwrap(),
+        InstanceOrigin::parse("https://github.com").unwrap(),
+    );
+    AccountScope::new(instance, AccountId::new(remote_account).unwrap())
+}
+
+fn profile(id: u64) -> ProviderProfile {
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: format!("github|https://api.github.com:443|{id}"),
+            kind: ProfileKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: id.to_string(),
+            login: format!("reviewer-{id}"),
+            api_origin: "https://api.github.com:443".into(),
+            web_origin: "https://github.com:443".into(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    }
+}
+
+fn sql_store(directory: &TempDir) -> Arc<SqlStore> {
+    Arc::new(open_app_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
+}
+
+async fn register_account(store: &SqlStore, remote_account: &str) -> RecordId {
+    let id = RecordId::generate().unwrap();
+    store
+        .upsert_provider_account(ProviderAccountRecord {
+            id: id.clone(),
+            provider_kind: StoredProviderKind::GitHub,
+            deployment: StoredDeployment::Cloud,
+            host: store::ProviderHost::parse(GITHUB_HOST).unwrap(),
+            remote_account_id: remote_account.to_owned(),
+            credential_reference: CredentialReference::parse(&format!(
+                "keychain:github.com/{remote_account}"
+            ))
+            .unwrap(),
+            login: Some(format!("login-{remote_account}")),
+        })
+        .await
+        .unwrap();
+    id
+}
+
+fn sync_item(id: i64, number: u32, title: &str) -> PullRequestSyncItem {
+    PullRequestSyncItem {
+        full_database_id: FullDatabaseId::parse(&serde_json::json!(id)).unwrap(),
+        number,
+        title: title.to_owned(),
+        state: PullRequestSyncState::Open,
+        head_oid: OID_A.to_owned(),
+        base_oid: Some(OID_B.to_owned()),
+        author: Some("octocat".to_owned()),
+        review_decision: None,
+        labels: Vec::new(),
+        reviewers: None,
+        updated_at: Timestamp::from_epoch_seconds(BASE_TIMESTAMP).unwrap(),
+    }
+}
+
+fn inbox_item(repository_id: u64, id: i64, number: u32, is_draft: bool) -> PullRequestInboxItem {
+    PullRequestInboxItem {
+        repository: InboxRepositoryRef::parse(repository_id, &format!("org/repo-{repository_id}"))
+            .unwrap(),
+        item: sync_item(id, number, &format!("change {id}")),
+        is_draft,
+    }
+}
+
+fn page(items: Vec<PullRequestInboxItem>) -> PullRequestInboxPage {
+    PullRequestInboxPage::new(items, None, RateLimit::default()).unwrap()
+}
+
+fn validator_capture(scope: &AccountScope) -> ValidatorCapture {
+    ValidatorCapture::Stored(Box::new(
+        ConditionalValidatorRecord::new(
+            scope.id(),
+            SIGNAL_REQUEST_KEY.to_owned(),
+            Some(SIGNAL_ETAG.to_owned()),
+            None,
+            BASE_TIMESTAMP,
+        )
+        .unwrap(),
+    ))
+}
+
+fn changed_signal(scope: &AccountScope) -> InboxSignalPoll {
+    InboxSignalPoll {
+        signal: InboxSignal::Changed {
+            poll_interval: Some(Duration::from_secs(PROVIDER_POLL_SECONDS)),
+        },
+        pending: vec![validator_capture(scope)],
+    }
+}
+
+fn account_id(connection_id: &str, provider_account_id: &RecordId) -> InboxAccountId {
+    InboxAccountId {
+        connection_id: connection_id.to_owned(),
+        provider_account_id: provider_account_id.clone(),
+    }
+}
+
+fn every_row() -> PrInboxFilter {
+    PrInboxFilter { query: None, include_drafts: true }
+}
+
+#[tokio::test]
+async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let first_id = register_account(&store, "1001").await;
+    let second_id = register_account(&store, "1002").await;
+    let offline_id = register_account(&store, "1003").await;
+    let reconnect_id = register_account(&store, "1004").await;
+    let unauthenticated_id = register_account(&store, "1005").await;
+
+    let first = FakeSource::new("1001");
+    first.script_page(
+        PrInboxBucket::Authored,
+        Ok(CapabilityOutcome::Available(page(vec![inbox_item(11, 1, 1, false)]))),
+    );
+    let second = FakeSource::new("1002");
+    second.script_page(
+        PrInboxBucket::Authored,
+        Ok(CapabilityOutcome::Available(page(vec![inbox_item(22, 2, 2, false)]))),
+    );
+    second.script_page(
+        PrInboxBucket::ReviewRequested,
+        Ok(CapabilityOutcome::Available(page(vec![inbox_item(23, 3, 3, true)]))),
+    );
+    let accounts = vec![
+        InboxAccount { id: account_id("first", &first_id), source: Ok(first) },
+        InboxAccount { id: account_id("second", &second_id), source: Ok(second) },
+        InboxAccount {
+            id: account_id("offline", &offline_id),
+            source: Err(Error::Transport { host: GITHUB_HOST.into(), username: None }),
+        },
+        InboxAccount {
+            id: account_id("unauthenticated", &unauthenticated_id),
+            source: Err(Error::Authentication { host: GITHUB_HOST.into(), username: None }),
+        },
+    ];
+    let reconnect_id_text = reconnect_id.as_str().to_string();
+    let reconnect = vec![
+        ReconnectAccount {
+            connection_id: "reconnect".into(),
+            provider_account_id: Some(reconnect_id),
+        },
+        ReconnectAccount { connection_id: "unregistered".into(), provider_account_id: None },
+    ];
+
+    let summary =
+        sweep_pull_request_inbox_with(&store, &gate, &accounts, &reconnect, &clock).await.unwrap();
+
+    assert!(summary.changed);
+    let expected_statuses = accounts.len() * BUCKET_COUNT + reconnect.len();
+    assert_eq!(summary.accounts.len(), expected_statuses);
+    for status in &summary.accounts {
+        let expected = match status.connection_id.as_str() {
+            "first" | "second" => PrInboxAccountState::Complete,
+            "offline" => PrInboxAccountState::Failed { reason: PrInboxStaleReason::Offline },
+            "unauthenticated" => {
+                PrInboxAccountState::Failed { reason: PrInboxStaleReason::Authentication }
+            }
+            "reconnect" | "unregistered" => PrInboxAccountState::ReconnectRequired,
+            other => panic!("unexpected account {other}"),
+        };
+        assert_eq!(status.state, expected, "{}", status.connection_id);
+    }
+    let reconnect_statuses: Vec<_> = summary
+        .accounts
+        .iter()
+        .filter(|status| status.state == PrInboxAccountState::ReconnectRequired)
+        .collect();
+    assert_eq!(reconnect_statuses.len(), reconnect.len());
+    assert!(reconnect_statuses.iter().all(|status| status.bucket.is_none()));
+    let unregistered =
+        reconnect_statuses.iter().find(|status| status.connection_id == "unregistered").unwrap();
+    assert!(unregistered.provider_account_id.is_none());
+    let registered =
+        reconnect_statuses.iter().find(|status| status.connection_id == "reconnect").unwrap();
+    assert_eq!(registered.provider_account_id.as_deref(), Some(reconnect_id_text.as_str()));
+
+    let connected: Vec<InboxAccountId> =
+        accounts.iter().map(|account| account.id.clone()).collect();
+    let authored = list_pull_request_inbox_with(
+        &store,
+        &connected,
+        &reconnect,
+        PrInboxListRequest { bucket: PrInboxBucket::Authored, filter: every_row(), limit: 50 },
+        &clock,
+    )
+    .await
+    .unwrap();
+    let expected_authored = 2;
+    assert_eq!(authored.items.len(), expected_authored);
+    assert_eq!(authored.authored_count, 2);
+    assert_eq!(authored.review_requested_count, 1);
+    let owners: HashSet<&str> =
+        authored.items.iter().map(|row| row.connection_id.as_str()).collect();
+    assert_eq!(owners, HashSet::from(["first", "second"]));
+    assert_eq!(authored.accounts.len(), expected_statuses);
+}
+
+#[tokio::test]
+async fn listing_honours_the_draft_filter() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let provider_account_id = register_account(&store, "2001").await;
+    let source = FakeSource::new("2001");
+    source.script_page(
+        PrInboxBucket::ReviewRequested,
+        Ok(CapabilityOutcome::Available(page(vec![
+            inbox_item(31, 10, 10, true),
+            inbox_item(31, 11, 11, false),
+        ]))),
+    );
+    let accounts =
+        vec![InboxAccount { id: account_id("drafts", &provider_account_id), source: Ok(source) }];
+    sweep_pull_request_inbox_with(&store, &gate, &accounts, &[], &clock).await.unwrap();
+    let connected = vec![accounts[0].id.clone()];
+
+    let with_drafts = list_pull_request_inbox_with(
+        &store,
+        &connected,
+        &[],
+        PrInboxListRequest {
+            bucket: PrInboxBucket::ReviewRequested,
+            filter: every_row(),
+            limit: 50,
+        },
+        &clock,
+    )
+    .await
+    .unwrap();
+    let expected_with_drafts = 2;
+    assert_eq!(with_drafts.items.len(), expected_with_drafts);
+    assert_eq!(with_drafts.items.iter().filter(|row| row.is_draft).count(), 1);
+
+    let without_drafts = list_pull_request_inbox_with(
+        &store,
+        &connected,
+        &[],
+        PrInboxListRequest {
+            bucket: PrInboxBucket::ReviewRequested,
+            filter: PrInboxFilter { query: None, include_drafts: false },
+            limit: 50,
+        },
+        &clock,
+    )
+    .await
+    .unwrap();
+    let expected_without_drafts = 1;
+    assert_eq!(without_drafts.items.len(), expected_without_drafts);
+    assert!(without_drafts.items.iter().all(|row| !row.is_draft));
+    assert_eq!(without_drafts.items[0].pull_request.number, 11);
+}
+
+#[tokio::test]
+async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let sink = RecordingSink::default();
+    let provider_account_id = register_account(&store, "3001").await;
+    let source = FakeSource::new("3001");
+    let scope_id = source.scope.id();
+    source.script_signal(Ok(changed_signal(&source.scope)));
+    source.script_page(
+        PrInboxBucket::Authored,
+        Err(Error::RateLimited { provider: "github".into(), detail: "secondary".into() }),
+    );
+    let accounts =
+        vec![InboxAccount { id: account_id("limited", &provider_account_id), source: Ok(source) }];
+
+    let outcome =
+        poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+
+    assert!(!outcome.changed);
+    assert!(sink.events().is_empty());
+    let fake = accounts[0].source.as_ref().unwrap();
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), BUCKET_COUNT);
+    assert!(fake.commits.lock().unwrap().is_empty());
+    assert!(store.load_conditional_validators(scope_id).await.unwrap().is_empty());
+    let listing = list_pull_request_inbox_with(
+        &store,
+        &[accounts[0].id.clone()],
+        &[],
+        PrInboxListRequest { bucket: PrInboxBucket::Authored, filter: every_row(), limit: 1 },
+        &clock,
+    )
+    .await
+    .unwrap();
+    let authored = listing
+        .accounts
+        .iter()
+        .find(|status| status.bucket == Some(PrInboxBucket::Authored))
+        .unwrap();
+    assert_eq!(
+        authored.state,
+        PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited }
+    );
+}
+
+#[tokio::test]
+async fn successful_sweep_commits_and_persists_validators_and_emits_once() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let sink = RecordingSink::default();
+    let provider_account_id = register_account(&store, "4001").await;
+    let source = FakeSource::new("4001");
+    let scope_id = source.scope.id();
+    source.script_signal(Ok(changed_signal(&source.scope)));
+    source.script_signal(Ok(InboxSignalPoll {
+        signal: InboxSignal::Unchanged { poll_interval: None },
+        pending: Vec::new(),
+    }));
+    source.script_page(
+        PrInboxBucket::Authored,
+        Ok(CapabilityOutcome::Available(page(vec![inbox_item(41, 40, 40, false)]))),
+    );
+    let accounts =
+        vec![InboxAccount { id: account_id("healthy", &provider_account_id), source: Ok(source) }];
+
+    let outcome =
+        poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+
+    assert!(outcome.changed);
+    assert_eq!(outcome.next_poll_after_seconds, 120);
+    let expected_events = vec![PrInboxChangedEvent { connection_ids: vec!["healthy".into()] }];
+    assert_eq!(sink.events(), expected_events);
+    let fake = accounts[0].source.as_ref().unwrap();
+    let commits = fake.commits.lock().unwrap().clone();
+    let expected_commits = 1;
+    assert_eq!(commits.len(), expected_commits);
+    assert_eq!(commits[0].len(), 1);
+    let persisted = store.load_conditional_validators(scope_id).await.unwrap();
+    let expected_persisted = 1;
+    assert_eq!(persisted.len(), expected_persisted);
+    assert_eq!(persisted[0].etag(), Some(SIGNAL_ETAG));
+
+    let fetches_before = fake.fetches.load(Ordering::SeqCst);
+    let unchanged =
+        poll_pull_request_inbox_with(&store, &gate, &accounts, &sink, &clock).await.unwrap();
+    assert!(!unchanged.changed);
+    assert_eq!(unchanged.next_poll_after_seconds, MIN_PR_INBOX_POLL_SECONDS);
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), fetches_before);
+    assert_eq!(sink.events(), expected_events);
+    assert_eq!(fake.commits.lock().unwrap().len(), expected_commits);
+}
+
+#[tokio::test]
+async fn saved_filters_round_trip_and_last_used_filter_is_restored() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    assert!(get_pr_inbox_last_used_filter_impl(&store).await.unwrap().is_none());
+    let mine = upsert_saved_pr_inbox_filter_impl(
+        &store,
+        SavedPrInboxFilterInput {
+            id: None,
+            name: "mine".into(),
+            filter: PrInboxFilter { query: None, include_drafts: false },
+            sort_order: 0,
+        },
+        &clock,
+    )
+    .await
+    .unwrap();
+    let drafts = upsert_saved_pr_inbox_filter_impl(
+        &store,
+        SavedPrInboxFilterInput {
+            id: None,
+            name: "drafts".into(),
+            filter: every_row(),
+            sort_order: 1,
+        },
+        &clock,
+    )
+    .await
+    .unwrap();
+    assert_eq!(mine.origin, SavedPrViewOrigin::Custom);
+
+    let listed = list_saved_pr_inbox_filters_impl(&store).await.unwrap();
+    let expected_filters = 2;
+    assert_eq!(listed.filters.len(), expected_filters);
+    assert!(listed.rejected.is_empty());
+    assert_eq!(i64::from(listed.limit), store::SAVED_PR_INBOX_FILTER_LIST_LIMIT);
+
+    reorder_saved_pr_inbox_filters_impl(&store, vec![drafts.id.clone(), mine.id.clone()], &clock)
+        .await
+        .unwrap();
+    let reordered = list_saved_pr_inbox_filters_impl(&store).await.unwrap();
+    assert_eq!(reordered.filters.len(), expected_filters);
+    assert_eq!(reordered.filters[0].id, drafts.id);
+
+    delete_saved_pr_inbox_filter_impl(&store, mine.id.clone()).await.unwrap();
+    let remaining = list_saved_pr_inbox_filters_impl(&store).await.unwrap();
+    let expected_remaining = 1;
+    assert_eq!(remaining.filters.len(), expected_remaining);
+    assert_eq!(remaining.filters[0].id, drafts.id);
+
+    let stored = set_pr_inbox_last_used_filter_impl(
+        &store,
+        PrInboxLastUsedFilter {
+            bucket: PrInboxBucket::ReviewRequested,
+            filter: every_row(),
+            saved_filter_id: Some(drafts.id.clone()),
+            updated_at: 0,
+        },
+        &clock,
+    )
+    .await
+    .unwrap();
+    let restored = get_pr_inbox_last_used_filter_impl(&store).await.unwrap().unwrap();
+    assert_eq!(restored, stored);
+    assert_eq!(restored.bucket, PrInboxBucket::ReviewRequested);
+    assert_eq!(restored.saved_filter_id, Some(drafts.id));
+}
+
+#[tokio::test]
+async fn restored_account_without_credentials_is_reported_as_reconnect_required() {
+    let directory = TempDir::new().unwrap();
+    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    for id in [7, 8, 9] {
+        store::put_provider_profile(&database, &profile(id)).unwrap();
+    }
+    let sql = sql_store(&directory);
+    let registered = register_account(&sql, "7").await;
+    let credentials = Arc::new(Credentials::default());
+    credentials.present.lock().unwrap().insert(profile(9).account.connection_id);
+    let service =
+        ProviderService::with_credentials(Arc::clone(&database), Arc::clone(&sql), credentials)
+            .unwrap();
+    let listing = service.accounts().await.unwrap();
+    let expected_unavailable = 2;
+    assert_eq!(listing.unavailable.len(), expected_unavailable);
+
+    let mut reconnect = service.reconnect_required().await.unwrap();
+    reconnect.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+
+    let expected_reconnect = vec![
+        ReconnectAccount {
+            connection_id: profile(7).account.connection_id,
+            provider_account_id: Some(registered),
+        },
+        ReconnectAccount {
+            connection_id: profile(8).account.connection_id,
+            provider_account_id: None,
+        },
+    ];
+    assert_eq!(reconnect.len(), expected_reconnect.len());
+    assert_eq!(reconnect, expected_reconnect);
+}
+
+#[tokio::test]
+async fn disconnecting_an_account_deletes_only_its_validators() {
+    let directory = TempDir::new().unwrap();
+    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    for id in [1, 2] {
+        store::put_provider_profile(&database, &profile(id)).unwrap();
+    }
+    let sql = sql_store(&directory);
+    let credentials = Arc::new(Credentials::default());
+    for id in [1, 2] {
+        credentials.present.lock().unwrap().insert(profile(id).account.connection_id);
+    }
+    let service =
+        ProviderService::with_credentials(Arc::clone(&database), Arc::clone(&sql), credentials)
+            .unwrap();
+    let removed = profile(1).account.connection_id;
+    let kept = profile(2).account.connection_id;
+    for scope in [&removed, &kept] {
+        sql.upsert_conditional_validator(
+            ConditionalValidatorRecord::new(
+                scope.clone(),
+                SIGNAL_REQUEST_KEY.to_owned(),
+                Some(SIGNAL_ETAG.to_owned()),
+                None,
+                BASE_TIMESTAMP,
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(sql.load_conditional_validators(removed.clone()).await.unwrap().len(), 1);
+    assert_eq!(sql.load_conditional_validators(kept.clone()).await.unwrap().len(), 1);
+
+    service.disconnect(&removed).await.unwrap();
+
+    assert!(sql.load_conditional_validators(removed).await.unwrap().is_empty());
+    assert_eq!(sql.load_conditional_validators(kept).await.unwrap().len(), 1);
+}

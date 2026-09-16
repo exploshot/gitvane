@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use shared_types::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrQueryState, PrReviewDecision,
-    PrStaleReason, PrSyncStatus, PrSyncSummary,
+    PrStaleReason, PrSyncStatus, PrSyncSummary, PrTeamMembershipStatus,
+    PrTeamMembershipUnavailableReason,
 };
 
 fn sample_normalized_pr(number: i32) -> NormalizedPullRequest {
@@ -24,6 +25,7 @@ fn sample_normalized_pr(number: i32) -> NormalizedPullRequest {
 }
 
 const SAMPLE_PROVIDER_ACCOUNT_ID: &str = "0123456789abcdef0123456789abcdef";
+const SAMPLE_REFRESH_FAILURE: &str = "github rate limited";
 
 fn sample_page_response(count: usize) -> PrPageResponse {
     let mut items = Vec::with_capacity(count);
@@ -102,16 +104,24 @@ fn a_sync_summary_round_trips_through_json() {
             pages_walked: 3,
             status: PrSyncStatus::Complete,
             provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+            team_membership: PrTeamMembershipStatus::Refreshed { teams: 2 },
         },
         PrSyncSummary::Synced {
             pages_walked: 1,
             status: PrSyncStatus::Partial,
             provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+            team_membership: PrTeamMembershipStatus::Current {
+                teams: 2,
+                refreshed_at: 1_700_000_000,
+            },
         },
         PrSyncSummary::Synced {
             pages_walked: 0,
             status: PrSyncStatus::Failed,
             provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+            team_membership: PrTeamMembershipStatus::RefreshFailed {
+                detail: SAMPLE_REFRESH_FAILURE.to_string(),
+            },
         },
         PrSyncSummary::Unsupported,
     ];
@@ -132,6 +142,9 @@ fn a_sync_summary_round_trips_through_json() {
         pages_walked: 5,
         status: PrSyncStatus::Complete,
         provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
+        team_membership: PrTeamMembershipStatus::Unavailable {
+            reason: PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+        },
     })
     .expect("serialize wire synced");
     assert!(wire_synced.contains("\"kind\":\"synced\""));
@@ -139,6 +152,23 @@ fn a_sync_summary_round_trips_through_json() {
     assert!(wire_synced.contains("\"status\":\"complete\""));
     assert!(
         wire_synced.contains(&format!("\"providerAccountId\":\"{SAMPLE_PROVIDER_ACCOUNT_ID}\""))
+    );
+    assert!(wire_synced.contains(
+        "\"teamMembership\":{\"kind\":\"unavailable\",\"reason\":\"credentialNotAuthorized\"}"
+    ));
+    let wire_current = serde_json::to_string(&PrTeamMembershipStatus::Current {
+        teams: 2,
+        refreshed_at: 1_700_000_000,
+    })
+    .expect("serialize current team membership");
+    assert_eq!(wire_current, "{\"kind\":\"current\",\"teams\":2,\"refreshedAt\":1700000000}");
+    let wire_failed = serde_json::to_string(&PrTeamMembershipStatus::RefreshFailed {
+        detail: SAMPLE_REFRESH_FAILURE.to_string(),
+    })
+    .expect("serialize failed team membership");
+    assert_eq!(
+        wire_failed,
+        format!("{{\"kind\":\"refreshFailed\",\"detail\":\"{SAMPLE_REFRESH_FAILURE}\"}}")
     );
 }
 

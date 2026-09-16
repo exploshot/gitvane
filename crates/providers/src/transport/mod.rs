@@ -426,6 +426,13 @@ impl HttpTransport for ReqwestTransport {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum GuardedPage {
+    Available(Page<Value>),
+    EndpointUnavailable,
+    Unauthorized,
+}
+
 pub struct ApiClient {
     credential: BoundCredential,
     transport: Arc<dyn HttpTransport>,
@@ -691,6 +698,40 @@ impl ApiClient {
         query: &[(&str, String)],
         cursor: PageCursor,
     ) -> Result<Page<Value>> {
+        let (endpoint, url) = self.page_url(segments, query, cursor)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        self.page_from_response(&endpoint, &url, &response)
+    }
+
+    // see NGG-359: a 403 without rate-limit signals is an unauthorized scope.
+    pub async fn guarded_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+    ) -> Result<GuardedPage> {
+        let (endpoint, url) = self.page_url(segments, query, cursor)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+        ) {
+            return Ok(GuardedPage::EndpointUnavailable);
+        }
+        if classify_response(response.status, &response.headers, &response.body)
+            == Some(ConnectionFailure::Authorization)
+        {
+            return Ok(GuardedPage::Unauthorized);
+        }
+        Ok(GuardedPage::Available(self.page_from_response(&endpoint, &url, &response)?))
+    }
+
+    fn page_url(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+    ) -> Result<(Url, Url)> {
         let endpoint = self.credential.origin().resolve(segments, query)?;
         let url = match cursor {
             PageCursor::First => endpoint.clone(),
@@ -700,16 +741,24 @@ impl ApiClient {
                 url
             }
         };
-        let response = self.request(Method::GET, url.clone(), None).await?;
-        self.check_status(&response)?;
+        Ok((endpoint, url))
+    }
+
+    fn page_from_response(
+        &self,
+        endpoint: &Url,
+        url: &Url,
+        response: &HttpResponse,
+    ) -> Result<Page<Value>> {
+        self.check_status(response)?;
         let next = next_page(&response.headers, self.credential.origin())?;
         if let Some(next) = &next {
-            validate_page_url(&endpoint, next)?;
-            if next == &url {
+            validate_page_url(endpoint, next)?;
+            if next == url {
                 return Err(invalid("pagination cursor repeated the provider page"));
             }
         }
-        let value = decode_response(&response)?;
+        let value = decode_response(response)?;
         let items = match self.scope().instance().kind() {
             ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
                 crate::wire::list(&value, "check_runs")?.clone()

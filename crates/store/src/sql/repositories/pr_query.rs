@@ -14,6 +14,8 @@ use crate::sql::filter::{
 };
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::{fold_login, PullRequestRecord};
+use crate::sql::schema::provider_account::dsl as provider_account_dsl;
+use crate::sql::schema::provider_account_team::dsl as provider_account_team_dsl;
 use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 use crate::sql::schema::pull_request_reviewer::dsl as pull_request_reviewer_dsl;
@@ -24,6 +26,13 @@ const LIST_OPERATION: &str = "pull_request_filter_list";
 const COUNT_OPERATION: &str = "pull_request_filter_count";
 const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encoded";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
+const FULL_PATH_SEPARATOR: &str = "/";
+const FULL_PATH_PREFIX_POSITION: i32 = 1;
+
+diesel::define_sql_function! {
+    #[sql_name = "lower"]
+    fn ascii_lower(value: diesel::sql_types::Text) -> diesel::sql_types::Text;
+}
 
 diesel::define_sql_function! {
     fn instr(
@@ -182,17 +191,47 @@ pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
             Ok(Box::new(predicate))
         }
         PrQuery::ReviewRequested(login) => {
-            // see NGG-339: the request must still be outstanding, or an answered
-            // review keeps reading as work the reviewer has yet to do.
-            let outstanding = pull_request_reviewer_dsl::review_state
-                .eq(PullRequestReviewerState::Requested)
-                .or(pull_request_reviewer_dsl::review_state.eq(PullRequestReviewerState::Pending));
+            // see NGG-339: the request must still be outstanding, or an
+            // answered review keeps reading as work the reviewer has yet to do.
+            let outstanding = || {
+                pull_request_reviewer_dsl::review_state
+                    .eq(PullRequestReviewerState::Requested)
+                    .or(pull_request_reviewer_dsl::review_state
+                        .eq(PullRequestReviewerState::Pending))
+            };
             let requested_of = pull_request_reviewer_dsl::pull_request_reviewer
                 .filter(pull_request_reviewer_dsl::reviewer_login.eq(fold_login(login)))
                 .filter(pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::User))
-                .filter(outstanding)
+                .filter(outstanding())
                 .select(pull_request_reviewer_dsl::pull_request_id);
-            let predicate = pull_request_dsl::id.eq_any(requested_of);
+            // see NGG-359
+            let requested_of_team = pull_request_reviewer_dsl::pull_request_reviewer
+                .inner_join(
+                    provider_account_team_dsl::provider_account_team
+                        .on(provider_account_team_dsl::team_slug
+                            .eq(pull_request_reviewer_dsl::reviewer_login)),
+                )
+                .filter(pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::Team))
+                .filter(outstanding())
+                .filter(
+                    provider_account_team_dsl::provider_account_id
+                        .eq(provider_repository_dsl::provider_account_id),
+                )
+                .filter(
+                    instr(
+                        ascii_lower(provider_repository_dsl::full_path),
+                        provider_account_team_dsl::organization_login.concat(FULL_PATH_SEPARATOR),
+                    )
+                    .eq(FULL_PATH_PREFIX_POSITION),
+                )
+                .select(pull_request_reviewer_dsl::pull_request_id);
+            let accounts_signed_in_as = provider_account_dsl::provider_account
+                .filter(provider_account_dsl::login.eq(fold_login(login)))
+                .select(provider_account_dsl::id);
+            let team_predicate = pull_request_dsl::id
+                .eq_any(requested_of_team)
+                .and(provider_repository_dsl::provider_account_id.eq_any(accounts_signed_in_as));
+            let predicate = pull_request_dsl::id.eq_any(requested_of).or(team_predicate);
             Ok(Box::new(predicate))
         }
         PrQuery::Assignee(_) => Err(unsupported_predicate_error(UNSUPPORTED_ASSIGNEE)),

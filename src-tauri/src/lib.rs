@@ -12,6 +12,7 @@ pub mod provider_commands;
 pub mod pull_request_commands;
 pub mod pull_request_inbox_commands;
 pub mod pull_request_sync;
+pub mod pull_request_teams;
 pub mod remote_connections;
 pub mod remote_consent;
 pub mod repository_provider_link_commands;

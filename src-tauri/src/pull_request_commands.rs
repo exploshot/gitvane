@@ -16,6 +16,7 @@ use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
     PrSyncStatus, PrSyncSummary,
 };
+use shared_types::ViewerTeamsOutcome;
 use tauri::State;
 
 use crate::error::IpcError;
@@ -23,6 +24,7 @@ use crate::provider_commands::{
     account_registration, repository_identity, Connection, ProviderService,
 };
 use crate::pull_request_sync::{self, PullRequestPageSource};
+use crate::pull_request_teams::{refresh_viewer_teams, TeamMembershipSource};
 
 const _: () =
     assert!(shared_types::PULL_REQUEST_LIST_LIMIT as i64 == store::PULL_REQUEST_LIST_LIMIT);
@@ -81,6 +83,14 @@ impl PullRequestPageSource for ProviderPullRequestPageSource {
                 self.connection.adapter.sync_pull_requests(&self.identity, cursor).await?;
             outcome.into_available()
         })
+    }
+}
+
+impl TeamMembershipSource for ProviderPullRequestPageSource {
+    fn viewer_teams(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<ViewerTeamsOutcome>> + Send + '_>> {
+        Box::pin(async move { self.connection.adapter.viewer_teams().await })
     }
 }
 
@@ -286,12 +296,14 @@ pub fn process_cache_snapshot(
     Ok(PrPageResponse { items, page, limit, returned, truncated, freshness, provider_account_id })
 }
 
-pub async fn sync_pull_requests_with_source<S: PullRequestPageSource>(
+pub async fn sync_pull_requests_with_source<S: PullRequestPageSource, T: TeamMembershipSource>(
     store: &store::SqlStore,
     scope: &store::PullRequestSyncScope,
     source: &S,
+    teams: &T,
     clock: &dyn Clock,
 ) -> Result<PrSyncSummary, Error> {
+    let team_membership = refresh_viewer_teams(store, scope, teams, clock.unix_seconds()?).await?;
     let counting_source = CountingPageSource::new(source);
     let state =
         pull_request_sync::sync_pull_requests(store, scope, &counting_source, clock).await?;
@@ -300,6 +312,7 @@ pub async fn sync_pull_requests_with_source<S: PullRequestPageSource>(
         pages_walked,
         status: map_sync_status(state.status),
         provider_account_id: scope.provider_account_id.as_str().to_string(),
+        team_membership,
     })
 }
 
@@ -315,7 +328,7 @@ pub async fn sync_pull_requests_for_connection(
     }
     let scope = resolve_scope(store, &connection, &repository).await?;
     let source = ProviderPullRequestPageSource::new(connection, identity);
-    sync_pull_requests_with_source(store, &scope, &source, clock).await
+    sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
 }
 
 pub async fn sync_pull_requests_with_clock(

@@ -8,6 +8,7 @@ mod limits;
 mod migrate;
 mod open;
 mod presets;
+pub mod provider_account_teams;
 pub mod pull_request_cache;
 pub mod pull_request_inbox;
 pub mod pull_request_inbox_filters;
@@ -56,6 +57,9 @@ pub use presets::{
     PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX, PRESET_LOGIN_ABSENT,
     PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT,
+};
+pub use provider_account_teams::{
+    find_provider_account_team_refresh, replace_provider_account_teams, ProviderAccountTeamRefresh,
 };
 pub use pull_request_cache::{
     list_pull_request_cache_targets, read_pull_request_cache, rebind_pull_request_cache_account,
@@ -119,7 +123,8 @@ pub use store::{
 };
 pub use tables::{
     CONDITIONAL_REQUEST_VALIDATOR_TABLE, DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE,
-    PROVIDER_REPOSITORY_TABLE, PR_INBOX_LAST_USED_FILTER_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE,
+    PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_TEAM_TABLE, PROVIDER_REPOSITORY_TABLE,
+    PR_INBOX_LAST_USED_FILTER_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE,
     PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
     PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
     SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE,

@@ -12,6 +12,7 @@ use ngg::pull_request_commands::{
     sync_pull_requests_with_source,
 };
 use ngg::pull_request_sync::PullRequestPageSource;
+use ngg::pull_request_teams::{TeamMembershipSource, VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS};
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{
@@ -36,10 +37,14 @@ use shared_types::provider::{
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrStaleReason, PrSyncStatus, PrSyncSummary,
 };
+use shared_types::{
+    PrTeamMembershipStatus, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
+    ViewerTeamsOutcome,
+};
 use store::{
-    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
-    PullRequestPage, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope, RecordId,
-    SqlStore, StoredDeployment, StoredProviderKind,
+    open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderAccountTeamRefresh,
+    ProviderRepositoryRecord, PullRequestPage, PullRequestState, PullRequestSyncFailure,
+    PullRequestSyncScope, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tempfile::TempDir;
 
@@ -92,6 +97,31 @@ impl PullRequestPageSource for ScriptedPageSource {
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<PullRequestSyncPage>> + Send + '_>> {
         let result = self.pages.lock().unwrap().pop_front().expect("more scripted pages expected");
         Box::pin(async move { result })
+    }
+}
+
+struct ScriptedTeamSource(Mutex<VecDeque<shared_errors::Result<ViewerTeamsOutcome>>>);
+
+impl ScriptedTeamSource {
+    fn new(outcomes: Vec<shared_errors::Result<ViewerTeamsOutcome>>) -> Self {
+        Self(Mutex::new(outcomes.into()))
+    }
+
+    fn none() -> Self {
+        Self::new(vec![Ok(ViewerTeamsOutcome::Available(ViewerTeams::none()))])
+    }
+
+    fn remaining(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
+impl TeamMembershipSource for ScriptedTeamSource {
+    fn viewer_teams(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<ViewerTeamsOutcome>> + Send + '_>> {
+        let outcome = self.0.lock().unwrap().pop_front().expect("more scripted team outcomes");
+        Box::pin(async move { outcome })
     }
 }
 
@@ -191,13 +221,22 @@ async fn a_refresh_over_one_page_reports_the_inserted_count_and_a_complete_statu
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
 
     let expected_account_id = scope.provider_account_id.as_str().to_string();
-    let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+    let summary = sync_pull_requests_with_source(
+        &store,
+        &scope,
+        &source,
+        &ScriptedTeamSource::none(),
+        &clock,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         summary,
         PrSyncSummary::Synced {
             pages_walked: 1,
             status: PrSyncStatus::Complete,
             provider_account_id: expected_account_id,
+            team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
         }
     );
 
@@ -237,10 +276,19 @@ async fn a_refresh_reports_pages_walked_for_a_multi_page_source() {
 
     let expected_account_id = scope.provider_account_id.as_str().to_string();
     let source = ScriptedPageSource::new(provider_scope, repo_id, pages);
-    let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+    let summary = sync_pull_requests_with_source(
+        &store,
+        &scope,
+        &source,
+        &ScriptedTeamSource::none(),
+        &clock,
+    )
+    .await
+    .unwrap();
 
     match summary {
-        PrSyncSummary::Synced { pages_walked, status, provider_account_id } => {
+        PrSyncSummary::Synced { pages_walked, status, provider_account_id, team_membership } => {
+            assert_eq!(team_membership, PrTeamMembershipStatus::Refreshed { teams: 0 });
             assert_eq!(pages_walked, EXPECTED_PAGE_COUNT);
             assert_eq!(status, PrSyncStatus::Complete);
             assert_eq!(provider_account_id, expected_account_id);
@@ -271,13 +319,22 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
     ];
     let expected_account_id = scope.provider_account_id.as_str().to_string();
     let source1 = ScriptedPageSource::new(provider_scope.clone(), repo_id.clone(), pages1);
-    let summary1 = sync_pull_requests_with_source(&store, &scope, &source1, &clock).await.unwrap();
+    let summary1 = sync_pull_requests_with_source(
+        &store,
+        &scope,
+        &source1,
+        &ScriptedTeamSource::none(),
+        &clock,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         summary1,
         PrSyncSummary::Synced {
             pages_walked: 2,
             status: PrSyncStatus::Complete,
             provider_account_id: expected_account_id.clone(),
+            team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
         }
     );
 
@@ -295,15 +352,24 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
         }),
     ];
     let source2 = ScriptedPageSource::new(provider_scope, repo_id, pages2);
-    let summary2 = sync_pull_requests_with_source(&store, &scope, &source2, &clock).await.unwrap();
+    let unused_team_source = ScriptedTeamSource::none();
+    let summary2 =
+        sync_pull_requests_with_source(&store, &scope, &source2, &unused_team_source, &clock)
+            .await
+            .unwrap();
     assert_eq!(
         summary2,
         PrSyncSummary::Synced {
             pages_walked: 2,
             status: PrSyncStatus::Complete,
             provider_account_id: expected_account_id,
+            team_membership: PrTeamMembershipStatus::Current {
+                teams: 0,
+                refreshed_at: BASE_TIMESTAMP,
+            },
         }
     );
+    assert_eq!(unused_team_source.remaining(), 1, "a current account refresh is not repeated");
 }
 
 #[tokio::test]
@@ -382,7 +448,9 @@ async fn a_listing_filters_by_state_and_reports_the_population() {
 
     let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
-    sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+    sync_pull_requests_with_source(&store, &scope, &source, &ScriptedTeamSource::none(), &clock)
+        .await
+        .unwrap();
 
     let unfiltered =
         list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 10, &clock)
@@ -439,6 +507,7 @@ async fn a_listing_page_window_is_stable_across_two_reads() {
     let repo_id = RemoteRepositoryId::from_number(42);
 
     const SEED_COUNT: usize = 5;
+    const CLOCK_READS_BEFORE_OBSERVATION: i64 = 2;
     let items = (1..=SEED_COUNT)
         .map(|i| {
             make_test_item(300 + i as i64, i as u32, &format!("PR {i}"), PullRequestSyncState::Open)
@@ -448,7 +517,9 @@ async fn a_listing_page_window_is_stable_across_two_reads() {
 
     let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
-    sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+    sync_pull_requests_with_source(&store, &scope, &source, &ScriptedTeamSource::none(), &clock)
+        .await
+        .unwrap();
 
     let read_1 = list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 3, &clock)
         .await
@@ -463,8 +534,11 @@ async fn a_listing_page_window_is_stable_across_two_reads() {
     let ids_1: Vec<String> = read_1.items.iter().map(|p| p.id.clone()).collect();
     let ids_2: Vec<String> = read_2.items.iter().map(|p| p.id.clone()).collect();
     assert_eq!(ids_1, ids_2);
-    assert_eq!(read_1.freshness, PrCacheFreshness::Fresh { fetched_at: BASE_TIMESTAMP + 1 });
-    assert_eq!(read_2.freshness, PrCacheFreshness::Fresh { fetched_at: BASE_TIMESTAMP + 1 });
+    assert_eq!(
+        read_1.freshness,
+        PrCacheFreshness::Fresh { fetched_at: BASE_TIMESTAMP + CLOCK_READS_BEFORE_OBSERVATION }
+    );
+    assert_eq!(read_2.freshness, read_1.freshness);
 }
 
 #[tokio::test]
@@ -892,6 +966,7 @@ async fn a_concurrent_refresh_and_listing_both_complete() {
             &store_for_refresh,
             &scope_for_refresh,
             &*source_for_refresh,
+            &ScriptedTeamSource::none(),
             &*clock_for_refresh,
         )
         .await
@@ -1079,4 +1154,126 @@ async fn a_listing_for_repository_belonging_to_another_account_is_refused() {
         }
         other => panic!("expected Validation error for foreign account, got {:?}", other),
     }
+}
+
+async fn sync_empty_page(
+    store: &SqlStore,
+    scope: &PullRequestSyncScope,
+    team_source: &ScriptedTeamSource,
+    clock: &TestClock,
+    expected_status: PrTeamMembershipStatus,
+) {
+    let page_source = ScriptedPageSource::new(
+        test_account_scope(),
+        RemoteRepositoryId::from_number(42),
+        vec![Ok(PullRequestSyncPage {
+            items: vec![],
+            next: None,
+            rate_limit: RateLimit::default(),
+        })],
+    );
+    let summary = sync_pull_requests_with_source(store, scope, &page_source, team_source, clock)
+        .await
+        .unwrap();
+    match summary {
+        PrSyncSummary::Synced { team_membership, status, .. } => {
+            assert_eq!(status, PrSyncStatus::Complete);
+            assert_eq!(team_membership, expected_status);
+        }
+        PrSyncSummary::Unsupported => panic!("expected a synced summary"),
+    }
+}
+
+fn rate_limited() -> Error {
+    Error::RateLimited {
+        provider: "github".to_string(),
+        detail: "secondary rate limit".to_string(),
+    }
+}
+
+async fn stored_team_refresh(
+    store: &SqlStore,
+    scope: &PullRequestSyncScope,
+) -> ProviderAccountTeamRefresh {
+    store
+        .find_provider_account_team_refresh(scope.provider_account_id.clone())
+        .await
+        .unwrap()
+        .expect("refresh recorded")
+}
+
+#[tokio::test]
+async fn viewer_teams_refresh_once_per_interval_and_a_transient_failure_keeps_them() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+
+    let teams = ViewerTeams::new([
+        ViewerTeam::new("Octo-Org", "Core").unwrap(),
+        ViewerTeam::new("octo-org", "docs").unwrap(),
+    ])
+    .unwrap();
+    const EXPECTED_TEAMS: usize = 2;
+    assert_eq!(teams.len(), EXPECTED_TEAMS);
+
+    let team_source = ScriptedTeamSource::new(vec![
+        Ok(ViewerTeamsOutcome::Available(teams)),
+        Err(rate_limited()),
+        Ok(ViewerTeamsOutcome::Unavailable(
+            PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+        )),
+    ]);
+    const SCRIPTED_OUTCOMES: usize = 3;
+    assert_eq!(team_source.remaining(), SCRIPTED_OUTCOMES);
+
+    sync_empty_page(
+        &store,
+        &scope,
+        &team_source,
+        &clock,
+        PrTeamMembershipStatus::Refreshed { teams: EXPECTED_TEAMS },
+    )
+    .await;
+    let refreshed = stored_team_refresh(&store, &scope).await;
+    assert_eq!(refreshed.teams, EXPECTED_TEAMS);
+    assert_eq!(refreshed.refreshed_at, BASE_TIMESTAMP);
+    assert_eq!(team_source.remaining(), SCRIPTED_OUTCOMES - 1);
+
+    sync_empty_page(
+        &store,
+        &scope,
+        &team_source,
+        &clock,
+        PrTeamMembershipStatus::Current { teams: EXPECTED_TEAMS, refreshed_at: BASE_TIMESTAMP },
+    )
+    .await;
+    assert_eq!(team_source.remaining(), SCRIPTED_OUTCOMES - 1);
+
+    clock.0.fetch_add(VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS, Ordering::SeqCst);
+    sync_empty_page(
+        &store,
+        &scope,
+        &team_source,
+        &clock,
+        PrTeamMembershipStatus::RefreshFailed { detail: rate_limited().to_string() },
+    )
+    .await;
+    assert_eq!(team_source.remaining(), SCRIPTED_OUTCOMES - 2);
+    let kept = stored_team_refresh(&store, &scope).await;
+    assert_eq!(kept.teams, EXPECTED_TEAMS, "a transient failure leaves stored teams");
+    assert_eq!(kept.refreshed_at, BASE_TIMESTAMP, "a transient failure records no refresh");
+
+    sync_empty_page(
+        &store,
+        &scope,
+        &team_source,
+        &clock,
+        PrTeamMembershipStatus::Unavailable {
+            reason: PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+        },
+    )
+    .await;
+    assert_eq!(team_source.remaining(), 0);
+    let cleared = stored_team_refresh(&store, &scope).await;
+    assert_eq!(cleared.teams, 0);
+    assert!(cleared.refreshed_at > BASE_TIMESTAMP);
 }

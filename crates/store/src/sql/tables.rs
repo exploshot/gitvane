@@ -17,7 +17,9 @@ pub const PULL_REQUEST_INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
 pub const SAVED_PR_INBOX_FILTER_TABLE: &str = "saved_pr_inbox_filter";
 pub const PR_INBOX_LAST_USED_FILTER_TABLE: &str = "pr_inbox_last_used_filter";
 pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_validator";
-pub const SQL_TABLE_NAMES: [&str; 17] = [
+pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
+pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_refresh";
+pub const SQL_TABLE_NAMES: [&str; 19] = [
     REPOSITORY_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
@@ -35,4 +37,6 @@ pub const SQL_TABLE_NAMES: [&str; 17] = [
     SAVED_PR_INBOX_FILTER_TABLE,
     PR_INBOX_LAST_USED_FILTER_TABLE,
     CONDITIONAL_REQUEST_VALIDATOR_TABLE,
+    PROVIDER_ACCOUNT_TEAM_TABLE,
+    PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
 ];

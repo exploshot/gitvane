@@ -74,6 +74,13 @@ impl GitlabAdapter {
             Capability::JobLogs,
         ])
     }
+    // see NGG-359: GitLab reviewers carry no team-request shape.
+    pub async fn viewer_teams(&self) -> Result<shared_types::ViewerTeamsOutcome> {
+        Ok(shared_types::ViewerTeamsOutcome::Unavailable(
+            shared_types::PrTeamMembershipUnavailableReason::UnsupportedProvider,
+        ))
+    }
+
     pub async fn verify_connection(&self) -> Result<crate::contract::capability::ServerVersion> {
         self.verify_account().await?;
         if self.scope().instance().deployment() == Deployment::Cloud {

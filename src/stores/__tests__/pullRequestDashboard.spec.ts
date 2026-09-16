@@ -111,7 +111,7 @@ describe('pull request dashboard store', () => {
     store.setRepository(repository)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
-    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 2, status: 'partial', providerAccountId: ACCOUNT_ID })
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 2, status: 'partial', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
     await store.refresh()
 
     expect(store.syncStatus).toBe('partial')
@@ -193,7 +193,7 @@ describe('pull request dashboard store', () => {
     const refreshing = store.refresh()
     expect(store.syncState).toBe('syncing')
 
-    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID })
+    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
     await refreshing
 
     expect(store.syncState).toBe('idle')
@@ -319,7 +319,7 @@ describe('pull request dashboard store', () => {
     store.setRepository(repository)
     await vi.waitFor(() => expect(store.loadState).toBe('ready'))
 
-    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: OTHER_ACCOUNT_ID })
+    api.syncPullRequests.mockResolvedValue({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: OTHER_ACCOUNT_ID, teamMembership: { kind: 'refreshed', teams: 0 } })
     await store.refresh()
 
     expect(store.providerAccountId).toBe(OTHER_ACCOUNT_ID)

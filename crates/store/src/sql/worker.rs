@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
-use shared_types::{ConditionalValidatorRecord, PrInboxFilter, PrQuery};
+use shared_types::{ConditionalValidatorRecord, PrInboxFilter, PrQuery, ViewerTeams};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::create_private_directory;
@@ -19,6 +19,7 @@ use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
 use crate::sql::presets::PresetSeedOutcome;
+use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
 use crate::sql::pull_request_cache::{
     self, ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
     PullRequestCacheSnapshot, PullRequestCacheTargetCursor, PullRequestCacheTargets,
@@ -870,6 +871,36 @@ impl SqlStore {
     ) -> Result<()> {
         self.call(move |connection| {
             pull_request_inbox_filters::set_pr_inbox_last_used_filter(connection, &record)
+        })
+        .await
+    }
+
+    pub async fn replace_provider_account_teams(
+        &self,
+        provider_account_id: RecordId,
+        teams: ViewerTeams,
+        refreshed_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            provider_account_teams::replace_provider_account_teams(
+                connection,
+                &provider_account_id,
+                &teams,
+                refreshed_at,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_provider_account_team_refresh(
+        &self,
+        provider_account_id: RecordId,
+    ) -> Result<Option<ProviderAccountTeamRefresh>> {
+        self.call(move |connection| {
+            provider_account_teams::find_provider_account_team_refresh(
+                connection,
+                &provider_account_id,
+            )
         })
         .await
     }

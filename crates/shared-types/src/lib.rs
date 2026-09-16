@@ -42,6 +42,7 @@ pub mod pull_request_inbox;
 pub mod pull_request_ipc;
 pub mod review_draft_ipc;
 pub mod saved_pr_view_ipc;
+pub mod team_membership;
 
 pub use pr_query::{
     PrQuery, PrQueryState, PR_QUERY_EMPTY_GROUP, PR_QUERY_MAX_CLAUSES, PR_QUERY_MAX_DEPTH,
@@ -71,6 +72,10 @@ pub use saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
     SavedPrViewRejectionDto, SavedPrViewRejectionReason, SAVED_PR_VIEW_LIST_LIMIT,
     SAVED_PR_VIEW_MATCH_LIMIT,
+};
+pub use team_membership::{
+    PrTeamMembershipStatus, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
+    ViewerTeamsOutcome, MAX_TEAM_IDENTIFIER_BYTES, MAX_VIEWER_TEAMS,
 };
 pub mod recovery;
 

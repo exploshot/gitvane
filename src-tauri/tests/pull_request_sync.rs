@@ -12,6 +12,7 @@ use ngg::pull_request_sync::{
     partial_sync_in_progress, sync_pull_requests, PullRequestPageSource, MAX_SYNC_PAGE_COUNT,
     PARTIAL_SYNC_STALL_BOUND_SECONDS,
 };
+use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{
@@ -38,6 +39,7 @@ use reqwest::header::HeaderMap;
 use reqwest::{Request, StatusCode};
 use shared_errors::{Error, Result};
 use shared_types::PrSyncSummary as PrSyncSummaryDto;
+use shared_types::{ViewerTeams, ViewerTeamsOutcome};
 use store::{
     open_app_sql_store, CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
     PullRequestPage, PullRequestReviewerKind as StoreReviewerKind,
@@ -431,7 +433,9 @@ async fn a_synced_summary_and_cached_page_carry_the_registered_provider_account_
     };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
 
-    let summary = sync_pull_requests_with_source(&store, &scope, &source, &clock).await.unwrap();
+    let summary = sync_pull_requests_with_source(&store, &scope, &source, &NoViewerTeams, &clock)
+        .await
+        .unwrap();
     match summary {
         PrSyncSummaryDto::Synced { provider_account_id, .. } => {
             assert_eq!(provider_account_id, expected_account_id);
@@ -1468,4 +1472,14 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
 
     let recorded = recorded_cursor.lock().unwrap().clone().expect("recorded cursor");
     assert_eq!(recorded.checkpoint(), Some(expected_checkpoint));
+}
+
+struct NoViewerTeams;
+
+impl TeamMembershipSource for NoViewerTeams {
+    fn viewer_teams(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<ViewerTeamsOutcome>> + Send + '_>> {
+        Box::pin(async move { Ok(ViewerTeamsOutcome::Available(ViewerTeams::none())) })
+    }
 }

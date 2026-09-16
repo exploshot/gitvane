@@ -10,9 +10,10 @@ use crate::sql::records::{
 };
 use crate::sql::schema::{
     conditional_request_validator, draft_comment, pr_inbox_last_used_filter, provider_account,
-    provider_repository, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_reviewer, pull_request_sync_state, repository, repository_provider_link,
-    review_draft, saved_pr_inbox_filter, saved_pr_view, worktree,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_reviewer,
+    pull_request_sync_state, repository, repository_provider_link, review_draft,
+    saved_pr_inbox_filter, saved_pr_view, worktree,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
@@ -327,6 +328,23 @@ pub(crate) struct DbPrInboxLastUsedFilter {
     pub(crate) include_drafts: bool,
     pub(crate) saved_filter_id: Option<RecordId>,
     pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Queryable, Selectable, Insertable)]
+#[diesel(table_name = provider_account_team)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbProviderAccountTeam {
+    pub(crate) provider_account_id: RecordId,
+    pub(crate) organization_login: String,
+    pub(crate) team_slug: String,
+}
+
+#[derive(Debug, Queryable, Selectable, Insertable)]
+#[diesel(table_name = provider_account_team_refresh)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+pub(crate) struct DbProviderAccountTeamRefresh {
+    pub(crate) provider_account_id: RecordId,
+    pub(crate) refreshed_at: i64,
 }
 
 #[derive(Debug, Queryable, Selectable, Insertable)]

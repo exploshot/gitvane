@@ -98,7 +98,7 @@ describe('GcPullRequestDashboard', () => {
     expect(wrapper.text()).toContain(PR_DASHBOARD_COPY.syncing)
     expect(wrapper.find('.pr-spin').exists()).toBe(true)
 
-    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete' })
+    resolveSync({ kind: 'synced', pagesWalked: 1, status: 'complete', providerAccountId: 'account-1', teamMembership: { kind: 'refreshed', teams: 0 } })
     await vi.waitFor(() => expect(store.syncState).toBe('idle'))
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.pr-spin').exists()).toBe(false)

@@ -21,6 +21,7 @@ pub enum Capability {
     Pipelines,
     ServerVersionReport,
     JobLogs,
+    TeamMembership,
 }
 
 impl Capability {
@@ -43,6 +44,7 @@ impl Capability {
             Self::Pipelines => "pipelines",
             Self::ServerVersionReport => "server version report",
             Self::JobLogs => "job logs",
+            Self::TeamMembership => "viewer team membership",
         }
     }
 }

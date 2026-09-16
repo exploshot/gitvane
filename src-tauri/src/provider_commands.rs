@@ -28,6 +28,7 @@ use providers::transport::{
 use shared_errors::Error;
 use shared_types::provider::*;
 use shared_types::pull_request_inbox::PrInboxBucket;
+use shared_types::ViewerTeamsOutcome;
 use tauri::State;
 
 use crate::error::IpcError;
@@ -74,6 +75,12 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
             Self::GitLab(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
+        }
+    }
+    pub(crate) async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.viewer_teams().await,
+            Self::GitLab(adapter) => adapter.viewer_teams().await,
         }
     }
     pub(crate) async fn poll_inbox_signal(&self) -> Result<InboxSignalPoll, Error> {

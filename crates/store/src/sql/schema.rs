@@ -51,6 +51,21 @@ diesel::table! {
 }
 
 diesel::table! {
+    provider_account_team (provider_account_id, organization_login, team_slug) {
+        provider_account_id -> Text,
+        organization_login -> Text,
+        team_slug -> Text,
+    }
+}
+
+diesel::table! {
+    provider_account_team_refresh (provider_account_id) {
+        provider_account_id -> Text,
+        refreshed_at -> BigInt,
+    }
+}
+
+diesel::table! {
     provider_repository (id) {
         id -> Text,
         provider_account_id -> Text,
@@ -198,6 +213,8 @@ diesel::table! {
 
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
+diesel::joinable!(provider_account_team -> provider_account (provider_account_id));
+diesel::joinable!(provider_account_team_refresh -> provider_account (provider_account_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
 diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
 diesel::joinable!(pull_request_inbox_entry -> provider_account (provider_account_id));
@@ -219,6 +236,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     draft_comment,
     pr_inbox_last_used_filter,
     provider_account,
+    provider_account_team,
+    provider_account_team_refresh,
     provider_repository,
     pull_request,
     pull_request_inbox_entry,

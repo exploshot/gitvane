@@ -1,5 +1,9 @@
 use serde_json::{json, Value};
 use shared_errors::Result;
+use shared_types::{
+    PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
+    MAX_VIEWER_TEAMS,
+};
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome, CapabilitySet},
@@ -9,11 +13,12 @@ use crate::contract::{
 };
 use crate::transport::{
     pagination::{Page, PageCursor, DEFAULT_PAGE_SIZE},
-    ApiClient,
+    ApiClient, GuardedPage,
 };
 use crate::wire;
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
+pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
 
 pub struct GithubAdapter {
     client: ApiClient,
@@ -57,6 +62,7 @@ impl GithubAdapter {
             Capability::CommitStatuses,
             Capability::ServerVersionReport,
             Capability::JobLogs,
+            Capability::TeamMembership,
         ];
         if self.scope().instance().deployment() == Deployment::Cloud
             && crate::transport::is_cloud_github_api(self.scope().instance().origin())
@@ -87,6 +93,44 @@ impl GithubAdapter {
             return Err(wire::rejected("authenticated account"));
         }
         Ok(account)
+    }
+
+    // see NGG-359: refusals are typed outcomes, transport failures are errors.
+    pub async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome> {
+        let mut teams = Vec::new();
+        let mut cursor = PageCursor::First;
+        for _ in 0..MAX_VIEWER_TEAM_PAGES {
+            let page =
+                match self.client.guarded_page(&["user", "teams"], &page_query(), cursor).await? {
+                    GuardedPage::Available(page) => page,
+                    GuardedPage::EndpointUnavailable => {
+                        return Ok(unavailable_teams(
+                            PrTeamMembershipUnavailableReason::EndpointUnavailable,
+                        ));
+                    }
+                    GuardedPage::Unauthorized => {
+                        return Ok(unavailable_teams(
+                            PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+                        ));
+                    }
+                };
+            for item in &page.items {
+                let Ok(team) = parse_viewer_team(item) else {
+                    return Ok(unavailable_teams(
+                        PrTeamMembershipUnavailableReason::InvalidTeamResponse,
+                    ));
+                };
+                teams.push(team);
+            }
+            if teams.len() > MAX_VIEWER_TEAMS {
+                return Ok(unavailable_teams(PrTeamMembershipUnavailableReason::TeamLimitExceeded));
+            }
+            match page.cursor() {
+                Some(following) => cursor = following,
+                None => return Ok(ViewerTeamsOutcome::Available(ViewerTeams::new(teams)?)),
+            }
+        }
+        Ok(unavailable_teams(PrTeamMembershipUnavailableReason::TeamLimitExceeded))
     }
 
     pub async fn repositories(&self, cursor: PageCursor) -> Result<Page<RepositorySummary>> {
@@ -440,6 +484,15 @@ pub fn parse_status(value: &Value, head_oid: &str) -> Result<CheckRun> {
         started_at: Timestamp::optional_from_field(value, "created_at")?,
         completed_at: Timestamp::optional_from_field(value, "updated_at")?,
     })
+}
+
+fn unavailable_teams(reason: PrTeamMembershipUnavailableReason) -> ViewerTeamsOutcome {
+    ViewerTeamsOutcome::Unavailable(reason)
+}
+
+pub fn parse_viewer_team(value: &Value) -> Result<ViewerTeam> {
+    let organization = wire::object(value, "organization")?;
+    ViewerTeam::new(&wire::text(organization, "login")?, &wire::text(value, "slug")?)
 }
 
 pub(crate) fn page_query() -> Vec<(&'static str, String)> {

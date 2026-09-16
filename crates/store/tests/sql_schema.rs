@@ -3,9 +3,10 @@ mod sql_support;
 use diesel::prelude::*;
 use store::sql_schema::{
     conditional_request_validator, draft_comment, pr_inbox_last_used_filter, provider_account,
-    provider_repository, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_reviewer, pull_request_sync_state, repository, repository_provider_link,
-    review_draft, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, worktree,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_reviewer,
+    pull_request_sync_state, repository, repository_provider_link, review_draft,
+    saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -317,6 +318,29 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, Option<String>, Option<String>, i64)>(&mut connection)
         .expect("conditional request validator projection");
     assert!(validators.is_empty());
+    covered += 1;
+
+    let account_teams = provider_account_team::table
+        .select((
+            provider_account_team::provider_account_id,
+            provider_account_team::organization_login,
+            provider_account_team::team_slug,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String)>(&mut connection)
+        .expect("provider account team projection");
+    assert!(account_teams.is_empty());
+    covered += 1;
+
+    let team_refreshes = provider_account_team_refresh::table
+        .select((
+            provider_account_team_refresh::provider_account_id,
+            provider_account_team_refresh::refreshed_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64)>(&mut connection)
+        .expect("provider account team refresh projection");
+    assert!(team_refreshes.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

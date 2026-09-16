@@ -1,6 +1,7 @@
 use specta::Type;
 
 use crate::pr_query::PrQueryState;
+use crate::team_membership::PrTeamMembershipStatus;
 
 pub const MAX_PULL_REQUEST_PAGE_SIZE: u32 = 100;
 pub const MIN_PULL_REQUEST_PAGE_SIZE: u32 = 1;
@@ -69,6 +70,8 @@ pub enum PrSyncSummary {
         status: PrSyncStatus,
         #[serde(rename = "providerAccountId")]
         provider_account_id: String,
+        #[serde(rename = "teamMembership")]
+        team_membership: PrTeamMembershipStatus,
     },
     Unsupported,
 }

@@ -4,7 +4,7 @@ use shared_errors::{Error, Result};
 use crate::sql::db_models::{DbNewProviderAccount, DbProviderAccount};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::{PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT};
-use crate::sql::records::ProviderAccountRecord;
+use crate::sql::records::{fold_login, ProviderAccountRecord};
 use crate::sql::tables::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::{ProviderHost, RecordId, StoredProviderKind};
 
@@ -47,6 +47,10 @@ impl ProviderAccountRepository {
         use crate::sql::schema::provider_account::dsl as provider_account_dsl;
 
         record.validated()?;
+        let record = &ProviderAccountRecord {
+            login: record.login.as_deref().map(fold_login),
+            ..record.clone()
+        };
         let owner: Option<RecordId> = provider_account_dsl::provider_account
             .filter(provider_account_dsl::provider_kind.eq(record.provider_kind))
             .filter(provider_account_dsl::host.eq(&record.host))

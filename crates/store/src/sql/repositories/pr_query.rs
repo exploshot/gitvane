@@ -13,7 +13,7 @@ use crate::sql::filter::{
     UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
 };
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
-use crate::sql::records::PullRequestRecord;
+use crate::sql::records::{fold_login, PullRequestRecord};
 use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 use crate::sql::schema::pull_request_reviewer::dsl as pull_request_reviewer_dsl;
@@ -188,7 +188,7 @@ fn translate(query: &PrQuery) -> Result<FilterPredicate> {
                 .eq(PullRequestReviewerState::Requested)
                 .or(pull_request_reviewer_dsl::review_state.eq(PullRequestReviewerState::Pending));
             let requested_of = pull_request_reviewer_dsl::pull_request_reviewer
-                .filter(pull_request_reviewer_dsl::reviewer_login.eq(login.clone()))
+                .filter(pull_request_reviewer_dsl::reviewer_login.eq(fold_login(login)))
                 .filter(pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::User))
                 .filter(outstanding)
                 .select(pull_request_reviewer_dsl::pull_request_id);

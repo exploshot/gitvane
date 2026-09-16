@@ -4,7 +4,7 @@ use shared_errors::Result;
 use crate::sql::filter::{parse_persisted_filter, validate_supported, SavedPrViewRecord};
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
-    deserialize_labels, serialize_labels, DraftCommentRecord, ProviderAccountRecord,
+    deserialize_labels, fold_login, serialize_labels, DraftCommentRecord, ProviderAccountRecord,
     ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
@@ -499,7 +499,7 @@ impl DbNewPullRequestReviewer {
         Self {
             pull_request_id: pull_request_id.clone(),
             reviewer_kind: record.kind,
-            reviewer_login: record.login.clone(),
+            reviewer_login: fold_login(&record.login),
             review_state: record.state,
         }
     }

@@ -317,6 +317,11 @@ pub(crate) fn validate_login(login: &str) -> Result<()> {
     Ok(())
 }
 
+// see NGG-362: ASCII-only folding matches SQLite lower() in migration 16.
+pub(crate) fn fold_login(login: &str) -> String {
+    login.to_ascii_lowercase()
+}
+
 pub(crate) fn validate_reviewers(reviewers: &[PullRequestReviewer]) -> Result<()> {
     if reviewers.len() > MAX_PULL_REQUEST_REVIEWERS {
         return Err(Error::Validation {
@@ -329,9 +334,10 @@ pub(crate) fn validate_reviewers(reviewers: &[PullRequestReviewer]) -> Result<()
     let mut seen = std::collections::HashSet::with_capacity(reviewers.len());
     for reviewer in reviewers {
         reviewer.validated()?;
-        if !seen.insert((reviewer.kind, reviewer.login.as_str())) {
+        let folded = fold_login(&reviewer.login);
+        if !seen.insert((reviewer.kind, folded.clone())) {
             return Err(Error::Validation {
-                reason: format!("{DUPLICATE_REVIEWER}: {} {}", reviewer.kind, reviewer.login),
+                reason: format!("{DUPLICATE_REVIEWER}: {} {folded}", reviewer.kind),
             });
         }
     }

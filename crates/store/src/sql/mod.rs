@@ -49,9 +49,10 @@ pub use presets::{
 };
 pub use pull_request_cache::{
     list_pull_request_cache_targets, read_pull_request_cache, rebind_pull_request_cache_account,
-    register_pull_request_cache, PullRequestCacheCursor, PullRequestCacheRegistration,
-    PullRequestCacheSnapshot, PullRequestCacheTarget, PullRequestCacheTargetCursor,
-    PullRequestCacheTargets, RegisteredPullRequestCache,
+    register_provider_account, register_pull_request_cache, ProviderAccountRegistration,
+    PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
+    PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,
+    RegisteredPullRequestCache,
 };
 pub use pull_request_sync::{
     PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,

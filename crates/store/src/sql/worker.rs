@@ -19,8 +19,9 @@ use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::pull_request_cache::{
-    self, PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
-    PullRequestCacheTargetCursor, PullRequestCacheTargets, RegisteredPullRequestCache,
+    self, ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
+    PullRequestCacheSnapshot, PullRequestCacheTargetCursor, PullRequestCacheTargets,
+    RegisteredPullRequestCache,
 };
 use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
@@ -669,6 +670,16 @@ impl SqlStore {
         scope: PullRequestSyncScope,
     ) -> Result<Option<PullRequestSyncState>> {
         self.call(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
+    }
+
+    pub async fn register_provider_account(
+        &self,
+        registration: ProviderAccountRegistration,
+    ) -> Result<ProviderAccountRecord> {
+        self.call(move |connection| {
+            pull_request_cache::register_provider_account(connection, &registration)
+        })
+        .await
     }
 
     pub async fn register_pull_request_cache(

@@ -10,8 +10,8 @@ use crate::sql::error::{bounded_value, unwrap_transaction, SqlTransactionError};
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
 use crate::sql::pull_request_sync::{self, PullRequestSyncScope, PullRequestSyncState};
 use crate::sql::records::{
-    validate_login, validate_text_field, ProviderAccountRecord, ProviderRepositoryRecord,
-    PullRequestRecord, MAX_TEXT_FIELD_BYTES,
+    fold_login, validate_login, validate_text_field, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestRecord, MAX_TEXT_FIELD_BYTES,
 };
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
@@ -20,6 +20,7 @@ use crate::sql::types::{
 };
 
 pub const REGISTER_CACHE_OPERATION: &str = "pull_request_cache_register";
+pub const REGISTER_ACCOUNT_OPERATION: &str = "provider_account_register";
 pub const REBIND_ACCOUNT_OPERATION: &str = "pull_request_cache_rebind_account";
 pub const READ_CACHE_OPERATION: &str = "pull_request_cache_read";
 pub const LIST_TARGETS_OPERATION: &str = "pull_request_cache_list_targets";
@@ -48,10 +49,37 @@ pub struct PullRequestCacheRegistration {
 
 impl PullRequestCacheRegistration {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
+        self.account().validated()?;
         validate_text_field(&self.remote_repository_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.display_name, MAX_TEXT_FIELD_BYTES)?;
-        validate_text_field(&self.full_path, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.full_path, MAX_TEXT_FIELD_BYTES)
+    }
+
+    pub fn account(&self) -> ProviderAccountRegistration {
+        ProviderAccountRegistration {
+            provider_kind: self.provider_kind,
+            deployment: self.deployment,
+            host: self.host.clone(),
+            remote_account_id: self.remote_account_id.clone(),
+            credential_reference: self.credential_reference.clone(),
+            login: self.login.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderAccountRegistration {
+    pub provider_kind: StoredProviderKind,
+    pub deployment: StoredDeployment,
+    pub host: ProviderHost,
+    pub remote_account_id: String,
+    pub credential_reference: CredentialReference,
+    pub login: Option<String>,
+}
+
+impl ProviderAccountRegistration {
+    pub fn validated(&self) -> Result<()> {
+        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
         match &self.login {
             Some(login) => validate_login(login),
             None => Ok(()),
@@ -145,73 +173,96 @@ pub struct PullRequestCacheTargets {
     pub next_cursor: Option<PullRequestCacheTargetCursor>,
 }
 
+pub fn register_provider_account(
+    connection: &mut SqliteConnection,
+    registration: &ProviderAccountRegistration,
+) -> Result<ProviderAccountRecord> {
+    registration.validated()?;
+    unwrap_transaction(
+        REGISTER_ACCOUNT_OPERATION,
+        PROVIDER_ACCOUNT_TABLE,
+        connection.transaction::<ProviderAccountRecord, SqlTransactionError, _>(|conn| {
+            register_account(conn, registration)
+        }),
+    )
+}
+
+fn register_account(
+    conn: &mut SqliteConnection,
+    registration: &ProviderAccountRegistration,
+) -> std::result::Result<ProviderAccountRecord, SqlTransactionError> {
+    use crate::sql::schema::provider_account::dsl as account_dsl;
+
+    let existing_account: Option<DbProviderAccount> = account_dsl::provider_account
+        .filter(account_dsl::provider_kind.eq(registration.provider_kind))
+        .filter(account_dsl::host.eq(&registration.host))
+        .filter(account_dsl::remote_account_id.eq(&registration.remote_account_id))
+        .select(DbProviderAccount::as_select())
+        .first(conn)
+        .optional()?;
+    let connected = registration.login.as_deref().map(fold_login);
+
+    match existing_account {
+        Some(existing) => {
+            if existing.deployment != registration.deployment {
+                return Err(SqlTransactionError::Domain(Error::Validation {
+                    reason: format!(
+                        "{DEPLOYMENT_MISMATCH}: existing {:?}, requested {:?}",
+                        existing.deployment, registration.deployment
+                    ),
+                }));
+            }
+            if existing.credential_reference != registration.credential_reference {
+                return Err(SqlTransactionError::Domain(Error::Validation {
+                    reason: format!(
+                        "{CREDENTIAL_REFERENCE_MISMATCH}: existing {}, requested {}",
+                        bounded_value(&existing.credential_reference.to_string()),
+                        bounded_value(&registration.credential_reference.to_string()),
+                    ),
+                }));
+            }
+            let mut recorded = existing.into_record();
+            // see NGG-339: backfills a row written before migration 15,
+            // which holds no login for a reviewer filter to compare.
+            if connected.is_some() && recorded.login != connected {
+                diesel::update(account_dsl::provider_account.find(&recorded.id))
+                    .set(account_dsl::login.eq(connected.as_deref()))
+                    .execute(conn)?;
+                recorded.login = connected;
+            }
+            Ok(recorded)
+        }
+        None => {
+            let new_account = ProviderAccountRecord {
+                id: RecordId::generate()?,
+                provider_kind: registration.provider_kind,
+                deployment: registration.deployment,
+                host: registration.host.clone(),
+                remote_account_id: registration.remote_account_id.clone(),
+                credential_reference: registration.credential_reference.clone(),
+                login: connected,
+            };
+            diesel::insert_into(account_dsl::provider_account)
+                .values(DbNewProviderAccount::from_record(&new_account))
+                .execute(conn)?;
+            Ok(new_account)
+        }
+    }
+}
+
 pub fn register_pull_request_cache(
     connection: &mut SqliteConnection,
     registration: &PullRequestCacheRegistration,
 ) -> Result<RegisteredPullRequestCache> {
     registration.validated()?;
+    let account_registration = registration.account();
     unwrap_transaction(
         REGISTER_CACHE_OPERATION,
         PROVIDER_ACCOUNT_TABLE,
         connection.transaction::<RegisteredPullRequestCache, SqlTransactionError, _>(|conn| {
-            use crate::sql::schema::provider_account::dsl as account_dsl;
             use crate::sql::schema::provider_repository::dsl as repo_dsl;
 
-            let existing_account: Option<DbProviderAccount> = account_dsl::provider_account
-                .filter(account_dsl::provider_kind.eq(registration.provider_kind))
-                .filter(account_dsl::host.eq(&registration.host))
-                .filter(account_dsl::remote_account_id.eq(&registration.remote_account_id))
-                .select(DbProviderAccount::as_select())
-                .first(conn)
-                .optional()?;
-
-            let account = match existing_account {
-                Some(existing) => {
-                    if existing.deployment != registration.deployment {
-                        return Err(SqlTransactionError::Domain(Error::Validation {
-                            reason: format!(
-                                "{DEPLOYMENT_MISMATCH}: existing {:?}, requested {:?}",
-                                existing.deployment, registration.deployment
-                            ),
-                        }));
-                    }
-                    if existing.credential_reference != registration.credential_reference {
-                        return Err(SqlTransactionError::Domain(Error::Validation {
-                            reason: format!(
-                                "{CREDENTIAL_REFERENCE_MISMATCH}: existing {}, requested {}",
-                                bounded_value(&existing.credential_reference.to_string()),
-                                bounded_value(&registration.credential_reference.to_string()),
-                            ),
-                        }));
-                    }
-                    let mut recorded = existing.into_record();
-                    // see NGG-339: backfills a row written before migration 15,
-                    // which holds no login for a reviewer filter to compare.
-                    let connected = registration.login.as_deref();
-                    if connected.is_some() && recorded.login.as_deref() != connected {
-                        diesel::update(account_dsl::provider_account.find(&recorded.id))
-                            .set(account_dsl::login.eq(connected))
-                            .execute(conn)?;
-                        recorded.login = registration.login.clone();
-                    }
-                    recorded
-                }
-                None => {
-                    let new_account = ProviderAccountRecord {
-                        id: RecordId::generate()?,
-                        provider_kind: registration.provider_kind,
-                        deployment: registration.deployment,
-                        host: registration.host.clone(),
-                        remote_account_id: registration.remote_account_id.clone(),
-                        credential_reference: registration.credential_reference.clone(),
-                        login: registration.login.clone(),
-                    };
-                    diesel::insert_into(account_dsl::provider_account)
-                        .values(DbNewProviderAccount::from_record(&new_account))
-                        .execute(conn)?;
-                    new_account
-                }
-            };
+            let account = register_account(conn, &account_registration)?;
 
             let recorded_repository_id: Option<RecordId> = repo_dsl::provider_repository
                 .filter(repo_dsl::provider_account_id.eq(&account.id))

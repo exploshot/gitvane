@@ -27,6 +27,7 @@ const SEEDED_POPULATION: usize = 5;
 const MATCHING_POPULATION: usize = 2;
 const PATH_SHAPED_LOGIN: &str = "../etc/passwd";
 const PRESET_SEEDED_POPULATION: usize = 2;
+const MIXED_CASE_ACCOUNT_LOGIN: &str = "OctoCat";
 
 fn seed_provider(connection: &mut diesel::SqliteConnection) {
     store::upsert_provider_account(connection, &provider_account()).expect("account written");
@@ -511,4 +512,73 @@ fn the_seeded_review_requested_preset_matches_a_request_for_the_account_login() 
             .expect("preset matched");
     let numbers: Vec<i32> = matched.pull_requests.iter().map(|record| record.number).collect();
     assert_eq!(numbers, vec![REQUESTED_NUMBER]);
+}
+
+// see NGG-362
+#[test]
+fn a_case_different_reviewer_login_still_matches_the_review_requested_preset() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let head = seeded_oid(HEAD_SEED);
+    let account = provider_account();
+    assert_eq!(account.login.as_deref(), Some(ACCOUNT_LOGIN));
+
+    let mixed_case_login = MIXED_CASE_ACCOUNT_LOGIN;
+    let outcome = ingest(
+        &mut connection,
+        1,
+        vec![observation(
+            REQUESTED_NUMBER,
+            &head,
+            Some(OTHER_LOGIN),
+            Some(vec![reviewer(
+                mixed_case_login,
+                PullRequestReviewerKind::User,
+                PullRequestReviewerState::Requested,
+            )]),
+        )],
+    );
+    assert_eq!(outcome.inserted, 1);
+
+    let seeded = store::seed_default_presets(&mut connection, &account).expect("presets seeded");
+    assert_eq!(seeded.seeded.len(), store::DEFAULT_PRESET_COUNT);
+
+    let review_id =
+        store::preset_id(&account.id, store::PRESET_REVIEW_REQUESTED_SLOT).expect("preset id");
+
+    let matched =
+        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &review_id)
+            .expect("preset matched");
+    let numbers: Vec<i32> = matched.pull_requests.iter().map(|record| record.number).collect();
+    assert_eq!(numbers, vec![REQUESTED_NUMBER]);
+}
+
+// see NGG-362
+#[test]
+fn a_mixed_case_login_in_the_filter_matches_the_folded_reviewer_row() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_provider(&mut connection);
+    let head = seeded_oid(HEAD_SEED);
+    let outcome = ingest(
+        &mut connection,
+        1,
+        vec![observation(
+            REQUESTED_NUMBER,
+            &head,
+            Some(OTHER_LOGIN),
+            Some(vec![reviewer(
+                MIXED_CASE_ACCOUNT_LOGIN,
+                PullRequestReviewerKind::User,
+                PullRequestReviewerState::Requested,
+            )]),
+        )],
+    );
+    assert_eq!(outcome.inserted, 1);
+    let recorded = record_for(&mut connection, REQUESTED_NUMBER).id;
+    assert_eq!(reviewers_of(&mut connection, &recorded), vec![ACCOUNT_LOGIN.to_string()]);
+
+    assert_eq!(matching_numbers(&mut connection, MIXED_CASE_ACCOUNT_LOGIN), vec![REQUESTED_NUMBER]);
+    assert_eq!(matching_numbers(&mut connection, ACCOUNT_LOGIN), vec![REQUESTED_NUMBER]);
 }

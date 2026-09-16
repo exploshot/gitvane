@@ -29,10 +29,14 @@ async fn startup_never_opens_the_keychain_before_explicit_account_restoration() 
     })).unwrap();
     store::put_provider_profile(&database, &profile).unwrap();
     let credentials = Arc::new(Credentials(AtomicUsize::new(0)));
-    let service =
-        ProviderService::deferred_with_credentials(database, credentials.clone()).unwrap();
+    let service = ProviderService::deferred_with_credentials(
+        database,
+        Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap()),
+        credentials.clone(),
+    )
+    .unwrap();
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
-    assert!(service.accounts().await.accounts.is_empty());
+    assert!(service.accounts().await.unwrap().accounts.is_empty());
     let listing = service.restore().await.unwrap();
     assert_eq!(credentials.0.load(Ordering::SeqCst), 1);
     assert_eq!(listing.accounts.len(), 1);

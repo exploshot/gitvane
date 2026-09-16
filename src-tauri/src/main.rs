@@ -155,8 +155,11 @@ fn main() {
             app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(
                 &store_handle,
             ))));
-            let providers =
-                Arc::new(ngg::provider_commands::ProviderService::new(Arc::clone(&store_handle))?);
+            let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+            let providers = Arc::new(ngg::provider_commands::ProviderService::new(
+                Arc::clone(&store_handle),
+                Arc::clone(&sql_store),
+            )?);
             let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;
             app.manage(providers);
             app.manage(Arc::clone(&registry));
@@ -258,7 +261,6 @@ fn main() {
                     detail: "commit graph store state is already managed".to_string(),
                 }));
             }
-            let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
             let sql_managed = app.manage(sql_store);
             if !sql_managed {
                 return Err(Box::new(shared_errors::Error::Ipc {

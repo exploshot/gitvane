@@ -34,6 +34,7 @@ const OWNERLESS_REMOTE_URL: &str = "https://github.com/mirror.git";
 const GITHUB_CLONE_URL: &str = "git@github.com:exploshot/gitvane.git";
 const GITHUB_ACCOUNT_ID: &str = "1001";
 const ACCOUNT_LOGIN: &str = "exploshot";
+const PROVIDER_SQL_DIRECTORY: &str = "provider_sql";
 const REPO_REMOTE_NUMBER: u64 = 4_242;
 const OTHER_REPO_REMOTE_NUMBER: u64 = 4_243;
 const FIXTURE_AUTHOR: &str = "fixture";
@@ -968,8 +969,15 @@ async fn setup_provider(temp_dir: &tempfile::TempDir, connection_id: &str) -> Pr
     };
     store::put_provider_profile(&database, &profile).expect("provider profile inserted");
 
-    let service =
-        ProviderService::with_credentials(database, credentials).expect("provider service created");
+    let service = ProviderService::with_credentials(
+        database,
+        Arc::new(
+            open_app_sql_store(&temp_dir.path().join(PROVIDER_SQL_DIRECTORY))
+                .expect("provider sql store opened"),
+        ),
+        credentials,
+    )
+    .expect("provider service created");
     service.restore().await.expect("provider service restored");
     service
 }

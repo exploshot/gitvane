@@ -2,17 +2,17 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderAccount, ProviderSignInStatus } from '@/types/generated/bindings'
+import type { ProviderAccountView, ProviderSignInStatus } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   beginProviderSignIn: vi.fn(), pollProviderSignIn: vi.fn(), cancelProviderSignIn: vi.fn(),
   listProviderRepositories: vi.fn(), connectProvider: vi.fn(), getProviderOauthAvailability: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
-const account: ProviderAccount = {
+const account: ProviderAccountView = {
   connectionId: 'github|https://api.github.com:443|1', kind: 'gitHub', deployment: 'cloud',
   accountId: '1', login: 'fixture-user', apiOrigin: 'https://api.github.com:443',
-  webOrigin: 'https://github.com:443', serverVersion: null,
+  webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1',
 }
 function status(state: ProviderSignInStatus['state'], attemptId = 'attempt-a'): ProviderSignInStatus {
   return { attemptId, kind: 'gitHub', state, verificationUrl: 'https://github.com/login/device',

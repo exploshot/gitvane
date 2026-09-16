@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderOAuthGrant, ProviderScopeProfile,
-    ProviderSignInErrorCode, ProviderSignInState, ProviderSignInStatus,
+    ProviderAccount, ProviderAccountView, ProviderDeployment, ProviderOAuthGrant,
+    ProviderScopeProfile, ProviderSignInErrorCode, ProviderSignInState, ProviderSignInStatus,
 };
 use tokio::sync::Notify;
 
@@ -251,10 +251,14 @@ impl SignInSink for RecordingSink {
                     detail: "fixture connection refused".to_owned(),
                 });
             }
-            publication.complete(account(completion.kind)).await;
-            Ok(account(completion.kind))
+            publication.complete(account_view(completion.kind)).await;
+            Ok(account_view(completion.kind))
         })
     }
+}
+
+fn account_view(kind: ProviderKind) -> ProviderAccountView {
+    ProviderAccountView::new(account(kind), "provider_account:1".to_string())
 }
 
 fn account(kind: ProviderKind) -> ProviderAccount {
@@ -401,7 +405,7 @@ async fn device_flow_connects_and_never_exposes_the_device_code() {
 
     let connected = settle(&harness.registry, &started.attempt_id, terminal).await;
     assert_eq!(connected.state, ProviderSignInState::Connected);
-    assert_eq!(connected.account.map(|account| account.login), Some(LOGIN.to_owned()));
+    assert_eq!(connected.account.map(|view| view.login), Some(LOGIN.to_owned()));
     assert!(connected.failure.is_none());
 
     let rendered = serde_json::to_string(&waiting).expect("status json");

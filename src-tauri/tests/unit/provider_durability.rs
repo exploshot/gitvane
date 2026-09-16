@@ -46,9 +46,13 @@ async fn unavailable_profiles_reserve_capacity_before_a_credential_is_written() 
     for id in 1..=store::PROVIDER_PROFILE_LIMIT {
         store::put_provider_profile(&database, &profile(id)).expect("saved profile");
     }
-    let service = ProviderService::with_credentials(Arc::clone(&database), Arc::new(Credentials))
-        .expect("restored service");
-    let listing = service.accounts().await;
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("sql store")),
+        Arc::new(Credentials),
+    )
+    .expect("restored service");
+    let listing = service.accounts().await.unwrap();
     assert_eq!(listing.accounts.len(), 15);
     assert_eq!(listing.unavailable.len(), 1);
     let writes = AtomicUsize::new(0);

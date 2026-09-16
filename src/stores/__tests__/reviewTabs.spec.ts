@@ -9,12 +9,12 @@ import { useReviewTabsStore, REVIEW_TAB_COPY } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
-import type { ProviderAccount, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
+import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const HEAD = 'a'.repeat(40)
-const account: ProviderAccount = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
-  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null }
+const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
 const repository: ProviderRepository = { connectionId: account.connectionId, remoteId: '42', fullPath: 'group/project', webUrl: 'https://github.com/group/project', canWrite: true }
 function request(number = 7, head = HEAD): ProviderChangeRequest {
   return { id: String(number), number, title: `Review ${number}`, body: 'Description', state: 'open', draft: false, author: 'author',

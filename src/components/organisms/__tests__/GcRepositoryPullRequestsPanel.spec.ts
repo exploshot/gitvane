@@ -10,7 +10,7 @@ import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type {
   ForwardRepositoryLinkOutcome, IpcError, LinkedProviderRepository,
-  NormalizedPullRequest, PrPageResponse, ProviderAccount, ProviderAccountListing, ProviderRepository, Result,
+  NormalizedPullRequest, PrPageResponse, ProviderAccountListing, ProviderAccountView, ProviderRepository, Result,
 } from '@/types/generated/bindings'
 
 const bindings = vi.hoisted(() => ({
@@ -38,9 +38,9 @@ const linked: LinkedProviderRepository = {
   providerAccountId: 'provider_account:1', host: 'github.com', fullPath: 'group/project',
 }
 
-const account: ProviderAccount = {
+const account: ProviderAccountView = {
   connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: 'account-1',
-  login: 'octocat', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null,
+  login: 'octocat', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'provider_account:1',
 }
 
 const providerRepository: ProviderRepository = {
@@ -54,7 +54,7 @@ function outcome(resolution: ForwardRepositoryLinkOutcome['resolution']): Forwar
   return { resolution, unrecognizedRemotes: [], unconnectedHosts: [] }
 }
 
-function accountListing(accounts: ProviderAccount[]): ProviderAccountListing {
+function accountListing(accounts: ProviderAccountView[]): ProviderAccountListing {
   return { accounts, unavailable: [] }
 }
 
@@ -178,18 +178,34 @@ describe('GcRepositoryPullRequestsPanel', () => {
     expect(bindings.mapProviderRepository).not.toHaveBeenCalled()
   })
 
-  it('renders the ambiguous-accounts state with rendered logins when two connected accounts share the linked host', async () => {
-    const workAccount: ProviderAccount = {
+  it('uses exact providerAccountId matching to resolve the correct account among multiple on the same host', async () => {
+    const workAccount: ProviderAccountView = {
       connectionId: 'github|account-2', kind: 'gitHub', deployment: 'cloud', accountId: 'account-2',
-      login: 'octocat-work', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null,
+      login: 'octocat-work', apiOrigin: 'https://api.github.com', webOrigin: 'https://github.com', serverVersion: null, providerAccountId: 'provider_account:2',
     }
+    const workLinked: LinkedProviderRepository = { ...linked, providerAccountId: 'provider_account:2' }
     bindings.listProviderAccounts.mockResolvedValue(ok(accountListing([account, workAccount])))
-    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: workLinked })))
+    bindings.mapProviderRepository.mockResolvedValue(ok(providerRepository))
+    const items = [pr({ id: 'pr-7', number: 7, title: 'Ship the panel' })]
+    api.listCachedPullRequests.mockResolvedValue(page({ items, returned: items.length }))
 
     const { wrapper } = mountPanel('/repos/group/project')
-    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('ambiguousAccounts'))
-    expect(wrapper.text()).toContain(account.login)
-    expect(wrapper.text()).toContain(workAccount.login)
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('resolved'))
+    expect(bindings.mapProviderRepository).toHaveBeenCalledWith(workAccount.connectionId, workLinked.fullPath)
+  })
+
+  it('renders the not-linked state honestly when the resolved account is not connected in this session', async () => {
+    const unconnectedLinked: LinkedProviderRepository = {
+      providerAccountId: 'provider_account:missing',
+      host: 'github.com',
+      fullPath: 'group/project',
+    }
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: unconnectedLinked })))
+
+    const { wrapper } = mountPanel('/repos/group/project')
+    await vi.waitFor(() => expect(wrapper.get('[data-pr-panel-state]').attributes('data-pr-panel-state')).toBe('notLinked'))
+    expect(wrapper.text()).toContain(COPY.notLinkedReason.unconnectedAccount)
     expect(bindings.mapProviderRepository).not.toHaveBeenCalled()
   })
 })

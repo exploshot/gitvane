@@ -118,6 +118,7 @@ impl Fixture {
         store::put_provider_profile(&database, &profile).unwrap();
         let service = ProviderService::with_stores(
             database.clone(),
+            Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap()),
             Arc::new(NoLegacyCredential),
             credentials.clone(),
         )
@@ -151,7 +152,7 @@ async fn disconnect_retires_retained_adapters_and_removes_both_profile_and_secre
     let retained = fixture.session().await;
     fixture.service.disconnect(&fixture.id).await.unwrap();
     assert!(retained.access_token().await.is_err());
-    assert!(fixture.service.accounts().await.accounts.is_empty());
+    assert!(fixture.service.accounts().await.unwrap().accounts.is_empty());
     assert!(fixture.credentials.entries.lock().unwrap().is_empty());
     assert!(store::get_provider_profile(&fixture.database, &fixture.id).unwrap().is_none());
 }
@@ -163,13 +164,13 @@ async fn failed_keychain_deletion_keeps_a_retry_entry_but_no_usable_session() {
     fixture.credentials.fail_delete.store(true, Ordering::SeqCst);
     assert!(fixture.service.disconnect(&fixture.id).await.is_err());
     assert!(retained.access_token().await.is_err());
-    let listing = fixture.service.accounts().await;
+    let listing = fixture.service.accounts().await.unwrap();
     assert!(listing.accounts.is_empty());
     assert_eq!(listing.unavailable.len(), 1);
     assert!(listing.unavailable[0].can_disconnect);
     fixture.credentials.fail_delete.store(false, Ordering::SeqCst);
     fixture.service.disconnect(&fixture.id).await.unwrap();
-    assert!(fixture.service.accounts().await.unavailable.is_empty());
+    assert!(fixture.service.accounts().await.unwrap().unavailable.is_empty());
     assert!(fixture.credentials.entries.lock().unwrap().is_empty());
 }
 
@@ -192,7 +193,7 @@ async fn pat_replacement_removes_durable_oauth_even_without_a_live_connection() 
     let fixture = Fixture::new(ProviderKind::GitHub, false);
     fixture.session().await.retire().await.unwrap();
     fixture.service.state.lock().await.connections.clear();
-    assert!(fixture.service.accounts().await.accounts.is_empty());
+    assert!(fixture.service.accounts().await.unwrap().accounts.is_empty());
     assert_eq!(fixture.credentials.entries.lock().unwrap().len(), 1);
     let mut profile = store::get_provider_profile(&fixture.database, &fixture.id).unwrap().unwrap();
     profile.oauth = None;

@@ -14,6 +14,17 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 
+const SQL_APP_DIRECTORY: &str = "app";
+const GITHUB_HOST: &str = "github.com";
+const MIXED_CASE_LOGIN: &str = "Reviewer-Mixed";
+const FOREIGN_CREDENTIAL_REFERENCE: &str =
+    "keychain:owner-v1-0000000000000000000000000000000000000000000000000000000000000000";
+const VALIDATION_DETAIL_PREFIX: &str = "validation rejected input:";
+
+fn sql_store(directory: &tempfile::TempDir) -> Arc<store::SqlStore> {
+    Arc::new(store::open_app_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
+}
+
 #[derive(Default)]
 struct Credentials {
     present: Mutex<HashSet<String>>,
@@ -77,9 +88,13 @@ async fn reopening_restores_exact_account_credentials_and_keeps_missing_profiles
     let database = Arc::new(store::open_or_create(&path).unwrap());
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
-    let service =
-        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
-    let listing = service.accounts().await;
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        sql_store(&directory),
+        credentials.clone(),
+    )
+    .unwrap();
+    let listing = service.accounts().await.unwrap();
     assert_eq!(listing.accounts.len(), 1);
     assert_eq!(listing.unavailable.len(), 1);
     assert_eq!(listing.accounts[0].connection_id, profile(1).account.connection_id);
@@ -114,8 +129,10 @@ async fn corrupt_profile_does_not_hide_a_valid_restored_account_or_touch_its_cre
     write.commit().unwrap();
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
-    let service = ProviderService::with_credentials(database, credentials.clone()).unwrap();
-    let listing = service.accounts().await;
+    let service =
+        ProviderService::with_credentials(database, sql_store(&directory), credentials.clone())
+            .unwrap();
+    let listing = service.accounts().await.unwrap();
     assert_eq!(listing.accounts.len(), 1);
     assert_eq!(listing.unavailable.len(), 1);
     assert_eq!(listing.unavailable[0].connection_id, "corrupt");
@@ -132,10 +149,14 @@ async fn disconnect_removes_profile_and_keychain_and_allows_already_missing_cred
     }
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
-    let service =
-        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
-    assert_eq!(service.accounts().await.accounts.len(), 1);
-    assert_eq!(service.accounts().await.unavailable.len(), 1);
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        sql_store(&directory),
+        credentials.clone(),
+    )
+    .unwrap();
+    assert_eq!(service.accounts().await.unwrap().accounts.len(), 1);
+    assert_eq!(service.accounts().await.unwrap().unavailable.len(), 1);
     for id in [1, 2] {
         service.disconnect(&profile(id).account.connection_id).await.unwrap();
     }
@@ -154,13 +175,17 @@ async fn failed_keychain_disconnect_keeps_profile_and_reports_an_unavailable_acc
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
     credentials.fail_disconnect.store(true, Ordering::SeqCst);
-    let service =
-        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
-    assert_eq!(service.accounts().await.accounts.len(), 1);
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        sql_store(&directory),
+        credentials.clone(),
+    )
+    .unwrap();
+    assert_eq!(service.accounts().await.unwrap().accounts.len(), 1);
     assert!(service.disconnect(&profile(1).account.connection_id).await.is_err());
     assert_eq!(store::list_provider_profiles(&database).unwrap().profiles.len(), 1);
     assert_eq!(credentials.present.lock().unwrap().len(), 1);
-    let listing = service.accounts().await;
+    let listing = service.accounts().await.unwrap();
     assert_eq!(listing.accounts.len(), 0);
     assert_eq!(listing.unavailable.len(), 1);
     assert!(listing.unavailable[0].detail.contains("Keychain is locked"));
@@ -180,8 +205,12 @@ async fn repeated_restore_reuses_live_connections_without_rereading_the_keychain
     for id in [1, 2] {
         credentials.present.lock().unwrap().insert(profile(id).account.connection_id);
     }
-    let service =
-        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        sql_store(&directory),
+        credentials.clone(),
+    )
+    .unwrap();
     assert_eq!(credentials.loaded.lock().unwrap().len(), 2);
 
     let first = service.restore().await.unwrap();
@@ -204,8 +233,12 @@ async fn restore_retries_missing_credentials_but_never_reloads_connected_ones() 
     }
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
-    let service =
-        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        sql_store(&directory),
+        credentials.clone(),
+    )
+    .unwrap();
     assert_eq!(credentials.loaded.lock().unwrap().len(), 2);
 
     let first = service.restore().await.unwrap();
@@ -227,8 +260,12 @@ async fn disconnect_drops_the_cached_connection_so_restore_cannot_resurrect_it()
     store::put_provider_profile(&database, &profile(1)).unwrap();
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
-    let service =
-        ProviderService::with_credentials(Arc::clone(&database), credentials.clone()).unwrap();
+    let service = ProviderService::with_credentials(
+        Arc::clone(&database),
+        sql_store(&directory),
+        credentials.clone(),
+    )
+    .unwrap();
     assert_eq!(credentials.loaded.lock().unwrap().len(), 1);
     assert_eq!(service.restore().await.unwrap().accounts.len(), 1);
     assert_eq!(credentials.loaded.lock().unwrap().len(), 1);
@@ -238,4 +275,80 @@ async fn disconnect_drops_the_cached_connection_so_restore_cannot_resurrect_it()
     assert_eq!(after.accounts.len(), 0);
     assert!(after.unavailable.is_empty());
     assert_eq!(credentials.loaded.lock().unwrap().len(), 1);
+}
+
+// see NGG-358
+#[tokio::test]
+async fn restore_writes_the_provider_account_row_and_lists_its_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let mut mixed = profile(1);
+    mixed.account.login = MIXED_CASE_LOGIN.to_string();
+    store::put_provider_profile(&database, &mixed).unwrap();
+    let credentials = Arc::new(Credentials::default());
+    credentials.present.lock().unwrap().insert(mixed.account.connection_id.clone());
+    let sql = sql_store(&directory);
+    let service =
+        ProviderService::with_credentials(Arc::clone(&database), Arc::clone(&sql), credentials)
+            .unwrap();
+    assert!(sql.list_provider_accounts().await.unwrap().is_empty());
+
+    let listing = service.restore().await.unwrap();
+    let rows = sql.list_provider_accounts().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(listing.accounts.len(), 1);
+    assert_eq!(listing.accounts[0].provider_account_id, rows[0].id.as_str());
+    assert_eq!(listing.accounts[0].connection_id, mixed.account.connection_id);
+    assert_eq!(rows[0].provider_kind, store::StoredProviderKind::GitHub);
+    assert_eq!(rows[0].deployment, store::StoredDeployment::Cloud);
+    assert_eq!(rows[0].host, store::ProviderHost::parse(GITHUB_HOST).unwrap());
+    assert_eq!(rows[0].remote_account_id, mixed.account.account_id);
+    assert_eq!(rows[0].login.as_deref(), Some(MIXED_CASE_LOGIN.to_ascii_lowercase().as_str()));
+
+    let again = service.restore().await.unwrap();
+    assert_eq!(sql.list_provider_accounts().await.unwrap().len(), 1);
+    assert_eq!(again.accounts[0].provider_account_id, listing.accounts[0].provider_account_id);
+    assert_eq!(
+        service.accounts().await.unwrap().accounts[0].provider_account_id,
+        listing.accounts[0].provider_account_id
+    );
+}
+
+// see NGG-358
+#[tokio::test]
+async fn an_unregistrable_account_is_listed_unavailable_while_the_others_stay_connected() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let credentials = Arc::new(Credentials::default());
+    for id in [1, 2] {
+        store::put_provider_profile(&database, &profile(id)).unwrap();
+        credentials.present.lock().unwrap().insert(profile(id).account.connection_id.clone());
+    }
+    let sql = sql_store(&directory);
+    sql.upsert_provider_account(store::ProviderAccountRecord {
+        id: store::RecordId::generate().unwrap(),
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse(GITHUB_HOST).unwrap(),
+        remote_account_id: profile(1).account.account_id,
+        credential_reference: store::CredentialReference::parse(FOREIGN_CREDENTIAL_REFERENCE)
+            .unwrap(),
+        login: None,
+    })
+    .await
+    .unwrap();
+    let service =
+        ProviderService::with_credentials(Arc::clone(&database), Arc::clone(&sql), credentials)
+            .unwrap();
+
+    for listing in [service.restore().await.unwrap(), service.accounts().await.unwrap()] {
+        assert_eq!(listing.accounts.len(), 1);
+        assert_eq!(listing.accounts[0].connection_id, profile(2).account.connection_id);
+        assert_eq!(listing.unavailable.len(), 1);
+        assert_eq!(listing.unavailable[0].connection_id, profile(1).account.connection_id);
+        assert!(listing.unavailable[0].can_disconnect);
+        assert!(listing.unavailable[0].detail.starts_with(VALIDATION_DETAIL_PREFIX));
+    }
+    let rows = sql.list_provider_accounts().await.unwrap();
+    assert_eq!(rows.len(), 2);
 }

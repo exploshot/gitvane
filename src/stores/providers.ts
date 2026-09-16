@@ -5,13 +5,13 @@ import {
 } from '@/constants/providers'
 import { commands } from '@/types/generated/bindings'
 import type {
-  ProviderAccount, ProviderConnectRequest, ProviderRepository, ProviderChangeRequest,
+  ProviderAccountView, ProviderConnectRequest, ProviderRepository, ProviderChangeRequest,
   ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewAction, ProviderReviewSection, ProviderAccountUnavailable,
   ProviderKind, ProviderOAuthAvailability, ProviderScopeProfile, ProviderSignInState, ProviderSignInStatus,
 } from '@/types/generated/bindings'
 
 interface ProviderState {
-  accounts: ProviderAccount[]
+  accounts: ProviderAccountView[]
   accountsLoading: boolean
   accountLoadGeneration: number
   unavailable: ProviderAccountUnavailable[]
@@ -70,7 +70,7 @@ export const useProvidersStore = defineStore('providers', {
     verificationOpenError: null,
   }),
   getters: {
-    account(state): ProviderAccount | null {
+    account(state): ProviderAccountView | null {
       return state.accounts.find((account) => account.connectionId === state.accountId) ?? null
     },
     draftKey(state): string | null {
@@ -196,7 +196,7 @@ export const useProvidersStore = defineStore('providers', {
         if (generation === this.signInGeneration) this.error = message(reason)
       }
     },
-    async adoptSignedInAccount(account: ProviderAccount): Promise<void> {
+    async adoptSignedInAccount(account: ProviderAccountView): Promise<void> {
       this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== account.connectionId)
       this.accounts = [...this.accounts.filter((entry) => entry.connectionId !== account.connectionId), account]
       await this.selectAccount(account.connectionId)

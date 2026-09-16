@@ -27,8 +27,8 @@ import type {
   MergeConflict,
   OperationConsequence,
   PatchApplyOutcome,
-  ProviderAccount,
   ProviderAccountListing,
+  ProviderAccountView,
   ProviderChangedFile,
   ProviderChangeRequest,
   ProviderCheck,
@@ -262,9 +262,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_issue_tracker_preview: (): TrackerIssueOutcome => ({ kind: 'notFound', connectionId: TRACKER_CONNECTION.connectionId, issueId: 'NGG-303' }),
   get_issue_tracker_asset: (): number[] => Array.from(atob(TRACKER_PNG), character => character.charCodeAt(0)),
   open_issue_tracker_issue: (): null => null,
-  connect_provider: (): ProviderAccount => ({
+  connect_provider: (): ProviderAccountView => ({
     connectionId: '', kind: 'gitHub', deployment: 'cloud', accountId: '', login: '',
-    apiOrigin: '', webOrigin: '', serverVersion: null,
+    apiOrigin: '', webOrigin: '', serverVersion: null, providerAccountId: '',
   }),
   list_provider_accounts: (): ProviderAccountListing => ({ accounts: [], unavailable: [] }),
   disconnect_provider: (): null => null,

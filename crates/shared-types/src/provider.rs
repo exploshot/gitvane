@@ -48,6 +48,46 @@ pub struct ProviderAccount {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderAccountView {
+    pub connection_id: String,
+    pub kind: ProviderKind,
+    pub deployment: ProviderDeployment,
+    pub account_id: String,
+    pub login: String,
+    pub api_origin: String,
+    pub web_origin: String,
+    pub server_version: Option<String>,
+    pub provider_account_id: String,
+}
+
+impl ProviderAccountView {
+    pub fn new(account: ProviderAccount, provider_account_id: String) -> Self {
+        let ProviderAccount {
+            connection_id,
+            kind,
+            deployment,
+            account_id,
+            login,
+            api_origin,
+            web_origin,
+            server_version,
+        } = account;
+        Self {
+            connection_id,
+            kind,
+            deployment,
+            account_id,
+            login,
+            api_origin,
+            web_origin,
+            server_version,
+            provider_account_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderRepository {
     pub connection_id: String,
     pub remote_id: String,
@@ -289,7 +329,7 @@ pub struct ProviderAccountUnavailable {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAccountListing {
-    pub accounts: Vec<ProviderAccount>,
+    pub accounts: Vec<ProviderAccountView>,
     pub unavailable: Vec<ProviderAccountUnavailable>,
 }
 
@@ -353,7 +393,7 @@ pub struct ProviderSignInStatus {
     pub user_code: Option<String>,
     pub expires_in_seconds: Option<u32>,
     pub poll_interval_seconds: Option<u32>,
-    pub account: Option<ProviderAccount>,
+    pub account: Option<ProviderAccountView>,
     pub failure: Option<ProviderSignInFailure>,
 }
 

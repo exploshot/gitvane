@@ -8,7 +8,7 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY as COPY } from '@/constants/reposit
 import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
-import type { LinkedProviderRepository, ProviderAccount, ProviderRepository } from '@/types/generated/bindings'
+import type { LinkedProviderRepository, ProviderRepository } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -18,27 +18,17 @@ type PanelState =
   | { kind: 'loading' }
   | { kind: 'notLinked'; reason: NotLinkedReason }
   | { kind: 'ambiguousRepositories'; candidates: LinkedProviderRepository[] }
-  | { kind: 'ambiguousAccounts'; accounts: ProviderAccount[] }
   | { kind: 'resolved'; repository: ProviderRepository }
   | { kind: 'error'; message: string }
 
 const state = ref<PanelState>({ kind: 'loading' })
 let generation = 0
 
-function hostnameOf(origin: string): string | null {
-  try {
-    return new URL(origin).hostname
-  } catch {
-    return null
-  }
-}
-
 async function resolveConnectedScope(linked: LinkedProviderRepository): Promise<PanelState> {
   await bootstrapProviderAccounts()
-  const matches = providers.accounts.filter(account => hostnameOf(account.webOrigin) === linked.host)
-  if (matches.length === 0) return { kind: 'notLinked', reason: 'unconnectedAccount' }
-  if (matches.length > 1) return { kind: 'ambiguousAccounts', accounts: matches }
-  const result = await commands.mapProviderRepository(matches[0].connectionId, linked.fullPath)
+  const match = providers.accounts.find(account => account.providerAccountId === linked.providerAccountId)
+  if (!match) return { kind: 'notLinked', reason: 'unconnectedAccount' }
+  const result = await commands.mapProviderRepository(match.connectionId, linked.fullPath)
   if (result.status === 'error') return { kind: 'error', message: result.error.message }
   return { kind: 'resolved', repository: result.data }
 }
@@ -82,7 +72,6 @@ watch(() => props.repoPath, path => { void load(path) }, { immediate: true })
     <GcEmptyState v-else-if="state.kind === 'loading'" icon="pullRequests" :line="COPY.loading" />
     <GcEmptyState v-else-if="state.kind === 'notLinked'" icon="pullRequests" :line="COPY.notLinkedHeading" :detail="COPY.notLinkedReason[state.reason]" />
     <GcEmptyState v-else-if="state.kind === 'ambiguousRepositories'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousRepositoriesDetail}${state.candidates.map(candidate => candidate.fullPath).join(COPY.ambiguousListSeparator)}`" />
-    <GcEmptyState v-else-if="state.kind === 'ambiguousAccounts'" icon="pullRequests" :line="COPY.ambiguousHeading" :detail="`${COPY.ambiguousAccountsDetail}${state.accounts.map(account => account.login).join(COPY.ambiguousListSeparator)}`" />
     <GcEmptyState v-else-if="state.kind === 'error'" icon="pullRequests" :line="COPY.errorHeading" :detail="state.message" />
   </div>
 </template>

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderAccount, ProviderOAuthGrant, ProviderScopeProfile, ProviderSignInErrorCode,
+    ProviderAccountView, ProviderOAuthGrant, ProviderScopeProfile, ProviderSignInErrorCode,
     ProviderSignInFailure, ProviderSignInState, ProviderSignInStatus,
 };
 use tokio::sync::{oneshot, Mutex, Notify, OwnedMutexGuard};
@@ -47,7 +47,7 @@ const MESSAGE_LIMIT: &str = "too many sign-in attempts are already running";
 const MESSAGE_UNKNOWN: &str = "the sign-in could not be completed";
 const MESSAGE_SCOPES: &str = "the provider granted fewer permissions than GitVane requires";
 
-pub type ConnectFuture<'a> = Pin<Box<dyn Future<Output = Result<ProviderAccount>> + Send + 'a>>;
+pub type ConnectFuture<'a> = Pin<Box<dyn Future<Output = Result<ProviderAccountView>> + Send + 'a>>;
 
 pub trait BrowserOpener: Send + Sync {
     fn open(&self, url: &str) -> Result<()>;
@@ -89,7 +89,7 @@ impl SignInPublication {
 }
 
 impl SignInCommitGuard {
-    pub async fn complete(self, account: ProviderAccount) {
+    pub async fn complete(self, account: ProviderAccountView) {
         self.attempt.connected(account).await;
     }
 }
@@ -169,7 +169,7 @@ struct AttemptRecord {
     user_code: Option<String>,
     expires_at: Option<i64>,
     poll_interval_seconds: Option<u32>,
-    account: Option<ProviderAccount>,
+    account: Option<ProviderAccountView>,
     failure: Option<ProviderSignInFailure>,
 }
 
@@ -256,7 +256,7 @@ impl Attempt {
         record.failure = value;
     }
 
-    async fn connected(&self, account: ProviderAccount) {
+    async fn connected(&self, account: ProviderAccountView) {
         let mut record = self.record.lock().await;
         if is_terminal(record.state) {
             return;

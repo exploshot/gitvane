@@ -9,14 +9,14 @@ import {
   useProviderAccountsBootstrap,
 } from '@/composables/useProviderAccountsBootstrap'
 import { useProvidersStore } from '@/stores/providers'
-import type { ProviderAccount } from '@/types/generated/bindings'
+import type { ProviderAccountView } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ listProviderAccounts: vi.fn(), listProviderRepositories: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-const STORED_ACCOUNTS: ProviderAccount[] = [
+const STORED_ACCOUNTS: ProviderAccountView[] = [
   { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'marc',
-    apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null },
+    apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' },
 ]
 const EXPECTED_BACKEND_CALLS_FOR_OVERLAPPING_LOADS = 1
 

@@ -6,7 +6,7 @@ import GcDashboardConnections from '@/components/organisms/GcDashboardConnection
 import { DASHBOARD_CONNECTION_COPY, DASHBOARD_CONNECTIONS, WORKSPACE_COPY } from '@/constants/dashboard'
 import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
-import type { ProviderAccount, ProviderAccountUnavailable } from '@/types/generated/bindings'
+import type { ProviderAccountUnavailable, ProviderAccountView } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ listProviderAccounts: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -14,11 +14,11 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.resetAllMocks() })
 
-const account: ProviderAccount = {
+const account: ProviderAccountView = {
   connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'octocat',
-  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null,
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1',
 }
-const second: ProviderAccount = { ...account, connectionId: 'gitlab|account-2', kind: 'gitLab', accountId: '2', login: 'reviewer' }
+const second: ProviderAccountView = { ...account, connectionId: 'gitlab|account-2', kind: 'gitLab', accountId: '2', login: 'reviewer', providerAccountId: 'provider_account:2' }
 const unavailable: ProviderAccountUnavailable = { connectionId: 'github|account-3', detail: 'Permission denied', canDisconnect: true }
 
 function mountConnections() {

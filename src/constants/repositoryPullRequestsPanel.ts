@@ -22,7 +22,6 @@ export const REPOSITORY_PULL_REQUESTS_PANEL_COPY = {
   } satisfies Record<NotLinkedReason, string>,
   ambiguousHeading: 'Multiple provider repositories match this checkout',
   ambiguousRepositoriesDetail: 'Candidate repositories: ',
-  ambiguousAccountsDetail: 'Matching connected accounts: ',
   ambiguousListSeparator: ', ',
   errorHeading: 'Pull requests could not be loaded',
 } as const

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
     capability::{CapabilityOutcome, CapabilitySet},
+    credential_owner::CredentialOwner,
     dto as domain, identity,
     sync::{PullRequestSyncCursor, PullRequestSyncPage},
     time::{Clock, SystemClock},
@@ -31,6 +32,7 @@ use crate::error::IpcError;
 const MAX_CONNECTIONS: usize = 16;
 const CONNECT_PENDING_ACCOUNT: &str = "pending";
 const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
+const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 
 pub enum Adapter {
     GitHub(GithubAdapter),
@@ -231,6 +233,7 @@ impl Connection {
 
 struct ProviderConnections {
     connections: HashMap<String, Arc<Connection>>,
+    account_ids: HashMap<String, String>,
     unavailable: Vec<ProviderAccountUnavailable>,
 }
 
@@ -250,6 +253,117 @@ pub(crate) struct ConnectedAccountIdentity {
     pub(crate) deployment: store::StoredDeployment,
     pub(crate) host: store::ProviderHost,
     pub(crate) remote_account_id: String,
+}
+
+fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
+    let provider_kind = match scope.instance().kind() {
+        identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
+        identity::ProviderKind::GitLab => store::StoredProviderKind::GitLab,
+    };
+    let deployment = match scope.instance().deployment() {
+        identity::Deployment::Cloud => store::StoredDeployment::Cloud,
+        identity::Deployment::SelfHosted => store::StoredDeployment::SelfHosted,
+    };
+    Ok(ConnectedAccountIdentity {
+        provider_kind,
+        deployment,
+        host: crate::pull_request_commands::account_git_host(scope)?,
+        remote_account_id: scope.account().as_str().to_string(),
+    })
+}
+
+pub(crate) fn account_registration(
+    scope: &identity::AccountScope,
+    account: &ProviderAccount,
+) -> Result<store::ProviderAccountRegistration, Error> {
+    let identity = scope_identity(scope)?;
+    let credential_reference = CredentialOwner::for_api(scope).reference()?;
+    Ok(store::ProviderAccountRegistration {
+        provider_kind: identity.provider_kind,
+        deployment: identity.deployment,
+        host: identity.host,
+        remote_account_id: identity.remote_account_id,
+        credential_reference: store::CredentialReference::parse(&credential_reference)?,
+        login: connected_login(account),
+    })
+}
+
+async fn register_account(
+    sql: &store::SqlStore,
+    scope: &identity::AccountScope,
+    account: &ProviderAccount,
+) -> Result<String, Error> {
+    let record = sql.register_provider_account(account_registration(scope, account)?).await?;
+    Ok(record.id.as_str().to_string())
+}
+
+fn unregistered_connections(state: &ProviderConnections) -> Vec<Arc<Connection>> {
+    state
+        .connections
+        .iter()
+        .filter(|(connection_id, _)| !state.account_ids.contains_key(*connection_id))
+        .map(|(_, connection)| Arc::clone(connection))
+        .collect()
+}
+
+fn is_current_connection(state: &ProviderConnections, connection: &Arc<Connection>) -> bool {
+    state
+        .connections
+        .get(&connection.account.connection_id)
+        .is_some_and(|current| Arc::ptr_eq(current, connection))
+}
+
+fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error: &Error) {
+    state.connections.remove(connection_id);
+    state.account_ids.remove(connection_id);
+    state.unavailable.retain(|entry| entry.connection_id != connection_id);
+    state.unavailable.push(ProviderAccountUnavailable {
+        connection_id: connection_id.to_owned(),
+        detail: error.to_string(),
+        can_disconnect: true,
+    });
+    state.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+}
+
+fn record_registration(
+    state: &mut ProviderConnections,
+    connection: &Arc<Connection>,
+    outcome: &Result<String, Error>,
+) {
+    if !is_current_connection(state, connection) {
+        return;
+    }
+    let connection_id = &connection.account.connection_id;
+    match outcome {
+        Ok(provider_account_id) => {
+            state.account_ids.insert(connection_id.clone(), provider_account_id.clone());
+        }
+        Err(error) => mark_unavailable(state, connection_id, error),
+    }
+}
+
+async fn retire_previous_session(
+    state: &ProviderConnections,
+    connection_id: &str,
+) -> Result<bool, Error> {
+    match state.connections.get(connection_id).and_then(|previous| previous.session.as_ref()) {
+        Some(session) => {
+            session.retire().await?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn record_failed_save(
+    state: &mut ProviderConnections,
+    connection_id: &str,
+    retired_previous: bool,
+    error: &Error,
+) {
+    if retired_previous {
+        mark_unavailable(state, connection_id, error);
+    }
 }
 
 pub struct ProfileMetadataSink {
@@ -295,18 +409,23 @@ fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter>, E
 
 pub struct ProviderService {
     database: Arc<store::StoreHandle>,
+    sql: Arc<store::SqlStore>,
     credentials: Arc<dyn ApiCredentialStore>,
     sessions: Arc<SessionDependencies>,
     state: tokio::sync::Mutex<ProviderConnections>,
 }
 
 impl ProviderService {
-    pub fn new(database: Arc<store::StoreHandle>) -> Result<Self, Error> {
-        Self::deferred_with_credentials(database, Arc::new(OsApiCredentialStore))
+    pub fn new(
+        database: Arc<store::StoreHandle>,
+        sql: Arc<store::SqlStore>,
+    ) -> Result<Self, Error> {
+        Self::deferred_with_credentials(database, sql, Arc::new(OsApiCredentialStore))
     }
 
     fn deferred_with_credentials(
         database: Arc<store::StoreHandle>,
+        sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -318,10 +437,12 @@ impl ProviderService {
         });
         Ok(Self {
             database,
+            sql,
             credentials,
             sessions,
             state: tokio::sync::Mutex::new(ProviderConnections {
                 connections: HashMap::new(),
+                account_ids: HashMap::new(),
                 unavailable: Vec::new(),
             }),
         })
@@ -329,13 +450,15 @@ impl ProviderService {
 
     pub fn with_credentials(
         database: Arc<store::StoreHandle>,
+        sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
-        Self::with_stores(database, credentials, Arc::new(OsOAuthCredentialStore))
+        Self::with_stores(database, sql, credentials, Arc::new(OsOAuthCredentialStore))
     }
 
     pub fn with_stores(
         database: Arc<store::StoreHandle>,
+        sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
     ) -> Result<Self, Error> {
@@ -348,25 +471,49 @@ impl ProviderService {
         });
         let restored =
             restore_connections(&database, credentials.as_ref(), &sessions, &HashMap::new())?;
-        Ok(Self { database, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
+        Ok(Self { database, sql, credentials, sessions, state: tokio::sync::Mutex::new(restored) })
     }
 
-    pub async fn accounts(&self) -> ProviderAccountListing {
-        account_listing(&*self.state.lock().await)
+    pub async fn accounts(&self) -> Result<ProviderAccountListing, Error> {
+        loop {
+            let pending = {
+                let state = self.state.lock().await;
+                let pending = unregistered_connections(&state);
+                if pending.is_empty() {
+                    return account_listing(&state);
+                }
+                pending
+            };
+            let mut outcomes = Vec::with_capacity(pending.len());
+            for connection in pending {
+                let outcome =
+                    register_account(&self.sql, connection.adapter.scope(), &connection.account)
+                        .await;
+                outcomes.push((connection, outcome));
+            }
+            let mut state = self.state.lock().await;
+            for (connection, outcome) in &outcomes {
+                record_registration(&mut state, connection, outcome);
+            }
+        }
     }
 
     pub async fn restore(&self) -> Result<ProviderAccountListing, Error> {
-        let mut state = self.state.lock().await;
-        let existing = state.connections.clone();
-        let database = Arc::clone(&self.database);
-        let credentials = Arc::clone(&self.credentials);
-        let sessions = Arc::clone(&self.sessions);
-        *state = tokio::task::spawn_blocking(move || {
-            restore_connections(&database, credentials.as_ref(), &sessions, &existing)
-        })
-        .await
-        .map_err(|_| invalid("Provider restoration task failed"))??;
-        Ok(account_listing(&state))
+        {
+            let mut state = self.state.lock().await;
+            let existing = state.connections.clone();
+            let database = Arc::clone(&self.database);
+            let credentials = Arc::clone(&self.credentials);
+            let sessions = Arc::clone(&self.sessions);
+            let mut restored = tokio::task::spawn_blocking(move || {
+                restore_connections(&database, credentials.as_ref(), &sessions, &existing)
+            })
+            .await
+            .map_err(|_| invalid("Provider restoration task failed"))??;
+            restored.account_ids = retained_account_ids(&state, &restored);
+            *state = restored;
+        }
+        self.accounts().await
     }
 
     pub(crate) async fn connection(&self, id: &str) -> Result<Arc<Connection>, Error> {
@@ -408,24 +555,10 @@ impl ProviderService {
             .get(id)
             .cloned()
             .ok_or_else(|| invalid("Provider account is not connected"))?;
-        let scope = connection.adapter.scope();
-        let provider_kind = match scope.instance().kind() {
-            identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
-            identity::ProviderKind::GitLab => store::StoredProviderKind::GitLab,
-        };
-        let deployment = match scope.instance().deployment() {
-            identity::Deployment::Cloud => store::StoredDeployment::Cloud,
-            identity::Deployment::SelfHosted => store::StoredDeployment::SelfHosted,
-        };
-        Ok(ConnectedAccountIdentity {
-            provider_kind,
-            deployment,
-            host: crate::pull_request_commands::account_git_host(scope)?,
-            remote_account_id: scope.account().as_str().to_string(),
-        })
+        scope_identity(connection.adapter.scope())
     }
 
-    async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccount, Error> {
+    async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccountView, Error> {
         let kind = match request.kind {
             ProviderKind::GitHub => identity::ProviderKind::GitHub,
             ProviderKind::GitLab => identity::ProviderKind::GitLab,
@@ -493,42 +626,52 @@ impl ProviderService {
             verified: tokio::sync::Mutex::new(true),
             session: None,
         });
-        let mut state = self.state.lock().await;
-        if state.connections.len() >= MAX_CONNECTIONS
-            && !state.connections.contains_key(&account.connection_id)
         {
-            return Err(invalid("Provider account limit reached"));
-        }
-        if let Some(previous) = state.connections.remove(&account.connection_id) {
-            if let Some(session) = &previous.session {
-                session.retire().await?;
+            let mut state = self.state.lock().await;
+            if state.connections.len() >= MAX_CONNECTIONS
+                && !state.connections.contains_key(&account.connection_id)
+            {
+                return Err(invalid("Provider account limit reached"));
             }
+            let retired_previous = retire_previous_session(&state, &account.connection_id).await?;
+            let persist = Arc::clone(&connection);
+            let database = Arc::clone(&self.database);
+            let credentials = Arc::clone(&self.credentials);
+            let oauth_credentials = Arc::clone(&self.sessions.oauth_credentials);
+            let saved = tokio::task::spawn_blocking(move || {
+                persist_pat_profile_with_credential(
+                    &database,
+                    &profile,
+                    oauth_credentials.as_ref(),
+                    || persist.adapter.save(credentials.as_ref()),
+                )
+            })
+            .await
+            .map_err(|_| {
+                invalid("Provider credential task failed; reconnect to inspect saved state")
+            })
+            .and_then(|saved| saved);
+            if let Err(error) = saved {
+                record_failed_save(&mut state, &account.connection_id, retired_previous, &error);
+                return Err(error);
+            }
+            install_connection(&mut state, Arc::clone(&connection));
         }
-        let persist = Arc::clone(&connection);
-        let database = Arc::clone(&self.database);
-        let credentials = Arc::clone(&self.credentials);
-        let oauth_credentials = Arc::clone(&self.sessions.oauth_credentials);
-        tokio::task::spawn_blocking(move || {
-            persist_pat_profile_with_credential(
-                &database,
-                &profile,
-                oauth_credentials.as_ref(),
-                || persist.adapter.save(credentials.as_ref()),
-            )
-        })
-        .await
-        .map_err(|_| {
-            invalid("Provider credential task failed; reconnect to inspect saved state")
-        })??;
-        state.unavailable.retain(|entry| entry.connection_id != account.connection_id);
-        state.connections.insert(account.connection_id.clone(), connection);
-        Ok(account)
+        let provider_account_id = self.register_connection(&connection).await?;
+        Ok(ProviderAccountView::new(account, provider_account_id))
+    }
+
+    async fn register_connection(&self, connection: &Arc<Connection>) -> Result<String, Error> {
+        let outcome =
+            register_account(&self.sql, connection.adapter.scope(), &connection.account).await;
+        record_registration(&mut *self.state.lock().await, connection, &outcome);
+        outcome
     }
 
     pub async fn connect_oauth(
         &self,
         completion: SignInCompletion,
-    ) -> Result<ProviderAccount, Error> {
+    ) -> Result<ProviderAccountView, Error> {
         let kind = completion.kind;
         let api = InstanceOrigin::parse(api_origin(kind))?;
         let web = InstanceOrigin::parse(web_origin(kind))?;
@@ -603,35 +746,40 @@ impl ProviderService {
             verified: tokio::sync::Mutex::new(true),
             session: Some(session),
         });
-        let mut state = self.state.lock().await;
-        if state.connections.len() >= MAX_CONNECTIONS
-            && !state.connections.contains_key(&account.connection_id)
-        {
-            return Err(invalid("Provider account limit reached"));
-        }
-        store::preflight_provider_profile(&self.database, &profile)?;
-        let publication = completion.publication.acquire().await?;
-        if let Some(previous) = state.connections.remove(&account.connection_id) {
-            if let Some(session) = &previous.session {
-                session.retire().await?;
+        let publication = {
+            let mut state = self.state.lock().await;
+            if state.connections.len() >= MAX_CONNECTIONS
+                && !state.connections.contains_key(&account.connection_id)
+            {
+                return Err(invalid("Provider account limit reached"));
             }
-        }
-        let database = Arc::clone(&self.database);
-        let credentials = Arc::clone(&self.sessions.oauth_credentials);
-        let envelope = prepared.envelope;
-        tokio::task::spawn_blocking(move || {
-            persist_profile_with_credential(&database, &profile, || {
-                credentials.save(&scope, &envelope)
+            store::preflight_provider_profile(&self.database, &profile)?;
+            let publication = completion.publication.acquire().await?;
+            let retired_previous = retire_previous_session(&state, &account.connection_id).await?;
+            let database = Arc::clone(&self.database);
+            let credentials = Arc::clone(&self.sessions.oauth_credentials);
+            let envelope = prepared.envelope;
+            let saved = tokio::task::spawn_blocking(move || {
+                persist_profile_with_credential(&database, &profile, || {
+                    credentials.save(&scope, &envelope)
+                })
             })
-        })
-        .await
-        .map_err(|_| {
-            invalid("Provider credential task failed; reconnect to inspect saved state")
-        })??;
-        state.unavailable.retain(|entry| entry.connection_id != account.connection_id);
-        state.connections.insert(account.connection_id.clone(), connection);
-        publication.complete(account.clone()).await;
-        Ok(account)
+            .await
+            .map_err(|_| {
+                invalid("Provider credential task failed; reconnect to inspect saved state")
+            })
+            .and_then(|saved| saved);
+            if let Err(error) = saved {
+                record_failed_save(&mut state, &account.connection_id, retired_previous, &error);
+                return Err(error);
+            }
+            install_connection(&mut state, Arc::clone(&connection));
+            publication
+        };
+        let provider_account_id = self.register_connection(&connection).await?;
+        let view = ProviderAccountView::new(account, provider_account_id);
+        publication.complete(view.clone()).await;
+        Ok(view)
     }
 
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
@@ -640,6 +788,7 @@ impl ProviderService {
             if let Some(session) = &connection.session {
                 if let Err(error) = session.disconnect().await {
                     state.connections.remove(id);
+                    state.account_ids.remove(id);
                     state.unavailable.retain(|entry| entry.connection_id != id);
                     state.unavailable.push(ProviderAccountUnavailable {
                         connection_id: id.to_owned(),
@@ -673,6 +822,7 @@ impl ProviderService {
         .await
         .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
         state.connections.remove(id);
+        state.account_ids.remove(id);
         state.unavailable.retain(|entry| entry.connection_id != id);
         if let Err(error) = result {
             state.unavailable.push(ProviderAccountUnavailable {
@@ -726,11 +876,50 @@ fn persist_profile_with_credential(
     })
 }
 
-fn account_listing(state: &ProviderConnections) -> ProviderAccountListing {
-    let mut accounts: Vec<_> =
-        state.connections.values().map(|connection| connection.account.clone()).collect();
+fn retained_account_ids(
+    previous: &ProviderConnections,
+    restored: &ProviderConnections,
+) -> HashMap<String, String> {
+    previous
+        .account_ids
+        .iter()
+        .filter(|(connection_id, _)| {
+            match (
+                restored.connections.get(*connection_id),
+                previous.connections.get(*connection_id),
+            ) {
+                (Some(current), Some(earlier)) => Arc::ptr_eq(current, earlier),
+                _ => false,
+            }
+        })
+        .map(|(connection_id, provider_account_id)| {
+            (connection_id.clone(), provider_account_id.clone())
+        })
+        .collect()
+}
+
+fn install_connection(state: &mut ProviderConnections, connection: Arc<Connection>) {
+    let connection_id = connection.account.connection_id.clone();
+    state.unavailable.retain(|entry| entry.connection_id != connection_id);
+    state.account_ids.remove(&connection_id);
+    state.connections.insert(connection_id, connection);
+}
+
+fn account_listing(state: &ProviderConnections) -> Result<ProviderAccountListing, Error> {
+    let mut accounts = state
+        .connections
+        .values()
+        .map(|connection| {
+            let provider_account_id = state
+                .account_ids
+                .get(&connection.account.connection_id)
+                .cloned()
+                .ok_or_else(|| invalid(ACCOUNT_NOT_REGISTERED))?;
+            Ok(ProviderAccountView::new(connection.account.clone(), provider_account_id))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     accounts.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
-    ProviderAccountListing { accounts, unavailable: state.unavailable.clone() }
+    Ok(ProviderAccountListing { accounts, unavailable: state.unavailable.clone() })
 }
 
 fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
@@ -832,6 +1021,7 @@ fn restore_connections(
     let loaded = store::list_provider_profiles(database)?;
     let mut state = ProviderConnections {
         connections: HashMap::new(),
+        account_ids: HashMap::new(),
         unavailable: loaded
             .unavailable
             .into_iter()
@@ -868,7 +1058,7 @@ fn restore_connections(
 pub async fn connect_provider(
     state: State<'_, Arc<ProviderService>>,
     request: ProviderConnectRequest,
-) -> Result<ProviderAccount, IpcError> {
+) -> Result<ProviderAccountView, IpcError> {
     state.connect(request).await.map_err(IpcError::from)
 }
 

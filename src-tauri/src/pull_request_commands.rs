@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use providers::contract::{
     capability::Capability,
-    credential_owner::CredentialOwner,
     identity,
     sync::{PullRequestSyncCursor, PullRequestSyncPage},
     time::{Clock, SystemClock},
@@ -20,7 +19,9 @@ use shared_types::pull_request_ipc::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::provider_commands::{connected_login, repository_identity, Connection, ProviderService};
+use crate::provider_commands::{
+    account_registration, repository_identity, Connection, ProviderService,
+};
 use crate::pull_request_sync::{self, PullRequestPageSource};
 
 const _: () =
@@ -123,28 +124,14 @@ pub(crate) async fn resolve_scope(
     connection: &Connection,
     repository: &ProviderRepository,
 ) -> Result<store::PullRequestSyncScope, Error> {
-    let scope = connection.adapter.scope();
-    let provider_kind = match scope.instance().kind() {
-        identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
-        identity::ProviderKind::GitLab => store::StoredProviderKind::GitLab,
-    };
-    let deployment = match scope.instance().deployment() {
-        identity::Deployment::Cloud => store::StoredDeployment::Cloud,
-        identity::Deployment::SelfHosted => store::StoredDeployment::SelfHosted,
-    };
-    let host = account_git_host(scope)?;
-    let remote_account_id = scope.account().as_str().to_string();
-    let credential_owner = CredentialOwner::for_api(scope);
-    let reference_str = credential_owner.reference()?;
-    let credential_reference = store::CredentialReference::parse(&reference_str)?;
-
+    let account = account_registration(connection.adapter.scope(), &connection.account)?;
     let registration = store::PullRequestCacheRegistration {
-        provider_kind,
-        deployment,
-        host,
-        remote_account_id,
-        credential_reference,
-        login: connected_login(&connection.account),
+        provider_kind: account.provider_kind,
+        deployment: account.deployment,
+        host: account.host,
+        remote_account_id: account.remote_account_id,
+        credential_reference: account.credential_reference,
+        login: account.login,
         remote_repository_id: repository.remote_id.clone(),
         display_name: repository.full_path.clone(),
         full_path: repository.full_path.clone(),

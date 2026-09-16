@@ -28,7 +28,7 @@ specta = { workspace = true }
 specta-typescript = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }

@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use reqwest::header::HeaderMap;
 use reqwest::{Method, Request, StatusCode};
@@ -13,7 +14,8 @@ use crate::error::IpcErrorCode;
 use crate::review_draft_commands::{
     apply_review_draft_anchors, confirm_review_draft_submission_impl, delete_draft_comment_impl,
     discard_review_draft_impl, plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
-    save_review_draft_impl, submit_review_draft_impl, AnchorReconciliationPlan,
+    save_review_draft_impl, submit_review_draft_impl, submit_review_draft_within,
+    AnchorReconciliationPlan,
 };
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{HttpResponse, ResponseFuture, TransportFault, TransportResult};
@@ -44,6 +46,10 @@ const TARGET_LINE: &str = "    let three = 3;";
 const UNCHANGED_PATH: &str = "unchanged.txt";
 const MOVED_PATH: &str = "moved.txt";
 const DELETED_PATH: &str = "deleted.txt";
+const HUNG_SUBMIT_TIMEOUT: Duration = Duration::from_millis(50);
+const HUNG_SUBMIT_TEST_CEILING: Duration = Duration::from_secs(10);
+const GENEROUS_SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
+const NO_RETRY_OBSERVATION_WINDOW: Duration = Duration::from_millis(200);
 
 struct TestClock(AtomicI64);
 
@@ -75,6 +81,31 @@ impl HttpTransport for ScriptedTransport {
         Box::pin(async move {
             self.requests.lock().unwrap().push(request);
             self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+struct HangingTransport {
+    replies: Mutex<VecDeque<Option<TransportResult>>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl HangingTransport {
+    fn new(replies: Vec<Option<TransportResult>>) -> Arc<Self> {
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+}
+
+impl HttpTransport for HangingTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            let reply =
+                self.replies.lock().unwrap().pop_front().expect("unexpected provider request");
+            match reply {
+                Some(result) => result,
+                None => std::future::pending::<TransportResult>().await,
+            }
         })
     }
 }
@@ -131,7 +162,10 @@ fn gitlab_scope() -> identity::AccountScope {
     identity::AccountScope::new(instance, identity::AccountId::new("12345").unwrap())
 }
 
-fn fixture_client(scope: &identity::AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
+fn fixture_client<T: HttpTransport + 'static>(
+    scope: &identity::AccountScope,
+    transport: Arc<T>,
+) -> ApiClient {
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
@@ -1064,4 +1098,139 @@ fn a_review_anchor_rejection_maps_to_its_own_ipc_code() {
     };
     let mapped = IpcError::from(&error);
     assert_eq!(mapped.code, IpcErrorCode::ReviewAnchorRejected);
+}
+
+async fn stored_state(sql: &SqlStore, draft_id: &str) -> store::ReviewDraftState {
+    sql.find_review_draft(RecordId::parse(draft_id).unwrap()).await.unwrap().unwrap().state
+}
+
+fn hung_submission_replies() -> Vec<Option<TransportResult>> {
+    vec![Some(response(github_repository())), Some(response(github_pull())), None]
+}
+
+// NGG-348: a provider call that never answers must not pin the draft in
+// Submitting for the session; it lands Unconfirmed and stays recoverable.
+#[tokio::test]
+async fn a_provider_submission_that_never_answers_lands_unconfirmed_and_can_be_recovered() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let mut replies = hung_submission_replies();
+    replies.extend(hung_submission_replies());
+    let transport = HangingTransport::new(replies);
+    let adapter =
+        Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let request = || SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+
+    let receipt = tokio::time::timeout(
+        HUNG_SUBMIT_TEST_CEILING,
+        submit_review_draft_within(
+            &sql,
+            &service,
+            &TestClock::new(BASE_TIMESTAMP),
+            request(),
+            HUNG_SUBMIT_TIMEOUT,
+        ),
+    )
+    .await
+    .expect("the injected provider timeout must end the submission")
+    .unwrap();
+    assert!(!receipt.confirmed);
+    assert!(receipt.receipt_id.is_none());
+    assert_eq!(stored_state(&sql, &returned.id).await, store::ReviewDraftState::Unconfirmed);
+
+    let attempted = transport.requests.lock().unwrap().len();
+    assert_eq!(attempted, EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS);
+    tokio::time::sleep(NO_RETRY_OBSERVATION_WINDOW).await;
+    assert_eq!(transport.requests.lock().unwrap().len(), attempted);
+    let posts = transport
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.method() == Method::POST)
+        .count();
+    assert_eq!(posts, 1);
+
+    reopen_unconfirmed_review_draft_impl(
+        &sql,
+        returned.id.clone(),
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_state(&sql, &returned.id).await, store::ReviewDraftState::Drafting);
+
+    let second = tokio::time::timeout(
+        HUNG_SUBMIT_TEST_CEILING,
+        submit_review_draft_within(
+            &sql,
+            &service,
+            &TestClock::new(BASE_TIMESTAMP),
+            request(),
+            HUNG_SUBMIT_TIMEOUT,
+        ),
+    )
+    .await
+    .expect("the injected provider timeout must end the second submission")
+    .unwrap();
+    assert!(!second.confirmed);
+    assert_eq!(stored_state(&sql, &returned.id).await, store::ReviewDraftState::Unconfirmed);
+
+    confirm_review_draft_submission_impl(
+        &sql,
+        returned.id.clone(),
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_state(&sql, &returned.id).await, store::ReviewDraftState::Submitted);
+}
+
+#[tokio::test]
+async fn a_provider_submission_answering_within_the_timeout_is_submitted() {
+    let (_directory, sql, ids) = seeded_store().await;
+    let draft_id = fresh_id();
+    let sent = draft_dto(&draft_id, &ids, HEAD, ReviewDraftVerdictDto::Approved, Vec::new());
+    let returned = save_review_draft_impl(&sql, sent).await.unwrap();
+
+    let scope = github_scope();
+    let transport = HangingTransport::new(vec![
+        Some(response(github_repository())),
+        Some(response(github_pull())),
+        Some(response(github_review())),
+    ]);
+    let adapter =
+        Adapter::GitHub(GithubAdapter::new(fixture_client(&scope, transport.clone())).unwrap());
+    let (_provider_dir, service) =
+        service_with_connection(&scope, adapter, ProviderKind::GitHub, ProviderDeployment::Cloud)
+            .await;
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: returned.id.clone(),
+        repository: provider_repository(scope.id()),
+        number: 7,
+    };
+    let receipt = submit_review_draft_within(
+        &sql,
+        &service,
+        &TestClock::new(BASE_TIMESTAMP),
+        request,
+        GENEROUS_SUBMIT_TIMEOUT,
+    )
+    .await
+    .unwrap();
+    assert!(receipt.confirmed);
+    assert!(receipt.receipt_id.is_some());
+    assert_eq!(transport.requests.lock().unwrap().len(), EXPECTED_FIRST_SUBMIT_PROVIDER_CALLS);
+    assert_eq!(stored_state(&sql, &returned.id).await, store::ReviewDraftState::Submitted);
 }

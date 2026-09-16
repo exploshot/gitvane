@@ -1,8 +1,10 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
+use shared_types::provider::ProviderReviewReceipt;
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
     ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
@@ -35,6 +37,9 @@ const SUBMISSION_RECEIPT_LOST: &str =
     "provider accepted the submission but the confirmed state could not be persisted";
 const SUBMISSION_ROLLBACK_FAILED: &str =
     "provider submission failed and the rollback to drafting also failed";
+const SUBMISSION_TIMED_OUT: &str =
+    "the provider did not answer the submission in time; check the change request before reopening";
+const SUBMIT_REVIEW_PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
     match request.side {
@@ -295,6 +300,17 @@ pub async fn submit_review_draft_impl(
     clock: &dyn Clock,
     request: SubmitReviewDraftRequest,
 ) -> Result<SubmitReviewDraftReceipt, IpcError> {
+    submit_review_draft_within(store, provider, clock, request, SUBMIT_REVIEW_PROVIDER_TIMEOUT)
+        .await
+}
+
+pub async fn submit_review_draft_within(
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+    provider_timeout: Duration,
+) -> Result<SubmitReviewDraftReceipt, IpcError> {
     let draft_id = store::RecordId::parse(&request.review_draft_id).map_err(IpcError::from)?;
     let draft =
         store.find_review_draft(draft_id.clone()).await.map_err(IpcError::from)?.ok_or_else(
@@ -326,49 +342,31 @@ pub async fn submit_review_draft_impl(
         });
     }
 
-    match submit_review_to_provider(
-        provider,
-        request.repository,
-        request.number,
-        draft.head_oid.as_str().to_string(),
-        verdict,
-        draft.body,
-        comments,
+    let submission = tokio::time::timeout(
+        provider_timeout,
+        submit_review_to_provider(
+            provider,
+            request.repository,
+            request.number,
+            draft.head_oid.as_str().to_string(),
+            verdict,
+            draft.body,
+            comments,
+        ),
     )
-    .await
-    {
-        Ok(receipt) => {
-            // NGG-343: an unconfirmed write may or may not have landed on
-            // the provider, so it lands in a terminal state that autosave
-            // cannot revive into a re-submittable Drafting row.
-            let landed = if receipt.confirmed {
-                store::ReviewDraftState::Submitted
-            } else {
-                store::ReviewDraftState::Unconfirmed
+    .await;
+
+    match submission {
+        Ok(Ok(receipt)) => land_provider_receipt(store, clock, draft_id, receipt).await,
+        Err(elapsed) => {
+            let receipt = ProviderReviewReceipt {
+                confirmed: false,
+                receipt_id: None,
+                detail: format!("{SUBMISSION_TIMED_OUT}: {elapsed}"),
             };
-            match store
-                .transition_review_draft_state(
-                    draft_id,
-                    store::ReviewDraftState::Submitting,
-                    landed,
-                    clock.unix_seconds()?,
-                )
-                .await
-            {
-                Ok(()) => Ok(SubmitReviewDraftReceipt {
-                    confirmed: receipt.confirmed,
-                    receipt_id: receipt.receipt_id,
-                    detail: receipt.detail,
-                }),
-                Err(store_error) => Err(IpcError::from(Error::Validation {
-                    reason: format!(
-                        "{SUBMISSION_RECEIPT_LOST}: receipt_id={:?} confirmed={} detail={:?} store_error={store_error}",
-                        receipt.receipt_id, receipt.confirmed, receipt.detail
-                    ),
-                })),
-            }
+            land_provider_receipt(store, clock, draft_id, receipt).await
         }
-        Err(err) => {
+        Ok(Err(err)) => {
             match store
                 .transition_review_draft_state(
                     draft_id,
@@ -386,6 +384,43 @@ pub async fn submit_review_draft_impl(
                 })),
             }
         }
+    }
+}
+
+async fn land_provider_receipt(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    draft_id: store::RecordId,
+    receipt: ProviderReviewReceipt,
+) -> Result<SubmitReviewDraftReceipt, IpcError> {
+    // NGG-343: an unconfirmed write may or may not have landed on
+    // the provider, so it lands in a terminal state that autosave
+    // cannot revive into a re-submittable Drafting row.
+    let landed = if receipt.confirmed {
+        store::ReviewDraftState::Submitted
+    } else {
+        store::ReviewDraftState::Unconfirmed
+    };
+    match store
+        .transition_review_draft_state(
+            draft_id,
+            store::ReviewDraftState::Submitting,
+            landed,
+            clock.unix_seconds()?,
+        )
+        .await
+    {
+        Ok(()) => Ok(SubmitReviewDraftReceipt {
+            confirmed: receipt.confirmed,
+            receipt_id: receipt.receipt_id,
+            detail: receipt.detail,
+        }),
+        Err(store_error) => Err(IpcError::from(Error::Validation {
+            reason: format!(
+                "{SUBMISSION_RECEIPT_LOST}: receipt_id={:?} confirmed={} detail={:?} store_error={store_error}",
+                receipt.receipt_id, receipt.confirmed, receipt.detail
+            ),
+        })),
     }
 }
 

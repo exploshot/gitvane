@@ -7,9 +7,9 @@ use diesel_migrations::MigrationHarness;
 use store::{sql_database_path, MIGRATIONS};
 
 use crate::sql_support::{
-    insert_provider_repository_before_full_path, provider_account, provider_repository, repository,
-    revert_through, scratch, seeded_id, worktree, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED,
-    PROVIDER_REPOSITORY_ID_SEED,
+    insert_provider_account_before_login, insert_provider_repository_before_full_path,
+    provider_account, provider_repository, repository, revert_through, scratch, seeded_id,
+    worktree, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
 };
 
 const SECOND_REPOSITORY_SEED: &str = "ee";
@@ -127,8 +127,15 @@ fn seed_base_entities(connection: &mut SqliteConnection) {
         .expect("provider repository");
 }
 
-fn seed_base_entities_before_full_path(connection: &mut SqliteConnection) {
-    seed_entities_without_provider_repository(connection);
+fn seed_entities_without_provider_repository_before_login(connection: &mut SqliteConnection) {
+    store::upsert_repository(connection, &repository()).expect("repository");
+    store::upsert_worktree(connection, &worktree()).expect("worktree");
+    insert_provider_account_before_login(connection, &provider_account())
+        .expect("provider account");
+}
+
+fn seed_base_entities_before_full_path_and_login(connection: &mut SqliteConnection) {
+    seed_entities_without_provider_repository_before_login(connection);
     insert_provider_repository_before_full_path(connection, &provider_repository())
         .expect("provider repository");
 }
@@ -265,7 +272,7 @@ fn the_upgraded_table_preserves_every_pre_existing_sync_state_row() {
     connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     revert_to_migration_two_schema(&mut connection);
 
-    seed_base_entities_before_full_path(&mut connection);
+    seed_base_entities_before_full_path_and_login(&mut connection);
     seed_second_provider_repository_before_full_path(&mut connection);
 
     let first_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str().to_owned();
@@ -338,7 +345,7 @@ fn the_upgrade_rewrites_the_retired_interrupted_label() {
     connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     revert_to_migration_two_schema(&mut connection);
 
-    seed_base_entities_before_full_path(&mut connection);
+    seed_base_entities_before_full_path_and_login(&mut connection);
 
     let repo_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str().to_owned();
 
@@ -508,7 +515,7 @@ fn the_downgraded_table_matches_the_migration_two_schema() {
     assert!(ddl_row.sql.contains(EXPECTED_MIGRATION_2_CHECK_LAST_COMPLETE));
     assert!(ddl_row.sql.contains(EXPECTED_MIGRATION_2_CHECK_FAILURE));
 
-    seed_base_entities_before_full_path(&mut connection);
+    seed_base_entities_before_full_path_and_login(&mut connection);
 
     let repo_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str().to_owned();
 

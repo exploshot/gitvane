@@ -1080,6 +1080,7 @@ fn fixture_gitlab_mr_node() -> serde_json::Value {
         },
         "author": { "username": "developer" },
         "labels": ["feature"],
+        "reviewers": serde_json::Value::Null,
         "created_at": "2026-09-06T12:00:00Z",
         "updated_at": "2026-09-06T12:00:00Z",
     })
@@ -1101,6 +1102,7 @@ fn fixture_gitlab_mr_node_merged() -> serde_json::Value {
         },
         "author": { "username": "developer" },
         "labels": ["feature"],
+        "reviewers": serde_json::Value::Null,
         "created_at": "2026-09-06T12:00:00Z",
         "updated_at": "2026-09-06T12:00:00Z",
     })

@@ -16,11 +16,11 @@ use store::{
 };
 
 use crate::sql_support::{
-    created_table_names, draft_comment, insert_provider_repository_before_full_path, open_in,
-    provider_account, provider_repository, repository, revert_through, review_draft, scratch,
-    seed_chain, seeded_id, seeded_oid, user_table_names, worktree, BASE_TIMESTAMP,
-    DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
-    PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
+    created_table_names, draft_comment, insert_provider_account_before_login,
+    insert_provider_repository_before_full_path, open_in, provider_account, provider_repository,
+    repository, revert_through, review_draft, scratch, seed_chain, seeded_id, seeded_oid,
+    user_table_names, worktree, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED,
+    PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";
@@ -1079,7 +1079,8 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     let head = seeded_oid(FIRST_HEAD_SEED);
     store::upsert_repository(&mut connection, &repository()).expect("repository written");
     store::upsert_worktree(&mut connection, &worktree()).expect("worktree written");
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
+    insert_provider_account_before_login(&mut connection, &provider_account())
+        .expect("account written");
     insert_provider_repository_before_full_path(&mut connection, &provider_repository())
         .expect("provider repository written");
     diesel::sql_query(
@@ -1319,7 +1320,8 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     let head = seeded_oid(FIRST_HEAD_SEED);
     store::upsert_repository(&mut connection, &repository()).expect("repository written");
     store::upsert_worktree(&mut connection, &worktree()).expect("worktree written");
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
+    insert_provider_account_before_login(&mut connection, &provider_account())
+        .expect("account written");
     insert_provider_repository_before_full_path(&mut connection, &provider_repository())
         .expect("provider repository written");
 

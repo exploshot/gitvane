@@ -4,9 +4,10 @@ use diesel_migrations::MigrationHarness;
 use store::{RecordId, RepositoryProviderLinkOutcome};
 
 use crate::sql_support::{
-    insert_provider_repository_before_full_path, open_in, provider_account, provider_repository,
-    repository, revert_through, scratch, seeded_id, user_table_names, BASE_TIMESTAMP,
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, REPOSITORY_ID_SEED,
+    insert_provider_account_before_login, insert_provider_repository_before_full_path, open_in,
+    provider_account, provider_repository, repository, revert_through, scratch, seeded_id,
+    user_table_names, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    REPOSITORY_ID_SEED,
 };
 
 const REPOSITORY_PROVIDER_LINK_VERSION: &str = "00000000000010";
@@ -26,7 +27,7 @@ fn upgrading_past_the_repository_provider_link_migration_keeps_prior_rows() {
     );
 
     store::upsert_repository(&mut connection, &repository()).expect("seeded repository");
-    store::upsert_provider_account(&mut connection, &provider_account())
+    insert_provider_account_before_login(&mut connection, &provider_account())
         .expect("seeded provider account");
     insert_provider_repository_before_full_path(&mut connection, &provider_repository())
         .expect("seeded provider repository");

@@ -161,6 +161,27 @@ pub const PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH: &str =
     "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name) \
      VALUES ($1, $2, $3, $4)";
 
+// see NGG-339: seeds provider_account against the pre-migration-15 column list
+pub const PROVIDER_ACCOUNT_INSERT_BEFORE_LOGIN: &str = "INSERT INTO provider_account \
+     (id, provider_kind, deployment, host, remote_account_id, credential_reference) \
+     VALUES ($1, $2, $3, $4, $5, $6)";
+
+pub fn insert_provider_account_before_login(
+    connection: &mut SqliteConnection,
+    record: &ProviderAccountRecord,
+) -> diesel::QueryResult<usize> {
+    use diesel::prelude::*;
+
+    diesel::sql_query(PROVIDER_ACCOUNT_INSERT_BEFORE_LOGIN)
+        .bind::<diesel::sql_types::Text, _>(record.id.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.provider_kind.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.deployment.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.host.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.remote_account_id.as_str())
+        .bind::<diesel::sql_types::Text, _>(record.credential_reference.as_str())
+        .execute(connection)
+}
+
 pub fn insert_provider_repository_before_full_path(
     connection: &mut SqliteConnection,
     record: &ProviderRepositoryRecord,

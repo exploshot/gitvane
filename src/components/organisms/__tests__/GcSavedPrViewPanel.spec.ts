@@ -9,7 +9,9 @@ import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
   customView,
+  idsAfterMove,
   matchPreview,
+  ownedIdCount,
   ownedIdsOf,
   savedPrViewPage,
 } from '@/tests/support/savedPrViewFixtures'
@@ -76,8 +78,11 @@ describe('GcSavedPrViewPanel', () => {
 
   it('names every owned id when Alt+ArrowDown reorders a rejected preset', async () => {
     const { wrapper, store } = await mountPanel()
-    const owned = store.orderedIds
-    expect(owned).toHaveLength(6)
+    const owned = [...store.orderedIds]
+    expect(owned).toHaveLength(ownedIdCount(savedPrViewPage()))
+    const focused = store.entries[0]
+    expect(focused.kind).toBe('rejected')
+    expect(focused.id).toBe(owned[0])
 
     await wrapper.get('[data-ui="saved-pr-views.list"]').trigger('keydown', { key: 'ArrowDown', altKey: true })
     await flushPromises()
@@ -86,20 +91,23 @@ describe('GcSavedPrViewPanel', () => {
     const [, sent] = mockCommands.reorderSavedPrViews.mock.calls[0]
     expect(sent).toHaveLength(owned.length)
     expect(new Set(sent)).toEqual(new Set(owned))
-    expect(sent).toEqual(['preset-1', 'preset-0', 'preset-2', 'preset-3', 'custom-1', 'custom-2'])
+    expect(sent).toEqual(idsAfterMove(owned, focused.id, 1))
   })
 
   it('names every owned id when the move-down button reorders a row', async () => {
     const { wrapper, store } = await mountPanel()
-    const owned = store.orderedIds
-    expect(owned).toHaveLength(6)
+    const owned = [...store.orderedIds]
+    expect(owned).toHaveLength(ownedIdCount(savedPrViewPage()))
+    expect(owned.length).toBeGreaterThan(1)
 
     await wrapper.findAll('[data-ui="saved-pr-views.row.move-down"]').at(0)?.trigger('click')
     await flushPromises()
 
+    expect(mockCommands.reorderSavedPrViews).toHaveBeenCalledTimes(1)
     const [, sent] = mockCommands.reorderSavedPrViews.mock.calls[0]
     expect(sent).toHaveLength(owned.length)
     expect(new Set(sent)).toEqual(new Set(owned))
+    expect(sent).toEqual(idsAfterMove(owned, owned[0], 1))
   })
 
   it('moves the roving focus on ArrowDown without reordering', async () => {

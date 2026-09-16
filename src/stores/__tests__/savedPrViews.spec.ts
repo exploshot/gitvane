@@ -7,7 +7,9 @@ import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import {
   SAVED_PR_VIEW_ACCOUNT_ID,
   customView,
+  idsAfterMove,
   matchPreview,
+  ownedIdCount,
   ownedIdsOf,
   rejectedPreset,
   savedPrViewPage,
@@ -51,13 +53,14 @@ describe('savedPrViews store', () => {
   it('renders presets and custom rules as one set ordered by sortOrder', async () => {
     const page = savedPrViewPage()
     const owned = ownedIdsOf(page)
-    expect(owned).toHaveLength(6)
+    expect(owned).toHaveLength(ownedIdCount(page))
+    expect(owned.length).toBeGreaterThan(1)
 
     const store = await loadedStore()
 
     expect(store.loadState).toBe('ready')
     expect(store.entries).toHaveLength(owned.length)
-    expect(store.orderedIds).toEqual(['preset-0', 'preset-1', 'preset-2', 'preset-3', 'custom-1', 'custom-2'])
+    expect(store.orderedIds).toEqual(['preset-0', 'preset-1', 'preset-2', 'custom-1', 'custom-2'])
     expect(store.entries.filter(entry => entry.kind === 'rejected')).toHaveLength(page.rejected.length)
     expect(store.entries.filter(entry => entry.kind === 'evaluable')).toHaveLength(page.views.length)
   })
@@ -77,14 +80,15 @@ describe('savedPrViews store', () => {
     expect(rejected.kind).toBe('rejected')
     expect(rejected.id).toBe('preset-1')
     if (rejected.kind === 'rejected') {
-      expect(rejected.rejection.reason).toEqual({ kind: 'unsupportedPredicate', predicate: 'review_requested' })
+      expect(rejected.rejection.reason).toEqual({ kind: 'unsupportedPredicate', predicate: 'ci_status' })
     }
   })
 
   it('names every owned id, rejected rows included, when reordering', async () => {
     const store = await loadedStore()
-    const owned = store.orderedIds
-    expect(owned).toHaveLength(6)
+    const owned = [...store.orderedIds]
+    expect(owned).toHaveLength(ownedIdCount(savedPrViewPage()))
+    expect(owned.indexOf('custom-1')).toBeGreaterThan(0)
 
     const moved = await store.reorder('custom-1', -1)
     await flushPromises()
@@ -95,7 +99,8 @@ describe('savedPrViews store', () => {
     expect(accountId).toBe(SAVED_PR_VIEW_ACCOUNT_ID)
     expect(sent).toHaveLength(owned.length)
     expect(new Set(sent)).toEqual(new Set(owned))
-    expect(sent).toEqual(['preset-0', 'preset-1', 'preset-2', 'custom-1', 'preset-3', 'custom-2'])
+    expect(sent).toEqual(idsAfterMove(owned, 'custom-1', -1))
+    expect(sent).not.toEqual(owned)
   })
 
   it('refuses to reorder a truncated page rather than sending a partial order', async () => {

@@ -11,10 +11,9 @@ export const SAVED_PR_VIEW_LIST_LIMIT = 256
 export const SAVED_PR_VIEW_MATCH_LIMIT = 2000
 
 // see NGG-324: every seeded preset uses a predicate the schema cannot
-// evaluate, so a real first listing puts all four in `rejected`.
+// evaluate, so a real first listing puts all three in `rejected`.
 export const SAVED_PR_VIEW_PRESET_PREDICATES = [
   'assignee',
-  'review_requested',
   'ci_status',
   'is_stacked',
 ] as const
@@ -60,4 +59,18 @@ export function matchPreview(overrides: Partial<SavedPrViewMatchPreview> = {}): 
 
 export function ownedIdsOf(page: SavedPrViewPage): string[] {
   return [...page.views.map(view => view.id), ...page.rejected.map(rejection => rejection.id)]
+}
+
+export function ownedIdCount(page: SavedPrViewPage): number {
+  return page.views.length + page.rejected.length
+}
+
+export function idsAfterMove(ids: readonly string[], id: string, offset: number): string[] {
+  const from = ids.indexOf(id)
+  const to = from + offset
+  if (from < 0 || to < 0 || to >= ids.length) throw new Error(`cannot move ${id} by ${offset}`)
+  const reordered = [...ids]
+  reordered[from] = ids[to]
+  reordered[to] = id
+  return reordered
 }

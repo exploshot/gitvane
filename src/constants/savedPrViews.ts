@@ -42,9 +42,10 @@ export const SAVED_PR_VIEW_PILL_FOR_STATE: Readonly<Partial<Record<PrQueryState,
 
 // see NGG-324: the wire names an unsupported predicate by its stored key; an
 // unknown key is rendered generically rather than echoed into the UI.
-export const SAVED_PR_VIEW_PREDICATE_COPY: Readonly<Record<string, string>> = {
+export const SAVED_PR_VIEW_PREDICATE_COPY: Readonly<
+  Record<'assignee' | 'ci_status' | 'has_conflict' | 'is_stacked', string>
+> = {
   assignee: 'assignee',
-  review_requested: 'review requested',
   ci_status: 'CI status',
   has_conflict: 'conflict',
   is_stacked: 'stacked branches',

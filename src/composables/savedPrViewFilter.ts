@@ -91,7 +91,14 @@ export function savedPrViewQueryToDraft(filter: PrQuery): SavedPrViewDraftClause
   return draft
 }
 
+function isSupportedPredicateKey(
+  key: string,
+): key is keyof typeof SAVED_PR_VIEW_PREDICATE_COPY {
+  return Object.prototype.hasOwnProperty.call(SAVED_PR_VIEW_PREDICATE_COPY, key)
+}
+
 export function savedPrViewPredicateLabel(reason: SavedPrViewRejectionReason): string | null {
   if (reason.kind !== 'unsupportedPredicate') return null
-  return SAVED_PR_VIEW_PREDICATE_COPY[reason.predicate] ?? null
+  if (!isSupportedPredicateKey(reason.predicate)) return null
+  return SAVED_PR_VIEW_PREDICATE_COPY[reason.predicate]
 }

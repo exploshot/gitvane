@@ -5,12 +5,14 @@ import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
-import { useReviewTabsStore, REVIEW_TAB_COPY } from '@/stores/reviewTabs'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
+import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -149,9 +151,37 @@ describe('independent provider review tabs', () => {
     wrapper.unmount()
     const remounted = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     expect(remounted.getComponent(GcProviderReview).props('draft')).toBe('Do not persist this draft')
-    expect(remounted.text()).toContain(REVIEW_TAB_COPY.runtimeDraft)
+    expect(remounted.text()).toContain(REVIEW_DRAFT_COPY.unavailable)
     expect(JSON.stringify(sessionSnapshot())).not.toContain('Do not persist this draft')
     remounted.unmount()
+  })
+
+  it('shows the persisted-drafts notice once the tab resolves a durable draft record', async () => {
+    const reviews = useReviewTabsStore(), workspace = useWorkspaceStore(), drafts = useReviewDraftsStore()
+    const first = open()
+    await reviews.load(first)
+    drafts.records[first] = {
+      context: { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 7 },
+      localRepositoryId: 'local-repo-1',
+      repoPath: '/repo',
+      pullRequestId: 'pr-1',
+      draft: null,
+      syncState: 'unsynced',
+      error: null,
+      submitting: false,
+      submitError: null,
+      receipt: null,
+      persistedCommentIds: {},
+      saveGeneration: 0,
+    }
+    const pinia = getActivePinia()
+    if (!pinia) throw new Error('Pinia fixture missing')
+    workspace.activateTab(first)
+    const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain(REVIEW_DRAFT_COPY.persisted)
+    expect(wrapper.text()).not.toContain(REVIEW_DRAFT_COPY.unavailable)
+    wrapper.unmount()
   })
 
 })

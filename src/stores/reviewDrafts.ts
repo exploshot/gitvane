@@ -111,6 +111,13 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     timers: {} as Record<string, ReturnType<typeof setTimeout> | undefined>,
   }),
   actions: {
+    // see NGG-341/NGG-232: durable persistence needs both a resolved local
+    // repository and a resolved pull request record; either missing means
+    // this tab's drafts are session-only.
+    isDurable(id: string): boolean {
+      const record = this.records[id]
+      return record !== undefined && record.localRepositoryId !== null && record.pullRequestId !== null
+    },
     async register(id: string, context: WorkspaceReview): Promise<void> {
       this.records[id] = {
         context: { ...context },

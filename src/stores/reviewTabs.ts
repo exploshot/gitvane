@@ -20,10 +20,6 @@ export interface ReviewTabState {
 }
 export const REVIEW_TAB_COPY = {
   unavailable: 'This account is unavailable. Connect it from Pull requests, then retry this tab.',
-  // see NGG-232: NGG-341 blocks draft persistence today, so state that
-  // plainly instead of promising a capability this build cannot deliver.
-  runtimeDraft: 'The review verdict, summary and any inline comment drafts on this tab exist only in this '
-    + 'session. Nothing is saved to the provider until you submit, and everything is lost if you close the tab.',
   retry: 'Retry review',
   accounts: 'Manage accounts',
 }

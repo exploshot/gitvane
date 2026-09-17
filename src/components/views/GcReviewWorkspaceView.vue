@@ -6,17 +6,21 @@ import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore, REVIEW_TAB_COPY } from '@/stores/reviewTabs'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
 const reviews = useReviewTabsStore()
+const drafts = useReviewDraftsStore()
 const shell = useShellStore()
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const record = computed(() => tab.value === null ? null : reviews.records[tab.value.id] ?? null)
 const account = computed(() => providers.accounts.find(account => account.connectionId === tab.value?.review.connectionId))
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
+const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIEW_DRAFT_COPY.persisted : REVIEW_DRAFT_COPY.unavailable)
 const panel = ref<InstanceType<typeof GcProviderReview> | null>(null)
 function back(): void { shell.navigate({ view: 'pullRequests', surface: shell.repositorySurface }) }
 function load(): void { if (tab.value) void reviews.load(tab.value.id) }
@@ -30,7 +34,7 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
   <div class="review-workspace" v-if="tab && record">
     <GcWorkspaceToolbar><h1>{{ tab.label }}</h1><span v-if="record.detail" class="branches">{{ record.detail.request.sourceBranch }} → {{ record.detail.request.targetBranch }}</span><div class="actions"><GcButton @click="panel?.showSection('checks')">{{ PROVIDER_COPY.checks }}</GcButton><GcButton @click="panel?.showSection('comments')">{{ PROVIDER_COPY.comments }}</GcButton><GcButton @click="panel?.focusReview()">{{ PROVIDER_COPY.review }}</GcButton></div></GcWorkspaceToolbar>
     <div class="review-content">
-      <p class="draft-notice" role="note">{{ REVIEW_TAB_COPY.runtimeDraft }}</p>
+      <p class="draft-notice" role="note">{{ draftNotice }}</p>
       <GcCard v-if="!account || record.error" class="recovery" role="alert">
         <p>{{ !account ? REVIEW_TAB_COPY.unavailable : record.error }}</p>
         <GcButton @click="back">{{ REVIEW_TAB_COPY.accounts }}</GcButton>

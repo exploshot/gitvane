@@ -21,13 +21,9 @@ const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderRevie
 const drafts = useReviewDraftsStore()
 const commentGroups = computed(() => groupProviderComments(props.detail.comments.items))
 const finishReviewOpen = ref(false)
-// see NGG-232 C3/round3: needs localRepositoryId (NGG-341) AND pullRequestId
-// (absent on session-restore/global-search tabs) to ever save or submit via
-// ensureDraft; keep the legacy submit form visible until both resolve.
-const hasDraftRecord = computed(() => {
-  const record = drafts.records[props.id]
-  return record !== undefined && record.localRepositoryId !== null && record.pullRequestId !== null
-})
+// see NGG-232 C3/round3: keep the legacy submit form visible until
+// drafts.isDurable resolves (NGG-341/NGG-232).
+const hasDraftRecord = computed(() => drafts.isDurable(props.id))
 const pendingComments = computed<readonly PendingCommentSummary[]>(() => (
   drafts.records[props.id]?.draft?.comments.map((comment) => ({
     id: comment.id,

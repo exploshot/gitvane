@@ -125,4 +125,16 @@ pub enum StackRejection {
     StackNavigationPositionOutOfRange { branch_name: String, index: u32, count: u32 },
     #[error("stack navigation join for '{branch_name}' has no secondary parents")]
     StackNavigationJoinWithoutSecondaryParents { branch_name: String },
+    #[error("{command}: stack repository_identity '{actual}' does not match target '{expected}'")]
+    RepositoryIdentityMismatch { command: String, expected: String, actual: String },
+    #[error("{command}: stack '{stack_id}' already exists in the local store")]
+    StackAlreadyExists { command: String, stack_id: String },
+    #[error("stack '{stack_id}' has incomplete operations and cannot be changed")]
+    IncompleteOperationsBlockWrite { stack_id: String },
+    #[error("stack '{stack_id}' has incomplete operations and cannot be deleted")]
+    IncompleteOperationsBlockDelete { stack_id: String },
+    #[error("reparenting '{child_branch}' onto '{upstream_branch}' requires a valid branch name")]
+    ReparentTargetBranchInvalid { child_branch: String, upstream_branch: String },
+    #[error("reparenting '{child_branch}' onto '{upstream_branch}' requires an existing branch")]
+    ReparentTargetBranchNotFound { child_branch: String, upstream_branch: String },
 }

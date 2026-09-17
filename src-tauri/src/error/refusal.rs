@@ -72,6 +72,12 @@ pub enum IpcStackRefusal {
     StackNavigationBranchNameUnrenderable,
     StackNavigationPositionOutOfRange,
     StackNavigationJoinWithoutSecondaryParents,
+    RepositoryIdentityMismatch,
+    StackAlreadyExists,
+    IncompleteOperationsBlockWrite,
+    IncompleteOperationsBlockDelete,
+    ReparentTargetBranchInvalid,
+    ReparentTargetBranchNotFound,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -197,6 +203,22 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::StackNavigationJoinWithoutSecondaryParents {
                 ..
             } => Self::StackNavigationJoinWithoutSecondaryParents,
+            shared_errors::StackRejection::RepositoryIdentityMismatch { .. } => {
+                Self::RepositoryIdentityMismatch
+            }
+            shared_errors::StackRejection::StackAlreadyExists { .. } => Self::StackAlreadyExists,
+            shared_errors::StackRejection::IncompleteOperationsBlockWrite { .. } => {
+                Self::IncompleteOperationsBlockWrite
+            }
+            shared_errors::StackRejection::IncompleteOperationsBlockDelete { .. } => {
+                Self::IncompleteOperationsBlockDelete
+            }
+            shared_errors::StackRejection::ReparentTargetBranchInvalid { .. } => {
+                Self::ReparentTargetBranchInvalid
+            }
+            shared_errors::StackRejection::ReparentTargetBranchNotFound { .. } => {
+                Self::ReparentTargetBranchNotFound
+            }
         }
     }
 }

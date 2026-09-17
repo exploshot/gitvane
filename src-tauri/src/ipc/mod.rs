@@ -1765,7 +1765,17 @@ pub async fn recover_stack_operations(
     let mut seed = StackRecoverySeed::default();
     for grant in &load.grants {
         let admission =
-            dispatch::repository_scope().admit(std::path::Path::new(&grant.canonical_path))?;
+            match dispatch::repository_scope().admit(std::path::Path::new(&grant.canonical_path)) {
+                Ok(admission) => admission,
+                Err(
+                    shared_errors::Error::RepositoryNotInSession { .. }
+                    | shared_errors::Error::Repo { .. },
+                ) => {
+                    seed.repositories_unavailable += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
         let repository_identity = crate::stack_commands::path_to_utf8_owned(admission.common())?;
         seed.repositories_scanned += 1;
         let operations = sql_store.list_recoverable_stack_operations(repository_identity).await?;

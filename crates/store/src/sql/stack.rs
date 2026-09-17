@@ -1,5 +1,5 @@
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
 use crate::sql::repositories::stack::StackRepository;
@@ -17,10 +17,6 @@ const NON_IMPORTED_PROVENANCE_REQUIRED: &str =
     "write_stack rejects imported provenance; use import_stack";
 const IMPORTED_PROVENANCE_REQUIRED: &str =
     "import_stack requires imported provenance; use write_stack";
-const INCOMPLETE_OPERATIONS_BLOCK_WRITE: &str =
-    "stack has incomplete operations and cannot be changed";
-const INCOMPLETE_OPERATIONS_BLOCK_DELETE: &str =
-    "stack has incomplete operations and cannot be deleted";
 
 pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> Result<()> {
     if matches!(record.provenance, StackProvenanceRecord::Imported) {
@@ -35,8 +31,10 @@ pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> R
                 &record.id,
                 &record.repository_identity,
             )? {
-                return Err(Error::Validation {
-                    reason: INCOMPLETE_OPERATIONS_BLOCK_WRITE.to_string(),
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockWrite {
+                        stack_id: record.id.clone(),
+                    },
                 }
                 .into());
             }
@@ -64,8 +62,10 @@ pub fn import_stack(
                 &stack.id,
                 &stack.repository_identity,
             )? {
-                return Err(Error::Validation {
-                    reason: INCOMPLETE_OPERATIONS_BLOCK_WRITE.to_string(),
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockWrite {
+                        stack_id: stack.id.clone(),
+                    },
                 }
                 .into());
             }
@@ -113,8 +113,10 @@ pub fn delete_stack(
         STACK_TABLE,
         connection.transaction::<bool, SqlTransactionError, _>(|conn| {
             if StackOperationRepository::has_incomplete_for_stack(conn, id, repository_identity)? {
-                return Err(Error::Validation {
-                    reason: INCOMPLETE_OPERATIONS_BLOCK_DELETE.to_string(),
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockDelete {
+                        stack_id: id.to_string(),
+                    },
                 }
                 .into());
             }

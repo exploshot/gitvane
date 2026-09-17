@@ -43,14 +43,11 @@ const TERMINAL_STATES: [StoredStackOperationStateTag; 3] = [
     StoredStackOperationStateTag::Failed,
 ];
 
-// see NGG-374: recovery must also surface Failed operations so a crashed
-// apply is not silently invisible; INCOMPLETE_STATES stays read-only above.
-const RECOVERABLE_STATES: [StoredStackOperationStateTag; 4] = [
-    StoredStackOperationStateTag::Planned,
-    StoredStackOperationStateTag::Running,
-    StoredStackOperationStateTag::Paused,
-    StoredStackOperationStateTag::Failed,
-];
+// see NGG-374: recoverable operations are the ones blocked awaiting user
+// action (Paused, Failed); a live Planned/Running row is not actionable yet
+// and stays incomplete-only until it lands in one of these states.
+const RECOVERABLE_STATES: [StoredStackOperationStateTag; 2] =
+    [StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Failed];
 
 fn is_allowed_transition(
     current: StoredStackOperationStateTag,
@@ -237,7 +234,11 @@ impl StackOperationRepository {
             .map_err(|error| {
                 map_backend_error(TRANSITION_OPERATION, STACK_OPERATION_TABLE, error)
             })?;
-        refreshed.into_record(steps)
+        let record = refreshed.into_record(steps)?;
+        if TERMINAL_STATES.contains(&next_state.tag()) {
+            Self::prune_retention(conn, repository_identity)?;
+        }
+        Ok(record)
     }
 
     pub(crate) fn set_step_state(

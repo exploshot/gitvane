@@ -36,15 +36,12 @@ const ABORT_STACK_RESTACK_COMMAND: &str = "abort_stack_restack";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
 const STACK_RECORD_VANISHED: &str = "stack record vanished between list and import lookup";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
-const STACK_REPOSITORY_IDENTITY_MISMATCH: &str =
-    "stack repository_identity does not match the target repository";
 const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation began writing";
 const CREATE_STACK_COMMAND: &str = "create_stack";
 const UPDATE_STACK_COMMAND: &str = "update_stack";
 const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
 const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projection";
-const STACK_ALREADY_EXISTS: &str = "stack already exists in the local store";
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 
 fn stack_store(window: &tauri::Window) -> Result<Arc<store::SqlStore>, IpcError> {
@@ -144,8 +141,12 @@ fn verify_stack_repository_identity(
     command: &'static str,
 ) -> shared_errors::Result<()> {
     if stack.repository_identity != repository_identity {
-        return Err(Error::Validation {
-            reason: format!("{command}: {STACK_REPOSITORY_IDENTITY_MISMATCH}"),
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::RepositoryIdentityMismatch {
+                command: command.to_string(),
+                expected: repository_identity.to_string(),
+                actual: stack.repository_identity.clone(),
+            },
         });
     }
     Ok(())
@@ -535,8 +536,11 @@ pub async fn create_stack_impl(
             let existing =
                 block_on(store.load_stack(stack_id.clone(), repository_identity.clone()))?;
             if existing.is_some() {
-                return Err(Error::Validation {
-                    reason: format!("{CREATE_STACK_COMMAND}: {STACK_ALREADY_EXISTS}: {stack_id}"),
+                return Err(Error::Stack {
+                    reason: shared_errors::StackRejection::StackAlreadyExists {
+                        command: CREATE_STACK_COMMAND.to_string(),
+                        stack_id,
+                    },
                 });
             }
             let mut siblings =
@@ -685,12 +689,25 @@ pub async fn detect_stack_merge_impl(
 }
 
 pub async fn reparent_stack_onto_merged_upstream_impl(
+    repo_path: String,
     edge: StackEdge,
     upstream_branch: String,
     detection: StackMergeDetection,
 ) -> Result<StackEdge, IpcError> {
-    git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &detection)
-        .map_err(IpcError::from)
+    let target = repo_path.clone();
+    dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |_identity_path| -> shared_errors::Result<StackEdge> {
+            let detector = git_engine::StackMergeDetector::open(
+                &target,
+                git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+            )?;
+            detector.validate_reparent_target(&edge.child_branch, &upstream_branch)?;
+            git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &detection)
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -903,9 +920,10 @@ pub async fn detect_stack_merge(
 #[tauri::command]
 #[specta::specta]
 pub async fn reparent_stack_onto_merged_upstream(
+    repo_path: String,
     edge: StackEdge,
     upstream_branch: String,
     detection: StackMergeDetection,
 ) -> Result<StackEdge, IpcError> {
-    reparent_stack_onto_merged_upstream_impl(edge, upstream_branch, detection).await
+    reparent_stack_onto_merged_upstream_impl(repo_path, edge, upstream_branch, detection).await
 }

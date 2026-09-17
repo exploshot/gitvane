@@ -51,7 +51,7 @@ const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
 const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 4;
-const STACK_REJECTION_VARIANT_COUNT: usize = 54;
+const STACK_REJECTION_VARIANT_COUNT: usize = 60;
 const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
@@ -682,6 +682,12 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackNavigationBranchNameUnrenderable { .. } => 51,
         StackRejection::StackNavigationPositionOutOfRange { .. } => 52,
         StackRejection::StackNavigationJoinWithoutSecondaryParents { .. } => 53,
+        StackRejection::RepositoryIdentityMismatch { .. } => 54,
+        StackRejection::StackAlreadyExists { .. } => 55,
+        StackRejection::IncompleteOperationsBlockWrite { .. } => 56,
+        StackRejection::IncompleteOperationsBlockDelete { .. } => 57,
+        StackRejection::ReparentTargetBranchInvalid { .. } => 58,
+        StackRejection::ReparentTargetBranchNotFound { .. } => 59,
     }
 }
 
@@ -883,6 +889,43 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         (
             StackRejection::StackNavigationJoinWithoutSecondaryParents {
                 branch_name: BRANCH_D.to_string(),
+            },
+            BRANCH_D.to_string(),
+        ),
+        (
+            StackRejection::RepositoryIdentityMismatch {
+                command: "create_stack".to_string(),
+                expected: REPOSITORY_ONE.to_string(),
+                actual: REPOSITORY_TWO.to_string(),
+            },
+            REPOSITORY_TWO.to_string(),
+        ),
+        (
+            StackRejection::StackAlreadyExists {
+                command: "create_stack".to_string(),
+                stack_id: STACK_ONE.to_string(),
+            },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::IncompleteOperationsBlockWrite { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::IncompleteOperationsBlockDelete { stack_id: STACK_TWO.to_string() },
+            STACK_TWO.to_string(),
+        ),
+        (
+            StackRejection::ReparentTargetBranchInvalid {
+                child_branch: BRANCH_A.to_string(),
+                upstream_branch: BRANCH_D.to_string(),
+            },
+            BRANCH_D.to_string(),
+        ),
+        (
+            StackRejection::ReparentTargetBranchNotFound {
+                child_branch: BRANCH_A.to_string(),
+                upstream_branch: BRANCH_D.to_string(),
             },
             BRANCH_D.to_string(),
         ),

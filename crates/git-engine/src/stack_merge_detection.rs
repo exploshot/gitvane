@@ -2,14 +2,14 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
-use git2::{Commit, Diff, MergeOptions, Oid, Repository, Sort, Tree};
+use git2::{BranchType, Commit, Diff, MergeOptions, Oid, Repository, Sort, Tree};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
 };
 
 use crate::repository::{git_err, open_repository};
-use crate::validation::validated_oid;
+use crate::validation::{local_branch_name_is_valid, validated_oid};
 
 pub const STACK_MERGE_DETECTION_MAX_COMMITS: usize = 20_000;
 
@@ -93,6 +93,33 @@ impl StackMergeDetector {
             return Ok(detection);
         }
         Ok(StackMergeDetection::NotMerged)
+    }
+
+    pub fn validate_reparent_target(
+        &self,
+        child_branch: &str,
+        upstream_branch: &str,
+    ) -> Result<(), Error> {
+        let is_valid =
+            local_branch_name_is_valid(upstream_branch).map_err(|err| git_err(OPERATION, err))?;
+        if !is_valid {
+            return Err(Error::Stack {
+                reason: StackRejection::ReparentTargetBranchInvalid {
+                    child_branch: child_branch.to_string(),
+                    upstream_branch: upstream_branch.to_string(),
+                },
+            });
+        }
+        match self.repository.find_branch(upstream_branch, BranchType::Local) {
+            Ok(_) => Ok(()),
+            Err(err) if err.code() == git2::ErrorCode::NotFound => Err(Error::Stack {
+                reason: StackRejection::ReparentTargetBranchNotFound {
+                    child_branch: child_branch.to_string(),
+                    upstream_branch: upstream_branch.to_string(),
+                },
+            }),
+            Err(err) => Err(git_err(OPERATION, err)),
+        }
     }
 
     fn detect_rebase(

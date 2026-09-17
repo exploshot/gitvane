@@ -1,15 +1,17 @@
 // see NGG-369
 mod sql_support;
 
+use shared_errors::{Error, StackRejection};
 use store::{
-    StackProvenanceRecord, StackProviderBindingDetails, StoredProviderKind,
-    StoredProviderRequestState,
+    StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
+    StackProviderBindingDetails, StoredProviderKind, StoredProviderRequestState,
+    StoredStackOperationKind,
 };
 
 use crate::sql_support::{
     open_in, scratch, seeded_oid, stack, stack_edge, stack_import_record,
-    stack_native_chain_override, stack_node, STACK_OTHER_REPOSITORY_IDENTITY,
-    STACK_REPOSITORY_IDENTITY,
+    stack_native_chain_override, stack_node, stack_operation_id, BASE_TIMESTAMP,
+    STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY,
 };
 
 const STACK_ID: &str = "stack-dag";
@@ -278,4 +280,55 @@ fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rej
     assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("read after rejected writes")
         .is_none());
+}
+
+#[test]
+fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+
+    let record =
+        stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("base", "01")], Vec::new());
+    store::write_stack(&mut connection, &record).expect("initial stack write");
+
+    let operation = StackOperationRecord {
+        id: stack_operation_id(),
+        stack_id: STACK_ID.to_string(),
+        repository_identity: STACK_REPOSITORY_IDENTITY.to_string(),
+        kind: StoredStackOperationKind::Restack,
+        state: StackOperationStateRecord::Running,
+        steps: Vec::new(),
+        created_at_unix_ms: BASE_TIMESTAMP,
+        updated_at_unix_ms: BASE_TIMESTAMP,
+    };
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+
+    let write_error = store::write_stack(&mut connection, &record).unwrap_err();
+    assert!(matches!(
+        write_error,
+        Error::Stack { reason: StackRejection::IncompleteOperationsBlockWrite { ref stack_id } }
+            if stack_id.as_str() == STACK_ID
+    ));
+
+    let mut imported_record = record.clone();
+    imported_record.provenance = StackProvenanceRecord::Imported;
+    let import = stack_import_record();
+    let import_error = store::import_stack(&mut connection, &imported_record, &import).unwrap_err();
+    assert!(matches!(
+        import_error,
+        Error::Stack { reason: StackRejection::IncompleteOperationsBlockWrite { ref stack_id } }
+            if stack_id.as_str() == STACK_ID
+    ));
+
+    let delete_error =
+        store::delete_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY).unwrap_err();
+    assert!(matches!(
+        delete_error,
+        Error::Stack { reason: StackRejection::IncompleteOperationsBlockDelete { ref stack_id } }
+            if stack_id.as_str() == STACK_ID
+    ));
+
+    assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("stack survives blocked writes")
+        .is_some());
 }

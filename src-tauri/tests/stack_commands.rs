@@ -9,9 +9,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use git_engine::{StackRepository, STACK_ANCESTRY_MAX_COMMITS};
 use ngg::error::refusal::{IpcRefusal, IpcStackRefusal};
 use ngg::error::IpcErrorCode;
+use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     JobCancelRequest, JobCancellationReason, JobId, Stack, StackEdge, StackId, StackMergeDetection,
     StackMergeKind, StackMergeProviderHint, StackNodeOutcome, StackOperationState,
+    StackProviderBinding,
 };
 
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
@@ -162,6 +164,26 @@ async fn apply_stack_restack_rejects_a_stale_preview_without_writing_a_journal_e
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
 
+    let repository_identity = git_engine::repository_identity(path.to_str().unwrap())
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let decoy_id = store::RecordId::generate().unwrap();
+    store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: decoy_id.clone(),
+            stack_id: "decoy-stack".to_string(),
+            repository_identity,
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Running,
+            steps: Vec::new(),
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+
     let error = ngg::stack_commands::apply_stack_restack_impl(
         None,
         store.clone(),
@@ -181,7 +203,8 @@ async fn apply_stack_restack_rejects_a_stale_preview_without_writing_a_journal_e
     let incomplete = ngg::stack_commands::list_incomplete_stack_operations_impl(&store, repo_path)
         .await
         .unwrap();
-    assert!(incomplete.is_empty());
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete[0].id.as_str(), decoy_id.as_str());
 }
 
 #[tokio::test]
@@ -255,6 +278,26 @@ async fn cancelling_a_queued_apply_returns_cancelled_without_an_incomplete_opera
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
 
+    let repository_identity = git_engine::repository_identity(path.to_str().unwrap())
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let decoy_id = store::RecordId::generate().unwrap();
+    store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: decoy_id.clone(),
+            stack_id: "decoy-stack".to_string(),
+            repository_identity,
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Running,
+            steps: Vec::new(),
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+
     let (started, ready) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let blocker = tokio::spawn(ngg::ipc::dispatch::run_repository_stack_mutation(
@@ -303,7 +346,8 @@ async fn cancelling_a_queued_apply_returns_cancelled_without_an_incomplete_opera
     let incomplete = ngg::stack_commands::list_incomplete_stack_operations_impl(&store, repo_path)
         .await
         .unwrap();
-    assert!(incomplete.is_empty());
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete[0].id.as_str(), decoy_id.as_str());
 }
 
 #[tokio::test]
@@ -341,6 +385,20 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
         .to_str()
         .unwrap()
         .to_string();
+    let decoy_id = store::RecordId::generate().unwrap();
+    store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: decoy_id.clone(),
+            stack_id: "decoy-stack".to_string(),
+            repository_identity: repository_identity.clone(),
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Running,
+            steps: Vec::new(),
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
     let updated_at =
         i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
     store
@@ -357,6 +415,8 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
         ngg::stack_commands::list_incomplete_stack_operations_impl(&store, repo_path.clone())
             .await
             .unwrap();
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete[0].id.as_str(), decoy_id.as_str());
     assert!(incomplete.iter().all(|entry| entry.id != operation.id));
 
     let recoverable =
@@ -395,7 +455,11 @@ async fn create_stack_persists_a_new_stack_and_rejects_recreation() {
 
     let duplicate =
         ngg::stack_commands::create_stack_impl(store, repo_path, stack).await.unwrap_err();
-    assert!(matches!(duplicate.code, IpcErrorCode::Validation));
+    assert!(matches!(duplicate.code, IpcErrorCode::Stack));
+    assert!(matches!(
+        duplicate.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackAlreadyExists })
+    ));
 }
 
 #[tokio::test]
@@ -503,7 +567,11 @@ async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_
     let mut mismatched = stack;
     mismatched.repository_identity = TEST_IDENTITY.to_string();
     let error = ngg::stack_commands::reconcile_stack_impl(repo_path, mismatched).await.unwrap_err();
-    assert!(matches!(error.code, IpcErrorCode::Validation));
+    assert!(matches!(error.code, IpcErrorCode::Stack));
+    assert!(matches!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RepositoryIdentityMismatch })
+    ));
 }
 
 #[tokio::test]
@@ -511,22 +579,64 @@ async fn get_stack_provider_projection_projects_the_stack_and_rejects_a_reposito
 ) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
-    let stack = build_linear_two_node_stack(path);
+    let mut stack = build_linear_two_node_stack(path);
     enroll(path);
     let repo_path = path.to_str().unwrap().to_string();
+
+    for entry in stack.nodes.iter_mut() {
+        let change_request_number = match entry.branch_name.as_str() {
+            BRANCH_A => 1u64,
+            BRANCH_B => 2u64,
+            other => panic!("unexpected fixture branch {other}"),
+        };
+        entry.provider_binding = Some(StackProviderBinding {
+            provider: ProviderKind::GitHub,
+            account_id: "account-1".to_string(),
+            remote_repository_id: "remote-1".to_string(),
+            change_request_number,
+            last_seen_head_oid: entry.tip_oid.clone(),
+            target_branch: TRUNK_BRANCH.to_string(),
+            state: ProviderRequestState::Open,
+        });
+    }
 
     let projection =
         ngg::stack_commands::get_stack_provider_projection_impl(repo_path.clone(), stack.clone())
             .await
             .unwrap();
     assert_eq!(projection.stack_id, stack.id);
+    assert_eq!(projection.native_chains.len(), 1);
+    assert_eq!(
+        projection.native_chains[0].bottom_to_top_branches,
+        vec![BRANCH_A.to_string(), BRANCH_B.to_string()]
+    );
+    assert_eq!(projection.base_chains, Vec::new());
+    assert_eq!(projection.unprojected_edges, Vec::new());
+    assert_eq!(projection.rejected_overrides, Vec::new());
+    let mut bases: Vec<(String, String)> = projection
+        .change_request_bases
+        .iter()
+        .map(|base| (base.branch_name.clone(), base.target_branch.clone()))
+        .collect();
+    bases.sort();
+    assert_eq!(
+        bases,
+        vec![
+            (BRANCH_A.to_string(), TRUNK_BRANCH.to_string()),
+            (BRANCH_B.to_string(), BRANCH_A.to_string()),
+        ]
+    );
 
     let mut mismatched = stack;
     mismatched.repository_identity = TEST_IDENTITY.to_string();
     let error = ngg::stack_commands::get_stack_provider_projection_impl(repo_path, mismatched)
         .await
         .unwrap_err();
-    assert!(matches!(error.code, IpcErrorCode::Validation));
+    assert!(matches!(error.code, IpcErrorCode::Stack));
+    assert!(matches!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RepositoryIdentityMismatch })
+    ));
 }
 
 #[tokio::test]
@@ -570,6 +680,12 @@ async fn detect_stack_merge_reports_not_merged_and_rejects_a_fork_that_is_not_an
 
 #[tokio::test]
 async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unmerged_detections() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
     let edge = StackEdge {
         child_branch: BRANCH_B.to_string(),
         parent_branch: BRANCH_A.to_string(),
@@ -582,6 +698,7 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     };
 
     let reparented = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path.clone(),
         edge.clone(),
         TRUNK_BRANCH.to_string(),
         merged,
@@ -592,7 +709,8 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     assert_eq!(reparented.child_branch, BRANCH_B);
 
     let error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
-        edge,
+        repo_path.clone(),
+        edge.clone(),
         TRUNK_BRANCH.to_string(),
         StackMergeDetection::NotMerged,
     )
@@ -602,6 +720,40 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     assert_eq!(
         error.refusal,
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentRequiresMergedDetection })
+    );
+
+    let missing_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path.clone(),
+        edge.clone(),
+        "does-not-exist".to_string(),
+        StackMergeDetection::Merged {
+            merge_kind: StackMergeKind::MergeCommit,
+            matched: Vec::new(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(missing_branch_error.code, IpcErrorCode::Stack));
+    assert_eq!(
+        missing_branch_error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentTargetBranchNotFound })
+    );
+
+    let invalid_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path,
+        edge,
+        "refs/heads/broken".to_string(),
+        StackMergeDetection::Merged {
+            merge_kind: StackMergeKind::MergeCommit,
+            matched: Vec::new(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(invalid_branch_error.code, IpcErrorCode::Stack));
+    assert_eq!(
+        invalid_branch_error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentTargetBranchInvalid })
     );
 }
 
@@ -680,7 +832,11 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
     let update = ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), edited)
         .await
         .unwrap_err();
-    assert_eq!(update.code, IpcErrorCode::Validation);
+    assert_eq!(update.code, IpcErrorCode::Stack);
+    assert!(matches!(
+        update.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::IncompleteOperationsBlockWrite })
+    ));
     assert!(update.message.contains("incomplete operations"));
     let deletion = ngg::stack_commands::delete_stack_impl(
         store.clone(),
@@ -689,7 +845,11 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
     )
     .await
     .unwrap_err();
-    assert_eq!(deletion.code, IpcErrorCode::Validation);
+    assert_eq!(deletion.code, IpcErrorCode::Stack);
+    assert!(matches!(
+        deletion.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::IncompleteOperationsBlockDelete })
+    ));
     assert!(deletion.message.contains("incomplete operations"));
     assert_eq!(git(path, &["rev-parse", BRANCH_A]), applied_a);
     assert_eq!(
@@ -781,4 +941,64 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
         .unwrap()
         .unwrap();
     assert_eq!(after.created_at_unix_ms, before.created_at_unix_ms);
+}
+
+#[tokio::test]
+async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a_later_paused_restack(
+) {
+    common::initialize_desktop_workers();
+    let data_directory = tempfile::tempdir().unwrap();
+    let redb_store = store::open_app_store(data_directory.path()).unwrap();
+
+    let unavailable_directory = tempfile::tempdir().unwrap();
+    let unavailable_identity =
+        ngg::ipc::dispatch::repository_identity_from_directory(unavailable_directory.path())
+            .unwrap();
+    store::record_authorized_repository(
+        &redb_store,
+        unavailable_identity.as_str(),
+        unavailable_directory.path().to_str().unwrap(),
+    )
+    .unwrap();
+
+    let paused_directory = tempfile::tempdir().unwrap();
+    let paused_path = paused_directory.path();
+    let stack = build_conflicting_two_node_stack(paused_path);
+    enroll(paused_path);
+    let paused_identity =
+        ngg::ipc::dispatch::repository_identity_from_directory(paused_path).unwrap();
+    store::record_authorized_repository(
+        &redb_store,
+        paused_identity.as_str(),
+        paused_path.to_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(store::load_authorized_repositories(&redb_store).unwrap().grants.len(), 2);
+
+    let repo_path = paused_path.to_str().unwrap().to_string();
+    advance_trunk(paused_path, "trunk moved\n", "trunk moves conflictingly");
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let sql_store_directory = tempfile::tempdir().unwrap();
+    let sql_store = sql_store_fixture(sql_store_directory.path()).await;
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        sql_store.clone(),
+        repo_path,
+        stack,
+        preview,
+        job(900),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Paused { .. }));
+
+    let seed = ngg::ipc::recover_stack_operations(&redb_store, &sql_store).await.unwrap();
+
+    assert_eq!(seed.repositories_scanned, 1);
+    assert_eq!(seed.repositories_unavailable, 1);
+    assert_eq!(seed.repositories_with_recoverable, 1);
+    assert_eq!(seed.recoverable_operations, 1);
 }

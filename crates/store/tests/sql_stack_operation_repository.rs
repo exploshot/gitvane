@@ -334,6 +334,61 @@ fn retention_pruning_keeps_only_the_newest_terminal_operations_and_never_touches
     assert_eq!(pruned, 0);
 }
 
+#[test]
+fn transitioning_an_operation_to_a_terminal_state_prunes_retention_without_a_new_begin_call() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let extra_terminal = usize::try_from(STACK_OPERATION_RETENTION_LIMIT).expect("limit fits") + 3;
+    let mut running_ids = Vec::with_capacity(extra_terminal);
+    for offset in 0..extra_terminal {
+        let id = RecordId::generate().expect("generated operation id");
+        let mut operation = operation_with_id(id.clone(), StackOperationStateRecord::Running);
+        operation.created_at_unix_ms = BASE_TIMESTAMP + offset as i64;
+        operation.updated_at_unix_ms = BASE_TIMESTAMP + offset as i64;
+        store::begin_stack_operation(&mut connection, &operation).expect("running op begun");
+        running_ids.push(id);
+    }
+    let survivor_id = stack_operation_id();
+    let survivor = operation_with_id(survivor_id.clone(), StackOperationStateRecord::Running);
+    store::begin_stack_operation(&mut connection, &survivor).expect("survivor op begun");
+
+    use store::sql_schema::stack_operation::dsl as operation_dsl;
+    let seeded_running_count: i64 = operation_dsl::stack_operation
+        .filter(operation_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
+        .filter(operation_dsl::state.eq("running"))
+        .count()
+        .get_result(&mut connection)
+        .expect("running count before any transition");
+    assert_eq!(seeded_running_count, running_ids.len() as i64 + 1);
+
+    for (offset, id) in running_ids.into_iter().enumerate() {
+        store::transition_stack_operation_state(
+            &mut connection,
+            &id,
+            STACK_REPOSITORY_IDENTITY,
+            &StackOperationStateRecord::Completed,
+            BASE_TIMESTAMP + offset as i64 + 1_000,
+        )
+        .expect("transition to completed prunes retention");
+    }
+
+    let terminal_count: i64 = operation_dsl::stack_operation
+        .filter(operation_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
+        .filter(operation_dsl::state.eq("completed"))
+        .count()
+        .get_result(&mut connection)
+        .expect("terminal count after transition-time pruning");
+    assert_eq!(terminal_count, STACK_OPERATION_RETENTION_LIMIT);
+
+    let still_running =
+        store::list_incomplete_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+            .expect("incomplete listing after transition-time pruning");
+    assert_eq!(still_running.len(), 1);
+    assert_eq!(still_running[0].id, survivor_id);
+}
+
 fn paused_state() -> StackOperationStateRecord {
     StackOperationStateRecord::Paused {
         pauses: vec![store::StoredStackPause {

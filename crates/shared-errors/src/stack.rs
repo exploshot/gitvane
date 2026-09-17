@@ -64,4 +64,8 @@ pub enum StackRejection {
         "join branch '{branch_name}' waits on unmerged parents: {unmerged_secondary_parents:?}"
     )]
     JoinMergeGateClosed { branch_name: String, unmerged_secondary_parents: Vec<String> },
+    #[error("ancestry walk from '{descendant_oid}' exceeded {max_commits} commits")]
+    AncestryWalkBoundExceeded { descendant_oid: String, max_commits: usize },
+    #[error("repository holds more than {max} local branches to scan for stacks")]
+    TooManyLocalBranches { max: usize },
 }

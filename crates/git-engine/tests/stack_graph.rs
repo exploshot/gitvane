@@ -51,7 +51,9 @@ const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
 const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 4;
-const STACK_REJECTION_VARIANT_COUNT: usize = 26;
+const STACK_REJECTION_VARIANT_COUNT: usize = 28;
+const WALK_BOUND_FIXTURE: usize = 3;
+const LOCAL_BRANCH_BOUND_FIXTURE: usize = 4_096;
 
 fn oid(seed: u8) -> String {
     format!("{:040x}", u128::from(seed) + 1)
@@ -91,7 +93,27 @@ fn stack(nodes: Vec<StackNode>, edges: Vec<StackEdge>) -> Stack {
     stack_of(STACK_ONE, REPOSITORY_ONE, nodes, edges)
 }
 
-fn ancestry() -> CommitAncestry {
+struct ParentMapAncestry {
+    parents: BTreeMap<String, Vec<String>>,
+}
+
+impl CommitAncestry for ParentMapAncestry {
+    fn is_ancestor(&self, candidate_oid: &str, descendant_oid: &str) -> Result<bool, Error> {
+        let mut frontier: Vec<String> = vec![descendant_oid.to_string()];
+        let mut visited: BTreeSet<String> = BTreeSet::new();
+        while let Some(current) = frontier.pop() {
+            if current == candidate_oid {
+                return Ok(true);
+            }
+            if visited.insert(current.clone()) {
+                frontier.extend(self.parents.get(&current).into_iter().flatten().cloned());
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn ancestry() -> ParentMapAncestry {
     let mut parents: BTreeMap<String, Vec<String>> = BTreeMap::new();
     parents.insert(oid(A_SEED), vec![oid(TRUNK_SEED)]);
     parents.insert(oid(B_SEED), vec![oid(A_SEED)]);
@@ -101,7 +123,7 @@ fn ancestry() -> CommitAncestry {
     parents.insert(oid(NEW_TRUNK_SEED), vec![oid(TRUNK_SEED)]);
     parents.insert(oid(NEW_A_SEED), vec![oid(A_SEED)]);
     parents.insert(oid(NEW_B_SEED), vec![oid(B_SEED)]);
-    CommitAncestry::from_parents(parents)
+    ParentMapAncestry { parents }
 }
 
 fn linear_stack() -> Stack {
@@ -623,6 +645,8 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ForeignToolBusy { .. } => 16,
         StackRejection::ForeignStateChanged { .. } => 17,
         StackRejection::JoinMergeGateClosed { .. } => 18,
+        StackRejection::AncestryWalkBoundExceeded { .. } => 26,
+        StackRejection::TooManyLocalBranches { .. } => 27,
     }
 }
 
@@ -658,6 +682,17 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 unmerged_secondary_parents: vec![BRANCH_C.to_string()],
             },
             BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::AncestryWalkBoundExceeded {
+                descendant_oid: oid(D_SEED),
+                max_commits: WALK_BOUND_FIXTURE,
+            },
+            oid(D_SEED),
+        ),
+        (
+            StackRejection::TooManyLocalBranches { max: LOCAL_BRANCH_BOUND_FIXTURE },
+            LOCAL_BRANCH_BOUND_FIXTURE.to_string(),
         ),
     ];
     let mut reasons: Vec<StackRejection> = Vec::new();

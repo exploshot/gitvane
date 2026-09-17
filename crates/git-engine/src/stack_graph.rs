@@ -11,38 +11,8 @@ use crate::validation::{local_branch_name_is_valid, validated_oid};
 pub const STACK_MAX_NODES: usize = 256;
 pub const STACK_MAX_EDGES: usize = 1024;
 
-#[derive(Debug, Clone, Default)]
-pub struct CommitAncestry {
-    parents: BTreeMap<String, Vec<String>>,
-}
-
-impl CommitAncestry {
-    pub fn from_parents(parents: BTreeMap<String, Vec<String>>) -> Self {
-        Self { parents }
-    }
-
-    pub fn is_ancestor(&self, candidate_oid: &str, descendant_oid: &str) -> bool {
-        if candidate_oid == descendant_oid {
-            return true;
-        }
-        let mut frontier: Vec<String> = vec![descendant_oid.to_string()];
-        let mut visited: BTreeSet<String> = BTreeSet::new();
-        while let Some(current) = frontier.pop() {
-            if !visited.insert(current.clone()) {
-                continue;
-            }
-            let Some(parents) = self.parents.get(&current) else {
-                continue;
-            };
-            for parent in parents {
-                if parent == candidate_oid {
-                    return true;
-                }
-                frontier.push(parent.clone());
-            }
-        }
-        false
-    }
+pub trait CommitAncestry {
+    fn is_ancestor(&self, candidate_oid: &str, descendant_oid: &str) -> Result<bool, Error>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +38,10 @@ struct ChildParents<'a> {
 
 type ParentsByChild<'a> = BTreeMap<&'a str, ChildParents<'a>>;
 
-pub fn validate_stack(stack: &Stack, ancestry: &CommitAncestry) -> Result<ValidatedStack, Error> {
+pub fn validate_stack<A: CommitAncestry + ?Sized>(
+    stack: &Stack,
+    ancestry: &A,
+) -> Result<ValidatedStack, Error> {
     if stack.schema_version != STACK_SCHEMA_VERSION {
         return Err(rejected(StackRejection::SchemaVersionUnsupported {
             found: stack.schema_version,
@@ -101,7 +74,7 @@ pub fn validate_stack(stack: &Stack, ancestry: &CommitAncestry) -> Result<Valida
 
     for entry in parents_by_child.values() {
         for edge in &entry.parents {
-            if !ancestry.is_ancestor(&edge.fork_oid, &entry.node.tip_oid) {
+            if !ancestry.is_ancestor(&edge.fork_oid, &entry.node.tip_oid)? {
                 return Err(rejected(StackRejection::EdgeForkNotAncestor {
                     branch_name: edge.child_branch.clone(),
                     parent_branch: edge.parent_branch.clone(),
@@ -379,7 +352,7 @@ fn acyclic_order(parents_by_child: &ParentsByChild<'_>) -> Result<Vec<StackNode>
     Ok(ordered)
 }
 
-fn validated_branch_name(name: &str) -> Result<(), Error> {
+pub(crate) fn validated_branch_name(name: &str) -> Result<(), Error> {
     match local_branch_name_is_valid(name) {
         Ok(true) => Ok(()),
         Ok(false) => Err(Error::Validation { reason: format!("branch name '{name}' is invalid") }),
@@ -389,6 +362,6 @@ fn validated_branch_name(name: &str) -> Result<(), Error> {
     }
 }
 
-fn rejected(reason: StackRejection) -> Error {
+pub(crate) fn rejected(reason: StackRejection) -> Error {
     Error::Stack { reason }
 }

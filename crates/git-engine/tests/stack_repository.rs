@@ -1,0 +1,620 @@
+pub mod common;
+
+use common::{
+    bare_remote::{BareRemoteFixture, FETCH_REFSPEC, MAIN_BRANCH, MAIN_REF, ORIGIN, TRACKING_REF},
+    test_signature,
+};
+use git2::{Commit, Oid, Repository};
+use git_engine::{
+    validate_stack, CommitAncestry, ProviderBaseLink, StackDiscovery, StackRepository,
+    ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_DISCOVERY_MAX_BRANCHES,
+};
+use shared_errors::{Error, StackRejection};
+use shared_types::provider::{ProviderKind, ProviderRequestState};
+use shared_types::{
+    StackEdge, StackNode, StackNodeOutcome, StackProvenance, StackProviderBinding,
+    StackReconciliation,
+};
+
+const BRANCH_A: &str = "stack/a";
+const BRANCH_B: &str = "stack/b";
+const BRANCH_C: &str = "stack/c";
+const BRANCH_D: &str = "stack/d";
+const OTHER_BOTTOM_BRANCH: &str = "other/bottom";
+const OTHER_TOP_BRANCH: &str = "other/top";
+const AMENDED_LABEL: &str = "stack/a-amended";
+const SOLO_BRANCH: &str = "solo";
+const PARKED_BRANCH: &str = "parked";
+const REMOTE_ONLY_BRANCH: &str = "stack/remote-only";
+const BULK_BRANCH_PREFIX: &str = "bulk/";
+const REF_PREFIX: &str = "refs/heads/";
+const REF_LOG: &str = "stack fixture";
+const FILE_MODE: i32 = 0o100644;
+const REPOSITORY_IDENTITY: &str = "directory:stack-fixture";
+const ACCOUNT_ID: &str = "account-1";
+const REMOTE_REPOSITORY_ID: &str = "remote-1";
+const OTHER_REMOTE_REPOSITORY_ID: &str = "remote-2";
+const ABBREVIATED_OID_LENGTH: usize = 12;
+const MISSING_COMMIT_OID: &str = "1234567890abcdef1234567890abcdef12345678";
+const SMALL_WALK_BOUND: usize = 2;
+const EMPTY_WALK_BOUND: usize = 0;
+const FIRST_CHANGE_REQUEST: u64 = 11;
+const LATER_CHANGE_REQUEST: u64 = 20;
+const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
+const FAN_OUT_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
+const JOIN_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
+const REJECTED_PROVIDER_INPUTS: usize = 3;
+
+fn repo_path(fixture: &BareRemoteFixture) -> &str {
+    fixture.local.workdir().unwrap().to_str().unwrap()
+}
+
+fn open(fixture: &BareRemoteFixture) -> StackRepository {
+    StackRepository::open(repo_path(fixture), STACK_ANCESTRY_MAX_COMMITS).unwrap()
+}
+
+fn main_tip(repo: &Repository) -> Oid {
+    repo.refname_to_id(MAIN_REF).unwrap()
+}
+
+fn commit_on(repo: &Repository, parents: &[Oid], label: &str) -> Oid {
+    let parent_commits: Vec<Commit<'_>> =
+        parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
+    let base_tree = parent_commits.first().map(|parent| parent.tree().unwrap());
+    let blob = repo.blob(label.as_bytes()).unwrap();
+    let mut builder = repo.treebuilder(base_tree.as_ref()).unwrap();
+    builder.insert(format!("{}.txt", label.replace('/', "-")), blob, FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let parent_refs: Vec<&Commit<'_>> = parent_commits.iter().collect();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, label, &tree, &parent_refs).unwrap()
+}
+
+fn set_branch(repo: &Repository, branch_name: &str, oid: Oid) {
+    repo.reference(&format!("{REF_PREFIX}{branch_name}"), oid, true, REF_LOG).unwrap();
+}
+
+fn branch_commit(repo: &Repository, branch_name: &str, parents: &[Oid]) -> Oid {
+    let oid = commit_on(repo, parents, branch_name);
+    set_branch(repo, branch_name, oid);
+    oid
+}
+
+struct Linear {
+    a: Oid,
+    b: Oid,
+    c: Oid,
+}
+
+fn linear(repo: &Repository) -> Linear {
+    let a = branch_commit(repo, BRANCH_A, &[main_tip(repo)]);
+    let b = branch_commit(repo, BRANCH_B, &[a]);
+    let c = branch_commit(repo, BRANCH_C, &[b]);
+    Linear { a, b, c }
+}
+
+fn only_stack(discovery: StackDiscovery) -> ValidatedStack {
+    assert!(discovery.rejected.is_empty(), "no candidate stack may be rejected");
+    assert_eq!(discovery.stacks.len(), 1, "exactly one candidate stack expected");
+    discovery.stacks.into_iter().next().unwrap()
+}
+
+fn edge_of<'a>(validated: &'a ValidatedStack, child: &str, parent: &str) -> &'a StackEdge {
+    validated
+        .stack()
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == child && edge.parent_branch == parent)
+        .unwrap_or_else(|| panic!("edge {child} -> {parent} must be discovered"))
+}
+
+fn node_names(validated: &ValidatedStack) -> Vec<&str> {
+    validated.ordered_nodes().iter().map(|node: &StackNode| node.branch_name.as_str()).collect()
+}
+
+fn outcome(outcomes: &[StackReconciliation], branch_name: &str) -> StackNodeOutcome {
+    outcomes
+        .iter()
+        .find(|entry| entry.branch_name == branch_name)
+        .map(|entry| entry.outcome.clone())
+        .unwrap_or_else(|| panic!("{branch_name} must be reconciled"))
+}
+
+fn stack_rejection(error: Error) -> StackRejection {
+    match error {
+        Error::Stack { reason } => reason,
+        other => panic!("expected a stack rejection: {other:?}"),
+    }
+}
+
+fn binding(target_branch: &str, number: u64, state: ProviderRequestState) -> StackProviderBinding {
+    StackProviderBinding {
+        provider: ProviderKind::GitHub,
+        account_id: ACCOUNT_ID.to_string(),
+        remote_repository_id: REMOTE_REPOSITORY_ID.to_string(),
+        change_request_number: number,
+        last_seen_head_oid: Oid::ZERO_SHA1.to_string(),
+        target_branch: target_branch.to_string(),
+        state,
+    }
+}
+
+fn link(head: &str, base: &str, number: u64, state: ProviderRequestState) -> ProviderBaseLink {
+    ProviderBaseLink { head_branch: head.to_string(), binding: binding(base, number, state) }
+}
+
+fn assert_drifted_stack_is_discovered(repo: &Repository, stacks: &StackRepository, a: Oid) {
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    assert_eq!(node_names(&validated), LINEAR_BRANCHES.to_vec());
+    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).fork_oid, a.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_A, MAIN_BRANCH).fork_oid, main_tip(repo).to_string());
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), LINEAR_BRANCHES.len());
+    assert_eq!(
+        outcome(&outcomes, BRANCH_B),
+        StackNodeOutcome::ParentMoved { moved_parents: vec![BRANCH_A.to_string()] }
+    );
+    assert_eq!(outcome(&outcomes, BRANCH_A), StackNodeOutcome::InSync);
+    assert_eq!(outcome(&outcomes, BRANCH_C), StackNodeOutcome::InSync);
+}
+
+#[test]
+fn linear_stack_is_discovered_from_local_fork_points_and_reconciles_in_sync() {
+    let fixture = BareRemoteFixture::new("stack-linear");
+    let repo = &fixture.local;
+    let trunk = main_tip(repo);
+    let commits = linear(repo);
+    branch_commit(repo, SOLO_BRANCH, &[trunk]);
+    set_branch(repo, PARKED_BRANCH, trunk);
+    let stacks = open(&fixture);
+
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    assert_eq!(node_names(&validated), LINEAR_BRANCHES.to_vec());
+    assert_eq!(validated.stack().edges.len(), LINEAR_BRANCHES.len());
+    assert_eq!(validated.stack().provenance, StackProvenance::Native {});
+    assert_eq!(edge_of(&validated, BRANCH_A, MAIN_BRANCH).fork_oid, trunk.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).fork_oid, commits.a.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_C, BRANCH_B).fork_oid, commits.b.to_string());
+    assert!(validated.stack().edges.iter().all(|edge| edge.primary));
+
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), LINEAR_BRANCHES.len());
+    assert!(outcomes.iter().all(|entry| entry.outcome == StackNodeOutcome::InSync));
+}
+
+#[test]
+fn fan_out_is_discovered_with_both_children_on_the_shared_parent() {
+    let fixture = BareRemoteFixture::new("stack-fan-out");
+    let repo = &fixture.local;
+    let a = branch_commit(repo, BRANCH_A, &[main_tip(repo)]);
+    branch_commit(repo, BRANCH_B, &[a]);
+    branch_commit(repo, BRANCH_C, &[a]);
+    let stacks = open(&fixture);
+
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    let mut names = node_names(&validated);
+    names.sort_unstable();
+    assert_eq!(names, FAN_OUT_BRANCHES.to_vec());
+    assert_eq!(validated.stack().edges.len(), FAN_OUT_BRANCHES.len());
+    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).fork_oid, a.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_C, BRANCH_A).fork_oid, a.to_string());
+    assert_eq!(node_names(&validated).first().copied(), Some(BRANCH_A));
+
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), FAN_OUT_BRANCHES.len());
+    assert!(outcomes.iter().all(|entry| entry.outcome == StackNodeOutcome::InSync));
+}
+
+#[test]
+fn join_is_discovered_with_the_first_parent_line_as_primary() {
+    let fixture = BareRemoteFixture::new("stack-join");
+    let repo = &fixture.local;
+    let a = branch_commit(repo, BRANCH_A, &[main_tip(repo)]);
+    let c_tip = branch_commit(repo, BRANCH_C, &[a]);
+    let b_tip = branch_commit(repo, BRANCH_B, &[a]);
+    let integration = commit_on(repo, &[c_tip, b_tip], BRANCH_D);
+    branch_commit(repo, BRANCH_D, &[integration]);
+    let stacks = open(&fixture);
+
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    let mut names = node_names(&validated);
+    names.sort_unstable();
+    assert_eq!(names, JOIN_BRANCHES.to_vec());
+    let join_edges: Vec<&StackEdge> =
+        validated.stack().edges.iter().filter(|edge| edge.child_branch == BRANCH_D).collect();
+    assert_eq!(join_edges.len(), 2);
+    assert!(edge_of(&validated, BRANCH_D, BRANCH_C).primary);
+    assert!(!edge_of(&validated, BRANCH_D, BRANCH_B).primary);
+    assert_eq!(node_names(&validated).last().copied(), Some(BRANCH_D));
+    assert!(stacks.is_ancestor(&c_tip.to_string(), &integration.to_string()).unwrap());
+    assert!(!stacks.is_ancestor(&c_tip.to_string(), &b_tip.to_string()).unwrap());
+}
+
+#[test]
+fn externally_amended_tip_is_reported_for_that_node_only() {
+    let fixture = BareRemoteFixture::new("stack-amended");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    let stacks = open(&fixture);
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+
+    let amended = commit_on(repo, &[commits.b], REF_LOG);
+    assert_ne!(amended, commits.c);
+    set_branch(repo, BRANCH_C, amended);
+
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), LINEAR_BRANCHES.len());
+    assert_eq!(outcome(&outcomes, BRANCH_C), StackNodeOutcome::TipMovedExternally);
+    assert_eq!(outcome(&outcomes, BRANCH_A), StackNodeOutcome::InSync);
+    assert_eq!(outcome(&outcomes, BRANCH_B), StackNodeOutcome::InSync);
+    assert_eq!(stacks.branch_tip(BRANCH_C).unwrap(), amended.to_string());
+}
+
+#[test]
+fn deleted_branch_fails_reconciliation_with_the_missing_ref() {
+    let fixture = BareRemoteFixture::new("stack-deleted");
+    let repo = &fixture.local;
+    linear(repo);
+    let stacks = open(&fixture);
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+
+    repo.find_reference(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap().delete().unwrap();
+
+    match stacks.reconcile(&validated).unwrap_err() {
+        Error::GitRefNotFound { git_ref, .. } => {
+            assert_eq!(git_ref, format!("{REF_PREFIX}{BRANCH_B}"))
+        }
+        other => panic!("expected a missing ref: {other:?}"),
+    }
+}
+
+#[test]
+fn advanced_parent_is_reported_on_its_children() {
+    let fixture = BareRemoteFixture::new("stack-parent-advanced");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    let stacks = open(&fixture);
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+
+    branch_commit(repo, BRANCH_A, &[commits.a]);
+
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), LINEAR_BRANCHES.len());
+    assert_eq!(
+        outcome(&outcomes, BRANCH_B),
+        StackNodeOutcome::ParentMoved { moved_parents: vec![BRANCH_A.to_string()] }
+    );
+    assert_eq!(outcome(&outcomes, BRANCH_A), StackNodeOutcome::TipMovedExternally);
+    assert_eq!(outcome(&outcomes, BRANCH_C), StackNodeOutcome::InSync);
+}
+
+#[test]
+fn stack_is_discovered_after_its_parent_advanced() {
+    let fixture = BareRemoteFixture::new("stack-discover-after-advance");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    branch_commit(repo, BRANCH_A, &[commits.a]);
+    let stacks = open(&fixture);
+
+    assert_drifted_stack_is_discovered(repo, &stacks, commits.a);
+}
+
+#[test]
+fn stack_is_discovered_after_its_parent_was_amended() {
+    let fixture = BareRemoteFixture::new("stack-discover-after-amend");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    let amended = commit_on(repo, &[main_tip(repo)], AMENDED_LABEL);
+    set_branch(repo, BRANCH_A, amended);
+    let stacks = open(&fixture);
+
+    assert_drifted_stack_is_discovered(repo, &stacks, commits.a);
+}
+
+#[test]
+fn trunk_advanced_through_the_bare_remote_is_reported_on_the_bottom_node() {
+    let fixture = BareRemoteFixture::new("stack-trunk-advanced");
+    let repo = &fixture.local;
+    linear(repo);
+    let stacks = open(&fixture);
+    let validated =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+
+    let remote_commit = fixture.advance_remote();
+    repo.find_remote(ORIGIN).unwrap().fetch(&[FETCH_REFSPEC], None, None).unwrap();
+    assert_eq!(repo.refname_to_id(TRACKING_REF).unwrap(), remote_commit);
+    repo.reference(MAIN_REF, remote_commit, true, REF_LOG).unwrap();
+
+    let outcomes = stacks.reconcile(&validated).unwrap();
+    assert_eq!(outcomes.len(), LINEAR_BRANCHES.len());
+    assert_eq!(
+        outcome(&outcomes, BRANCH_A),
+        StackNodeOutcome::ParentMoved { moved_parents: vec![MAIN_BRANCH.to_string()] }
+    );
+    assert_eq!(outcome(&outcomes, BRANCH_B), StackNodeOutcome::InSync);
+}
+
+#[test]
+fn ancestry_walk_over_the_bound_fails_with_a_typed_rejection() {
+    let fixture = BareRemoteFixture::new("stack-walk-bound");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    let trunk = main_tip(repo);
+    let bounded = StackRepository::open(repo_path(&fixture), SMALL_WALK_BOUND).unwrap();
+
+    let rejection = stack_rejection(
+        bounded.is_ancestor(&trunk.to_string(), &commits.c.to_string()).unwrap_err(),
+    );
+    assert_eq!(
+        rejection,
+        StackRejection::AncestryWalkBoundExceeded {
+            descendant_oid: commits.c.to_string(),
+            max_commits: SMALL_WALK_BOUND,
+        }
+    );
+    assert!(bounded.is_ancestor(&commits.b.to_string(), &commits.c.to_string()).unwrap());
+    assert!(!bounded.is_ancestor(&commits.c.to_string(), &trunk.to_string()).unwrap());
+    let discovery = bounded.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap_err();
+    assert!(matches!(
+        stack_rejection(discovery),
+        StackRejection::AncestryWalkBoundExceeded { max_commits: SMALL_WALK_BOUND, .. }
+    ));
+    assert!(matches!(
+        StackRepository::open(repo_path(&fixture), EMPTY_WALK_BOUND),
+        Err(Error::Validation { .. })
+    ));
+    assert!(matches!(
+        StackRepository::open(repo_path(&fixture), STACK_ANCESTRY_MAX_COMMITS + 1),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[test]
+fn ancestry_treats_a_missing_fork_as_not_ancestor_and_rejects_abbreviated_oids() {
+    let fixture = BareRemoteFixture::new("stack-missing-fork");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    let stacks = open(&fixture);
+
+    assert!(repo.find_commit(Oid::from_str(MISSING_COMMIT_OID).unwrap()).is_err());
+    assert!(!stacks.is_ancestor(MISSING_COMMIT_OID, &commits.c.to_string()).unwrap());
+    let abbreviated = &commits.a.to_string()[..ABBREVIATED_OID_LENGTH];
+    assert!(matches!(
+        stacks.is_ancestor(abbreviated, &commits.c.to_string()),
+        Err(Error::Validation { .. })
+    ));
+    assert!(matches!(
+        stacks.is_ancestor(&commits.a.to_string(), abbreviated),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[test]
+fn repository_ancestry_rejects_a_fork_that_is_not_an_ancestor() {
+    let fixture = BareRemoteFixture::new("stack-fork-not-ancestor");
+    let repo = &fixture.local;
+    let a = branch_commit(repo, BRANCH_A, &[main_tip(repo)]);
+    let b = branch_commit(repo, BRANCH_B, &[a]);
+    let sibling = branch_commit(repo, BRANCH_C, &[a]);
+    let stacks = open(&fixture);
+    let mut candidate =
+        only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap())
+            .stack()
+            .clone();
+    let retargeted: Vec<&mut StackEdge> =
+        candidate.edges.iter_mut().filter(|edge| edge.child_branch == BRANCH_B).collect();
+    assert_eq!(retargeted.len(), 1);
+    for edge in retargeted {
+        edge.fork_oid = sibling.to_string();
+    }
+
+    let rejection = stack_rejection(validate_stack(&candidate, &stacks).unwrap_err());
+    assert_eq!(
+        rejection,
+        StackRejection::EdgeForkNotAncestor {
+            branch_name: BRANCH_B.to_string(),
+            parent_branch: BRANCH_A.to_string(),
+            fork_oid: sibling.to_string(),
+        }
+    );
+    assert_ne!(b, sibling);
+}
+
+#[test]
+fn local_discovery_over_the_branch_bound_fails_with_a_typed_rejection() {
+    let fixture = BareRemoteFixture::new("stack-branch-bound");
+    let repo = &fixture.local;
+    let trunk = main_tip(repo);
+    for index in 0..STACK_DISCOVERY_MAX_BRANCHES {
+        set_branch(repo, &format!("{BULK_BRANCH_PREFIX}{index}"), trunk);
+    }
+    let local_branches = repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(local_branches > STACK_DISCOVERY_MAX_BRANCHES);
+    let stacks = open(&fixture);
+
+    assert_eq!(
+        stack_rejection(
+            stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap_err()
+        ),
+        StackRejection::TooManyLocalBranches { max: STACK_DISCOVERY_MAX_BRANCHES }
+    );
+}
+
+#[test]
+fn provider_base_chain_is_discovered_from_open_local_change_requests() {
+    let fixture = BareRemoteFixture::new("stack-provider-chain");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    let trunk = main_tip(repo);
+    branch_commit(repo, SOLO_BRANCH, &[trunk]);
+    let stacks = open(&fixture);
+    let links = vec![
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open),
+        link(BRANCH_B, BRANCH_A, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open),
+        link(BRANCH_C, BRANCH_B, FIRST_CHANGE_REQUEST + 2, ProviderRequestState::Open),
+        link(REMOTE_ONLY_BRANCH, BRANCH_C, FIRST_CHANGE_REQUEST + 3, ProviderRequestState::Open),
+        link(SOLO_BRANCH, MAIN_BRANCH, FIRST_CHANGE_REQUEST + 4, ProviderRequestState::Closed),
+    ];
+
+    let validated = only_stack(
+        stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &links).unwrap(),
+    );
+    assert_eq!(node_names(&validated), LINEAR_BRANCHES.to_vec());
+    assert_eq!(
+        validated.stack().provenance,
+        StackProvenance::DiscoveredFromProvider { provider: ProviderKind::GitHub }
+    );
+    assert!(validated.stack().nodes.iter().all(|node| node.provider_binding.is_some()));
+    assert_eq!(edge_of(&validated, BRANCH_B, BRANCH_A).fork_oid, commits.a.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_C, BRANCH_B).fork_oid, commits.b.to_string());
+    assert_eq!(edge_of(&validated, BRANCH_A, MAIN_BRANCH).fork_oid, trunk.to_string());
+
+    let local = only_stack(stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap());
+    assert_ne!(local.stack().id, validated.stack().id);
+}
+
+#[test]
+fn closed_change_request_on_a_reused_head_does_not_abort_provider_discovery() {
+    let fixture = BareRemoteFixture::new("stack-provider-reused-head");
+    let repo = &fixture.local;
+    linear(repo);
+    let stacks = open(&fixture);
+    let links = vec![
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Closed),
+        link(BRANCH_A, MAIN_BRANCH, LATER_CHANGE_REQUEST, ProviderRequestState::Open),
+        link(BRANCH_B, BRANCH_A, LATER_CHANGE_REQUEST + 1, ProviderRequestState::Open),
+    ];
+
+    let validated = only_stack(
+        stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &links).unwrap(),
+    );
+    assert_eq!(node_names(&validated), vec![BRANCH_A, BRANCH_B]);
+    let bottom_binding = validated
+        .stack()
+        .nodes
+        .iter()
+        .find(|node| node.branch_name == BRANCH_A)
+        .and_then(|node| node.provider_binding.as_ref())
+        .unwrap();
+    assert_eq!(bottom_binding.change_request_number, LATER_CHANGE_REQUEST);
+}
+
+#[test]
+fn rejected_provider_component_does_not_hide_valid_stacks() {
+    let fixture = BareRemoteFixture::new("stack-provider-partial");
+    let repo = &fixture.local;
+    linear(repo);
+    let other_bottom = branch_commit(repo, OTHER_BOTTOM_BRANCH, &[main_tip(repo)]);
+    branch_commit(repo, OTHER_TOP_BRANCH, &[other_bottom]);
+    let stacks = open(&fixture);
+    let mut incomplete_bottom =
+        link(OTHER_BOTTOM_BRANCH, MAIN_BRANCH, LATER_CHANGE_REQUEST, ProviderRequestState::Open);
+    incomplete_bottom.binding.account_id = String::new();
+    let links = vec![
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open),
+        link(BRANCH_B, BRANCH_A, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open),
+        incomplete_bottom,
+        link(
+            OTHER_TOP_BRANCH,
+            OTHER_BOTTOM_BRANCH,
+            LATER_CHANGE_REQUEST + 1,
+            ProviderRequestState::Open,
+        ),
+    ];
+
+    let discovery =
+        stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &links).unwrap();
+    assert_eq!(discovery.stacks.len(), 1);
+    assert_eq!(node_names(&discovery.stacks[0]), vec![BRANCH_A, BRANCH_B]);
+    assert_eq!(discovery.rejected.len(), 1);
+    assert_eq!(
+        discovery.rejected[0].branch_names,
+        vec![OTHER_BOTTOM_BRANCH.to_string(), OTHER_TOP_BRANCH.to_string()]
+    );
+    assert_eq!(
+        discovery.rejected[0].reason,
+        StackRejection::ProviderBindingIncomplete { branch_name: OTHER_BOTTOM_BRANCH.to_string() }
+    );
+}
+
+#[test]
+fn provider_links_over_the_bound_fail_with_a_typed_rejection() {
+    let fixture = BareRemoteFixture::new("stack-provider-bound");
+    let stacks = open(&fixture);
+    let links: Vec<ProviderBaseLink> = (0..=STACK_DISCOVERY_MAX_BRANCHES)
+        .map(|index| {
+            link(
+                &format!("{BULK_BRANCH_PREFIX}{index}"),
+                MAIN_BRANCH,
+                FIRST_CHANGE_REQUEST,
+                ProviderRequestState::Open,
+            )
+        })
+        .collect();
+    assert!(links.len() > STACK_DISCOVERY_MAX_BRANCHES);
+
+    assert_eq!(
+        stack_rejection(
+            stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &links).unwrap_err()
+        ),
+        StackRejection::TooManyNodes {
+            count: STACK_DISCOVERY_MAX_BRANCHES + 1,
+            max: STACK_DISCOVERY_MAX_BRANCHES,
+        }
+    );
+}
+
+#[test]
+fn provider_links_are_validated_as_untrusted_input() {
+    let fixture = BareRemoteFixture::new("stack-provider-untrusted");
+    let repo = &fixture.local;
+    let commits = linear(repo);
+    let stacks = open(&fixture);
+
+    let mut mixed = link(BRANCH_B, BRANCH_A, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open);
+    mixed.binding.remote_repository_id = OTHER_REMOTE_REPOSITORY_ID.to_string();
+    let mut abbreviated =
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open);
+    abbreviated.binding.last_seen_head_oid =
+        commits.a.to_string()[..ABBREVIATED_OID_LENGTH].to_string();
+    let validation_inputs = [
+        vec![link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open), mixed],
+        vec![link("../escape", MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open)],
+        vec![abbreviated],
+    ];
+    let validation_failures = validation_inputs
+        .iter()
+        .map(|links| stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, links))
+        .filter(|result| matches!(result, Err(Error::Validation { .. })))
+        .count();
+    assert_eq!(validation_failures, REJECTED_PROVIDER_INPUTS);
+
+    let duplicate_open = vec![
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST, ProviderRequestState::Open),
+        link(BRANCH_A, MAIN_BRANCH, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open),
+    ];
+    assert_eq!(
+        stack_rejection(
+            stacks
+                .discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &duplicate_open)
+                .unwrap_err()
+        ),
+        StackRejection::DuplicateBranchName { branch_name: BRANCH_A.to_string() }
+    );
+
+    let cyclic = vec![
+        link(BRANCH_A, BRANCH_B, FIRST_CHANGE_REQUEST, ProviderRequestState::Open),
+        link(BRANCH_B, BRANCH_A, FIRST_CHANGE_REQUEST + 1, ProviderRequestState::Open),
+    ];
+    let cyclic_discovery =
+        stacks.discover_provider_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH, &cyclic).unwrap();
+    assert!(cyclic_discovery.stacks.is_empty());
+    assert!(cyclic_discovery.rejected.is_empty());
+}

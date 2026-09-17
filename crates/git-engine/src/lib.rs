@@ -134,3 +134,9 @@ pub use stack_graph::{
     reconcile_stack, validate_stack, validate_stack_membership, CommitAncestry, ValidatedStack,
     STACK_MAX_EDGES, STACK_MAX_NODES,
 };
+
+mod stack_repository;
+pub use stack_repository::{
+    ProviderBaseLink, RejectedStackCandidate, StackDiscovery, StackRepository,
+    STACK_ANCESTRY_MAX_COMMITS, STACK_DISCOVERY_MAX_BRANCHES,
+};

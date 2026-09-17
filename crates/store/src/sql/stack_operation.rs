@@ -3,13 +3,16 @@ use shared_errors::Result;
 
 use crate::sql::error::{unwrap_transaction, SqlTransactionError};
 use crate::sql::repositories::stack_operation::StackOperationRepository;
-use crate::sql::stack_records::{StackOperationRecord, StackOperationStateRecord};
+use crate::sql::stack_records::{
+    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+};
 use crate::sql::tables::{STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE};
 use crate::sql::types::{RecordId, StoredStackStepState};
 
 pub const BEGIN_STACK_OPERATION: &str = "begin_stack_operation";
 pub const TRANSITION_STACK_OPERATION: &str = "transition_stack_operation_state";
 pub const SET_STACK_OPERATION_STEP_STATE: &str = "set_stack_operation_step_state";
+pub const APPEND_STACK_OPERATION_STEPS: &str = "append_stack_operation_steps";
 pub const PRUNE_STACK_OPERATION_RETENTION: &str = "prune_stack_operation_retention";
 
 pub fn begin_stack_operation(
@@ -67,6 +70,29 @@ pub fn set_stack_operation_step_state(
                 repository_identity,
                 ordinal,
                 state,
+                updated_at_unix_ms,
+            )?;
+            Ok(())
+        }),
+    )
+}
+
+pub fn append_stack_operation_steps(
+    connection: &mut SqliteConnection,
+    operation_id: &RecordId,
+    repository_identity: &str,
+    steps: &[StackOperationStepRecord],
+    updated_at_unix_ms: i64,
+) -> Result<()> {
+    unwrap_transaction(
+        APPEND_STACK_OPERATION_STEPS,
+        STACK_OPERATION_STEP_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|conn| {
+            StackOperationRepository::append_steps(
+                conn,
+                operation_id,
+                repository_identity,
+                steps,
                 updated_at_unix_ms,
             )?;
             Ok(())

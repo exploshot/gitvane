@@ -7,7 +7,10 @@ use crate::sql::db_models::{
 };
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::{STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_OPERATION_RETENTION_LIMIT};
-use crate::sql::stack_records::{StackOperationRecord, StackOperationStateRecord};
+use crate::sql::stack_records::{
+    validate_step_timestamp, validate_steps_from, StackOperationRecord, StackOperationStateRecord,
+    StackOperationStepRecord,
+};
 use crate::sql::tables::{STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE};
 use crate::sql::types::{RecordId, StoredStackOperationStateTag};
 
@@ -16,12 +19,14 @@ const FIND_OPERATION: &str = "stack_operation_find";
 const LIST_INCOMPLETE_OPERATION: &str = "stack_operation_list_incomplete";
 const TRANSITION_OPERATION: &str = "stack_operation_transition_state";
 const STEP_STATE_OPERATION: &str = "stack_operation_step_transition_state";
+const APPEND_STEPS_OPERATION: &str = "stack_operation_append_steps";
 const PRUNE_OPERATION: &str = "stack_operation_prune_retention";
 const HAS_INCOMPLETE_OPERATION: &str = "stack_operation_has_incomplete_for_stack";
 const OPERATION_NOT_FOUND: &str = "stack operation was not found for the given scope";
 const OPERATION_ALREADY_TERMINAL: &str = "stack operation state is already terminal";
 const DISALLOWED_TRANSITION: &str = "stack operation transition is not allowed from its state";
 const STEP_NOT_FOUND: &str = "stack operation step was not found";
+const STEP_COUNT_UNREPRESENTABLE: &str = "stack operation step count is unrepresentable";
 const RETENTION_LIMIT_UNREPRESENTABLE: &str = "stack operation retention limit is unrepresentable";
 const OFFSET_UNREPRESENTABLE: &str = "stack operation retention offset is unrepresentable";
 
@@ -110,7 +115,7 @@ impl StackOperationRepository {
     fn steps_for_operation(
         conn: &mut SqliteConnection,
         operation_id: &RecordId,
-    ) -> Result<Vec<crate::sql::stack_records::StackOperationStepRecord>> {
+    ) -> Result<Vec<StackOperationStepRecord>> {
         use crate::sql::schema::stack_operation_step::dsl as step_dsl;
 
         let rows: Vec<DbStackOperationStep> = step_dsl::stack_operation_step
@@ -247,6 +252,66 @@ impl StackOperationRepository {
             .execute(conn)
             .map_err(|error| {
                 map_backend_error(STEP_STATE_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        Ok(())
+    }
+
+    pub(crate) fn append_steps(
+        conn: &mut SqliteConnection,
+        operation_id: &RecordId,
+        repository_identity: &str,
+        steps: &[StackOperationStepRecord],
+        updated_at: i64,
+    ) -> Result<()> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+        use crate::sql::schema::stack_operation_step::dsl as step_dsl;
+
+        validate_step_timestamp(updated_at)?;
+        let current: Option<DbStackOperation> = operation_dsl::stack_operation
+            .find(operation_id)
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .select(DbStackOperation::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(APPEND_STEPS_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        let Some(current) = current else {
+            return Err(Error::Validation { reason: OPERATION_NOT_FOUND.to_string() });
+        };
+        if current.state.is_terminal() {
+            return Err(Error::Validation { reason: OPERATION_ALREADY_TERMINAL.to_string() });
+        }
+
+        let existing: i64 = step_dsl::stack_operation_step
+            .filter(step_dsl::operation_id.eq(operation_id))
+            .count()
+            .get_result(conn)
+            .map_err(|error| {
+                map_backend_error(APPEND_STEPS_OPERATION, STACK_OPERATION_STEP_TABLE, error)
+            })?;
+        let existing = usize::try_from(existing)
+            .map_err(|_| Error::Validation { reason: STEP_COUNT_UNREPRESENTABLE.to_string() })?;
+        validate_steps_from(existing, steps)?;
+        if steps.is_empty() {
+            return Ok(());
+        }
+
+        let step_rows = steps
+            .iter()
+            .map(|step| DbNewStackOperationStep::from_record(operation_id, step))
+            .collect::<Result<Vec<DbNewStackOperationStep>>>()?;
+        diesel::insert_into(step_dsl::stack_operation_step)
+            .values(step_rows)
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(APPEND_STEPS_OPERATION, STACK_OPERATION_STEP_TABLE, error)
+            })?;
+        diesel::update(operation_dsl::stack_operation.find(operation_id))
+            .set(operation_dsl::updated_at.eq(updated_at))
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(APPEND_STEPS_OPERATION, STACK_OPERATION_TABLE, error)
             })?;
         Ok(())
     }

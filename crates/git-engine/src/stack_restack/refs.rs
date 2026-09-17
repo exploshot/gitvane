@@ -1,0 +1,214 @@
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use git2::build::CheckoutBuilder;
+use git2::{ErrorCode, Oid, Repository, Status, StatusOptions};
+use shared_errors::{Error, StackRejection};
+use shared_types::StackOperationId;
+
+use crate::repository::git_err;
+use crate::stack_graph::rejected;
+use crate::worktrees::list_worktrees;
+
+pub const STACK_RESTACK_BACKUP_REF_PREFIX: &str = "refs/ngg/stack/";
+pub const STACK_RESTACK_PICK_REF_PREFIX: &str = "refs/ngg/stack-pick/";
+pub const STACK_RESTACK_BASE_REF_PREFIX: &str = "refs/ngg/stack-base/";
+pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
+
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+const OPERATION: &str = "stack_restack_refs";
+const REFLOG_MESSAGE: &str = "gitvane: stack restack";
+const OPERATION_ID_INVALID: &str =
+    "stack operation id must be 1-64 ASCII letters, digits, '-' or '_'";
+const BACKUP_ALREADY_PRESENT: &str = "stack operation already holds a backup ref for this branch";
+const REF_NAME_INVALID: &str = "derived stack restack ref name is invalid";
+
+pub(super) struct BranchMove {
+    pub branch_name: String,
+    pub expected: Oid,
+    pub target: Oid,
+}
+
+pub(super) struct CheckedOutBranch {
+    pub branch_name: String,
+    pub worktree_path: PathBuf,
+}
+
+pub(super) fn validate_operation_id(operation_id: &StackOperationId) -> Result<(), Error> {
+    let value = operation_id.as_str();
+    let well_formed = !value.is_empty()
+        && value.len() <= STACK_OPERATION_ID_MAX_BYTES
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    if !well_formed {
+        return Err(Error::Validation { reason: OPERATION_ID_INVALID.to_string() });
+    }
+    Ok(())
+}
+
+pub(super) fn branch_ref(branch_name: &str) -> String {
+    format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}")
+}
+
+pub(super) fn backup_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_BACKUP_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn pick_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_PICK_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn base_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_BASE_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn ref_tip(repository: &Repository, ref_name: &str) -> Result<Option<Oid>, Error> {
+    match repository.refname_to_id(ref_name) {
+        Ok(oid) => Ok(Some(oid)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(git_err(OPERATION, err)),
+    }
+}
+
+pub(super) fn branch_tip(repository: &Repository, branch_name: &str) -> Result<Oid, Error> {
+    let ref_name = branch_ref(branch_name);
+    ref_tip(repository, &ref_name)?
+        .ok_or(Error::GitRefNotFound { operation: OPERATION, git_ref: ref_name })
+}
+
+pub(super) fn require_tip(
+    repository: &Repository,
+    branch_name: &str,
+    expected: Oid,
+) -> Result<(), Error> {
+    let observed = branch_tip(repository, branch_name)?;
+    if observed != expected {
+        return Err(tip_mismatch(branch_name, expected, observed));
+    }
+    Ok(())
+}
+
+pub(super) fn tip_mismatch(branch_name: &str, expected: Oid, observed: Oid) -> Error {
+    rejected(StackRejection::ExpectedTipMismatch {
+        branch_name: branch_name.to_string(),
+        expected_oid: expected.to_string(),
+        observed_oid: observed.to_string(),
+    })
+}
+
+pub(super) fn write_backups(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    backups: &[(String, Oid)],
+) -> Result<(), Error> {
+    if backups.is_empty() {
+        return Ok(());
+    }
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for (branch_name, _) in backups {
+        let ref_name = checked_ref_name(backup_ref(operation_id, branch_name))?;
+        transaction.lock_ref(&ref_name).map_err(|err| git_err(OPERATION, err))?;
+        if ref_tip(repository, &ref_name)?.is_some() {
+            return Err(Error::Validation { reason: BACKUP_ALREADY_PRESENT.to_string() });
+        }
+    }
+    for (branch_name, original) in backups {
+        transaction
+            .set_target(&backup_ref(operation_id, branch_name), *original, None, REFLOG_MESSAGE)
+            .map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
+}
+
+pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Result<(), Error> {
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for branch_move in moves {
+        transaction
+            .lock_ref(&branch_ref(&branch_move.branch_name))
+            .map_err(|err| git_err(OPERATION, err))?;
+    }
+    for branch_move in moves {
+        require_tip(repository, &branch_move.branch_name, branch_move.expected)?;
+    }
+    for branch_move in moves {
+        transaction
+            .set_target(
+                &branch_ref(&branch_move.branch_name),
+                branch_move.target,
+                None,
+                REFLOG_MESSAGE,
+            )
+            .map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
+}
+
+pub(super) fn write_ref(repository: &Repository, ref_name: &str, target: Oid) -> Result<(), Error> {
+    let ref_name = checked_ref_name(ref_name.to_string())?;
+    repository
+        .reference(&ref_name, target, true, REFLOG_MESSAGE)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(())
+}
+
+pub(super) fn delete_ref(repository: &Repository, ref_name: &str) -> Result<(), Error> {
+    match repository.find_reference(ref_name) {
+        Ok(mut reference) => reference.delete().map_err(|err| git_err(OPERATION, err)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(()),
+        Err(err) => Err(git_err(OPERATION, err)),
+    }
+}
+
+pub(super) fn checked_out_branches(
+    repo_path: &str,
+    branch_names: &BTreeSet<&str>,
+) -> Result<Vec<CheckedOutBranch>, Error> {
+    Ok(list_worktrees(repo_path)?
+        .into_iter()
+        .filter_map(|worktree| {
+            let branch_name = worktree.branch_name?;
+            branch_names.contains(branch_name.as_str()).then(|| CheckedOutBranch {
+                branch_name,
+                worktree_path: PathBuf::from(worktree.path),
+            })
+        })
+        .collect())
+}
+
+pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
+    for checkout in checkouts {
+        let repository =
+            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        let mut options = StatusOptions::new();
+        options.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
+        let statuses =
+            repository.statuses(Some(&mut options)).map_err(|err| git_err(OPERATION, err))?;
+        if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
+            return Err(rejected(StackRejection::CheckedOutBranchDirty {
+                branch_name: checkout.branch_name.clone(),
+                worktree_path: checkout.worktree_path.display().to_string(),
+            }));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
+    for checkout in checkouts {
+        let repository =
+            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        let mut builder = CheckoutBuilder::new();
+        builder.force();
+        repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+    }
+    Ok(())
+}
+
+fn checked_ref_name(ref_name: String) -> Result<String, Error> {
+    if !git2::Reference::is_valid_name(&ref_name) {
+        return Err(Error::Validation { reason: REF_NAME_INVALID.to_string() });
+    }
+    Ok(ref_name)
+}

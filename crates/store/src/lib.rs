@@ -172,8 +172,8 @@ pub use sql::{
     WORKTREE_LIST_LIMIT, WORKTREE_TABLE,
 };
 pub use sql::{
-    begin_stack_operation, delete_stack, find_stack_operation, import_stack,
-    list_incomplete_stack_operations, list_stacks_for_repository, load_stack,
+    append_stack_operation_steps, begin_stack_operation, delete_stack, find_stack_operation,
+    import_stack, list_incomplete_stack_operations, list_stacks_for_repository, load_stack,
     load_stack_with_import, prune_stack_operation_retention, set_stack_operation_step_state,
     transition_stack_operation_state, write_stack, StackEdgeRecord, StackImportRecord,
     StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
@@ -181,9 +181,9 @@ pub use sql::{
     StackProviderBindingDetails, StackRecord, StackWithImport, StoredForeignStackTool,
     StoredProviderRequestState, StoredStackOperationKind, StoredStackOperationStateTag,
     StoredStackPause, StoredStackProvenanceTag, StoredStackStepAction, StoredStackStepState,
-    BEGIN_STACK_OPERATION, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION,
-    PRUNE_STACK_OPERATION_RETENTION, SET_STACK_OPERATION_STEP_STATE, STACK_EDGE_TABLE,
-    STACK_IMPORT_TABLE, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT,
+    APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION, DELETE_STACK_OPERATION,
+    IMPORT_STACK_OPERATION, PRUNE_STACK_OPERATION_RETENTION, SET_STACK_OPERATION_STEP_STATE,
+    STACK_EDGE_TABLE, STACK_IMPORT_TABLE, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT,
     STACK_MAX_BINDINGS, STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
     STACK_MAX_STEPS_PER_OPERATION, STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE,
     STACK_OPERATION_RETENTION_LIMIT, STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE,

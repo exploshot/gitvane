@@ -1,0 +1,772 @@
+mod pause;
+mod refs;
+mod replay;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use git2::{Oid, Repository};
+use shared_errors::{Error, StackRejection};
+use shared_types::{
+    StackAffectedRef, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackOperationStep, StackPause, StackPreview,
+    StackStepAction, StackStepState,
+};
+
+use crate::repository::{git_err, open_repository};
+use crate::stack_graph::{rejected, ValidatedStack};
+
+use pause::{materialize, pause_path, resolve, Resolution};
+use refs::{
+    backup_ref, branch_ref, branch_tip, checked_out_branches, delete_ref, move_branches, ref_tip,
+    refresh_checkouts, require_clean_checkouts, require_tip, tip_mismatch, validate_operation_id,
+    write_backups, BranchMove,
+};
+use replay::{descendants, drive, restack_lines, LineOutcome, Outcome, RestackLine, Seed};
+
+pub use refs::{
+    STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX,
+};
+pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
+
+const OPERATION: &str = "stack_restack";
+const OPERATION_STACK_MISMATCH: &str = "stack operation does not belong to this restack";
+const PAUSE_PATH_MISMATCH: &str =
+    "recorded pause worktree path does not match its derived location";
+const FOREIGN_STEP_ACTION: &str = "restack operation carries a step that is not a ref update";
+const ORDINAL_OVERFLOW: &str = "stack operation step ordinal exceeds its bound";
+
+pub trait StackOperationJournal {
+    fn begin(&mut self, operation: &StackOperation) -> Result<(), Error>;
+
+    fn append_steps(
+        &mut self,
+        operation_id: &StackOperationId,
+        steps: &[StackOperationStep],
+        updated_at_unix_ms: i64,
+    ) -> Result<(), Error>;
+
+    fn set_step_state(
+        &mut self,
+        operation_id: &StackOperationId,
+        ordinal: u32,
+        state: StackStepState,
+        updated_at_unix_ms: i64,
+    ) -> Result<(), Error>;
+
+    fn transition(
+        &mut self,
+        operation_id: &StackOperationId,
+        state: &StackOperationState,
+        updated_at_unix_ms: i64,
+    ) -> Result<(), Error>;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StackRestackContext<'a> {
+    pub repo_path: &'a str,
+    pub worktree_root: &'a Path,
+    pub now_unix_ms: i64,
+}
+
+enum Target {
+    Resolved(Oid),
+    Repaused(Vec<String>),
+    Skipped,
+}
+
+struct Session<'a, J: StackOperationJournal + ?Sized> {
+    context: StackRestackContext<'a>,
+    repository: Repository,
+    validated: &'a ValidatedStack,
+    lines: Vec<RestackLine>,
+    operation: StackOperation,
+    journal: &'a mut J,
+}
+
+pub fn preview_restack(repo_path: &str, validated: &ValidatedStack) -> Result<StackPreview, Error> {
+    let repository = open_repository(repo_path)?;
+    let lines = restack_lines(validated, &recorded_tips(validated)?)?;
+    let outcomes = drive_from_trunk(&repository, validated, &lines, BTreeMap::new())?;
+    build_preview(&repository, validated, &outcomes)
+}
+
+pub fn apply_restack<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    operation_id: &StackOperationId,
+    validated: &ValidatedStack,
+    preview: &StackPreview,
+    journal: &mut J,
+) -> Result<StackOperation, Error> {
+    validate_operation_id(operation_id)?;
+    let repository = open_repository(context.repo_path)?;
+    let lines = restack_lines(validated, &recorded_tips(validated)?)?;
+    let outcomes = drive_from_trunk(&repository, validated, &lines, BTreeMap::new())?;
+    for entry in &outcomes {
+        if !matches!(entry.outcome, Outcome::Unchanged(_)) {
+            require_tip(&repository, &entry.line.branch_name, entry.line.original_tip)?;
+        }
+    }
+    if build_preview(&repository, validated, &outcomes)? != *preview {
+        return Err(rejected(StackRejection::RestackPreviewStale {
+            stack_id: validated.stack().id.as_str().to_string(),
+        }));
+    }
+    let moves = rewritten_moves(&outcomes);
+    let checkouts = checked_out_branches(context.repo_path, &move_names(&moves))?;
+    require_clean_checkouts(&checkouts)?;
+    let backups: Vec<(String, Oid)> = outcomes
+        .iter()
+        .filter(|entry| !matches!(entry.outcome, Outcome::Unchanged(_)))
+        .map(|entry| (entry.line.branch_name.clone(), entry.line.original_tip))
+        .collect();
+    let conflicts = conflicted_lines(&outcomes);
+
+    let steps = ref_update_steps(operation_id, &moves, 0, StackStepState::Pending)?;
+    let operation = StackOperation {
+        id: operation_id.clone(),
+        stack_id: validated.stack().id.clone(),
+        kind: StackOperationKind::Restack,
+        state: StackOperationState::Planned,
+        steps,
+        created_at_unix_ms: context.now_unix_ms,
+        updated_at_unix_ms: context.now_unix_ms,
+    };
+    journal.begin(&operation)?;
+    let mut session = Session { context, repository, validated, lines, operation, journal };
+    session.transition(StackOperationState::Running)?;
+    if let Err(error) = write_backups(&session.repository, operation_id, &backups) {
+        return session.fail(error);
+    }
+    let pauses = match session.materialize_pauses(&conflicts) {
+        Ok(pauses) => pauses,
+        Err(error) => return session.discard_and_fail(error, &[]),
+    };
+    if let Err(error) = session.move_refs(&moves, &checkouts) {
+        return session.discard_and_fail(error, &pauses);
+    }
+    session.conclude(pauses, |session| {
+        refresh_checkouts(&checkouts)?;
+        session.mark_applied(&moves)
+    })
+}
+
+pub fn continue_restack<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut J,
+) -> Result<StackOperation, Error> {
+    let session = Session::resume(context, validated, operation, journal)?;
+    let line = session.paused_line(branch_name)?;
+    let target = match resolve(
+        &session.repository,
+        context.worktree_root,
+        &session.operation.id,
+        &session.lines,
+        &line,
+    )? {
+        Resolution::Resolved(tip) => Target::Resolved(tip),
+        Resolution::Paused(paths) => Target::Repaused(paths),
+    };
+    session.advance(&line, target)
+}
+
+pub fn skip_restack_node<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut J,
+) -> Result<StackOperation, Error> {
+    let session = Session::resume(context, validated, operation, journal)?;
+    let line = session.paused_line(branch_name)?;
+    session.advance(&line, Target::Skipped)
+}
+
+pub fn abort_restack<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    journal: &mut J,
+) -> Result<StackOperation, Error> {
+    let mut session = Session::resume(context, validated, operation, journal)?;
+    let mut restores = Vec::new();
+    let mut originals = Vec::new();
+    for line in &session.lines {
+        let Some(original) = ref_tip(&session.repository, &session.backup_of(line))? else {
+            continue;
+        };
+        let live = branch_tip(&session.repository, &line.branch_name)?;
+        if live != original {
+            if !session.recorded_new_tip(&line.branch_name, live)? {
+                return Err(tip_mismatch(&line.branch_name, original, live));
+            }
+            restores.push(BranchMove {
+                branch_name: line.branch_name.clone(),
+                expected: live,
+                target: original,
+            });
+        }
+        originals.push((line.branch_name.clone(), original));
+    }
+    let checkouts = checked_out_branches(context.repo_path, &move_names(&restores))?;
+    session.move_refs(&restores, &checkouts)?;
+    refresh_checkouts(&checkouts)?;
+    session.remove_pause_sites()?;
+    for (branch_name, original) in &originals {
+        require_tip(&session.repository, branch_name, *original)?;
+        delete_ref(&session.repository, &backup_ref(&session.operation.id, branch_name))?;
+    }
+    let applied: Vec<u32> = session
+        .operation
+        .steps
+        .iter()
+        .filter(|step| step.state == StackStepState::Applied)
+        .map(|step| step.ordinal)
+        .collect();
+    for ordinal in applied {
+        session.set_step_state(ordinal, StackStepState::RolledBack)?;
+    }
+    session.transition(StackOperationState::Aborted)?;
+    Ok(session.operation)
+}
+
+impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
+    fn resume(
+        context: StackRestackContext<'a>,
+        validated: &'a ValidatedStack,
+        operation: &StackOperation,
+        journal: &'a mut J,
+    ) -> Result<Self, Error> {
+        validate_operation_id(&operation.id)?;
+        if operation.stack_id != validated.stack().id
+            || operation.kind != StackOperationKind::Restack
+        {
+            return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
+        }
+        if matches!(
+            operation.state,
+            StackOperationState::Completed
+                | StackOperationState::Aborted
+                | StackOperationState::Failed { .. }
+        ) {
+            return Err(rejected(StackRejection::RestackOperationFinished {
+                operation_id: operation.id.as_str().to_string(),
+            }));
+        }
+        let repository = open_repository(context.repo_path)?;
+        require_backups(&repository, operation)?;
+        let mut originals = recorded_tips(validated)?;
+        for (branch_name, tip) in originals.iter_mut() {
+            if let Some(backup) = ref_tip(&repository, &backup_ref(&operation.id, branch_name))? {
+                *tip = backup;
+            }
+        }
+        let lines = restack_lines(validated, &originals)?;
+        Ok(Self { context, repository, validated, lines, operation: operation.clone(), journal })
+    }
+
+    fn pauses(&self) -> &[StackPause] {
+        match &self.operation.state {
+            StackOperationState::Paused { pauses } => pauses.as_slice(),
+            _ => &[],
+        }
+    }
+
+    fn paused_line(&self, branch_name: &str) -> Result<RestackLine, Error> {
+        let not_paused = || {
+            rejected(StackRejection::RestackNodeNotPaused { branch_name: branch_name.to_string() })
+        };
+        let pause = self
+            .pauses()
+            .iter()
+            .find(|pause| pause.branch_name == branch_name)
+            .ok_or_else(not_paused)?;
+        if pause.worktree_path
+            != pause_path(self.context.worktree_root, &self.operation.id, branch_name)?
+        {
+            return Err(Error::Validation { reason: PAUSE_PATH_MISMATCH.to_string() });
+        }
+        self.lines
+            .iter()
+            .find(|line| line.branch_name == branch_name)
+            .cloned()
+            .ok_or_else(not_paused)
+    }
+
+    fn backup_of(&self, line: &RestackLine) -> String {
+        backup_ref(&self.operation.id, &line.branch_name)
+    }
+
+    fn recorded_new_tip(&self, branch_name: &str, tip: Oid) -> Result<bool, Error> {
+        let tip = tip.to_string();
+        for step in self.operation.steps.iter().filter(|step| step.branch_name == branch_name) {
+            if ref_update(step)?.new_oid == tip {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn settled_tip(&self, line: &RestackLine) -> Result<Option<Oid>, Error> {
+        let Some(step) =
+            self.operation.steps.iter().rev().find(|step| step.branch_name == line.branch_name)
+        else {
+            return Ok(None);
+        };
+        let new_tip =
+            Oid::from_str(ref_update(step)?.new_oid).map_err(|err| git_err(OPERATION, err))?;
+        let settled = match step.state {
+            StackStepState::Applied | StackStepState::Skipped => true,
+            StackStepState::Pending => branch_tip(&self.repository, &line.branch_name)? == new_tip,
+            StackStepState::Failed | StackStepState::RolledBack => false,
+        };
+        Ok(settled.then_some(new_tip))
+    }
+
+    fn advance(
+        mut self,
+        target_line: &RestackLine,
+        target: Target,
+    ) -> Result<StackOperation, Error> {
+        let previous_pauses: Vec<StackPause> = self.pauses().to_vec();
+        let blocked: BTreeSet<String> = previous_pauses
+            .iter()
+            .flat_map(|pause| pause.blocked_descendants.iter().cloned())
+            .collect();
+        let mut seeds = BTreeMap::new();
+        for line in &self.lines {
+            let seed = if line.branch_name == target_line.branch_name {
+                Seed::Fixed(match &target {
+                    Target::Resolved(tip) => Outcome::Rewritten(*tip),
+                    Target::Repaused(_) => Outcome::Held,
+                    Target::Skipped => Outcome::Skipped(line.original_tip),
+                })
+            } else if previous_pauses.iter().any(|pause| pause.branch_name == line.branch_name) {
+                Seed::Fixed(Outcome::Held)
+            } else if let Some(tip) = self.settled_tip(line)? {
+                Seed::Fixed(Outcome::Settled(tip))
+            } else if blocked.contains(&line.branch_name) {
+                Seed::Replay
+            } else {
+                Seed::Fixed(Outcome::Unchanged(line.original_tip))
+            };
+            seeds.insert(line.branch_name.clone(), seed);
+        }
+        let outcomes = drive_from_trunk(&self.repository, self.validated, &self.lines, seeds)?;
+        let moves = rewritten_moves(&outcomes);
+        for branch_move in &moves {
+            require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
+        }
+        let checkouts = checked_out_branches(self.context.repo_path, &move_names(&moves))?;
+        require_clean_checkouts(&checkouts)?;
+        let conflicts = conflicted_lines(&outcomes);
+
+        let mut pauses: Vec<StackPause> = previous_pauses
+            .into_iter()
+            .filter(|pause| pause.branch_name != target_line.branch_name)
+            .collect();
+        let settled_site = match target {
+            Target::Repaused(paths) => {
+                pauses.push(StackPause {
+                    branch_name: target_line.branch_name.clone(),
+                    worktree_path: pause_path(
+                        self.context.worktree_root,
+                        &self.operation.id,
+                        &target_line.branch_name,
+                    )?,
+                    conflicted_paths: paths,
+                    blocked_descendants: Vec::new(),
+                });
+                None
+            }
+            Target::Resolved(_) => Some(target_line.branch_name.clone()),
+            Target::Skipped => {
+                let skipped = BranchMove {
+                    branch_name: target_line.branch_name.clone(),
+                    expected: target_line.original_tip,
+                    target: target_line.original_tip,
+                };
+                let steps = ref_update_steps(
+                    &self.operation.id,
+                    std::slice::from_ref(&skipped),
+                    self.next_ordinal()?,
+                    StackStepState::Skipped,
+                )?;
+                self.append_steps(steps)?;
+                Some(target_line.branch_name.clone())
+            }
+        };
+        let steps = ref_update_steps(
+            &self.operation.id,
+            &moves,
+            self.next_ordinal()?,
+            StackStepState::Pending,
+        )?;
+        self.append_steps(steps)?;
+        let fresh = self.materialize_pauses(&conflicts)?;
+        if let Err(error) = self.move_refs(&moves, &checkouts) {
+            self.remove_sites(&fresh)?;
+            return Err(error);
+        }
+        pauses.extend(fresh);
+        self.conclude(pauses, |session| {
+            refresh_checkouts(&checkouts)?;
+            session.mark_applied(&moves)?;
+            match &settled_site {
+                Some(branch_name) => pause::remove(
+                    &session.repository,
+                    session.context.worktree_root,
+                    &session.operation.id,
+                    branch_name,
+                ),
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn move_refs(
+        &self,
+        moves: &[BranchMove],
+        checkouts: &[refs::CheckedOutBranch],
+    ) -> Result<(), Error> {
+        require_clean_checkouts(checkouts)?;
+        move_branches(&self.repository, moves)
+    }
+
+    fn mark_applied(&mut self, moves: &[BranchMove]) -> Result<(), Error> {
+        let ordinals: Vec<u32> = moves
+            .iter()
+            .filter_map(|branch_move| {
+                self.operation
+                    .steps
+                    .iter()
+                    .rev()
+                    .find(|step| {
+                        step.branch_name == branch_move.branch_name
+                            && step.state == StackStepState::Pending
+                    })
+                    .map(|step| step.ordinal)
+            })
+            .collect();
+        for ordinal in ordinals {
+            self.set_step_state(ordinal, StackStepState::Applied)?;
+        }
+        Ok(())
+    }
+
+    fn materialize_pauses(
+        &self,
+        conflicts: &[(String, replay::Conflict)],
+    ) -> Result<Vec<StackPause>, Error> {
+        let mut pauses = Vec::with_capacity(conflicts.len());
+        for (branch_name, conflict) in conflicts {
+            match materialize(
+                &self.repository,
+                self.context.worktree_root,
+                &self.operation.id,
+                branch_name,
+                conflict,
+            ) {
+                Ok(materialized) => pauses.push(StackPause {
+                    branch_name: branch_name.clone(),
+                    worktree_path: materialized.worktree_path,
+                    conflicted_paths: materialized.conflicted_paths,
+                    blocked_descendants: Vec::new(),
+                }),
+                Err(error) => {
+                    self.remove_sites(&pauses)?;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(pauses)
+    }
+
+    fn conclude(
+        mut self,
+        pauses: Vec<StackPause>,
+        settle: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<StackOperation, Error> {
+        let outcome = settle(&mut self).and_then(|()| self.finish(pauses));
+        match outcome {
+            Ok(()) => Ok(self.operation),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    fn finish(&mut self, mut pauses: Vec<StackPause>) -> Result<(), Error> {
+        if pauses.is_empty() {
+            self.remove_pause_sites()?;
+            self.delete_backups()?;
+            self.leave_pause()?;
+            return self.transition(StackOperationState::Completed);
+        }
+        for pause in &mut pauses {
+            pause.blocked_descendants = descendants(&self.lines, &pause.branch_name);
+        }
+        self.leave_pause()?;
+        self.transition(StackOperationState::Paused { pauses })
+    }
+
+    fn leave_pause(&mut self) -> Result<(), Error> {
+        if matches!(self.operation.state, StackOperationState::Paused { .. }) {
+            self.transition(StackOperationState::Running)?;
+        }
+        Ok(())
+    }
+
+    fn fail(mut self, error: Error) -> Result<StackOperation, Error> {
+        self.transition(StackOperationState::Failed { detail: error.to_string() })?;
+        Err(error)
+    }
+
+    fn discard_and_fail(
+        self,
+        error: Error,
+        pauses: &[StackPause],
+    ) -> Result<StackOperation, Error> {
+        let cleanup = self.remove_sites(pauses).and_then(|()| self.delete_backups());
+        let failed = self.fail(error);
+        cleanup.and(failed)
+    }
+
+    fn delete_backups(&self) -> Result<(), Error> {
+        for line in &self.lines {
+            delete_ref(&self.repository, &self.backup_of(line))?;
+        }
+        Ok(())
+    }
+
+    fn remove_sites(&self, pauses: &[StackPause]) -> Result<(), Error> {
+        for pause in pauses {
+            pause::remove(
+                &self.repository,
+                self.context.worktree_root,
+                &self.operation.id,
+                &pause.branch_name,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn remove_pause_sites(&self) -> Result<(), Error> {
+        for line in &self.lines {
+            pause::remove(
+                &self.repository,
+                self.context.worktree_root,
+                &self.operation.id,
+                &line.branch_name,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn next_ordinal(&self) -> Result<u32, Error> {
+        u32::try_from(self.operation.steps.len())
+            .map_err(|_| Error::Validation { reason: ORDINAL_OVERFLOW.to_string() })
+    }
+
+    fn transition(&mut self, state: StackOperationState) -> Result<(), Error> {
+        self.journal.transition(&self.operation.id, &state, self.context.now_unix_ms)?;
+        self.operation.state = state;
+        self.operation.updated_at_unix_ms = self.context.now_unix_ms;
+        Ok(())
+    }
+
+    fn append_steps(&mut self, steps: Vec<StackOperationStep>) -> Result<(), Error> {
+        if steps.is_empty() {
+            return Ok(());
+        }
+        self.journal.append_steps(&self.operation.id, &steps, self.context.now_unix_ms)?;
+        self.operation.steps.extend(steps);
+        self.operation.updated_at_unix_ms = self.context.now_unix_ms;
+        Ok(())
+    }
+
+    fn set_step_state(&mut self, ordinal: u32, state: StackStepState) -> Result<(), Error> {
+        self.journal.set_step_state(
+            &self.operation.id,
+            ordinal,
+            state,
+            self.context.now_unix_ms,
+        )?;
+        for step in self.operation.steps.iter_mut().filter(|step| step.ordinal == ordinal) {
+            step.state = state;
+        }
+        self.operation.updated_at_unix_ms = self.context.now_unix_ms;
+        Ok(())
+    }
+}
+
+struct RefUpdate<'s> {
+    expected_oid: &'s str,
+    new_oid: &'s str,
+}
+
+fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
+    match &step.action {
+        StackStepAction::RefUpdate { expected_oid, new_oid, .. } => {
+            Ok(RefUpdate { expected_oid, new_oid })
+        }
+        StackStepAction::Push { .. }
+        | StackStepAction::RetargetBase { .. }
+        | StackStepAction::RecordImport { .. } => {
+            Err(Error::Validation { reason: FOREIGN_STEP_ACTION.to_string() })
+        }
+    }
+}
+
+fn require_backups(repository: &Repository, operation: &StackOperation) -> Result<(), Error> {
+    for step in &operation.steps {
+        let update = ref_update(step)?;
+        let moved = match step.state {
+            StackStepState::Applied => true,
+            StackStepState::Pending => {
+                branch_tip(repository, &step.branch_name)?.to_string() == update.new_oid
+            }
+            StackStepState::Skipped | StackStepState::Failed | StackStepState::RolledBack => false,
+        };
+        if !moved {
+            continue;
+        }
+        let backup = backup_ref(&operation.id, &step.branch_name);
+        let observed = ref_tip(repository, &backup)?.ok_or_else(|| {
+            rejected(StackRejection::RestackBackupMissing {
+                branch_name: step.branch_name.clone(),
+                backup_ref: backup.clone(),
+            })
+        })?;
+        if observed.to_string() != update.expected_oid {
+            return Err(rejected(StackRejection::RestackBackupDiverged {
+                backup_ref: backup,
+                expected_oid: update.expected_oid.to_string(),
+                observed_oid: observed.to_string(),
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn recorded_tips(validated: &ValidatedStack) -> Result<BTreeMap<String, Oid>, Error> {
+    validated
+        .ordered_nodes()
+        .iter()
+        .map(|node| {
+            let tip = Oid::from_str(&node.tip_oid).map_err(|err| git_err(OPERATION, err))?;
+            Ok((node.branch_name.clone(), tip))
+        })
+        .collect()
+}
+
+fn drive_from_trunk<'l>(
+    repository: &Repository,
+    validated: &ValidatedStack,
+    lines: &'l [RestackLine],
+    seeds: BTreeMap<String, Seed>,
+) -> Result<Vec<LineOutcome<'l>>, Error> {
+    let trunk_branch = &validated.stack().trunk_branch;
+    let trunk_tip = branch_tip(repository, trunk_branch)?;
+    drive(repository, trunk_branch, trunk_tip, lines, seeds)
+}
+
+fn build_preview(
+    repository: &Repository,
+    validated: &ValidatedStack,
+    outcomes: &[LineOutcome<'_>],
+) -> Result<StackPreview, Error> {
+    let mut affected_refs = Vec::new();
+    let mut nodes = Vec::with_capacity(outcomes.len());
+    for entry in outcomes {
+        let verdict = match &entry.outcome {
+            Outcome::Unchanged(_) | Outcome::Skipped(_) => StackNodePreviewVerdict::Unchanged,
+            Outcome::Rewritten(_) | Outcome::Settled(_) => StackNodePreviewVerdict::Clean,
+            Outcome::Conflicted(_) | Outcome::Held => StackNodePreviewVerdict::NeedsResolution,
+            Outcome::Blocked => StackNodePreviewVerdict::BlockedByUpstreamConflict,
+        };
+        let affected = !matches!(
+            entry.outcome,
+            Outcome::Unchanged(_) | Outcome::Skipped(_) | Outcome::Settled(_)
+        );
+        if affected {
+            let proposed_oid = match &entry.outcome {
+                Outcome::Rewritten(proposed) => Some(proposed.to_string()),
+                _ => None,
+            };
+            affected_refs.push(StackAffectedRef {
+                ref_name: branch_ref(&entry.line.branch_name),
+                current_oid: branch_tip(repository, &entry.line.branch_name)?.to_string(),
+                proposed_oid,
+            });
+        }
+        nodes.push(StackNodePreview { branch_name: entry.line.branch_name.clone(), verdict });
+    }
+    Ok(StackPreview {
+        stack_id: validated.stack().id.clone(),
+        operation_kind: StackOperationKind::Restack,
+        affected_refs,
+        nodes,
+    })
+}
+
+fn rewritten_moves(outcomes: &[LineOutcome<'_>]) -> Vec<BranchMove> {
+    outcomes
+        .iter()
+        .filter_map(|entry| match entry.outcome {
+            Outcome::Rewritten(tip) => Some(BranchMove {
+                branch_name: entry.line.branch_name.clone(),
+                expected: entry.line.original_tip,
+                target: tip,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn conflicted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(String, replay::Conflict)> {
+    outcomes
+        .iter()
+        .filter_map(|entry| match &entry.outcome {
+            Outcome::Conflicted(conflict) => {
+                Some((entry.line.branch_name.clone(), conflict.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn move_names(moves: &[BranchMove]) -> BTreeSet<&str> {
+    moves.iter().map(|branch_move| branch_move.branch_name.as_str()).collect()
+}
+
+fn ref_update_steps(
+    operation_id: &StackOperationId,
+    moves: &[BranchMove],
+    first_ordinal: u32,
+    state: StackStepState,
+) -> Result<Vec<StackOperationStep>, Error> {
+    moves
+        .iter()
+        .enumerate()
+        .map(|(offset, branch_move)| {
+            let ordinal = u32::try_from(offset)
+                .ok()
+                .and_then(|offset| first_ordinal.checked_add(offset))
+                .ok_or_else(|| Error::Validation { reason: ORDINAL_OVERFLOW.to_string() })?;
+            Ok(StackOperationStep {
+                ordinal,
+                branch_name: branch_move.branch_name.clone(),
+                action: StackStepAction::RefUpdate {
+                    ref_name: branch_ref(&branch_move.branch_name),
+                    expected_oid: branch_move.expected.to_string(),
+                    new_oid: branch_move.target.to_string(),
+                    backup_ref: backup_ref(operation_id, &branch_move.branch_name),
+                },
+                state,
+            })
+        })
+        .collect()
+}

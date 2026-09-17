@@ -1,0 +1,256 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use git2::{Commit, Index, Oid, Repository, Sort};
+use shared_errors::{Error, StackRejection};
+use shared_types::StackEdge;
+
+use crate::repository::git_err;
+use crate::stack_graph::{rejected, ValidatedStack};
+
+pub const STACK_RESTACK_MAX_REPLAY_COMMITS: usize = 10_000;
+
+const OPERATION: &str = "stack_restack_replay";
+const NON_MERGE_MAINLINE: u32 = 0;
+const SINGLE_PARENT: usize = 1;
+const NON_UTF8_MESSAGE: &str = "commit message is not valid UTF-8";
+const NON_UTF8_PATH: &str = "conflicted path is not valid UTF-8";
+const CONFLICT_WITHOUT_PATH: &str = "conflict entry carries no path";
+const LINE_MISSING: &str = "restack line is missing for a stack node";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RestackLine {
+    pub branch_name: String,
+    pub parent_branch: String,
+    pub fork: Oid,
+    pub original_tip: Oid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Conflict {
+    pub base: Oid,
+    pub picked: Oid,
+}
+
+pub(super) enum Replay {
+    Clean(Oid),
+    Conflicted(Conflict),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Unchanged(Oid),
+    Rewritten(Oid),
+    Skipped(Oid),
+    Settled(Oid),
+    Conflicted(Conflict),
+    Held,
+    Blocked,
+}
+
+impl Outcome {
+    fn tip(&self) -> Option<Oid> {
+        match self {
+            Self::Unchanged(tip)
+            | Self::Rewritten(tip)
+            | Self::Skipped(tip)
+            | Self::Settled(tip) => Some(*tip),
+            Self::Conflicted(_) | Self::Held | Self::Blocked => None,
+        }
+    }
+}
+
+pub(super) enum Seed {
+    Fixed(Outcome),
+    Replay,
+}
+
+pub(super) struct LineOutcome<'a> {
+    pub line: &'a RestackLine,
+    pub outcome: Outcome,
+}
+
+pub(super) fn restack_lines(
+    validated: &ValidatedStack,
+    original_tips: &BTreeMap<String, Oid>,
+) -> Result<Vec<RestackLine>, Error> {
+    let stack = validated.stack();
+    let mut edges_by_child: BTreeMap<&str, Vec<&StackEdge>> = BTreeMap::new();
+    for edge in &stack.edges {
+        edges_by_child.entry(edge.child_branch.as_str()).or_default().push(edge);
+    }
+    validated
+        .ordered_nodes()
+        .iter()
+        .map(|node| {
+            let edges = edges_by_child.get(node.branch_name.as_str()).map(Vec::as_slice);
+            let [edge] = edges.ok_or_else(missing_line)? else {
+                return Err(rejected(StackRejection::JoinRestackUnsupported {
+                    branch_name: node.branch_name.clone(),
+                }));
+            };
+            let original_tip =
+                original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
+            Ok(RestackLine {
+                branch_name: node.branch_name.clone(),
+                parent_branch: edge.parent_branch.clone(),
+                fork: Oid::from_str(&edge.fork_oid).map_err(|err| git_err(OPERATION, err))?,
+                original_tip,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn descendants(lines: &[RestackLine], branch_name: &str) -> Vec<String> {
+    let mut reached: BTreeSet<&str> = BTreeSet::from([branch_name]);
+    let mut ordered = Vec::new();
+    for line in lines {
+        if reached.contains(line.parent_branch.as_str()) {
+            reached.insert(line.branch_name.as_str());
+            ordered.push(line.branch_name.clone());
+        }
+    }
+    ordered
+}
+
+pub(super) fn line_commits(
+    repository: &Repository,
+    lines: &[RestackLine],
+    line: &RestackLine,
+) -> Result<Vec<Oid>, Error> {
+    let mut hidden = vec![line.fork];
+    if let Some(parent) = lines.iter().find(|candidate| candidate.branch_name == line.parent_branch)
+    {
+        hidden.push(parent.original_tip);
+    }
+    let mut walk = repository.revwalk().map_err(|err| git_err(OPERATION, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(|err| git_err(OPERATION, err))?;
+    walk.push(line.original_tip).map_err(|err| git_err(OPERATION, err))?;
+    for oid in hidden {
+        walk.hide(oid).map_err(|err| git_err(OPERATION, err))?;
+    }
+    let mut commits = Vec::new();
+    for visited in walk {
+        if commits.len() == STACK_RESTACK_MAX_REPLAY_COMMITS {
+            return Err(rejected(StackRejection::AncestryWalkBoundExceeded {
+                descendant_oid: line.original_tip.to_string(),
+                max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
+            }));
+        }
+        let oid = visited.map_err(|err| git_err(OPERATION, err))?;
+        let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
+        if commit.parent_count() > SINGLE_PARENT {
+            return Err(rejected(StackRejection::RestackMergeCommitUnsupported {
+                branch_name: line.branch_name.clone(),
+                commit_oid: oid.to_string(),
+            }));
+        }
+        commits.push(oid);
+    }
+    Ok(commits)
+}
+
+pub(super) fn replay_commits(
+    repository: &Repository,
+    commits: &[Oid],
+    onto: Oid,
+) -> Result<Replay, Error> {
+    let mut base = onto;
+    for picked in commits {
+        let picked_commit =
+            repository.find_commit(*picked).map_err(|err| git_err(OPERATION, err))?;
+        let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
+        let mut index = repository
+            .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
+            .map_err(|err| git_err(OPERATION, err))?;
+        if index.has_conflicts() {
+            return Ok(Replay::Conflicted(Conflict { base, picked: *picked }));
+        }
+        let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
+        base = commit_like(repository, &picked_commit, tree, &base_commit)?;
+    }
+    Ok(Replay::Clean(base))
+}
+
+pub(super) fn commit_like(
+    repository: &Repository,
+    original: &Commit<'_>,
+    tree: Oid,
+    parent: &Commit<'_>,
+) -> Result<Oid, Error> {
+    let tree = repository.find_tree(tree).map_err(|err| git_err(OPERATION, err))?;
+    let message = original
+        .message_raw()
+        .map_err(|_| Error::Validation { reason: NON_UTF8_MESSAGE.to_string() })?;
+    repository
+        .commit(None, &original.author(), &original.committer(), message, &tree, &[parent])
+        .map_err(|err| git_err(OPERATION, err))
+}
+
+pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
+        let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
+        let entry = conflict
+            .our
+            .or(conflict.their)
+            .or(conflict.ancestor)
+            .ok_or_else(|| Error::Validation { reason: CONFLICT_WITHOUT_PATH.to_string() })?;
+        let path = String::from_utf8(entry.path)
+            .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
+        paths.insert(path);
+    }
+    Ok(paths.into_iter().collect())
+}
+
+pub(super) fn drive<'a>(
+    repository: &Repository,
+    trunk_branch: &str,
+    trunk_tip: Oid,
+    lines: &'a [RestackLine],
+    mut seeds: BTreeMap<String, Seed>,
+) -> Result<Vec<LineOutcome<'a>>, Error> {
+    let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
+    for line in lines {
+        let outcome = match seeds.remove(&line.branch_name) {
+            Some(Seed::Fixed(outcome)) => outcome,
+            Some(Seed::Replay) | None => {
+                let parent_tip = if line.parent_branch == trunk_branch {
+                    Some(trunk_tip)
+                } else {
+                    outcomes
+                        .iter()
+                        .find(|entry| entry.line.branch_name == line.parent_branch)
+                        .ok_or_else(missing_line)?
+                        .outcome
+                        .tip()
+                };
+                replay_line(repository, lines, line, parent_tip)?
+            }
+        };
+        outcomes.push(LineOutcome { line, outcome });
+    }
+    Ok(outcomes)
+}
+
+fn replay_line(
+    repository: &Repository,
+    lines: &[RestackLine],
+    line: &RestackLine,
+    parent_tip: Option<Oid>,
+) -> Result<Outcome, Error> {
+    let Some(base) = parent_tip else {
+        return Ok(Outcome::Blocked);
+    };
+    if base == line.fork {
+        return Ok(Outcome::Unchanged(line.original_tip));
+    }
+    let commits = line_commits(repository, lines, line)?;
+    Ok(match replay_commits(repository, &commits, base)? {
+        Replay::Clean(tip) => Outcome::Rewritten(tip),
+        Replay::Conflicted(conflict) => Outcome::Conflicted(conflict),
+    })
+}
+
+fn missing_line() -> Error {
+    Error::Validation { reason: LINE_MISSING.to_string() }
+}

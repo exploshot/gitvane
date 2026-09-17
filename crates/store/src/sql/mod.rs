@@ -109,10 +109,11 @@ pub use stack::{
     write_stack, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION, WRITE_STACK_OPERATION,
 };
 pub use stack_operation::{
-    begin_stack_operation, find_stack_operation, list_incomplete_stack_operations,
-    prune_stack_operation_retention, set_stack_operation_step_state,
-    transition_stack_operation_state, BEGIN_STACK_OPERATION, PRUNE_STACK_OPERATION_RETENTION,
-    SET_STACK_OPERATION_STEP_STATE, TRANSITION_STACK_OPERATION,
+    append_stack_operation_steps, begin_stack_operation, find_stack_operation,
+    list_incomplete_stack_operations, prune_stack_operation_retention,
+    set_stack_operation_step_state, transition_stack_operation_state, APPEND_STACK_OPERATION_STEPS,
+    BEGIN_STACK_OPERATION, PRUNE_STACK_OPERATION_RETENTION, SET_STACK_OPERATION_STEP_STATE,
+    TRANSITION_STACK_OPERATION,
 };
 pub use stack_records::{
     StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,

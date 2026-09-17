@@ -68,4 +68,24 @@ pub enum StackRejection {
     AncestryWalkBoundExceeded { descendant_oid: String, max_commits: usize },
     #[error("repository holds more than {max} local branches to scan for stacks")]
     TooManyLocalBranches { max: usize },
+    #[error("branch '{branch_name}' has several parents; join restacks are not supported yet")]
+    JoinRestackUnsupported { branch_name: String },
+    #[error("branch '{branch_name}' replays merge commit '{commit_oid}', which is unsupported")]
+    RestackMergeCommitUnsupported { branch_name: String, commit_oid: String },
+    #[error("restack preview of stack '{stack_id}' no longer matches the repository")]
+    RestackPreviewStale { stack_id: String },
+    #[error("branch '{branch_name}' is checked out with uncommitted changes in '{worktree_path}'")]
+    CheckedOutBranchDirty { branch_name: String, worktree_path: String },
+    #[error("branch '{branch_name}' is not paused in this restack operation")]
+    RestackNodeNotPaused { branch_name: String },
+    #[error("branch '{branch_name}' still has unresolved conflicts: {conflicted_paths:?}")]
+    RestackResolutionUnfinished { branch_name: String, conflicted_paths: Vec<String> },
+    #[error("stack operation '{operation_id}' has already finished")]
+    RestackOperationFinished { operation_id: String },
+    #[error("pause worktree of '{branch_name}' moved from '{expected_oid}' to '{observed_oid}'")]
+    RestackPauseHeadMoved { branch_name: String, expected_oid: String, observed_oid: String },
+    #[error("branch '{branch_name}' was moved by the restack but backup '{backup_ref}' is gone")]
+    RestackBackupMissing { branch_name: String, backup_ref: String },
+    #[error("backup '{backup_ref}' holds '{observed_oid}', the journal recorded '{expected_oid}'")]
+    RestackBackupDiverged { backup_ref: String, expected_oid: String, observed_oid: String },
 }

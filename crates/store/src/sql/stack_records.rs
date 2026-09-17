@@ -33,7 +33,8 @@ const SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE: &str =
 const NEGATIVE_TIMESTAMP: &str = "stack timestamp must not be negative";
 const NON_POSITIVE_SCHEMA_VERSION: &str = "stack schema version must be positive";
 const NON_POSITIVE_CHANGE_REQUEST: &str = "change request number must be positive";
-const NON_SEQUENTIAL_ORDINALS: &str = "stack operation step ordinals must be sequential from zero";
+const NON_SEQUENTIAL_ORDINALS: &str =
+    "stack operation step ordinals must continue the journal sequentially";
 const MALFORMED_STEP_ACTION_JSON: &str = "serialized stack step action json is invalid";
 const OVERSIZED_STEP_ACTION_JSON: &str = "serialized stack step action json exceeds byte limit";
 const MALFORMED_PAUSES_JSON: &str = "serialized stack pause json is invalid";
@@ -415,22 +416,35 @@ impl StackOperationRecord {
         validate_non_negative_timestamp(self.created_at_unix_ms)?;
         validate_non_negative_timestamp(self.updated_at_unix_ms)?;
         self.state.validated()?;
-        if self.steps.len() > STACK_MAX_STEPS_PER_OPERATION {
-            return Err(Error::Validation {
-                reason: format!(
-                    "{TOO_MANY_STEPS}: {} exceeds {STACK_MAX_STEPS_PER_OPERATION}",
-                    self.steps.len()
-                ),
-            });
-        }
-        for (index, step) in self.steps.iter().enumerate() {
-            validate_text_field(&step.branch_name)?;
-            let expected = i32::try_from(index)
-                .map_err(|_| Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() })?;
-            if step.ordinal != expected {
-                return Err(Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() });
-            }
-        }
-        Ok(())
+        validate_steps_from(0, &self.steps)
     }
+}
+
+pub(crate) fn validate_steps_from(
+    existing_steps: usize,
+    steps: &[StackOperationStepRecord],
+) -> Result<()> {
+    let total = existing_steps
+        .checked_add(steps.len())
+        .ok_or_else(|| Error::Validation { reason: TOO_MANY_STEPS.to_string() })?;
+    if total > STACK_MAX_STEPS_PER_OPERATION {
+        return Err(Error::Validation {
+            reason: format!("{TOO_MANY_STEPS}: {total} exceeds {STACK_MAX_STEPS_PER_OPERATION}"),
+        });
+    }
+    for (offset, step) in steps.iter().enumerate() {
+        validate_text_field(&step.branch_name)?;
+        let expected = existing_steps
+            .checked_add(offset)
+            .and_then(|index| i32::try_from(index).ok())
+            .ok_or_else(|| Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() })?;
+        if step.ordinal != expected {
+            return Err(Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_step_timestamp(value: i64) -> Result<()> {
+    validate_non_negative_timestamp(value)
 }

@@ -1,0 +1,1103 @@
+pub mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::{
+    bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
+    test_signature,
+};
+use git2::{Oid, Repository, WorktreeAddOptions};
+use git_engine::{
+    abort_restack, apply_restack, continue_restack, list_worktrees, preview_restack,
+    skip_restack_node, StackOperationJournal, StackRepository, StackRestackContext, ValidatedStack,
+    STACK_ANCESTRY_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX,
+};
+use shared_errors::{Error, StackRejection};
+use shared_types::{
+    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationState,
+    StackOperationStep, StackPreview, StackStepAction, StackStepState,
+};
+
+const BRANCH_A: &str = "stack/a";
+const BRANCH_B: &str = "stack/b";
+const BRANCH_C: &str = "stack/c";
+const BRANCH_D: &str = "stack/d";
+const REF_PREFIX: &str = "refs/heads/";
+const REF_LOG: &str = "stack restack fixture";
+const FILE_MODE: i32 = 0o100644;
+const REPOSITORY_IDENTITY: &str = "directory:stack-restack-fixture";
+const OPERATION_ID: &str = "restack-op-1";
+const NOW_UNIX_MS: i64 = 1_700_000_000_000;
+const PAUSE_ROOT: &str = "restack-pauses";
+const LINKED_WORKTREE: &str = "linked-worktree";
+const LINKED_WORKTREE_NAME: &str = "linked";
+const TRUNK_CONTENT: &str = "trunk moved\n";
+const BRANCH_CONTENT: &str = "branch edit\n";
+const RESOLVED_CONTENT: &str = "resolved by hand\n";
+const SECOND_CONTENT: &str = "second branch edit\n";
+const INJECTED_FAULT: &str = "injected journal fault";
+const UNTRACKED_FILE: &str = "scratch.txt";
+const CONFLICT_MARKER: &str = "<<<<<<<";
+const NGG_REF_PREFIX: &str = "refs/ngg/";
+const PAUSE_BRANCH_PREFIX: &str = "refs/heads/ngg-restack-";
+const TRUNK_MESSAGE: &str = "trunk moves";
+const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
+const TREE_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    AppendSteps,
+    StepState,
+    Completion,
+}
+
+#[derive(Default)]
+struct RecordingJournal {
+    operation: Option<StackOperation>,
+    transitions: Vec<StackOperationState>,
+    fault: Option<Fault>,
+}
+
+impl RecordingJournal {
+    fn recorded(&mut self) -> &mut StackOperation {
+        self.operation.as_mut().expect("the operation must have begun")
+    }
+
+    fn trip(&mut self, fault: Fault) -> Result<(), Error> {
+        if self.fault == Some(fault) {
+            self.fault = None;
+            return Err(Error::Validation { reason: INJECTED_FAULT.to_string() });
+        }
+        Ok(())
+    }
+}
+
+fn allowed_transition(from: &StackOperationState, to: &StackOperationState) -> bool {
+    use StackOperationState as State;
+    matches!(
+        (from, to),
+        (State::Planned, State::Running | State::Aborted)
+            | (
+                State::Running,
+                State::Paused { .. } | State::Completed | State::Aborted | State::Failed { .. }
+            )
+            | (State::Paused { .. }, State::Running | State::Aborted | State::Failed { .. })
+    )
+}
+
+fn terminal(state: &StackOperationState) -> bool {
+    matches!(
+        state,
+        StackOperationState::Completed
+            | StackOperationState::Aborted
+            | StackOperationState::Failed { .. }
+    )
+}
+
+impl StackOperationJournal for RecordingJournal {
+    fn begin(&mut self, operation: &StackOperation) -> Result<(), Error> {
+        assert!(self.operation.is_none(), "an operation may begin only once");
+        assert_eq!(operation.state, StackOperationState::Planned);
+        self.operation = Some(operation.clone());
+        Ok(())
+    }
+
+    fn append_steps(
+        &mut self,
+        operation_id: &StackOperationId,
+        steps: &[StackOperationStep],
+        updated_at_unix_ms: i64,
+    ) -> Result<(), Error> {
+        self.trip(Fault::AppendSteps)?;
+        let recorded = self.recorded();
+        assert_eq!(&recorded.id, operation_id);
+        assert!(!terminal(&recorded.state), "steps may not be appended to a finished operation");
+        for step in steps {
+            assert_eq!(step.ordinal as usize, recorded.steps.len());
+            recorded.steps.push(step.clone());
+        }
+        recorded.updated_at_unix_ms = updated_at_unix_ms;
+        Ok(())
+    }
+
+    fn set_step_state(
+        &mut self,
+        operation_id: &StackOperationId,
+        ordinal: u32,
+        state: StackStepState,
+        updated_at_unix_ms: i64,
+    ) -> Result<(), Error> {
+        self.trip(Fault::StepState)?;
+        let recorded = self.recorded();
+        assert_eq!(&recorded.id, operation_id);
+        assert!(!terminal(&recorded.state), "a finished operation's steps are immutable");
+        let step = recorded.steps.iter_mut().find(|step| step.ordinal == ordinal).unwrap();
+        step.state = state;
+        recorded.updated_at_unix_ms = updated_at_unix_ms;
+        Ok(())
+    }
+
+    fn transition(
+        &mut self,
+        operation_id: &StackOperationId,
+        state: &StackOperationState,
+        updated_at_unix_ms: i64,
+    ) -> Result<(), Error> {
+        if *state == StackOperationState::Completed {
+            self.trip(Fault::Completion)?;
+        }
+        let recorded = self.recorded();
+        assert_eq!(&recorded.id, operation_id);
+        assert!(
+            allowed_transition(&recorded.state, state),
+            "disallowed transition {:?} -> {state:?}",
+            recorded.state
+        );
+        recorded.state = state.clone();
+        recorded.updated_at_unix_ms = updated_at_unix_ms;
+        self.transitions.push(state.clone());
+        Ok(())
+    }
+}
+
+struct Scenario {
+    fixture: BareRemoteFixture,
+    validated: ValidatedStack,
+    originals: Vec<(String, Oid)>,
+    trunk: Oid,
+}
+
+impl Scenario {
+    fn repo(&self) -> &Repository {
+        &self.fixture.local
+    }
+
+    fn repo_path(&self) -> &str {
+        self.fixture.local.workdir().unwrap().to_str().unwrap()
+    }
+
+    fn pause_root(&self) -> PathBuf {
+        self.fixture.root().join(PAUSE_ROOT)
+    }
+
+    fn original(&self, branch_name: &str) -> Oid {
+        self.originals.iter().find(|(name, _)| name == branch_name).unwrap().1
+    }
+
+    fn operation_id(&self) -> StackOperationId {
+        StackOperationId::new(OPERATION_ID.to_string())
+    }
+
+    fn preview(&self) -> StackPreview {
+        preview_restack(self.repo_path(), &self.validated).unwrap()
+    }
+
+    fn assert_refs_at_originals(&self) {
+        assert!(self.originals.len() >= self.validated.ordered_nodes().len());
+        for (branch_name, original) in &self.originals {
+            assert_eq!(tip(self.repo(), branch_name), *original, "{branch_name} must not move");
+        }
+    }
+}
+
+fn context<'a>(repo_path: &'a str, pause_root: &'a Path) -> StackRestackContext<'a> {
+    StackRestackContext { repo_path, worktree_root: pause_root, now_unix_ms: NOW_UNIX_MS }
+}
+
+fn tip(repo: &Repository, branch_name: &str) -> Oid {
+    repo.refname_to_id(&format!("{REF_PREFIX}{branch_name}")).unwrap()
+}
+
+fn commit_file(repo: &Repository, parent: Oid, path: &str, content: &str, message: &str) -> Oid {
+    let parent = repo.find_commit(parent).unwrap();
+    let blob = repo.blob(content.as_bytes()).unwrap();
+    let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.insert(path, blob, FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+fn branch_file_commit(
+    repo: &Repository,
+    branch_name: &str,
+    parent: Oid,
+    path: &str,
+    content: &str,
+) -> Oid {
+    let oid = commit_file(repo, parent, path, content, branch_name);
+    repo.reference(&format!("{REF_PREFIX}{branch_name}"), oid, true, REF_LOG).unwrap();
+    oid
+}
+
+fn own_file(branch_name: &str) -> String {
+    format!("{}.txt", branch_name.replace('/', "-"))
+}
+
+fn branch_commit(repo: &Repository, branch_name: &str, parent: Oid) -> Oid {
+    branch_file_commit(repo, branch_name, parent, &own_file(branch_name), branch_name)
+}
+
+fn discover(fixture: &BareRemoteFixture) -> ValidatedStack {
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let stacks = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let discovery = stacks.discover_local_stacks(REPOSITORY_IDENTITY, MAIN_BRANCH).unwrap();
+    assert!(discovery.rejected.is_empty());
+    assert_eq!(discovery.stacks.len(), 1);
+    discovery.stacks.into_iter().next().unwrap()
+}
+
+fn advance_trunk(repo: &Repository) -> Oid {
+    let parent = repo.refname_to_id(MAIN_REF).unwrap();
+    let oid = commit_file(repo, parent, TRACKED_FILE, TRUNK_CONTENT, TRUNK_MESSAGE);
+    repo.reference(MAIN_REF, oid, true, REF_LOG).unwrap();
+    oid
+}
+
+fn scenario(name: &str, branches: &[&str], build: impl Fn(&Repository, Oid)) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    build(&fixture.local, base);
+    let validated = discover(&fixture);
+    assert_eq!(validated.ordered_nodes().len(), branches.len());
+    let originals = branches
+        .iter()
+        .map(|branch_name| (branch_name.to_string(), tip(&fixture.local, branch_name)))
+        .collect();
+    let trunk = advance_trunk(&fixture.local);
+    Scenario { fixture, validated, originals, trunk }
+}
+
+fn linear_scenario(name: &str) -> Scenario {
+    scenario(name, &LINEAR_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let b = branch_commit(repo, BRANCH_B, a);
+        branch_commit(repo, BRANCH_C, b);
+    })
+}
+
+fn conflicted_tree_scenario(name: &str) -> Scenario {
+    scenario(name, &TREE_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let b = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        branch_commit(repo, BRANCH_C, a);
+        branch_commit(repo, BRANCH_D, b);
+    })
+}
+
+fn stack_rejection(error: Error) -> StackRejection {
+    match error {
+        Error::Stack { reason } => reason,
+        other => panic!("expected a stack rejection: {other:?}"),
+    }
+}
+
+fn all_ref_names(repo: &Repository) -> Vec<String> {
+    repo.references()
+        .unwrap()
+        .map(|reference| reference.unwrap().name().unwrap().to_string())
+        .collect()
+}
+
+fn assert_no_restack_residue(scenario: &Scenario) {
+    let names = all_ref_names(scenario.repo());
+    assert!(names.len() >= scenario.validated.ordered_nodes().len());
+    let residue: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            name.starts_with(NGG_REF_PREFIX)
+                || name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX)
+                || name.starts_with(STACK_RESTACK_PICK_REF_PREFIX)
+                || name.starts_with(STACK_RESTACK_BASE_REF_PREFIX)
+                || name.starts_with(PAUSE_BRANCH_PREFIX)
+        })
+        .collect();
+    assert!(residue.is_empty(), "restack refs must be removed: {residue:?}");
+    let listed = list_worktrees(scenario.repo_path()).unwrap();
+    assert!(!listed.is_empty(), "the main worktree must be listed");
+    let registered = scenario.repo().worktrees().unwrap();
+    assert!(registered.is_empty(), "no restack worktree may remain registered");
+    let root = scenario.pause_root();
+    let leftovers = match std::fs::read_dir(&root) {
+        Ok(entries) => entries.count(),
+        Err(err) => {
+            assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+            0
+        }
+    };
+    assert_eq!(leftovers, 0, "no pause worktree directory may remain");
+}
+
+fn verdict(preview: &StackPreview, branch_name: &str) -> StackNodePreviewVerdict {
+    preview.nodes.iter().find(|node| node.branch_name == branch_name).unwrap().verdict
+}
+
+fn proposed(preview: &StackPreview, branch_name: &str) -> Oid {
+    let ref_name = format!("{REF_PREFIX}{branch_name}");
+    let entry = preview.affected_refs.iter().find(|entry| entry.ref_name == ref_name).unwrap();
+    Oid::from_str(entry.proposed_oid.as_deref().unwrap()).unwrap()
+}
+
+fn parent_of(repo: &Repository, oid: Oid) -> Oid {
+    let commit = repo.find_commit(oid).unwrap();
+    assert_eq!(commit.parent_count(), 1);
+    commit.parent_id(0).unwrap()
+}
+
+fn file_at(repo: &Repository, oid: Oid, path: &str) -> String {
+    let tree = repo.find_commit(oid).unwrap().tree().unwrap();
+    let entry = tree.get_path(Path::new(path)).unwrap();
+    let blob = repo.find_blob(entry.id()).unwrap();
+    String::from_utf8(blob.content().to_vec()).unwrap()
+}
+
+fn link_worktree(scenario: &Scenario, branch_name: &str) -> Repository {
+    let repo = scenario.repo();
+    let branch = repo.find_branch(branch_name, git2::BranchType::Local).unwrap();
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    let path = scenario.fixture.root().join(LINKED_WORKTREE);
+    let worktree = repo.worktree(LINKED_WORKTREE_NAME, &path, Some(&options)).unwrap();
+    Repository::open_from_worktree(&worktree).unwrap()
+}
+
+fn unlink_worktree(scenario: &Scenario) {
+    let worktree = scenario.repo().find_worktree(LINKED_WORKTREE_NAME).unwrap();
+    let mut options = git2::WorktreePruneOptions::new();
+    options.valid(true).working_tree(true);
+    worktree.prune(Some(&mut options)).unwrap();
+}
+
+fn paused(operation: &StackOperation) -> &[shared_types::StackPause] {
+    match &operation.state {
+        StackOperationState::Paused { pauses } => pauses,
+        other => panic!("expected a paused operation: {other:?}"),
+    }
+}
+
+fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        journal,
+    )
+    .unwrap()
+}
+
+fn run_continue(
+    scenario: &Scenario,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut RecordingJournal,
+) -> Result<StackOperation, Error> {
+    let root = scenario.pause_root();
+    continue_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        operation,
+        branch_name,
+        journal,
+    )
+}
+
+fn run_skip(
+    scenario: &Scenario,
+    operation: &StackOperation,
+    branch_name: &str,
+    journal: &mut RecordingJournal,
+) -> Result<StackOperation, Error> {
+    let root = scenario.pause_root();
+    skip_restack_node(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        operation,
+        branch_name,
+        journal,
+    )
+}
+
+fn run_abort(
+    scenario: &Scenario,
+    operation: &StackOperation,
+    journal: &mut RecordingJournal,
+) -> Result<StackOperation, Error> {
+    let root = scenario.pause_root();
+    abort_restack(context(scenario.repo_path(), &root), &scenario.validated, operation, journal)
+}
+
+fn resolve_pause(operation: &StackOperation, branch_name: &str, content: &str) -> PathBuf {
+    let pause = paused(operation).iter().find(|pause| pause.branch_name == branch_name).unwrap();
+    let path = PathBuf::from(&pause.worktree_path);
+    let isolated = Repository::open(&path).unwrap();
+    std::fs::write(path.join(TRACKED_FILE), content).unwrap();
+    let mut index = isolated.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    path
+}
+
+fn assert_injected(error: Error) {
+    match error {
+        Error::Validation { reason } => assert_eq!(reason, INJECTED_FAULT),
+        other => panic!("expected the injected journal fault: {other:?}"),
+    }
+}
+
+fn backup_name(branch_name: &str) -> String {
+    format!("{STACK_RESTACK_BACKUP_REF_PREFIX}{OPERATION_ID}/{branch_name}")
+}
+
+fn restack_backups(repo: &Repository) -> Vec<String> {
+    all_ref_names(repo)
+        .into_iter()
+        .filter(|name| name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX))
+        .collect()
+}
+
+fn sibling_conflicts_scenario(name: &str) -> Scenario {
+    scenario(name, &TREE_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let b = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        branch_file_commit(repo, BRANCH_C, a, TRACKED_FILE, SECOND_CONTENT);
+        branch_commit(repo, BRANCH_D, b);
+    })
+}
+
+#[test]
+fn linear_preview_rewrites_every_layer_onto_the_moved_trunk_without_writing() {
+    let scenario = linear_scenario("restack-linear-preview");
+    let refs_before = all_ref_names(scenario.repo());
+
+    let preview = scenario.preview();
+
+    assert_eq!(preview.stack_id, scenario.validated.stack().id);
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(preview.affected_refs.len(), scenario.validated.ordered_nodes().len());
+    assert!(preview.nodes.iter().all(|node| node.verdict == StackNodePreviewVerdict::Clean));
+    for entry in &preview.affected_refs {
+        let branch_name = entry.ref_name.strip_prefix(REF_PREFIX).unwrap();
+        assert_eq!(entry.current_oid, scenario.original(branch_name).to_string());
+        assert!(entry.proposed_oid.is_some());
+        assert_ne!(entry.proposed_oid.as_deref(), Some(entry.current_oid.as_str()));
+    }
+    let a = proposed(&preview, BRANCH_A);
+    let b = proposed(&preview, BRANCH_B);
+    let c = proposed(&preview, BRANCH_C);
+    assert_eq!(parent_of(scenario.repo(), a), scenario.trunk);
+    assert_eq!(parent_of(scenario.repo(), b), a);
+    assert_eq!(parent_of(scenario.repo(), c), b);
+    assert_eq!(file_at(scenario.repo(), c, TRACKED_FILE), TRUNK_CONTENT);
+    assert_eq!(file_at(scenario.repo(), c, &own_file(BRANCH_A)), BRANCH_A);
+    assert_eq!(preview_restack(scenario.repo_path(), &scenario.validated).unwrap(), preview);
+    scenario.assert_refs_at_originals();
+    assert_eq!(all_ref_names(scenario.repo()), refs_before);
+}
+
+#[test]
+fn tree_preview_rewrites_both_siblings_onto_the_restacked_parent() {
+    let scenario = scenario("restack-tree-preview", &LINEAR_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        branch_commit(repo, BRANCH_B, a);
+        branch_commit(repo, BRANCH_C, a);
+    });
+
+    let preview = scenario.preview();
+
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert!(preview.nodes.iter().all(|node| node.verdict == StackNodePreviewVerdict::Clean));
+    let a = proposed(&preview, BRANCH_A);
+    assert_eq!(parent_of(scenario.repo(), a), scenario.trunk);
+    assert_eq!(parent_of(scenario.repo(), proposed(&preview, BRANCH_B)), a);
+    assert_eq!(parent_of(scenario.repo(), proposed(&preview, BRANCH_C)), a);
+    scenario.assert_refs_at_originals();
+}
+
+#[test]
+fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
+    let scenario = linear_scenario("restack-linear-apply");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &mut journal,
+    )
+    .unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_eq!(journal.operation.as_ref(), Some(&operation));
+    assert_eq!(
+        journal.transitions,
+        vec![StackOperationState::Running, StackOperationState::Completed]
+    );
+    assert_eq!(operation.steps.len(), preview.affected_refs.len());
+    assert!(operation.steps.iter().all(|step| step.state == StackStepState::Applied));
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(linked.head().unwrap().target(), Some(proposed(&preview, BRANCH_C)));
+    let linked_file = linked.workdir().unwrap().join(TRACKED_FILE);
+    assert_eq!(std::fs::read_to_string(linked_file).unwrap(), TRUNK_CONTENT);
+    assert!(linked.statuses(None).unwrap().is_empty());
+    drop(linked);
+    unlink_worktree(&scenario);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
+    let scenario = linear_scenario("restack-cas");
+    let preview = scenario.preview();
+    let moved = branch_commit(scenario.repo(), BRANCH_B, scenario.original(BRANCH_B));
+    let root = scenario.pause_root();
+    let mut journal = RecordingJournal::default();
+
+    let error = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &mut journal,
+    )
+    .unwrap_err();
+
+    assert_eq!(
+        stack_rejection(error),
+        StackRejection::ExpectedTipMismatch {
+            branch_name: BRANCH_B.to_string(),
+            expected_oid: scenario.original(BRANCH_B).to_string(),
+            observed_oid: moved.to_string(),
+        }
+    );
+    assert!(journal.operation.is_none());
+    assert_eq!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), moved);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn apply_refuses_a_dirty_checked_out_branch() {
+    let scenario = linear_scenario("restack-dirty");
+    let linked = link_worktree(&scenario, BRANCH_A);
+    std::fs::write(linked.workdir().unwrap().join(UNTRACKED_FILE), BRANCH_CONTENT).unwrap();
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    let mut journal = RecordingJournal::default();
+
+    let error = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &mut journal,
+    )
+    .unwrap_err();
+
+    match stack_rejection(error) {
+        StackRejection::CheckedOutBranchDirty { branch_name, .. } => {
+            assert_eq!(branch_name, BRANCH_A)
+        }
+        other => panic!("expected a dirty checkout rejection: {other:?}"),
+    }
+    assert!(journal.operation.is_none());
+    scenario.assert_refs_at_originals();
+    drop(linked);
+    unlink_worktree(&scenario);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn conflict_pauses_only_its_subtree_while_the_sibling_completes() {
+    let scenario = conflicted_tree_scenario("restack-pause");
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, BRANCH_A), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(verdict(&preview, BRANCH_C), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 1);
+    let pause = &pauses[0];
+    assert_eq!(pause.branch_name, BRANCH_B);
+    assert_eq!(pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(pause.blocked_descendants, vec![BRANCH_D.to_string()]);
+    assert!(Path::new(&pause.worktree_path).starts_with(scenario.pause_root()));
+    let conflicted = std::fs::read_to_string(Path::new(&pause.worktree_path).join(TRACKED_FILE));
+    assert!(conflicted.unwrap().contains(CONFLICT_MARKER));
+    assert_eq!(journal.operation.as_ref(), Some(&operation));
+    assert_eq!(tip(scenario.repo(), BRANCH_A), proposed(&preview, BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_C), proposed(&preview, BRANCH_C));
+    assert_eq!(
+        parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_C)),
+        tip(scenario.repo(), BRANCH_A)
+    );
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+    let backups: Vec<String> = all_ref_names(scenario.repo())
+        .into_iter()
+        .filter(|name| name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX))
+        .collect();
+    assert_eq!(backups.len(), scenario.validated.ordered_nodes().len());
+    let rewritten =
+        preview.affected_refs.iter().filter(|entry| entry.proposed_oid.is_some()).count();
+    assert_eq!(operation.steps.len(), rewritten);
+    assert!(operation.steps.iter().all(|step| step.state == StackStepState::Applied));
+    assert_eq!(preview.affected_refs.len(), scenario.validated.ordered_nodes().len());
+    for held in [BRANCH_B, BRANCH_D] {
+        let ref_name = format!("{REF_PREFIX}{held}");
+        let entry = preview.affected_refs.iter().find(|entry| entry.ref_name == ref_name);
+        let entry = entry.expect("a held branch must be listed as affected");
+        assert_eq!(entry.current_oid, scenario.original(held).to_string());
+        assert_eq!(entry.proposed_oid, None);
+    }
+}
+
+#[test]
+fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
+    let scenario = conflicted_tree_scenario("restack-continue");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let pause_path = PathBuf::from(&paused(&operation)[0].worktree_path);
+    let root = scenario.pause_root();
+
+    let unfinished = continue_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &operation,
+        BRANCH_B,
+        &mut journal,
+    )
+    .unwrap_err();
+    assert_eq!(
+        stack_rejection(unfinished),
+        StackRejection::RestackResolutionUnfinished {
+            branch_name: BRANCH_B.to_string(),
+            conflicted_paths: vec![TRACKED_FILE.to_string()],
+        }
+    );
+    let not_paused = continue_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &operation,
+        BRANCH_C,
+        &mut journal,
+    )
+    .unwrap_err();
+    assert_eq!(
+        stack_rejection(not_paused),
+        StackRejection::RestackNodeNotPaused { branch_name: BRANCH_C.to_string() }
+    );
+
+    assert_eq!(resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT), pause_path);
+
+    let completed = continue_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &operation,
+        BRANCH_B,
+        &mut journal,
+    )
+    .unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.operation.as_ref(), Some(&completed));
+    let repo = scenario.repo();
+    let a = tip(repo, BRANCH_A);
+    let b = tip(repo, BRANCH_B);
+    let d = tip(repo, BRANCH_D);
+    assert_eq!(parent_of(repo, b), a);
+    assert_eq!(parent_of(repo, d), b);
+    assert_eq!(file_at(repo, b, TRACKED_FILE), RESOLVED_CONTENT);
+    assert_eq!(file_at(repo, d, &own_file(BRANCH_D)), BRANCH_D);
+    let original_b = repo.find_commit(scenario.original(BRANCH_B)).unwrap();
+    let restacked_b = repo.find_commit(b).unwrap();
+    assert_eq!(restacked_b.message_raw(), original_b.message_raw());
+    assert_eq!(restacked_b.author().when(), original_b.author().when());
+    let moved: Vec<&StackOperationStep> =
+        completed.steps.iter().filter(|step| step.state == StackStepState::Applied).collect();
+    assert_eq!(moved.len(), scenario.validated.ordered_nodes().len());
+    let ordinals: Vec<u32> = completed.steps.iter().map(|step| step.ordinal).collect();
+    let expected: Vec<u32> = (0..).take(completed.steps.len()).collect();
+    assert_eq!(ordinals, expected);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn skip_leaves_the_conflicted_subtree_in_place_and_completes() {
+    let scenario = conflicted_tree_scenario("restack-skip");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let root = scenario.pause_root();
+
+    let completed = skip_restack_node(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &operation,
+        BRANCH_B,
+        &mut journal,
+    )
+    .unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.operation.as_ref(), Some(&completed));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+    assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_A)), scenario.trunk);
+    let skipped: Vec<&StackOperationStep> =
+        completed.steps.iter().filter(|step| step.state == StackStepState::Skipped).collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].branch_name, BRANCH_B);
+    match &skipped[0].action {
+        StackStepAction::RefUpdate { expected_oid, new_oid, .. } => {
+            assert_eq!(expected_oid, new_oid)
+        }
+        other => panic!("expected a ref update step: {other:?}"),
+    }
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
+    let scenario = conflicted_tree_scenario("restack-abort");
+    let clean = scenario
+        .preview()
+        .nodes
+        .iter()
+        .filter(|node| node.verdict == StackNodePreviewVerdict::Clean)
+        .count();
+    assert!(clean >= scenario.validated.ordered_nodes().len() / 2);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let applied =
+        operation.steps.iter().filter(|step| step.state == StackStepState::Applied).count();
+    assert_eq!(applied, clean);
+    let root = scenario.pause_root();
+
+    let aborted = abort_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &operation,
+        &mut journal,
+    )
+    .unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert_eq!(journal.operation.as_ref(), Some(&aborted));
+    assert_eq!(aborted.steps.len(), applied);
+    assert!(aborted.steps.iter().all(|step| step.state == StackStepState::RolledBack));
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario);
+
+    let finished = continue_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.validated,
+        &aborted,
+        BRANCH_B,
+        &mut journal,
+    )
+    .unwrap_err();
+    assert_eq!(
+        stack_rejection(finished),
+        StackRejection::RestackOperationFinished { operation_id: OPERATION_ID.to_string() }
+    );
+}
+
+#[test]
+fn a_failed_journal_append_keeps_the_pause_and_refs_so_continue_can_retry() {
+    let scenario = conflicted_tree_scenario("restack-append-fault");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let pause_path = resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    let recorded_before = journal.recorded().clone();
+    assert!(!recorded_before.steps.is_empty());
+    journal.fault = Some(Fault::AppendSteps);
+
+    let error = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err();
+
+    assert_injected(error);
+    assert_eq!(journal.recorded(), &recorded_before);
+    assert_eq!(paused(journal.recorded()).len(), 1);
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+    assert!(pause_path.join(TRACKED_FILE).exists());
+
+    let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(
+        parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_B)),
+        tip(scenario.repo(), BRANCH_A)
+    );
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_journal_failure_after_refs_moved_records_the_operation_as_failed() {
+    let scenario = linear_scenario("restack-step-fault");
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    let mut journal = RecordingJournal { fault: Some(Fault::StepState), ..Default::default() };
+
+    let error = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &mut journal,
+    )
+    .unwrap_err();
+
+    assert_injected(error);
+    assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
+    assert_eq!(journal.transitions.len(), 2);
+    assert!(matches!(journal.transitions[1], StackOperationState::Failed { .. }));
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(restack_backups(scenario.repo()).len(), LINEAR_BRANCHES.len());
+}
+
+#[test]
+fn a_failed_completion_write_happens_after_cleanup_and_records_failed() {
+    let scenario = conflicted_tree_scenario("restack-completion-fault");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    journal.fault = Some(Fault::Completion);
+
+    let error = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err();
+
+    assert_injected(error);
+    assert!(matches!(journal.recorded().state, StackOperationState::Failed { .. }));
+    assert_eq!(journal.transitions.len(), 4);
+    assert_eq!(journal.transitions[2], StackOperationState::Running);
+    let repo = scenario.repo();
+    assert_eq!(parent_of(repo, tip(repo, BRANCH_B)), tip(repo, BRANCH_A));
+    assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), tip(repo, BRANCH_B));
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn continue_refuses_a_pause_worktree_whose_head_moved_off_the_conflict_base() {
+    let scenario = conflicted_tree_scenario("restack-head-moved");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let recorded_before = journal.recorded().clone();
+    let pause_path = resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    let isolated = Repository::open(&pause_path).unwrap();
+    let (base_oid, moved) = {
+        let base = isolated.head().unwrap().peel_to_commit().unwrap();
+        let base_oid = base.id().to_string();
+        let tree = isolated.find_tree(isolated.index().unwrap().write_tree().unwrap()).unwrap();
+        let signature = test_signature();
+        let moved = isolated
+            .commit(Some("HEAD"), &signature, &signature, RESOLVED_CONTENT, &tree, &[&base])
+            .unwrap();
+        (base_oid, moved)
+    };
+    drop(isolated);
+
+    let error = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err();
+
+    assert_eq!(
+        stack_rejection(error),
+        StackRejection::RestackPauseHeadMoved {
+            branch_name: BRANCH_B.to_string(),
+            expected_oid: base_oid,
+            observed_oid: moved.to_string(),
+        }
+    );
+    assert_eq!(journal.recorded(), &recorded_before);
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+}
+
+#[test]
+fn abort_refuses_a_missing_or_diverged_backup_before_restoring_any_ref() {
+    let scenario = conflicted_tree_scenario("restack-backup-missing");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let recorded_before = journal.recorded().clone();
+    let restacked_a = tip(scenario.repo(), BRANCH_A);
+    assert_ne!(restacked_a, scenario.original(BRANCH_A));
+    scenario.repo().find_reference(&backup_name(BRANCH_A)).unwrap().delete().unwrap();
+
+    let missing = run_abort(&scenario, &operation, &mut journal).unwrap_err();
+
+    assert_eq!(
+        stack_rejection(missing),
+        StackRejection::RestackBackupMissing {
+            branch_name: BRANCH_A.to_string(),
+            backup_ref: backup_name(BRANCH_A),
+        }
+    );
+    assert_eq!(tip(scenario.repo(), BRANCH_A), restacked_a);
+    assert_eq!(journal.recorded(), &recorded_before);
+
+    let repo = scenario.repo();
+    repo.reference(&backup_name(BRANCH_A), scenario.original(BRANCH_A), false, REF_LOG).unwrap();
+    repo.reference(&backup_name(BRANCH_C), scenario.trunk, true, REF_LOG).unwrap();
+
+    let diverged = run_abort(&scenario, &operation, &mut journal).unwrap_err();
+
+    assert_eq!(
+        stack_rejection(diverged),
+        StackRejection::RestackBackupDiverged {
+            backup_ref: backup_name(BRANCH_C),
+            expected_oid: scenario.original(BRANCH_C).to_string(),
+            observed_oid: scenario.trunk.to_string(),
+        }
+    );
+    assert_eq!(tip(repo, BRANCH_A), restacked_a);
+
+    repo.reference(&backup_name(BRANCH_C), scenario.original(BRANCH_C), true, REF_LOG).unwrap();
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_pending_step_whose_ref_already_moved_is_rolled_back_by_abort() {
+    let scenario = conflicted_tree_scenario("restack-crash-abort");
+    let mut journal = RecordingJournal::default();
+    let mut crashed = apply_conflicted(&scenario, &mut journal);
+    let step = crashed.steps.iter_mut().find(|step| step.branch_name == BRANCH_A).unwrap();
+    step.state = StackStepState::Pending;
+    assert_ne!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
+
+    let aborted = run_abort(&scenario, &crashed, &mut journal).unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_pending_step_whose_ref_already_moved_is_settled_by_continue() {
+    let scenario = conflicted_tree_scenario("restack-crash-continue");
+    let mut journal = RecordingJournal::default();
+    let mut crashed = apply_conflicted(&scenario, &mut journal);
+    let restacked_a = tip(scenario.repo(), BRANCH_A);
+    let step = crashed.steps.iter_mut().find(|step| step.branch_name == BRANCH_A).unwrap();
+    step.state = StackStepState::Pending;
+    resolve_pause(&crashed, BRANCH_B, RESOLVED_CONTENT);
+
+    let completed = run_continue(&scenario, &crashed, BRANCH_B, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    assert_eq!(tip(repo, BRANCH_A), restacked_a);
+    assert_eq!(parent_of(repo, tip(repo, BRANCH_B)), restacked_a);
+    assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), tip(repo, BRANCH_B));
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn abort_after_continue_restores_a_descendant_moved_while_a_sibling_stays_paused() {
+    let scenario = sibling_conflicts_scenario("restack-abort-after-continue");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let paused_branches: Vec<&str> =
+        paused(&operation).iter().map(|pause| pause.branch_name.as_str()).collect();
+    assert_eq!(paused_branches, vec![BRANCH_B, BRANCH_C]);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+
+    let partial = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    let remaining: Vec<&str> =
+        paused(&partial).iter().map(|pause| pause.branch_name.as_str()).collect();
+    assert_eq!(remaining, vec![BRANCH_C]);
+    let repo = scenario.repo();
+    assert_ne!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
+    assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), tip(repo, BRANCH_B));
+
+    let aborted = run_abort(&scenario, &partial, &mut journal).unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert!(aborted.steps.len() >= TREE_BRANCHES.len() - 1);
+    assert!(aborted.steps.iter().all(|step| step.state == StackStepState::RolledBack));
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn continue_re_pauses_on_a_later_commit_of_a_multi_commit_branch() {
+    let scenario = scenario("restack-multi-commit", &TREE_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let first = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        let b = branch_file_commit(repo, BRANCH_B, first, TRACKED_FILE, SECOND_CONTENT);
+        branch_commit(repo, BRANCH_C, a);
+        branch_commit(repo, BRANCH_D, b);
+    });
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+
+    let repaused = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    let pauses = paused(&repaused);
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, BRANCH_B);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(pauses[0].blocked_descendants, vec![BRANCH_D.to_string()]);
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    resolve_pause(&repaused, BRANCH_B, SECOND_CONTENT);
+
+    let completed = run_continue(&scenario, &repaused, BRANCH_B, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    let b = tip(repo, BRANCH_B);
+    let first = parent_of(repo, b);
+    assert_eq!(parent_of(repo, first), tip(repo, BRANCH_A));
+    assert_eq!(file_at(repo, first, TRACKED_FILE), RESOLVED_CONTENT);
+    assert_eq!(file_at(repo, b, TRACKED_FILE), SECOND_CONTENT);
+    assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), b);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_descendant_conflict_after_continue_pauses_the_descendant() {
+    let scenario = scenario("restack-descendant-conflict", &TREE_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let b = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        branch_commit(repo, BRANCH_C, a);
+        branch_file_commit(repo, BRANCH_D, b, TRACKED_FILE, SECOND_CONTENT);
+    });
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+
+    let descendant = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    let pauses = paused(&descendant);
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, BRANCH_D);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert!(Path::new(&pauses[0].worktree_path).join(TRACKED_FILE).exists());
+    let repo = scenario.repo();
+    assert_eq!(parent_of(repo, tip(repo, BRANCH_B)), tip(repo, BRANCH_A));
+    assert_eq!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
+
+    let completed = run_skip(&scenario, &descendant, BRANCH_D, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
+    assert_no_restack_residue(&scenario);
+}

@@ -332,7 +332,7 @@ pub struct StackOperation {
 pub struct StackAffectedRef {
     pub ref_name: String,
     pub current_oid: String,
-    pub proposed_oid: String,
+    pub proposed_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

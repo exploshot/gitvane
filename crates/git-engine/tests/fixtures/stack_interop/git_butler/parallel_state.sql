@@ -39,21 +39,6 @@ INSERT INTO "__diesel_schema_migrations" VALUES('20260715120000','2026-09-17 16:
 INSERT INTO "__diesel_schema_migrations" VALUES('20260715161258','2026-09-17 16:16:10');
 INSERT INTO "__diesel_schema_migrations" VALUES('20260716175500','2026-09-17 16:16:10');
 INSERT INTO "__diesel_schema_migrations" VALUES('20260805120000','2026-09-17 16:16:10');
-CREATE TABLE `vb_stack_heads`(
-	`stack_id` TEXT NOT NULL,
-	`position` INTEGER NOT NULL,
-	`name` TEXT NOT NULL,
-	`head_sha` TEXT NOT NULL,
-	`pr_number` INTEGER,
-	`archived` INTEGER NOT NULL DEFAULT 0,
-	`review_id` TEXT,
-	PRIMARY KEY(`stack_id`, `position`),
-	FOREIGN KEY(`stack_id`) REFERENCES `vb_stacks`(`id`) ON DELETE CASCADE
-);
-INSERT INTO "vb_stack_heads" VALUES('b0a44369-b402-4a8e-93fb-46a8c732d6cd',0,'capture-beta','574eb8e9850c632a67f2a5f013ce6558d49292e2',NULL,0,NULL);
-INSERT INTO "vb_stack_heads" VALUES('b0a44369-b402-4a8e-93fb-46a8c732d6cd',1,'capture-beta-top','caa424ff9165afaa80b0b6927da951c0060ad4b1',NULL,0,NULL);
-INSERT INTO "vb_stack_heads" VALUES('8401e5e3-7854-405a-b909-248037e2c831',0,'capture-alpha','574eb8e9850c632a67f2a5f013ce6558d49292e2',NULL,0,NULL);
-INSERT INTO "vb_stack_heads" VALUES('8401e5e3-7854-405a-b909-248037e2c831',1,'capture-alpha-top','c57772e63a117ce1435710a5174d98360dd9640f',NULL,0,NULL);
 CREATE TABLE `vb_stacks`(
 	`id` TEXT NOT NULL PRIMARY KEY,
 	`source_refname` TEXT,
@@ -73,6 +58,21 @@ CREATE TABLE `vb_stacks`(
 );
 INSERT INTO "vb_stacks" VALUES('b0a44369-b402-4a8e-93fb-46a8c732d6cd',NULL,NULL,NULL,0,1,'','','',1,0,'0000000000000000000000000000000000000000','0000000000000000000000000000000000000000','0','0');
 INSERT INTO "vb_stacks" VALUES('8401e5e3-7854-405a-b909-248037e2c831',NULL,NULL,NULL,1,1,'','','',1,0,'0000000000000000000000000000000000000000','0000000000000000000000000000000000000000','0','0');
+CREATE TABLE `vb_stack_heads`(
+	`stack_id` TEXT NOT NULL,
+	`position` INTEGER NOT NULL,
+	`name` TEXT NOT NULL,
+	`head_sha` TEXT NOT NULL,
+	`pr_number` INTEGER,
+	`archived` INTEGER NOT NULL DEFAULT 0,
+	`review_id` TEXT,
+	PRIMARY KEY(`stack_id`, `position`),
+	FOREIGN KEY(`stack_id`) REFERENCES `vb_stacks`(`id`) ON DELETE CASCADE
+);
+INSERT INTO "vb_stack_heads" VALUES('b0a44369-b402-4a8e-93fb-46a8c732d6cd',0,'capture-beta','574eb8e9850c632a67f2a5f013ce6558d49292e2',NULL,0,NULL);
+INSERT INTO "vb_stack_heads" VALUES('b0a44369-b402-4a8e-93fb-46a8c732d6cd',1,'capture-beta-top','caa424ff9165afaa80b0b6927da951c0060ad4b1',NULL,0,NULL);
+INSERT INTO "vb_stack_heads" VALUES('8401e5e3-7854-405a-b909-248037e2c831',0,'capture-alpha','574eb8e9850c632a67f2a5f013ce6558d49292e2',NULL,0,NULL);
+INSERT INTO "vb_stack_heads" VALUES('8401e5e3-7854-405a-b909-248037e2c831',1,'capture-alpha-top','c57772e63a117ce1435710a5174d98360dd9640f',NULL,0,NULL);
 CREATE TABLE `vb_state`(
 	`id` INTEGER PRIMARY KEY CHECK (`id` = 1),
 	`initialized` INTEGER NOT NULL DEFAULT 0,

@@ -210,12 +210,10 @@ fn column_matches(column: &TableColumn, shape: &ColumnShape) -> bool {
 fn default_target_from_config(git: &Repository) -> Result<Option<DefaultTarget>, Error> {
     let config = git.config().map_err(|err| git_err(OPERATION, err))?;
     let target_ref = match config.get_entry(TARGET_REF_CONFIG_KEY) {
-        Ok(entry) => match entry.value() {
-            Some(value) => bounded_text(value.to_string())?,
-            None => {
-                return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() })
-            }
-        },
+        Ok(entry) => {
+            let value = entry.value().map_err(|err| git_err(OPERATION, err))?;
+            bounded_text(value.to_string())?
+        }
         Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
         Err(err) => return Err(git_err(OPERATION, err)),
     };

@@ -61,6 +61,13 @@ import type {
   ReviewTabRepositoryResolution,
   SshConfigHosts,
   StoreIdentity,
+  Stack,
+  StackEdge,
+  StackMergeDetection,
+  StackOperation,
+  StackPreview,
+  StackProviderProjection,
+  StackReconciliation,
   StashEntry,
   StashListing,
   SubmoduleEntry,
@@ -85,6 +92,30 @@ const DEFAULT_PATH = '/qa/gitvane'
 const HEAD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const MAIN_BRANCH = 'main'
+const STACK_ID = 'qa-stack'
+const STACK_BRANCH = 'feature/qa-stack'
+const STACK_OPERATION_ID = '00000000-0000-4000-8000-000000000001'
+const STACK_TIMESTAMP_MS = 1788512400000
+const STACK_EDGE: StackEdge = {
+  childBranch: STACK_BRANCH, parentBranch: MAIN_BRANCH, forkOid: ROOT_SHA, primary: true,
+}
+
+function stackFixture(): Stack {
+  return {
+    id: STACK_ID, repositoryIdentity: `${DEFAULT_PATH}/.git`, trunkBranch: MAIN_BRANCH,
+    schemaVersion: 2, provenance: { kind: 'native' },
+    nodes: [{ branchName: STACK_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
+    edges: [STACK_EDGE], nativeChainOverrides: [],
+  }
+}
+
+function stackOperation(): StackOperation {
+  return {
+    id: STACK_OPERATION_ID, stackId: STACK_ID, kind: 'restack',
+    state: { kind: 'completed' }, steps: [],
+    createdAtUnixMs: STACK_TIMESTAMP_MS, updatedAtUnixMs: STACK_TIMESTAMP_MS,
+  }
+}
 const TRACKER_CONNECTION: TrackerConnection = { connectionId: 'qa-youtrack', baseUrl: 'https://tracker.example.invalid/', label: 'QA tracker' }
 const LINKED_PROVIDER_REPOSITORY: LinkedProviderRepository = {
   providerAccountId: 'qa-provider-account', host: 'github.com', fullPath: 'gitvane/gitvane',
@@ -253,6 +284,32 @@ export function noFixtureMessage(command: string): string {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  list_stacks_for_repository: (): Stack[] => [stackFixture()],
+  get_stack: stackFixture,
+  create_stack: stackFixture,
+  update_stack: stackFixture,
+  delete_stack: (): null => null,
+  preview_stack_restack: (): StackPreview => ({
+    stackId: STACK_ID, operationKind: 'restack', affectedRefs: [],
+    nodes: [{ branchName: STACK_BRANCH, verdict: 'unchanged' }],
+  }),
+  apply_stack_restack: stackOperation,
+  continue_stack_restack: stackOperation,
+  skip_stack_restack_node: stackOperation,
+  abort_stack_restack: (): StackOperation => ({ ...stackOperation(), state: { kind: 'aborted' } }),
+  get_stack_operation: stackOperation,
+  list_incomplete_stack_operations: (): StackOperation[] => [],
+  list_recoverable_stack_operations: (): StackOperation[] => [],
+  reconcile_stack: (): StackReconciliation[] => [
+    { branchName: STACK_BRANCH, outcome: { kind: 'inSync' } },
+  ],
+  get_stack_provider_projection: (): StackProviderProjection => ({
+    stackId: STACK_ID, nativeChains: [],
+    baseChains: [{ bottomToTopBranches: [STACK_BRANCH] }],
+    changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+  }),
+  detect_stack_merge: (): StackMergeDetection => ({ kind: 'notMerged' }),
+  reparent_stack_onto_merged_upstream: (): StackEdge => ({ ...STACK_EDGE }),
   list_issue_tracker_connections: (): TrackerConnection[] => [],
   connect_issue_tracker: (): TrackerConnectOutcome => ({ kind: 'connected', connection: TRACKER_CONNECTION }),
   disconnect_issue_tracker: (): null => null,

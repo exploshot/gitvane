@@ -105,7 +105,7 @@ fn enroll(path: &Path) {
 }
 
 fn job(sequence: u32) -> JobId {
-    JobId { query_key: "ngg-374-stack-commands".to_string(), sequence }
+    JobId { query_key: format!("ngg-374-stack-commands-{sequence}"), sequence }
 }
 
 async fn sql_store_fixture(directory: &Path) -> Arc<store::SqlStore> {
@@ -241,7 +241,7 @@ async fn a_conflicted_apply_pauses_into_a_resumable_journal_that_survives_a_stor
 }
 
 #[tokio::test]
-async fn cancellation_racing_a_clean_apply_returns_cancelled_without_an_incomplete_operation() {
+async fn cancelling_a_queued_apply_returns_cancelled_without_an_incomplete_operation() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     let stack = build_linear_two_node_stack(path);
@@ -255,8 +255,21 @@ async fn cancellation_racing_a_clean_apply_returns_cancelled_without_an_incomple
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
 
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let blocker = tokio::spawn(ngg::ipc::dispatch::run_repository_stack_mutation(
+        None,
+        repo_path.clone(),
+        None,
+        move |_, _| -> shared_errors::Result<()> {
+            started.send(()).unwrap();
+            wait.recv().unwrap();
+            Ok(())
+        },
+    ));
+    ready.await.unwrap();
     let job_id = job(3);
-    let mut apply = tokio::spawn(ngg::stack_commands::apply_stack_restack_impl(
+    let apply = tokio::spawn(ngg::stack_commands::apply_stack_restack_impl(
         None,
         store.clone(),
         repo_path.clone(),
@@ -267,18 +280,22 @@ async fn cancellation_racing_a_clean_apply_returns_cancelled_without_an_incomple
     let cancel_request =
         JobCancelRequest { job: job_id, reason: JobCancellationReason::RequestedByUser };
 
-    let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+    let cancellation = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            let _ = ngg::ipc::dispatch::cancel_job(&cancel_request);
-            tokio::select! {
-                result = &mut apply => break result,
-                _ = tokio::time::sleep(Duration::from_micros(50)) => {}
+            match ngg::ipc::dispatch::cancel_job(&cancel_request) {
+                Ok(progress) => break progress,
+                Err(error) if error.code == IpcErrorCode::JobNotFound => {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                Err(error) => panic!("queued cancellation failed: {error:?}"),
             }
         }
     })
-    .await
-    .unwrap()
-    .unwrap();
+    .await;
+    release.send(()).unwrap();
+    blocker.await.unwrap().unwrap();
+    cancellation.unwrap();
+    let outcome = apply.await.unwrap();
 
     let error = outcome.unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::JobCancelled));

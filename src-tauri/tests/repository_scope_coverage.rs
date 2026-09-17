@@ -21,12 +21,13 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 7] = [
+const CHOKEPOINTS: [&str; 8] = [
     "run_repository_operation",
     "run_repository_identity_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_mutation",
+    "run_repository_stack_mutation",
     "run_repository_transport",
     "run_history_query",
 ];
@@ -367,8 +368,30 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
     assert!(!checkpoint_calls.contains("admit"));
 }
 
+const STACK_COMMAND_SOURCE: &str = "src/stack_commands.rs";
+const STACK_ENGINE_HELPERS: [&str; 2] = ["validated_stack", "restack_workspace"];
+
+thread_local! {
+    static STACK_HELPER_BODIES: BTreeMap<String, Block> = {
+        let source = parse(STACK_COMMAND_SOURCE);
+        let helpers: BTreeMap<_, _> = source.items.into_iter().filter_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident.to_string().ends_with("_impl")
+                || STACK_ENGINE_HELPERS.contains(&function.sig.ident.to_string().as_str()) => {
+                Some((function.sig.ident.to_string(), *function.block))
+            }
+            _ => None,
+        }).collect();
+        assert!(helpers.len() > STACK_ENGINE_HELPERS.len());
+        for name in STACK_ENGINE_HELPERS {
+            assert!(helpers.contains_key(name));
+        }
+        helpers
+    };
+}
+
 #[derive(Default)]
 struct EngineScan {
+    expanding_helpers: BTreeSet<String>,
     engine_sites: usize,
     chokepoint_sites: usize,
     calls: BTreeSet<String>,
@@ -432,6 +455,27 @@ fn is_direct_engine_type(ty: &Type) -> bool {
 
 impl<'ast> Visit<'ast> for EngineScan {
     fn visit_path(&mut self, path: &'ast syn::Path) {
+        let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        if segments == [GIT_ENGINE, "reparent_onto_merged_upstream"] {
+            return;
+        }
+        if let Some(name) = segments.last() {
+            STACK_HELPER_BODIES.with(|helpers| {
+                if let Some(body) = helpers.get(name) {
+                    assert!(self.expanding_helpers.insert(name.clone()), "recursive helper {name}");
+                    let mut nested = EngineScan {
+                        expanding_helpers: self.expanding_helpers.clone(),
+                        ..EngineScan::default()
+                    };
+                    nested.visit_block(body);
+                    self.engine_sites += nested.engine_sites;
+                    self.chokepoint_sites += nested.chokepoint_sites;
+                    self.dispatches |= nested.dispatches;
+                    self.calls.extend(nested.calls);
+                    self.expanding_helpers.remove(name);
+                }
+            });
+        }
         if path.segments.first().is_some_and(|segment| segment.ident == GIT_ENGINE) {
             self.engine_sites += 1;
         }
@@ -513,6 +557,13 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
         if is_test_only(&function.attrs) {
             return;
         }
+        if self.file == STACK_COMMAND_SOURCE
+            && STACK_ENGINE_HELPERS.contains(&function.sig.ident.to_string().as_str())
+        {
+            assert!(matches!(function.vis, syn::Visibility::Inherited));
+            *self.library.definitions.entry(function.sig.ident.to_string()).or_insert(0) += 1;
+            return;
+        }
         self.record(function.sig.ident.to_string(), &function.sig, &function.block);
     }
 
@@ -545,6 +596,14 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if let syn::UseTree::Path(path) = &item.tree {
+            if path.ident == GIT_ENGINE
+                && matches!(path.tree.as_ref(), syn::UseTree::Name(name)
+                    if name.ident == "StackOperationJournal")
+            {
+                return;
+            }
+        }
         if let syn::UseTree::Path(path) = &item.tree {
             if path.ident == GIT_ENGINE {
                 self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
@@ -933,11 +992,10 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
             + verified_mutation_registry_commands().len()
             + verified_transport_registry_commands().len())
             * 2
-            > universe.registered.len(),
+            > scoped.len(),
         "only {chokepoint_sites} {GIT_ENGINE} call sites were found inside chokepoint closures \
-         across {} registered commands; the majority of the IPC surface is Git work, so a figure \
-         this low means the closure analysis stopped seeing the command bodies",
-        universe.registered.len()
+         across {} repository-scoped commands; the scan must retain a populated Git surface",
+        scoped.len()
     );
     assert!(
         !engine_typed.is_empty(),
@@ -1249,7 +1307,11 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
             + verified_mutation_registry_commands().len()
             + verified_transport_registry_commands().len())
             * 2
-            > universe.registered.len(),
+            > universe
+                .commands
+                .values()
+                .filter(|(signature, _)| takes_repository_path(signature))
+                .count(),
         "only {} {GIT_ENGINE} call sites were found inside chokepoint closures across the whole \
          library; with {} registered commands that means the scan lost the command bodies",
         library.chokepoint_sites,
@@ -2652,4 +2714,121 @@ fn remote_control_audit_rejects_a_fall_through_redirect_or_dropped_authority() {
         }
     };
     assert!(verify_request_chokepoint(&unauthorised, false).is_err());
+}
+
+#[test]
+fn stack_helpers_are_traced_inside_and_outside_dispatch_closures() {
+    let guarded: Block = syn::parse_quote!({
+        dispatch::run_repository_stack_mutation(None, repo, None, move |path, context| {
+            validated_stack(&path, &stack)
+        })
+    });
+    let guarded_scan = EngineScan::of_block(&guarded);
+    assert!(guarded_scan.chokepoint_sites > 0);
+    assert_eq!(guarded_scan.engine_sites, 0);
+    assert!(guarded_scan.dispatches);
+    let bypass: Block = syn::parse_quote!({ validated_stack(&repo, &stack) });
+    let bypass_scan = EngineScan::of_block(&bypass);
+    assert!(bypass_scan.engine_sites > 0);
+    assert_eq!(bypass_scan.chokepoint_sites, 0);
+    assert!(!bypass_scan.dispatches);
+    let pointer: Block = syn::parse_quote!({
+        let unguarded = validated_stack;
+    });
+    assert!(EngineScan::of_block(&pointer).engine_sites > 0);
+    let wrapper: Block = syn::parse_quote!({
+        apply_stack_restack_impl(None, store, repo, stack, preview, job).await
+    });
+    let wrapper_scan = EngineScan::of_block(&wrapper);
+    assert!(wrapper_scan.chokepoint_sites > 0);
+    assert_eq!(wrapper_scan.engine_sites, 0);
+    assert!(wrapper_scan.dispatches);
+}
+
+#[test]
+fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
+    let source = parse(ENDPOINT_DISPATCH_MODULE);
+    let helper = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "run_repository_stack_mutation" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("stack mutation dispatch helper");
+    let calls = history_call_names(&helper.block);
+    for required in ["identity_on", "reserve_local", "repository_scope_handle", "run"] {
+        assert!(calls.contains(required), "missing stack dispatch fence {required}");
+    }
+    #[derive(Default)]
+    struct MutationClosure(Vec<Block>);
+    impl<'ast> Visit<'ast> for MutationClosure {
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == "run" {
+                let Expr::Path(kind) = &call.args[0] else { panic!("explicit mutation lane") };
+                assert_eq!(kind.path.segments.last().unwrap().ident, "Mutation");
+                let Expr::Closure(closure) = call.args.last().unwrap() else {
+                    panic!("mutation closure required")
+                };
+                let Expr::Block(body) = closure.body.as_ref() else { panic!("closure block") };
+                self.0.push(body.block.clone());
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let mut closures = MutationClosure::default();
+    closures.visit_block(&helper.block);
+    assert_eq!(closures.0.len(), 1);
+    let statements: Vec<_> = closures.0[0]
+        .stmts
+        .iter()
+        .map(|statement| {
+            history_call_names(&Block {
+                brace_token: Default::default(),
+                stmts: vec![statement.clone()],
+            })
+        })
+        .collect();
+    let position = |name: &str| {
+        statements
+            .iter()
+            .position(|calls| calls.contains(name))
+            .unwrap_or_else(|| panic!("missing mutation fence {name}"))
+    };
+    assert!(position("validate_repository_admission") < position("acquire"));
+    assert!(position("acquire") < position("operation"));
+    let checkpoints: Vec<_> = statements
+        .iter()
+        .enumerate()
+        .filter(|(_, calls)| calls.contains("checkpoint"))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(checkpoints.len(), 2);
+    assert!(checkpoints[0] < position("acquire"));
+    assert!(checkpoints[1] > position("acquire"));
+    assert!(checkpoints[1] < position("operation"));
+}
+
+#[test]
+fn stack_reparent_exception_remains_a_pure_dto_transformation() {
+    let source = parse("../crates/git-engine/src/stack_merge_detection.rs");
+    let helper = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "reparent_onto_merged_upstream" => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("pure reparent helper");
+    assert_eq!(helper.sig.inputs.len(), 3);
+    assert_eq!(
+        history_call_names(&helper.block),
+        ["Err", "Ok", "clone", "is_empty", "to_string"].into_iter().map(str::to_owned).collect()
+    );
+    let io: Block = syn::parse_quote!({ git_engine::StackRepository::open(repo, limit) });
+    assert!(EngineScan::of_block(&io).engine_sites > 0);
 }

@@ -1764,8 +1764,9 @@ pub async fn recover_stack_operations(
     let load = store::load_authorized_repositories(store)?;
     let mut seed = StackRecoverySeed::default();
     for grant in &load.grants {
-        let identity_path = git_engine::repository_identity(&grant.canonical_path)?;
-        let repository_identity = crate::stack_commands::path_to_utf8_owned(&identity_path)?;
+        let admission =
+            dispatch::repository_scope().admit(std::path::Path::new(&grant.canonical_path))?;
+        let repository_identity = crate::stack_commands::path_to_utf8_owned(admission.common())?;
         seed.repositories_scanned += 1;
         let operations = sql_store.list_recoverable_stack_operations(repository_identity).await?;
         if !operations.is_empty() {

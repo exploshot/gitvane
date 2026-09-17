@@ -9,11 +9,13 @@ use common::{
 };
 use git2::{Oid, Repository, WorktreeAddOptions};
 use git_engine::{
-    abort_restack, apply_restack, continue_restack, list_worktrees, preview_restack,
-    reparent_onto_merged_upstream, skip_restack_node, validate_stack, StackMergeDetector,
-    StackOperationJournal, StackRepository, StackRestackCancellation, StackRestackContext,
-    ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS,
-    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX,
+    abort_restack, apply_restack, continue_restack, evaluate_join_merge_gate, list_worktrees,
+    preview_restack, reparent_onto_merged_upstream, skip_restack_node, validate_stack,
+    StackMergeDetector, StackOperationJournal, StackRepository, StackRestackCancellation,
+    StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
+    STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
+    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -54,6 +56,18 @@ const BLOCKED_BY_SUSPENSION: usize = 1;
 const TREE_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
 const SIBLING_SUBTREE_ROOTS: usize = 1;
 const ONE_PAUSE: usize = 1;
+const OWED_BY_THE_CONFLICT: usize = 1;
+const NESTED_SIBLING_DEPTH: usize = 1;
+const BRANCH_E: &str = "stack/e";
+const BRANCH_F: &str = "stack/f";
+const JOINED_SIBLING_STACK_ID: &str = "joined-sibling-fixture";
+const JOINED_SIBLING_BRANCHES: [&str; 6] =
+    [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D, BRANCH_E, BRANCH_F];
+const DIAMOND_STACK_ID: &str = "diamond-join-fixture";
+const JOIN_FILE: &str = "join-target.txt";
+const JOIN_MESSAGE: &str = "stack/d join";
+const LEADING_MESSAGE: &str = "stack/d lead";
+const SQUASH_MESSAGE: &str = "squash stack/c";
 
 // NGG-372: squash/revert fixtures with separated and conflicting edits.
 const PR2_BRANCH: &str = "pr2";
@@ -381,6 +395,7 @@ fn assert_no_restack_residue(scenario: &Scenario) {
                 || name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX)
                 || name.starts_with(STACK_RESTACK_PICK_REF_PREFIX)
                 || name.starts_with(STACK_RESTACK_BASE_REF_PREFIX)
+                || name.starts_with(STACK_RESTACK_SECONDARY_REF_PREFIX)
                 || name.starts_with(PAUSE_BRANCH_PREFIX)
         })
         .collect();
@@ -569,15 +584,24 @@ fn run_abort(
     abort_restack(context(scenario.repo_path(), &root), &scenario.validated, operation, journal)
 }
 
-fn resolve_pause(operation: &StackOperation, branch_name: &str, content: &str) -> PathBuf {
+fn resolve_pause_file(
+    operation: &StackOperation,
+    branch_name: &str,
+    tracked_path: &str,
+    content: &str,
+) -> PathBuf {
     let pause = paused(operation).iter().find(|pause| pause.branch_name == branch_name).unwrap();
     let path = PathBuf::from(&pause.worktree_path);
     let isolated = Repository::open(&path).unwrap();
-    std::fs::write(path.join(TRACKED_FILE), content).unwrap();
+    std::fs::write(path.join(tracked_path), content).unwrap();
     let mut index = isolated.index().unwrap();
-    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.add_path(Path::new(tracked_path)).unwrap();
     index.write().unwrap();
     path
+}
+
+fn resolve_pause(operation: &StackOperation, branch_name: &str, content: &str) -> PathBuf {
+    resolve_pause_file(operation, branch_name, TRACKED_FILE, content)
 }
 
 fn assert_injected(error: Error) {
@@ -694,6 +718,338 @@ fn synthetic_anchor_fixture(
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals = vec![(PR3_BRANCH.to_string(), pr3_tip), (PR4_BRANCH.to_string(), pr4_tip)];
     Scenario { fixture, validated, originals, trunk: trunk_tip }
+}
+
+fn join_commit(repo: &Repository, primary: Oid, secondary: Oid, message: &str) -> Oid {
+    let primary_commit = repo.find_commit(primary).unwrap();
+    let secondary_commit = repo.find_commit(secondary).unwrap();
+    let mut index = repo.merge_commits(&primary_commit, &secondary_commit, None).unwrap();
+    assert!(!index.has_conflicts());
+    let tree_oid = index.write_tree_to(repo).unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, message, &tree, &[&primary_commit, &secondary_commit])
+        .unwrap()
+}
+
+fn expected_join_rewrite(
+    repo: &Repository,
+    primary: Oid,
+    secondary: Oid,
+    original_join: Oid,
+) -> Oid {
+    let original = repo.find_commit(original_join).unwrap();
+    let primary_commit = repo.find_commit(primary).unwrap();
+    let secondary_commit = repo.find_commit(secondary).unwrap();
+    let mut index = repo.merge_commits(&primary_commit, &secondary_commit, None).unwrap();
+    assert!(!index.has_conflicts());
+    let tree_oid = index.write_tree_to(repo).unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let message = original.message_raw().unwrap();
+    let author = original.author();
+    let committer = original.committer();
+    repo.commit(None, &author, &committer, message, &tree, &[&primary_commit, &secondary_commit])
+        .unwrap()
+}
+
+fn manual_join_commit(
+    repo: &Repository,
+    primary: Oid,
+    secondary: Oid,
+    resolved_content: &str,
+    message: &str,
+) -> Oid {
+    let primary_commit = repo.find_commit(primary).unwrap();
+    let secondary_commit = repo.find_commit(secondary).unwrap();
+    let mut builder = repo.treebuilder(Some(&primary_commit.tree().unwrap())).unwrap();
+    let resolved_blob = repo.blob(resolved_content.as_bytes()).unwrap();
+    builder.insert(JOIN_FILE, resolved_blob, FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, message, &tree, &[&primary_commit, &secondary_commit])
+        .unwrap()
+}
+
+fn diamond_scenario(
+    fixture: BareRemoteFixture,
+    base: Oid,
+    a: Oid,
+    b: Oid,
+    c: Oid,
+    d: Oid,
+) -> Scenario {
+    let stack = Stack {
+        id: StackId::new(DIAMOND_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![
+            StackNode {
+                branch_name: BRANCH_A.to_string(),
+                tip_oid: a.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: BRANCH_B.to_string(),
+                tip_oid: b.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: BRANCH_C.to_string(),
+                tip_oid: c.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: BRANCH_D.to_string(),
+                tip_oid: d.to_string(),
+                provider_binding: None,
+            },
+        ],
+        edges: vec![
+            StackEdge {
+                child_branch: BRANCH_A.to_string(),
+                parent_branch: MAIN_BRANCH.to_string(),
+                fork_oid: base.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: BRANCH_B.to_string(),
+                parent_branch: BRANCH_A.to_string(),
+                fork_oid: a.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: BRANCH_C.to_string(),
+                parent_branch: BRANCH_A.to_string(),
+                fork_oid: a.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: BRANCH_D.to_string(),
+                parent_branch: BRANCH_B.to_string(),
+                fork_oid: b.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: BRANCH_D.to_string(),
+                parent_branch: BRANCH_C.to_string(),
+                fork_oid: c.to_string(),
+                primary: false,
+            },
+        ],
+        native_chain_overrides: Vec::new(),
+    };
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let originals = vec![
+        (BRANCH_A.to_string(), a),
+        (BRANCH_B.to_string(), b),
+        (BRANCH_C.to_string(), c),
+        (BRANCH_D.to_string(), d),
+    ];
+    let trunk = advance_trunk(&fixture.local);
+    Scenario { fixture, validated, originals, trunk }
+}
+
+fn diamond_join_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let b = branch_commit(&fixture.local, BRANCH_B, a);
+    let c = branch_commit(&fixture.local, BRANCH_C, a);
+    let d_join = join_commit(&fixture.local, b, c, JOIN_MESSAGE);
+    let d = branch_commit(&fixture.local, BRANCH_D, d_join);
+    diamond_scenario(fixture, base, a, b, c, d)
+}
+
+fn diamond_join_conflict_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let b = branch_file_commit(&fixture.local, BRANCH_B, a, JOIN_FILE, BRANCH_CONTENT);
+    let c = branch_file_commit(&fixture.local, BRANCH_C, a, JOIN_FILE, SECOND_CONTENT);
+    let d = manual_join_commit(&fixture.local, b, c, RESOLVED_CONTENT, JOIN_MESSAGE);
+    fixture.local.reference(&format!("{REF_PREFIX}{BRANCH_D}"), d, true, REF_LOG).unwrap();
+    diamond_scenario(fixture, base, a, b, c, d)
+}
+
+fn leading_commit_join_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let b = branch_commit(&fixture.local, BRANCH_B, a);
+    let c = branch_commit(&fixture.local, BRANCH_C, a);
+    let lead = commit_file(&fixture.local, b, JOIN_FILE, BRANCH_CONTENT, LEADING_MESSAGE);
+    let d = join_commit(&fixture.local, lead, c, JOIN_MESSAGE);
+    fixture.local.reference(&format!("{REF_PREFIX}{BRANCH_D}"), d, true, REF_LOG).unwrap();
+    diamond_scenario(fixture, base, a, b, c, d)
+}
+
+fn blocked_join_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let b = branch_commit(&fixture.local, BRANCH_B, a);
+    let c = branch_file_commit(&fixture.local, BRANCH_C, a, TRACKED_FILE, SECOND_CONTENT);
+    let d = join_commit(&fixture.local, b, c, JOIN_MESSAGE);
+    fixture.local.reference(&format!("{REF_PREFIX}{BRANCH_D}"), d, true, REF_LOG).unwrap();
+    diamond_scenario(fixture, base, a, b, c, d)
+}
+
+fn stack_edge(child: &str, parent: &str, fork: Oid, primary: bool) -> StackEdge {
+    StackEdge {
+        child_branch: child.to_string(),
+        parent_branch: parent.to_string(),
+        fork_oid: fork.to_string(),
+        primary,
+    }
+}
+
+fn stack_descendants(scenario: &Scenario, root: &str) -> Vec<String> {
+    let ordered = ordered_branches(scenario);
+    let edges = &scenario.validated.stack().edges;
+    let mut reached = vec![root.to_string()];
+    loop {
+        let mut grown = Vec::new();
+        for branch_name in &ordered {
+            if reached.contains(branch_name) {
+                continue;
+            }
+            let descends = edges.iter().any(|edge| {
+                edge.child_branch == *branch_name && reached.contains(&edge.parent_branch)
+            });
+            if descends {
+                grown.push(branch_name.clone());
+            }
+        }
+        if grown.is_empty() {
+            return reached;
+        }
+        reached.extend(grown);
+    }
+}
+
+fn joined_sibling_conflict_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let b = branch_commit(&fixture.local, BRANCH_B, a);
+    let c = branch_file_commit(&fixture.local, BRANCH_C, a, TRACKED_FILE, SECOND_CONTENT);
+    let d = join_commit(&fixture.local, b, c, JOIN_MESSAGE);
+    fixture.local.reference(&format!("{REF_PREFIX}{BRANCH_D}"), d, true, REF_LOG).unwrap();
+    let e = branch_commit(&fixture.local, BRANCH_E, a);
+    let f = branch_commit(&fixture.local, BRANCH_F, e);
+    let tips =
+        [(BRANCH_A, a), (BRANCH_B, b), (BRANCH_C, c), (BRANCH_D, d), (BRANCH_E, e), (BRANCH_F, f)];
+    let stack = Stack {
+        id: StackId::new(JOINED_SIBLING_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: tips
+            .iter()
+            .map(|(branch_name, oid)| StackNode {
+                branch_name: branch_name.to_string(),
+                tip_oid: oid.to_string(),
+                provider_binding: None,
+            })
+            .collect(),
+        edges: vec![
+            stack_edge(BRANCH_A, MAIN_BRANCH, base, true),
+            stack_edge(BRANCH_B, BRANCH_A, a, true),
+            stack_edge(BRANCH_C, BRANCH_A, a, true),
+            stack_edge(BRANCH_D, BRANCH_B, b, true),
+            stack_edge(BRANCH_D, BRANCH_C, c, false),
+            stack_edge(BRANCH_E, BRANCH_A, a, true),
+            stack_edge(BRANCH_F, BRANCH_E, e, true),
+        ],
+        native_chain_overrides: Vec::new(),
+    };
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    assert_eq!(validated.ordered_nodes().len(), JOINED_SIBLING_BRANCHES.len());
+    let originals = tips.iter().map(|(branch_name, oid)| (branch_name.to_string(), *oid)).collect();
+    let trunk = advance_trunk(&fixture.local);
+    Scenario { fixture, validated, originals, trunk }
+}
+
+fn join_merge_gate_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let b = branch_commit(&fixture.local, BRANCH_B, base);
+    let c = branch_commit(&fixture.local, BRANCH_C, base);
+    let trunk_after_merge = join_commit(&fixture.local, base, b, "merge stack/b");
+    fixture.local.reference(MAIN_REF, trunk_after_merge, true, REF_LOG).unwrap();
+    let d = join_commit(&fixture.local, trunk_after_merge, c, JOIN_MESSAGE);
+    fixture.local.reference(&format!("{REF_PREFIX}{BRANCH_D}"), d, true, REF_LOG).unwrap();
+
+    let stack = Stack {
+        id: StackId::new(DIAMOND_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![
+            StackNode {
+                branch_name: BRANCH_B.to_string(),
+                tip_oid: b.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: BRANCH_C.to_string(),
+                tip_oid: c.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: BRANCH_D.to_string(),
+                tip_oid: d.to_string(),
+                provider_binding: None,
+            },
+        ],
+        edges: vec![
+            StackEdge {
+                child_branch: BRANCH_B.to_string(),
+                parent_branch: MAIN_BRANCH.to_string(),
+                fork_oid: base.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: BRANCH_C.to_string(),
+                parent_branch: MAIN_BRANCH.to_string(),
+                fork_oid: base.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: BRANCH_D.to_string(),
+                parent_branch: MAIN_BRANCH.to_string(),
+                fork_oid: trunk_after_merge.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: BRANCH_D.to_string(),
+                parent_branch: BRANCH_B.to_string(),
+                fork_oid: b.to_string(),
+                primary: false,
+            },
+            StackEdge {
+                child_branch: BRANCH_D.to_string(),
+                parent_branch: BRANCH_C.to_string(),
+                fork_oid: c.to_string(),
+                primary: false,
+            },
+        ],
+        native_chain_overrides: Vec::new(),
+    };
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let originals =
+        vec![(BRANCH_B.to_string(), b), (BRANCH_C.to_string(), c), (BRANCH_D.to_string(), d)];
+    Scenario { fixture, validated, originals, trunk: trunk_after_merge }
 }
 
 fn tier1_direct_merge_conflicts(scenario: &Scenario) -> bool {
@@ -1694,4 +2050,475 @@ fn a_cancelled_restack_with_no_suspendable_node_completes_every_node_unchanged()
     assert_eq!(operation.state, StackOperationState::Completed);
     scenario.assert_refs_at_originals();
     assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn diamond_preview_rebuilds_the_join_merge_over_restacked_parents() {
+    let scenario = diamond_join_scenario("restack-diamond-preview");
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    for branch_name in TREE_BRANCHES {
+        assert_eq!(verdict(&preview, branch_name), StackNodePreviewVerdict::Clean);
+    }
+
+    let repo = scenario.repo();
+    let a_expected = expected_rewrite(repo, scenario.trunk, scenario.original(BRANCH_A));
+    let b_expected = expected_rewrite(repo, a_expected, scenario.original(BRANCH_B));
+    let c_expected = expected_rewrite(repo, a_expected, scenario.original(BRANCH_C));
+    let original_join = parent_of(repo, scenario.original(BRANCH_D));
+    let join_expected = expected_join_rewrite(repo, b_expected, c_expected, original_join);
+    let d_expected = expected_rewrite(repo, join_expected, scenario.original(BRANCH_D));
+
+    assert_eq!(proposed(&preview, BRANCH_A), a_expected);
+    assert_eq!(proposed(&preview, BRANCH_B), b_expected);
+    assert_eq!(proposed(&preview, BRANCH_C), c_expected);
+    assert_eq!(proposed(&preview, BRANCH_D), d_expected);
+
+    let rebuilt_join = parent_of(repo, d_expected);
+    let rebuilt_join_commit = repo.find_commit(rebuilt_join).unwrap();
+    assert_eq!(rebuilt_join_commit.parent_count(), 2);
+    assert_eq!(rebuilt_join_commit.parent_id(0).unwrap(), b_expected);
+    assert_eq!(rebuilt_join_commit.parent_id(1).unwrap(), c_expected);
+
+    assert_eq!(file_at(repo, b_expected, &own_file(BRANCH_B)), BRANCH_B);
+    assert_eq!(file_at(repo, c_expected, &own_file(BRANCH_C)), BRANCH_C);
+    assert_eq!(file_at(repo, d_expected, &own_file(BRANCH_D)), BRANCH_D);
+    scenario.assert_refs_at_originals();
+}
+
+#[test]
+fn diamond_apply_moves_every_ref_including_the_rebuilt_join() {
+    let scenario = diamond_join_scenario("restack-diamond-apply");
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+    let root = scenario.pause_root();
+
+    let operation = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    for branch_name in TREE_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    let new_b = tip(scenario.repo(), BRANCH_B);
+    let new_c = tip(scenario.repo(), BRANCH_C);
+    let new_d = tip(scenario.repo(), BRANCH_D);
+    let rebuilt_join = parent_of(scenario.repo(), new_d);
+    let rebuilt_join_commit = scenario.repo().find_commit(rebuilt_join).unwrap();
+    assert_eq!(rebuilt_join_commit.parent_count(), 2);
+    assert_eq!(rebuilt_join_commit.parent_id(0).unwrap(), new_b);
+    assert_eq!(rebuilt_join_commit.parent_id(1).unwrap(), new_c);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn join_merge_conflict_pauses_only_the_join_while_siblings_complete() {
+    let scenario = diamond_join_conflict_scenario("restack-join-conflict-pause");
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, BRANCH_A), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_C), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::NeedsResolution);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 1);
+    let pause = &pauses[0];
+    assert_eq!(pause.branch_name, BRANCH_D);
+    assert_eq!(pause.conflicted_paths, vec![JOIN_FILE.to_string()]);
+    assert!(pause.blocked_descendants.is_empty());
+    assert!(Path::new(&pause.worktree_path).starts_with(scenario.pause_root()));
+    let conflicted = std::fs::read_to_string(Path::new(&pause.worktree_path).join(JOIN_FILE));
+    assert!(conflicted.unwrap().contains(CONFLICT_MARKER));
+
+    assert_eq!(tip(scenario.repo(), BRANCH_A), proposed(&preview, BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), proposed(&preview, BRANCH_B));
+    assert_eq!(tip(scenario.repo(), BRANCH_C), proposed(&preview, BRANCH_C));
+    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+
+    let backups = restack_backups(scenario.repo());
+    assert_eq!(backups.len(), scenario.validated.ordered_nodes().len());
+    let rewritten =
+        preview.affected_refs.iter().filter(|entry| entry.proposed_oid.is_some()).count();
+    assert_eq!(operation.steps.len(), rewritten);
+    assert!(operation.steps.iter().all(|step| step.state == StackStepState::Applied));
+}
+
+#[test]
+fn abort_after_join_conflict_restores_every_ref_exactly() {
+    let scenario = diamond_join_conflict_scenario("restack-join-conflict-abort");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let applied =
+        operation.steps.iter().filter(|step| step.state == StackStepState::Applied).count();
+
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert_eq!(journal.operation.as_ref(), Some(&aborted));
+    assert_eq!(aborted.steps.len(), applied);
+    assert!(aborted.steps.iter().all(|step| step.state == StackStepState::RolledBack));
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn join_merge_gate_names_the_unmerged_secondary_parent_and_opens_once_it_is_merged() {
+    let scenario = join_merge_gate_scenario("restack-join-merge-gate");
+    let path = scenario.repo_path();
+
+    let closed = evaluate_join_merge_gate(path, &scenario.validated, BRANCH_D).unwrap_err();
+    assert_eq!(
+        stack_rejection(closed),
+        StackRejection::JoinMergeGateClosed {
+            branch_name: BRANCH_D.to_string(),
+            unmerged_secondary_parents: vec![BRANCH_C.to_string()],
+        }
+    );
+
+    let merged_trunk =
+        join_commit(scenario.repo(), scenario.trunk, scenario.original(BRANCH_C), "merge stack/c");
+    scenario.repo().reference(MAIN_REF, merged_trunk, true, REF_LOG).unwrap();
+
+    evaluate_join_merge_gate(path, &scenario.validated, BRANCH_D).unwrap();
+}
+
+#[test]
+fn a_join_merge_preceded_by_its_own_commit_is_rebuilt_in_place() {
+    let scenario = leading_commit_join_scenario("restack-join-leading-commit");
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    for branch_name in TREE_BRANCHES {
+        assert_eq!(verdict(&preview, branch_name), StackNodePreviewVerdict::Clean);
+    }
+    let mut journal = RecordingJournal::default();
+    let root = scenario.pause_root();
+
+    let operation = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    for branch_name in TREE_BRANCHES {
+        assert_eq!(tip(repo, branch_name), proposed(&preview, branch_name));
+    }
+    let new_b = tip(repo, BRANCH_B);
+    let new_c = tip(repo, BRANCH_C);
+    let rebuilt_join = repo.find_commit(tip(repo, BRANCH_D)).unwrap();
+    assert_eq!(rebuilt_join.parent_count(), 2);
+    let rebuilt_lead = rebuilt_join.parent_id(0).unwrap();
+    assert_eq!(rebuilt_join.parent_id(1).unwrap(), new_c);
+    assert_eq!(parent_of(repo, rebuilt_lead), new_b);
+    assert_eq!(file_at(repo, rebuilt_lead, JOIN_FILE), BRANCH_CONTENT);
+    assert_eq!(file_at(repo, tip(repo, BRANCH_D), &own_file(BRANCH_C)), BRANCH_C);
+    assert_eq!(file_at(repo, tip(repo, BRANCH_D), &own_file(BRANCH_B)), BRANCH_B);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_conflicted_secondary_parent_blocks_the_join_until_continue_rebuilds_it() {
+    let scenario = blocked_join_scenario("restack-join-blocked-secondary");
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, BRANCH_A), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_C), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, BRANCH_C);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(pauses[0].blocked_descendants, vec![BRANCH_D.to_string()]);
+    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+
+    resolve_pause(&operation, BRANCH_C, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, BRANCH_C, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    let new_b = tip(repo, BRANCH_B);
+    let new_c = tip(repo, BRANCH_C);
+    let new_d = tip(repo, BRANCH_D);
+    assert_eq!(file_at(repo, new_c, TRACKED_FILE), RESOLVED_CONTENT);
+    let rebuilt_join = repo.find_commit(new_d).unwrap();
+    assert_eq!(rebuilt_join.parent_count(), 2);
+    assert_eq!(rebuilt_join.parent_id(0).unwrap(), new_b);
+    assert_eq!(rebuilt_join.parent_id(1).unwrap(), new_c);
+    assert_eq!(file_at(repo, new_d, TRACKED_FILE), RESOLVED_CONTENT);
+    assert_eq!(file_at(repo, new_d, &own_file(BRANCH_B)), BRANCH_B);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_conflicted_join_parent_owes_only_its_join_and_leaves_the_sibling_subtree_restacked() {
+    let scenario = joined_sibling_conflict_scenario("restack-join-sibling-conflict");
+    let population = scenario.validated.ordered_nodes().len();
+    assert_eq!(population, JOINED_SIBLING_BRANCHES.len());
+    let ordered = ordered_branches(&scenario);
+    assert_eq!(ordered.len(), population);
+    let downstream = stack_descendants(&scenario, BRANCH_C);
+    let owed: Vec<String> = downstream[ONE_BOUNDARY..].to_vec();
+    assert_eq!(owed.len(), downstream.len() - ONE_BOUNDARY);
+    assert!(
+        owed.len() >= OWED_BY_THE_CONFLICT,
+        "the conflicted node must owe the join that names it as a secondary parent"
+    );
+    let untouched: Vec<String> =
+        ordered.iter().filter(|branch_name| !downstream.contains(branch_name)).cloned().collect();
+    assert_eq!(untouched.len(), population - downstream.len());
+    let conflicted_parent = parent_branch(&scenario, BRANCH_C);
+    let sibling_roots: Vec<&String> = untouched
+        .iter()
+        .filter(|branch_name| parent_branch(&scenario, branch_name) == conflicted_parent)
+        .collect();
+    assert!(
+        sibling_roots.len() >= SIBLING_SUBTREE_ROOTS,
+        "the conflicted node needs a sibling subtree that does not descend from it"
+    );
+    let nested: Vec<&String> = untouched
+        .iter()
+        .filter(|branch_name| untouched.contains(&parent_branch(&scenario, branch_name)))
+        .collect();
+    assert!(
+        nested.len() >= NESTED_SIBLING_DEPTH,
+        "the untouched sibling subtree must be deeper than a single node"
+    );
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), population);
+    assert_eq!(verdict(&preview, BRANCH_C), StackNodePreviewVerdict::NeedsResolution);
+    for branch_name in &owed {
+        assert_eq!(
+            verdict(&preview, branch_name),
+            StackNodePreviewVerdict::BlockedByUpstreamConflict,
+            "{branch_name} descends from the conflict and cannot be previewed clean"
+        );
+    }
+    for branch_name in &untouched {
+        assert_eq!(verdict(&preview, branch_name), StackNodePreviewVerdict::Clean);
+    }
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(pauses[0].branch_name, BRANCH_C);
+    assert_eq!(pauses[0].reason, StackPauseReason::Conflict);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(pauses[0].blocked_descendants, owed);
+    assert_eq!(restack_backups(scenario.repo()).len(), population);
+    for branch_name in &downstream {
+        assert_eq!(
+            tip(scenario.repo(), branch_name),
+            scenario.original(branch_name),
+            "{branch_name} must not move while the conflict is unresolved"
+        );
+    }
+    for branch_name in &untouched {
+        assert_eq!(
+            tip(scenario.repo(), branch_name),
+            proposed(&preview, branch_name),
+            "{branch_name} does not descend from the conflict and must already be restacked"
+        );
+    }
+
+    resolve_pause(&operation, BRANCH_C, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, BRANCH_C, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    let rebuilt_join = repo.find_commit(tip(repo, BRANCH_D)).unwrap();
+    assert_eq!(rebuilt_join.parent_count(), 2);
+    assert_eq!(rebuilt_join.parent_id(0).unwrap(), tip(repo, BRANCH_B));
+    assert_eq!(rebuilt_join.parent_id(1).unwrap(), tip(repo, BRANCH_C));
+    assert_eq!(file_at(repo, tip(repo, BRANCH_C), TRACKED_FILE), RESOLVED_CONTENT);
+    assert_eq!(file_at(repo, tip(repo, BRANCH_D), TRACKED_FILE), RESOLVED_CONTENT);
+    for branch_name in &untouched {
+        assert_eq!(
+            tip(repo, branch_name),
+            proposed(&preview, branch_name),
+            "{branch_name} must not be replayed a second time by the resume"
+        );
+    }
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn continue_after_a_join_conflict_rebuilds_the_merge_from_the_hand_resolution() {
+    let scenario = diamond_join_conflict_scenario("restack-join-conflict-continue");
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, BRANCH_D);
+    assert_eq!(pauses[0].conflicted_paths, vec![JOIN_FILE.to_string()]);
+
+    let unfinished = run_continue(&scenario, &operation, BRANCH_D, &mut journal).unwrap_err();
+    assert_eq!(
+        stack_rejection(unfinished),
+        StackRejection::RestackResolutionUnfinished {
+            branch_name: BRANCH_D.to_string(),
+            conflicted_paths: vec![JOIN_FILE.to_string()],
+        }
+    );
+
+    resolve_pause_file(&operation, BRANCH_D, JOIN_FILE, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, BRANCH_D, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    let new_b = tip(repo, BRANCH_B);
+    let new_c = tip(repo, BRANCH_C);
+    let new_d = tip(repo, BRANCH_D);
+    assert_eq!(new_b, proposed(&preview, BRANCH_B));
+    assert_eq!(new_c, proposed(&preview, BRANCH_C));
+    let rebuilt_join = repo.find_commit(new_d).unwrap();
+    assert_eq!(rebuilt_join.parent_count(), 2);
+    assert_eq!(rebuilt_join.parent_id(0).unwrap(), new_b);
+    assert_eq!(rebuilt_join.parent_id(1).unwrap(), new_c);
+    assert_eq!(file_at(repo, new_d, JOIN_FILE), RESOLVED_CONTENT);
+    let original_join = repo.find_commit(scenario.original(BRANCH_D)).unwrap();
+    assert_eq!(rebuilt_join.message_raw(), original_join.message_raw());
+    assert_eq!(rebuilt_join.author().when(), original_join.author().when());
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn skip_after_a_join_conflict_leaves_the_join_at_its_original_tip() {
+    let scenario = diamond_join_conflict_scenario("restack-join-conflict-skip");
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let completed = run_skip(&scenario, &operation, BRANCH_D, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    assert_eq!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
+    assert_eq!(tip(repo, BRANCH_B), proposed(&preview, BRANCH_B));
+    assert_eq!(tip(repo, BRANCH_C), proposed(&preview, BRANCH_C));
+    let skipped: Vec<&StackOperationStep> =
+        completed.steps.iter().filter(|step| step.state == StackStepState::Skipped).collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].branch_name, BRANCH_D);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_discovered_diamond_restacks_the_join_over_its_discovered_parents() {
+    let discovered = scenario("restack-discovered-diamond", &TREE_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let b = branch_commit(repo, BRANCH_B, a);
+        let c = branch_commit(repo, BRANCH_C, a);
+        let d_join = join_commit(repo, b, c, JOIN_MESSAGE);
+        branch_commit(repo, BRANCH_D, d_join);
+    });
+    let edges: Vec<(&str, &str, bool)> = discovered
+        .validated
+        .stack()
+        .edges
+        .iter()
+        .map(|edge| (edge.child_branch.as_str(), edge.parent_branch.as_str(), edge.primary))
+        .collect();
+    assert!(edges.len() >= TREE_BRANCHES.len());
+    assert!(edges.contains(&(BRANCH_D, BRANCH_B, true)));
+    assert!(edges.contains(&(BRANCH_D, BRANCH_C, false)));
+
+    let preview = discovered.preview();
+    for branch_name in TREE_BRANCHES {
+        assert_eq!(verdict(&preview, branch_name), StackNodePreviewVerdict::Clean);
+    }
+    let mut journal = RecordingJournal::default();
+    let root = discovered.pause_root();
+
+    let operation = apply_restack(
+        context(discovered.repo_path(), &root),
+        &discovered.operation_id(),
+        &discovered.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    let repo = discovered.repo();
+    let rebuilt_join = repo.find_commit(parent_of(repo, tip(repo, BRANCH_D))).unwrap();
+    assert_eq!(rebuilt_join.parent_count(), 2);
+    assert_eq!(rebuilt_join.parent_id(0).unwrap(), tip(repo, BRANCH_B));
+    assert_eq!(rebuilt_join.parent_id(1).unwrap(), tip(repo, BRANCH_C));
+    assert_no_restack_residue(&discovered);
+}
+
+#[test]
+fn the_join_merge_gate_refuses_a_branch_that_is_not_a_stack_node() {
+    let scenario = join_merge_gate_scenario("restack-join-gate-unknown");
+    let path = scenario.repo_path();
+
+    evaluate_join_merge_gate(path, &scenario.validated, BRANCH_B).unwrap();
+
+    let unknown = evaluate_join_merge_gate(path, &scenario.validated, BRANCH_A).unwrap_err();
+    assert_eq!(
+        stack_rejection(unknown),
+        StackRejection::JoinGateBranchUnknown { branch_name: BRANCH_A.to_string() }
+    );
+}
+
+#[test]
+fn the_join_merge_gate_opens_when_the_secondary_parent_was_squashed_into_the_trunk() {
+    let scenario = join_merge_gate_scenario("restack-join-gate-squash");
+    let path = scenario.repo_path();
+    let repo = scenario.repo();
+
+    let closed = evaluate_join_merge_gate(path, &scenario.validated, BRANCH_D).unwrap_err();
+    assert_eq!(
+        stack_rejection(closed),
+        StackRejection::JoinMergeGateClosed {
+            branch_name: BRANCH_D.to_string(),
+            unmerged_secondary_parents: vec![BRANCH_C.to_string()],
+        }
+    );
+
+    let squashed = commit_file(repo, scenario.trunk, &own_file(BRANCH_C), BRANCH_C, SQUASH_MESSAGE);
+    repo.reference(MAIN_REF, squashed, true, REF_LOG).unwrap();
+
+    let secondary = scenario.original(BRANCH_C);
+    let fork = repo.merge_base(secondary, squashed).unwrap();
+    let detector = StackMergeDetector::open(path, STACK_MERGE_DETECTION_MAX_COMMITS).unwrap();
+    let detection = detector
+        .detect(
+            &secondary.to_string(),
+            &fork.to_string(),
+            &squashed.to_string(),
+            StackMergeProviderHint::Unknown,
+        )
+        .unwrap();
+    assert!(matches!(
+        detection,
+        StackMergeDetection::Merged { merge_kind: StackMergeKind::Squash, .. }
+    ));
+
+    evaluate_join_merge_gate(path, &scenario.validated, BRANCH_D).unwrap();
 }

@@ -13,6 +13,7 @@ use crate::worktrees::list_worktrees;
 pub const STACK_RESTACK_BACKUP_REF_PREFIX: &str = "refs/ngg/stack/";
 pub const STACK_RESTACK_PICK_REF_PREFIX: &str = "refs/ngg/stack-pick/";
 pub const STACK_RESTACK_BASE_REF_PREFIX: &str = "refs/ngg/stack-base/";
+pub const STACK_RESTACK_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-secondary/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -59,6 +60,10 @@ pub(super) fn pick_ref(operation_id: &StackOperationId, branch_name: &str) -> St
 
 pub(super) fn base_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
     format!("{STACK_RESTACK_BASE_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn secondary_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_SECONDARY_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
 }
 
 pub(super) fn ref_tip(repository: &Repository, ref_name: &str) -> Result<Option<Oid>, Error> {
@@ -145,12 +150,35 @@ pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Re
     transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
 
-pub(super) fn write_ref(repository: &Repository, ref_name: &str, target: Oid) -> Result<(), Error> {
-    let ref_name = checked_ref_name(ref_name.to_string())?;
-    repository
-        .reference(&ref_name, target, true, REFLOG_MESSAGE)
+pub(super) fn write_pause_site(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+    picked: Oid,
+    base: Oid,
+    secondary_tip: Option<Oid>,
+) -> Result<(), Error> {
+    let pick_name = checked_ref_name(pick_ref(operation_id, branch_name))?;
+    let base_name = checked_ref_name(base_ref(operation_id, branch_name))?;
+    let secondary_name = checked_ref_name(secondary_ref(operation_id, branch_name))?;
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    transaction.lock_ref(&pick_name).map_err(|err| git_err(OPERATION, err))?;
+    transaction.lock_ref(&base_name).map_err(|err| git_err(OPERATION, err))?;
+    if secondary_tip.is_some() {
+        transaction.lock_ref(&secondary_name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction
+        .set_target(&pick_name, picked, None, REFLOG_MESSAGE)
         .map_err(|err| git_err(OPERATION, err))?;
-    Ok(())
+    transaction
+        .set_target(&base_name, base, None, REFLOG_MESSAGE)
+        .map_err(|err| git_err(OPERATION, err))?;
+    if let Some(tip) = secondary_tip {
+        transaction
+            .set_target(&secondary_name, tip, None, REFLOG_MESSAGE)
+            .map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
 
 pub(super) fn delete_ref(repository: &Repository, ref_name: &str) -> Result<(), Error> {

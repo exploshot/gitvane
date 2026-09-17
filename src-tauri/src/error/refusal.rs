@@ -79,6 +79,7 @@ pub enum IpcStackRefusal {
     ReparentTargetBranchInvalid,
     ReparentTargetBranchNotFound,
     RestackCancelled,
+    JoinGateBranchUnknown,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -221,6 +222,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
                 Self::ReparentTargetBranchNotFound
             }
             shared_errors::StackRejection::RestackCancelled { .. } => Self::RestackCancelled,
+            shared_errors::StackRejection::JoinGateBranchUnknown { .. } => {
+                Self::JoinGateBranchUnknown
+            }
         }
     }
 }

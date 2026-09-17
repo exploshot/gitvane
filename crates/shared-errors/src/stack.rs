@@ -70,7 +70,9 @@ pub enum StackRejection {
     AncestryWalkBoundExceeded { descendant_oid: String, max_commits: usize },
     #[error("repository holds more than {max} local branches to scan for stacks")]
     TooManyLocalBranches { max: usize },
-    #[error("branch '{branch_name}' has several parents; join restacks are not supported yet")]
+    #[error(
+        "branch '{branch_name}' has more than one secondary parent, which cannot be restacked"
+    )]
     JoinRestackUnsupported { branch_name: String },
     #[error("branch '{branch_name}' replays merge commit '{commit_oid}', which is unsupported")]
     RestackMergeCommitUnsupported { branch_name: String, commit_oid: String },
@@ -139,4 +141,6 @@ pub enum StackRejection {
     ReparentTargetBranchNotFound { child_branch: String, upstream_branch: String },
     #[error("stack operation '{operation_id}' stopped at a node boundary and can be resumed")]
     RestackCancelled { operation_id: String },
+    #[error("branch '{branch_name}' is not a node of this stack, so its join gate is undecidable")]
+    JoinGateBranchUnknown { branch_name: String },
 }

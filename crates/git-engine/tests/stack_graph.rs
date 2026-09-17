@@ -704,6 +704,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ReparentTargetBranchInvalid { .. } => 58,
         StackRejection::ReparentTargetBranchNotFound { .. } => 59,
         StackRejection::RestackCancelled { .. } => 60,
+        StackRejection::JoinGateBranchUnknown { .. } => 61,
     }
 }
 
@@ -948,6 +949,10 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         (
             StackRejection::RestackCancelled { operation_id: OPERATION_ID_FIXTURE.to_string() },
             OPERATION_ID_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::JoinGateBranchUnknown { branch_name: GHOST_BRANCH.to_string() },
+            GHOST_BRANCH.to_string(),
         ),
     ];
     let mut reasons: Vec<StackRejection> = Vec::new();

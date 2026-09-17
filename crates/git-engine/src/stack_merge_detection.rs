@@ -2,13 +2,14 @@ use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
-use git2::{BranchType, Commit, Diff, MergeOptions, Oid, Repository, Sort, Tree};
+use git2::{BranchType, Commit, Diff, ErrorCode, MergeOptions, Oid, Repository, Sort, Tree};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
 };
 
 use crate::repository::{git_err, open_repository};
+use crate::stack_graph::ValidatedStack;
 use crate::validation::{local_branch_name_is_valid, validated_oid};
 
 pub const STACK_MERGE_DETECTION_MAX_COMMITS: usize = 20_000;
@@ -93,6 +94,48 @@ impl StackMergeDetector {
             return Ok(detection);
         }
         Ok(StackMergeDetection::NotMerged)
+    }
+
+    pub fn join_merge_gate(
+        &self,
+        branch_name: &str,
+        secondary_parents: &[(String, String)],
+        trunk_tip_oid: &str,
+    ) -> Result<(), Error> {
+        let trunk_tip = self.canonical_commit(trunk_tip_oid)?;
+        let mut unmerged = Vec::new();
+        for (parent_branch, parent_tip_oid) in secondary_parents {
+            let parent_tip = self.canonical_commit(parent_tip_oid)?;
+            if self.is_merged_by_ancestry(parent_tip, trunk_tip)? {
+                continue;
+            }
+            let fork = match self.repository.merge_base(parent_tip, trunk_tip) {
+                Ok(fork) => fork,
+                Err(err) if err.code() == ErrorCode::NotFound => {
+                    unmerged.push(parent_branch.clone());
+                    continue;
+                }
+                Err(err) => return Err(git_err(OPERATION, err)),
+            };
+            let detection = self.detect(
+                &parent_tip.to_string(),
+                &fork.to_string(),
+                &trunk_tip.to_string(),
+                StackMergeProviderHint::Unknown,
+            )?;
+            if !matches!(detection, StackMergeDetection::Merged { .. }) {
+                unmerged.push(parent_branch.clone());
+            }
+        }
+        if unmerged.is_empty() {
+            return Ok(());
+        }
+        Err(Error::Stack {
+            reason: StackRejection::JoinMergeGateClosed {
+                branch_name: branch_name.to_string(),
+                unmerged_secondary_parents: unmerged,
+            },
+        })
     }
 
     pub fn validate_reparent_target(
@@ -346,6 +389,63 @@ impl StackMergeDetector {
         }
         Ok(self.find_commit(oid)?.id())
     }
+}
+
+pub fn evaluate_join_merge_gate(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    branch_name: &str,
+) -> Result<(), Error> {
+    let stack = validated.stack();
+    let nodes = validated.ordered_nodes();
+    let unknown_branch = |name: &str| Error::Stack {
+        reason: StackRejection::JoinGateBranchUnknown { branch_name: name.to_string() },
+    };
+    if !nodes.iter().any(|node| node.branch_name == branch_name) {
+        return Err(unknown_branch(branch_name));
+    }
+    let secondary_edges: Vec<&StackEdge> = stack
+        .edges
+        .iter()
+        .filter(|edge| edge.child_branch == branch_name && !edge.primary)
+        .collect();
+    if secondary_edges.is_empty() {
+        return Ok(());
+    }
+    let repository = open_repository(repo_path)?;
+    let tip_of = |name: &str| -> Result<String, Error> {
+        let observed = {
+            let branch = repository
+                .find_branch(name, BranchType::Local)
+                .map_err(|err| git_err(OPERATION, err))?;
+            branch.get().peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id().to_string()
+        };
+        if name == stack.trunk_branch {
+            return Ok(observed);
+        }
+        let recorded = nodes
+            .iter()
+            .find(|node| node.branch_name == name)
+            .map(|node| node.tip_oid.clone())
+            .ok_or_else(|| unknown_branch(name))?;
+        if recorded != observed {
+            return Err(Error::Stack {
+                reason: StackRejection::ExpectedTipMismatch {
+                    branch_name: name.to_string(),
+                    expected_oid: recorded,
+                    observed_oid: observed,
+                },
+            });
+        }
+        Ok(observed)
+    };
+    let secondary_parents: Vec<(String, String)> = secondary_edges
+        .iter()
+        .map(|edge| Ok((edge.parent_branch.clone(), tip_of(&edge.parent_branch)?)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    let trunk_tip = tip_of(&stack.trunk_branch)?;
+    let detector = StackMergeDetector::open(repo_path, STACK_MERGE_DETECTION_MAX_COMMITS)?;
+    detector.join_merge_gate(branch_name, &secondary_parents, &trunk_tip)
 }
 
 fn diff_paths(diff: &Diff<'_>) -> BTreeSet<PathBuf> {

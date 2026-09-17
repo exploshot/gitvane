@@ -141,6 +141,7 @@ pub use stack_restack::{
     StackOperationJournal, StackRestackCancellation, StackRestackContext,
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 
 mod stack_repository;
@@ -151,7 +152,8 @@ pub use stack_repository::{
 
 mod stack_merge_detection;
 pub use stack_merge_detection::{
-    reparent_onto_merged_upstream, StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS,
+    evaluate_join_merge_gate, reparent_onto_merged_upstream, StackMergeDetector,
+    STACK_MERGE_DETECTION_MAX_COMMITS,
 };
 mod stack_interop;
 pub use stack_interop::{

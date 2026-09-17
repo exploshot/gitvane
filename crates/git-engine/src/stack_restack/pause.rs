@@ -10,9 +10,12 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
 use shared_types::StackOperationId;
 
-use super::refs::{base_ref, branch_ref, delete_ref, pick_ref, ref_tip, write_ref};
+use super::refs::{
+    base_ref, branch_ref, delete_ref, pick_ref, ref_tip, secondary_ref, write_pause_site,
+};
 use super::replay::{
-    commit_like, conflicted_paths, line_commits, replay_commits, Conflict, Replay, RestackLine,
+    commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, replay_commits,
+    Conflict, Replay, ReplayContext, RestackLine,
 };
 use super::synthetic_anchor::Anchors;
 use crate::repository::git_err;
@@ -26,6 +29,8 @@ const PAUSE_SITE_OCCUPIED: &str = "restack pause worktree path is already occupi
 const PICK_OUTSIDE_LINE: &str = "paused commit is not part of the branch being restacked";
 const NEXT_COMMIT: usize = 1;
 const PAUSE_PATH_NOT_UTF8: &str = "restack pause worktree path is not valid UTF-8";
+const PAUSE_SECONDARY_MISMATCH: &str =
+    "paused secondary tip does not match the join shape of the branch being restacked";
 
 pub(super) struct PauseSite {
     name: String,
@@ -71,10 +76,10 @@ pub(super) fn materialize(
     repository: &Repository,
     worktree_root: &Path,
     operation_id: &StackOperationId,
-    branch_name: &str,
+    line: &RestackLine,
     conflict: &Conflict,
 ) -> Result<Materialized, Error> {
-    let site = PauseSite::new(worktree_root, operation_id, branch_name);
+    let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     fs::create_dir_all(worktree_root).map_err(fs_err)?;
     if path_occupied(&site.path)? {
         return Err(Error::Worktree {
@@ -82,10 +87,10 @@ pub(super) fn materialize(
             detail: PAUSE_SITE_OCCUPIED.to_string(),
         });
     }
-    match create_site(repository, &site, operation_id, branch_name, conflict) {
+    match create_site(repository, &site, operation_id, line, conflict) {
         Ok(materialized) => Ok(materialized),
         Err(error) => {
-            remove(repository, worktree_root, operation_id, branch_name)?;
+            remove(repository, worktree_root, operation_id, &line.branch_name)?;
             Err(error)
         }
     }
@@ -95,7 +100,7 @@ fn create_site(
     repository: &Repository,
     site: &PauseSite,
     operation_id: &StackOperationId,
-    branch_name: &str,
+    line: &RestackLine,
     conflict: &Conflict,
 ) -> Result<Materialized, Error> {
     let base = repository.find_commit(conflict.base).map_err(|err| git_err(OPERATION, err))?;
@@ -113,9 +118,23 @@ fn create_site(
     isolated.set_head_detached(conflict.base).map_err(|err| git_err(OPERATION, err))?;
     drop(transient);
     delete_ref(repository, &branch_ref(&site.name))?;
-    let conflicted_paths = pick_into(&isolated, conflict.picked)?;
-    write_ref(repository, &pick_ref(operation_id, branch_name), conflict.picked)?;
-    write_ref(repository, &base_ref(operation_id, branch_name), conflict.base)?;
+    let conflicted_paths = {
+        let picked_commit =
+            repository.find_commit(conflict.picked).map_err(|err| git_err(OPERATION, err))?;
+        if is_join_merge(line, &picked_commit) {
+            merge_into(&isolated, conflict.secondary_tip.ok_or_else(join_tip_missing)?)?
+        } else {
+            pick_into(&isolated, conflict.picked)?
+        }
+    };
+    write_pause_site(
+        repository,
+        operation_id,
+        &line.branch_name,
+        conflict.picked,
+        conflict.base,
+        conflict.secondary_tip,
+    )?;
     Ok(Materialized { worktree_path: site.path_string()?, conflicted_paths })
 }
 
@@ -134,6 +153,10 @@ pub(super) fn resolve(
         ref_tip(repository, &pick_ref(operation_id, &line.branch_name))?.ok_or_else(not_paused)?;
     let base =
         ref_tip(repository, &base_ref(operation_id, &line.branch_name))?.ok_or_else(not_paused)?;
+    let secondary_tip = ref_tip(repository, &secondary_ref(operation_id, &line.branch_name))?;
+    if secondary_tip.is_some() != line.secondary_parent.is_some() {
+        return Err(join_tip_missing());
+    }
     let worktree = match repository.find_worktree(&site.name) {
         Ok(worktree) => worktree,
         Err(err) if err.code() == ErrorCode::NotFound => return Err(not_paused()),
@@ -162,14 +185,27 @@ pub(super) fn resolve(
     let tree = index.write_tree().map_err(|err| git_err(OPERATION, err))?;
     let picked_commit = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
     let parent = repository.find_commit(head.id()).map_err(|err| git_err(OPERATION, err))?;
-    let resolved = commit_like(repository, &picked_commit, tree, &parent)?;
+    let resolved = if is_join_merge(line, &picked_commit) {
+        let joined = secondary_tip.ok_or_else(join_tip_missing)?;
+        let secondary_commit =
+            repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
+        merge_commit_like(repository, &picked_commit, tree, &parent, &secondary_commit)?
+    } else {
+        commit_like(repository, &picked_commit, tree, &parent)?
+    };
     let commits = line_commits(repository, lines, line)?;
     let position = commits
         .iter()
         .position(|oid| *oid == picked)
         .ok_or_else(|| Error::Validation { reason: PICK_OUTSIDE_LINE.to_string() })?;
     let start = position + NEXT_COMMIT;
-    match replay_commits(repository, anchors, lines, line, &commits, start, resolved)? {
+    match replay_commits(
+        ReplayContext { repository, anchors, lines, line },
+        &commits,
+        start,
+        resolved,
+        secondary_tip,
+    )? {
         Replay::Clean(tip) | Replay::CleanViaSyntheticAnchor(tip) => Ok(Resolution::Resolved(tip)),
         Replay::Conflicted(conflict) => {
             isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
@@ -177,9 +213,24 @@ pub(super) fn resolve(
             let mut checkout = CheckoutBuilder::new();
             checkout.force().remove_untracked(true);
             isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))?;
-            let paths = pick_into(&isolated, conflict.picked)?;
-            write_ref(repository, &pick_ref(operation_id, &line.branch_name), conflict.picked)?;
-            write_ref(repository, &base_ref(operation_id, &line.branch_name), conflict.base)?;
+            let paths = {
+                let repaused_commit = repository
+                    .find_commit(conflict.picked)
+                    .map_err(|err| git_err(OPERATION, err))?;
+                if is_join_merge(line, &repaused_commit) {
+                    merge_into(&isolated, conflict.secondary_tip.ok_or_else(join_tip_missing)?)?
+                } else {
+                    pick_into(&isolated, conflict.picked)?
+                }
+            };
+            write_pause_site(
+                repository,
+                operation_id,
+                &line.branch_name,
+                conflict.picked,
+                conflict.base,
+                conflict.secondary_tip,
+            )?;
             Ok(Resolution::Paused(paths))
         }
     }
@@ -206,7 +257,8 @@ pub(super) fn remove(
     }
     delete_ref(repository, &branch_ref(&site.name))?;
     delete_ref(repository, &pick_ref(operation_id, branch_name))?;
-    delete_ref(repository, &base_ref(operation_id, branch_name))
+    delete_ref(repository, &base_ref(operation_id, branch_name))?;
+    delete_ref(repository, &secondary_ref(operation_id, branch_name))
 }
 
 pub(super) fn pause_path(
@@ -228,6 +280,18 @@ fn pick_into(isolated: &Repository, picked: Oid) -> Result<Vec<String>, Error> {
     conflicted_paths(&index)
 }
 
+fn merge_into(isolated: &Repository, secondary_tip: Oid) -> Result<Vec<String>, Error> {
+    let annotated =
+        isolated.find_annotated_commit(secondary_tip).map_err(|err| git_err(OPERATION, err))?;
+    let mut checkout = CheckoutBuilder::new();
+    checkout.safe().allow_conflicts(true).conflict_style_merge(true);
+    isolated
+        .merge(&[&annotated], None, Some(&mut checkout))
+        .map_err(|err| git_err(OPERATION, err))?;
+    let index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
+    conflicted_paths(&index)
+}
+
 pub(super) fn path_occupied(path: &Path) -> Result<bool, Error> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -238,4 +302,8 @@ pub(super) fn path_occupied(path: &Path) -> Result<bool, Error> {
 
 fn fs_err(err: std::io::Error) -> Error {
     Error::Worktree { operation: OPERATION, detail: err.to_string() }
+}
+
+fn join_tip_missing() -> Error {
+    Error::Validation { reason: PAUSE_SECONDARY_MISMATCH.to_string() }
 }

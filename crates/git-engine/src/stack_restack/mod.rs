@@ -24,14 +24,13 @@ use refs::{
     write_backups, BranchMove,
 };
 use replay::{
-    descendants, drive, drive_seeded, restack_lines, LineOutcome, Outcome, RestackLine, Seed,
-    Suspension,
+    drive, drive_seeded, restack_lines, Driven, LineOutcome, Outcome, RestackLine, Seed, Stop,
 };
 use synthetic_anchor::Anchors;
 
 pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
-    STACK_RESTACK_PICK_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
 
@@ -42,6 +41,8 @@ const PAUSE_PATH_MISMATCH: &str =
 const FOREIGN_STEP_ACTION: &str = "restack operation carries a step that is not a ref update";
 const ORDINAL_OVERFLOW: &str = "stack operation step ordinal exceeds its bound";
 const PREVIEW_SCRATCH_ODB_PRIORITY: i32 = 1_000;
+const PAUSE_WITHOUT_STOP: &str = "restack pause has no matching stop in the replayed outcomes";
+const STOP_WITHOUT_PAUSE: &str = "restack outcomes stop at a node that no pause owns";
 
 pub trait StackRestackCancellation {
     fn cancellation_requested(&self) -> Result<bool, Error>;
@@ -131,18 +132,21 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     validate_operation_id(operation_id)?;
     let repository = open_repository(context.repo_path)?;
     let lines = restack_lines(validated, &recorded_tips(validated)?)?;
-    let driven = drive_from_trunk(&repository, context.repo_path, validated, &lines, cancellation)?;
-    let outcomes = driven.outcomes;
-    let suspension = driven.suspension;
+    let Driven { outcomes, stops, suspended } =
+        drive_from_trunk(&repository, context.repo_path, validated, &lines, cancellation)?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
             require_tip(&repository, &entry.line.branch_name, entry.line.original_tip)?;
         }
     }
     let observed = build_preview(&repository, validated, &outcomes)?;
-    let agreed = match &suspension {
+    let suspension = match &suspended {
+        Some(branch_name) => Some(stop_of(&stops, branch_name)?),
+        None => None,
+    };
+    let agreed = match suspension {
         None => observed == *preview,
-        Some(suspension) => replayed_preview_matches(preview, &observed, suspension),
+        Some(stop) => replayed_preview_matches(preview, &observed, stop),
     };
     if !agreed {
         return Err(rejected(StackRejection::RestackPreviewStale {
@@ -175,12 +179,12 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     if let Err(error) = write_backups(&session.repository, operation_id, &backups) {
         return session.fail(error);
     }
-    let mut pauses = match session.materialize_pauses(&conflicts) {
+    let mut pauses = match session.materialize_pauses(&conflicts, &stops) {
         Ok(pauses) => pauses,
         Err(error) => return session.discard_and_fail(error, &[]),
     };
-    if let Some(suspension) = &suspension {
-        match session.suspension_pause(suspension) {
+    if let Some(stop) = suspension {
+        match session.suspension_pause(stop) {
             Ok(pause) => pauses.push(pause),
             Err(error) => return session.discard_and_fail(error, &pauses),
         }
@@ -188,11 +192,11 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     if let Err(error) = session.move_refs(&moves, &checkouts) {
         return session.discard_and_fail(error, &pauses);
     }
-    let operation = session.conclude(pauses, |session| {
+    let operation = session.conclude(pauses, &stops, |session| {
         refresh_checkouts(&checkouts)?;
         session.mark_applied(&moves)
     })?;
-    match suspension {
+    match suspended {
         Some(_) if matches!(operation.state, StackOperationState::Paused { .. }) => {
             Err(rejected(StackRejection::RestackCancelled {
                 operation_id: operation_id.as_str().to_string(),
@@ -356,16 +360,16 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         Ok(PausedNode { line, reason: pause.reason })
     }
 
-    fn suspension_pause(&self, suspension: &Suspension) -> Result<StackPause, Error> {
+    fn suspension_pause(&self, stop: &Stop) -> Result<StackPause, Error> {
         Ok(StackPause {
-            branch_name: suspension.branch_name.clone(),
+            branch_name: stop.branch_name.clone(),
             worktree_path: pause_path(
                 self.context.worktree_root,
                 &self.operation.id,
-                &suspension.branch_name,
+                &stop.branch_name,
             )?,
             conflicted_paths: Vec::new(),
-            blocked_descendants: suspension.blocked.clone(),
+            blocked_descendants: stop.blocked.clone(),
             reason: StackPauseReason::Cancelled,
         })
     }
@@ -430,7 +434,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             };
             seeds.insert(line.branch_name.clone(), seed);
         }
-        let outcomes = drive_seeded_from_trunk(
+        let Driven { outcomes, stops, .. } = drive_seeded_from_trunk(
             &self.repository,
             self.context.repo_path,
             self.validated,
@@ -445,10 +449,14 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         require_clean_checkouts(&checkouts)?;
         let conflicts = conflicted_lines(&outcomes);
 
-        let mut pauses: Vec<StackPause> = previous_pauses
-            .into_iter()
-            .filter(|pause| pause.branch_name != target_line.branch_name)
-            .collect();
+        let mut pauses: Vec<StackPause> = Vec::with_capacity(previous_pauses.len());
+        for mut pause in previous_pauses {
+            if pause.branch_name == target_line.branch_name {
+                continue;
+            }
+            pause.blocked_descendants = stop_of(&stops, &pause.branch_name)?.blocked.clone();
+            pauses.push(pause);
+        }
         let settled_site = match target {
             Target::Repaused(paths) => {
                 pauses.push(StackPause {
@@ -459,7 +467,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                         &target_line.branch_name,
                     )?,
                     conflicted_paths: paths,
-                    blocked_descendants: descendants(&self.lines, &target_line.branch_name),
+                    blocked_descendants: stop_of(&stops, &target_line.branch_name)?.blocked.clone(),
                     reason: StackPauseReason::Conflict,
                 });
                 None
@@ -489,13 +497,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             StackStepState::Pending,
         )?;
         self.append_steps(steps)?;
-        let fresh = self.materialize_pauses(&conflicts)?;
+        let fresh = self.materialize_pauses(&conflicts, &stops)?;
         if let Err(error) = self.move_refs(&moves, &checkouts) {
             self.remove_sites(&fresh)?;
             return Err(error);
         }
         pauses.extend(fresh);
-        self.conclude(pauses, |session| {
+        self.conclude(pauses, &stops, |session| {
             refresh_checkouts(&checkouts)?;
             session.mark_applied(&moves)?;
             match &settled_site {
@@ -542,22 +550,30 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
 
     fn materialize_pauses(
         &self,
-        conflicts: &[(String, replay::Conflict)],
+        conflicts: &[(RestackLine, replay::Conflict)],
+        stops: &[Stop],
     ) -> Result<Vec<StackPause>, Error> {
         let mut pauses = Vec::with_capacity(conflicts.len());
-        for (branch_name, conflict) in conflicts {
+        for (line, conflict) in conflicts {
+            let blocked = match stop_of(stops, &line.branch_name) {
+                Ok(stop) => stop.blocked.clone(),
+                Err(error) => {
+                    self.remove_sites(&pauses)?;
+                    return Err(error);
+                }
+            };
             match materialize(
                 &self.repository,
                 self.context.worktree_root,
                 &self.operation.id,
-                branch_name,
+                line,
                 conflict,
             ) {
                 Ok(materialized) => pauses.push(StackPause {
-                    branch_name: branch_name.clone(),
+                    branch_name: line.branch_name.clone(),
                     worktree_path: materialized.worktree_path,
                     conflicted_paths: materialized.conflicted_paths,
-                    blocked_descendants: descendants(&self.lines, branch_name),
+                    blocked_descendants: blocked,
                     reason: StackPauseReason::Conflict,
                 }),
                 Err(error) => {
@@ -572,16 +588,18 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     fn conclude(
         mut self,
         pauses: Vec<StackPause>,
+        stops: &[Stop],
         settle: impl FnOnce(&mut Self) -> Result<(), Error>,
     ) -> Result<StackOperation, Error> {
-        let outcome = settle(&mut self).and_then(|()| self.finish(pauses));
+        let outcome = settle(&mut self).and_then(|()| self.finish(pauses, stops));
         match outcome {
             Ok(()) => Ok(self.operation),
             Err(error) => self.fail(error),
         }
     }
 
-    fn finish(&mut self, pauses: Vec<StackPause>) -> Result<(), Error> {
+    fn finish(&mut self, pauses: Vec<StackPause>, stops: &[Stop]) -> Result<(), Error> {
+        require_pause_per_stop(&pauses, stops)?;
         if pauses.is_empty() {
             self.remove_pause_sites()?;
             self.delete_backups()?;
@@ -761,19 +779,30 @@ fn drive_seeded_from_trunk<'l>(
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     seeds: BTreeMap<String, Seed>,
-) -> Result<Vec<LineOutcome<'l>>, Error> {
+) -> Result<Driven<'l>, Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors = Anchors::open(repo_path, trunk_branch, trunk_tip)?;
     drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
 }
 
-fn replayed_preview_matches(
-    expected: &StackPreview,
-    observed: &StackPreview,
-    suspension: &Suspension,
-) -> bool {
-    let owed: BTreeSet<&str> = suspension.owed().collect();
+fn stop_of<'s>(stops: &'s [Stop], branch_name: &str) -> Result<&'s Stop, Error> {
+    stops
+        .iter()
+        .find(|stop| stop.branch_name == branch_name)
+        .ok_or_else(|| Error::Validation { reason: PAUSE_WITHOUT_STOP.to_string() })
+}
+
+fn require_pause_per_stop(pauses: &[StackPause], stops: &[Stop]) -> Result<(), Error> {
+    let paused: BTreeSet<&str> = pauses.iter().map(|pause| pause.branch_name.as_str()).collect();
+    if stops.iter().all(|stop| paused.contains(stop.branch_name.as_str())) {
+        return Ok(());
+    }
+    Err(Error::Validation { reason: STOP_WITHOUT_PAUSE.to_string() })
+}
+
+fn replayed_preview_matches(expected: &StackPreview, observed: &StackPreview, stop: &Stop) -> bool {
+    let owed: BTreeSet<&str> = stop.owed().collect();
     let owed_refs: BTreeSet<String> =
         owed.iter().map(|branch_name| branch_ref(branch_name)).collect();
     let retained_node = |node: &&StackNodePreview| !owed.contains(node.branch_name.as_str());
@@ -852,13 +881,11 @@ fn rewritten_moves(outcomes: &[LineOutcome<'_>]) -> Vec<BranchMove> {
         .collect()
 }
 
-fn conflicted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(String, replay::Conflict)> {
+fn conflicted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, replay::Conflict)> {
     outcomes
         .iter()
         .filter_map(|entry| match &entry.outcome {
-            Outcome::Conflicted(conflict) => {
-                Some((entry.line.branch_name.clone(), conflict.clone()))
-            }
+            Outcome::Conflicted(conflict) => Some((entry.line.clone(), conflict.clone())),
             _ => None,
         })
         .collect()

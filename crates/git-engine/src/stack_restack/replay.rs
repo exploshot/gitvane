@@ -13,6 +13,7 @@ pub const STACK_RESTACK_MAX_REPLAY_COMMITS: usize = 10_000;
 
 const OPERATION: &str = "stack_restack_replay";
 pub(super) const SINGLE_PARENT: usize = 1;
+pub(super) const JOIN_PARENTS: usize = 2;
 pub(super) const FIRST_PARENT: usize = 0;
 const FIRST_POSITION: usize = 0;
 const NON_MERGE_MAINLINE: u32 = 0;
@@ -20,6 +21,13 @@ const NON_UTF8_MESSAGE: &str = "commit message is not valid UTF-8";
 const NON_UTF8_PATH: &str = "conflicted path is not valid UTF-8";
 const CONFLICT_WITHOUT_PATH: &str = "conflict entry carries no path";
 const LINE_MISSING: &str = "restack line is missing for a stack node";
+const BLOCKED_WITHOUT_CAUSE: &str = "restack line is blocked without a recorded cause";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SecondaryParent {
+    pub parent_branch: String,
+    pub fork: Oid,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RestackLine {
@@ -27,12 +35,14 @@ pub(super) struct RestackLine {
     pub parent_branch: String,
     pub fork: Oid,
     pub original_tip: Oid,
+    pub secondary_parent: Option<SecondaryParent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Conflict {
     pub base: Oid,
     pub picked: Oid,
+    pub secondary_tip: Option<Oid>,
 }
 
 pub(super) enum Replay {
@@ -77,20 +87,61 @@ pub(super) struct LineOutcome<'a> {
     pub outcome: Outcome,
 }
 
-pub(super) struct Suspension {
+pub(super) struct Stop {
     pub branch_name: String,
     pub blocked: Vec<String>,
 }
 
-impl Suspension {
+impl Stop {
     pub fn owed(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.branch_name.as_str()).chain(self.blocked.iter().map(String::as_str))
     }
 }
 
+#[derive(Default)]
+struct Stops {
+    roots: Vec<Stop>,
+    owner: BTreeMap<String, usize>,
+}
+
+impl Stops {
+    fn record(
+        &mut self,
+        branch_name: &str,
+        outcome: &Outcome,
+        cause: Option<&str>,
+    ) -> Result<(), Error> {
+        match outcome {
+            Outcome::Conflicted(_) | Outcome::Held | Outcome::Suspended => {
+                self.owner.insert(branch_name.to_string(), self.roots.len());
+                self.roots.push(Stop { branch_name: branch_name.to_string(), blocked: Vec::new() });
+                Ok(())
+            }
+            Outcome::Blocked => self.owe(cause.ok_or_else(blocked_without_cause)?, branch_name),
+            Outcome::Unchanged(_)
+            | Outcome::Rewritten(_)
+            | Outcome::RewrittenViaSyntheticAnchor(_)
+            | Outcome::Skipped(_)
+            | Outcome::Settled(_) => Ok(()),
+        }
+    }
+
+    fn owe(&mut self, cause: &str, branch_name: &str) -> Result<(), Error> {
+        let index = self.owner.get(cause).copied().ok_or_else(blocked_without_cause)?;
+        self.roots
+            .get_mut(index)
+            .ok_or_else(blocked_without_cause)?
+            .blocked
+            .push(branch_name.to_string());
+        self.owner.insert(branch_name.to_string(), index);
+        Ok(())
+    }
+}
+
 pub(super) struct Driven<'a> {
     pub outcomes: Vec<LineOutcome<'a>>,
-    pub suspension: Option<Suspension>,
+    pub stops: Vec<Stop>,
+    pub suspended: Option<String>,
 }
 
 pub(super) fn restack_lines(
@@ -106,34 +157,41 @@ pub(super) fn restack_lines(
         .ordered_nodes()
         .iter()
         .map(|node| {
-            let edges = edges_by_child.get(node.branch_name.as_str()).map(Vec::as_slice);
-            let [edge] = edges.ok_or_else(missing_line)? else {
+            let edges: Vec<&StackEdge> = edges_by_child
+                .get(node.branch_name.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
+            let primary = edges.iter().find(|edge| edge.primary).ok_or_else(missing_line)?;
+            let secondary_edges: Vec<&StackEdge> =
+                edges.iter().filter(|edge| !edge.primary).copied().collect();
+            if secondary_edges.len() > 1 {
                 return Err(rejected(StackRejection::JoinRestackUnsupported {
                     branch_name: node.branch_name.clone(),
                 }));
-            };
+            }
+            let secondary_parent = secondary_edges
+                .first()
+                .map(|edge| {
+                    Ok(SecondaryParent {
+                        parent_branch: edge.parent_branch.clone(),
+                        fork: Oid::from_str(&edge.fork_oid)
+                            .map_err(|err| git_err(OPERATION, err))?,
+                    })
+                })
+                .transpose()?;
             let original_tip =
                 original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
             Ok(RestackLine {
                 branch_name: node.branch_name.clone(),
-                parent_branch: edge.parent_branch.clone(),
-                fork: Oid::from_str(&edge.fork_oid).map_err(|err| git_err(OPERATION, err))?,
+                parent_branch: primary.parent_branch.clone(),
+                fork: Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?,
                 original_tip,
+                secondary_parent,
             })
         })
         .collect()
-}
-
-pub(super) fn descendants(lines: &[RestackLine], branch_name: &str) -> Vec<String> {
-    let mut reached: BTreeSet<&str> = BTreeSet::from([branch_name]);
-    let mut ordered = Vec::new();
-    for line in lines {
-        if reached.contains(line.parent_branch.as_str()) {
-            reached.insert(line.branch_name.as_str());
-            ordered.push(line.branch_name.clone());
-        }
-    }
-    ordered
 }
 
 pub(super) fn line_commits(
@@ -146,6 +204,14 @@ pub(super) fn line_commits(
     {
         hidden.push(parent.original_tip);
     }
+    if let Some(secondary) = &line.secondary_parent {
+        hidden.push(secondary.fork);
+        if let Some(parent) =
+            lines.iter().find(|candidate| candidate.branch_name == secondary.parent_branch)
+        {
+            hidden.push(parent.original_tip);
+        }
+    }
     let mut walk = repository.revwalk().map_err(|err| git_err(OPERATION, err))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(|err| git_err(OPERATION, err))?;
     walk.push(line.original_tip).map_err(|err| git_err(OPERATION, err))?;
@@ -153,6 +219,7 @@ pub(super) fn line_commits(
         walk.hide(oid).map_err(|err| git_err(OPERATION, err))?;
     }
     let mut commits = Vec::new();
+    let mut join_merge_seen = false;
     for visited in walk {
         if commits.len() == STACK_RESTACK_MAX_REPLAY_COMMITS {
             return Err(rejected(StackRejection::AncestryWalkBoundExceeded {
@@ -163,25 +230,38 @@ pub(super) fn line_commits(
         let oid = visited.map_err(|err| git_err(OPERATION, err))?;
         let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
         if commit.parent_count() > SINGLE_PARENT {
-            return Err(rejected(StackRejection::RestackMergeCommitUnsupported {
-                branch_name: line.branch_name.clone(),
-                commit_oid: oid.to_string(),
-            }));
+            if join_merge_seen || !is_join_merge(line, &commit) {
+                return Err(rejected(StackRejection::RestackMergeCommitUnsupported {
+                    branch_name: line.branch_name.clone(),
+                    commit_oid: oid.to_string(),
+                }));
+            }
+            join_merge_seen = true;
         }
         commits.push(oid);
     }
     Ok(commits)
 }
 
+pub(super) fn is_join_merge(line: &RestackLine, commit: &Commit<'_>) -> bool {
+    line.secondary_parent.is_some() && commit.parent_count() == JOIN_PARENTS
+}
+
+pub(super) struct ReplayContext<'ctx, 'anchor> {
+    pub repository: &'ctx Repository,
+    pub anchors: &'ctx mut Anchors<'anchor>,
+    pub lines: &'ctx [RestackLine],
+    pub line: &'ctx RestackLine,
+}
+
 pub(super) fn replay_commits(
-    repository: &Repository,
-    anchors: &mut Anchors<'_>,
-    lines: &[RestackLine],
-    line: &RestackLine,
+    context: ReplayContext<'_, '_>,
     commits: &[Oid],
     start: usize,
     onto: Oid,
+    secondary_tip: Option<Oid>,
 ) -> Result<Replay, Error> {
+    let ReplayContext { repository, anchors, lines, line } = context;
     let mut base = onto;
     let mut tier_two: Option<Option<Transport<'_>>> = None;
     let mut used_synthetic_anchor = false;
@@ -189,6 +269,26 @@ pub(super) fn replay_commits(
         let picked_commit =
             repository.find_commit(*picked).map_err(|err| git_err(OPERATION, err))?;
         let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
+        if is_join_merge(line, &picked_commit) {
+            let joined = secondary_tip.ok_or_else(missing_line)?;
+            let secondary_commit =
+                repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
+            let mut index = repository
+                .merge_commits(&base_commit, &secondary_commit, None)
+                .map_err(|err| git_err(OPERATION, err))?;
+            if index.has_conflicts() {
+                return Ok(Replay::Conflicted(Conflict { base, picked: *picked, secondary_tip }));
+            }
+            let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
+            base = merge_commit_like(
+                repository,
+                &picked_commit,
+                tree,
+                &base_commit,
+                &secondary_commit,
+            )?;
+            continue;
+        }
         let mut index = repository
             .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
             .map_err(|err| git_err(OPERATION, err))?;
@@ -203,7 +303,7 @@ pub(super) fn replay_commits(
                 Some(None) | None => None,
             };
             let Some(tree) = replayed else {
-                return Ok(Replay::Conflicted(Conflict { base, picked: *picked }));
+                return Ok(Replay::Conflicted(Conflict { base, picked: *picked, secondary_tip }));
             };
             used_synthetic_anchor = true;
             tree
@@ -234,6 +334,29 @@ pub(super) fn commit_like(
         .map_err(|err| git_err(OPERATION, err))
 }
 
+pub(super) fn merge_commit_like(
+    repository: &Repository,
+    original: &Commit<'_>,
+    tree: Oid,
+    primary_parent: &Commit<'_>,
+    secondary_parent: &Commit<'_>,
+) -> Result<Oid, Error> {
+    let tree = repository.find_tree(tree).map_err(|err| git_err(OPERATION, err))?;
+    let message = original
+        .message_raw()
+        .map_err(|_| Error::Validation { reason: NON_UTF8_MESSAGE.to_string() })?;
+    repository
+        .commit(
+            None,
+            &original.author(),
+            &original.committer(),
+            message,
+            &tree,
+            &[primary_parent, secondary_parent],
+        )
+        .map_err(|err| git_err(OPERATION, err))
+}
+
 pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
@@ -259,39 +382,42 @@ pub(super) fn drive<'a>(
     cancellation: &dyn StackRestackCancellation,
 ) -> Result<Driven<'a>, Error> {
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
+    let mut stops = Stops::default();
     let mut requested = false;
     for (index, line) in lines.iter().enumerate() {
         if !requested {
             requested = cancellation.cancellation_requested()?;
         }
-        let parent_tip = parent_tip(&outcomes, trunk_branch, trunk_tip, line)?;
-        if requested && suspendable(line, parent_tip) {
-            return suspend(lines, index, outcomes);
-        }
-        let outcome = replay_line(repository, anchors, lines, line, parent_tip)?;
+        let (outcome, cause) = match line_base(&outcomes, trunk_branch, trunk_tip, line)? {
+            LineBase::Blocked { cause } => (Outcome::Blocked, Some(cause)),
+            LineBase::Ready { parent_tip, secondary_tip } => {
+                if requested && !unchanged(line, parent_tip, secondary_tip) {
+                    return suspend(lines, index, outcomes, stops);
+                }
+                (replay_line(repository, anchors, lines, line, parent_tip, secondary_tip)?, None)
+            }
+        };
+        stops.record(&line.branch_name, &outcome, cause.as_deref())?;
         outcomes.push(LineOutcome { line, outcome });
     }
-    Ok(Driven { outcomes, suspension: None })
+    Ok(Driven { outcomes, stops: stops.roots, suspended: None })
 }
 
 fn suspend<'a>(
     lines: &'a [RestackLine],
     index: usize,
     mut outcomes: Vec<LineOutcome<'a>>,
+    mut stops: Stops,
 ) -> Result<Driven<'a>, Error> {
     let remaining = lines.get(index..).ok_or_else(missing_line)?;
     let (suspended, blocked) = remaining.split_first().ok_or_else(missing_line)?;
+    stops.record(&suspended.branch_name, &Outcome::Suspended, None)?;
     outcomes.push(LineOutcome { line: suspended, outcome: Outcome::Suspended });
     for line in blocked {
+        stops.record(&line.branch_name, &Outcome::Blocked, Some(&suspended.branch_name))?;
         outcomes.push(LineOutcome { line, outcome: Outcome::Blocked });
     }
-    Ok(Driven {
-        outcomes,
-        suspension: Some(Suspension {
-            branch_name: suspended.branch_name.clone(),
-            blocked: blocked.iter().map(|line| line.branch_name.clone()).collect(),
-        }),
-    })
+    Ok(Driven { outcomes, stops: stops.roots, suspended: Some(suspended.branch_name.clone()) })
 }
 
 pub(super) fn drive_seeded<'a>(
@@ -301,40 +427,81 @@ pub(super) fn drive_seeded<'a>(
     trunk_tip: Oid,
     lines: &'a [RestackLine],
     mut seeds: BTreeMap<String, Seed>,
-) -> Result<Vec<LineOutcome<'a>>, Error> {
+) -> Result<Driven<'a>, Error> {
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
+    let mut stops = Stops::default();
     for line in lines {
-        let outcome = match seeds.remove(&line.branch_name) {
-            Some(Seed::Fixed(outcome)) => outcome,
+        let (outcome, cause) = match seeds.remove(&line.branch_name) {
+            Some(Seed::Fixed(outcome)) => (outcome, None),
             Some(Seed::Replay) | None => {
-                let parent_tip = parent_tip(&outcomes, trunk_branch, trunk_tip, line)?;
-                replay_line(repository, anchors, lines, line, parent_tip)?
+                match line_base(&outcomes, trunk_branch, trunk_tip, line)? {
+                    LineBase::Blocked { cause } => (Outcome::Blocked, Some(cause)),
+                    LineBase::Ready { parent_tip, secondary_tip } => (
+                        replay_line(repository, anchors, lines, line, parent_tip, secondary_tip)?,
+                        None,
+                    ),
+                }
             }
         };
+        stops.record(&line.branch_name, &outcome, cause.as_deref())?;
         outcomes.push(LineOutcome { line, outcome });
     }
-    Ok(outcomes)
+    Ok(Driven { outcomes, stops: stops.roots, suspended: None })
 }
 
-fn parent_tip(
+enum LineBase {
+    Blocked { cause: String },
+    Ready { parent_tip: Oid, secondary_tip: Option<Oid> },
+}
+
+fn line_base(
     outcomes: &[LineOutcome<'_>],
     trunk_branch: &str,
     trunk_tip: Oid,
     line: &RestackLine,
+) -> Result<LineBase, Error> {
+    let Some(parent_tip) = resolved_tip(outcomes, trunk_branch, trunk_tip, &line.parent_branch)?
+    else {
+        return Ok(LineBase::Blocked { cause: line.parent_branch.clone() });
+    };
+    let secondary_tip = match &line.secondary_parent {
+        Some(secondary) => {
+            let resolved =
+                resolved_tip(outcomes, trunk_branch, trunk_tip, &secondary.parent_branch)?;
+            let Some(tip) = resolved else {
+                return Ok(LineBase::Blocked { cause: secondary.parent_branch.clone() });
+            };
+            Some(tip)
+        }
+        None => None,
+    };
+    Ok(LineBase::Ready { parent_tip, secondary_tip })
+}
+
+fn resolved_tip(
+    outcomes: &[LineOutcome<'_>],
+    trunk_branch: &str,
+    trunk_tip: Oid,
+    parent_branch: &str,
 ) -> Result<Option<Oid>, Error> {
-    if line.parent_branch == trunk_branch {
+    if parent_branch == trunk_branch {
         return Ok(Some(trunk_tip));
     }
     Ok(outcomes
         .iter()
-        .find(|entry| entry.line.branch_name == line.parent_branch)
+        .find(|entry| entry.line.branch_name == parent_branch)
         .ok_or_else(missing_line)?
         .outcome
         .tip())
 }
 
-fn suspendable(line: &RestackLine, parent_tip: Option<Oid>) -> bool {
-    parent_tip.is_some_and(|base| base != line.fork)
+fn unchanged(line: &RestackLine, parent_tip: Oid, secondary_tip: Option<Oid>) -> bool {
+    parent_tip == line.fork
+        && match (&line.secondary_parent, secondary_tip) {
+            (Some(secondary), Some(tip)) => tip == secondary.fork,
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 fn replay_line(
@@ -342,22 +509,32 @@ fn replay_line(
     anchors: &mut Anchors<'_>,
     lines: &[RestackLine],
     line: &RestackLine,
-    parent_tip: Option<Oid>,
+    parent_tip: Oid,
+    secondary_tip: Option<Oid>,
 ) -> Result<Outcome, Error> {
-    let Some(base) = parent_tip else {
-        return Ok(Outcome::Blocked);
-    };
-    if base == line.fork {
+    if unchanged(line, parent_tip, secondary_tip) {
         return Ok(Outcome::Unchanged(line.original_tip));
     }
     let commits = line_commits(repository, lines, line)?;
-    Ok(match replay_commits(repository, anchors, lines, line, &commits, FIRST_POSITION, base)? {
-        Replay::Clean(tip) => Outcome::Rewritten(tip),
-        Replay::CleanViaSyntheticAnchor(tip) => Outcome::RewrittenViaSyntheticAnchor(tip),
-        Replay::Conflicted(conflict) => Outcome::Conflicted(conflict),
-    })
+    Ok(
+        match replay_commits(
+            ReplayContext { repository, anchors, lines, line },
+            &commits,
+            FIRST_POSITION,
+            parent_tip,
+            secondary_tip,
+        )? {
+            Replay::Clean(tip) => Outcome::Rewritten(tip),
+            Replay::CleanViaSyntheticAnchor(tip) => Outcome::RewrittenViaSyntheticAnchor(tip),
+            Replay::Conflicted(conflict) => Outcome::Conflicted(conflict),
+        },
+    )
 }
 
 pub(super) fn missing_line() -> Error {
     Error::Validation { reason: LINE_MISSING.to_string() }
+}
+
+fn blocked_without_cause() -> Error {
+    Error::Validation { reason: BLOCKED_WITHOUT_CAUSE.to_string() }
 }

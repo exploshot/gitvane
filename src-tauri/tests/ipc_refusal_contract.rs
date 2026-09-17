@@ -308,3 +308,63 @@ fn provider_rate_limit_status_error_maps_to_provider_ipc_error() {
     let ipc_owned = IpcError::from(error);
     assert_eq!(ipc_owned.code, IpcErrorCode::Provider);
 }
+
+#[test]
+fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::StackRejection as Reason;
+    let cases = [
+        (
+            Reason::StackNavigationMarkersCorrupted { branch_name: "private/branch".into() },
+            "stackNavigationMarkersCorrupted",
+        ),
+        (
+            Reason::StackNavigationBodyTooLarge {
+                branch_name: "private/branch".into(),
+                size: 42,
+                max: 40,
+            },
+            "stackNavigationBodyTooLarge",
+        ),
+        (
+            Reason::StackNavigationBranchNameUnrenderable { branch_name: "private/branch".into() },
+            "stackNavigationBranchNameUnrenderable",
+        ),
+        (
+            Reason::StackNavigationPositionOutOfRange {
+                branch_name: "private/branch".into(),
+                index: 3,
+                count: 2,
+            },
+            "stackNavigationPositionOutOfRange",
+        ),
+        (
+            Reason::StackNavigationJoinWithoutSecondaryParents {
+                branch_name: "private/branch".into(),
+            },
+            "stackNavigationJoinWithoutSecondaryParents",
+        ),
+    ];
+    let source = include_str!("../../crates/shared-errors/src/stack.rs");
+    let parsed = syn::parse_file(source).unwrap();
+    let variants = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "StackRejection" => Some(&item.variants),
+            _ => None,
+        })
+        .unwrap();
+    let navigation_count = variants
+        .iter()
+        .filter(|variant| variant.ident.to_string().starts_with("StackNavigation"))
+        .count();
+    assert!(navigation_count > 0);
+    assert_eq!(cases.len(), navigation_count);
+    assert_eq!(
+        source_variant_count(source, "StackRejection"),
+        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcStackRefusal")
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
+    }
+}

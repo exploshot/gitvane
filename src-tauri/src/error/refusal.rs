@@ -67,6 +67,11 @@ pub enum IpcStackRefusal {
     NativeStackCapabilityUnobserved,
     NativeChainCrossesRepositories,
     NativeChainOverrideIneligible,
+    StackNavigationMarkersCorrupted,
+    StackNavigationBodyTooLarge,
+    StackNavigationBranchNameUnrenderable,
+    StackNavigationPositionOutOfRange,
+    StackNavigationJoinWithoutSecondaryParents,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -177,6 +182,21 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::NativeChainOverrideIneligible { .. } => {
                 Self::NativeChainOverrideIneligible
             }
+            shared_errors::StackRejection::StackNavigationMarkersCorrupted { .. } => {
+                Self::StackNavigationMarkersCorrupted
+            }
+            shared_errors::StackRejection::StackNavigationBodyTooLarge { .. } => {
+                Self::StackNavigationBodyTooLarge
+            }
+            shared_errors::StackRejection::StackNavigationBranchNameUnrenderable { .. } => {
+                Self::StackNavigationBranchNameUnrenderable
+            }
+            shared_errors::StackRejection::StackNavigationPositionOutOfRange { .. } => {
+                Self::StackNavigationPositionOutOfRange
+            }
+            shared_errors::StackRejection::StackNavigationJoinWithoutSecondaryParents {
+                ..
+            } => Self::StackNavigationJoinWithoutSecondaryParents,
         }
     }
 }

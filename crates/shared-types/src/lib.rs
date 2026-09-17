@@ -107,11 +107,11 @@ pub use stack::{
     StackMembershipKeep, StackMergeDetection, StackMergeKind, StackMergePatchPairing,
     StackMergeProviderHint, StackMergedParent, StackNativeChainOverride, StackNode,
     StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackPause, StackPreview,
-    StackProjectedBase, StackProjectedChain, StackProvenance, StackProviderBinding,
-    StackProviderProjection, StackReconciliation, StackStepAction, StackStepState,
-    StackUnimportableItem, StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason,
-    STACK_SCHEMA_VERSION,
+    StackOperationKind, StackOperationState, StackOperationStep, StackOverrideRejectionReason,
+    StackPause, StackPreview, StackProjectedBase, StackProjectedChain, StackProvenance,
+    StackProviderBinding, StackProviderProjection, StackReconciliation, StackRejectedOverride,
+    StackStepAction, StackStepState, StackUnimportableItem, StackUnimportableReason,
+    StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;

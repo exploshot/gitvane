@@ -161,3 +161,12 @@ pub use stack_interop::{
     FOREIGN_STACK_MAX_PULL_REQUESTS, FOREIGN_STACK_MAX_STACKS,
     FOREIGN_STACK_PULL_REQUEST_INFO_MAX_BYTES, FOREIGN_STACK_TEXT_MAX_BYTES,
 };
+
+mod stack_export_projection;
+pub use stack_export_projection::{
+    diff_against_observed, project_for_providers, ChangeRequestKey, NativeStackFallback,
+    NativeStackFallbackReason, ObservedChangeRequest, ObservedNativeStack,
+    ObservedNativeStackMember, ObservedNativeStackRepository, ObservedNativeStackSupport,
+    ObservedProviderState, ProviderRepositoryKey, StackProviderSyncPlan, StackProviderSyncStep,
+    STACK_EXPORT_MAX_OBSERVED_ITEMS,
+};

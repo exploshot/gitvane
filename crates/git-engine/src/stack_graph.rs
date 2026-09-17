@@ -290,10 +290,11 @@ fn validate_native_chain_overrides(
                 fork_branch: chain_override.fork_branch.clone(),
             }));
         }
-        let child_is_forked =
-            parents_by_child.get(chain_override.native_child_branch.as_str()).is_some_and(
-                |entry| entry.parents.iter().any(|edge| edge.parent_branch == fork_branch),
-            );
+        let child_is_forked = parents_by_child
+            .get(chain_override.native_child_branch.as_str())
+            .is_some_and(|entry| {
+                entry.parents.iter().any(|edge| edge.primary && edge.parent_branch == fork_branch)
+            });
         if !child_is_forked {
             return Err(rejected(StackRejection::OverrideChildNotForked {
                 fork_branch: chain_override.fork_branch.clone(),

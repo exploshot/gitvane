@@ -425,7 +425,7 @@ pub struct StackProjectedBase {
 pub enum StackUnprojectedReason {
     SecondaryParent,
     FanOutSibling,
-    CrossRepositoryFork,
+    CrossRepository,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -436,6 +436,25 @@ pub struct StackUnprojectedEdge {
     pub reason: StackUnprojectedReason,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackOverrideRejectionReason {
+    ChildIsJoin,
+    ChildUnbound,
+    ProviderWithoutNativeStacks,
+    ChangeRequestNotOpen,
+    CrossRepository,
+    ForkNotNative,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackRejectedOverride {
+    pub fork_branch: String,
+    pub native_child_branch: String,
+    pub reason: StackOverrideRejectionReason,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackProviderProjection {
@@ -444,4 +463,5 @@ pub struct StackProviderProjection {
     pub base_chains: Vec<StackProjectedChain>,
     pub change_request_bases: Vec<StackProjectedBase>,
     pub unprojected_edges: Vec<StackUnprojectedEdge>,
+    pub rejected_overrides: Vec<StackRejectedOverride>,
 }

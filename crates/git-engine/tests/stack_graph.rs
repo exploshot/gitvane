@@ -51,7 +51,12 @@ const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
 const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 4;
-const STACK_REJECTION_VARIANT_COUNT: usize = 28;
+const STACK_REJECTION_VARIANT_COUNT: usize = 49;
+const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
+const OPERATION_ID_FIXTURE: &str = "operation-1";
+const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
+const BACKUP_REF_FIXTURE: &str = "refs/gitvane/backup/stack/a";
+const CONFLICTED_PATH_FIXTURE: &str = "src/conflicted.rs";
 const WALK_BOUND_FIXTURE: usize = 3;
 const LOCAL_BRANCH_BOUND_FIXTURE: usize = 4_096;
 
@@ -661,6 +666,13 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ReparentSelfLoop { .. } => 39,
         StackRejection::ReparentTargetBranchEmpty { .. } => 40,
         StackRejection::ReparentRequiresMergedDetection { .. } => 41,
+        StackRejection::ObservedProviderItemsExceeded { .. } => 42,
+        StackRejection::ObservedChangeRequestMissing { .. } => 43,
+        StackRejection::ObservedProviderDuplicate { .. } => 44,
+        StackRejection::ObservedNativeStackRepositoryDuplicate { .. } => 45,
+        StackRejection::NativeStackCapabilityUnobserved { .. } => 46,
+        StackRejection::NativeChainCrossesRepositories { .. } => 47,
+        StackRejection::NativeChainOverrideIneligible { .. } => 48,
     }
 }
 
@@ -707,6 +719,131 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         (
             StackRejection::TooManyLocalBranches { max: LOCAL_BRANCH_BOUND_FIXTURE },
             LOCAL_BRANCH_BOUND_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::JoinRestackUnsupported { branch_name: BRANCH_D.to_string() },
+            BRANCH_D.to_string(),
+        ),
+        (
+            StackRejection::RestackMergeCommitUnsupported {
+                branch_name: BRANCH_A.to_string(),
+                commit_oid: oid(JOIN_MERGE_SEED),
+            },
+            oid(JOIN_MERGE_SEED),
+        ),
+        (
+            StackRejection::RestackPreviewStale { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::CheckedOutBranchDirty {
+                branch_name: BRANCH_A.to_string(),
+                worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
+            },
+            WORKTREE_PATH_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackNodeNotPaused { branch_name: BRANCH_B.to_string() },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::RestackResolutionUnfinished {
+                branch_name: BRANCH_B.to_string(),
+                conflicted_paths: vec![CONFLICTED_PATH_FIXTURE.to_string()],
+            },
+            CONFLICTED_PATH_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackOperationFinished {
+                operation_id: OPERATION_ID_FIXTURE.to_string(),
+            },
+            OPERATION_ID_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackPauseHeadMoved {
+                branch_name: BRANCH_A.to_string(),
+                expected_oid: oid(A_SEED),
+                observed_oid: oid(NEW_A_SEED),
+            },
+            oid(NEW_A_SEED),
+        ),
+        (
+            StackRejection::RestackBackupMissing {
+                branch_name: BRANCH_A.to_string(),
+                backup_ref: BACKUP_REF_FIXTURE.to_string(),
+            },
+            BACKUP_REF_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackBackupDiverged {
+                backup_ref: BACKUP_REF_FIXTURE.to_string(),
+                expected_oid: oid(B_SEED),
+                observed_oid: oid(NEW_B_SEED),
+            },
+            oid(NEW_B_SEED),
+        ),
+        (
+            StackRejection::ForkNotAncestorOfParentTip {
+                fork_oid: oid(UNRELATED_SEED),
+                parent_tip_oid: oid(A_SEED),
+            },
+            oid(UNRELATED_SEED),
+        ),
+        (
+            StackRejection::ReparentSelfLoop { child_branch: BRANCH_C.to_string() },
+            BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::ReparentTargetBranchEmpty { child_branch: BRANCH_C.to_string() },
+            BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::ReparentRequiresMergedDetection { child_branch: BRANCH_C.to_string() },
+            BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::ObservedProviderItemsExceeded {
+                count: OBSERVED_ITEMS_FIXTURE,
+                max: STACK_MAX_NODES,
+            },
+            OBSERVED_ITEMS_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::ObservedChangeRequestMissing {
+                branch_name: BRANCH_B.to_string(),
+                change_request_number: CHANGE_REQUEST_TWO,
+            },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::ObservedProviderDuplicate {
+                remote_repository_id: REMOTE_REPOSITORY_ONE.to_string(),
+                number: CHANGE_REQUEST_ONE,
+            },
+            REMOTE_REPOSITORY_ONE.to_string(),
+        ),
+        (
+            StackRejection::ObservedNativeStackRepositoryDuplicate {
+                remote_repository_id: REMOTE_REPOSITORY_TWO.to_string(),
+            },
+            REMOTE_REPOSITORY_TWO.to_string(),
+        ),
+        (
+            StackRejection::NativeStackCapabilityUnobserved {
+                remote_repository_id: REMOTE_REPOSITORY_ONE.to_string(),
+            },
+            REMOTE_REPOSITORY_ONE.to_string(),
+        ),
+        (
+            StackRejection::NativeChainCrossesRepositories { branch_name: BRANCH_C.to_string() },
+            BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::NativeChainOverrideIneligible {
+                fork_branch: BRANCH_A.to_string(),
+                native_child_branch: BRANCH_C.to_string(),
+            },
+            BRANCH_C.to_string(),
         ),
     ];
     let mut reasons: Vec<StackRejection> = Vec::new();
@@ -824,6 +961,7 @@ fn native_chain_overrides_that_do_not_match_the_graph_are_rejected() {
         overridden_diamond(vec![chain_override(GHOST_BRANCH, BRANCH_B)]),
         overridden_diamond(vec![chain_override(BRANCH_B, BRANCH_C)]),
         overridden_diamond(vec![chain_override(BRANCH_A, GHOST_BRANCH)]),
+        overridden_diamond(vec![chain_override(BRANCH_C, BRANCH_D)]),
         overridden_diamond(vec![
             chain_override(BRANCH_A, BRANCH_B),
             chain_override(BRANCH_A, BRANCH_C),
@@ -843,6 +981,10 @@ fn native_chain_overrides_that_do_not_match_the_graph_are_rejected() {
             StackRejection::OverrideChildNotForked {
                 fork_branch: BRANCH_A.to_string(),
                 native_child_branch: GHOST_BRANCH.to_string(),
+            },
+            StackRejection::OverrideChildNotForked {
+                fork_branch: BRANCH_C.to_string(),
+                native_child_branch: BRANCH_D.to_string(),
             },
             StackRejection::DuplicateOverride { fork_branch: BRANCH_A.to_string() },
         ]

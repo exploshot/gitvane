@@ -26,7 +26,9 @@ pub enum StackRejection {
     MultiplePrimaryParents { branch_name: String, primary_parents: Vec<String> },
     #[error("native chain override names fork '{fork_branch}', which is not in the stack")]
     OverrideForkUnknown { fork_branch: String },
-    #[error("native chain override child '{native_child_branch}' has no edge to '{fork_branch}'")]
+    #[error(
+        "native chain override child '{native_child_branch}' has no primary edge to '{fork_branch}'"
+    )]
     OverrideChildNotForked { fork_branch: String, native_child_branch: String },
     #[error("fork '{fork_branch}' has more than one native chain override")]
     DuplicateOverride { fork_branch: String },
@@ -96,4 +98,18 @@ pub enum StackRejection {
     ReparentTargetBranchEmpty { child_branch: String },
     #[error("reparenting '{child_branch}' requires a Merged detection, not the supplied outcome")]
     ReparentRequiresMergedDetection { child_branch: String },
+    #[error("observed provider state holds {count} items, more than the {max} a diff may scan")]
+    ObservedProviderItemsExceeded { count: usize, max: usize },
+    #[error("no provider observation of change request {change_request_number} ('{branch_name}')")]
+    ObservedChangeRequestMissing { branch_name: String, change_request_number: u64 },
+    #[error("provider observation of '{remote_repository_id}' lists {number} more than once")]
+    ObservedProviderDuplicate { remote_repository_id: String, number: u64 },
+    #[error("native stack support of '{remote_repository_id}' is observed more than once")]
+    ObservedNativeStackRepositoryDuplicate { remote_repository_id: String },
+    #[error("native stack support of '{remote_repository_id}' was not observed")]
+    NativeStackCapabilityUnobserved { remote_repository_id: String },
+    #[error("native chain at '{branch_name}' spans more than one provider repository")]
+    NativeChainCrossesRepositories { branch_name: String },
+    #[error("native chain override '{fork_branch}' -> '{native_child_branch}' is not eligible")]
+    NativeChainOverrideIneligible { fork_branch: String, native_child_branch: String },
 }

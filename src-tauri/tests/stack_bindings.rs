@@ -117,7 +117,12 @@ fn stack_contract_exports_camel_case_dag_types_once() {
         ),
         (
             "StackImportPreview",
-            &["snapshot: StackForeignSnapshot", "membershipChoices: StackMembershipChoice[]"],
+            &[
+                "snapshot: StackForeignSnapshot",
+                "membershipChoices: StackMembershipChoice[]",
+                "bindingHints: StackImportBindingHint[]",
+                "frozenBranches: string[]",
+            ],
             &["tool:", "snapshotDigest"],
         ),
         (

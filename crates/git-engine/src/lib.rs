@@ -153,3 +153,11 @@ mod stack_merge_detection;
 pub use stack_merge_detection::{
     reparent_onto_merged_upstream, StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS,
 };
+mod stack_interop;
+pub use stack_interop::{
+    confirm_foreign_stack_import, detect_foreign_stack, preview_foreign_stack_import,
+    ForeignStackDetection, ForeignStackImportRequest, StackImportPlan,
+    FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_JSON_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
+    FOREIGN_STACK_MAX_PULL_REQUESTS, FOREIGN_STACK_MAX_STACKS,
+    FOREIGN_STACK_PULL_REQUEST_INFO_MAX_BYTES, FOREIGN_STACK_TEXT_MAX_BYTES,
+};

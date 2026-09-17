@@ -146,7 +146,10 @@ pub enum StackUnimportableReason {
     BranchNameInvalid,
     ParentMissing,
     ForkNotAncestor,
+    ForkMissing,
     ShapeUnsupported,
+    BranchInSeveralStacks,
+    BranchArchived,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -174,11 +177,20 @@ pub struct StackMembershipChoice {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackImportBindingHint {
+    pub branch_name: String,
+    pub change_request_number: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackImportPreview {
     pub snapshot: StackForeignSnapshot,
     pub stacks: Vec<Stack>,
     pub unimportable: Vec<StackUnimportableItem>,
     pub membership_choices: Vec<StackMembershipChoice>,
+    pub binding_hints: Vec<StackImportBindingHint>,
+    pub frozen_branches: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

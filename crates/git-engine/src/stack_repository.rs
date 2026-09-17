@@ -95,6 +95,10 @@ impl StackRepository {
         Ok(Self { repository: open_repository(repo_path)?, max_walk_commits })
     }
 
+    pub(crate) fn git_repository(&self) -> &Repository {
+        &self.repository
+    }
+
     pub fn branch_tip(&self, branch_name: &str) -> Result<String, Error> {
         Ok(self.branch_tip_oid(branch_name)?.to_string())
     }

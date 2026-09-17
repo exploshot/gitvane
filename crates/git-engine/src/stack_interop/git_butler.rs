@@ -1,0 +1,325 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use git2::{ErrorCode, Repository};
+use rusqlite::Connection;
+use shared_errors::Error;
+use shared_types::{ForeignStackTool, StackUnimportableItem, StackUnimportableReason};
+
+use super::source::{
+    bounded_row_count, bounded_text, database_sidecar_busy, entry_present, open_database_copy,
+    read_bounded, sqlite_err, table_present, table_shape, TableColumn,
+};
+use super::{
+    schema_unsupported, tool_busy, ForeignBranch, ForeignFork, ForeignRead, ForeignStack,
+    ForeignStackDetection, FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
+    FOREIGN_STACK_MAX_STACKS,
+};
+use crate::repository::git_err;
+
+pub(crate) const TOOL_LABEL: &str = "GitButler";
+
+const TOOL: ForeignStackTool = ForeignStackTool::GitButler;
+const OPERATION: &str = "stack_interop";
+const STORAGE_DIR: &str = "gitbutler";
+const DATABASE_FILE: &str = "but.sqlite";
+const LOCATION: &str = "gitbutler/but.sqlite";
+const FORMAT: &str = "but-sqlite";
+const STORAGE_PATH_KEYS: [&str; 3] =
+    ["gitbutler.storagePath", "gitbutler.nightly.storagePath", "gitbutler.dev.storagePath"];
+const SUPPORTED_USER_VERSION: i64 = 0;
+const USER_VERSION_FOUND_PREFIX: &str = "user_version";
+const MIGRATIONS_TABLE: &str = "__diesel_schema_migrations";
+const REQUIRED_MIGRATION: &str = "20260219130000";
+const MISSING_MIGRATION_FOUND: &str = "without migration 20260219130000";
+const COLUMNS_FOUND_SUFFIX: &str = "columns";
+const STATE_TABLE: &str = "vb_state";
+const STACKS_TABLE: &str = "vb_stacks";
+const HEADS_TABLE: &str = "vb_stack_heads";
+const INTEGER_TYPE: &str = "INTEGER";
+const TEXT_TYPE: &str = "TEXT";
+const NOT_ARCHIVED: i64 = 0;
+const ARCHIVED: i64 = 1;
+const STATE_SHAPE: [ColumnShape; 10] = [
+    ColumnShape("id", INTEGER_TYPE, false, 1),
+    ColumnShape("initialized", INTEGER_TYPE, true, 0),
+    ColumnShape("default_target_remote_name", TEXT_TYPE, false, 0),
+    ColumnShape("default_target_branch_name", TEXT_TYPE, false, 0),
+    ColumnShape("default_target_remote_url", TEXT_TYPE, false, 0),
+    ColumnShape("default_target_sha", TEXT_TYPE, false, 0),
+    ColumnShape("default_target_push_remote_name", TEXT_TYPE, false, 0),
+    ColumnShape("last_pushed_base_sha", TEXT_TYPE, false, 0),
+    ColumnShape("toml_last_seen_mtime_ns", INTEGER_TYPE, false, 0),
+    ColumnShape("toml_last_seen_sha256", TEXT_TYPE, false, 0),
+];
+const STACKS_SHAPE: [ColumnShape; 15] = [
+    ColumnShape("id", TEXT_TYPE, true, 1),
+    ColumnShape("source_refname", TEXT_TYPE, false, 0),
+    ColumnShape("upstream_remote_name", TEXT_TYPE, false, 0),
+    ColumnShape("upstream_branch_name", TEXT_TYPE, false, 0),
+    ColumnShape("sort_order", INTEGER_TYPE, true, 0),
+    ColumnShape("in_workspace", INTEGER_TYPE, true, 0),
+    ColumnShape("legacy_name", TEXT_TYPE, true, 0),
+    ColumnShape("legacy_notes", TEXT_TYPE, true, 0),
+    ColumnShape("legacy_ownership", TEXT_TYPE, true, 0),
+    ColumnShape("legacy_allow_rebasing", INTEGER_TYPE, true, 0),
+    ColumnShape("legacy_post_commits", INTEGER_TYPE, true, 0),
+    ColumnShape("legacy_tree_sha", TEXT_TYPE, true, 0),
+    ColumnShape("legacy_head_sha", TEXT_TYPE, true, 0),
+    ColumnShape("legacy_created_timestamp_ms", TEXT_TYPE, true, 0),
+    ColumnShape("legacy_updated_timestamp_ms", TEXT_TYPE, true, 0),
+];
+const HEADS_SHAPE: [ColumnShape; 7] = [
+    ColumnShape("stack_id", TEXT_TYPE, true, 1),
+    ColumnShape("position", INTEGER_TYPE, true, 2),
+    ColumnShape("name", TEXT_TYPE, true, 0),
+    ColumnShape("head_sha", TEXT_TYPE, true, 0),
+    ColumnShape("pr_number", INTEGER_TYPE, false, 0),
+    ColumnShape("archived", INTEGER_TYPE, true, 0),
+    ColumnShape("review_id", TEXT_TYPE, false, 0),
+];
+const REMOTE_REF_PREFIX: &str = "refs/remotes/";
+const USER_VERSION_QUERY: &str = "PRAGMA user_version";
+const MIGRATION_PRESENT_QUERY: &str =
+    "SELECT COUNT(*) FROM __diesel_schema_migrations WHERE version = ?1";
+const STATE_QUERY: &str =
+    "SELECT default_target_branch_name, default_target_remote_name FROM vb_state LIMIT 2";
+const STACKS_QUERY: &str = "SELECT id FROM vb_stacks ORDER BY sort_order, id LIMIT ?1";
+const HEADS_QUERY: &str = "SELECT stack_id, name, pr_number, archived FROM vb_stack_heads \
+     ORDER BY stack_id, position LIMIT ?1";
+const TARGET_MISSING_REASON: &str = "GitButler metadata records no single default target branch";
+const REMOTE_REF_INVALID_REASON: &str = "GitButler default target remote reference is invalid";
+const DUPLICATE_STACK_REASON: &str = "GitButler metadata lists the same stack more than once";
+const UNKNOWN_STACK_REASON: &str = "GitButler branch head names a stack that does not exist";
+const ARCHIVED_FLAG_REASON: &str = "GitButler branch head archived flag is neither 0 nor 1";
+const PULL_REQUEST_NUMBER_REASON: &str = "GitButler branch head records a non-positive PR number";
+const TOO_MANY_STACKS_REASON: &str = "GitButler metadata lists more stacks than the import bound";
+const TOO_MANY_BRANCHES_REASON: &str =
+    "GitButler metadata lists more branches than the import bound";
+
+struct ColumnShape(&'static str, &'static str, bool, i64);
+
+struct DefaultTarget {
+    branch: String,
+    fallback_ref: Option<String>,
+}
+
+struct StackHead {
+    name: String,
+    change_request_number: Option<u64>,
+    archived: bool,
+}
+
+pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
+    refuse_relocated_storage(git)?;
+    let database_path = git.commondir().join(STORAGE_DIR).join(DATABASE_FILE);
+    if !entry_present(&database_path)? {
+        return Ok(None);
+    }
+    ensure_idle(&database_path)?;
+    let bytes = read_bounded(&database_path, FOREIGN_STACK_DATABASE_MAX_BYTES)?;
+    ensure_idle(&database_path)?;
+    let copy = open_database_copy(bytes)?;
+    supported_schema(&copy.connection)?;
+    let target = default_target(&copy.connection)?;
+    let (stacks, skipped) = stacks(&copy.connection, &target)?;
+    Ok(Some(ForeignRead {
+        detection: ForeignStackDetection {
+            tool: TOOL,
+            location: LOCATION.to_string(),
+            format: FORMAT.to_string(),
+            version: SUPPORTED_USER_VERSION.to_string(),
+        },
+        stacks,
+        skipped,
+    }))
+}
+
+fn refuse_relocated_storage(git: &Repository) -> Result<(), Error> {
+    let config = git.config().map_err(|err| git_err(OPERATION, err))?;
+    for key in STORAGE_PATH_KEYS {
+        match config.get_entry(key) {
+            Ok(_) => return Err(schema_unsupported(TOOL, key)),
+            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) => return Err(git_err(OPERATION, err)),
+        }
+    }
+    Ok(())
+}
+
+fn ensure_idle(database_path: &Path) -> Result<(), Error> {
+    if database_sidecar_busy(database_path)? {
+        return Err(tool_busy(TOOL));
+    }
+    Ok(())
+}
+
+fn supported_schema(connection: &Connection) -> Result<(), Error> {
+    let user_version: i64 =
+        connection.query_row(USER_VERSION_QUERY, [], |row| row.get(0)).map_err(sqlite_err)?;
+    if user_version != SUPPORTED_USER_VERSION {
+        return Err(schema_unsupported(
+            TOOL,
+            format!("{USER_VERSION_FOUND_PREFIX} {user_version}"),
+        ));
+    }
+    if !table_present(connection, MIGRATIONS_TABLE)? {
+        return Err(schema_unsupported(TOOL, MISSING_MIGRATION_FOUND));
+    }
+    let applied: i64 = connection
+        .query_row(MIGRATION_PRESENT_QUERY, [REQUIRED_MIGRATION], |row| row.get(0))
+        .map_err(sqlite_err)?;
+    if applied == 0 {
+        return Err(schema_unsupported(TOOL, MISSING_MIGRATION_FOUND));
+    }
+    for (table, expected) in [
+        (STATE_TABLE, STATE_SHAPE.as_slice()),
+        (STACKS_TABLE, STACKS_SHAPE.as_slice()),
+        (HEADS_TABLE, HEADS_SHAPE.as_slice()),
+    ] {
+        let found = table_shape(connection, table)?;
+        let matches = found.len() == expected.len()
+            && found.iter().zip(expected).all(|(column, shape)| column_matches(column, shape));
+        if !matches {
+            return Err(schema_unsupported(TOOL, format!("{table} {COLUMNS_FOUND_SUFFIX}")));
+        }
+    }
+    Ok(())
+}
+
+fn column_matches(column: &TableColumn, shape: &ColumnShape) -> bool {
+    let ColumnShape(name, declared_type, not_null, primary_key_position) = shape;
+    column.name == *name
+        && column.declared_type == *declared_type
+        && column.not_null == *not_null
+        && column.primary_key_position == *primary_key_position
+}
+
+fn default_target(connection: &Connection) -> Result<DefaultTarget, Error> {
+    let mut statement = connection.prepare(STATE_QUERY).map_err(sqlite_err)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(sqlite_err)?;
+    let mut targets = Vec::new();
+    for row in rows {
+        targets.push(row.map_err(sqlite_err)?);
+    }
+    let [(Some(branch), remote)] = <[_; 1]>::try_from(targets)
+        .map_err(|_| Error::Validation { reason: TARGET_MISSING_REASON.to_string() })?
+    else {
+        return Err(Error::Validation { reason: TARGET_MISSING_REASON.to_string() });
+    };
+    let branch = bounded_text(branch)?;
+    let fallback_ref = match remote {
+        Some(remote) => {
+            let fallback_ref = format!("{REMOTE_REF_PREFIX}{}/{branch}", bounded_text(remote)?);
+            if !git2::Reference::is_valid_name(&fallback_ref) {
+                return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
+            }
+            Some(fallback_ref)
+        }
+        None => None,
+    };
+    Ok(DefaultTarget { branch, fallback_ref })
+}
+
+fn stacks(
+    connection: &Connection,
+    target: &DefaultTarget,
+) -> Result<(Vec<ForeignStack>, Vec<StackUnimportableItem>), Error> {
+    let stack_limit = row_limit(FOREIGN_STACK_MAX_STACKS, TOO_MANY_STACKS_REASON)?;
+    let mut statement = connection.prepare(STACKS_QUERY).map_err(sqlite_err)?;
+    let rows =
+        statement.query_map([stack_limit], |row| row.get::<_, String>(0)).map_err(sqlite_err)?;
+    let mut stack_order: Vec<String> = Vec::new();
+    let mut heads_by_stack: BTreeMap<String, Vec<StackHead>> = BTreeMap::new();
+    for row in rows {
+        let stack_id = bounded_text(row.map_err(sqlite_err)?)?;
+        bounded_row_count(
+            stack_order.len().saturating_add(1),
+            FOREIGN_STACK_MAX_STACKS,
+            TOO_MANY_STACKS_REASON,
+        )?;
+        heads_by_stack.insert(stack_id.clone(), Vec::new());
+        stack_order.push(stack_id);
+    }
+    let head_limit = row_limit(FOREIGN_STACK_MAX_BRANCHES, TOO_MANY_BRANCHES_REASON)?;
+    let mut statement = connection.prepare(HEADS_QUERY).map_err(sqlite_err)?;
+    let rows = statement
+        .query_map([head_limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(sqlite_err)?;
+    let mut head_count = 0_usize;
+    for row in rows {
+        let (stack_id, name, pr_number, archived) = row.map_err(sqlite_err)?;
+        head_count = head_count.saturating_add(1);
+        bounded_row_count(head_count, FOREIGN_STACK_MAX_BRANCHES, TOO_MANY_BRANCHES_REASON)?;
+        let Some(heads) = heads_by_stack.get_mut(&stack_id) else {
+            return Err(Error::Validation { reason: UNKNOWN_STACK_REASON.to_string() });
+        };
+        heads.push(StackHead {
+            name: bounded_text(name)?,
+            change_request_number: pr_number.map(change_request_number).transpose()?,
+            archived: archived_flag(archived)?,
+        });
+    }
+    let mut stacks = Vec::with_capacity(stack_order.len());
+    let mut skipped = Vec::new();
+    for stack_id in &stack_order {
+        let Some(heads) = heads_by_stack.remove(stack_id) else {
+            return Err(Error::Validation { reason: DUPLICATE_STACK_REASON.to_string() });
+        };
+        let mut parent = target.branch.clone();
+        let mut branches = Vec::with_capacity(heads.len());
+        for head in heads {
+            if head.archived {
+                skipped.push(StackUnimportableItem {
+                    branch_name: head.name,
+                    reason: StackUnimportableReason::BranchArchived,
+                });
+                continue;
+            }
+            branches.push(ForeignBranch {
+                parent: std::mem::replace(&mut parent, head.name.clone()),
+                name: head.name,
+                fork: ForeignFork::MergeBase,
+                change_request_numbers: head.change_request_number.into_iter().collect(),
+                frozen: false,
+            });
+        }
+        stacks.push(ForeignStack {
+            trunk: target.branch.clone(),
+            trunk_fallback_ref: target.fallback_ref.clone(),
+            branches,
+        });
+    }
+    Ok((stacks, skipped))
+}
+
+fn change_request_number(pr_number: i64) -> Result<u64, Error> {
+    match u64::try_from(pr_number) {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err(Error::Validation { reason: PULL_REQUEST_NUMBER_REASON.to_string() }),
+    }
+}
+
+fn archived_flag(archived: i64) -> Result<bool, Error> {
+    match archived {
+        NOT_ARCHIVED => Ok(false),
+        ARCHIVED => Ok(true),
+        _ => Err(Error::Validation { reason: ARCHIVED_FLAG_REASON.to_string() }),
+    }
+}
+
+fn row_limit(max: usize, reason: &str) -> Result<i64, Error> {
+    i64::try_from(max.saturating_add(1))
+        .map_err(|_| Error::Validation { reason: reason.to_string() })
+}

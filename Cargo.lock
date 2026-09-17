@@ -1752,6 +1752,7 @@ dependencies = [
  "git2",
  "libc",
  "openssl",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",

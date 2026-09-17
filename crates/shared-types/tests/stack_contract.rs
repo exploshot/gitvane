@@ -91,7 +91,9 @@ fn import_preview_and_record_share_one_snapshot_shape() {
         "snapshot": snapshot(),
         "stacks": [],
         "unimportable": [],
-        "membershipChoices": []
+        "membershipChoices": [],
+        "bindingHints": [{ "branchName": "stack/a", "changeRequestNumber": 7 }],
+        "frozenBranches": ["stack/a"]
     }))
     .unwrap();
     let record: StackImportRecord = serde_json::from_value(
@@ -99,13 +101,25 @@ fn import_preview_and_record_share_one_snapshot_shape() {
     )
     .unwrap();
     assert_eq!(preview.snapshot, record.snapshot);
+    assert_eq!(preview.binding_hints.len(), 1);
+    assert_eq!(preview.binding_hints[0].change_request_number, 7);
+    assert_eq!(preview.frozen_branches, ["stack/a"]);
+    let without_hints = json!({
+        "snapshot": snapshot(),
+        "stacks": [],
+        "unimportable": [],
+        "membershipChoices": []
+    });
+    assert!(serde_json::from_value::<StackImportPreview>(without_hints).is_err());
     let duplicated_fields = json!({
         "snapshot": snapshot(),
         "tool": "graphite",
         "snapshotDigest": "sha256:0f",
         "stacks": [],
         "unimportable": [],
-        "membershipChoices": []
+        "membershipChoices": [],
+        "bindingHints": [],
+        "frozenBranches": []
     });
     assert!(serde_json::from_value::<StackImportPreview>(duplicated_fields).is_err());
 }

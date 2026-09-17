@@ -647,6 +647,20 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::JoinMergeGateClosed { .. } => 18,
         StackRejection::AncestryWalkBoundExceeded { .. } => 26,
         StackRejection::TooManyLocalBranches { .. } => 27,
+        StackRejection::JoinRestackUnsupported { .. } => 28,
+        StackRejection::RestackMergeCommitUnsupported { .. } => 29,
+        StackRejection::RestackPreviewStale { .. } => 30,
+        StackRejection::CheckedOutBranchDirty { .. } => 31,
+        StackRejection::RestackNodeNotPaused { .. } => 32,
+        StackRejection::RestackResolutionUnfinished { .. } => 33,
+        StackRejection::RestackOperationFinished { .. } => 34,
+        StackRejection::RestackPauseHeadMoved { .. } => 35,
+        StackRejection::RestackBackupMissing { .. } => 36,
+        StackRejection::RestackBackupDiverged { .. } => 37,
+        StackRejection::ForkNotAncestorOfParentTip { .. } => 38,
+        StackRejection::ReparentSelfLoop { .. } => 39,
+        StackRejection::ReparentTargetBranchEmpty { .. } => 40,
+        StackRejection::ReparentRequiresMergedDetection { .. } => 41,
     }
 }
 

@@ -189,11 +189,45 @@ pub enum StackMergeKind {
     Squash,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackMergeProviderHint {
+    Unknown,
+    MergeCommit,
+    Rebase,
+    Squash,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackMergedParent {
     pub parent_branch: String,
     pub merge_kind: StackMergeKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackMergePatchPairing {
+    pub branch_commit_oid: String,
+    pub upstream_commit_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum StackMergeDetection {
+    NotMerged,
+    Merged {
+        #[serde(rename = "mergeKind")]
+        merge_kind: StackMergeKind,
+        matched: Vec<StackMergePatchPairing>,
+    },
+    PartiallyMerged {
+        #[serde(rename = "mergeKind")]
+        merge_kind: StackMergeKind,
+        matched: Vec<StackMergePatchPairing>,
+        #[serde(rename = "unmatchedBranchCommits")]
+        unmatched_branch_commits: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

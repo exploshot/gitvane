@@ -88,4 +88,12 @@ pub enum StackRejection {
     RestackBackupMissing { branch_name: String, backup_ref: String },
     #[error("backup '{backup_ref}' holds '{observed_oid}', the journal recorded '{expected_oid}'")]
     RestackBackupDiverged { backup_ref: String, expected_oid: String, observed_oid: String },
+    #[error("fork commit '{fork_oid}' is not an ancestor of parent tip '{parent_tip_oid}'")]
+    ForkNotAncestorOfParentTip { fork_oid: String, parent_tip_oid: String },
+    #[error("reparenting '{child_branch}' onto itself as the new parent is not allowed")]
+    ReparentSelfLoop { child_branch: String },
+    #[error("reparenting '{child_branch}' requires a non-empty upstream branch name")]
+    ReparentTargetBranchEmpty { child_branch: String },
+    #[error("reparenting '{child_branch}' requires a Merged detection, not the supplied outcome")]
+    ReparentRequiresMergedDetection { child_branch: String },
 }

@@ -148,3 +148,8 @@ pub use stack_repository::{
     ProviderBaseLink, RejectedStackCandidate, StackDiscovery, StackRepository,
     STACK_ANCESTRY_MAX_COMMITS, STACK_DISCOVERY_MAX_BRANCHES,
 };
+
+mod stack_merge_detection;
+pub use stack_merge_detection::{
+    reparent_onto_merged_upstream, StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS,
+};

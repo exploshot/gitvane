@@ -104,13 +104,13 @@ pub mod stack;
 pub use stack::{
     ForeignStackTool, ObservedBranchTip, Stack, StackAffectedRef, StackEdge, StackForeignSnapshot,
     StackId, StackImportPreview, StackImportRecord, StackMembershipChoice, StackMembershipKeep,
-    StackMergeKind, StackMergedParent, StackNativeChainOverride, StackNode, StackNodeOutcome,
-    StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackPause, StackPreview,
-    StackProjectedBase, StackProjectedChain, StackProvenance, StackProviderBinding,
-    StackProviderProjection, StackReconciliation, StackStepAction, StackStepState,
-    StackUnimportableItem, StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason,
-    STACK_SCHEMA_VERSION,
+    StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
+    StackMergedParent, StackNativeChainOverride, StackNode, StackNodeOutcome, StackNodePreview,
+    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
+    StackOperationState, StackOperationStep, StackPause, StackPreview, StackProjectedBase,
+    StackProjectedChain, StackProvenance, StackProviderBinding, StackProviderProjection,
+    StackReconciliation, StackStepAction, StackStepState, StackUnimportableItem,
+    StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;

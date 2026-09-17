@@ -1,0 +1,202 @@
+use std::collections::BTreeMap;
+
+use git2::{ErrorCode, Oid, Repository};
+use shared_errors::{Error, StackRejection};
+use shared_types::{StackMergeDetection, StackMergeKind, StackMergeProviderHint};
+
+use super::replay::{
+    line_commits, missing_line, RestackLine, FIRST_PARENT, SINGLE_PARENT,
+    STACK_RESTACK_MAX_REPLAY_COMMITS,
+};
+use crate::repository::git_err;
+use crate::stack_merge_detection::StackMergeDetector;
+
+const OPERATION: &str = "stack_restack_synthetic_anchor";
+const TRANSPORT_EMPTY: &str = "synthetic anchor transport carries no anchor tree";
+const TRANSPORT_OUT_OF_RANGE: &str = "synthetic anchor transport ran past the replayed commits";
+const ANCHOR_SLOTS: usize = 1;
+const NEXT_COMMIT: usize = 1;
+
+pub(super) struct Anchors<'p> {
+    detector: StackMergeDetector,
+    trunk_branch: &'p str,
+    trunk_tip: Oid,
+    resolved: BTreeMap<String, Option<Oid>>,
+}
+
+impl<'p> Anchors<'p> {
+    pub fn open(repo_path: &str, trunk_branch: &'p str, trunk_tip: Oid) -> Result<Self, Error> {
+        Ok(Self {
+            detector: StackMergeDetector::open(repo_path, STACK_RESTACK_MAX_REPLAY_COMMITS)?,
+            trunk_branch,
+            trunk_tip,
+            resolved: BTreeMap::new(),
+        })
+    }
+
+    pub fn transport<'c>(
+        &mut self,
+        repository: &Repository,
+        lines: &[RestackLine],
+        line: &RestackLine,
+        commits: &'c [Oid],
+    ) -> Result<Option<Transport<'c>>, Error> {
+        Ok(self.anchor(repository, lines, line)?.map(|anchor| Transport::new(commits, anchor)))
+    }
+
+    fn anchor(
+        &mut self,
+        repository: &Repository,
+        lines: &[RestackLine],
+        line: &RestackLine,
+    ) -> Result<Option<Oid>, Error> {
+        if let Some(resolved) = self.resolved.get(&line.branch_name) {
+            return Ok(*resolved);
+        }
+        let anchor = if line.parent_branch == self.trunk_branch {
+            self.upstream_equivalent(repository, line.fork)?
+        } else {
+            let parent = lines
+                .iter()
+                .find(|candidate| candidate.branch_name == line.parent_branch)
+                .ok_or_else(missing_line)?;
+            match self.anchor(repository, lines, parent)? {
+                Some(parent_anchor) if line.fork == parent.original_tip => {
+                    let commits = line_commits(repository, lines, parent)?;
+                    let mut transport = Transport::new(&commits, parent_anchor);
+                    transport.tree_after(repository, commits.len())?
+                }
+                Some(_) | None => None,
+            }
+        };
+        self.resolved.insert(line.branch_name.clone(), anchor);
+        Ok(anchor)
+    }
+
+    fn upstream_equivalent(
+        &self,
+        repository: &Repository,
+        fork: Oid,
+    ) -> Result<Option<Oid>, Error> {
+        if fork == self.trunk_tip
+            || repository
+                .graph_descendant_of(self.trunk_tip, fork)
+                .map_err(|err| git_err(OPERATION, err))?
+        {
+            return Ok(None);
+        }
+        let split = match repository.merge_base(fork, self.trunk_tip) {
+            Ok(split) => split,
+            Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+            Err(err) => return Err(git_err(OPERATION, err)),
+        };
+        let fork_oid = fork.to_string();
+        let detection = match self.detector.detect(
+            &fork_oid,
+            &split.to_string(),
+            &self.trunk_tip.to_string(),
+            StackMergeProviderHint::Unknown,
+        ) {
+            Ok(detection) => detection,
+            Err(Error::Stack { reason: StackRejection::AncestryWalkBoundExceeded { .. } }) => {
+                return Ok(None)
+            }
+            Err(error) => return Err(error),
+        };
+        let matched = match &detection {
+            StackMergeDetection::Merged {
+                merge_kind: StackMergeKind::Squash | StackMergeKind::Rebase,
+                matched,
+            } => matched,
+            StackMergeDetection::Merged { merge_kind: StackMergeKind::MergeCommit, .. }
+            | StackMergeDetection::PartiallyMerged { .. }
+            | StackMergeDetection::NotMerged => return Ok(None),
+        };
+        let Some(pairing) = matched.iter().find(|pairing| pairing.branch_commit_oid == fork_oid)
+        else {
+            return Ok(None);
+        };
+        let upstream =
+            Oid::from_str(&pairing.upstream_commit_oid).map_err(|err| git_err(OPERATION, err))?;
+        let commit = repository.find_commit(upstream).map_err(|err| git_err(OPERATION, err))?;
+        Ok(Some(commit.tree_id()))
+    }
+}
+
+pub(super) struct Transport<'c> {
+    commits: &'c [Oid],
+    trees: Vec<Oid>,
+    diverged: bool,
+}
+
+impl<'c> Transport<'c> {
+    fn new(commits: &'c [Oid], anchor: Oid) -> Self {
+        Self { commits, trees: vec![anchor], diverged: false }
+    }
+
+    pub fn replay(
+        &mut self,
+        repository: &Repository,
+        position: usize,
+        base_tree: Oid,
+    ) -> Result<Option<Oid>, Error> {
+        let Some(before) = self.tree_after(repository, position)? else {
+            return Ok(None);
+        };
+        let Some(after) = self.tree_after(repository, position + NEXT_COMMIT)? else {
+            return Ok(None);
+        };
+        let ancestor = repository.find_tree(before).map_err(|err| git_err(OPERATION, err))?;
+        let ours = repository.find_tree(base_tree).map_err(|err| git_err(OPERATION, err))?;
+        let theirs = repository.find_tree(after).map_err(|err| git_err(OPERATION, err))?;
+        let mut index = repository
+            .merge_trees(&ancestor, &ours, &theirs, None)
+            .map_err(|err| git_err(OPERATION, err))?;
+        if index.has_conflicts() {
+            return Ok(None);
+        }
+        Ok(Some(index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?))
+    }
+
+    fn tree_after(&mut self, repository: &Repository, count: usize) -> Result<Option<Oid>, Error> {
+        while self.trees.len() <= count && !self.diverged {
+            let current = *self
+                .trees
+                .last()
+                .ok_or_else(|| Error::Validation { reason: TRANSPORT_EMPTY.to_string() })?;
+            let picked = self
+                .commits
+                .get(self.trees.len() - ANCHOR_SLOTS)
+                .ok_or_else(|| Error::Validation { reason: TRANSPORT_OUT_OF_RANGE.to_string() })?;
+            match transport_commit(repository, *picked, current)? {
+                Some(tree) => self.trees.push(tree),
+                None => self.diverged = true,
+            }
+        }
+        Ok(self.trees.get(count).copied())
+    }
+}
+
+fn transport_commit(
+    repository: &Repository,
+    picked: Oid,
+    current: Oid,
+) -> Result<Option<Oid>, Error> {
+    let picked = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
+    if picked.parent_count() != SINGLE_PARENT {
+        return Ok(None);
+    }
+    let ancestor = picked
+        .parent(FIRST_PARENT)
+        .and_then(|parent| parent.tree())
+        .map_err(|err| git_err(OPERATION, err))?;
+    let ours = repository.find_tree(current).map_err(|err| git_err(OPERATION, err))?;
+    let theirs = picked.tree().map_err(|err| git_err(OPERATION, err))?;
+    let mut index = repository
+        .merge_trees(&ancestor, &ours, &theirs, None)
+        .map_err(|err| git_err(OPERATION, err))?;
+    if index.has_conflicts() {
+        return Ok(None);
+    }
+    Ok(Some(index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?))
+}

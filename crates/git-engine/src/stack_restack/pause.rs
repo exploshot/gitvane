@@ -14,6 +14,7 @@ use super::refs::{base_ref, branch_ref, delete_ref, pick_ref, ref_tip, write_ref
 use super::replay::{
     commit_like, conflicted_paths, line_commits, replay_commits, Conflict, Replay, RestackLine,
 };
+use super::synthetic_anchor::Anchors;
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 
@@ -23,6 +24,7 @@ const PAUSE_NAME_DIGEST_BYTES: usize = 12;
 const PAUSE_NAME_FIELD_SEPARATOR: &[u8] = b"\0";
 const PAUSE_SITE_OCCUPIED: &str = "restack pause worktree path is already occupied";
 const PICK_OUTSIDE_LINE: &str = "paused commit is not part of the branch being restacked";
+const NEXT_COMMIT: usize = 1;
 const PAUSE_PATH_NOT_UTF8: &str = "restack pause worktree path is not valid UTF-8";
 
 pub(super) struct PauseSite {
@@ -119,6 +121,7 @@ fn create_site(
 
 pub(super) fn resolve(
     repository: &Repository,
+    anchors: &mut Anchors<'_>,
     worktree_root: &Path,
     operation_id: &StackOperationId,
     lines: &[RestackLine],
@@ -165,9 +168,9 @@ pub(super) fn resolve(
         .iter()
         .position(|oid| *oid == picked)
         .ok_or_else(|| Error::Validation { reason: PICK_OUTSIDE_LINE.to_string() })?;
-    let remaining: Vec<Oid> = commits.into_iter().skip(position + 1).collect();
-    match replay_commits(repository, &remaining, resolved)? {
-        Replay::Clean(tip) => Ok(Resolution::Resolved(tip)),
+    let start = position + NEXT_COMMIT;
+    match replay_commits(repository, anchors, lines, line, &commits, start, resolved)? {
+        Replay::Clean(tip) | Replay::CleanViaSyntheticAnchor(tip) => Ok(Resolution::Resolved(tip)),
         Replay::Conflicted(conflict) => {
             isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
             isolated.set_head_detached(conflict.base).map_err(|err| git_err(OPERATION, err))?;

@@ -4,14 +4,17 @@ use git2::{Commit, Index, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::StackEdge;
 
+use super::synthetic_anchor::{Anchors, Transport};
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, ValidatedStack};
 
 pub const STACK_RESTACK_MAX_REPLAY_COMMITS: usize = 10_000;
 
 const OPERATION: &str = "stack_restack_replay";
+pub(super) const SINGLE_PARENT: usize = 1;
+pub(super) const FIRST_PARENT: usize = 0;
+const FIRST_POSITION: usize = 0;
 const NON_MERGE_MAINLINE: u32 = 0;
-const SINGLE_PARENT: usize = 1;
 const NON_UTF8_MESSAGE: &str = "commit message is not valid UTF-8";
 const NON_UTF8_PATH: &str = "conflicted path is not valid UTF-8";
 const CONFLICT_WITHOUT_PATH: &str = "conflict entry carries no path";
@@ -33,6 +36,7 @@ pub(super) struct Conflict {
 
 pub(super) enum Replay {
     Clean(Oid),
+    CleanViaSyntheticAnchor(Oid),
     Conflicted(Conflict),
 }
 
@@ -40,6 +44,7 @@ pub(super) enum Replay {
 pub(super) enum Outcome {
     Unchanged(Oid),
     Rewritten(Oid),
+    RewrittenViaSyntheticAnchor(Oid),
     Skipped(Oid),
     Settled(Oid),
     Conflicted(Conflict),
@@ -52,6 +57,7 @@ impl Outcome {
         match self {
             Self::Unchanged(tip)
             | Self::Rewritten(tip)
+            | Self::RewrittenViaSyntheticAnchor(tip)
             | Self::Skipped(tip)
             | Self::Settled(tip) => Some(*tip),
             Self::Conflicted(_) | Self::Held | Self::Blocked => None,
@@ -151,24 +157,48 @@ pub(super) fn line_commits(
 
 pub(super) fn replay_commits(
     repository: &Repository,
+    anchors: &mut Anchors<'_>,
+    lines: &[RestackLine],
+    line: &RestackLine,
     commits: &[Oid],
+    start: usize,
     onto: Oid,
 ) -> Result<Replay, Error> {
     let mut base = onto;
-    for picked in commits {
+    let mut tier_two: Option<Option<Transport<'_>>> = None;
+    let mut used_synthetic_anchor = false;
+    for (position, picked) in commits.iter().enumerate().skip(start) {
         let picked_commit =
             repository.find_commit(*picked).map_err(|err| git_err(OPERATION, err))?;
         let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
         let mut index = repository
             .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
             .map_err(|err| git_err(OPERATION, err))?;
-        if index.has_conflicts() {
-            return Ok(Replay::Conflicted(Conflict { base, picked: *picked }));
-        }
-        let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
+        let tree = if index.has_conflicts() {
+            if tier_two.is_none() {
+                tier_two = Some(anchors.transport(repository, lines, line, commits)?);
+            }
+            let replayed = match tier_two.as_mut() {
+                Some(Some(transport)) => {
+                    transport.replay(repository, position, base_commit.tree_id())?
+                }
+                Some(None) | None => None,
+            };
+            let Some(tree) = replayed else {
+                return Ok(Replay::Conflicted(Conflict { base, picked: *picked }));
+            };
+            used_synthetic_anchor = true;
+            tree
+        } else {
+            index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?
+        };
         base = commit_like(repository, &picked_commit, tree, &base_commit)?;
     }
-    Ok(Replay::Clean(base))
+    Ok(if used_synthetic_anchor {
+        Replay::CleanViaSyntheticAnchor(base)
+    } else {
+        Replay::Clean(base)
+    })
 }
 
 pub(super) fn commit_like(
@@ -204,6 +234,7 @@ pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
 
 pub(super) fn drive<'a>(
     repository: &Repository,
+    anchors: &mut Anchors<'_>,
     trunk_branch: &str,
     trunk_tip: Oid,
     lines: &'a [RestackLine],
@@ -224,7 +255,7 @@ pub(super) fn drive<'a>(
                         .outcome
                         .tip()
                 };
-                replay_line(repository, lines, line, parent_tip)?
+                replay_line(repository, anchors, lines, line, parent_tip)?
             }
         };
         outcomes.push(LineOutcome { line, outcome });
@@ -234,6 +265,7 @@ pub(super) fn drive<'a>(
 
 fn replay_line(
     repository: &Repository,
+    anchors: &mut Anchors<'_>,
     lines: &[RestackLine],
     line: &RestackLine,
     parent_tip: Option<Oid>,
@@ -245,12 +277,13 @@ fn replay_line(
         return Ok(Outcome::Unchanged(line.original_tip));
     }
     let commits = line_commits(repository, lines, line)?;
-    Ok(match replay_commits(repository, &commits, base)? {
+    Ok(match replay_commits(repository, anchors, lines, line, &commits, FIRST_POSITION, base)? {
         Replay::Clean(tip) => Outcome::Rewritten(tip),
+        Replay::CleanViaSyntheticAnchor(tip) => Outcome::RewrittenViaSyntheticAnchor(tip),
         Replay::Conflicted(conflict) => Outcome::Conflicted(conflict),
     })
 }
 
-fn missing_line() -> Error {
+pub(super) fn missing_line() -> Error {
     Error::Validation { reason: LINE_MISSING.to_string() }
 }

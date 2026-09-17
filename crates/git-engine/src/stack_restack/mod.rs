@@ -1,6 +1,7 @@
 mod pause;
 mod refs;
 mod replay;
+mod synthetic_anchor;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -23,6 +24,7 @@ use refs::{
     write_backups, BranchMove,
 };
 use replay::{descendants, drive, restack_lines, LineOutcome, Outcome, RestackLine, Seed};
+use synthetic_anchor::Anchors;
 
 pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
@@ -36,6 +38,7 @@ const PAUSE_PATH_MISMATCH: &str =
     "recorded pause worktree path does not match its derived location";
 const FOREIGN_STEP_ACTION: &str = "restack operation carries a step that is not a ref update";
 const ORDINAL_OVERFLOW: &str = "stack operation step ordinal exceeds its bound";
+const PREVIEW_SCRATCH_ODB_PRIORITY: i32 = 1_000;
 
 pub trait StackOperationJournal {
     fn begin(&mut self, operation: &StackOperation) -> Result<(), Error>;
@@ -87,9 +90,15 @@ struct Session<'a, J: StackOperationJournal + ?Sized> {
 
 pub fn preview_restack(repo_path: &str, validated: &ValidatedStack) -> Result<StackPreview, Error> {
     let repository = open_repository(repo_path)?;
+    let odb = repository.odb().map_err(|err| git_err(OPERATION, err))?;
+    let scratch = odb
+        .add_new_mempack_backend(PREVIEW_SCRATCH_ODB_PRIORITY)
+        .map_err(|err| git_err(OPERATION, err))?;
     let lines = restack_lines(validated, &recorded_tips(validated)?)?;
-    let outcomes = drive_from_trunk(&repository, validated, &lines, BTreeMap::new())?;
-    build_preview(&repository, validated, &outcomes)
+    let outcomes = drive_from_trunk(&repository, repo_path, validated, &lines, BTreeMap::new())?;
+    let preview = build_preview(&repository, validated, &outcomes)?;
+    scratch.reset().map_err(|err| git_err(OPERATION, err))?;
+    Ok(preview)
 }
 
 pub fn apply_restack<J: StackOperationJournal + ?Sized>(
@@ -102,7 +111,8 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     validate_operation_id(operation_id)?;
     let repository = open_repository(context.repo_path)?;
     let lines = restack_lines(validated, &recorded_tips(validated)?)?;
-    let outcomes = drive_from_trunk(&repository, validated, &lines, BTreeMap::new())?;
+    let outcomes =
+        drive_from_trunk(&repository, context.repo_path, validated, &lines, BTreeMap::new())?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
             require_tip(&repository, &entry.line.branch_name, entry.line.original_tip)?;
@@ -161,8 +171,12 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
 ) -> Result<StackOperation, Error> {
     let session = Session::resume(context, validated, operation, journal)?;
     let line = session.paused_line(branch_name)?;
+    let trunk_branch = &validated.stack().trunk_branch;
+    let trunk_tip = branch_tip(&session.repository, trunk_branch)?;
+    let mut anchors = Anchors::open(context.repo_path, trunk_branch, trunk_tip)?;
     let target = match resolve(
         &session.repository,
+        &mut anchors,
         context.worktree_root,
         &session.operation.id,
         &session.lines,
@@ -356,7 +370,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             };
             seeds.insert(line.branch_name.clone(), seed);
         }
-        let outcomes = drive_from_trunk(&self.repository, self.validated, &self.lines, seeds)?;
+        let outcomes = drive_from_trunk(
+            &self.repository,
+            self.context.repo_path,
+            self.validated,
+            &self.lines,
+            seeds,
+        )?;
         let moves = rewritten_moves(&outcomes);
         for branch_move in &moves {
             require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
@@ -664,13 +684,15 @@ fn recorded_tips(validated: &ValidatedStack) -> Result<BTreeMap<String, Oid>, Er
 
 fn drive_from_trunk<'l>(
     repository: &Repository,
+    repo_path: &str,
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     seeds: BTreeMap<String, Seed>,
 ) -> Result<Vec<LineOutcome<'l>>, Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
-    drive(repository, trunk_branch, trunk_tip, lines, seeds)
+    let mut anchors = Anchors::open(repo_path, trunk_branch, trunk_tip)?;
+    drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
 }
 
 fn build_preview(
@@ -684,6 +706,7 @@ fn build_preview(
         let verdict = match &entry.outcome {
             Outcome::Unchanged(_) | Outcome::Skipped(_) => StackNodePreviewVerdict::Unchanged,
             Outcome::Rewritten(_) | Outcome::Settled(_) => StackNodePreviewVerdict::Clean,
+            Outcome::RewrittenViaSyntheticAnchor(_) => StackNodePreviewVerdict::AutoResolved,
             Outcome::Conflicted(_) | Outcome::Held => StackNodePreviewVerdict::NeedsResolution,
             Outcome::Blocked => StackNodePreviewVerdict::BlockedByUpstreamConflict,
         };
@@ -693,7 +716,9 @@ fn build_preview(
         );
         if affected {
             let proposed_oid = match &entry.outcome {
-                Outcome::Rewritten(proposed) => Some(proposed.to_string()),
+                Outcome::Rewritten(proposed) | Outcome::RewrittenViaSyntheticAnchor(proposed) => {
+                    Some(proposed.to_string())
+                }
                 _ => None,
             };
             affected_refs.push(StackAffectedRef {
@@ -716,11 +741,13 @@ fn rewritten_moves(outcomes: &[LineOutcome<'_>]) -> Vec<BranchMove> {
     outcomes
         .iter()
         .filter_map(|entry| match entry.outcome {
-            Outcome::Rewritten(tip) => Some(BranchMove {
-                branch_name: entry.line.branch_name.clone(),
-                expected: entry.line.original_tip,
-                target: tip,
-            }),
+            Outcome::Rewritten(tip) | Outcome::RewrittenViaSyntheticAnchor(tip) => {
+                Some(BranchMove {
+                    branch_name: entry.line.branch_name.clone(),
+                    expected: entry.line.original_tip,
+                    target: tip,
+                })
+            }
             _ => None,
         })
         .collect()

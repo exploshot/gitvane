@@ -1,0 +1,313 @@
+import type {
+  ForeignStackTool,
+  Stack,
+  StackEdge,
+  StackForeignSnapshot,
+  StackImportPreview,
+  StackMergeDetection,
+  StackMergeKind,
+  StackMergePatchPairing,
+  StackNode,
+  StackNodePreview,
+  StackNodePreviewVerdict,
+  StackOperation,
+  StackOperationState,
+  StackPreview,
+  StackProvenance,
+} from '@/types/generated/bindings'
+
+const REF_HEADS_PREFIX = 'refs/heads/'
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isOidString(value: unknown): value is string {
+  return typeof value === 'string'
+}
+
+export function isStackNode(value: unknown): value is StackNode {
+  return record(value) && typeof value.branchName === 'string' && typeof value.tipOid === 'string'
+}
+
+export function isStackEdge(value: unknown): value is StackEdge {
+  return record(value) && typeof value.childBranch === 'string' &&
+    typeof value.parentBranch === 'string' && typeof value.forkOid === 'string' &&
+    typeof value.primary === 'boolean'
+}
+
+const STACK_PROVENANCE_KINDS: readonly StackProvenance['kind'][] = [
+  'native', 'imported', 'discoveredFromProvider',
+]
+
+function isStackProvenance(value: unknown): value is StackProvenance {
+  if (!record(value) || !STACK_PROVENANCE_KINDS.some((kind) => kind === value.kind)) return false
+  if (value.kind === 'imported') return record(value.record) && isStackForeignSnapshot(value.record.snapshot)
+  if (value.kind === 'discoveredFromProvider') return typeof value.provider === 'string'
+  return true
+}
+
+export function isStack(value: unknown): value is Stack {
+  return record(value) && typeof value.id === 'string' && typeof value.repositoryIdentity === 'string' &&
+    typeof value.trunkBranch === 'string' && typeof value.schemaVersion === 'number' &&
+    isStackProvenance(value.provenance) &&
+    Array.isArray(value.nodes) && value.nodes.every(isStackNode) &&
+    Array.isArray(value.edges) && value.edges.every(isStackEdge)
+}
+
+export function isStackList(value: unknown): value is Stack[] {
+  return Array.isArray(value) && value.every(isStack)
+}
+
+const STACK_NODE_PREVIEW_VERDICTS: readonly StackNodePreviewVerdict[] = [
+  'unchanged', 'clean', 'autoResolved', 'needsResolution', 'blockedByUpstreamConflict',
+]
+
+export function isStackNodePreviewVerdict(value: unknown): value is StackNodePreviewVerdict {
+  return STACK_NODE_PREVIEW_VERDICTS.some((verdict) => verdict === value)
+}
+
+function isStackNodePreview(value: unknown): value is StackNodePreview {
+  return record(value) && typeof value.branchName === 'string' && isStackNodePreviewVerdict(value.verdict)
+}
+
+function isStackAffectedRef(value: unknown): boolean {
+  return record(value) && typeof value.refName === 'string' && typeof value.currentOid === 'string' &&
+    (value.proposedOid === null || typeof value.proposedOid === 'string')
+}
+
+export function isStackPreview(value: unknown): value is StackPreview {
+  return record(value) && typeof value.stackId === 'string' &&
+    Array.isArray(value.affectedRefs) && value.affectedRefs.every(isStackAffectedRef) &&
+    Array.isArray(value.nodes) && value.nodes.every(isStackNodePreview)
+}
+
+const STACK_OPERATION_STATE_KINDS: readonly StackOperationState['kind'][] = [
+  'planned', 'running', 'paused', 'completed', 'aborted', 'failed',
+]
+
+function isStackOperationStateKind(value: unknown): value is StackOperationState['kind'] {
+  return STACK_OPERATION_STATE_KINDS.some((kind) => kind === value)
+}
+
+export function isStackOperation(value: unknown): value is StackOperation {
+  return record(value) && typeof value.id === 'string' && typeof value.stackId === 'string' &&
+    record(value.state) && isStackOperationStateKind(value.state.kind) &&
+    Array.isArray(value.steps)
+}
+
+export function isStackOperationList(value: unknown): value is StackOperation[] {
+  return Array.isArray(value) && value.every(isStackOperation)
+}
+
+const FOREIGN_STACK_TOOLS: readonly ForeignStackTool[] = ['ghStack', 'graphite', 'gitButler']
+
+function isForeignStackTool(value: unknown): value is ForeignStackTool {
+  return FOREIGN_STACK_TOOLS.some((tool) => tool === value)
+}
+
+function isStackForeignSnapshot(value: unknown): value is StackForeignSnapshot {
+  return record(value) && isForeignStackTool(value.tool) && typeof value.location === 'string' &&
+    typeof value.detectedFormat === 'string' && typeof value.detectedVersion === 'string' &&
+    typeof value.digest === 'string'
+}
+
+export function isStackImportPreview(value: unknown): value is StackImportPreview {
+  return record(value) && isStackForeignSnapshot(value.snapshot) &&
+    Array.isArray(value.stacks) && value.stacks.every(isStack) &&
+    Array.isArray(value.unimportable) && Array.isArray(value.membershipChoices) &&
+    Array.isArray(value.bindingHints) && Array.isArray(value.frozenBranches)
+}
+
+export function orderStackNodes(stack: Stack): StackNode[] {
+  const nodeByBranch = new Map(stack.nodes.map((node) => [node.branchName, node]))
+  const incoming = new Map<string, number>()
+  const children = new Map<string, string[]>()
+  stack.nodes.forEach((node) => incoming.set(node.branchName, 0))
+  stack.edges.forEach((edge) => {
+    if (!nodeByBranch.has(edge.childBranch) || !nodeByBranch.has(edge.parentBranch)) return
+    incoming.set(edge.childBranch, (incoming.get(edge.childBranch) ?? 0) + 1)
+    const siblings = children.get(edge.parentBranch) ?? []
+    siblings.push(edge.childBranch)
+    children.set(edge.parentBranch, siblings)
+  })
+  const queue = stack.nodes.filter((node) => (incoming.get(node.branchName) ?? 0) === 0).map((node) => node.branchName)
+  const visited = new Set<string>()
+  const order: StackNode[] = []
+  while (queue.length > 0) {
+    const branchName = queue.shift()
+    if (branchName === undefined || visited.has(branchName)) continue
+    visited.add(branchName)
+    const node = nodeByBranch.get(branchName)
+    if (node !== undefined) order.push(node)
+    for (const child of children.get(branchName) ?? []) {
+      const remaining = (incoming.get(child) ?? 0) - 1
+      incoming.set(child, remaining)
+      if (remaining <= 0) queue.push(child)
+    }
+  }
+  stack.nodes.forEach((node) => { if (!visited.has(node.branchName)) order.push(node) })
+  return order
+}
+
+export function groupStackPreviewByVerdict(preview: StackPreview): Record<StackNodePreviewVerdict, StackNodePreview[]> {
+  const groups: Record<StackNodePreviewVerdict, StackNodePreview[]> = {
+    unchanged: [], clean: [], autoResolved: [], needsResolution: [], blockedByUpstreamConflict: [],
+  }
+  preview.nodes.forEach((node) => {
+    if (!isStackNodePreviewVerdict(node.verdict)) return
+    groups[node.verdict].push(node)
+  })
+  return groups
+}
+
+export function verdictForBranch(preview: StackPreview, branchName: string): StackNodePreviewVerdict {
+  return preview.nodes.find((node) => node.branchName === branchName)?.verdict ?? 'unchanged'
+}
+
+export function stackRefToBranchName(refName: string): string {
+  return refName.startsWith(REF_HEADS_PREFIX) ? refName.slice(REF_HEADS_PREFIX.length) : refName
+}
+
+export function affectedRefForBranch(preview: StackPreview, branchName: string): StackPreview['affectedRefs'][number] | null {
+  return preview.affectedRefs.find((ref) => stackRefToBranchName(ref.refName) === branchName) ?? null
+}
+
+export function stackPreviewMovingRefCount(preview: StackPreview): number {
+  return preview.affectedRefs.filter((ref) => ref.proposedOid !== null && ref.proposedOid !== ref.currentOid).length
+}
+
+export function stackPreviewHasConflicts(preview: StackPreview): boolean {
+  return preview.nodes.some((node) => node.verdict === 'needsResolution' || node.verdict === 'blockedByUpstreamConflict')
+}
+
+export interface StackNextSteps {
+  pushBranches: string[]
+  retargetBranches: { branchName: string; targetBranch: string }[]
+}
+
+export function computeStackNextSteps(stack: Stack, preview: StackPreview): StackNextSteps {
+  const movedBranches = new Set(
+    preview.affectedRefs
+      .filter((ref) => ref.proposedOid !== null && ref.proposedOid !== ref.currentOid)
+      .map((ref) => stackRefToBranchName(ref.refName)),
+  )
+  const pushBranches = stack.nodes
+    .filter((node) => movedBranches.has(node.branchName) && node.providerBinding !== null)
+    .map((node) => node.branchName)
+  const retargetBranches = stack.edges
+    .filter((edge) => edge.primary && movedBranches.has(edge.childBranch))
+    .map((edge) => {
+      const node = stack.nodes.find((candidate) => candidate.branchName === edge.childBranch)
+      if (node?.providerBinding === null || node?.providerBinding === undefined) return null
+      if (node.providerBinding.targetBranch === edge.parentBranch) return null
+      return { branchName: edge.childBranch, targetBranch: edge.parentBranch }
+    })
+    .filter((entry): entry is { branchName: string; targetBranch: string } => entry !== null)
+  return { pushBranches, retargetBranches }
+}
+
+export interface StackUpstreamMergeProbe {
+  edge: StackEdge
+  upstreamBranch: string
+  parentTipOid: string
+  forkOid: string
+  upstreamTipOid: string
+}
+
+// NGG-379: prefers the live ref, so a moved branch changes the probe and its
+// key; falls back to the recorded tip when a branch has no live ref (deleted
+// after its merge landed) instead of dropping the probe (NGG-379 Major 1).
+function resolveProbeTip(
+  branchName: string,
+  branchTips: ReadonlyMap<string, string>,
+  recordedTipByBranch: ReadonlyMap<string, string>,
+): string | undefined {
+  return branchTips.get(branchName) ?? recordedTipByBranch.get(branchName)
+}
+
+interface StackUpstreamMergeScan {
+  probes: StackUpstreamMergeProbe[]
+  unresolvedEdgeCount: number
+}
+
+function scanStackUpstreamMergeProbes(stack: Stack, branchTips: ReadonlyMap<string, string>): StackUpstreamMergeScan {
+  const primaryParentEdge = new Map<string, StackEdge>()
+  stack.edges.forEach((edge) => { if (edge.primary) primaryParentEdge.set(edge.childBranch, edge) })
+  const recordedTipByBranch = new Map(stack.nodes.map((node) => [node.branchName, node.tipOid]))
+
+  const probes: StackUpstreamMergeProbe[] = []
+  let unresolvedEdgeCount = 0
+  for (const edge of stack.edges) {
+    if (!edge.primary) continue
+    const parentEdge = primaryParentEdge.get(edge.parentBranch)
+    if (parentEdge === undefined) continue
+    const parentTipOid = resolveProbeTip(edge.parentBranch, branchTips, recordedTipByBranch)
+    const upstreamBranch = parentEdge.parentBranch
+    const upstreamTipOid = resolveProbeTip(upstreamBranch, branchTips, recordedTipByBranch)
+    if (parentTipOid === undefined || upstreamTipOid === undefined) {
+      unresolvedEdgeCount += 1
+      continue
+    }
+    probes.push({ edge, upstreamBranch, parentTipOid, forkOid: parentEdge.forkOid, upstreamTipOid })
+  }
+  return { probes, unresolvedEdgeCount }
+}
+
+export function stackUpstreamMergeProbes(stack: Stack, branchTips: ReadonlyMap<string, string>): StackUpstreamMergeProbe[] {
+  return scanStackUpstreamMergeProbes(stack, branchTips).probes
+}
+
+// NGG-379: an edge neither its live nor its recorded tip resolves is a
+// genuine gap, not a silent drop; the caller surfaces it as an incomplete scan.
+export function stackUpstreamMergeUnresolvedEdgeCount(stack: Stack, branchTips: ReadonlyMap<string, string>): number {
+  return scanStackUpstreamMergeProbes(stack, branchTips).unresolvedEdgeCount
+}
+
+export function stackUpstreamMergeProbeDigest(probe: StackUpstreamMergeProbe): string {
+  return `${probe.edge.childBranch}:${probe.parentTipOid}:${probe.forkOid}:${probe.upstreamTipOid}`
+}
+
+const STACK_MERGE_KINDS: readonly StackMergeKind[] = ['mergeCommit', 'rebase', 'squash']
+
+function isStackMergeKind(value: unknown): value is StackMergeKind {
+  return STACK_MERGE_KINDS.some((kind) => kind === value)
+}
+
+function isStackMergePatchPairing(value: unknown): value is StackMergePatchPairing {
+  return record(value) && typeof value.branchCommitOid === 'string' && typeof value.upstreamCommitOid === 'string'
+}
+
+export function isStackMergeDetection(value: unknown): value is StackMergeDetection {
+  if (!record(value)) return false
+  if (value.kind === 'notMerged') return true
+  if (!isStackMergeKind(value.mergeKind)) return false
+  if (!Array.isArray(value.matched) || !value.matched.every(isStackMergePatchPairing)) return false
+  if (value.kind === 'merged') return true
+  if (value.kind !== 'partiallyMerged') return false
+  return Array.isArray(value.unmatchedBranchCommits) && value.unmatchedBranchCommits.every(isOidString)
+}
+
+export type ForeignStackDetection =
+  | { kind: 'none' }
+  | { kind: 'unsupportedVersion'; tool: ForeignStackTool; detail: string }
+  | { kind: 'busy'; tool: ForeignStackTool; detail: string }
+  | { kind: 'nothingImportable'; tool: ForeignStackTool; snapshot: StackForeignSnapshot }
+  | { kind: 'importable'; tool: ForeignStackTool; preview: StackImportPreview }
+
+export function foreignDetectionDigest(detection: ForeignStackDetection): string | null {
+  if (detection.kind === 'importable') return detection.preview.snapshot.digest
+  if (detection.kind === 'nothingImportable') return detection.snapshot.digest
+  return null
+}
+
+export interface StackForeignStackSource {
+  detect(repoPath: string): Promise<ForeignStackDetection>
+}
+
+export const unwiredForeignStackSource: StackForeignStackSource = {
+  // see NGG-374: no detectForeignStack IPC command exists yet
+  async detect(): Promise<ForeignStackDetection> {
+    return { kind: 'none' }
+  },
+}

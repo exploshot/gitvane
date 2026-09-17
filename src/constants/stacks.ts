@@ -1,0 +1,181 @@
+import type { StatusTone } from '@/constants/shell'
+import type {
+  ForeignStackTool,
+  IpcStackRefusal,
+  StackMembershipKeep,
+  StackNodePreviewVerdict,
+  StackOperationState,
+  StackUnimportableReason,
+} from '@/types/generated/bindings'
+
+export type StackTone = StatusTone
+
+export const STACK_NODE_VERDICT_LABELS = {
+  unchanged: 'Unchanged',
+  clean: 'Clean',
+  autoResolved: 'Auto-resolved',
+  needsResolution: 'Needs you',
+  blockedByUpstreamConflict: 'Blocked upstream',
+} as const satisfies Record<StackNodePreviewVerdict, string>
+
+export const STACK_NODE_VERDICT_TONES = {
+  unchanged: 'neutral',
+  clean: 'passed',
+  autoResolved: 'passed',
+  needsResolution: 'running',
+  blockedByUpstreamConflict: 'failed',
+} as const satisfies Record<StackNodePreviewVerdict, StackTone>
+
+export const STACK_OPERATION_STATE_LABELS = {
+  planned: 'Restack planned',
+  running: 'Restacking',
+  paused: 'Restack paused',
+  completed: 'Restack completed',
+  aborted: 'Restack aborted',
+  failed: 'Restack failed',
+} as const satisfies Record<StackOperationState['kind'], string>
+
+export const STACK_OPERATION_STATE_TONES = {
+  planned: 'draft',
+  running: 'running',
+  paused: 'running',
+  completed: 'passed',
+  aborted: 'neutral',
+  failed: 'failed',
+} as const satisfies Record<StackOperationState['kind'], StackTone>
+
+export const STACK_ABORTABLE_OPERATION_STATES: readonly StackOperationState['kind'][] = [
+  'planned', 'running', 'paused',
+]
+
+export const FOREIGN_STACK_TOOL_LABELS = {
+  ghStack: 'gh-stack',
+  graphite: 'Graphite',
+  gitButler: 'GitButler',
+} as const satisfies Record<ForeignStackTool, string>
+
+export const STACK_UNIMPORTABLE_REASON_LABELS = {
+  branchMissing: 'The branch no longer exists locally.',
+  branchNameInvalid: 'The branch name is not valid.',
+  parentMissing: 'Its parent branch could not be found.',
+  forkNotAncestor: 'The recorded fork point is not an ancestor of this branch.',
+  forkMissing: 'The recorded fork point commit could not be found.',
+  shapeUnsupported: 'This branch shape is not supported yet.',
+  branchInSeveralStacks: 'This branch appears in more than one stack.',
+  branchArchived: 'This branch is archived.',
+} as const satisfies Record<StackUnimportableReason, string>
+
+export const STACK_MEMBERSHIP_KEEP_LABELS = {
+  existing: 'Keep the existing GitVane stack membership',
+  imported: 'Use the imported stack membership',
+} as const satisfies Record<StackMembershipKeep, string>
+
+export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
+  schemaVersionUnsupported: 'This stack was written by a newer version of GitVane. Update GitVane to continue.',
+  foreignSchemaUnsupported: 'This foreign stack format is not supported by this version of GitVane.',
+  foreignToolBusy: 'The foreign stack tool is mid-operation. Try the import again once it finishes.',
+  foreignStateChanged: 'The foreign stack changed since this preview was built. Re-import to see the current state.',
+  joinMergeGateClosed: 'A join in this stack has unmerged secondary parents. Resolve them before restacking through the join.',
+  restackPreviewStale: 'The stack changed since this preview was built. Preview again before applying.',
+  checkedOutBranchDirty: 'A branch in this stack is checked out with uncommitted changes. Commit or stash first.',
+  restackNodeNotPaused: 'This node is not paused, so it cannot be continued, skipped or resumed.',
+  restackResolutionUnfinished: 'Conflicts on this node are not fully resolved yet.',
+  restackOperationFinished: 'This restack already finished and cannot be continued, skipped or aborted.',
+  restackPauseHeadMoved: 'The paused worktree HEAD moved since the pause. Restore it before continuing.',
+  restackBackupMissing: 'No backup ref was found for this operation, so it cannot be restored.',
+  restackBackupDiverged: 'A ref moved since the backup was taken. The restore was refused to avoid discarding work.',
+  ancestryWalkBoundExceeded: 'This restack needs to walk further than GitVane allows in one pass.',
+  tooManyLocalBranches: 'This repository has more local branches than a single stack scan supports.',
+  joinRestackUnsupported: 'Restacking through this join shape is not supported yet.',
+  restackMergeCommitUnsupported: 'A merge commit in this range is not supported by restack yet.',
+  branchInTwoStacks: 'A branch in this import already belongs to another GitVane stack.',
+  stackAlreadyExists: 'A stack with this identity already exists in this repository.',
+  incompleteOperationsBlockWrite: 'An unfinished stack operation is still open. Finish or abort it first.',
+  incompleteOperationsBlockDelete: 'An unfinished stack operation is still open. Finish or abort it first.',
+} as const
+
+export const STACK_JOB_RESTACK_PREFIX = 'stack-restack-'
+export const STACK_FIRST_JOB_SEQUENCE = 0
+export const STACK_JOB_SEQUENCE_STEP = 1
+export const STACK_SHORT_OID_LENGTH = 7
+export const STACK_UPSTREAM_MERGE_SCAN_LIMIT = 24
+
+export const STACK_COPY = {
+  heading: 'Stacked PRs',
+  idle: 'Open a repository to see its stacks.',
+  loading: 'Loading stacks…',
+  loadFailed: 'Could not load stacks.',
+  empty: 'No stacks yet. Create one from a chain of branches, or accept the import offer below.',
+  nodeCount: (count: number) => `${count} ${count === 1 ? 'branch' : 'branches'}`,
+  provenanceNative: 'Native',
+  provenanceImported: (tool: string) => `Imported from ${tool}`,
+  provenanceDiscovered: (provider: string) => `Discovered from ${provider}`,
+
+  previewHeading: 'Restack preview',
+  previewBefore: 'Before',
+  previewAfter: 'After',
+  previewMovingRefs: (count: number) => `${count} ${count === 1 ? 'ref move' : 'ref moves'}`,
+  previewVerdictCount: (label: string, count: number) => `${label}: ${count}`,
+  previewConflicts: 'Some nodes need you before this restack can finish.',
+  previewUnchangedOid: 'unchanged',
+  previewEmpty: 'Nothing to restack — the stack already matches its bases.',
+  previewNextSteps: 'Next step: push and retarget',
+  previewNextStepsEmpty: 'No pushes or provider retargets are needed after this restack.',
+  previewPush: (branch: string) => `Push ${branch} to its remote`,
+  previewRetarget: (branch: string, target: string) => `Update ${branch}'s pull request base to ${target} in its provider — not automated yet`,
+  buildPreview: 'Preview restack',
+  buildingPreview: 'Building restack preview…',
+  applyPreview: 'Restack now',
+  applying: 'Restacking…',
+  applyFailed: 'Restack failed.',
+
+  continue: 'Continue restack',
+  skip: 'Skip this node',
+  abort: 'Abort restack',
+  aborting: 'Aborting…',
+  operationPaused: (branch: string) => `Paused on ${branch}`,
+
+  upstreamMergeBannerHeading: 'Upstream branch was merged',
+  upstreamMergeBannerBody: (mergedBranch: string, newBaseBranch: string, childBranch: string) =>
+    `${mergedBranch} was merged into ${newBaseBranch}, so ${childBranch} needs a new base. Review the restack preview before anything changes.`,
+  upstreamMergePartialHeading: 'Upstream branch was partly merged',
+  upstreamMergePartialBody: (mergedBranch: string, newBaseBranch: string, childBranch: string, unmatched: number) =>
+    `Part of ${mergedBranch} was merged into ${newBaseBranch}, but ${unmatched} ${unmatched === 1 ? 'commit' : 'commits'} did not land. Review the restack preview before anything changes; ${childBranch} may still need a new base.`,
+  upstreamMergeBannerAction: 'Review restack preview',
+  upstreamMergeBannerDismiss: 'Dismiss',
+  upstreamMergeCheckFailed: 'Could not check whether an upstream branch was merged.',
+  upstreamMergeCheckRetry: 'Check again',
+  upstreamMergeScanIncomplete: 'Some stacked branches have not been checked for a merged upstream yet.',
+  upstreamMergeScanContinue: 'Check the rest',
+
+  recoveryBannerHeading: 'Unfinished stack operations',
+  recoveryBannerBody: (count: number) => `${count} ${count === 1 ? 'stack operation' : 'stack operations'} can be resumed or aborted.`,
+  recoveryBannerAction: 'Review',
+  recoveryIncompleteHeading: 'Unfinished',
+  recoveryRecoverableHeading: 'Resumable',
+  recoveryLoadFailed: 'Could not load unfinished stack operations.',
+
+  importOfferHeading: (tool: string) => `Import your ${tool} stack`,
+  importOfferAction: 'Review import',
+  importOfferDismiss: 'Not now',
+  importUnsupportedVersion: (tool: string) => `Detected a ${tool} stack in a format GitVane does not support yet.`,
+  importBusy: (tool: string) => `${tool} is mid-operation. Try again once it finishes.`,
+  importNothingImportable: (tool: string) => `A ${tool} stack was found, but nothing in it can be imported.`,
+  importPreviewHeading: 'Import preview',
+  importPreviewStacks: (count: number) => `${count} ${count === 1 ? 'stack' : 'stacks'} to import`,
+  importPreviewUnimportable: (count: number) => `${count} branch${count === 1 ? '' : 'es'} cannot be imported`,
+  importPreviewBindingHints: (count: number) => `${count} pull request binding${count === 1 ? '' : 's'} detected`,
+  importPreviewBindingHint: (branch: string, changeRequestNumber: number) => `${branch} → #${changeRequestNumber}`,
+  importPreviewMembershipChoice: 'This branch is already in a GitVane stack. Choose which membership to keep.',
+  importPreviewFrozen: (count: number) => `${count} branch${count === 1 ? '' : 'es'} frozen by the foreign tool`,
+  importConfirm: 'Import',
+  importing: 'Importing…',
+  importFailed: 'Import failed.',
+  importRolledBack: 'The import was refused and every stack it had already created was removed.',
+  importRollbackFailed: 'The import was refused and some stacks it created could not be removed. Review the stack list.',
+  importHandoff: (tool: string) => `Now managed by GitVane; ${tool} metadata was left unchanged; further ${tool} changes are not picked up.`,
+  reimportOffer: 'The foreign stack changed. Review the updated import preview.',
+
+  refusalFallback: 'The stack operation was refused.',
+  ipcFailed: 'The stack request failed unexpectedly.',
+} as const

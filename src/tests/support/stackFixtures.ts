@@ -1,0 +1,246 @@
+import type {
+  ForeignStackTool,
+  Stack,
+  StackEdge,
+  StackForeignSnapshot,
+  StackImportPreview,
+  StackMergeDetection,
+  StackNode,
+  StackNodePreview,
+  StackNodePreviewVerdict,
+  StackOperation,
+  StackOperationStep,
+  StackPause,
+  StackPreview,
+  StackProviderBinding,
+} from '@/types/generated/bindings'
+
+export const TRUNK_SHA = '1'.repeat(40)
+export const NODE_A_SHA = '2'.repeat(40)
+export const NODE_B_SHA = '3'.repeat(40)
+const NODE_C_SHA = '4'.repeat(40)
+export const NODE_JOIN_SHA = '5'.repeat(40)
+export const NODE_D_SHA = '6'.repeat(40)
+
+export const RESTACKED_B_SHA = '7'.repeat(40)
+const RESTACKED_C_SHA = '8'.repeat(40)
+const RESTACKED_JOIN_SHA = '9'.repeat(40)
+const RESTACKED_D_SHA = 'a'.repeat(40)
+
+const DIAMOND_STACK_ID = 'stack-diamond'
+const LINEAR_STACK_ID = 'stack-linear'
+const REPOSITORY_IDENTITY = '/qa/gitvane/.git'
+const STACK_SCHEMA_VERSION = 2
+
+const CURRENT_OID_BY_BRANCH: Readonly<Record<string, string>> = {
+  main: TRUNK_SHA,
+  'feature/a': NODE_A_SHA,
+  'feature/b': NODE_B_SHA,
+  'feature/c': NODE_C_SHA,
+  'feature/join': NODE_JOIN_SHA,
+  'feature/d': NODE_D_SHA,
+}
+
+export function branchTipsFixture(overrides: Readonly<Record<string, string>> = {}): Map<string, string> {
+  return new Map(Object.entries({ ...CURRENT_OID_BY_BRANCH, ...overrides }))
+}
+
+const RESTACKED_OID_BY_BRANCH: Readonly<Record<string, string>> = {
+  'feature/b': RESTACKED_B_SHA,
+  'feature/c': RESTACKED_C_SHA,
+  'feature/join': RESTACKED_JOIN_SHA,
+  'feature/d': RESTACKED_D_SHA,
+}
+
+export function providerBinding(changeRequestNumber: number, targetBranch: string, overrides: Partial<StackProviderBinding> = {}): StackProviderBinding {
+  return {
+    provider: 'gitHub',
+    accountId: 'account-1',
+    remoteRepositoryId: 'gitvane/ngg',
+    changeRequestNumber,
+    lastSeenHeadOid: NODE_A_SHA,
+    targetBranch,
+    state: 'open',
+    ...overrides,
+  }
+}
+
+export function stackNode(branchName: string, tipOid: string, overrides: Partial<StackNode> = {}): StackNode {
+  return { branchName, tipOid, providerBinding: null, ...overrides }
+}
+
+export function stackEdge(childBranch: string, parentBranch: string, forkOid: string, primary = true): StackEdge {
+  return { childBranch, parentBranch, forkOid, primary }
+}
+
+export function linearStackFixture(overrides: Partial<Stack> = {}): Stack {
+  return {
+    id: LINEAR_STACK_ID,
+    repositoryIdentity: REPOSITORY_IDENTITY,
+    trunkBranch: 'main',
+    schemaVersion: STACK_SCHEMA_VERSION,
+    provenance: { kind: 'native' },
+    nodes: [stackNode('feature/a', NODE_A_SHA)],
+    edges: [stackEdge('feature/a', 'main', TRUNK_SHA)],
+    nativeChainOverrides: [],
+    ...overrides,
+  }
+}
+
+export function diamondStackFixture(overrides: Partial<Stack> = {}): Stack {
+  return {
+    id: DIAMOND_STACK_ID,
+    repositoryIdentity: REPOSITORY_IDENTITY,
+    trunkBranch: 'main',
+    schemaVersion: STACK_SCHEMA_VERSION,
+    provenance: { kind: 'native' },
+    nodes: [
+      stackNode('feature/a', NODE_A_SHA),
+      stackNode('feature/b', NODE_B_SHA, { providerBinding: providerBinding(101, 'main') }),
+      stackNode('feature/c', NODE_C_SHA, { providerBinding: providerBinding(102, 'feature/a') }),
+      stackNode('feature/join', NODE_JOIN_SHA, { providerBinding: providerBinding(103, 'feature/c') }),
+      stackNode('feature/d', NODE_D_SHA),
+    ],
+    edges: [
+      stackEdge('feature/a', 'main', TRUNK_SHA),
+      stackEdge('feature/b', 'feature/a', NODE_A_SHA),
+      stackEdge('feature/c', 'feature/a', NODE_A_SHA),
+      stackEdge('feature/join', 'feature/b', NODE_B_SHA),
+      stackEdge('feature/join', 'feature/c', NODE_C_SHA, false),
+      stackEdge('feature/d', 'feature/join', NODE_JOIN_SHA),
+    ],
+    nativeChainOverrides: [],
+    ...overrides,
+  }
+}
+
+export function stackNodePreview(branchName: string, verdict: StackNodePreviewVerdict): StackNodePreview {
+  return { branchName, verdict }
+}
+
+export function stackPreviewFixture(stackId: string, nodes: StackNodePreview[]): StackPreview {
+  return {
+    stackId,
+    operationKind: 'restack',
+    affectedRefs: nodes.map((node) => {
+      const currentOid = CURRENT_OID_BY_BRANCH[node.branchName] ?? NODE_A_SHA
+      if (node.verdict === 'unchanged') return { refName: `refs/heads/${node.branchName}`, currentOid, proposedOid: currentOid }
+      if (node.verdict === 'blockedByUpstreamConflict') return { refName: `refs/heads/${node.branchName}`, currentOid, proposedOid: null }
+      return {
+        refName: `refs/heads/${node.branchName}`,
+        currentOid,
+        proposedOid: RESTACKED_OID_BY_BRANCH[node.branchName] ?? RESTACKED_B_SHA,
+      }
+    }),
+    nodes,
+  }
+}
+
+export function diamondPreviewAllVerdicts(): StackPreview {
+  return stackPreviewFixture(DIAMOND_STACK_ID, [
+    stackNodePreview('feature/a', 'unchanged'),
+    stackNodePreview('feature/b', 'clean'),
+    stackNodePreview('feature/c', 'autoResolved'),
+    stackNodePreview('feature/join', 'needsResolution'),
+    stackNodePreview('feature/d', 'blockedByUpstreamConflict'),
+  ])
+}
+
+export function stackPause(branchName: string, overrides: Partial<StackPause> = {}): StackPause {
+  return {
+    branchName,
+    worktreePath: `/qa/gitvane/.gitvane-worktrees/${branchName.replace('/', '-')}`,
+    conflictedPaths: ['src/lib.rs'],
+    blockedDescendants: [],
+    reason: 'conflict',
+    ...overrides,
+  }
+}
+
+function refUpdateStep(
+  ordinal: number,
+  branchName: string,
+  expectedOid: string,
+  newOid: string,
+  state: StackOperationStep['state'] = 'applied',
+): StackOperationStep {
+  return {
+    ordinal,
+    branchName,
+    action: {
+      kind: 'refUpdate',
+      refName: `refs/heads/${branchName}`,
+      expectedOid,
+      newOid,
+      backupRef: `refs/gitvane/stack-backup/${branchName}`,
+    },
+    state,
+  }
+}
+
+export function stackOperationFixture(overrides: Partial<StackOperation> = {}): StackOperation {
+  return {
+    id: '00000000-0000-4000-8000-000000000099',
+    stackId: DIAMOND_STACK_ID,
+    kind: 'restack',
+    state: { kind: 'completed' },
+    steps: [refUpdateStep(0, 'feature/b', NODE_B_SHA, RESTACKED_B_SHA)],
+    createdAtUnixMs: 1_788_512_400_000,
+    updatedAtUnixMs: 1_788_512_400_000,
+    ...overrides,
+  }
+}
+
+export function pausedStackOperationFixture(pauses: StackPause[]): StackOperation {
+  return stackOperationFixture({ state: { kind: 'paused', pauses } })
+}
+
+export function graphiteSnapshotFixture(overrides: Partial<StackForeignSnapshot> = {}): StackForeignSnapshot {
+  return {
+    tool: 'graphite',
+    location: '/qa/gitvane/.git/.graphite_cache_persist',
+    detectedFormat: 'graphite-cache-persist',
+    detectedVersion: '1',
+    digest: 'digest-graphite-1',
+    ...overrides,
+  }
+}
+
+export function graphiteImportPreviewFixture(overrides: Partial<StackImportPreview> = {}): StackImportPreview {
+  return {
+    snapshot: graphiteSnapshotFixture(),
+    stacks: [
+      linearStackFixture({ id: 'stack-imported-1' }),
+      linearStackFixture({
+        id: 'stack-imported-2',
+        nodes: [stackNode('feature/e', NODE_C_SHA)],
+        edges: [stackEdge('feature/e', 'main', TRUNK_SHA)],
+      }),
+    ],
+    unimportable: [
+      { branchName: 'feature/orphan', reason: 'parentMissing' },
+      { branchName: 'feature/gone', reason: 'branchMissing' },
+    ],
+    membershipChoices: [
+      { branchName: 'feature/a', existingStackId: LINEAR_STACK_ID, importedStackId: 'stack-imported-1', keep: 'imported' },
+    ],
+    bindingHints: [{ branchName: 'feature/a', changeRequestNumber: 101 }],
+    frozenBranches: ['feature/frozen'],
+    ...overrides,
+  }
+}
+
+export function mergedDetectionFixture(): StackMergeDetection {
+  return { kind: 'merged', mergeKind: 'squash', matched: [{ branchCommitOid: NODE_A_SHA, upstreamCommitOid: TRUNK_SHA }] }
+}
+
+export function partiallyMergedDetectionFixture(): StackMergeDetection {
+  return {
+    kind: 'partiallyMerged',
+    mergeKind: 'rebase',
+    matched: [{ branchCommitOid: NODE_A_SHA, upstreamCommitOid: TRUNK_SHA }],
+    unmatchedBranchCommits: [NODE_B_SHA],
+  }
+}
+
+export const GRAPHITE_TOOL: ForeignStackTool = 'graphite'

@@ -1,0 +1,505 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import type { Pinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
+import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
+import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
+import {
+  FOREIGN_STACK_TOOL_LABELS,
+  STACK_COPY,
+  STACK_NODE_VERDICT_LABELS,
+  STACK_OPERATION_STATE_LABELS,
+  STACK_REFUSAL_COPY,
+  STACK_SHORT_OID_LENGTH,
+} from '@/constants/stacks'
+import { useRepositoryStore } from '@/stores/repository'
+import { useStacksStore } from '@/stores/stacks'
+import {
+  branchTipsFixture,
+  diamondPreviewAllVerdicts,
+  diamondStackFixture,
+  graphiteSnapshotFixture,
+  mergedDetectionFixture,
+  NODE_A_SHA,
+  NODE_B_SHA,
+  partiallyMergedDetectionFixture,
+  pausedStackOperationFixture,
+  RESTACKED_B_SHA,
+  stackEdge,
+  stackNode,
+  stackNodePreview,
+  stackOperationFixture,
+  stackPause,
+  stackPreviewFixture,
+  TRUNK_SHA,
+} from '@/tests/support/stackFixtures'
+import type { IpcError, Stack } from '@/types/generated/bindings'
+
+const mockCommands = vi.hoisted(() => ({
+  listStacksForRepository: vi.fn(),
+  previewStackRestack: vi.fn(),
+  applyStackRestack: vi.fn(),
+  continueStackRestack: vi.fn(),
+  skipStackRestackNode: vi.fn(),
+  abortStackRestack: vi.fn(),
+  listIncompleteStackOperations: vi.fn(),
+  listRecoverableStackOperations: vi.fn(),
+  createStack: vi.fn(),
+  updateStack: vi.fn(),
+  deleteStack: vi.fn(),
+  reconcileStack: vi.fn(),
+  detectStackMerge: vi.fn(),
+  reparentStackOntoMergedUpstream: vi.fn(),
+  resetBranch: vi.fn(),
+  pushBranch: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands) }
+})
+
+enableAutoUnmount(afterEach)
+
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+const RAW_IPC_MESSAGE = 'restack preview generation 41 is stale'
+const staleRefusal = () => ({
+  status: 'error' as const,
+  error: {
+    code: 'stack' as const,
+    message: RAW_IPC_MESSAGE,
+    refusal: { kind: 'stack' as const, reason: 'restackPreviewStale' as const },
+  } as IpcError,
+})
+
+const repoPath = '/qa/gitvane'
+
+const MUTATING_COMMANDS = [
+  mockCommands.applyStackRestack,
+  mockCommands.continueStackRestack,
+  mockCommands.skipStackRestackNode,
+  mockCommands.abortStackRestack,
+  mockCommands.createStack,
+  mockCommands.updateStack,
+  mockCommands.deleteStack,
+  mockCommands.reconcileStack,
+  mockCommands.reparentStackOntoMergedUpstream,
+  mockCommands.resetBranch,
+  mockCommands.pushBranch,
+]
+
+function mutatingCalls(): number {
+  return MUTATING_COMMANDS.reduce((total, command) => total + command.mock.calls.length, 0)
+}
+
+beforeEach(() => {
+  Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
+  mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
+  mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
+})
+
+function liveTips(stacks: readonly Stack[] = [], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
+  const recorded = Object.fromEntries(stacks.flatMap((stack) => stack.nodes.map((node) => [node.branchName, node.tipOid])))
+  return branchTipsFixture({ ...recorded, ...overrides })
+}
+
+function seedBranches(pinia: Pinia, tips: ReadonlyMap<string, string>): void {
+  useRepositoryStore(pinia).$patch({ branches: [...tips].map(([name, targetSha]) => makeBranch(name, targetSha)) })
+}
+
+function panel(tips: ReadonlyMap<string, string> = liveTips()) {
+  const pinia = createPinia()
+  seedBranches(pinia, tips)
+  const wrapper = mount(GcStackPanel, {
+    props: { repoPath },
+    global: { plugins: [pinia], stubs: { GcConflictResolutionPanel: true } },
+  })
+  return { wrapper, store: useStacksStore(pinia) }
+}
+
+function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
+  return wrapper.findAllComponents(GcStackNodeRow).filter((row) => row.props('trailingOid') === undefined)
+}
+
+describe('GcStackPanel', () => {
+  it('renders every verdict and a before/after oid column for the diamond, mutating nothing until the single apply confirmation', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const declaredVerdicts = Object.keys(STACK_NODE_VERDICT_LABELS)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(stackOperationFixture()))
+
+    const { wrapper } = panel()
+    await flushPromises()
+    expect(stackRows(wrapper)).toHaveLength(stack.nodes.length)
+    expect(stack.nodes.length).toBeGreaterThan(1)
+
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    expect(mutatingCalls()).toBe(0)
+
+    expect(declaredVerdicts.length).toBeGreaterThan(1)
+    const verdictCounts = wrapper.findAll('[data-stack-verdict-count]')
+    expect(verdictCounts).toHaveLength(declaredVerdicts.length)
+    declaredVerdicts.forEach((verdict) => {
+      const entry = verdictCounts.find((node) => node.attributes('data-stack-verdict-count') === verdict)
+      expect(entry?.text()).toContain(STACK_NODE_VERDICT_LABELS[verdict as keyof typeof STACK_NODE_VERDICT_LABELS])
+    })
+
+    const beforeRows = wrapper.findAll('[data-stack-before]')
+    expect(beforeRows).toHaveLength(stack.nodes.length)
+    expect(wrapper.get('[data-stack-before="feature/b"]').text()).toContain(NODE_B_SHA.slice(0, STACK_SHORT_OID_LENGTH))
+    expect(wrapper.get('[data-stack-after="feature/b"]').text()).toBe(RESTACKED_B_SHA.slice(0, STACK_SHORT_OID_LENGTH))
+    expect(wrapper.get('[data-stack-after="feature/a"]').text()).toBe(STACK_COPY.previewUnchangedOid)
+    expect(wrapper.get('[data-stack-after="feature/d"]').text()).toBe(STACK_COPY.previewUnchangedOid)
+    expect(wrapper.find('[data-stack-preview-conflicts]').exists()).toBe(true)
+
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+    expect(mutatingCalls()).toBe(1)
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+  })
+
+  it('shows the live branch tip in the Before column when the preview omits an affected ref for an unchanged node', async () => {
+    const stack = diamondStackFixture()
+    const movedTip = 'f'.repeat(40)
+    const preview = stackPreviewFixture(stack.id, [
+      stackNodePreview('feature/a', 'unchanged'),
+      stackNodePreview('feature/b', 'clean'),
+      stackNodePreview('feature/c', 'clean'),
+      stackNodePreview('feature/join', 'clean'),
+      stackNodePreview('feature/d', 'unchanged'),
+    ])
+    preview.affectedRefs = preview.affectedRefs.filter((ref) => ref.refName !== 'refs/heads/feature/a')
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    const tips = liveTips([stack], { 'feature/a': movedTip })
+
+    const { wrapper } = panel(tips)
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+
+    expect(preview.affectedRefs.some((ref) => ref.refName === 'refs/heads/feature/a')).toBe(false)
+    expect(movedTip).not.toBe(NODE_A_SHA)
+    expect(wrapper.get('[data-stack-before="feature/a"]').text()).toContain(movedTip.slice(0, STACK_SHORT_OID_LENGTH))
+  })
+
+  it('gives each node row the preview verdict for its own branch, not a shared one', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBeGreaterThan(1)
+    const verdictByBranch = new Map(preview.nodes.map((node) => [node.branchName, node.verdict]))
+    rows.forEach((row) => {
+      expect(row.props('verdict')).toBe(verdictByBranch.get(row.props('branchName') as string))
+    })
+    expect(new Set(rows.map((row) => row.props('verdict'))).size).toBeGreaterThan(1)
+  })
+
+  it('marks only the paused branches and wires continue to the paused node', async () => {
+    const stack = diamondStackFixture()
+    const pause = stackPause('feature/c')
+    const paused = pausedStackOperationFixture([pause])
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(paused))
+    mockCommands.continueStackRestack.mockResolvedValue(ok(stackOperationFixture()))
+
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).operation?.state.kind).toBe('paused')
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBeGreaterThan(1)
+    const pausedFlags = rows.map((row) => ({
+      branchName: row.props('branchName'),
+      flag: row.attributes('data-stack-paused'),
+    }))
+    expect(pausedFlags.filter((entry) => entry.flag === 'true').map((entry) => entry.branchName)).toEqual([pause.branchName])
+    expect(pausedFlags.filter((entry) => entry.flag === 'false').length).toBe(rows.length - 1)
+    expect(wrapper.get('[data-stack-operation-state="paused"]').text()).toContain(STACK_COPY.operationPaused(pause.branchName))
+
+    await wrapper.get('[data-stack-continue]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.continueStackRestack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.continueStackRestack.mock.calls[0].slice(0, 3)).toEqual([repoPath, paused.id, pause.branchName])
+    expect(store.stateFor(repoPath).operation?.state.kind).toBe('completed')
+  })
+
+  it('offers abort for a running operation that has no pause to continue', async () => {
+    const stack = diamondStackFixture()
+    const running = stackOperationFixture({ state: { kind: 'running' } })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(running))
+    mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'aborted' } })))
+
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-operation-state="running"]').text()).toContain(STACK_OPERATION_STATE_LABELS.running)
+    expect(wrapper.find('[data-stack-continue]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-abort]').exists()).toBe(true)
+
+    await wrapper.get('[data-stack-abort]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
+    expect(wrapper.find('[data-stack-abort]').exists()).toBe(false)
+  })
+
+  it('renders the refusal copy for a refused apply instead of the raw IPC message', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    mockCommands.applyStackRestack.mockResolvedValue(staleRefusal())
+
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await flushPromises()
+
+    const error = wrapper.get('[data-stack-apply-error]').text()
+    expect(error).toContain(STACK_REFUSAL_COPY.restackPreviewStale)
+    expect(error).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+  })
+
+  it('raises the upstream-merge banner from its own load and opens a preview without mutating anything', async () => {
+    const stack = diamondStackFixture()
+    const tips = liveTips([stack])
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    expect(probes.length).toBeGreaterThan(0)
+
+    const { wrapper } = panel(tips)
+    await flushPromises()
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(1)
+    const banner = wrapper.get('[data-ui="stacks.upstream-merge-banner"]')
+    expect(banner.get('[data-stack-upstream-merge-kind]').text()).toBe(STACK_COPY.upstreamMergeBannerHeading)
+    expect(banner.get(`[data-stack-upstream-merge-child="${probes[0].edge.childBranch}"]`).text())
+      .toBe(STACK_COPY.upstreamMergeBannerBody(probes[0].edge.parentBranch, probes[0].upstreamBranch, probes[0].edge.childBranch))
+    expect(probes[0].edge.parentBranch).not.toBe(probes[0].upstreamBranch)
+    expect(mutatingCalls()).toBe(0)
+
+    await banner.get('[data-stack-review-upstream-merge]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(1)
+    expect(mutatingCalls()).toBe(0)
+    expect(wrapper.find('[data-ui="stacks.restack-preview"]').exists()).toBe(true)
+  })
+
+  it('reviews the banner stack, not the selected one, and renders the preview against it', async () => {
+    const stackOne = diamondStackFixture()
+    const altParentSha = 'd'.repeat(40)
+    const altChildSha = 'e'.repeat(40)
+    const stackTwo = diamondStackFixture({
+      id: 'stack-second',
+      nodes: [stackNode('alt/a', altParentSha), stackNode('alt/b', altChildSha)],
+      edges: [stackEdge('alt/a', 'main', TRUNK_SHA), stackEdge('alt/b', 'alt/a', altParentSha)],
+    })
+    const tips = liveTips([stackOne, stackTwo])
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stackOne, stackTwo]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
+      ok(parentTipOid === altParentSha ? mergedDetectionFixture() : { kind: 'notMerged' }))
+
+    const { wrapper, store } = panel(tips)
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).selectedStackId).toBe(stackOne.id)
+    expect(store.stateFor(repoPath).upstreamMergeBanner?.stackId).toBe(stackTwo.id)
+    const beforeRows = wrapper.findAll('[data-stack-node]').map((row) => row.attributes('data-stack-node'))
+    expect(beforeRows.length).toBeGreaterThan(stackTwo.nodes.length)
+
+    await wrapper.get('[data-stack-review-upstream-merge]').trigger('click')
+    await flushPromises()
+
+    const afterRows = wrapper.findAll('[data-stack-node]').map((row) => row.attributes('data-stack-node'))
+    expect(afterRows.length).toBeGreaterThan(0)
+    expect(store.stateFor(repoPath).selectedStackId).toBe(stackTwo.id)
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledWith(repoPath, stackTwo)
+    expect(new Set(afterRows)).toEqual(new Set(stackTwo.nodes.map((node) => node.branchName)))
+    expect(wrapper.find('[data-ui="stacks.restack-preview"]').exists()).toBe(true)
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('names the unmatched commits when the upstream branch was only partly merged', async () => {
+    const stack = diamondStackFixture()
+    const tips = liveTips([stack])
+    const detection = partiallyMergedDetectionFixture()
+    expect(detection.kind).toBe('partiallyMerged')
+    const unmatched = detection.kind === 'partiallyMerged' ? detection.unmatchedBranchCommits.length : 0
+    expect(unmatched).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(detection))
+
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    expect(probes.length).toBeGreaterThan(0)
+
+    const { wrapper } = panel(tips)
+    await flushPromises()
+
+    const banner = wrapper.get('[data-ui="stacks.upstream-merge-banner"]')
+    expect(banner.get('[data-stack-upstream-merge-kind]').attributes('data-stack-upstream-merge-kind')).toBe(detection.kind)
+    expect(banner.get('[data-stack-upstream-merge-kind]').text()).toBe(STACK_COPY.upstreamMergePartialHeading)
+    expect(banner.get(`[data-stack-upstream-merge-child="${probes[0].edge.childBranch}"]`).text())
+      .toBe(STACK_COPY.upstreamMergePartialBody(probes[0].edge.parentBranch, probes[0].upstreamBranch, probes[0].edge.childBranch, unmatched))
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('resumes the merge scan after the banner is dismissed instead of leaving the rest unchecked', async () => {
+    const stack = diamondStackFixture()
+    const tips = liveTips([stack])
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    const bannerIndex = probes.findIndex((probe) => probe.parentTipOid === NODE_B_SHA)
+    expect(probes.length).toBeGreaterThan(2)
+    expect(bannerIndex).toBeGreaterThan(0)
+    expect(bannerIndex).toBeLessThan(probes.length - 1)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
+      ok(parentTipOid === NODE_B_SHA ? mergedDetectionFixture() : { kind: 'notMerged' }))
+
+    const { wrapper } = panel(tips)
+    await flushPromises()
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(bannerIndex + 1)
+    expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(true)
+
+    await wrapper.get('[data-stack-dismiss-upstream-merge]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(false)
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('offers a retry for a failed merge check and re-issues only the probes that never resolved', async () => {
+    const stack = diamondStackFixture()
+    const tips = liveTips([stack])
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    expect(probes.length).toBeGreaterThan(1)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue({ status: 'error' as const, error: { code: 'ipc' as const, message: 'merge probe failed' } })
+
+    const { wrapper } = panel(tips)
+    await flushPromises()
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
+    expect(wrapper.get('[data-stack-upstream-merge-error]').text()).toBe(STACK_COPY.upstreamMergeCheckFailed)
+
+    await wrapper.get('[data-stack-retry-upstream-merge]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length * 2)
+    expect(wrapper.get('[data-stack-upstream-merge-error]').text()).toBe(STACK_COPY.upstreamMergeCheckFailed)
+  })
+
+  it('says when the merge scan did not cover every stack and clears the notice once it does', async () => {
+    const stack = diamondStackFixture()
+    const tips = liveTips([stack])
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    expect(probes.length).toBeGreaterThan(1)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
+
+    const { wrapper, store } = panel(tips)
+    await flushPromises()
+
+    expect(wrapper.find('[data-stack-upstream-merge-incomplete]').exists()).toBe(false)
+    store.stateFor(repoPath).upstreamMergeScanIncomplete = true
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-upstream-merge-incomplete]').text()).toBe(STACK_COPY.upstreamMergeScanIncomplete)
+
+    await wrapper.get('[data-stack-continue-upstream-merge-scan]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-stack-upstream-merge-incomplete]').exists()).toBe(false)
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('lists unfinished and resumable operations separately behind the recovery banner', async () => {
+    const stack = diamondStackFixture()
+    const incomplete = stackOperationFixture({ id: 'op-incomplete', state: { kind: 'running' } })
+    const recoverable = stackOperationFixture({ id: 'op-recoverable', state: { kind: 'planned' } })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([incomplete]))
+    mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([recoverable]))
+
+    const { wrapper } = panel()
+    await flushPromises()
+
+    const recoveryBanner = wrapper.get('[data-ui="stacks.recovery-banner"]')
+    expect(recoveryBanner.get('[data-stack-recovery-count]').text()).toBe(STACK_COPY.recoveryBannerBody(2))
+    await recoveryBanner.get('[data-stack-review-recovery]').trigger('click')
+    await flushPromises()
+
+    const entries = wrapper.findAll('[data-stack-recovery-operation]')
+    expect(entries).toHaveLength(2)
+    expect(entries.map((entry) => entry.attributes('data-stack-recovery-operation'))).toEqual([incomplete.id, recoverable.id])
+    expect(entries[0].text()).toContain(STACK_OPERATION_STATE_LABELS.running)
+    expect(entries[1].text()).toContain(STACK_OPERATION_STATE_LABELS.planned)
+    const recoveries = wrapper.get('[data-ui="stacks.recoveries"]').text()
+    expect(recoveries).toContain(STACK_COPY.recoveryIncompleteHeading)
+    expect(recoveries).toContain(STACK_COPY.recoveryRecoverableHeading)
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('names the foreign tool a stack was imported from', async () => {
+    const imported = diamondStackFixture({
+      provenance: { kind: 'imported', record: { snapshot: graphiteSnapshotFixture(), importedAtUnixMs: 1_788_512_400_000 } },
+    })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([imported]))
+
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-provenance-badge]').text())
+      .toContain(STACK_COPY.provenanceImported(FOREIGN_STACK_TOOL_LABELS.graphite))
+  })
+
+  it('surfaces a stack load failure instead of an empty stack list', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue({
+      status: 'error' as const,
+      error: { code: 'ipc' as const, message: 'repository is locked' } as IpcError,
+    })
+
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-load-error]').text()).toContain('repository is locked')
+    expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
+  })
+})

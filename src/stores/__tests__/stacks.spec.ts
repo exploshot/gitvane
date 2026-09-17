@@ -1,0 +1,636 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ForeignStackDetection, StackForeignStackSource } from '@/composables/useStackPlan'
+import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
+import { STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
+import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
+import {
+  branchTipsFixture,
+  diamondPreviewAllVerdicts,
+  diamondStackFixture,
+  graphiteImportPreviewFixture,
+  graphiteSnapshotFixture,
+  GRAPHITE_TOOL,
+  linearStackFixture,
+  mergedDetectionFixture,
+  NODE_D_SHA,
+  partiallyMergedDetectionFixture,
+  pausedStackOperationFixture,
+  stackEdge,
+  stackNode,
+  stackOperationFixture,
+  stackPause,
+  TRUNK_SHA,
+} from '@/tests/support/stackFixtures'
+import type { IpcError, Stack, StackImportPreview, StackNodePreviewVerdict } from '@/types/generated/bindings'
+
+function chainStackFixture(id: string, seed: number): Stack {
+  const parentOid = seed.toString(16).padStart(40, '0')
+  const childOid = (seed + 1).toString(16).padStart(40, '0')
+  return diamondStackFixture({
+    id,
+    nodes: [stackNode(`gen/${id}/a`, parentOid), stackNode(`gen/${id}/b`, childOid)],
+    edges: [stackEdge(`gen/${id}/a`, 'main', TRUNK_SHA), stackEdge(`gen/${id}/b`, `gen/${id}/a`, parentOid)],
+  })
+}
+
+const mockCommands = vi.hoisted(() => ({
+  listStacksForRepository: vi.fn(),
+  previewStackRestack: vi.fn(),
+  applyStackRestack: vi.fn(),
+  continueStackRestack: vi.fn(),
+  skipStackRestackNode: vi.fn(),
+  abortStackRestack: vi.fn(),
+  listIncompleteStackOperations: vi.fn(),
+  listRecoverableStackOperations: vi.fn(),
+  createStack: vi.fn(),
+  updateStack: vi.fn(),
+  deleteStack: vi.fn(),
+  reconcileStack: vi.fn(),
+  detectStackMerge: vi.fn(),
+  reparentStackOntoMergedUpstream: vi.fn(),
+  resetBranch: vi.fn(),
+  pushBranch: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mockCommands) }
+})
+
+const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+const err = (message: string) => ({ status: 'error' as const, error: { code: 'ipc' as const, message } })
+const refused = (reason: 'restackPreviewStale' | 'stackAlreadyExists') => ({
+  status: 'error' as const,
+  error: { code: 'stack' as const, message: reason, refusal: { kind: 'stack' as const, reason } } as IpcError,
+})
+
+const repoPath = '/qa/gitvane'
+
+function liveTips(stacks: readonly Stack[], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
+  const recorded = Object.fromEntries(stacks.flatMap((stack) => stack.nodes.map((node) => [node.branchName, node.tipOid])))
+  return branchTipsFixture({ ...recorded, ...overrides })
+}
+
+const MUTATING_COMMANDS = [
+  mockCommands.applyStackRestack,
+  mockCommands.continueStackRestack,
+  mockCommands.skipStackRestackNode,
+  mockCommands.abortStackRestack,
+  mockCommands.createStack,
+  mockCommands.updateStack,
+  mockCommands.deleteStack,
+  mockCommands.reconcileStack,
+  mockCommands.reparentStackOntoMergedUpstream,
+  mockCommands.resetBranch,
+  mockCommands.pushBranch,
+]
+
+function mutatingCalls(): number {
+  return MUTATING_COMMANDS.reduce((total, command) => total + command.mock.calls.length, 0)
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
+  mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
+})
+
+describe('useStacksStore', () => {
+  it('loads stacks for a repo and selects the first one', async () => {
+    const stacks = [diamondStackFixture(), linearStackFixture()]
+    expect(new Set(stacks.map((stack) => stack.id)).size).toBe(stacks.length)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(stacks))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledWith(repoPath)
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
+    expect(store.stateFor(repoPath).stacks).toHaveLength(stacks.length)
+    expect(store.selectedStack(repoPath)?.id).toBe(stacks[0].id)
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('surfaces a typed load error without mutating state', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(err('boom'))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+
+    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(store.stateFor(repoPath).loadError?.message).toBe('boom')
+    expect(store.stateFor(repoPath).stacks).toEqual([])
+  })
+
+  it('rejects a malformed stack list instead of storing it', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([{ id: 'broken' }]))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+
+    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(store.stateFor(repoPath).stacks).toEqual([])
+  })
+
+  it('never calls a mutating IPC command before the single restack confirm, then applies exactly once', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(stackOperationFixture()))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const store = useStacksStore()
+
+    expect(await store.previewRestack(repoPath, stack)).toBe(true)
+    expect(store.stateFor(repoPath).preview).toEqual(preview)
+    expect(mutatingCalls()).toBe(0)
+
+    expect(await store.applyRestack(repoPath, stack, preview)).toBe(true)
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+    expect(mutatingCalls()).toBe(1)
+    expect(store.stateFor(repoPath).operation?.id).toBe(stackOperationFixture().id)
+    expect(store.stateFor(repoPath).preview).toBeNull()
+  })
+
+  it('carries every declared verdict through one preview payload', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    const store = useStacksStore()
+
+    await store.previewRestack(repoPath, stack)
+
+    const verdicts = new Set(store.stateFor(repoPath).preview?.nodes.map((node) => node.verdict))
+    const declaredVerdicts = Object.keys(STACK_NODE_VERDICT_LABELS) as StackNodePreviewVerdict[]
+    expect(verdicts.size).toBe(declaredVerdicts.length)
+    declaredVerdicts.forEach((verdict) => { expect(verdicts.has(verdict)).toBe(true) })
+  })
+
+  it('discards a stale preview response when a newer preview was requested', async () => {
+    const stack = diamondStackFixture()
+    const stale = diamondPreviewAllVerdicts()
+    const fresh = diamondPreviewAllVerdicts()
+    fresh.nodes = [fresh.nodes[0]]
+    let releaseStale: ((value: unknown) => void) | undefined
+    mockCommands.previewStackRestack
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseStale = resolve }))
+      .mockResolvedValueOnce(ok(fresh))
+    const store = useStacksStore()
+
+    const stalePromise = store.previewRestack(repoPath, stack)
+    expect(await store.previewRestack(repoPath, stack)).toBe(true)
+    expect(releaseStale).not.toBeNull()
+    releaseStale?.(ok(stale))
+
+    expect(await stalePromise).toBe(false)
+    expect(store.stateFor(repoPath).preview?.nodes).toHaveLength(fresh.nodes.length)
+    expect(fresh.nodes.length).toBeLessThan(stale.nodes.length)
+  })
+
+  it('clears the preview and reports typed copy when the core refuses a stale preview', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(refused('restackPreviewStale'))
+    const store = useStacksStore()
+
+    await store.previewRestack(repoPath, stack)
+    expect(await store.applyRestack(repoPath, stack, preview)).toBe(false)
+
+    const applyError = store.stateFor(repoPath).applyError
+    expect(applyError).not.toBeNull()
+    expect(stackRefusalMessage(applyError as IpcError)).toBe(STACK_REFUSAL_COPY.restackPreviewStale)
+    expect(store.stateFor(repoPath).preview).toBeNull()
+  })
+
+  it('drives continue/skip/abort through the paused operation and refreshes state', async () => {
+    const pause = stackPause('feature/c')
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.continueStackRestack.mockResolvedValue(ok(stackOperationFixture()))
+    mockCommands.skipStackRestackNode.mockResolvedValue(ok(pausedStackOperationFixture([pause])))
+    mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'aborted' } })))
+    const store = useStacksStore()
+
+    await store.continueNode(repoPath, stackOperationFixture().id, pause.branchName)
+    expect(mockCommands.continueStackRestack).toHaveBeenCalledTimes(1)
+
+    await store.skipNode(repoPath, stackOperationFixture().id, pause.branchName)
+    const pauses = store.pausesFor(store.stateFor(repoPath).operation)
+    expect(pauses).toHaveLength(1)
+    expect(pauses[0].conflictedPaths.length).toBeGreaterThan(0)
+
+    await store.abortOperation(repoPath, stackOperationFixture().id)
+    expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
+  })
+
+  it('refuses a second operation step while one is still in flight', async () => {
+    const pause = stackPause('feature/c')
+    let release: ((value: unknown) => void) | undefined
+    mockCommands.continueStackRestack.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    const store = useStacksStore()
+
+    const first = store.continueNode(repoPath, stackOperationFixture().id, pause.branchName)
+    expect(await store.continueNode(repoPath, stackOperationFixture().id, pause.branchName)).toBe(false)
+    expect(release).not.toBeNull()
+    release?.(ok(stackOperationFixture()))
+    expect(await first).toBe(true)
+    expect(mockCommands.continueStackRestack).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the restack preview on a detected upstream merge and never applies on its own', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const probes = stackUpstreamMergeProbes(stack, liveTips([stack]))
+    expect(probes.length).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+
+    const banner = store.stateFor(repoPath).upstreamMergeBanner
+    expect(banner).not.toBeNull()
+    expect(banner?.stackId).toBe(stack.id)
+    expect(banner?.newBaseBranch).toBe(probes[0].upstreamBranch)
+    expect(banner?.edge.childBranch).toBe(probes[0].edge.childBranch)
+    expect(banner?.edge.parentBranch).toBe(probes[0].edge.parentBranch)
+    expect(banner?.edge.parentBranch).not.toBe(banner?.newBaseBranch)
+    expect(banner?.detection.kind).toBe(mergedDetectionFixture().kind)
+    expect(mutatingCalls()).toBe(0)
+
+    expect(await store.openUpstreamMergePreview(repoPath, stack.id)).toBe(true)
+    expect(store.stateFor(repoPath).preview).toEqual(preview)
+    expect(mutatingCalls()).toBe(0)
+
+    store.dismissUpstreamMergeBanner(repoPath)
+    expect(store.stateFor(repoPath).upstreamMergeBanner).toBeNull()
+  })
+
+  it('keeps the partially merged verdict on the banner instead of reporting a full merge', async () => {
+    const stack = diamondStackFixture()
+    const detection = partiallyMergedDetectionFixture()
+    expect(detection.kind).toBe('partiallyMerged')
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(detection))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+
+    const banner = store.stateFor(repoPath).upstreamMergeBanner
+    expect(banner?.detection).toEqual(detection)
+    expect(store.stateFor(repoPath).upstreamMergeError).toBeNull()
+  })
+
+  it('rejects an unmodelled merge verdict instead of raising a banner from it', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'mergedByProvider', mergeKind: 'squash', matched: [] }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+
+    expect(store.stateFor(repoPath).upstreamMergeBanner).toBeNull()
+    expect(store.stateFor(repoPath).upstreamMergeError).not.toBeNull()
+  })
+
+  it('selects the banner stack before previewing it, so the preview matches what the panel renders', async () => {
+    const stackOne = diamondStackFixture()
+    const secondNodeASha = 'd'.repeat(40)
+    const secondNodeBSha = 'e'.repeat(40)
+    const stackTwo = diamondStackFixture({
+      id: 'stack-second',
+      nodes: [stackNode('alt/a', secondNodeASha), stackNode('alt/b', secondNodeBSha)],
+      edges: [stackEdge('alt/a', 'main', TRUNK_SHA), stackEdge('alt/b', 'alt/a', secondNodeASha)],
+    })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stackOne, stackTwo]))
+    mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
+      ok(parentTipOid === secondNodeASha ? mergedDetectionFixture() : { kind: 'notMerged' }))
+    const preview = diamondPreviewAllVerdicts()
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).selectedStackId).toBe(stackOne.id)
+
+    await store.checkUpstreamMerges(repoPath, liveTips([stackOne, stackTwo]))
+
+    const banner = store.stateFor(repoPath).upstreamMergeBanner
+    expect(banner).not.toBeNull()
+    expect(banner?.stackId).toBe(stackTwo.id)
+    expect(banner?.stackId).not.toBe(store.stateFor(repoPath).selectedStackId)
+
+    const bannerStackId = banner?.stackId ?? ''
+    expect(await store.openUpstreamMergePreview(repoPath, bannerStackId)).toBe(true)
+
+    expect(store.stateFor(repoPath).selectedStackId).toBe(stackTwo.id)
+    expect(store.selectedStack(repoPath)?.id).toBe(stackTwo.id)
+    expect(store.stateFor(repoPath).preview).toEqual(preview)
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledWith(repoPath, stackTwo)
+    expect(mockCommands.previewStackRestack).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses to preview a banner stack that is no longer loaded', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+
+    expect(await store.openUpstreamMergePreview(repoPath, 'stack-vanished')).toBe(false)
+    expect(mockCommands.previewStackRestack).not.toHaveBeenCalled()
+  })
+
+  it('caches a resolved upstream-merge probe across repeated checks instead of re-issuing it', async () => {
+    const stack = diamondStackFixture()
+    const probes = stackUpstreamMergeProbes(stack, liveTips([stack]))
+    expect(probes.length).toBeGreaterThan(1)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
+
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
+  })
+
+  it('re-probes every branch whose live tip moved, even though the recorded stack did not change', async () => {
+    const stack = diamondStackFixture()
+    const movedTip = 'f'.repeat(40)
+    const probes = stackUpstreamMergeProbes(stack, liveTips([stack]))
+    const movedProbes = stackUpstreamMergeProbes(stack, liveTips([stack], { 'feature/a': movedTip }))
+      .filter((probe) => probe.parentTipOid === movedTip || probe.upstreamTipOid === movedTip)
+    expect(probes.length).toBeGreaterThan(1)
+    expect(movedProbes.length).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
+
+    await store.checkUpstreamMerges(repoPath, liveTips([stack], { 'feature/a': movedTip }))
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length + movedProbes.length)
+  })
+
+  it('drops the probe cache after a mutation so the next sweep re-checks every branch', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const probes = stackUpstreamMergeProbes(stack, liveTips([stack]))
+    expect(probes.length).toBeGreaterThan(1)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(stackOperationFixture()))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
+
+    expect(await store.applyRestack(repoPath, stack, preview)).toBe(true)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length * 2)
+  })
+
+  it('reports an unfinished fan-out and resumes it on the next sweep instead of stopping silently', async () => {
+    const stackCount = 30
+    const stacks = Array.from({ length: stackCount }, (_, index) => chainStackFixture(`stack-gen-${index}`, index * 2 + 10))
+    const tips = liveTips(stacks)
+    const totalProbes = stacks.reduce((total, candidate) => total + stackUpstreamMergeProbes(candidate, tips).length, 0)
+    expect(totalProbes).toBeGreaterThan(STACK_UPSTREAM_MERGE_SCAN_LIMIT)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(stacks))
+    mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(STACK_UPSTREAM_MERGE_SCAN_LIMIT)
+    expect(mockCommands.detectStackMerge.mock.calls.length).toBeLessThan(totalProbes)
+    expect(store.stateFor(repoPath).upstreamMergeScanIncomplete).toBe(true)
+
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(totalProbes)
+    expect(store.stateFor(repoPath).upstreamMergeScanIncomplete).toBe(false)
+  })
+
+  it('surfaces a failed upstream merge check instead of swallowing it', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(err('merge probe failed'))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, liveTips([stack]))
+
+    expect(store.stateFor(repoPath).upstreamMergeBanner).toBeNull()
+    expect(store.stateFor(repoPath).upstreamMergeError?.message).toBe('merge probe failed')
+  })
+
+  it('retries a failed probe on the next sweep and keeps its error while other probes resolve', async () => {
+    const stack = diamondStackFixture()
+    const tips = liveTips([stack])
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    const failingIndex = probes.findIndex((probe) => probe.edge.childBranch === 'feature/join')
+    expect(probes.length).toBeGreaterThan(1)
+    expect(failingIndex).toBeGreaterThan(-1)
+    expect(failingIndex).toBeLessThan(probes.length - 1)
+    const failingParentTipOid = probes[failingIndex].parentTipOid
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
+      parentTipOid === failingParentTipOid ? err('merge probe failed') : ok({ kind: 'notMerged' }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length)
+    expect(store.stateFor(repoPath).upstreamMergeError?.message).toBe('merge probe failed')
+
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(probes.length + 1)
+    expect(store.stateFor(repoPath).upstreamMergeError?.message).toBe('merge probe failed')
+  })
+
+  it('retries an unresolved probe on the next sweep even while an earlier banner is on screen', async () => {
+    const stackFail = chainStackFixture('stack-fail', 100)
+    const stackMerge = chainStackFixture('stack-merge', 200)
+    const tips = liveTips([stackFail, stackMerge])
+    const probeFail = stackUpstreamMergeProbes(stackFail, tips)[0]
+    const probeMerge = stackUpstreamMergeProbes(stackMerge, tips)[0]
+    expect(probeFail).toBeDefined()
+    expect(probeMerge).toBeDefined()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stackFail, stackMerge]))
+    mockCommands.detectStackMerge.mockImplementation(async (_repoPath: string, parentTipOid: string) =>
+      parentTipOid === probeFail.parentTipOid
+        ? err('merge probe failed')
+        : parentTipOid === probeMerge.parentTipOid
+          ? ok(mergedDetectionFixture())
+          : ok({ kind: 'notMerged' }))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(2)
+    expect(store.stateFor(repoPath).upstreamMergeError?.message).toBe('merge probe failed')
+    const bannerAfterFirstSweep = store.stateFor(repoPath).upstreamMergeBanner
+    expect(bannerAfterFirstSweep?.stackId).toBe(stackMerge.id)
+
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(mockCommands.detectStackMerge).toHaveBeenCalledTimes(3)
+    expect(store.stateFor(repoPath).upstreamMergeError?.message).toBe('merge probe failed')
+    expect(store.stateFor(repoPath).upstreamMergeBanner?.stackId).toBe(stackMerge.id)
+  })
+
+  it('imports a detected foreign stack with no mutating call before confirm, then one createStack per previewed stack', async () => {
+    const preview: StackImportPreview = graphiteImportPreviewFixture()
+    expect(preview.stacks.length).toBeGreaterThan(1)
+    const detection: ForeignStackDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const source: StackForeignStackSource = { detect: vi.fn(async () => detection) }
+    mockCommands.createStack.mockImplementation(async (_repoPath: string, stack: unknown) => ok(stack))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(preview.stacks))
+    const store = useStacksStore()
+
+    await store.detectImportable(repoPath, source)
+    expect(store.stateFor(repoPath).importDetection).toEqual(detection)
+    expect(mutatingCalls()).toBe(0)
+
+    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(true)
+    expect(mockCommands.createStack).toHaveBeenCalledTimes(preview.stacks.length)
+    expect(store.stateFor(repoPath).showHandoffNotice).toBe(true)
+    expect(store.stateFor(repoPath).handoffTool).toBe(GRAPHITE_TOOL)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
+  })
+
+  it('rolls back every stack it created when a later createStack is refused', async () => {
+    const preview = graphiteImportPreviewFixture()
+    expect(preview.stacks.length).toBeGreaterThan(1)
+    mockCommands.createStack
+      .mockResolvedValueOnce(ok(preview.stacks[0]))
+      .mockResolvedValue(refused('stackAlreadyExists'))
+    mockCommands.deleteStack.mockResolvedValue(ok(null))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    const store = useStacksStore()
+
+    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(false)
+
+    expect(mockCommands.deleteStack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.deleteStack).toHaveBeenCalledWith(repoPath, preview.stacks[0].id)
+    expect(store.stateFor(repoPath).importRollback).toBe('rolledBack')
+    expect(store.stateFor(repoPath).showHandoffNotice).toBe(false)
+    const importError = store.stateFor(repoPath).importError
+    expect(stackRefusalMessage(importError as IpcError)).toBe(STACK_REFUSAL_COPY.stackAlreadyExists)
+  })
+
+  it('rolls back stacks it created in strict reverse creation order', async () => {
+    const preview = graphiteImportPreviewFixture({
+      stacks: [
+        linearStackFixture({ id: 'stack-imported-1' }),
+        linearStackFixture({
+          id: 'stack-imported-2',
+          nodes: [stackNode('feature/e', NODE_D_SHA)],
+          edges: [stackEdge('feature/e', 'main', TRUNK_SHA)],
+        }),
+        linearStackFixture({
+          id: 'stack-imported-3',
+          nodes: [stackNode('feature/f', 'f'.repeat(40))],
+          edges: [stackEdge('feature/f', 'main', TRUNK_SHA)],
+        }),
+      ],
+    })
+    expect(preview.stacks.length).toBeGreaterThan(2)
+    mockCommands.createStack
+      .mockResolvedValueOnce(ok(preview.stacks[0]))
+      .mockResolvedValueOnce(ok(preview.stacks[1]))
+      .mockResolvedValue(refused('stackAlreadyExists'))
+    mockCommands.deleteStack.mockResolvedValue(ok(null))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    const store = useStacksStore()
+
+    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(false)
+
+    expect(mockCommands.deleteStack).toHaveBeenCalledTimes(2)
+    expect(mockCommands.deleteStack).toHaveBeenNthCalledWith(1, repoPath, preview.stacks[1].id)
+    expect(mockCommands.deleteStack).toHaveBeenNthCalledWith(2, repoPath, preview.stacks[0].id)
+    expect(store.stateFor(repoPath).importRollback).toBe('rolledBack')
+  })
+
+  it('reports a failed rollback instead of claiming the import was undone', async () => {
+    const preview = graphiteImportPreviewFixture()
+    mockCommands.createStack
+      .mockResolvedValueOnce(ok(preview.stacks[0]))
+      .mockResolvedValue(refused('stackAlreadyExists'))
+    mockCommands.deleteStack.mockResolvedValue(err('delete refused'))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    const store = useStacksStore()
+
+    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(false)
+    expect(store.stateFor(repoPath).importRollback).toBe('rollbackFailed')
+  })
+
+  it('re-offers a dismissed import only when the foreign snapshot digest changed', async () => {
+    const first = graphiteImportPreviewFixture()
+    const changed = graphiteImportPreviewFixture({ snapshot: graphiteSnapshotFixture({ digest: 'digest-graphite-2' }) })
+    expect(changed.snapshot.digest).not.toBe(first.snapshot.digest)
+    const detections: ForeignStackDetection[] = [
+      { kind: 'importable', tool: GRAPHITE_TOOL, preview: first },
+      { kind: 'importable', tool: GRAPHITE_TOOL, preview: first },
+      { kind: 'importable', tool: GRAPHITE_TOOL, preview: changed },
+    ]
+    let index = 0
+    const source: StackForeignStackSource = { detect: vi.fn(async () => detections[index++]) }
+    const store = useStacksStore()
+
+    await store.detectImportable(repoPath, source)
+    store.dismissImportOffer(repoPath)
+    await store.detectImportable(repoPath, source)
+    expect(store.stateFor(repoPath).importReoffered).toBe(false)
+
+    await store.detectImportable(repoPath, source)
+    expect(store.stateFor(repoPath).importReoffered).toBe(true)
+    expect(store.stateFor(repoPath).importDetection).toEqual(detections[2])
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('surfaces a recovery listing failure instead of reporting an empty list', async () => {
+    mockCommands.listIncompleteStackOperations.mockResolvedValue(err('recovery listing failed'))
+    const store = useStacksStore()
+
+    await store.loadRecoveries(repoPath)
+
+    expect(store.stateFor(repoPath).recoveryLoadState).toBe('error')
+    expect(store.stateFor(repoPath).recoveryError?.message).toBe('recovery listing failed')
+    expect(store.stateFor(repoPath).incompleteOperations).toEqual([])
+  })
+
+  it('keeps incomplete and recoverable operations apart', async () => {
+    const incomplete = [pausedStackOperationFixture([stackPause('feature/c')])]
+    const recoverable = [stackOperationFixture({ id: 'operation-recoverable', state: { kind: 'failed', detail: 'crash' } })]
+    expect(incomplete[0].id).not.toBe(recoverable[0].id)
+    mockCommands.listIncompleteStackOperations.mockResolvedValue(ok(incomplete))
+    mockCommands.listRecoverableStackOperations.mockResolvedValue(ok(recoverable))
+    const store = useStacksStore()
+
+    await store.loadRecoveries(repoPath)
+
+    expect(store.stateFor(repoPath).incompleteOperations).toHaveLength(incomplete.length)
+    expect(store.stateFor(repoPath).recoverableOperations).toHaveLength(recoverable.length)
+    expect(store.stateFor(repoPath).recoverableOperations[0].state.kind).toBe('failed')
+  })
+})

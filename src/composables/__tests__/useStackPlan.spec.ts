@@ -1,0 +1,370 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  affectedRefForBranch,
+  computeStackNextSteps,
+  foreignDetectionDigest,
+  groupStackPreviewByVerdict,
+  isStack,
+  isStackEdge,
+  isStackImportPreview,
+  isStackList,
+  isStackMergeDetection,
+  isStackNode,
+  isStackNodePreviewVerdict,
+  isStackOperation,
+  isStackOperationList,
+  isStackPreview,
+  orderStackNodes,
+  stackPreviewHasConflicts,
+  stackPreviewMovingRefCount,
+  stackRefToBranchName,
+  stackUpstreamMergeProbeDigest,
+  stackUpstreamMergeProbes,
+  stackUpstreamMergeUnresolvedEdgeCount,
+  verdictForBranch,
+} from '@/composables/useStackPlan'
+import { STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
+import {
+  branchTipsFixture,
+  diamondPreviewAllVerdicts,
+  diamondStackFixture,
+  graphiteImportPreviewFixture,
+  GRAPHITE_TOOL,
+  linearStackFixture,
+  mergedDetectionFixture,
+  NODE_A_SHA,
+  NODE_B_SHA,
+  NODE_JOIN_SHA,
+  partiallyMergedDetectionFixture,
+  providerBinding,
+  RESTACKED_B_SHA,
+  stackNodePreview,
+  stackOperationFixture,
+  stackPreviewFixture,
+  TRUNK_SHA,
+} from '@/tests/support/stackFixtures'
+
+describe('useStackPlan type guards', () => {
+  it('accepts a well-formed stack and its nodes/edges', () => {
+    const stack = diamondStackFixture()
+    expect(stack.nodes.length).toBeGreaterThan(0)
+    expect(stack.edges.length).toBeGreaterThan(stack.nodes.length - 1)
+    expect(isStack(stack)).toBe(true)
+    expect(stack.nodes.every(isStackNode)).toBe(true)
+    expect(stack.edges.every(isStackEdge)).toBe(true)
+    expect(isStackList([stack, linearStackFixture()])).toBe(true)
+  })
+
+  it('rejects a malformed stack payload rather than trusting it', () => {
+    expect(isStack({ id: 'x' })).toBe(false)
+    expect(isStack(null)).toBe(false)
+    expect(isStackNode({ branchName: 'a' })).toBe(false)
+    expect(isStackEdge({ childBranch: 'a', parentBranch: 'b', forkOid: 'c' })).toBe(false)
+    expect(isStackList([diamondStackFixture(), { id: 'x' }])).toBe(false)
+  })
+
+  it('validates a preview and an operation from untrusted IPC shapes', () => {
+    const preview = diamondPreviewAllVerdicts()
+    expect(isStackPreview(preview)).toBe(true)
+    expect(isStackPreview({ stackId: 'x', affectedRefs: [], nodes: [{ branchName: 'a', verdict: 'not-a-verdict' }] })).toBe(false)
+    expect(isStackPreview({ stackId: 'x', affectedRefs: [{ refName: 'r' }], nodes: [] })).toBe(false)
+    expect(isStackOperation(stackOperationFixture())).toBe(true)
+    expect(isStackOperation({ id: 'x' })).toBe(false)
+    expect(isStackOperationList([stackOperationFixture()])).toBe(true)
+    expect(isStackOperationList([stackOperationFixture(), { id: 'x' }])).toBe(false)
+  })
+
+  it('rejects a stack whose provenance or operation state kind is not a modelled variant', () => {
+    const nativeStack = diamondStackFixture()
+    expect(isStack(nativeStack)).toBe(true)
+    expect(isStack({ ...nativeStack, provenance: { kind: 'unmodelledKind' } })).toBe(false)
+    expect(isStack({ ...nativeStack, provenance: { kind: 'imported', record: { snapshot: { tool: 'unmodelledTool' } } } })).toBe(false)
+    expect(isStackOperation({ ...stackOperationFixture(), state: { kind: 'unmodelledState' } })).toBe(false)
+  })
+
+  it('requires the foreign snapshot on an import preview', () => {
+    const preview = graphiteImportPreviewFixture()
+    expect(isStackImportPreview(preview)).toBe(true)
+    expect(isStackImportPreview({ ...preview, snapshot: undefined })).toBe(false)
+    expect(isStackImportPreview({ ...preview, stacks: [{ id: 'x' }] })).toBe(false)
+  })
+
+  it('accepts exactly the declared verdicts', () => {
+    const declared = Object.keys(STACK_NODE_VERDICT_LABELS)
+    expect(declared.length).toBeGreaterThan(1)
+    declared.forEach((verdict) => { expect(isStackNodePreviewVerdict(verdict)).toBe(true) })
+    expect(isStackNodePreviewVerdict('not-a-verdict')).toBe(false)
+  })
+})
+
+describe('orderStackNodes', () => {
+  it('orders a diamond topologically with the join after both of its parents', () => {
+    const stack = diamondStackFixture()
+    const order = orderStackNodes(stack).map((node) => node.branchName)
+    expect(order).toHaveLength(stack.nodes.length)
+    expect(new Set(order).size).toBe(stack.nodes.length)
+    expect(order.indexOf('feature/a')).toBeLessThan(order.indexOf('feature/b'))
+    expect(order.indexOf('feature/a')).toBeLessThan(order.indexOf('feature/c'))
+    expect(order.indexOf('feature/b')).toBeLessThan(order.indexOf('feature/join'))
+    expect(order.indexOf('feature/c')).toBeLessThan(order.indexOf('feature/join'))
+    expect(order.indexOf('feature/join')).toBeLessThan(order.indexOf('feature/d'))
+  })
+
+  it('gives the join exactly one primary parent and one secondary parent', () => {
+    const stack = diamondStackFixture()
+    const joinEdges = stack.edges.filter((edge) => edge.childBranch === 'feature/join')
+    expect(joinEdges).toHaveLength(2)
+    expect(joinEdges.filter((edge) => edge.primary)).toHaveLength(1)
+    stack.nodes.forEach((node) => {
+      const primaries = stack.edges.filter((edge) => edge.childBranch === node.branchName && edge.primary)
+      expect(primaries).toHaveLength(1)
+    })
+  })
+
+  it('falls back to appending unreached nodes instead of throwing on a cyclic input', () => {
+    const stack = linearStackFixture({
+      nodes: [
+        { branchName: 'x', tipOid: NODE_A_SHA, providerBinding: null },
+        { branchName: 'y', tipOid: NODE_B_SHA, providerBinding: null },
+      ],
+      edges: [
+        { childBranch: 'x', parentBranch: 'y', forkOid: NODE_A_SHA, primary: true },
+        { childBranch: 'y', parentBranch: 'x', forkOid: NODE_B_SHA, primary: true },
+      ],
+    })
+    expect(() => orderStackNodes(stack)).not.toThrow()
+    expect(orderStackNodes(stack).map((node) => node.branchName).sort()).toEqual(['x', 'y'])
+  })
+})
+
+describe('groupStackPreviewByVerdict / verdictForBranch', () => {
+  it('populates every declared verdict from a single diamond preview', () => {
+    const preview = diamondPreviewAllVerdicts()
+    const declared = Object.keys(STACK_NODE_VERDICT_LABELS)
+    const groups = groupStackPreviewByVerdict(preview)
+    expect(Object.keys(groups)).toHaveLength(declared.length)
+    const populated = Object.values(groups).filter((nodes) => nodes.length > 0)
+    expect(populated).toHaveLength(declared.length)
+    expect(groups.unchanged.map((node) => node.branchName)).toContain('feature/a')
+    expect(groups.clean.map((node) => node.branchName)).toContain('feature/b')
+    expect(groups.autoResolved.map((node) => node.branchName)).toContain('feature/c')
+    expect(groups.needsResolution.map((node) => node.branchName)).toContain('feature/join')
+    expect(groups.blockedByUpstreamConflict.map((node) => node.branchName)).toContain('feature/d')
+    expect(verdictForBranch(preview, 'feature/b')).toBe('clean')
+    expect(verdictForBranch(preview, 'unknown-branch')).toBe('unchanged')
+    expect(stackPreviewHasConflicts(preview)).toBe(true)
+  })
+
+  it('drops a node whose verdict is not a declared verdict', () => {
+    const preview = diamondPreviewAllVerdicts()
+    const poisoned = { ...preview, nodes: [...preview.nodes, { branchName: 'feature/x', verdict: 'shipIt' as never }] }
+    const grouped = groupStackPreviewByVerdict(poisoned)
+    const total = Object.values(grouped).reduce((sum, nodes) => sum + nodes.length, 0)
+    expect(poisoned.nodes.length).toBeGreaterThan(preview.nodes.length)
+    expect(total).toBe(preview.nodes.length)
+  })
+
+  it('counts moving refs only where the proposed oid differs from current and is not null', () => {
+    const preview = diamondPreviewAllVerdicts()
+    const count = stackPreviewMovingRefCount(preview)
+    expect(preview.affectedRefs.length).toBeGreaterThan(0)
+    expect(count).toBeGreaterThan(0)
+    expect(count).toBeLessThan(preview.affectedRefs.length)
+    const excluded = preview.affectedRefs.filter((ref) => ref.proposedOid === null || ref.proposedOid === ref.currentOid)
+    expect(excluded.length).toBe(preview.affectedRefs.length - count)
+    expect(excluded.some((ref) => ref.proposedOid === null)).toBe(true)
+    expect(excluded.some((ref) => ref.proposedOid === ref.currentOid)).toBe(true)
+  })
+
+  it('resolves an affected ref back to its branch', () => {
+    const preview = diamondPreviewAllVerdicts()
+    expect(stackRefToBranchName('refs/heads/feature/b')).toBe('feature/b')
+    expect(stackRefToBranchName('feature/b')).toBe('feature/b')
+    expect(affectedRefForBranch(preview, 'feature/b')?.refName).toBe('refs/heads/feature/b')
+    expect(affectedRefForBranch(preview, 'feature/missing')).toBeNull()
+  })
+})
+
+describe('computeStackNextSteps', () => {
+  it('pushes every moved bound node and retargets only along primary edges', () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const boundBranches = stack.nodes.filter((node) => node.providerBinding !== null).map((node) => node.branchName)
+    expect(boundBranches.length).toBeGreaterThan(1)
+
+    const steps = computeStackNextSteps(stack, preview)
+
+    expect(steps.pushBranches).toEqual(['feature/b', 'feature/c', 'feature/join'])
+    expect(steps.retargetBranches).toEqual([
+      { branchName: 'feature/b', targetBranch: 'feature/a' },
+      { branchName: 'feature/join', targetBranch: 'feature/b' },
+    ])
+    const secondaryParents = stack.edges.filter((edge) => !edge.primary).map((edge) => edge.parentBranch)
+    expect(secondaryParents.length).toBeGreaterThan(0)
+    secondaryParents.forEach((parentBranch) => {
+      expect(steps.retargetBranches.some((entry) => entry.targetBranch === parentBranch)).toBe(false)
+    })
+  })
+
+  it('reports no next steps when nothing moved', () => {
+    const stack = diamondStackFixture()
+    const unchanged = stackPreviewFixture(stack.id, stack.nodes.map((node) => stackNodePreview(node.branchName, 'unchanged')))
+    const steps = computeStackNextSteps(stack, unchanged)
+    expect(unchanged.nodes.length).toBeGreaterThan(0)
+    expect(unchanged.affectedRefs).toHaveLength(stack.nodes.length)
+    expect(unchanged.affectedRefs.every((ref) => ref.proposedOid === ref.currentOid)).toBe(true)
+    expect(steps.pushBranches).toHaveLength(0)
+    expect(steps.retargetBranches).toHaveLength(0)
+  })
+
+  it('excludes a bound node blocked by an upstream conflict from push next-steps', () => {
+    const stack = diamondStackFixture({
+      nodes: diamondStackFixture().nodes.map((node) =>
+        node.branchName === 'feature/d' ? { ...node, providerBinding: providerBinding(104, 'feature/join') } : node),
+    })
+    const preview = diamondPreviewAllVerdicts()
+    const blockedNode = preview.nodes.find((node) => node.verdict === 'blockedByUpstreamConflict')
+    expect(blockedNode?.branchName).toBe('feature/d')
+    const boundBlockedNode = stack.nodes.find((node) => node.branchName === blockedNode?.branchName)
+    expect(boundBlockedNode?.providerBinding).not.toBeNull()
+
+    const steps = computeStackNextSteps(stack, preview)
+
+    expect(steps.pushBranches.length).toBeGreaterThan(0)
+    expect(steps.pushBranches).not.toContain('feature/d')
+  })
+})
+
+describe('stackUpstreamMergeProbes', () => {
+  const DIAMOND_PROBE_CHILDREN = ['feature/b', 'feature/c', 'feature/join', 'feature/d']
+
+  it('probes each primary edge whose parent has a primary parent of its own', () => {
+    const stack = diamondStackFixture()
+    const probes = stackUpstreamMergeProbes(stack, branchTipsFixture())
+
+    expect(probes.map((probe) => probe.edge.childBranch)).toEqual(DIAMOND_PROBE_CHILDREN)
+    expect(stack.nodes.length).toBeGreaterThan(probes.length)
+    probes.forEach((probe) => { expect(probe.edge.primary).toBe(true) })
+    const bProbe = probes.find((probe) => probe.edge.childBranch === 'feature/b')
+    expect(bProbe?.upstreamBranch).toBe(stack.trunkBranch)
+    expect(bProbe?.upstreamTipOid).toBe(TRUNK_SHA)
+    const joinProbe = probes.find((probe) => probe.edge.childBranch === 'feature/join')
+    expect(joinProbe?.upstreamBranch).toBe('feature/a')
+    expect(joinProbe?.parentTipOid).toBe(NODE_B_SHA)
+    expect(joinProbe?.upstreamTipOid).toBe(NODE_A_SHA)
+    const descendantProbe = probes.find((probe) => probe.edge.childBranch === 'feature/d')
+    expect(descendantProbe?.parentTipOid).toBe(NODE_JOIN_SHA)
+  })
+
+  it('reads every probed tip from the live branch map, never from the recorded node tip', () => {
+    const stack = diamondStackFixture()
+    const recordedTip = stack.nodes.find((node) => node.branchName === 'feature/b')?.tipOid ?? null
+    expect(recordedTip).toBe(NODE_B_SHA)
+    expect(RESTACKED_B_SHA).not.toBe(recordedTip)
+
+    const probes = stackUpstreamMergeProbes(stack, branchTipsFixture({ 'feature/b': RESTACKED_B_SHA }))
+    const movedAsParent = probes.filter((probe) => probe.edge.parentBranch === 'feature/b')
+    const movedAsUpstream = probes.filter((probe) => probe.upstreamBranch === 'feature/b')
+
+    expect(probes.map((probe) => probe.edge.childBranch)).toEqual(DIAMOND_PROBE_CHILDREN)
+    expect(movedAsParent.length + movedAsUpstream.length).toBeGreaterThan(1)
+    movedAsParent.forEach((probe) => { expect(probe.parentTipOid).toBe(RESTACKED_B_SHA) })
+    movedAsUpstream.forEach((probe) => { expect(probe.upstreamTipOid).toBe(RESTACKED_B_SHA) })
+    expect(probes.every((probe) => probe.parentTipOid !== recordedTip && probe.upstreamTipOid !== recordedTip)).toBe(true)
+  })
+
+  it('skips edges whose branch tips are unknown', () => {
+    const stack = diamondStackFixture()
+    const allTips = branchTipsFixture()
+    const withoutTrunk = branchTipsFixture()
+    withoutTrunk.delete(stack.trunkBranch)
+
+    const withTrunk = stackUpstreamMergeProbes(stack, allTips)
+    const trunkless = stackUpstreamMergeProbes(stack, withoutTrunk)
+
+    expect(withTrunk.length).toBeGreaterThan(trunkless.length)
+    expect(trunkless.length).toBeGreaterThan(0)
+    expect(trunkless.every((probe) => probe.upstreamBranch !== stack.trunkBranch)).toBe(true)
+  })
+
+  it('finds nothing to probe in a single-node stack', () => {
+    const stack = linearStackFixture()
+    expect(stack.nodes).toHaveLength(1)
+    expect(stackUpstreamMergeProbes(stack, branchTipsFixture())).toHaveLength(0)
+  })
+
+  it('falls back to the recorded node tip when a parent branch has no live ref, and still probes past it', () => {
+    const stack = diamondStackFixture()
+    const tipsWithoutDeletedParent = branchTipsFixture()
+    tipsWithoutDeletedParent.delete('feature/a')
+
+    const probes = stackUpstreamMergeProbes(stack, tipsWithoutDeletedParent)
+
+    expect(probes.map((probe) => probe.edge.childBranch)).toEqual(DIAMOND_PROBE_CHILDREN)
+    const bProbe = probes.find((probe) => probe.edge.childBranch === 'feature/b')
+    const cProbe = probes.find((probe) => probe.edge.childBranch === 'feature/c')
+    const joinProbe = probes.find((probe) => probe.edge.childBranch === 'feature/join')
+    expect(bProbe?.parentTipOid).toBe(NODE_A_SHA)
+    expect(cProbe?.parentTipOid).toBe(NODE_A_SHA)
+    expect(joinProbe?.upstreamTipOid).toBe(NODE_A_SHA)
+    expect(stackUpstreamMergeUnresolvedEdgeCount(stack, tipsWithoutDeletedParent)).toBe(0)
+  })
+
+  it('counts an edge as unresolved only when neither the live nor the recorded tip exists', () => {
+    const stack = diamondStackFixture()
+    const withoutTrunk = branchTipsFixture()
+    withoutTrunk.delete(stack.trunkBranch)
+
+    expect(stackUpstreamMergeUnresolvedEdgeCount(stack, branchTipsFixture())).toBe(0)
+    expect(stackUpstreamMergeUnresolvedEdgeCount(stack, withoutTrunk)).toBeGreaterThan(0)
+  })
+})
+
+describe('stackUpstreamMergeProbeDigest', () => {
+  it('changes for every probe whose tips moved and stays stable for the rest', () => {
+    const stack = diamondStackFixture()
+    const before = stackUpstreamMergeProbes(stack, branchTipsFixture())
+    const after = stackUpstreamMergeProbes(stack, branchTipsFixture({ 'feature/a': RESTACKED_B_SHA }))
+
+    expect(before.length).toBe(after.length)
+    expect(before.length).toBeGreaterThan(1)
+    const beforeDigests = before.map(stackUpstreamMergeProbeDigest)
+    const afterDigests = after.map(stackUpstreamMergeProbeDigest)
+    expect(new Set(beforeDigests).size).toBe(before.length)
+    const changed = before
+      .filter((probe, index) => beforeDigests[index] !== afterDigests[index])
+      .map((probe) => probe.edge.childBranch)
+
+    expect(changed).toEqual(['feature/b', 'feature/c', 'feature/join'])
+  })
+})
+
+describe('isStackMergeDetection', () => {
+  it('accepts the modelled verdicts and rejects unmodelled or malformed payloads', () => {
+    const accepted: unknown[] = [{ kind: 'notMerged' }, mergedDetectionFixture(), partiallyMergedDetectionFixture()]
+    const rejected: unknown[] = [
+      null,
+      { kind: 'mergedByProvider', mergeKind: 'squash', matched: [] },
+      { kind: 'merged', mergeKind: 'cherryPick', matched: [] },
+      { kind: 'merged', matched: [] },
+      { kind: 'merged', mergeKind: 'squash', matched: [{ branchCommitOid: NODE_A_SHA }] },
+      { kind: 'partiallyMerged', mergeKind: 'rebase', matched: [] },
+    ]
+
+    expect(accepted.length).toBeGreaterThan(2)
+    expect(rejected.length).toBeGreaterThan(accepted.length)
+    accepted.forEach((value) => { expect(isStackMergeDetection(value)).toBe(true) })
+    rejected.forEach((value) => { expect(isStackMergeDetection(value)).toBe(false) })
+  })
+})
+
+describe('foreignDetectionDigest', () => {
+  it('reads the digest from an importable detection and reports none for a quiet one', () => {
+    const preview = graphiteImportPreviewFixture()
+    expect(foreignDetectionDigest({ kind: 'importable', tool: GRAPHITE_TOOL, preview })).toBe(preview.snapshot.digest)
+    expect(foreignDetectionDigest({ kind: 'nothingImportable', tool: GRAPHITE_TOOL, snapshot: preview.snapshot })).toBe(preview.snapshot.digest)
+    expect(foreignDetectionDigest({ kind: 'none' })).toBeNull()
+    expect(foreignDetectionDigest({ kind: 'busy', tool: GRAPHITE_TOOL, detail: 'rebase in progress' })).toBeNull()
+  })
+})

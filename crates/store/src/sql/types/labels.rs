@@ -134,3 +134,51 @@ labelled_enum!(PullRequestReviewerState {
     Pending => "pending",
     Dismissed => "dismissed",
 });
+
+labelled_enum!(StoredForeignStackTool {
+    GhStack => "gh_stack",
+    Graphite => "graphite",
+    GitButler => "git_butler",
+});
+
+labelled_enum!(StoredStackProvenanceTag {
+    Native => "native",
+    Discovered => "discovered",
+    Imported => "imported",
+});
+
+labelled_enum!(StoredProviderRequestState {
+    Open => "open",
+    Closed => "closed",
+    Merged => "merged",
+    Locked => "locked",
+});
+
+labelled_enum!(StoredStackOperationKind {
+    Restack => "restack",
+    Submit => "submit",
+    Import => "import",
+});
+
+labelled_enum!(StoredStackOperationStateTag {
+    Planned => "planned",
+    Running => "running",
+    Paused => "paused",
+    Completed => "completed",
+    Aborted => "aborted",
+    Failed => "failed",
+});
+
+impl StoredStackOperationStateTag {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Completed | Self::Aborted | Self::Failed)
+    }
+}
+
+labelled_enum!(StoredStackStepState {
+    Pending => "pending",
+    Applied => "applied",
+    Failed => "failed",
+    RolledBack => "rolled_back",
+    Skipped => "skipped",
+});

@@ -1,0 +1,335 @@
+// see NGG-369
+mod sql_support;
+
+use diesel::prelude::*;
+use store::{
+    RecordId, StackOperationRecord, StackOperationStateRecord, StoredStackOperationKind,
+    StoredStackStepState, STACK_OPERATION_RETENTION_LIMIT,
+};
+
+use crate::sql_support::{
+    open_in, scratch, stack, stack_edge, stack_node, stack_operation, stack_operation_id,
+    stack_step, BASE_TIMESTAMP, STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY,
+};
+
+const STACK_ID: &str = "stack-journal";
+
+fn seed_stack(connection: &mut diesel::SqliteConnection) {
+    let record = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("base", "01"), stack_node("feature", "02")],
+        vec![stack_edge("feature", "base", true)],
+    );
+    store::write_stack(connection, &record).expect("stack seeded");
+}
+
+fn operation_with_id(id: RecordId, state: StackOperationStateRecord) -> StackOperationRecord {
+    StackOperationRecord {
+        id,
+        stack_id: STACK_ID.to_string(),
+        repository_identity: STACK_REPOSITORY_IDENTITY.to_string(),
+        kind: StoredStackOperationKind::Restack,
+        state,
+        steps: Vec::new(),
+        created_at_unix_ms: BASE_TIMESTAMP,
+        updated_at_unix_ms: BASE_TIMESTAMP,
+    }
+}
+
+#[test]
+fn beginning_an_operation_journals_its_steps_and_surfaces_it_as_incomplete() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let steps = vec![
+        stack_step(0, "feature", StoredStackStepState::Pending),
+        stack_step(1, "base", StoredStackStepState::Pending),
+    ];
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        steps,
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+
+    let loaded =
+        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+            .expect("operation read")
+            .expect("operation present");
+    assert_eq!(loaded.steps.len(), 2);
+    assert_eq!(loaded.steps[0].ordinal, 0);
+    assert_eq!(loaded.steps[1].ordinal, 1);
+
+    let incomplete =
+        store::list_incomplete_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+            .expect("incomplete listing");
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete[0].id, operation.id);
+}
+
+#[test]
+fn resuming_after_a_simulated_crash_sees_step_progress_and_can_advance_past_a_pause() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let steps = vec![
+        stack_step(0, "feature", StoredStackStepState::Pending),
+        stack_step(1, "base", StoredStackStepState::Pending),
+    ];
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        steps,
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Running,
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("transition to running");
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Applied,
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("first step applied before the crash");
+
+    drop(connection);
+    let mut connection = open_in(directory.path());
+
+    let resumed_candidates =
+        store::list_incomplete_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+            .expect("resume scan");
+    assert_eq!(resumed_candidates.len(), 1);
+    let resumed = &resumed_candidates[0];
+    assert_eq!(resumed.steps[0].state, StoredStackStepState::Applied);
+    assert_eq!(resumed.steps[1].state, StoredStackStepState::Pending);
+
+    let pause = store::StoredStackPause {
+        branch_name: "base".to_string(),
+        worktree_path: "/workspace/ngg".to_string(),
+        conflicted_paths: vec!["src/lib.rs".to_string()],
+        blocked_descendants: Vec::new(),
+    };
+    let paused = store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Paused { pauses: vec![pause] },
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("transition to paused");
+    match paused.state {
+        StackOperationStateRecord::Paused { pauses } => assert_eq!(pauses.len(), 1),
+        other => panic!("expected paused state, got {other:?}"),
+    }
+
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Running,
+        BASE_TIMESTAMP + 3,
+    )
+    .expect("transition back to running past the pause");
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        1,
+        StoredStackStepState::Applied,
+        BASE_TIMESTAMP + 3,
+    )
+    .expect("second step applied after resume");
+    let completed = store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Completed,
+        BASE_TIMESTAMP + 3,
+    )
+    .expect("transition to completed");
+    assert_eq!(completed.state, StackOperationStateRecord::Completed);
+    assert!(store::list_incomplete_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect("resume scan after completion")
+        .is_empty());
+}
+
+#[test]
+fn a_terminal_operation_rejects_a_further_transition_and_a_step_state_update_on_a_real_step() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let steps = vec![stack_step(0, "feature", StoredStackStepState::Applied)];
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Completed,
+        steps,
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+
+    assert!(store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Running,
+        BASE_TIMESTAMP + 1,
+    )
+    .is_err());
+    assert!(store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Pending,
+        BASE_TIMESTAMP + 1,
+    )
+    .is_err());
+}
+
+#[test]
+fn an_unknown_step_ordinal_on_a_non_terminal_operation_is_rejected() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let steps = vec![stack_step(0, "feature", StoredStackStepState::Pending)];
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        steps,
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+
+    assert!(store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        7,
+        StoredStackStepState::Applied,
+        BASE_TIMESTAMP + 1,
+    )
+    .is_err());
+}
+
+#[test]
+fn set_step_state_rejects_a_cross_repository_identity_attempt() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let steps = vec![stack_step(0, "feature", StoredStackStepState::Pending)];
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        steps,
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+
+    assert!(store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_OTHER_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::Applied,
+        BASE_TIMESTAMP + 1,
+    )
+    .is_err());
+
+    let untouched =
+        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+            .expect("owner read")
+            .expect("operation present");
+    assert_eq!(untouched.steps[0].state, StoredStackStepState::Pending);
+}
+
+#[test]
+fn an_operation_is_invisible_from_a_different_repository_identity() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        Vec::new(),
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    assert!(store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+        .expect("owner scoped read")
+        .is_some());
+    assert_eq!(
+        store::list_incomplete_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+            .expect("owner scoped listing")
+            .len(),
+        1
+    );
+
+    assert!(store::find_stack_operation(
+        &mut connection,
+        &operation.id,
+        STACK_OTHER_REPOSITORY_IDENTITY
+    )
+    .expect("scoped read")
+    .is_none());
+    assert!(store::list_incomplete_stack_operations(
+        &mut connection,
+        STACK_OTHER_REPOSITORY_IDENTITY
+    )
+    .expect("scoped listing")
+    .is_empty());
+}
+
+#[test]
+fn retention_pruning_keeps_only_the_newest_terminal_operations_and_never_touches_incomplete_ones() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let extra_terminal = usize::try_from(STACK_OPERATION_RETENTION_LIMIT).expect("limit fits") + 3;
+    for offset in 0..extra_terminal {
+        let id = RecordId::generate().expect("generated operation id");
+        let mut operation = operation_with_id(id, StackOperationStateRecord::Completed);
+        operation.created_at_unix_ms = BASE_TIMESTAMP + offset as i64;
+        operation.updated_at_unix_ms = BASE_TIMESTAMP + offset as i64;
+        store::begin_stack_operation(&mut connection, &operation).expect("terminal op begun");
+    }
+    let incomplete_id = stack_operation_id();
+    let incomplete = operation_with_id(incomplete_id.clone(), StackOperationStateRecord::Running);
+    store::begin_stack_operation(&mut connection, &incomplete).expect("incomplete op begun");
+
+    let retained =
+        store::list_incomplete_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+            .expect("incomplete listing after pruning");
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].id, incomplete_id);
+
+    use store::sql_schema::stack_operation::dsl as operation_dsl;
+    let terminal_count: i64 = operation_dsl::stack_operation
+        .filter(operation_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
+        .filter(operation_dsl::state.eq("completed"))
+        .count()
+        .get_result(&mut connection)
+        .expect("terminal count after automatic pruning");
+    assert_eq!(terminal_count, STACK_OPERATION_RETENTION_LIMIT);
+
+    let pruned = store::prune_stack_operation_retention(&mut connection, STACK_REPOSITORY_IDENTITY)
+        .expect("idempotent prune call");
+    assert_eq!(pruned, 0);
+}

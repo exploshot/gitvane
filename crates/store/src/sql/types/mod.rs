@@ -15,7 +15,9 @@ pub use labels::{
     AnchorState, DiffSide, PullRequestInboxBucket, PullRequestInboxStatus,
     PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
     PullRequestSyncFailure, PullRequestSyncStatus, ReviewDraftState, ReviewDraftVerdict,
-    StoredDeployment, StoredProviderKind, WorktreePresence,
+    StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
+    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
+    StoredStackStepState, WorktreePresence,
 };
 pub use oid::{CommitOid, LONG_OID_LENGTH, SHORT_OID_LENGTH};
 pub use paths::{LocalDirectoryPath, RepoRelativePath, MAX_PATH_BYTES};

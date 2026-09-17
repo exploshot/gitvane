@@ -3,13 +3,18 @@
 use std::path::Path;
 
 use diesel::SqliteConnection;
+use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::{
     open_migrated, sql_database_path, CommitOid, CredentialReference, DiffSide, DraftCommentRecord,
     LocalDirectoryPath, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
     PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftState, ReviewDraftVerdict, SavedPrViewRecord, StoredDeployment, StoredProviderKind,
-    WorktreePresence, WorktreeRecord, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    ReviewDraftState, ReviewDraftVerdict, SavedPrViewRecord, StackEdgeRecord, StackImportRecord,
+    StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
+    StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord, StackRecord,
+    StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredStackOperationKind,
+    StoredStackStepAction, StoredStackStepState, WorktreePresence, WorktreeRecord,
+    RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 use tempfile::TempDir;
 
@@ -291,6 +296,108 @@ pub fn added_names(after: &[String], before: &[String]) -> Vec<String> {
         after.iter().filter(|name| !before.contains(name)).cloned().collect();
     added.sort();
     added
+}
+
+pub const STACK_OPERATION_ID_SEED: &str = "29";
+pub const STACK_REPOSITORY_IDENTITY: &str = "/workspace/ngg";
+pub const STACK_OTHER_REPOSITORY_IDENTITY: &str = "/workspace/other";
+
+pub fn stack_operation_id() -> RecordId {
+    seeded_id(STACK_OPERATION_ID_SEED)
+}
+
+pub fn stack_node(branch_name: &str, oid_seed: &str) -> StackNodeRecord {
+    StackNodeRecord {
+        branch_name: branch_name.to_string(),
+        tip_oid: seeded_oid(oid_seed),
+        provider_binding: None,
+    }
+}
+
+pub fn stack_edge(child_branch: &str, parent_branch: &str, primary: bool) -> StackEdgeRecord {
+    StackEdgeRecord {
+        child_branch: child_branch.to_string(),
+        parent_branch: parent_branch.to_string(),
+        fork_oid: seeded_oid("30"),
+        primary,
+    }
+}
+
+pub fn stack_native_chain_override(
+    fork_branch: &str,
+    native_child_branch: &str,
+) -> StackNativeChainOverrideRecord {
+    StackNativeChainOverrideRecord {
+        fork_branch: fork_branch.to_string(),
+        native_child_branch: native_child_branch.to_string(),
+    }
+}
+
+pub fn stack(
+    id: &str,
+    repository_identity: &str,
+    nodes: Vec<StackNodeRecord>,
+    edges: Vec<StackEdgeRecord>,
+) -> StackRecord {
+    StackRecord {
+        id: id.to_string(),
+        repository_identity: repository_identity.to_string(),
+        trunk_branch: "main".to_string(),
+        schema_version: STACK_SCHEMA_VERSION as i32,
+        provenance: StackProvenanceRecord::Native,
+        nodes,
+        edges,
+        native_chain_overrides: Vec::new(),
+        created_at_unix_ms: BASE_TIMESTAMP,
+        updated_at_unix_ms: BASE_TIMESTAMP,
+    }
+}
+
+pub fn stack_import_record() -> StackImportRecord {
+    StackImportRecord {
+        tool: StoredForeignStackTool::GhStack,
+        location: ".git/gh-stack".to_string(),
+        detected_format: "gh-stack-v1".to_string(),
+        detected_version: "1.2.0".to_string(),
+        digest: "deadbeefcafe".to_string(),
+        imported_at_unix_ms: BASE_TIMESTAMP,
+    }
+}
+
+pub fn stack_step(
+    ordinal: i32,
+    branch_name: &str,
+    state: StoredStackStepState,
+) -> StackOperationStepRecord {
+    StackOperationStepRecord {
+        ordinal,
+        branch_name: branch_name.to_string(),
+        action: StoredStackStepAction::RefUpdate {
+            ref_name: format!("refs/heads/{branch_name}"),
+            expected_oid: seeded_oid("31").as_str().to_string(),
+            new_oid: seeded_oid("32").as_str().to_string(),
+            backup_ref: format!("refs/stack-backup/{branch_name}"),
+        },
+        state,
+    }
+}
+
+pub fn stack_operation(
+    stack_id: &str,
+    repository_identity: &str,
+    state: StackOperationStateRecord,
+    steps: Vec<StackOperationStepRecord>,
+) -> StackOperationRecord {
+    StackOperationRecord {
+        id: stack_operation_id(),
+        stack_id: stack_id.to_string(),
+        repository_identity: repository_identity.to_string(),
+        kind: StoredStackOperationKind::Restack,
+        state,
+        steps,
+        created_at_unix_ms: BASE_TIMESTAMP,
+        updated_at_unix_ms: BASE_TIMESTAMP,
+    }
 }
 
 pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {

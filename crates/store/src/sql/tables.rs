@@ -19,7 +19,15 @@ pub const PR_INBOX_LAST_USED_FILTER_TABLE: &str = "pr_inbox_last_used_filter";
 pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_validator";
 pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
 pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_refresh";
-pub const SQL_TABLE_NAMES: [&str; 19] = [
+pub const STACK_TABLE: &str = "stack";
+pub const STACK_NODE_TABLE: &str = "stack_node";
+pub const STACK_EDGE_TABLE: &str = "stack_edge";
+pub const STACK_PROVIDER_BINDING_TABLE: &str = "stack_provider_binding";
+pub const STACK_IMPORT_TABLE: &str = "stack_import";
+pub const STACK_OPERATION_TABLE: &str = "stack_operation";
+pub const STACK_OPERATION_STEP_TABLE: &str = "stack_operation_step";
+pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
+pub const SQL_TABLE_NAMES: [&str; 27] = [
     REPOSITORY_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,
@@ -39,4 +47,12 @@ pub const SQL_TABLE_NAMES: [&str; 19] = [
     CONDITIONAL_REQUEST_VALIDATOR_TABLE,
     PROVIDER_ACCOUNT_TEAM_TABLE,
     PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
+    STACK_TABLE,
+    STACK_NODE_TABLE,
+    STACK_EDGE_TABLE,
+    STACK_PROVIDER_BINDING_TABLE,
+    STACK_IMPORT_TABLE,
+    STACK_OPERATION_TABLE,
+    STACK_OPERATION_STEP_TABLE,
+    STACK_NATIVE_CHAIN_OVERRIDE_TABLE,
 ];

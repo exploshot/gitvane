@@ -202,6 +202,95 @@ diesel::table! {
 }
 
 diesel::table! {
+    stack (id) {
+        id -> Text,
+        repository_identity -> Text,
+        trunk_branch -> Text,
+        schema_version -> Integer,
+        provenance -> Text,
+        discovered_provider -> Nullable<Text>,
+        created_at -> BigInt,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    stack_edge (stack_id, child_branch, parent_branch) {
+        stack_id -> Text,
+        child_branch -> Text,
+        parent_branch -> Text,
+        fork_oid -> Text,
+        is_primary -> Bool,
+    }
+}
+
+diesel::table! {
+    stack_import (stack_id) {
+        stack_id -> Text,
+        tool -> Text,
+        location -> Text,
+        detected_format -> Text,
+        detected_version -> Text,
+        imported_snapshot_digest -> Text,
+        imported_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    stack_native_chain_override (stack_id, fork_branch) {
+        stack_id -> Text,
+        fork_branch -> Text,
+        native_child_branch -> Text,
+    }
+}
+
+diesel::table! {
+    stack_node (stack_id, branch_name) {
+        stack_id -> Text,
+        branch_name -> Text,
+        tip_oid -> Text,
+    }
+}
+
+diesel::table! {
+    stack_operation (id) {
+        id -> Text,
+        stack_id -> Text,
+        repository_identity -> Text,
+        kind -> Text,
+        state -> Text,
+        paused_json -> Nullable<Text>,
+        failure_detail -> Nullable<Text>,
+        created_at -> BigInt,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    stack_operation_step (operation_id, ordinal) {
+        operation_id -> Text,
+        ordinal -> Integer,
+        branch_name -> Text,
+        action_json -> Text,
+        state -> Text,
+    }
+}
+
+diesel::table! {
+    stack_provider_binding (stack_id, branch_name) {
+        stack_id -> Text,
+        branch_name -> Text,
+        provider -> Text,
+        account_id -> Text,
+        remote_repository_id -> Text,
+        change_request_number -> BigInt,
+        last_seen_head_oid -> Text,
+        target_branch -> Text,
+        state -> Text,
+    }
+}
+
+diesel::table! {
     worktree (id) {
         id -> Text,
         repository_id -> Text,
@@ -229,6 +318,9 @@ diesel::joinable!(review_draft -> repository (local_repository_id));
 diesel::joinable!(review_draft -> worktree (worktree_id));
 diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_account_id));
+diesel::joinable!(stack_import -> stack (stack_id));
+diesel::joinable!(stack_node -> stack (stack_id));
+diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
@@ -250,5 +342,13 @@ diesel::allow_tables_to_appear_in_same_query!(
     saved_pr_inbox_filter,
     saved_pr_view,
     saved_pr_view_preset_seed,
+    stack,
+    stack_edge,
+    stack_import,
+    stack_native_chain_override,
+    stack_node,
+    stack_operation,
+    stack_operation_step,
+    stack_provider_binding,
     worktree,
 );

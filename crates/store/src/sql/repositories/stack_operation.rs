@@ -1,0 +1,303 @@
+use diesel::prelude::*;
+use shared_errors::{Error, Result};
+
+use crate::sql::db_models::{
+    operation_state_to_columns, DbNewStackOperation, DbNewStackOperationStep, DbStackOperation,
+    DbStackOperationStep,
+};
+use crate::sql::error::map_backend_error;
+use crate::sql::limits::{STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_OPERATION_RETENTION_LIMIT};
+use crate::sql::stack_records::{StackOperationRecord, StackOperationStateRecord};
+use crate::sql::tables::{STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE};
+use crate::sql::types::{RecordId, StoredStackOperationStateTag};
+
+const INSERT_OPERATION: &str = "stack_operation_insert";
+const FIND_OPERATION: &str = "stack_operation_find";
+const LIST_INCOMPLETE_OPERATION: &str = "stack_operation_list_incomplete";
+const TRANSITION_OPERATION: &str = "stack_operation_transition_state";
+const STEP_STATE_OPERATION: &str = "stack_operation_step_transition_state";
+const PRUNE_OPERATION: &str = "stack_operation_prune_retention";
+const HAS_INCOMPLETE_OPERATION: &str = "stack_operation_has_incomplete_for_stack";
+const OPERATION_NOT_FOUND: &str = "stack operation was not found for the given scope";
+const OPERATION_ALREADY_TERMINAL: &str = "stack operation state is already terminal";
+const DISALLOWED_TRANSITION: &str = "stack operation transition is not allowed from its state";
+const STEP_NOT_FOUND: &str = "stack operation step was not found";
+const RETENTION_LIMIT_UNREPRESENTABLE: &str = "stack operation retention limit is unrepresentable";
+const OFFSET_UNREPRESENTABLE: &str = "stack operation retention offset is unrepresentable";
+
+const INCOMPLETE_STATES: [StoredStackOperationStateTag; 3] = [
+    StoredStackOperationStateTag::Planned,
+    StoredStackOperationStateTag::Running,
+    StoredStackOperationStateTag::Paused,
+];
+
+const TERMINAL_STATES: [StoredStackOperationStateTag; 3] = [
+    StoredStackOperationStateTag::Completed,
+    StoredStackOperationStateTag::Aborted,
+    StoredStackOperationStateTag::Failed,
+];
+
+fn is_allowed_transition(
+    current: StoredStackOperationStateTag,
+    next: StoredStackOperationStateTag,
+) -> bool {
+    matches!(
+        (current, next),
+        (StoredStackOperationStateTag::Planned, StoredStackOperationStateTag::Running)
+            | (StoredStackOperationStateTag::Planned, StoredStackOperationStateTag::Aborted)
+            | (StoredStackOperationStateTag::Running, StoredStackOperationStateTag::Paused)
+            | (StoredStackOperationStateTag::Running, StoredStackOperationStateTag::Completed)
+            | (StoredStackOperationStateTag::Running, StoredStackOperationStateTag::Aborted)
+            | (StoredStackOperationStateTag::Running, StoredStackOperationStateTag::Failed)
+            | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Running)
+            | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Aborted)
+            | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Failed)
+    )
+}
+
+pub(crate) struct StackOperationRepository;
+
+impl StackOperationRepository {
+    pub(crate) fn insert(conn: &mut SqliteConnection, record: &StackOperationRecord) -> Result<()> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+        use crate::sql::schema::stack_operation_step::dsl as step_dsl;
+
+        record.validated()?;
+        let new_operation = DbNewStackOperation::from_record(record)?;
+        diesel::insert_into(operation_dsl::stack_operation)
+            .values(new_operation)
+            .execute(conn)
+            .map_err(|error| map_backend_error(INSERT_OPERATION, STACK_OPERATION_TABLE, error))?;
+
+        if record.steps.is_empty() {
+            return Ok(());
+        }
+        let step_rows: Result<Vec<DbNewStackOperationStep>> = record
+            .steps
+            .iter()
+            .map(|step| DbNewStackOperationStep::from_record(&record.id, step))
+            .collect();
+        diesel::insert_into(step_dsl::stack_operation_step)
+            .values(step_rows?)
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(INSERT_OPERATION, STACK_OPERATION_STEP_TABLE, error)
+            })?;
+        Ok(())
+    }
+
+    pub(crate) fn find_scoped(
+        conn: &mut SqliteConnection,
+        id: &RecordId,
+        repository_identity: &str,
+    ) -> Result<Option<StackOperationRecord>> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        let row: Option<DbStackOperation> = operation_dsl::stack_operation
+            .find(id)
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .select(DbStackOperation::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(FIND_OPERATION, STACK_OPERATION_TABLE, error))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let steps = Self::steps_for_operation(conn, id)?;
+        Ok(Some(row.into_record(steps)?))
+    }
+
+    fn steps_for_operation(
+        conn: &mut SqliteConnection,
+        operation_id: &RecordId,
+    ) -> Result<Vec<crate::sql::stack_records::StackOperationStepRecord>> {
+        use crate::sql::schema::stack_operation_step::dsl as step_dsl;
+
+        let rows: Vec<DbStackOperationStep> = step_dsl::stack_operation_step
+            .filter(step_dsl::operation_id.eq(operation_id))
+            .select(DbStackOperationStep::as_select())
+            .order(step_dsl::ordinal.asc())
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(FIND_OPERATION, STACK_OPERATION_STEP_TABLE, error)
+            })?;
+        rows.into_iter().map(DbStackOperationStep::into_record).collect()
+    }
+
+    pub(crate) fn list_incomplete_for_repository(
+        conn: &mut SqliteConnection,
+        repository_identity: &str,
+    ) -> Result<Vec<StackOperationRecord>> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        let rows: Vec<DbStackOperation> = operation_dsl::stack_operation
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .filter(operation_dsl::state.eq_any(INCOMPLETE_STATES))
+            .select(DbStackOperation::as_select())
+            .order(operation_dsl::created_at.asc())
+            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT)
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(LIST_INCOMPLETE_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        let mut records = Vec::with_capacity(rows.len());
+        for row in rows {
+            let steps = Self::steps_for_operation(conn, &row.id)?;
+            records.push(row.into_record(steps)?);
+        }
+        Ok(records)
+    }
+
+    pub(crate) fn transition_state(
+        conn: &mut SqliteConnection,
+        id: &RecordId,
+        repository_identity: &str,
+        next_state: &StackOperationStateRecord,
+        updated_at: i64,
+    ) -> Result<StackOperationRecord> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        next_state.validated()?;
+        let current: Option<DbStackOperation> = operation_dsl::stack_operation
+            .find(id)
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .select(DbStackOperation::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(TRANSITION_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        let Some(current) = current else {
+            return Err(Error::Validation { reason: OPERATION_NOT_FOUND.to_string() });
+        };
+        if current.state.is_terminal() {
+            return Err(Error::Validation { reason: OPERATION_ALREADY_TERMINAL.to_string() });
+        }
+        if !is_allowed_transition(current.state, next_state.tag()) {
+            return Err(Error::Validation { reason: DISALLOWED_TRANSITION.to_string() });
+        }
+
+        let (state, paused_json, failure_detail) = operation_state_to_columns(next_state)?;
+        diesel::update(operation_dsl::stack_operation.find(id))
+            .set((
+                operation_dsl::state.eq(state),
+                operation_dsl::paused_json.eq(&paused_json),
+                operation_dsl::failure_detail.eq(&failure_detail),
+                operation_dsl::updated_at.eq(updated_at),
+            ))
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(TRANSITION_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+
+        let steps = Self::steps_for_operation(conn, id)?;
+        let refreshed: DbStackOperation = operation_dsl::stack_operation
+            .find(id)
+            .select(DbStackOperation::as_select())
+            .first(conn)
+            .map_err(|error| {
+                map_backend_error(TRANSITION_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        refreshed.into_record(steps)
+    }
+
+    pub(crate) fn set_step_state(
+        conn: &mut SqliteConnection,
+        operation_id: &RecordId,
+        repository_identity: &str,
+        ordinal: i32,
+        state: crate::sql::types::StoredStackStepState,
+        updated_at: i64,
+    ) -> Result<()> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+        use crate::sql::schema::stack_operation_step::dsl as step_dsl;
+
+        let current: Option<DbStackOperation> = operation_dsl::stack_operation
+            .find(operation_id)
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .select(DbStackOperation::as_select())
+            .first(conn)
+            .optional()
+            .map_err(|error| {
+                map_backend_error(STEP_STATE_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        let Some(current) = current else {
+            return Err(Error::Validation { reason: OPERATION_NOT_FOUND.to_string() });
+        };
+        if current.state.is_terminal() {
+            return Err(Error::Validation { reason: OPERATION_ALREADY_TERMINAL.to_string() });
+        }
+
+        let updated = diesel::update(
+            step_dsl::stack_operation_step
+                .filter(step_dsl::operation_id.eq(operation_id))
+                .filter(step_dsl::ordinal.eq(ordinal)),
+        )
+        .set(step_dsl::state.eq(state))
+        .execute(conn)
+        .map_err(|error| {
+            map_backend_error(STEP_STATE_OPERATION, STACK_OPERATION_STEP_TABLE, error)
+        })?;
+        if updated == 0 {
+            return Err(Error::Validation { reason: STEP_NOT_FOUND.to_string() });
+        }
+
+        diesel::update(operation_dsl::stack_operation.find(operation_id))
+            .set(operation_dsl::updated_at.eq(updated_at))
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(STEP_STATE_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        Ok(())
+    }
+
+    pub(crate) fn prune_retention(
+        conn: &mut SqliteConnection,
+        repository_identity: &str,
+    ) -> Result<usize> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        let retention_limit =
+            usize::try_from(STACK_OPERATION_RETENTION_LIMIT).map_err(|error| {
+                Error::Validation { reason: format!("{RETENTION_LIMIT_UNREPRESENTABLE}: {error}") }
+            })?;
+        let offset = i64::try_from(retention_limit).map_err(|error| Error::Validation {
+            reason: format!("{OFFSET_UNREPRESENTABLE}: {error}"),
+        })?;
+        let stale: Vec<RecordId> = operation_dsl::stack_operation
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .filter(operation_dsl::state.eq_any(TERMINAL_STATES))
+            .order(operation_dsl::updated_at.desc())
+            .select(operation_dsl::id)
+            .offset(offset)
+            .load(conn)
+            .map_err(|error| map_backend_error(PRUNE_OPERATION, STACK_OPERATION_TABLE, error))?;
+        if stale.is_empty() {
+            return Ok(0);
+        }
+        let deleted =
+            diesel::delete(operation_dsl::stack_operation.filter(operation_dsl::id.eq_any(stale)))
+                .execute(conn)
+                .map_err(|error| {
+                    map_backend_error(PRUNE_OPERATION, STACK_OPERATION_TABLE, error)
+                })?;
+        Ok(deleted)
+    }
+
+    pub(crate) fn has_incomplete_for_stack(
+        conn: &mut SqliteConnection,
+        stack_id: &str,
+        repository_identity: &str,
+    ) -> Result<bool> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        diesel::select(diesel::dsl::exists(
+            operation_dsl::stack_operation
+                .filter(operation_dsl::stack_id.eq(stack_id))
+                .filter(operation_dsl::repository_identity.eq(repository_identity))
+                .filter(operation_dsl::state.eq_any(INCOMPLETE_STATES)),
+        ))
+        .get_result(conn)
+        .map_err(|error| map_backend_error(HAS_INCOMPLETE_OPERATION, STACK_OPERATION_TABLE, error))
+    }
+}

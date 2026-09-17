@@ -1,0 +1,436 @@
+use shared_errors::{Error, Result};
+
+use crate::sql::limits::{
+    STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
+    STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES, STACK_MAX_STEPS_PER_OPERATION,
+    STACK_PAUSES_MAX_JSON_BYTES, STACK_STEP_ACTION_MAX_JSON_BYTES,
+};
+use crate::sql::records::MAX_TEXT_FIELD_BYTES;
+use crate::sql::types::{
+    CommitOid, RecordId, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
+    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackStepState,
+};
+
+const EMPTY_FIELD: &str = "field must not be empty";
+const OVERSIZED_FIELD: &str = "field exceeds its stored budget";
+const CONTROL_CHARACTER_FIELD: &str = "field must not contain control characters";
+const TOO_MANY_NODES: &str = "stack node count exceeds limit";
+const TOO_MANY_EDGES: &str = "stack edge count exceeds limit";
+const TOO_MANY_BINDINGS: &str = "stack provider binding count exceeds limit";
+const TOO_MANY_STEPS: &str = "stack operation step count exceeds limit";
+const TOO_MANY_NATIVE_CHAIN_OVERRIDES: &str = "stack native chain override count exceeds limit";
+const DUPLICATE_BRANCH: &str = "stack node branch name is duplicated";
+const UNKNOWN_EDGE_CHILD: &str = "stack edge child branch is not a known node";
+const MULTIPLE_PRIMARY_PARENTS: &str = "stack edge child has more than one primary parent";
+const NO_PRIMARY_PARENT: &str = "stack edge child has no primary parent";
+const SELF_REFERENTIAL_EDGE: &str = "stack edge child and parent must differ";
+const UNKNOWN_NATIVE_CHAIN_OVERRIDE_BRANCH: &str =
+    "stack native chain override branch is not a known node";
+const DUPLICATE_NATIVE_CHAIN_OVERRIDE_FORK: &str =
+    "stack native chain override fork branch is duplicated";
+const SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE: &str =
+    "stack native chain override fork and child must differ";
+const NEGATIVE_TIMESTAMP: &str = "stack timestamp must not be negative";
+const NON_POSITIVE_SCHEMA_VERSION: &str = "stack schema version must be positive";
+const NON_POSITIVE_CHANGE_REQUEST: &str = "change request number must be positive";
+const NON_SEQUENTIAL_ORDINALS: &str = "stack operation step ordinals must be sequential from zero";
+const MALFORMED_STEP_ACTION_JSON: &str = "serialized stack step action json is invalid";
+const OVERSIZED_STEP_ACTION_JSON: &str = "serialized stack step action json exceeds byte limit";
+const MALFORMED_PAUSES_JSON: &str = "serialized stack pause json is invalid";
+const OVERSIZED_PAUSES_JSON: &str = "serialized stack pause json exceeds byte limit";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackProvenanceRecord {
+    Native,
+    Discovered { provider: StoredProviderKind },
+    Imported,
+}
+
+impl StackProvenanceRecord {
+    pub fn discovered_provider(&self) -> Option<StoredProviderKind> {
+        match self {
+            Self::Discovered { provider } => Some(*provider),
+            Self::Native | Self::Imported => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackProviderBindingDetails {
+    pub provider: StoredProviderKind,
+    pub account_id: String,
+    pub remote_repository_id: String,
+    pub change_request_number: i64,
+    pub last_seen_head_oid: CommitOid,
+    pub target_branch: String,
+    pub state: StoredProviderRequestState,
+}
+
+impl StackProviderBindingDetails {
+    pub fn validated(&self) -> Result<()> {
+        validate_text_field(&self.account_id)?;
+        validate_text_field(&self.remote_repository_id)?;
+        validate_text_field(&self.target_branch)?;
+        if self.change_request_number <= 0 {
+            return Err(Error::Validation {
+                reason: format!("{NON_POSITIVE_CHANGE_REQUEST}: {}", self.change_request_number),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackNodeRecord {
+    pub branch_name: String,
+    pub tip_oid: CommitOid,
+    pub provider_binding: Option<StackProviderBindingDetails>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackEdgeRecord {
+    pub child_branch: String,
+    pub parent_branch: String,
+    pub fork_oid: CommitOid,
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackNativeChainOverrideRecord {
+    pub fork_branch: String,
+    pub native_child_branch: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackImportRecord {
+    pub tool: StoredForeignStackTool,
+    pub location: String,
+    pub detected_format: String,
+    pub detected_version: String,
+    pub digest: String,
+    pub imported_at_unix_ms: i64,
+}
+
+impl StackImportRecord {
+    pub fn validated(&self) -> Result<()> {
+        validate_text_field(&self.location)?;
+        validate_text_field(&self.detected_format)?;
+        validate_text_field(&self.detected_version)?;
+        validate_text_field(&self.digest)?;
+        validate_non_negative_timestamp(self.imported_at_unix_ms)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackRecord {
+    pub id: String,
+    pub repository_identity: String,
+    pub trunk_branch: String,
+    pub schema_version: i32,
+    pub provenance: StackProvenanceRecord,
+    pub nodes: Vec<StackNodeRecord>,
+    pub edges: Vec<StackEdgeRecord>,
+    pub native_chain_overrides: Vec<StackNativeChainOverrideRecord>,
+    pub created_at_unix_ms: i64,
+    pub updated_at_unix_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackWithImport {
+    pub stack: StackRecord,
+    pub import: Option<StackImportRecord>,
+}
+
+fn validate_text_field(value: &str) -> Result<()> {
+    if value.is_empty() {
+        return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
+    }
+    if value.len() > MAX_TEXT_FIELD_BYTES {
+        return Err(Error::Validation {
+            reason: format!("{OVERSIZED_FIELD}: {} exceeds {MAX_TEXT_FIELD_BYTES}", value.len()),
+        });
+    }
+    if value.chars().any(char::is_control) {
+        return Err(Error::Validation { reason: CONTROL_CHARACTER_FIELD.to_string() });
+    }
+    Ok(())
+}
+
+fn validate_non_negative_timestamp(value: i64) -> Result<()> {
+    if value < 0 {
+        return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {value}") });
+    }
+    Ok(())
+}
+
+impl StackRecord {
+    pub fn validated(&self) -> Result<()> {
+        validate_text_field(&self.id)?;
+        validate_text_field(&self.repository_identity)?;
+        validate_text_field(&self.trunk_branch)?;
+        if self.schema_version <= 0 {
+            return Err(Error::Validation {
+                reason: format!("{NON_POSITIVE_SCHEMA_VERSION}: {}", self.schema_version),
+            });
+        }
+        validate_non_negative_timestamp(self.created_at_unix_ms)?;
+        validate_non_negative_timestamp(self.updated_at_unix_ms)?;
+        if self.nodes.len() > STACK_MAX_NODES {
+            return Err(Error::Validation {
+                reason: format!("{TOO_MANY_NODES}: {} exceeds {STACK_MAX_NODES}", self.nodes.len()),
+            });
+        }
+        if self.edges.len() > STACK_MAX_EDGES {
+            return Err(Error::Validation {
+                reason: format!("{TOO_MANY_EDGES}: {} exceeds {STACK_MAX_EDGES}", self.edges.len()),
+            });
+        }
+
+        let mut seen_branches = std::collections::HashSet::with_capacity(self.nodes.len());
+        let mut binding_count = 0usize;
+        for node in &self.nodes {
+            validate_text_field(&node.branch_name)?;
+            if !seen_branches.insert(node.branch_name.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!("{DUPLICATE_BRANCH}: {}", node.branch_name),
+                });
+            }
+            if let Some(binding) = &node.provider_binding {
+                binding.validated()?;
+                binding_count += 1;
+            }
+        }
+        if binding_count > STACK_MAX_BINDINGS {
+            return Err(Error::Validation {
+                reason: format!(
+                    "{TOO_MANY_BINDINGS}: {binding_count} exceeds {STACK_MAX_BINDINGS}"
+                ),
+            });
+        }
+
+        let mut primary_parent_seen = std::collections::HashSet::with_capacity(self.edges.len());
+        let mut children_with_edges = std::collections::HashSet::with_capacity(self.edges.len());
+        for edge in &self.edges {
+            validate_text_field(&edge.parent_branch)?;
+            if edge.child_branch == edge.parent_branch {
+                return Err(Error::Validation { reason: SELF_REFERENTIAL_EDGE.to_string() });
+            }
+            if !seen_branches.contains(edge.child_branch.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!("{UNKNOWN_EDGE_CHILD}: {}", edge.child_branch),
+                });
+            }
+            children_with_edges.insert(edge.child_branch.as_str());
+            if edge.primary && !primary_parent_seen.insert(edge.child_branch.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!("{MULTIPLE_PRIMARY_PARENTS}: {}", edge.child_branch),
+                });
+            }
+        }
+        for child in &children_with_edges {
+            if !primary_parent_seen.contains(child) {
+                return Err(Error::Validation { reason: format!("{NO_PRIMARY_PARENT}: {child}") });
+            }
+        }
+
+        if self.native_chain_overrides.len() > STACK_MAX_NATIVE_CHAIN_OVERRIDES {
+            return Err(Error::Validation {
+                reason: format!(
+                    "{TOO_MANY_NATIVE_CHAIN_OVERRIDES}: {} exceeds {STACK_MAX_NATIVE_CHAIN_OVERRIDES}",
+                    self.native_chain_overrides.len()
+                ),
+            });
+        }
+        let mut seen_forks =
+            std::collections::HashSet::with_capacity(self.native_chain_overrides.len());
+        for override_record in &self.native_chain_overrides {
+            validate_text_field(&override_record.fork_branch)?;
+            validate_text_field(&override_record.native_child_branch)?;
+            if override_record.fork_branch == override_record.native_child_branch {
+                return Err(Error::Validation {
+                    reason: SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE.to_string(),
+                });
+            }
+            if !seen_branches.contains(override_record.fork_branch.as_str())
+                || !seen_branches.contains(override_record.native_child_branch.as_str())
+            {
+                return Err(Error::Validation {
+                    reason: format!(
+                        "{UNKNOWN_NATIVE_CHAIN_OVERRIDE_BRANCH}: {}",
+                        override_record.fork_branch
+                    ),
+                });
+            }
+            if !seen_forks.insert(override_record.fork_branch.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!(
+                        "{DUPLICATE_NATIVE_CHAIN_OVERRIDE_FORK}: {}",
+                        override_record.fork_branch
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StoredStackStepAction {
+    RefUpdate { ref_name: String, expected_oid: String, new_oid: String, backup_ref: String },
+    Push { remote_name: String, expected_remote_oid: Option<String>, new_oid: String },
+    RetargetBase { change_request_number: i64, target_branch: String },
+    RecordImport { imported_stack_id: String },
+}
+
+pub(crate) fn serialize_step_action(action: &StoredStackStepAction) -> Result<String> {
+    let serialized = serde_json::to_string(action).map_err(|error| Error::Validation {
+        reason: format!("{MALFORMED_STEP_ACTION_JSON}: {error}"),
+    })?;
+    if serialized.len() > STACK_STEP_ACTION_MAX_JSON_BYTES {
+        return Err(Error::Validation {
+            reason: format!(
+                "{OVERSIZED_STEP_ACTION_JSON}: {} exceeds {STACK_STEP_ACTION_MAX_JSON_BYTES}",
+                serialized.len()
+            ),
+        });
+    }
+    Ok(serialized)
+}
+
+pub(crate) fn deserialize_step_action(raw: &str) -> Result<StoredStackStepAction> {
+    if raw.len() > STACK_STEP_ACTION_MAX_JSON_BYTES {
+        return Err(Error::Validation {
+            reason: format!(
+                "{OVERSIZED_STEP_ACTION_JSON}: {} exceeds {STACK_STEP_ACTION_MAX_JSON_BYTES}",
+                raw.len()
+            ),
+        });
+    }
+    serde_json::from_str(raw).map_err(|error| Error::Validation {
+        reason: format!("{MALFORMED_STEP_ACTION_JSON}: {error}"),
+    })
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct StoredStackPause {
+    pub branch_name: String,
+    pub worktree_path: String,
+    pub conflicted_paths: Vec<String>,
+    pub blocked_descendants: Vec<String>,
+}
+
+pub(crate) fn serialize_pauses(pauses: &[StoredStackPause]) -> Result<String> {
+    let serialized = serde_json::to_string(pauses).map_err(|error| Error::Validation {
+        reason: format!("{MALFORMED_PAUSES_JSON}: {error}"),
+    })?;
+    if serialized.len() > STACK_PAUSES_MAX_JSON_BYTES {
+        return Err(Error::Validation {
+            reason: format!(
+                "{OVERSIZED_PAUSES_JSON}: {} exceeds {STACK_PAUSES_MAX_JSON_BYTES}",
+                serialized.len()
+            ),
+        });
+    }
+    Ok(serialized)
+}
+
+pub(crate) fn deserialize_pauses(raw: &str) -> Result<Vec<StoredStackPause>> {
+    if raw.len() > STACK_PAUSES_MAX_JSON_BYTES {
+        return Err(Error::Validation {
+            reason: format!(
+                "{OVERSIZED_PAUSES_JSON}: {} exceeds {STACK_PAUSES_MAX_JSON_BYTES}",
+                raw.len()
+            ),
+        });
+    }
+    serde_json::from_str(raw)
+        .map_err(|error| Error::Validation { reason: format!("{MALFORMED_PAUSES_JSON}: {error}") })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StackOperationStateRecord {
+    Planned,
+    Running,
+    Paused { pauses: Vec<StoredStackPause> },
+    Completed,
+    Aborted,
+    Failed { detail: String },
+}
+
+impl StackOperationStateRecord {
+    pub fn tag(&self) -> StoredStackOperationStateTag {
+        match self {
+            Self::Planned => StoredStackOperationStateTag::Planned,
+            Self::Running => StoredStackOperationStateTag::Running,
+            Self::Paused { .. } => StoredStackOperationStateTag::Paused,
+            Self::Completed => StoredStackOperationStateTag::Completed,
+            Self::Aborted => StoredStackOperationStateTag::Aborted,
+            Self::Failed { .. } => StoredStackOperationStateTag::Failed,
+        }
+    }
+
+    pub fn validated(&self) -> Result<()> {
+        if let Self::Failed { detail } = self {
+            if detail.is_empty() {
+                return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
+            }
+            if detail.len() > STACK_FAILURE_DETAIL_MAX_BYTES {
+                return Err(Error::Validation {
+                    reason: format!(
+                        "{OVERSIZED_FIELD}: {} exceeds {STACK_FAILURE_DETAIL_MAX_BYTES}",
+                        detail.len()
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackOperationStepRecord {
+    pub ordinal: i32,
+    pub branch_name: String,
+    pub action: StoredStackStepAction,
+    pub state: StoredStackStepState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackOperationRecord {
+    pub id: RecordId,
+    pub stack_id: String,
+    pub repository_identity: String,
+    pub kind: StoredStackOperationKind,
+    pub state: StackOperationStateRecord,
+    pub steps: Vec<StackOperationStepRecord>,
+    pub created_at_unix_ms: i64,
+    pub updated_at_unix_ms: i64,
+}
+
+impl StackOperationRecord {
+    pub fn validated(&self) -> Result<()> {
+        validate_text_field(&self.stack_id)?;
+        validate_text_field(&self.repository_identity)?;
+        validate_non_negative_timestamp(self.created_at_unix_ms)?;
+        validate_non_negative_timestamp(self.updated_at_unix_ms)?;
+        self.state.validated()?;
+        if self.steps.len() > STACK_MAX_STEPS_PER_OPERATION {
+            return Err(Error::Validation {
+                reason: format!(
+                    "{TOO_MANY_STEPS}: {} exceeds {STACK_MAX_STEPS_PER_OPERATION}",
+                    self.steps.len()
+                ),
+            });
+        }
+        for (index, step) in self.steps.iter().enumerate() {
+            validate_text_field(&step.branch_name)?;
+            let expected = i32::try_from(index)
+                .map_err(|_| Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() })?;
+            if step.ordinal != expected {
+                return Err(Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() });
+            }
+        }
+        Ok(())
+    }
+}

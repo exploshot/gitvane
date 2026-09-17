@@ -6,7 +6,9 @@ use store::sql_schema::{
     provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_reviewer,
     pull_request_sync_state, repository, repository_provider_link, review_draft,
-    saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, worktree,
+    saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge,
+    stack_import, stack_native_chain_override, stack_node, stack_operation, stack_operation_step,
+    stack_provider_binding, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -341,6 +343,127 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64)>(&mut connection)
         .expect("provider account team refresh projection");
     assert!(team_refreshes.is_empty());
+    covered += 1;
+
+    let stacks = stack::table
+        .select((
+            stack::id,
+            stack::repository_identity,
+            stack::trunk_branch,
+            stack::schema_version,
+            stack::provenance,
+            stack::discovered_provider,
+            stack::created_at,
+            stack::updated_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, i32, String, Option<String>, i64, i64)>(&mut connection)
+        .expect("stack projection");
+    assert!(stacks.is_empty());
+    covered += 1;
+
+    let stack_nodes = stack_node::table
+        .select((stack_node::stack_id, stack_node::branch_name, stack_node::tip_oid))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String)>(&mut connection)
+        .expect("stack node projection");
+    assert!(stack_nodes.is_empty());
+    covered += 1;
+
+    let stack_edges = stack_edge::table
+        .select((
+            stack_edge::stack_id,
+            stack_edge::child_branch,
+            stack_edge::parent_branch,
+            stack_edge::fork_oid,
+            stack_edge::is_primary,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, bool)>(&mut connection)
+        .expect("stack edge projection");
+    assert!(stack_edges.is_empty());
+    covered += 1;
+
+    let stack_provider_bindings = stack_provider_binding::table
+        .select((
+            stack_provider_binding::stack_id,
+            stack_provider_binding::branch_name,
+            stack_provider_binding::provider,
+            stack_provider_binding::account_id,
+            stack_provider_binding::remote_repository_id,
+            stack_provider_binding::change_request_number,
+            stack_provider_binding::last_seen_head_oid,
+            stack_provider_binding::target_branch,
+            stack_provider_binding::state,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, i64, String, String, String)>(
+            &mut connection,
+        )
+        .expect("stack provider binding projection");
+    assert!(stack_provider_bindings.is_empty());
+    covered += 1;
+
+    let stack_imports = stack_import::table
+        .select((
+            stack_import::stack_id,
+            stack_import::tool,
+            stack_import::location,
+            stack_import::detected_format,
+            stack_import::detected_version,
+            stack_import::imported_snapshot_digest,
+            stack_import::imported_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, String, i64)>(&mut connection)
+        .expect("stack import projection");
+    assert!(stack_imports.is_empty());
+    covered += 1;
+
+    let stack_operations = stack_operation::table
+        .select((
+            stack_operation::id,
+            stack_operation::stack_id,
+            stack_operation::repository_identity,
+            stack_operation::kind,
+            stack_operation::state,
+            stack_operation::paused_json,
+            stack_operation::failure_detail,
+            stack_operation::created_at,
+            stack_operation::updated_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, Option<String>, Option<String>, i64, i64)>(
+            &mut connection,
+        )
+        .expect("stack operation projection");
+    assert!(stack_operations.is_empty());
+    covered += 1;
+
+    let stack_operation_steps = stack_operation_step::table
+        .select((
+            stack_operation_step::operation_id,
+            stack_operation_step::ordinal,
+            stack_operation_step::branch_name,
+            stack_operation_step::action_json,
+            stack_operation_step::state,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i32, String, String, String)>(&mut connection)
+        .expect("stack operation step projection");
+    assert!(stack_operation_steps.is_empty());
+    covered += 1;
+
+    let stack_native_chain_overrides = stack_native_chain_override::table
+        .select((
+            stack_native_chain_override::stack_id,
+            stack_native_chain_override::fork_branch,
+            stack_native_chain_override::native_child_branch,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String)>(&mut connection)
+        .expect("stack native chain override projection");
+    assert!(stack_native_chain_overrides.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

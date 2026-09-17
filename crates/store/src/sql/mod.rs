@@ -17,6 +17,9 @@ mod records;
 mod repositories;
 pub mod schema;
 mod sqlite_catalog;
+pub mod stack;
+pub mod stack_operation;
+mod stack_records;
 mod store;
 mod tables;
 mod types;
@@ -44,7 +47,9 @@ pub use limits::{
     MAX_SERIALIZED_LABELS_JSON_BYTES, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_REPOSITORY_LIST_LIMIT,
     PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_PAGE_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
     REPOSITORY_LIST_LIMIT, REVIEW_DRAFT_LIST_LIMIT, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
-    SAVED_PR_VIEW_LIST_LIMIT, WORKTREE_LIST_LIMIT,
+    SAVED_PR_VIEW_LIST_LIMIT, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT,
+    STACK_MAX_BINDINGS, STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
+    STACK_MAX_STEPS_PER_OPERATION, STACK_OPERATION_RETENTION_LIMIT, WORKTREE_LIST_LIMIT,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use open::{
@@ -99,6 +104,22 @@ pub use records::{
 pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
+pub use stack::{
+    delete_stack, import_stack, list_stacks_for_repository, load_stack, load_stack_with_import,
+    write_stack, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION, WRITE_STACK_OPERATION,
+};
+pub use stack_operation::{
+    begin_stack_operation, find_stack_operation, list_incomplete_stack_operations,
+    prune_stack_operation_retention, set_stack_operation_step_state,
+    transition_stack_operation_state, BEGIN_STACK_OPERATION, PRUNE_STACK_OPERATION_RETENTION,
+    SET_STACK_OPERATION_STEP_STATE, TRANSITION_STACK_OPERATION,
+};
+pub use stack_records::{
+    StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
+    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    StackProvenanceRecord, StackProviderBindingDetails, StackRecord, StackWithImport,
+    StoredStackPause, StoredStackStepAction,
+};
 pub use store::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,
     confirm_review_draft_submission, count_draft_comments,
@@ -128,14 +149,19 @@ pub use tables::{
     PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
     PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_DRAFT_TABLE,
     SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE,
-    SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, WORKTREE_TABLE,
+    SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, STACK_EDGE_TABLE,
+    STACK_IMPORT_TABLE, STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE,
+    STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE, STACK_PROVIDER_BINDING_TABLE, STACK_TABLE,
+    WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestInboxStatus, PullRequestReviewDecision,
     PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncFailure,
     PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
-    StoredDeployment, StoredProviderKind, WorktreePresence, CREDENTIAL_REFERENCE_MAX_BYTES,
+    StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
+    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
+    StoredStackStepState, WorktreePresence, CREDENTIAL_REFERENCE_MAX_BYTES,
     CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH,
     MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES, RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };

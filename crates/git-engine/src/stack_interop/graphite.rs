@@ -81,6 +81,8 @@ const TOO_MANY_PULL_REQUESTS_REASON: &str =
 struct RepoConfig {
     trunk: String,
     trunks: Option<Vec<TrunkEntry>>,
+    #[serde(rename = "lastFetchedPRInfoMs")]
+    _last_fetched_pr_info_ms: Option<u64>,
     #[serde(rename = "lastFetchedFeatureFlagsInMs")]
     _last_fetched_feature_flags_in_ms: Option<u64>,
 }

@@ -1,0 +1,55 @@
+[branches.b0a44369-b402-4a8e-93fb-46a8c732d6cd]
+id = "b0a44369-b402-4a8e-93fb-46a8c732d6cd"
+order = 0
+in_workspace = true
+notes = ""
+ownership = ""
+allow_rebasing = true
+post_commits = false
+tree = "0000000000000000000000000000000000000000"
+created_timestamp_ms = "0"
+updated_timestamp_ms = "0"
+name = ""
+head = "0000000000000000000000000000000000000000"
+
+[[branches.b0a44369-b402-4a8e-93fb-46a8c732d6cd.heads]]
+name = "capture-beta"
+archived = false
+
+[branches.b0a44369-b402-4a8e-93fb-46a8c732d6cd.heads.head]
+CommitId = "574eb8e9850c632a67f2a5f013ce6558d49292e2"
+
+[[branches.b0a44369-b402-4a8e-93fb-46a8c732d6cd.heads]]
+name = "capture-beta-top"
+archived = false
+
+[branches.b0a44369-b402-4a8e-93fb-46a8c732d6cd.heads.head]
+CommitId = "caa424ff9165afaa80b0b6927da951c0060ad4b1"
+
+[branches.8401e5e3-7854-405a-b909-248037e2c831]
+id = "8401e5e3-7854-405a-b909-248037e2c831"
+order = 1
+in_workspace = true
+notes = ""
+ownership = ""
+allow_rebasing = true
+post_commits = false
+tree = "0000000000000000000000000000000000000000"
+created_timestamp_ms = "0"
+updated_timestamp_ms = "0"
+name = ""
+head = "0000000000000000000000000000000000000000"
+
+[[branches.8401e5e3-7854-405a-b909-248037e2c831.heads]]
+name = "capture-alpha"
+archived = false
+
+[branches.8401e5e3-7854-405a-b909-248037e2c831.heads.head]
+CommitId = "574eb8e9850c632a67f2a5f013ce6558d49292e2"
+
+[[branches.8401e5e3-7854-405a-b909-248037e2c831.heads]]
+name = "capture-alpha-top"
+archived = false
+
+[branches.8401e5e3-7854-405a-b909-248037e2c831.heads.head]
+CommitId = "c57772e63a117ce1435710a5174d98360dd9640f"

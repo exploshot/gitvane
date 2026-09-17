@@ -8,7 +8,7 @@ use shared_types::{
     JobId, Stack, StackEdge, StackMergeDetection, StackMergeProviderHint, StackOperation,
     StackOperationId, StackPreview, StackProviderProjection, StackReconciliation,
 };
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{self, GitOperationKind, JobContext};
@@ -45,6 +45,14 @@ const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
 const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projection";
 const STACK_ALREADY_EXISTS: &str = "stack already exists in the local store";
+const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
+
+fn stack_store(window: &tauri::Window) -> Result<Arc<store::SqlStore>, IpcError> {
+    window
+        .try_state::<Arc<store::SqlStore>>()
+        .map(|state| Arc::clone(state.inner()))
+        .ok_or_else(|| Error::Ipc { detail: STACK_STORE_UNAVAILABLE.to_string() }.into())
+}
 
 pub(crate) fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {
     path.to_str()
@@ -720,14 +728,14 @@ pub async fn apply_stack_restack(
     stack: Stack,
     preview: StackPreview,
     job: JobId,
-    store: State<'_, Arc<store::SqlStore>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StackOperation, IpcError> {
+    let store = stack_store(&window)?;
     apply_stack_restack_impl(
         crate::ipc::route(&window, &remote, &windows),
-        store.inner().clone(),
+        store,
         repo_path,
         stack,
         preview,
@@ -743,14 +751,14 @@ pub async fn continue_stack_restack(
     operation_id: String,
     branch_name: String,
     job: JobId,
-    store: State<'_, Arc<store::SqlStore>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StackOperation, IpcError> {
+    let store = stack_store(&window)?;
     continue_stack_restack_impl(
         crate::ipc::route(&window, &remote, &windows),
-        store.inner().clone(),
+        store,
         repo_path,
         operation_id,
         branch_name,
@@ -766,14 +774,14 @@ pub async fn skip_stack_restack_node(
     operation_id: String,
     branch_name: String,
     job: JobId,
-    store: State<'_, Arc<store::SqlStore>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StackOperation, IpcError> {
+    let store = stack_store(&window)?;
     skip_stack_restack_node_impl(
         crate::ipc::route(&window, &remote, &windows),
-        store.inner().clone(),
+        store,
         repo_path,
         operation_id,
         branch_name,

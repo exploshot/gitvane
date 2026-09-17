@@ -80,7 +80,7 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::SchemaVersionUnsupported { .. } => {
                 Self::SchemaVersionUnsupported
             }
-            shared_errors::StackRejection::StackIdEmpty { .. } => Self::StackIdEmpty,
+            shared_errors::StackRejection::StackIdEmpty => Self::StackIdEmpty,
             shared_errors::StackRejection::TooManyNodes { .. } => Self::TooManyNodes,
             shared_errors::StackRejection::TooManyEdges { .. } => Self::TooManyEdges,
             shared_errors::StackRejection::DuplicateBranchName { .. } => Self::DuplicateBranchName,

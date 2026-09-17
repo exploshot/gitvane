@@ -3,12 +3,13 @@ pub mod stack_interop_support;
 
 use std::path::PathBuf;
 
-use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, ORIGIN};
+use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, ORIGIN, TRACKING_REF};
 use git2::Oid;
 use git_engine::{
     confirm_foreign_stack_import, detect_foreign_stack, preview_foreign_stack_import,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
+use sha2::{Digest, Sha256};
 use shared_errors::StackRejection;
 use shared_types::{
     ForeignStackTool, StackImportBindingHint, StackUnimportableItem, StackUnimportableReason,
@@ -36,15 +37,19 @@ const SECOND_STACK_ID: &str = "7a2d4e11-second";
 const SQLITE_WRITE_VERSION_OFFSET: usize = 18;
 const SQLITE_WAL_VERSION: u8 = 2;
 const UNSUPPORTED_USER_VERSION: i64 = 1;
-const UPSTREAM_VIRTUAL_BRANCHES: &str =
-    include_str!("fixtures/stack_interop/git_butler/virtual_branches.rs.txt");
-const UPSTREAM_MIGRATION: &str = include_str!("fixtures/stack_interop/git_butler/migration.rs.txt");
-const UPSTREAM_TABLES_START: &str = "\"CREATE TABLE `vb_state`";
-const UPSTREAM_TABLES_END: &str = "\",\n)";
-const UPSTREAM_MIGRATION_TABLE_START: &str =
-    "\"CREATE TABLE IF NOT EXISTS __diesel_schema_migrations (";
-const UPSTREAM_TABLE_NAMES: [&str; 4] =
-    ["`vb_state`", "`vb_stacks`", "`vb_stack_heads`", "`vb_branch_targets`"];
+const REAL_SCHEMA_SQL: &str = include_str!("fixtures/stack_interop/git_butler/schema.sql");
+const CAPTURED_STATE_SQL: &str =
+    include_str!("fixtures/stack_interop/git_butler/captured_state.sql");
+const FROZEN_STATE_SQL: &str = include_str!("fixtures/stack_interop/git_butler/frozen_state.sql");
+const CAPTURED_GITCONFIG: &str =
+    include_str!("fixtures/stack_interop/git_butler/gitbutler.gitconfig.txt");
+const CAPTURED_VIRTUAL_BRANCHES_TOML: &str =
+    include_str!("fixtures/stack_interop/git_butler/virtual_branches.toml");
+const TOML_HASH_QUERY: &str = "SELECT toml_last_seen_sha256 FROM vb_state";
+const CAPTURED_BRANCH_A: &str = "lane-a";
+const CAPTURED_BRANCH_B: &str = "lane-b";
+const CAPTURED_BRANCH_C2: &str = "lane-c2";
+const TARGET_REF_CONFIG_KEY: &str = "gitbutler.project.targetref";
 const STORAGE_PATH_KEY: &str = "gitbutler.storagePath";
 const HEADS_COLUMNS_FOUND: &str = "vb_stack_heads columns";
 const STACKS_COLUMNS_FOUND: &str = "vb_stacks columns";
@@ -54,7 +59,7 @@ const INSERT_MIGRATION: &str = "INSERT INTO __diesel_schema_migrations (version)
 const INSERT_STATE: &str = "INSERT INTO vb_state (id, default_target_remote_name, \
      default_target_branch_name, default_target_sha) VALUES (1, ?1, ?2, ?3)";
 const INSERT_STACK: &str =
-    "INSERT INTO vb_stacks (id, sort_order, in_workspace) VALUES (?1, ?2, 1)";
+    "INSERT INTO vb_stacks (id, sort_order, in_workspace) VALUES (?1, ?2, ?3)";
 const INSERT_HEAD: &str =
     "INSERT INTO vb_stack_heads (stack_id, position, name, head_sha, pr_number, archived) \
      VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
@@ -64,6 +69,8 @@ const ARCHIVED_PR_NUMBER: i64 = 41;
 const ARCHIVED_FLAG: i64 = 1;
 const UNKNOWN_ARCHIVED_FLAG: i64 = 2;
 const FOREIGN_KEYS_PRAGMA: &str = "foreign_keys";
+const IN_WORKSPACE: i64 = 1;
+const NOT_IN_WORKSPACE: i64 = 0;
 
 type StackHeadRecord = (&'static str, i64, &'static str, Oid, Option<i64>, i64);
 
@@ -79,6 +86,7 @@ struct Fixture<'a> {
     migration: &'a str,
     trunk: &'a str,
     stack_ids: &'a [&'a str],
+    frozen_stack_ids: &'a [&'a str],
     schema_edit: Option<(&'a str, &'a str)>,
     lane_pr_number: Option<i64>,
     archived_flag: i64,
@@ -104,28 +112,15 @@ fn supported<'a>() -> Fixture<'a> {
         migration: REQUIRED_MIGRATION,
         trunk: MAIN_BRANCH,
         stack_ids: &[FIRST_STACK_ID, SECOND_STACK_ID],
+        frozen_stack_ids: &[],
         schema_edit: None,
         lane_pr_number: Some(PR_NUMBER),
         archived_flag: ARCHIVED_FLAG,
     }
 }
 
-fn upstream_schema_sql() -> String {
-    let tables_start = UPSTREAM_VIRTUAL_BRANCHES.find(UPSTREAM_TABLES_START).unwrap() + 1;
-    let tables_end = UPSTREAM_VIRTUAL_BRANCHES[tables_start..].find(UPSTREAM_TABLES_END).unwrap();
-    let tables = &UPSTREAM_VIRTUAL_BRANCHES[tables_start..tables_start + tables_end];
-    for table in UPSTREAM_TABLE_NAMES {
-        assert!(tables.contains(&format!("CREATE TABLE {table}(")), "{table}");
-    }
-    let migration_start = UPSTREAM_MIGRATION.find(UPSTREAM_MIGRATION_TABLE_START).unwrap() + 1;
-    let migration_end = UPSTREAM_MIGRATION[migration_start..].find('"').unwrap();
-    let migration_table = &UPSTREAM_MIGRATION[migration_start..migration_start + migration_end];
-    assert!(migration_table.contains("version VARCHAR(50) PRIMARY KEY NOT NULL"));
-    format!("{migration_table};\n{tables}")
-}
-
 fn edited_schema_sql(edit: Option<(&str, &str)>) -> String {
-    let schema = upstream_schema_sql();
+    let schema = REAL_SCHEMA_SQL.to_string();
     match edit {
         Some((needle, replacement)) => {
             assert_eq!(schema.matches(needle).count(), 1, "{needle}");
@@ -152,8 +147,13 @@ fn write_database(fixture: &BareRemoteFixture, lanes: &Lanes, shape: &Fixture<'_
         .execute(INSERT_STATE, params![ORIGIN, shape.trunk, main_tip(&fixture.local).to_string()])
         .unwrap();
     for (sort_order, stack_id) in shape.stack_ids.iter().enumerate() {
+        let in_workspace =
+            if shape.frozen_stack_ids.contains(stack_id) { NOT_IN_WORKSPACE } else { IN_WORKSPACE };
         connection
-            .execute(INSERT_STACK, params![stack_id, i64::try_from(sort_order).unwrap()])
+            .execute(
+                INSERT_STACK,
+                params![stack_id, i64::try_from(sort_order).unwrap(), in_workspace],
+            )
             .unwrap();
     }
     let heads: [StackHeadRecord; 4] = [
@@ -180,6 +180,40 @@ fn write_database(fixture: &BareRemoteFixture, lanes: &Lanes, shape: &Fixture<'_
     connection.close().unwrap();
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(bytes[SQLITE_WRITE_VERSION_OFFSET], SQLITE_WAL_VERSION);
+}
+
+fn write_real_corpus_database(fixture: &BareRemoteFixture, dump: &str) {
+    std::fs::create_dir_all(git_dir(fixture).join(STORAGE_DIR)).unwrap();
+    let path = database_path(fixture);
+    let _ = std::fs::remove_file(&path);
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch(dump).unwrap();
+    connection.close().unwrap();
+}
+
+fn captured_target_ref() -> &'static str {
+    CAPTURED_GITCONFIG
+        .lines()
+        .find_map(|line| line.strip_prefix(TARGET_REF_CONFIG_KEY)?.strip_prefix(' '))
+        .expect("captured gitbutler.gitconfig.txt fixture missing targetref")
+}
+
+fn captured_toml_sha256(fixture: &BareRemoteFixture) -> String {
+    let connection =
+        Connection::open_with_flags(database_path(fixture), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    connection.query_row(TOML_HASH_QUERY, [], |row| row.get(0)).unwrap()
+}
+
+fn captured_branches(fixture: &BareRemoteFixture) -> (Oid, Oid, Oid) {
+    let target_ref = captured_target_ref();
+    assert_eq!(target_ref, TRACKING_REF);
+    fixture.local.config().unwrap().set_str(TARGET_REF_CONFIG_KEY, target_ref).unwrap();
+    let main = main_tip(&fixture.local);
+    let a = branch_commit(&fixture.local, CAPTURED_BRANCH_A, main);
+    let b = branch_commit(&fixture.local, CAPTURED_BRANCH_B, a);
+    let c2 = branch_commit(&fixture.local, CAPTURED_BRANCH_C2, b);
+    (a, b, c2)
 }
 
 #[test]
@@ -359,4 +393,90 @@ fn non_positive_pull_request_number_and_unknown_archived_flag_are_rejected() {
         write_database(&fixture, &lanes, &shape);
         assert_validation(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
     }
+}
+
+#[test]
+fn frozen_stack_marks_all_its_branches_frozen_without_dropping_heads() {
+    let fixture = BareRemoteFixture::new("interop-butler-frozen-synthetic");
+    let lanes = lanes(&fixture);
+    write_database(
+        &fixture,
+        &lanes,
+        &Fixture { frozen_stack_ids: &[FIRST_STACK_ID], ..supported() },
+    );
+
+    let preview =
+        preview_foreign_stack_import(&request(&fixture, TOOL), &[], PREVIEWED_AT_UNIX_MS).unwrap();
+    assert_eq!(preview.stacks.len(), 2);
+    let mut frozen = preview.frozen_branches.clone();
+    frozen.sort();
+    assert_eq!(frozen, [BRANCH_A.to_string(), BRANCH_B.to_string()]);
+    assert_eq!(node_names(&preview.stacks[0]), [BRANCH_A, BRANCH_B]);
+    assert_eq!(node_names(&preview.stacks[1]), [BRANCH_C]);
+    assert!(preview.unimportable.iter().all(|item| item.branch_name != BRANCH_A));
+}
+
+#[test]
+fn real_gitbutler_capture_imports_the_applied_stack_in_recorded_order() {
+    let fixture = BareRemoteFixture::new("interop-butler-real-applied");
+    let (a, b, _c2) = captured_branches(&fixture);
+    write_real_corpus_database(&fixture, CAPTURED_STATE_SQL);
+    let expected_toml_sha256 =
+        format!("{:x}", Sha256::digest(CAPTURED_VIRTUAL_BRANCHES_TOML.as_bytes()));
+    assert_eq!(captured_toml_sha256(&fixture), expected_toml_sha256);
+    let main = main_tip(&fixture.local);
+
+    let detection = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().unwrap();
+    assert_eq!(detection.format, "but-sqlite");
+    assert_eq!(detection.location, "gitbutler/but.sqlite");
+
+    let preview =
+        preview_foreign_stack_import(&request(&fixture, TOOL), &[], PREVIEWED_AT_UNIX_MS).unwrap();
+    assert!(preview.frozen_branches.is_empty());
+    assert!(preview.unimportable.is_empty());
+    assert!(preview.binding_hints.is_empty());
+    assert_eq!(preview.stacks.len(), 1);
+    assert_eq!(
+        node_names(&preview.stacks[0]),
+        [CAPTURED_BRANCH_A, CAPTURED_BRANCH_B, CAPTURED_BRANCH_C2]
+    );
+    assert_eq!(
+        edge_triples(&preview.stacks[0]),
+        [
+            (CAPTURED_BRANCH_A.to_string(), MAIN_BRANCH.to_string(), main.to_string()),
+            (CAPTURED_BRANCH_B.to_string(), CAPTURED_BRANCH_A.to_string(), a.to_string()),
+            (CAPTURED_BRANCH_C2.to_string(), CAPTURED_BRANCH_B.to_string(), b.to_string()),
+        ]
+    );
+}
+
+#[test]
+fn real_gitbutler_capture_of_an_unapplied_stack_marks_its_branches_frozen() {
+    let fixture = BareRemoteFixture::new("interop-butler-real-frozen");
+    captured_branches(&fixture);
+    write_real_corpus_database(&fixture, FROZEN_STATE_SQL);
+
+    let detection = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().unwrap();
+    assert_eq!(detection.format, "but-sqlite");
+    assert_eq!(detection.location, "gitbutler/but.sqlite");
+
+    let preview =
+        preview_foreign_stack_import(&request(&fixture, TOOL), &[], PREVIEWED_AT_UNIX_MS).unwrap();
+    assert!(preview.unimportable.is_empty());
+    assert!(preview.binding_hints.is_empty());
+    assert_eq!(preview.stacks.len(), 1);
+    assert_eq!(
+        node_names(&preview.stacks[0]),
+        [CAPTURED_BRANCH_A, CAPTURED_BRANCH_B, CAPTURED_BRANCH_C2]
+    );
+    let mut frozen = preview.frozen_branches.clone();
+    frozen.sort();
+    assert_eq!(
+        frozen,
+        [
+            CAPTURED_BRANCH_A.to_string(),
+            CAPTURED_BRANCH_B.to_string(),
+            CAPTURED_BRANCH_C2.to_string(),
+        ]
+    );
 }

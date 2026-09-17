@@ -84,18 +84,23 @@ const MIGRATION_PRESENT_QUERY: &str =
     "SELECT COUNT(*) FROM __diesel_schema_migrations WHERE version = ?1";
 const STATE_QUERY: &str =
     "SELECT default_target_branch_name, default_target_remote_name FROM vb_state LIMIT 2";
-const STACKS_QUERY: &str = "SELECT id FROM vb_stacks ORDER BY sort_order, id LIMIT ?1";
+const STACKS_QUERY: &str =
+    "SELECT id, in_workspace FROM vb_stacks ORDER BY sort_order, id LIMIT ?1";
 const HEADS_QUERY: &str = "SELECT stack_id, name, pr_number, archived FROM vb_stack_heads \
      ORDER BY stack_id, position LIMIT ?1";
 const TARGET_MISSING_REASON: &str = "GitButler metadata records no single default target branch";
 const REMOTE_REF_INVALID_REASON: &str = "GitButler default target remote reference is invalid";
+const TARGET_REF_CONFIG_KEY: &str = "gitbutler.project.targetref";
 const DUPLICATE_STACK_REASON: &str = "GitButler metadata lists the same stack more than once";
 const UNKNOWN_STACK_REASON: &str = "GitButler branch head names a stack that does not exist";
 const ARCHIVED_FLAG_REASON: &str = "GitButler branch head archived flag is neither 0 nor 1";
+const IN_WORKSPACE_FLAG_REASON: &str = "GitButler stack in_workspace flag is neither 0 nor 1";
 const PULL_REQUEST_NUMBER_REASON: &str = "GitButler branch head records a non-positive PR number";
 const TOO_MANY_STACKS_REASON: &str = "GitButler metadata lists more stacks than the import bound";
 const TOO_MANY_BRANCHES_REASON: &str =
     "GitButler metadata lists more branches than the import bound";
+const NOT_IN_WORKSPACE: i64 = 0;
+const IN_WORKSPACE: i64 = 1;
 
 struct ColumnShape(&'static str, &'static str, bool, i64);
 
@@ -110,6 +115,10 @@ struct StackHead {
     archived: bool,
 }
 
+struct StackMeta {
+    frozen: bool,
+}
+
 pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     refuse_relocated_storage(git)?;
     let database_path = git.commondir().join(STORAGE_DIR).join(DATABASE_FILE);
@@ -121,7 +130,10 @@ pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     ensure_idle(&database_path)?;
     let copy = open_database_copy(bytes)?;
     supported_schema(&copy.connection)?;
-    let target = default_target(&copy.connection)?;
+    let target = match default_target_from_config(git)? {
+        Some(target) => target,
+        None => default_target(&copy.connection)?,
+    };
     let (stacks, skipped) = stacks(&copy.connection, &target)?;
     Ok(Some(ForeignRead {
         detection: ForeignStackDetection {
@@ -195,6 +207,33 @@ fn column_matches(column: &TableColumn, shape: &ColumnShape) -> bool {
         && column.primary_key_position == *primary_key_position
 }
 
+fn default_target_from_config(git: &Repository) -> Result<Option<DefaultTarget>, Error> {
+    let config = git.config().map_err(|err| git_err(OPERATION, err))?;
+    let target_ref = match config.get_entry(TARGET_REF_CONFIG_KEY) {
+        Ok(entry) => match entry.value() {
+            Some(value) => bounded_text(value.to_string())?,
+            None => {
+                return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() })
+            }
+        },
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    if !git2::Reference::is_valid_name(&target_ref) {
+        return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
+    }
+    let Some(remainder) = target_ref.strip_prefix(REMOTE_REF_PREFIX) else {
+        return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
+    };
+    let Some((_remote, branch)) = remainder.split_once('/') else {
+        return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
+    };
+    if branch.is_empty() {
+        return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
+    }
+    Ok(Some(DefaultTarget { branch: branch.to_string(), fallback_ref: Some(target_ref) }))
+}
+
 fn default_target(connection: &Connection) -> Result<DefaultTarget, Error> {
     let mut statement = connection.prepare(STATE_QUERY).map_err(sqlite_err)?;
     let rows = statement
@@ -231,18 +270,23 @@ fn stacks(
 ) -> Result<(Vec<ForeignStack>, Vec<StackUnimportableItem>), Error> {
     let stack_limit = row_limit(FOREIGN_STACK_MAX_STACKS, TOO_MANY_STACKS_REASON)?;
     let mut statement = connection.prepare(STACKS_QUERY).map_err(sqlite_err)?;
-    let rows =
-        statement.query_map([stack_limit], |row| row.get::<_, String>(0)).map_err(sqlite_err)?;
+    let rows = statement
+        .query_map([stack_limit], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(sqlite_err)?;
     let mut stack_order: Vec<String> = Vec::new();
+    let mut stack_meta: BTreeMap<String, StackMeta> = BTreeMap::new();
     let mut heads_by_stack: BTreeMap<String, Vec<StackHead>> = BTreeMap::new();
     for row in rows {
-        let stack_id = bounded_text(row.map_err(sqlite_err)?)?;
+        let (stack_id, in_workspace) = row.map_err(sqlite_err)?;
+        let stack_id = bounded_text(stack_id)?;
         bounded_row_count(
             stack_order.len().saturating_add(1),
             FOREIGN_STACK_MAX_STACKS,
             TOO_MANY_STACKS_REASON,
         )?;
         heads_by_stack.insert(stack_id.clone(), Vec::new());
+        stack_meta
+            .insert(stack_id.clone(), StackMeta { frozen: !in_workspace_flag(in_workspace)? });
         stack_order.push(stack_id);
     }
     let head_limit = row_limit(FOREIGN_STACK_MAX_BRANCHES, TOO_MANY_BRANCHES_REASON)?;
@@ -277,6 +321,9 @@ fn stacks(
         let Some(heads) = heads_by_stack.remove(stack_id) else {
             return Err(Error::Validation { reason: DUPLICATE_STACK_REASON.to_string() });
         };
+        let Some(meta) = stack_meta.remove(stack_id) else {
+            return Err(Error::Validation { reason: DUPLICATE_STACK_REASON.to_string() });
+        };
         let mut parent = target.branch.clone();
         let mut branches = Vec::with_capacity(heads.len());
         for head in heads {
@@ -292,7 +339,7 @@ fn stacks(
                 name: head.name,
                 fork: ForeignFork::MergeBase,
                 change_request_numbers: head.change_request_number.into_iter().collect(),
-                frozen: false,
+                frozen: meta.frozen,
             });
         }
         stacks.push(ForeignStack {
@@ -316,6 +363,14 @@ fn archived_flag(archived: i64) -> Result<bool, Error> {
         NOT_ARCHIVED => Ok(false),
         ARCHIVED => Ok(true),
         _ => Err(Error::Validation { reason: ARCHIVED_FLAG_REASON.to_string() }),
+    }
+}
+
+fn in_workspace_flag(in_workspace: i64) -> Result<bool, Error> {
+    match in_workspace {
+        NOT_IN_WORKSPACE => Ok(false),
+        IN_WORKSPACE => Ok(true),
+        _ => Err(Error::Validation { reason: IN_WORKSPACE_FLAG_REASON.to_string() }),
     }
 }
 

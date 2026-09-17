@@ -1,0 +1,767 @@
+// see NGG-374: typed IPC commands and background jobs for stack operations.
+mod common;
+
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use git_engine::{StackRepository, STACK_ANCESTRY_MAX_COMMITS};
+use ngg::error::refusal::{IpcRefusal, IpcStackRefusal};
+use ngg::error::IpcErrorCode;
+use shared_types::{
+    JobCancelRequest, JobCancellationReason, JobId, Stack, StackEdge, StackId, StackMergeDetection,
+    StackMergeKind, StackMergeProviderHint, StackNodeOutcome, StackOperationState,
+};
+
+const TEST_IDENTITY: &str = "ngg-374-test-identity";
+const TRUNK_BRANCH: &str = "main";
+const TRUNK_FILE: &str = "trunk.txt";
+const BRANCH_A: &str = "stack/a";
+const BRANCH_B: &str = "stack/b";
+
+fn git(path: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn write_file(path: &Path, name: &str, content: &str) {
+    std::fs::write(path.join(name), content).unwrap();
+}
+
+fn commit_all(path: &Path, message: &str) {
+    git(path, &["add", "-A"]);
+    git(path, &["commit", "-m", message]);
+}
+
+fn init_repo_with_trunk_file(path: &Path) {
+    git(path, &["init", "-b", TRUNK_BRANCH]);
+    git(path, &["config", "user.name", "Test"]);
+    git(path, &["config", "user.email", "test@example.test"]);
+    write_file(path, TRUNK_FILE, "line\n");
+    commit_all(path, "trunk init");
+}
+
+fn discover_stack(path: &Path) -> Stack {
+    let repo_path = path.to_str().unwrap();
+    let identity_path = git_engine::repository_identity(repo_path).unwrap();
+    let repository_identity = identity_path.to_str().unwrap();
+    let repository = StackRepository::open(repo_path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let discovery = repository.discover_local_stacks(repository_identity, TRUNK_BRANCH).unwrap();
+    assert!(discovery.rejected.is_empty());
+    assert_eq!(discovery.stacks.len(), 1);
+    let stack = discovery.stacks.into_iter().next().unwrap().stack().clone();
+    assert!(!stack.nodes.is_empty());
+    stack
+}
+
+fn build_linear_two_node_stack(path: &Path) -> Stack {
+    init_repo_with_trunk_file(path);
+    git(path, &["checkout", "-b", BRANCH_A]);
+    write_file(path, "a.txt", "a\n");
+    commit_all(path, "a commit");
+    git(path, &["checkout", "-b", BRANCH_B]);
+    write_file(path, "b.txt", "b\n");
+    commit_all(path, "b commit");
+    git(path, &["checkout", TRUNK_BRANCH]);
+    discover_stack(path)
+}
+
+fn build_conflicting_two_node_stack(path: &Path) -> Stack {
+    init_repo_with_trunk_file(path);
+    git(path, &["checkout", "-b", BRANCH_A]);
+    write_file(path, "a.txt", "a\n");
+    commit_all(path, "a commit");
+    git(path, &["checkout", "-b", BRANCH_B]);
+    write_file(path, TRUNK_FILE, "branch edit\n");
+    commit_all(path, "b edits the trunk file");
+    git(path, &["checkout", TRUNK_BRANCH]);
+    discover_stack(path)
+}
+
+fn advance_trunk(path: &Path, content: &str, message: &str) {
+    git(path, &["checkout", TRUNK_BRANCH]);
+    write_file(path, TRUNK_FILE, content);
+    commit_all(path, message);
+}
+
+fn move_branch_forward(path: &Path, branch: &str) {
+    git(path, &["checkout", branch]);
+    write_file(path, "later.txt", "later\n");
+    commit_all(path, "branch moves further");
+    git(path, &["checkout", TRUNK_BRANCH]);
+}
+
+fn enroll(path: &Path) {
+    common::initialize_desktop_workers();
+    let identity = ngg::ipc::dispatch::repository_identity_from_directory(path).unwrap();
+    ngg::ipc::dispatch::grant_repository_identity(
+        identity,
+        path,
+        ngg::ipc::dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
+}
+
+fn job(sequence: u32) -> JobId {
+    JobId { query_key: "ngg-374-stack-commands".to_string(), sequence }
+}
+
+async fn sql_store_fixture(directory: &Path) -> Arc<store::SqlStore> {
+    Arc::new(store::open_app_sql_store(directory).unwrap())
+}
+
+#[tokio::test]
+async fn unscoped_repository_paths_are_rejected_before_any_git_or_store_access() {
+    common::initialize_desktop_workers();
+    let placeholder = Stack {
+        id: shared_types::StackId::new("placeholder".to_string()),
+        repository_identity: TEST_IDENTITY.to_string(),
+        trunk_branch: TRUNK_BRANCH.to_string(),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: shared_types::StackProvenance::Native {},
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        native_chain_overrides: Vec::new(),
+    };
+
+    let invalid_uri =
+        ngg::stack_commands::preview_stack_restack_impl(String::new(), placeholder.clone())
+            .await
+            .unwrap_err();
+    assert!(matches!(invalid_uri.code, IpcErrorCode::RepositoryUriInvalid));
+
+    let directory = tempfile::tempdir().unwrap();
+    git(directory.path(), &["init", "-b", TRUNK_BRANCH]);
+    let not_granted = ngg::stack_commands::preview_stack_restack_impl(
+        directory.path().to_str().unwrap().to_string(),
+        placeholder,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(not_granted.code, IpcErrorCode::Repo));
+}
+
+#[tokio::test]
+async fn apply_stack_restack_rejects_a_stale_preview_without_writing_a_journal_entry() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves");
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    move_branch_forward(path, BRANCH_B);
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let error = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack,
+        preview,
+        job(1),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error.code, IpcErrorCode::Stack));
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ExpectedTipMismatch })
+    );
+
+    let incomplete = ngg::stack_commands::list_incomplete_stack_operations_impl(&store, repo_path)
+        .await
+        .unwrap();
+    assert!(incomplete.is_empty());
+}
+
+#[tokio::test]
+async fn a_conflicted_apply_pauses_into_a_resumable_journal_that_survives_a_store_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_conflicting_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves conflictingly");
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack,
+        preview,
+        job(2),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Paused { .. }));
+
+    let incomplete =
+        ngg::stack_commands::list_incomplete_stack_operations_impl(&store, repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete[0].id, operation.id);
+
+    drop(store);
+    let restarted = sql_store_fixture(store_directory.path()).await;
+    let recovered =
+        ngg::stack_commands::list_incomplete_stack_operations_impl(&restarted, repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].id, operation.id);
+    assert!(matches!(recovered[0].state, StackOperationState::Paused { .. }));
+
+    let fetched = ngg::stack_commands::get_stack_operation_impl(
+        &restarted,
+        repo_path,
+        operation.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched.id, operation.id);
+}
+
+#[tokio::test]
+async fn cancellation_racing_a_clean_apply_returns_cancelled_without_an_incomplete_operation() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let job_id = job(3);
+    let mut apply = tokio::spawn(ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack,
+        preview,
+        job_id.clone(),
+    ));
+    let cancel_request =
+        JobCancelRequest { job: job_id, reason: JobCancellationReason::RequestedByUser };
+
+    let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let _ = ngg::ipc::dispatch::cancel_job(&cancel_request);
+            tokio::select! {
+                result = &mut apply => break result,
+                _ = tokio::time::sleep(Duration::from_micros(50)) => {}
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    let error = outcome.unwrap_err();
+    assert!(matches!(error.code, IpcErrorCode::JobCancelled));
+
+    let incomplete = ngg::stack_commands::list_incomplete_stack_operations_impl(&store, repo_path)
+        .await
+        .unwrap();
+    assert!(incomplete.is_empty());
+}
+
+#[tokio::test]
+async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_conflicting_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves conflictingly");
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack,
+        preview,
+        job(4),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Paused { .. }));
+
+    let record_id = store::RecordId::parse(operation.id.as_str()).unwrap();
+    let repository_identity = git_engine::repository_identity(path.to_str().unwrap())
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let updated_at =
+        i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    store
+        .transition_stack_operation_state(
+            record_id,
+            repository_identity,
+            store::StackOperationStateRecord::Failed { detail: "synthetic failure".to_string() },
+            updated_at,
+        )
+        .await
+        .unwrap();
+
+    let incomplete =
+        ngg::stack_commands::list_incomplete_stack_operations_impl(&store, repo_path.clone())
+            .await
+            .unwrap();
+    assert!(incomplete.iter().all(|entry| entry.id != operation.id));
+
+    let recoverable =
+        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path)
+            .await
+            .unwrap();
+    assert_eq!(recoverable.len(), 1);
+    assert_eq!(recoverable[0].id, operation.id);
+    assert!(matches!(recoverable[0].state, StackOperationState::Failed { .. }));
+}
+
+#[tokio::test]
+async fn create_stack_persists_a_new_stack_and_rejects_recreation() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let created =
+        ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+            .await
+            .unwrap();
+    assert_eq!(created.id, stack.id);
+
+    let fetched = ngg::stack_commands::get_stack_impl(
+        &store,
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched.id, stack.id);
+
+    let duplicate =
+        ngg::stack_commands::create_stack_impl(store, repo_path, stack).await.unwrap_err();
+    assert!(matches!(duplicate.code, IpcErrorCode::Validation));
+}
+
+#[tokio::test]
+async fn update_stack_persists_changes_and_rejects_an_unknown_stack_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let mut stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let before = store
+        .load_stack(stack.id.as_str().to_string(), stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    move_branch_forward(path, BRANCH_B);
+    stack.nodes.iter_mut().find(|node| node.branch_name == BRANCH_B).unwrap().tip_oid =
+        git(path, &["rev-parse", BRANCH_B]);
+    let updated =
+        ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+            .await
+            .unwrap();
+    assert_eq!(updated, stack);
+    let fetched = ngg::stack_commands::get_stack_impl(
+        &store,
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched, stack);
+    let after = store
+        .load_stack(stack.id.as_str().to_string(), stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.created_at_unix_ms, before.created_at_unix_ms);
+
+    let mut unknown = stack;
+    unknown.id = StackId::new("ngg-374-unknown-stack".to_string());
+    let missing =
+        ngg::stack_commands::update_stack_impl(store, repo_path, unknown).await.unwrap_err();
+    assert!(matches!(missing.code, IpcErrorCode::NotFound));
+}
+
+#[tokio::test]
+async fn delete_stack_removes_a_persisted_stack_and_rejects_an_unknown_stack_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    ngg::stack_commands::delete_stack_impl(
+        store.clone(),
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
+
+    let missing = ngg::stack_commands::get_stack_impl(
+        &store,
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(missing.code, IpcErrorCode::NotFound));
+
+    let redelete =
+        ngg::stack_commands::delete_stack_impl(store, repo_path, stack.id.as_str().to_string())
+            .await
+            .unwrap_err();
+    assert!(matches!(redelete.code, IpcErrorCode::NotFound));
+}
+
+#[tokio::test]
+async fn reconcile_stack_reports_in_sync_tips_and_rejects_a_repository_identity_mismatch() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    let reconciliations =
+        ngg::stack_commands::reconcile_stack_impl(repo_path.clone(), stack.clone()).await.unwrap();
+    assert_eq!(reconciliations.len(), stack.nodes.len());
+    assert!(reconciliations
+        .iter()
+        .all(|reconciliation| matches!(reconciliation.outcome, StackNodeOutcome::InSync)));
+
+    let mut mismatched = stack;
+    mismatched.repository_identity = TEST_IDENTITY.to_string();
+    let error = ngg::stack_commands::reconcile_stack_impl(repo_path, mismatched).await.unwrap_err();
+    assert!(matches!(error.code, IpcErrorCode::Validation));
+}
+
+#[tokio::test]
+async fn get_stack_provider_projection_projects_the_stack_and_rejects_a_repository_identity_mismatch(
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    let projection =
+        ngg::stack_commands::get_stack_provider_projection_impl(repo_path.clone(), stack.clone())
+            .await
+            .unwrap();
+    assert_eq!(projection.stack_id, stack.id);
+
+    let mut mismatched = stack;
+    mismatched.repository_identity = TEST_IDENTITY.to_string();
+    let error = ngg::stack_commands::get_stack_provider_projection_impl(repo_path, mismatched)
+        .await
+        .unwrap_err();
+    assert!(matches!(error.code, IpcErrorCode::Validation));
+}
+
+#[tokio::test]
+async fn detect_stack_merge_reports_not_merged_and_rejects_a_fork_that_is_not_an_ancestor() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
+    let branch_b_tip = git(path, &["rev-parse", BRANCH_B]);
+    let trunk_tip = git(path, &["rev-parse", TRUNK_BRANCH]);
+
+    let detection = ngg::stack_commands::detect_stack_merge_impl(
+        repo_path.clone(),
+        branch_a_tip.clone(),
+        branch_a_tip.clone(),
+        trunk_tip.clone(),
+        StackMergeProviderHint::Unknown,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(detection, StackMergeDetection::NotMerged));
+
+    let error = ngg::stack_commands::detect_stack_merge_impl(
+        repo_path,
+        branch_a_tip,
+        branch_b_tip,
+        trunk_tip,
+        StackMergeProviderHint::Unknown,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error.code, IpcErrorCode::Stack));
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForkNotAncestorOfParentTip })
+    );
+}
+
+#[tokio::test]
+async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unmerged_detections() {
+    let edge = StackEdge {
+        child_branch: BRANCH_B.to_string(),
+        parent_branch: BRANCH_A.to_string(),
+        fork_oid: "0".repeat(40),
+        primary: true,
+    };
+    let merged = StackMergeDetection::Merged {
+        merge_kind: StackMergeKind::MergeCommit,
+        matched: Vec::new(),
+    };
+
+    let reparented = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        edge.clone(),
+        TRUNK_BRANCH.to_string(),
+        merged,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reparented.parent_branch, TRUNK_BRANCH);
+    assert_eq!(reparented.child_branch, BRANCH_B);
+
+    let error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        edge,
+        TRUNK_BRANCH.to_string(),
+        StackMergeDetection::NotMerged,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error.code, IpcErrorCode::Stack));
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentRequiresMergedDetection })
+    );
+}
+
+#[tokio::test]
+async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    init_repo_with_trunk_file(path);
+    git(path, &["checkout", "-b", BRANCH_A]);
+    write_file(path, "a.txt", "a\n");
+    commit_all(path, "clean branch");
+    git(path, &["checkout", TRUNK_BRANCH]);
+    git(path, &["checkout", "-b", BRANCH_B]);
+    write_file(path, TRUNK_FILE, "branch edit\n");
+    commit_all(path, "conflicting branch");
+    git(path, &["checkout", TRUNK_BRANCH]);
+    let stack = Stack {
+        id: StackId::new("paused-fanout".to_string()),
+        repository_identity: git_engine::repository_identity(path.to_str().unwrap())
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string(),
+        trunk_branch: TRUNK_BRANCH.to_string(),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: shared_types::StackProvenance::Native {},
+        nodes: [BRANCH_A, BRANCH_B]
+            .into_iter()
+            .map(|branch| shared_types::StackNode {
+                branch_name: branch.to_string(),
+                tip_oid: git(path, &["rev-parse", branch]),
+                provider_binding: None,
+            })
+            .collect(),
+        edges: [BRANCH_A, BRANCH_B]
+            .into_iter()
+            .map(|branch| StackEdge {
+                child_branch: branch.to_string(),
+                parent_branch: TRUNK_BRANCH.to_string(),
+                fork_oid: git(path, &["rev-parse", TRUNK_BRANCH]),
+                primary: true,
+            })
+            .collect(),
+        native_chain_overrides: Vec::new(),
+    };
+    assert_eq!(stack.nodes.len(), 2);
+    let original_a = git(path, &["rev-parse", BRANCH_A]);
+    let original_b = git(path, &["rev-parse", BRANCH_B]);
+    enroll(path);
+    advance_trunk(path, "trunk moved\n", "conflicting trunk");
+    let repo_path = path.to_str().unwrap().to_string();
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        preview,
+        job(10),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Paused { .. }));
+    let applied_a = git(path, &["rev-parse", BRANCH_A]);
+    assert_ne!(applied_a, original_a);
+    let backups =
+        git(path, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/ngg/stack/"]);
+    assert!(!backups.is_empty());
+    let mut edited = stack.clone();
+    edited.nodes.retain(|node| node.branch_name != BRANCH_A);
+    edited.edges.retain(|edge| edge.child_branch != BRANCH_A);
+    let update = ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), edited)
+        .await
+        .unwrap_err();
+    assert_eq!(update.code, IpcErrorCode::Validation);
+    assert!(update.message.contains("incomplete operations"));
+    let deletion = ngg::stack_commands::delete_stack_impl(
+        store.clone(),
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(deletion.code, IpcErrorCode::Validation);
+    assert!(deletion.message.contains("incomplete operations"));
+    assert_eq!(git(path, &["rev-parse", BRANCH_A]), applied_a);
+    assert_eq!(
+        git(path, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/ngg/stack/"]),
+        backups
+    );
+    assert_eq!(
+        ngg::stack_commands::get_stack_impl(
+            &store,
+            repo_path.clone(),
+            stack.id.as_str().to_string(),
+        )
+        .await
+        .unwrap(),
+        stack
+    );
+    let aborted = ngg::stack_commands::abort_stack_restack_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(11),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(aborted.state, StackOperationState::Aborted));
+    assert_eq!(git(path, &["rev-parse", BRANCH_A]), original_a);
+    assert_eq!(git(path, &["rev-parse", BRANCH_B]), original_b);
+    assert!(git(path, &["for-each-ref", "refs/ngg/stack/"]).is_empty());
+}
+
+#[tokio::test]
+async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other_stack() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+    let mut other = stack.clone();
+    other.id = StackId::new("other-stack".to_string());
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), other.clone())
+        .await
+        .unwrap();
+    let error = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        other.clone(),
+        preview,
+        job(12),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::BranchInTwoStacks })
+    );
+    assert!(store
+        .load_stack(other.id.as_str().to_string(), other.repository_identity)
+        .await
+        .unwrap()
+        .is_none());
+    let before = store
+        .load_stack(stack.id.as_str().to_string(), stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+    ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path,
+        stack.clone(),
+        preview,
+        job(13),
+    )
+    .await
+    .unwrap();
+    let after = store
+        .load_stack(stack.id.as_str().to_string(), stack.repository_identity)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.created_at_unix_ms, before.created_at_unix_ms);
+}

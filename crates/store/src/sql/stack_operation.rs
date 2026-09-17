@@ -115,6 +115,13 @@ pub fn list_incomplete_stack_operations(
     StackOperationRepository::list_incomplete_for_repository(connection, repository_identity)
 }
 
+pub fn list_recoverable_stack_operations(
+    connection: &mut SqliteConnection,
+    repository_identity: &str,
+) -> Result<Vec<StackOperationRecord>> {
+    StackOperationRepository::list_recoverable_for_repository(connection, repository_identity)
+}
+
 pub fn prune_stack_operation_retention(
     connection: &mut SqliteConnection,
     repository_identity: &str,

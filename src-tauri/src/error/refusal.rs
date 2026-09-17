@@ -11,6 +11,174 @@ pub enum IpcRefusal {
     SubtreeTrailer { reason: IpcSubtreeTrailerRefusal },
     Worktree { reason: IpcWorktreeRefusal },
     SavedPrView { reason: IpcSavedPrViewRefusal },
+    Stack { reason: IpcStackRefusal },
+}
+
+// see NGG-374: mirrors shared_errors::StackRejection variant-for-variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcStackRefusal {
+    SchemaVersionUnsupported,
+    StackIdEmpty,
+    TooManyNodes,
+    TooManyEdges,
+    DuplicateBranchName,
+    TrunkListedAsNode,
+    EdgeChildUnknown,
+    DanglingParent,
+    DuplicateEdge,
+    ParentlessNode,
+    PrimaryParentMissing,
+    MultiplePrimaryParents,
+    OverrideForkUnknown,
+    OverrideChildNotForked,
+    DuplicateOverride,
+    ProviderBindingIncomplete,
+    DuplicateChangeRequest,
+    CycleDetected,
+    EdgeForkNotAncestor,
+    BranchInTwoStacks,
+    ObservedTipMissing,
+    ExpectedTipMismatch,
+    ForeignSchemaUnsupported,
+    ForeignToolBusy,
+    ForeignStateChanged,
+    JoinMergeGateClosed,
+    AncestryWalkBoundExceeded,
+    TooManyLocalBranches,
+    JoinRestackUnsupported,
+    RestackMergeCommitUnsupported,
+    RestackPreviewStale,
+    CheckedOutBranchDirty,
+    RestackNodeNotPaused,
+    RestackResolutionUnfinished,
+    RestackOperationFinished,
+    RestackPauseHeadMoved,
+    RestackBackupMissing,
+    RestackBackupDiverged,
+    ForkNotAncestorOfParentTip,
+    ReparentSelfLoop,
+    ReparentTargetBranchEmpty,
+    ReparentRequiresMergedDetection,
+    ObservedProviderItemsExceeded,
+    ObservedChangeRequestMissing,
+    ObservedProviderDuplicate,
+    ObservedNativeStackRepositoryDuplicate,
+    NativeStackCapabilityUnobserved,
+    NativeChainCrossesRepositories,
+    NativeChainOverrideIneligible,
+}
+
+impl From<&shared_errors::StackRejection> for IpcStackRefusal {
+    fn from(reason: &shared_errors::StackRejection) -> Self {
+        match reason {
+            shared_errors::StackRejection::SchemaVersionUnsupported { .. } => {
+                Self::SchemaVersionUnsupported
+            }
+            shared_errors::StackRejection::StackIdEmpty { .. } => Self::StackIdEmpty,
+            shared_errors::StackRejection::TooManyNodes { .. } => Self::TooManyNodes,
+            shared_errors::StackRejection::TooManyEdges { .. } => Self::TooManyEdges,
+            shared_errors::StackRejection::DuplicateBranchName { .. } => Self::DuplicateBranchName,
+            shared_errors::StackRejection::TrunkListedAsNode { .. } => Self::TrunkListedAsNode,
+            shared_errors::StackRejection::EdgeChildUnknown { .. } => Self::EdgeChildUnknown,
+            shared_errors::StackRejection::DanglingParent { .. } => Self::DanglingParent,
+            shared_errors::StackRejection::DuplicateEdge { .. } => Self::DuplicateEdge,
+            shared_errors::StackRejection::ParentlessNode { .. } => Self::ParentlessNode,
+            shared_errors::StackRejection::PrimaryParentMissing { .. } => {
+                Self::PrimaryParentMissing
+            }
+            shared_errors::StackRejection::MultiplePrimaryParents { .. } => {
+                Self::MultiplePrimaryParents
+            }
+            shared_errors::StackRejection::OverrideForkUnknown { .. } => Self::OverrideForkUnknown,
+            shared_errors::StackRejection::OverrideChildNotForked { .. } => {
+                Self::OverrideChildNotForked
+            }
+            shared_errors::StackRejection::DuplicateOverride { .. } => Self::DuplicateOverride,
+            shared_errors::StackRejection::ProviderBindingIncomplete { .. } => {
+                Self::ProviderBindingIncomplete
+            }
+            shared_errors::StackRejection::DuplicateChangeRequest { .. } => {
+                Self::DuplicateChangeRequest
+            }
+            shared_errors::StackRejection::CycleDetected { .. } => Self::CycleDetected,
+            shared_errors::StackRejection::EdgeForkNotAncestor { .. } => Self::EdgeForkNotAncestor,
+            shared_errors::StackRejection::BranchInTwoStacks { .. } => Self::BranchInTwoStacks,
+            shared_errors::StackRejection::ObservedTipMissing { .. } => Self::ObservedTipMissing,
+            shared_errors::StackRejection::ExpectedTipMismatch { .. } => Self::ExpectedTipMismatch,
+            shared_errors::StackRejection::ForeignSchemaUnsupported { .. } => {
+                Self::ForeignSchemaUnsupported
+            }
+            shared_errors::StackRejection::ForeignToolBusy { .. } => Self::ForeignToolBusy,
+            shared_errors::StackRejection::ForeignStateChanged { .. } => Self::ForeignStateChanged,
+            shared_errors::StackRejection::JoinMergeGateClosed { .. } => Self::JoinMergeGateClosed,
+            shared_errors::StackRejection::AncestryWalkBoundExceeded { .. } => {
+                Self::AncestryWalkBoundExceeded
+            }
+            shared_errors::StackRejection::TooManyLocalBranches { .. } => {
+                Self::TooManyLocalBranches
+            }
+            shared_errors::StackRejection::JoinRestackUnsupported { .. } => {
+                Self::JoinRestackUnsupported
+            }
+            shared_errors::StackRejection::RestackMergeCommitUnsupported { .. } => {
+                Self::RestackMergeCommitUnsupported
+            }
+            shared_errors::StackRejection::RestackPreviewStale { .. } => Self::RestackPreviewStale,
+            shared_errors::StackRejection::CheckedOutBranchDirty { .. } => {
+                Self::CheckedOutBranchDirty
+            }
+            shared_errors::StackRejection::RestackNodeNotPaused { .. } => {
+                Self::RestackNodeNotPaused
+            }
+            shared_errors::StackRejection::RestackResolutionUnfinished { .. } => {
+                Self::RestackResolutionUnfinished
+            }
+            shared_errors::StackRejection::RestackOperationFinished { .. } => {
+                Self::RestackOperationFinished
+            }
+            shared_errors::StackRejection::RestackPauseHeadMoved { .. } => {
+                Self::RestackPauseHeadMoved
+            }
+            shared_errors::StackRejection::RestackBackupMissing { .. } => {
+                Self::RestackBackupMissing
+            }
+            shared_errors::StackRejection::RestackBackupDiverged { .. } => {
+                Self::RestackBackupDiverged
+            }
+            shared_errors::StackRejection::ForkNotAncestorOfParentTip { .. } => {
+                Self::ForkNotAncestorOfParentTip
+            }
+            shared_errors::StackRejection::ReparentSelfLoop { .. } => Self::ReparentSelfLoop,
+            shared_errors::StackRejection::ReparentTargetBranchEmpty { .. } => {
+                Self::ReparentTargetBranchEmpty
+            }
+            shared_errors::StackRejection::ReparentRequiresMergedDetection { .. } => {
+                Self::ReparentRequiresMergedDetection
+            }
+            shared_errors::StackRejection::ObservedProviderItemsExceeded { .. } => {
+                Self::ObservedProviderItemsExceeded
+            }
+            shared_errors::StackRejection::ObservedChangeRequestMissing { .. } => {
+                Self::ObservedChangeRequestMissing
+            }
+            shared_errors::StackRejection::ObservedProviderDuplicate { .. } => {
+                Self::ObservedProviderDuplicate
+            }
+            shared_errors::StackRejection::ObservedNativeStackRepositoryDuplicate { .. } => {
+                Self::ObservedNativeStackRepositoryDuplicate
+            }
+            shared_errors::StackRejection::NativeStackCapabilityUnobserved { .. } => {
+                Self::NativeStackCapabilityUnobserved
+            }
+            shared_errors::StackRejection::NativeChainCrossesRepositories { .. } => {
+                Self::NativeChainCrossesRepositories
+            }
+            shared_errors::StackRejection::NativeChainOverrideIneligible { .. } => {
+                Self::NativeChainOverrideIneligible
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -220,6 +388,7 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::WorktreeOccupiedByAgent { .. } => {
             Some(IpcRefusal::Worktree { reason: IpcWorktreeRefusal::OccupiedByAgent })
         }
+        shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         _ => None,
     }
 }

@@ -17,6 +17,7 @@ use crate::sql::types::{RecordId, StoredStackOperationStateTag};
 const INSERT_OPERATION: &str = "stack_operation_insert";
 const FIND_OPERATION: &str = "stack_operation_find";
 const LIST_INCOMPLETE_OPERATION: &str = "stack_operation_list_incomplete";
+const LIST_RECOVERABLE_OPERATION: &str = "stack_operation_list_recoverable";
 const TRANSITION_OPERATION: &str = "stack_operation_transition_state";
 const STEP_STATE_OPERATION: &str = "stack_operation_step_transition_state";
 const APPEND_STEPS_OPERATION: &str = "stack_operation_append_steps";
@@ -39,6 +40,15 @@ const INCOMPLETE_STATES: [StoredStackOperationStateTag; 3] = [
 const TERMINAL_STATES: [StoredStackOperationStateTag; 3] = [
     StoredStackOperationStateTag::Completed,
     StoredStackOperationStateTag::Aborted,
+    StoredStackOperationStateTag::Failed,
+];
+
+// see NGG-374: recovery must also surface Failed operations so a crashed
+// apply is not silently invisible; INCOMPLETE_STATES stays read-only above.
+const RECOVERABLE_STATES: [StoredStackOperationStateTag; 4] = [
+    StoredStackOperationStateTag::Planned,
+    StoredStackOperationStateTag::Running,
+    StoredStackOperationStateTag::Paused,
     StoredStackOperationStateTag::Failed,
 ];
 
@@ -144,6 +154,30 @@ impl StackOperationRepository {
             .load(conn)
             .map_err(|error| {
                 map_backend_error(LIST_INCOMPLETE_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        let mut records = Vec::with_capacity(rows.len());
+        for row in rows {
+            let steps = Self::steps_for_operation(conn, &row.id)?;
+            records.push(row.into_record(steps)?);
+        }
+        Ok(records)
+    }
+
+    pub(crate) fn list_recoverable_for_repository(
+        conn: &mut SqliteConnection,
+        repository_identity: &str,
+    ) -> Result<Vec<StackOperationRecord>> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        let rows: Vec<DbStackOperation> = operation_dsl::stack_operation
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .filter(operation_dsl::state.eq_any(RECOVERABLE_STATES))
+            .select(DbStackOperation::as_select())
+            .order(operation_dsl::created_at.asc())
+            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT)
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(LIST_RECOVERABLE_OPERATION, STACK_OPERATION_TABLE, error)
             })?;
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {

@@ -17,6 +17,8 @@ const NON_IMPORTED_PROVENANCE_REQUIRED: &str =
     "write_stack rejects imported provenance; use import_stack";
 const IMPORTED_PROVENANCE_REQUIRED: &str =
     "import_stack requires imported provenance; use write_stack";
+const INCOMPLETE_OPERATIONS_BLOCK_WRITE: &str =
+    "stack has incomplete operations and cannot be changed";
 const INCOMPLETE_OPERATIONS_BLOCK_DELETE: &str =
     "stack has incomplete operations and cannot be deleted";
 
@@ -28,6 +30,16 @@ pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> R
         WRITE_STACK_OPERATION,
         STACK_TABLE,
         connection.transaction::<(), SqlTransactionError, _>(|conn| {
+            if StackOperationRepository::has_incomplete_for_stack(
+                conn,
+                &record.id,
+                &record.repository_identity,
+            )? {
+                return Err(Error::Validation {
+                    reason: INCOMPLETE_OPERATIONS_BLOCK_WRITE.to_string(),
+                }
+                .into());
+            }
             StackRepository::upsert(conn, record)?;
             StackRepository::delete_import(conn, &record.id)?;
             Ok(())
@@ -47,6 +59,16 @@ pub fn import_stack(
         IMPORT_STACK_OPERATION,
         STACK_IMPORT_TABLE,
         connection.transaction::<(), SqlTransactionError, _>(|conn| {
+            if StackOperationRepository::has_incomplete_for_stack(
+                conn,
+                &stack.id,
+                &stack.repository_identity,
+            )? {
+                return Err(Error::Validation {
+                    reason: INCOMPLETE_OPERATIONS_BLOCK_WRITE.to_string(),
+                }
+                .into());
+            }
             StackRepository::upsert(conn, stack)?;
             StackRepository::upsert_import(conn, &stack.id, import)?;
             Ok(())

@@ -68,6 +68,7 @@ pub enum IpcErrorCode {
     AccountRegistry,
     ReviewAnchorRejected,
     SavedPrView,
+    Stack,
     NotFound,
     Unknown,
 }
@@ -125,6 +126,7 @@ impl From<&shared_errors::Error> for IpcError {
                 IpcErrorCode::WorktreeLockedByAgent
             }
             shared_errors::Error::Store { .. } => IpcErrorCode::Store,
+            shared_errors::Error::RecordNotFound { .. } => IpcErrorCode::NotFound,
             shared_errors::Error::Migration { .. } => IpcErrorCode::Migration,
             shared_errors::Error::Provider { .. } => IpcErrorCode::Provider,
             shared_errors::Error::RateLimited { .. } => IpcErrorCode::Provider,
@@ -198,6 +200,7 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::SubtreeMergeConflict { .. } => IpcErrorCode::Conflict,
             shared_errors::Error::ReviewAnchor { .. } => IpcErrorCode::ReviewAnchorRejected,
             shared_errors::Error::SavedPrView { .. } => IpcErrorCode::SavedPrView,
+            shared_errors::Error::Stack { .. } => IpcErrorCode::Stack,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message, refusal, remote_connect: None, remote_clone }

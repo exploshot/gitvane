@@ -34,6 +34,24 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 }
 
 const DEFAULT_FIXTURES: CommandFixtures = {
+  listStacksForRepository: notFixtured('listStacksForRepository'),
+  getStack: notFixtured('getStack'),
+  previewStackRestack: notFixtured('previewStackRestack'),
+  applyStackRestack: notFixtured('applyStackRestack'),
+  continueStackRestack: notFixtured('continueStackRestack'),
+  skipStackRestackNode: notFixtured('skipStackRestackNode'),
+  abortStackRestack: notFixtured('abortStackRestack'),
+  getStackOperation: notFixtured('getStackOperation'),
+  listIncompleteStackOperations: notFixtured('listIncompleteStackOperations'),
+  listRecoverableStackOperations: notFixtured('listRecoverableStackOperations'),
+  createStack: notFixtured('createStack'),
+  updateStack: notFixtured('updateStack'),
+  deleteStack: notFixtured('deleteStack'),
+  reconcileStack: notFixtured('reconcileStack'),
+  getStackProviderProjection: notFixtured('getStackProviderProjection'),
+  detectStackMerge: notFixtured('detectStackMerge'),
+  reparentStackOntoMergedUpstream: notFixtured('reparentStackOntoMergedUpstream'),
+
   listIssueTrackerConnections: notFixtured('listIssueTrackerConnections'),
   connectIssueTracker: notFixtured('connectIssueTracker'),
   disconnectIssueTracker: notFixtured('disconnectIssueTracker'),

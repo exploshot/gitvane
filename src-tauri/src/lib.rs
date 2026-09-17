@@ -19,6 +19,9 @@ pub mod repository_provider_link_commands;
 pub mod repository_watch;
 pub mod review_draft_commands;
 pub mod saved_pr_view_commands;
+pub mod stack_commands;
+pub mod stack_convert;
+pub mod stack_journal;
 
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
@@ -190,6 +193,23 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             remote_consent::grant_remote_deployment_consent,
             remote_consent::revoke_remote_deployment_consent,
             remote_consent::list_remote_deployment_consent,
+            stack_commands::list_stacks_for_repository,
+            stack_commands::get_stack,
+            stack_commands::preview_stack_restack,
+            stack_commands::apply_stack_restack,
+            stack_commands::continue_stack_restack,
+            stack_commands::skip_stack_restack_node,
+            stack_commands::abort_stack_restack,
+            stack_commands::get_stack_operation,
+            stack_commands::list_incomplete_stack_operations,
+            stack_commands::list_recoverable_stack_operations,
+            stack_commands::create_stack,
+            stack_commands::update_stack,
+            stack_commands::delete_stack,
+            stack_commands::reconcile_stack,
+            stack_commands::get_stack_provider_projection,
+            stack_commands::detect_stack_merge,
+            stack_commands::reparent_stack_onto_merged_upstream,
         ])
         .events(tauri_specta::collect_events![])
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()

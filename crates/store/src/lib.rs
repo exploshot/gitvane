@@ -173,8 +173,9 @@ pub use sql::{
 };
 pub use sql::{
     append_stack_operation_steps, begin_stack_operation, delete_stack, find_stack_operation,
-    import_stack, list_incomplete_stack_operations, list_stacks_for_repository, load_stack,
-    load_stack_with_import, prune_stack_operation_retention, set_stack_operation_step_state,
+    import_stack, list_incomplete_stack_operations, list_recoverable_stack_operations,
+    list_stacks_for_repository, load_stack, load_stack_with_import,
+    prune_stack_operation_retention, set_stack_operation_step_state,
     transition_stack_operation_state, write_stack, StackEdgeRecord, StackImportRecord,
     StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
     StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord,

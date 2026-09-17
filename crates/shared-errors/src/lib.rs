@@ -120,6 +120,9 @@ pub enum Error {
     #[error("store operation '{operation}' on table '{table}' failed: {detail}")]
     Store { operation: &'static str, table: String, detail: String },
 
+    #[error("record not found in table '{table}': {detail}")]
+    RecordNotFound { table: &'static str, detail: String },
+
     #[error("on-disk schema mismatch: found version {version_found}, expected {version_expected}")]
     Migration { version_found: u32, version_expected: u32 },
 

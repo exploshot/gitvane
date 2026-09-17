@@ -56,6 +56,7 @@ mod mcp {
 const NORMAL_EXIT_CODE: i32 = 0;
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
+const STACK_RECOVERY_SCAN_PREFIX: &str = "stack operation recovery scan";
 const REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED: &str =
     "remote connection service state is already managed";
 const REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED: &str =
@@ -188,6 +189,30 @@ fn main() {
                  mismatched={} unreadable={}",
                 seed.restored, seed.unavailable, seed.mismatched, seed.unreadable
             );
+            {
+                let store_handle = Arc::clone(&store_handle);
+                let sql_store = Arc::clone(&sql_store);
+                tauri::async_runtime::spawn(async move {
+                    match ngg::ipc::recover_stack_operations(
+                        store_handle.as_ref(),
+                        sql_store.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(seed) => eprintln!(
+                            "{STACK_RECOVERY_SCAN_PREFIX}: scanned={} unavailable={} \
+                             recoverable_repositories={} recoverable_operations={}",
+                            seed.repositories_scanned,
+                            seed.repositories_unavailable,
+                            seed.repositories_with_recoverable,
+                            seed.recoverable_operations
+                        ),
+                        Err(error) => {
+                            eprintln!("{STACK_RECOVERY_SCAN_PREFIX} failed: {error}")
+                        }
+                    }
+                });
+            }
             let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
             app.manage(Arc::new(graph_cache));
             app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(

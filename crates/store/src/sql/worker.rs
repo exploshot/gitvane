@@ -42,11 +42,18 @@ use crate::sql::records::{
 };
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
+use crate::sql::stack;
+use crate::sql::stack_operation;
+use crate::sql::stack_records::{
+    StackImportRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    StackRecord, StackWithImport,
+};
 use crate::sql::store;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestSyncFailure, RecordId, ReviewDraftState, StoredProviderKind,
+    StoredStackStepState,
 };
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
@@ -949,6 +956,157 @@ impl SqlStore {
                 connection,
                 &account_scope,
             )
+        })
+        .await
+    }
+
+    pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
+        self.call(move |connection| stack::write_stack(connection, &record)).await
+    }
+
+    pub async fn import_stack(
+        &self,
+        stack_record: StackRecord,
+        import: StackImportRecord,
+    ) -> Result<()> {
+        self.call(move |connection| stack::import_stack(connection, &stack_record, &import)).await
+    }
+
+    pub async fn load_stack(
+        &self,
+        id: String,
+        repository_identity: String,
+    ) -> Result<Option<StackRecord>> {
+        self.call(move |connection| stack::load_stack(connection, &id, &repository_identity)).await
+    }
+
+    pub async fn load_stack_with_import(
+        &self,
+        id: String,
+        repository_identity: String,
+    ) -> Result<Option<StackWithImport>> {
+        self.call(move |connection| {
+            stack::load_stack_with_import(connection, &id, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn list_stacks_for_repository(
+        &self,
+        repository_identity: String,
+    ) -> Result<Vec<StackRecord>> {
+        self.call(move |connection| {
+            stack::list_stacks_for_repository(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn delete_stack(&self, id: String, repository_identity: String) -> Result<bool> {
+        self.call(move |connection| stack::delete_stack(connection, &id, &repository_identity))
+            .await
+    }
+
+    pub async fn begin_stack_operation(&self, record: StackOperationRecord) -> Result<()> {
+        self.call(move |connection| stack_operation::begin_stack_operation(connection, &record))
+            .await
+    }
+
+    pub async fn transition_stack_operation_state(
+        &self,
+        id: RecordId,
+        repository_identity: String,
+        next_state: StackOperationStateRecord,
+        updated_at_unix_ms: i64,
+    ) -> Result<StackOperationRecord> {
+        self.call(move |connection| {
+            stack_operation::transition_stack_operation_state(
+                connection,
+                &id,
+                &repository_identity,
+                &next_state,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn set_stack_operation_step_state(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        ordinal: i32,
+        state: StoredStackStepState,
+        updated_at_unix_ms: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack_operation::set_stack_operation_step_state(
+                connection,
+                &operation_id,
+                &repository_identity,
+                ordinal,
+                state,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn append_stack_operation_steps(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        steps: Vec<StackOperationStepRecord>,
+        updated_at_unix_ms: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            stack_operation::append_stack_operation_steps(
+                connection,
+                &operation_id,
+                &repository_identity,
+                &steps,
+                updated_at_unix_ms,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_stack_operation(
+        &self,
+        id: RecordId,
+        repository_identity: String,
+    ) -> Result<Option<StackOperationRecord>> {
+        self.call(move |connection| {
+            stack_operation::find_stack_operation(connection, &id, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn list_incomplete_stack_operations(
+        &self,
+        repository_identity: String,
+    ) -> Result<Vec<StackOperationRecord>> {
+        self.call(move |connection| {
+            stack_operation::list_incomplete_stack_operations(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn list_recoverable_stack_operations(
+        &self,
+        repository_identity: String,
+    ) -> Result<Vec<StackOperationRecord>> {
+        self.call(move |connection| {
+            stack_operation::list_recoverable_stack_operations(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn prune_stack_operation_retention(
+        &self,
+        repository_identity: String,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            stack_operation::prune_stack_operation_retention(connection, &repository_identity)
         })
         .await
     }

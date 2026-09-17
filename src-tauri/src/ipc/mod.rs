@@ -53,7 +53,7 @@ const REVEAL_WORKDIR_FILE_FAILED: &str =
 const WATCH_OWNER_UNAVAILABLE: &str = "repository watcher owner could not be established";
 const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
 
-fn route<'a>(
+pub(crate) fn route<'a>(
     window: &'a tauri::Window,
     remote: &State<'a, RemoteConnectionService>,
     windows: &State<'a, RemoteWindowRegistry>,
@@ -1745,6 +1745,35 @@ pub struct RepositoryScopeSeed {
     pub unavailable: usize,
     pub mismatched: usize,
     pub unreadable: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StackRecoverySeed {
+    pub repositories_scanned: usize,
+    pub repositories_unavailable: usize,
+    pub repositories_with_recoverable: usize,
+    pub recoverable_operations: usize,
+}
+
+// see NGG-374: startup recovery scan for stack ops left Planned/Running/
+// Paused/Failed by a crash; mid-apply recovery itself is tracked by NGG-392.
+pub async fn recover_stack_operations(
+    store: &store::StoreHandle,
+    sql_store: &store::SqlStore,
+) -> shared_errors::Result<StackRecoverySeed> {
+    let load = store::load_authorized_repositories(store)?;
+    let mut seed = StackRecoverySeed::default();
+    for grant in &load.grants {
+        let identity_path = git_engine::repository_identity(&grant.canonical_path)?;
+        let repository_identity = crate::stack_commands::path_to_utf8_owned(&identity_path)?;
+        seed.repositories_scanned += 1;
+        let operations = sql_store.list_recoverable_stack_operations(repository_identity).await?;
+        if !operations.is_empty() {
+            seed.repositories_with_recoverable += 1;
+            seed.recoverable_operations += operations.len();
+        }
+    }
+    Ok(seed)
 }
 
 pub fn seed_repository_scope(

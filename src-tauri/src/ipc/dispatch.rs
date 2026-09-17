@@ -320,6 +320,43 @@ pub async fn run_repository_mutation(
     scheduler().run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
 }
 
+// see NGG-374: arbitrary-closure admit/validate/gate dance, since restack
+// apply/continue/skip/abort need a store-backed journal mid-mutation that
+// `run_repository_mutation`'s fixed `MutationOperation` enum cannot carry.
+pub async fn run_repository_stack_mutation<T, F>(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    job: Option<JobId>,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
+{
+    let AdmissionIdentity { common, admission, .. } =
+        identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
+    let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
+    let owner = crate::desktop_workers::current()?;
+    let gate = owner.gate();
+    let scope = repository_scope_handle();
+    let admission = Arc::new(admission);
+    scheduler()
+        .run(GitOperationKind::Mutation, Some(common), job, move |context| {
+            log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+            context.checkpoint()?;
+            let guard = workspace_runtime::mutations::MutationAdmission::acquire(
+                gate.as_ref(),
+                Arc::clone(&admission),
+            )?;
+            workspace_runtime::mutations::MutationGuard::checkpoint(guard.as_ref())?;
+            let canonical = admission.canonical().to_path_buf();
+            let outcome = operation(canonical, context);
+            drop(guard);
+            outcome
+        })
+        .await
+}
+
 pub(crate) fn local_job_known(job: &JobId) -> shared_errors::Result<bool> {
     match scheduler().poll(job) {
         Ok(_) => Ok(true),

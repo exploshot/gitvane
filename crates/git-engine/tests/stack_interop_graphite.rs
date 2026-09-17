@@ -76,6 +76,11 @@ const LOCK_ID: &str = "migration_lock";
 const UNLOCKED: i64 = 0;
 const LOCKED: i64 = 1;
 const EXPECTED_BRANCH_ROWS: usize = 8;
+const CAPTURED_REPO_CONFIG: &str = include_str!("fixtures/stack_interop/graphite/repo_config.json");
+const CAPTURED_PULL_REQUEST_INFO: &str =
+    include_str!("fixtures/stack_interop/graphite/pr_info.json");
+const CAPTURED_FEATURE_BRANCH: &str = "feature/one";
+const CAPTURED_PULL_REQUEST_NUMBER: u64 = 9001;
 
 struct Tree {
     a: Oid,
@@ -565,4 +570,68 @@ fn missing_config_foreign_trunk_mark_and_invalid_numbers_are_validation_errors()
     write_database(&fixture, &CONFIRMED_MIGRATIONS, UNLOCKED, &rows);
     write_pull_request_info(&fixture, vec![pull_request_info(BRANCH_B, 0, tree.b, tree.a)]);
     assert_validation(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
+}
+
+#[test]
+fn captured_repo_config_trunks_array_and_pull_request_versions_are_accepted() {
+    let fixture = BareRemoteFixture::new("interop-graphite-captured");
+    let main = main_tip(&fixture.local);
+    let feature_one = branch_commit(&fixture.local, CAPTURED_FEATURE_BRANCH, main);
+    let rows = vec![
+        BranchRow {
+            name: MAIN_BRANCH,
+            parent: None,
+            revision: None,
+            children: &[CAPTURED_FEATURE_BRANCH],
+            tip: Some(main),
+            state: None,
+            validation_result: Some(TRUNK_RESULT),
+            submitted_version: None,
+        },
+        BranchRow {
+            name: CAPTURED_FEATURE_BRANCH,
+            parent: Some(MAIN_BRANCH),
+            revision: Some(main),
+            children: &[],
+            tip: Some(feature_one),
+            state: None,
+            validation_result: Some(VALID_RESULT),
+            submitted_version: None,
+        },
+    ];
+    write_database(&fixture, &CONFIRMED_MIGRATIONS, UNLOCKED, &rows);
+    std::fs::write(git_dir(&fixture).join(CONFIG_FILE), CAPTURED_REPO_CONFIG).unwrap();
+    std::fs::write(git_dir(&fixture).join(PULL_REQUEST_INFO_FILE), CAPTURED_PULL_REQUEST_INFO)
+        .unwrap();
+    let files = file_states(&[
+        database_path(&fixture),
+        git_dir(&fixture).join(CONFIG_FILE),
+        git_dir(&fixture).join(PULL_REQUEST_INFO_FILE),
+    ]);
+    let refs = ref_snapshot(&fixture.local);
+
+    let detection = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().unwrap();
+    assert_eq!(detection.format, "graphite-sqlite");
+    assert_eq!(detection.version, CONFIRMED_MIGRATIONS[2]);
+
+    let request = request(&fixture, TOOL);
+    let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
+    assert_eq!(preview.stacks.len(), 1);
+    assert!(preview.unimportable.is_empty());
+    assert!(preview.frozen_branches.is_empty());
+    assert_eq!(node_names(&preview.stacks[0]), [CAPTURED_FEATURE_BRANCH]);
+    assert_eq!(
+        preview.binding_hints,
+        [StackImportBindingHint {
+            branch_name: CAPTURED_FEATURE_BRANCH.to_string(),
+            change_request_number: CAPTURED_PULL_REQUEST_NUMBER,
+        }]
+    );
+
+    let plan =
+        confirm_foreign_stack_import(&request, &[], &preview, &[], IMPORTED_AT_UNIX_MS).unwrap();
+    assert_eq!(plan.imported_stacks.len(), 1);
+
+    assert_files_unchanged(&files);
+    assert_eq!(ref_snapshot(&fixture.local), refs);
 }

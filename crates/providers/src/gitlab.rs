@@ -8,7 +8,8 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    borrow_path, confirm_retarget, map_page, map_write, page_query, positive_number,
+    borrow_path, confirm_description, confirm_retarget, description_body_stale, map_page,
+    map_write, page_query, positive_number, validate_outgoing_description,
 };
 use crate::transport::{
     pagination::{Page, PageCursor},
@@ -331,6 +332,42 @@ impl GitlabAdapter {
             verified,
             &expected_head,
             &target_branch,
+            number,
+            fault,
+            self.scope().instance().kind().label(),
+        )
+    }
+    // see NGG-378: PUT description; re-read the MR and compare, no retry.
+    pub async fn update_description(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        expected_body: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let body = validate_outgoing_description(body)?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        if current.body != expected_body {
+            return Err(description_body_stale(number, self.scope().instance().kind().label()));
+        }
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let outcome = self.client.put(&borrow_path(&path), json!({ "description": body })).await?;
+        let fault = match outcome {
+            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
+            WriteOutcome::Confirmed(_) => None,
+            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        };
+        let verified = self.change_request(repository, number).await?;
+        confirm_description(
+            verified,
+            &expected_head,
+            &body,
             number,
             fault,
             self.scope().instance().kind().label(),

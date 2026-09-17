@@ -341,6 +341,43 @@ impl GithubAdapter {
         )
     }
 
+    // see NGG-378: PATCH body; re-read the PR and compare rather than retry.
+    pub async fn update_description(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        expected_body: &str,
+        body: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let body = validate_outgoing_description(body)?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        if current.body != expected_body {
+            return Err(description_body_stale(number, self.scope().instance().kind().label()));
+        }
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?]);
+        let outcome = self.client.patch(&borrow_path(&path), json!({ "body": body })).await?;
+        let fault = match outcome {
+            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
+            WriteOutcome::Confirmed(_) => None,
+            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        };
+        let verified = self.change_request(repository, number).await?;
+        confirm_description(
+            verified,
+            &expected_head,
+            &body,
+            number,
+            fault,
+            self.scope().instance().kind().label(),
+        )
+    }
+
     // see NGG-377: capability probe (404/422 on GET /stacks means unavailable).
     pub async fn list_stacks(
         &self,
@@ -456,6 +493,60 @@ const RETARGET_HEAD_MOVED: &str =
     "the head moved during retarget: the read-back head no longer matches expected_head";
 const CROSS_FORK_NATIVE_STACK: &str =
     "GitHub native stacks do not support a pull request sourced from a fork";
+const DESCRIPTION_READBACK_MISMATCH: &str =
+    "the provider confirmed the description update but the read-back body does not match";
+const DESCRIPTION_HEAD_MOVED: &str =
+    "the head moved during description update: the read-back head no longer matches expected_head";
+const DESCRIPTION_BODY_STALE: &str =
+    "the description changed since it was last read: refresh before writing";
+
+// see NGG-378: shared by GitLab's PUT-based description update.
+pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {
+    let checked = wire::outgoing_prose(body, "body")?;
+    crate::stack_markers::assert_markers_well_formed(&checked)?;
+    Ok(checked)
+}
+
+pub(crate) fn description_body_stale(number: u64, provider: &str) -> Error {
+    Error::Provider {
+        provider: provider.to_string(),
+        detail: format!("{DESCRIPTION_BODY_STALE}: change request {number}"),
+    }
+}
+
+// see NGG-378: shared by GitLab's PUT-based description update.
+pub(crate) fn confirm_description(
+    verified: ChangeRequest,
+    expected_head: &str,
+    body: &str,
+    number: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ChangeRequest>> {
+    if !verified.anchors_to(expected_head) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{DESCRIPTION_HEAD_MOVED}: change request {number} expected '{expected_head}', \
+                 found '{}'",
+                verified.head_oid
+            ),
+        });
+    }
+    if verified.body != body {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{DESCRIPTION_READBACK_MISMATCH}: change request {number} description was not \
+                 applied as sent"
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
 
 // see NGG-377: shared by GitLab's PUT-based retarget (crate::github::confirm_retarget).
 pub(crate) fn confirm_retarget(

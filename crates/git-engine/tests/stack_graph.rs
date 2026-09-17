@@ -51,7 +51,7 @@ const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
 const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 4;
-const STACK_REJECTION_VARIANT_COUNT: usize = 49;
+const STACK_REJECTION_VARIANT_COUNT: usize = 54;
 const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
@@ -59,6 +59,10 @@ const BACKUP_REF_FIXTURE: &str = "refs/gitvane/backup/stack/a";
 const CONFLICTED_PATH_FIXTURE: &str = "src/conflicted.rs";
 const WALK_BOUND_FIXTURE: usize = 3;
 const LOCAL_BRANCH_BOUND_FIXTURE: usize = 4_096;
+const NAV_BODY_SIZE_FIXTURE: usize = 65_536;
+const NAV_BODY_MAX_FIXTURE: usize = 60_000;
+const NAV_POSITION_INDEX_FIXTURE: u32 = 5;
+const NAV_POSITION_COUNT_FIXTURE: u32 = 3;
 
 fn oid(seed: u8) -> String {
     format!("{:040x}", u128::from(seed) + 1)
@@ -673,6 +677,11 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::NativeStackCapabilityUnobserved { .. } => 46,
         StackRejection::NativeChainCrossesRepositories { .. } => 47,
         StackRejection::NativeChainOverrideIneligible { .. } => 48,
+        StackRejection::StackNavigationMarkersCorrupted { .. } => 49,
+        StackRejection::StackNavigationBodyTooLarge { .. } => 50,
+        StackRejection::StackNavigationBranchNameUnrenderable { .. } => 51,
+        StackRejection::StackNavigationPositionOutOfRange { .. } => 52,
+        StackRejection::StackNavigationJoinWithoutSecondaryParents { .. } => 53,
     }
 }
 
@@ -844,6 +853,38 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 native_child_branch: BRANCH_C.to_string(),
             },
             BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::StackNavigationMarkersCorrupted { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::StackNavigationBodyTooLarge {
+                branch_name: BRANCH_A.to_string(),
+                size: NAV_BODY_SIZE_FIXTURE,
+                max: NAV_BODY_MAX_FIXTURE,
+            },
+            NAV_BODY_SIZE_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::StackNavigationBranchNameUnrenderable {
+                branch_name: INVALID_BRANCH_NAME.to_string(),
+            },
+            INVALID_BRANCH_NAME.to_string(),
+        ),
+        (
+            StackRejection::StackNavigationPositionOutOfRange {
+                branch_name: BRANCH_A.to_string(),
+                index: NAV_POSITION_INDEX_FIXTURE,
+                count: NAV_POSITION_COUNT_FIXTURE,
+            },
+            NAV_POSITION_INDEX_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::StackNavigationJoinWithoutSecondaryParents {
+                branch_name: BRANCH_D.to_string(),
+            },
+            BRANCH_D.to_string(),
         ),
     ];
     let mut reasons: Vec<StackRejection> = Vec::new();

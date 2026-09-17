@@ -465,3 +465,37 @@ pub struct StackProviderProjection {
     pub unprojected_edges: Vec<StackUnprojectedEdge>,
     pub rejected_overrides: Vec<StackRejectedOverride>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNavigationLink {
+    pub branch_name: String,
+    pub change_request_number: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNavigationPosition {
+    pub index: u32,
+    pub count: u32,
+}
+
+// see NGG-373: gate_open is caller-supplied until join reconciliation lands;
+// non-blocking per NGG-378 S11 (stacked-prs-plan.md section S11).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNavigationJoin {
+    pub secondary_parents: Vec<StackNavigationLink>,
+    pub gate_open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNavigationView {
+    pub stack_id: StackId,
+    pub branch_name: String,
+    pub position: StackNavigationPosition,
+    pub parents: Vec<StackNavigationLink>,
+    pub children: Vec<StackNavigationLink>,
+    pub join: Option<StackNavigationJoin>,
+}

@@ -32,3 +32,4 @@ shared-types = { workspace = true }
 specta = { workspace = true }
 store = { workspace = true }
 openssl = { workspace = true }
+syn = { workspace = true }

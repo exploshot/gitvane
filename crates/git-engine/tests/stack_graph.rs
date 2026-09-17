@@ -51,7 +51,6 @@ const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
 const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 4;
-const STACK_REJECTION_VARIANT_COUNT: usize = 60;
 const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
@@ -626,6 +625,22 @@ fn missing_observed_parent_tip_is_rejected_rather_than_defaulted() {
     );
 }
 
+fn stack_rejection_variant_count() -> usize {
+    let source = include_str!("../../shared-errors/src/stack.rs");
+    let parsed = syn::parse_file(source).expect("valid shared-errors source");
+    let rejection = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "StackRejection" => Some(item),
+            _ => None,
+        })
+        .expect("StackRejection enum exists");
+    let count = rejection.variants.len();
+    assert!(count > 0, "empty StackRejection enum");
+    count
+}
+
 fn rejection_ordinal(reason: &StackRejection) -> usize {
     match reason {
         StackRejection::SchemaVersionUnsupported { .. } => 19,
@@ -1002,7 +1017,7 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     let ordinals: BTreeSet<usize> = reasons.iter().map(rejection_ordinal).collect();
     assert!(!reasons.is_empty(), "every fixture must produce a rejection");
     assert_eq!(ordinals.len(), reasons.len(), "each fixture must reach a distinct variant");
-    assert_eq!(ordinals.len(), STACK_REJECTION_VARIANT_COUNT, "reached: {ordinals:?}");
+    assert_eq!(ordinals.len(), stack_rejection_variant_count(), "reached: {ordinals:?}");
 }
 
 #[test]

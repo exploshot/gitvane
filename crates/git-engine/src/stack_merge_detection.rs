@@ -100,6 +100,13 @@ impl StackMergeDetector {
         child_branch: &str,
         upstream_branch: &str,
     ) -> Result<(), Error> {
+        if upstream_branch.is_empty() {
+            return Err(Error::Stack {
+                reason: StackRejection::ReparentTargetBranchEmpty {
+                    child_branch: child_branch.to_string(),
+                },
+            });
+        }
         let is_valid =
             local_branch_name_is_valid(upstream_branch).map_err(|err| git_err(OPERATION, err))?;
         if !is_valid {

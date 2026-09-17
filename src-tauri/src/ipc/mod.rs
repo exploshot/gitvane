@@ -52,6 +52,7 @@ const REVEAL_WORKDIR_FILE_FAILED: &str =
     "the file could not be revealed in the system file manager";
 const WATCH_OWNER_UNAVAILABLE: &str = "repository watcher owner could not be established";
 const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
+const STACK_RECOVERY_GRANT_SKIPPED_PREFIX: &str = "stack recovery grant skipped";
 
 pub(crate) fn route<'a>(
     window: &'a tauri::Window,
@@ -1753,10 +1754,12 @@ pub struct StackRecoverySeed {
     pub repositories_unavailable: usize,
     pub repositories_with_recoverable: usize,
     pub recoverable_operations: usize,
+    pub repositories_failed: usize,
 }
 
-// see NGG-374: startup recovery scan for stack ops left Planned/Running/
-// Paused/Failed by a crash; mid-apply recovery itself is tracked by NGG-392.
+// see NGG-374: startup recovery scan surfaces only resumable stack ops
+// (Paused, Failed); surfacing crash-orphaned Planned/Running for abort is
+// tracked on NGG-392.
 pub async fn recover_stack_operations(
     store: &store::StoreHandle,
     sql_store: &store::SqlStore,
@@ -1774,9 +1777,23 @@ pub async fn recover_stack_operations(
                     seed.repositories_unavailable += 1;
                     continue;
                 }
+                Err(shared_errors::Error::Validation { reason }) => {
+                    eprintln!("{STACK_RECOVERY_GRANT_SKIPPED_PREFIX}: {reason}");
+                    seed.repositories_failed += 1;
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
-        let repository_identity = crate::stack_commands::path_to_utf8_owned(admission.common())?;
+        let repository_identity =
+            match crate::stack_commands::path_to_utf8_owned(admission.common()) {
+                Ok(identity) => identity,
+                Err(shared_errors::Error::Validation { reason }) => {
+                    eprintln!("{STACK_RECOVERY_GRANT_SKIPPED_PREFIX}: {reason}");
+                    seed.repositories_failed += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
         seed.repositories_scanned += 1;
         let operations = sql_store.list_recoverable_stack_operations(repository_identity).await?;
         if !operations.is_empty() {

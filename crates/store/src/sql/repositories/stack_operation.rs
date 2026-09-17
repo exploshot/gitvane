@@ -43,9 +43,9 @@ const TERMINAL_STATES: [StoredStackOperationStateTag; 3] = [
     StoredStackOperationStateTag::Failed,
 ];
 
-// see NGG-374: recoverable operations are the ones blocked awaiting user
-// action (Paused, Failed); a live Planned/Running row is not actionable yet
-// and stays incomplete-only until it lands in one of these states.
+// see NGG-374: recoverable means resumable via continue_restack (Paused,
+// Failed). Planned/Running is not resumable but is abortable; surfacing a
+// crash-orphaned Planned/Running row for abort is tracked on NGG-392.
 const RECOVERABLE_STATES: [StoredStackOperationStateTag; 2] =
     [StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Failed];
 

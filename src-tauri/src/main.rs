@@ -201,9 +201,10 @@ fn main() {
                     {
                         Ok(seed) => eprintln!(
                             "{STACK_RECOVERY_SCAN_PREFIX}: scanned={} unavailable={} \
-                             recoverable_repositories={} recoverable_operations={}",
+                             failed={} recoverable_repositories={} recoverable_operations={}",
                             seed.repositories_scanned,
                             seed.repositories_unavailable,
+                            seed.repositories_failed,
                             seed.repositories_with_recoverable,
                             seed.recoverable_operations
                         ),

@@ -740,8 +740,8 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     );
 
     let invalid_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
-        repo_path,
-        edge,
+        repo_path.clone(),
+        edge.clone(),
         "refs/heads/broken".to_string(),
         StackMergeDetection::Merged {
             merge_kind: StackMergeKind::MergeCommit,
@@ -754,6 +754,23 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     assert_eq!(
         invalid_branch_error.refusal,
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentTargetBranchInvalid })
+    );
+
+    let empty_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path,
+        edge,
+        String::new(),
+        StackMergeDetection::Merged {
+            merge_kind: StackMergeKind::MergeCommit,
+            matched: Vec::new(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(empty_branch_error.code, IpcErrorCode::Stack);
+    assert_eq!(
+        empty_branch_error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentTargetBranchEmpty })
     );
 }
 

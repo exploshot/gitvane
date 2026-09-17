@@ -48,8 +48,7 @@ const TRUNK_MESSAGE: &str = "trunk moves";
 const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
 const TREE_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
 
-// NGG-372: synthetic-anchor fixture mirroring NGG-371's proven adjacent-edit
-// conflict shape (crates/git-engine/tests/stack_merge_detection.rs).
+// NGG-372: squash/revert fixtures with separated and conflicting edits.
 const PR2_BRANCH: &str = "pr2";
 const PR3_BRANCH: &str = "pr3";
 const PR4_BRANCH: &str = "pr4";
@@ -57,16 +56,17 @@ const SYNTHETIC_STACK_ID: &str = "synthetic-anchor-fixture";
 const ROOT_CONTENT: &str = "a\nb\nc\nd\ne\n";
 const PR1_EDIT_CONTENT: &str = "a\nb\nc\nd-pr1\ne\n";
 const BRANCH_C_EDIT_CONTENT: &str = "a\nb\nc-branch\nd-pr1\ne\n";
-const TRUNK_NEAR_EDIT_CONTENT: &str = "a\nb-trunk\nc-branch\nd-pr1\ne\n";
+const TRUNK_NEAR_EDIT_CONTENT: &str = "a-trunk\nb\nc-branch\nd-pr1\ne\n";
+const TRUNK_ADJACENT_EDIT_CONTENT: &str = "a\nb-trunk\nc-branch\nd-pr1\ne\n";
 const TRUNK_TOUCHING_EDIT_CONTENT: &str = "a\nb\nc-concurrent\nd-pr1\ne\n";
 const TRUNK_INSERTED_LINE_CONTENT: &str = "z\na\nb\nc-branch\nd-pr1\ne\n";
 const PR3_REVERT_CONTENT: &str = "a\nb\nc\nd-pr1\ne\n";
 const PR3_WHITESPACE_REVERT_CONTENT: &str = "a\nb\nc \nd-pr1\ne\n";
 const PR4_EDIT_CONTENT: &str = "a\nb\nc\nd-pr1\ne-pr4\n";
-const SYNTHETIC_ANCHOR_RESULT_CONTENT: &str = "a\nb-trunk\nc\nd-pr1\ne\n";
-const SYNTHETIC_ANCHOR_PR4_RESULT_CONTENT: &str = "a\nb-trunk\nc\nd-pr1\ne-pr4\n";
+const SYNTHETIC_ANCHOR_RESULT_CONTENT: &str = "a-trunk\nb\nc\nd-pr1\ne\n";
+const SYNTHETIC_ANCHOR_PR4_RESULT_CONTENT: &str = "a-trunk\nb\nc\nd-pr1\ne-pr4\n";
 const SYNTHETIC_ANCHOR_INSERTED_RESULT_CONTENT: &str = "z\na\nb\nc\nd-pr1\ne\n";
-const SYNTHETIC_ANCHOR_WHITESPACE_RESULT_CONTENT: &str = "a\nb-trunk\nc \nd-pr1\ne\n";
+const SYNTHETIC_ANCHOR_WHITESPACE_RESULT_CONTENT: &str = "a-trunk\nb\nc \nd-pr1\ne\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fault {
@@ -506,12 +506,7 @@ fn sibling_conflicts_scenario(name: &str) -> Scenario {
     })
 }
 
-// NGG-372 (M3 rework): PR1 and PR2 are two real commits on `pr2`, squashed
-// into a single trunk commit whose combined diff a real
-// `StackMergeDetector::detect` call confirms as `Merged { Squash, .. }`;
-// PR3's edge is then derived via the real `reparent_onto_merged_upstream`
-// (crates/git-engine/src/stack_merge_detection.rs:335) instead of being
-// hand-built, so the fixture exercises the same pipeline S4/NGG-371 wires up.
+// NGG-372 M3: detect the real PR1+PR2 squash and derive PR3's reparented edge.
 fn synthetic_anchor_fixture(
     name: &str,
     trunk_edit_content: &str,
@@ -1247,14 +1242,7 @@ fn a_descendant_conflict_after_continue_pauses_the_descendant() {
     assert_no_restack_residue(&scenario);
 }
 
-// NGG-372 rework note: a trunk edit safely separated (>=1 untouched line,
-// crates/git-engine/tests/stack_merge_detection.rs:332-364) from PR2's own
-// edit lets `cherrypick_commit`'s own real 3-way merge succeed directly
-// against `branch_head` -- no synthetic anchor is invoked. This regresses
-// the B2 defect (a zero-context apply inventing a conflict for a case a
-// real merge already handles); it does not exercise tier 2's anchor path,
-// see the ticket comment for why no fixture demonstrating "tier 1 conflicts,
-// tier 2 alone resolves it" could be constructed for a pure content edit.
+// NGG-372: keep one unchanged line between the trunk edit and the revert.
 #[test]
 fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurrent() {
     let scenario = synthetic_anchor_fixture(
@@ -1313,10 +1301,7 @@ fn squash_and_revert_layers_pause_at_tier_three_when_the_concurrent_edit_truly_c
     assert_eq!(tip(scenario.repo(), PR4_BRANCH), scenario.original(PR4_BRANCH));
 }
 
-// NGG-372 M2 fix regression: trunk inserts a whole new line above PR2's
-// hunk (a genuine line-count shift), which broke the old zero-context
-// line-number apply (ApplyFail). A real `merge_trees` content diff is
-// unaffected by the shift, so PR3's revert restacks cleanly.
+// NGG-372 M2: preserve clean replay across a trunk line insertion.
 #[test]
 fn squash_and_revert_layers_restack_cleanly_across_a_trunk_line_insertion() {
     let scenario = synthetic_anchor_fixture(
@@ -1347,10 +1332,7 @@ fn squash_and_revert_layers_restack_cleanly_across_a_trunk_line_insertion() {
     assert_no_restack_residue(&scenario);
 }
 
-// NGG-372 B1 fix regression: `picked`'s revert differs from PR1's tree by
-// whitespace only (a trailing space on "c"). A real 3-way merge diffs blob
-// content, not a whitespace-blind patch-id, so the literal whitespace
-// survives the restack instead of being silently normalised away.
+// NGG-372 B1: retain the picked revert's trailing whitespace byte-for-byte.
 #[test]
 fn squash_and_revert_layers_preserve_picked_commit_whitespace_through_restack() {
     let scenario = synthetic_anchor_fixture(
@@ -1358,6 +1340,7 @@ fn squash_and_revert_layers_preserve_picked_commit_whitespace_through_restack() 
         TRUNK_NEAR_EDIT_CONTENT,
         PR3_WHITESPACE_REVERT_CONTENT,
     );
+    assert!(!tier1_direct_merge_conflicts(&scenario));
     let preview = scenario.preview();
     assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::Clean);
 
@@ -1377,4 +1360,30 @@ fn squash_and_revert_layers_preserve_picked_commit_whitespace_through_restack() 
     let pr3_tip = tip(repo, PR3_BRANCH);
     assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), SYNTHETIC_ANCHOR_WHITESPACE_RESULT_CONTENT);
     assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn adjacent_trunk_edit_and_whitespace_revert_pause_without_losing_the_picked_change() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-synthetic-anchor-adjacent-whitespace",
+        TRUNK_ADJACENT_EDIT_CONTENT,
+        PR3_WHITESPACE_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 1);
+    let pr3_pause = pauses.iter().find(|pause| pause.branch_name == PR3_BRANCH).unwrap();
+    assert_eq!(pr3_pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(tip(scenario.repo(), PR3_BRANCH), scenario.original(PR3_BRANCH));
+    assert_eq!(tip(scenario.repo(), PR4_BRANCH), scenario.original(PR4_BRANCH));
+    assert_eq!(
+        file_at(scenario.repo(), scenario.original(PR3_BRANCH), TRACKED_FILE),
+        PR3_WHITESPACE_REVERT_CONTENT
+    );
 }

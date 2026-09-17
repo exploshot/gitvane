@@ -126,5 +126,6 @@ pub use review_anchor::{
 
 mod stack_graph;
 pub use stack_graph::{
-    reconcile_stack, validate_stack, CommitAncestry, ValidatedStack, STACK_MAX_ENTRIES,
+    reconcile_stack, validate_stack, validate_stack_membership, CommitAncestry, ValidatedStack,
+    STACK_MAX_EDGES, STACK_MAX_NODES,
 };

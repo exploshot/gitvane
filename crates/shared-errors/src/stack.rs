@@ -1,15 +1,67 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StackRejection {
-    #[error("stack definition holds {count} entries, more than the {max} an operation may scan")]
-    TooManyEntries { count: usize, max: usize },
+    #[error("stack schema version {found} is not supported; this build reads version {supported}")]
+    SchemaVersionUnsupported { found: u32, supported: u32 },
+    #[error("stack id must not be empty")]
+    StackIdEmpty,
+    #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
+    TooManyNodes { count: usize, max: usize },
+    #[error("stack holds {count} edges, more than the {max} an operation may scan")]
+    TooManyEdges { count: usize, max: usize },
     #[error("branch name '{branch_name}' appears more than once in the stack")]
     DuplicateBranchName { branch_name: String },
-    #[error("branch '{branch_name}' declares base '{base_branch}', which is not in the stack")]
-    DanglingBase { branch_name: String, base_branch: String },
-    #[error("stack base relationships form a cycle: {cycle:?}")]
+    #[error("branch '{branch_name}' is the stack trunk and cannot also be a node")]
+    TrunkListedAsNode { branch_name: String },
+    #[error("edge child '{branch_name}' is not a node of the stack")]
+    EdgeChildUnknown { branch_name: String },
+    #[error("branch '{branch_name}' declares parent '{parent_branch}', which is not in the stack")]
+    DanglingParent { branch_name: String, parent_branch: String },
+    #[error("branch '{branch_name}' declares parent '{parent_branch}' more than once")]
+    DuplicateEdge { branch_name: String, parent_branch: String },
+    #[error("branch '{branch_name}' has no parent edge")]
+    ParentlessNode { branch_name: String },
+    #[error("branch '{branch_name}' has {parent_count} parents but none is marked primary")]
+    PrimaryParentMissing { branch_name: String, parent_count: usize },
+    #[error("branch '{branch_name}' marks more than one primary parent: {primary_parents:?}")]
+    MultiplePrimaryParents { branch_name: String, primary_parents: Vec<String> },
+    #[error("native chain override names fork '{fork_branch}', which is not in the stack")]
+    OverrideForkUnknown { fork_branch: String },
+    #[error("native chain override child '{native_child_branch}' has no edge to '{fork_branch}'")]
+    OverrideChildNotForked { fork_branch: String, native_child_branch: String },
+    #[error("fork '{fork_branch}' has more than one native chain override")]
+    DuplicateOverride { fork_branch: String },
+    #[error("provider binding of branch '{branch_name}' lacks an account, repository or number")]
+    ProviderBindingIncomplete { branch_name: String },
+    #[error(
+        "change request {change_request_number} is bound to both '{branch_name}' and \
+         '{other_branch_name}'"
+    )]
+    DuplicateChangeRequest {
+        change_request_number: u64,
+        branch_name: String,
+        other_branch_name: String,
+    },
+    #[error("stack parent relationships form a cycle: {cycle:?}")]
     CycleDetected { cycle: Vec<String> },
-    #[error("branch '{branch_name}' tip is not a descendant of base commit '{base_oid}'")]
-    BaseNotAncestorOfTip { branch_name: String, base_oid: String },
+    #[error(
+        "edge '{branch_name}' -> '{parent_branch}' fork commit '{fork_oid}' is not an ancestor \
+         of the branch tip"
+    )]
+    EdgeForkNotAncestor { branch_name: String, parent_branch: String, fork_oid: String },
+    #[error("branch '{branch_name}' belongs to both stack '{stack_id}' and '{other_stack_id}'")]
+    BranchInTwoStacks { branch_name: String, stack_id: String, other_stack_id: String },
     #[error("no observed tip was supplied for branch '{branch_name}'")]
     ObservedTipMissing { branch_name: String },
+    #[error("branch '{branch_name}' is at '{observed_oid}', expected '{expected_oid}'")]
+    ExpectedTipMismatch { branch_name: String, expected_oid: String, observed_oid: String },
+    #[error("{tool} stack metadata version '{found}' is not importable by this version")]
+    ForeignSchemaUnsupported { tool: String, found: String },
+    #[error("{tool} is busy with its own metadata; import was not attempted")]
+    ForeignToolBusy { tool: String },
+    #[error("{tool} stack metadata changed since the import preview was built")]
+    ForeignStateChanged { tool: String },
+    #[error(
+        "join branch '{branch_name}' waits on unmerged parents: {unmerged_secondary_parents:?}"
+    )]
+    JoinMergeGateClosed { branch_name: String, unmerged_secondary_parents: Vec<String> },
 }

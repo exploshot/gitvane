@@ -2,12 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    ObservedStackTip, StackDefinition, StackEntry, StackEntryOutcome, StackReconciliation,
+    ObservedBranchTip, Stack, StackEdge, StackNode, StackNodeOutcome, StackReconciliation,
+    STACK_SCHEMA_VERSION,
 };
 
 use crate::validation::{local_branch_name_is_valid, validated_oid};
 
-pub const STACK_MAX_ENTRIES: usize = 256;
+pub const STACK_MAX_NODES: usize = 256;
+pub const STACK_MAX_EDGES: usize = 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct CommitAncestry {
@@ -45,162 +47,336 @@ impl CommitAncestry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedStack {
-    entries: Vec<StackEntry>,
+    stack: Stack,
+    ordered_nodes: Vec<StackNode>,
 }
 
 impl ValidatedStack {
-    pub fn entries(&self) -> &[StackEntry] {
-        &self.entries
+    pub fn stack(&self) -> &Stack {
+        &self.stack
+    }
+
+    pub fn ordered_nodes(&self) -> &[StackNode] {
+        &self.ordered_nodes
     }
 }
 
-pub fn validate_stack(
-    definition: &StackDefinition,
-    ancestry: &CommitAncestry,
-) -> Result<ValidatedStack, Error> {
-    let entries = &definition.entries;
-    if entries.len() > STACK_MAX_ENTRIES {
-        return Err(rejected(StackRejection::TooManyEntries {
-            count: entries.len(),
-            max: STACK_MAX_ENTRIES,
+struct ChildParents<'a> {
+    node: &'a StackNode,
+    parents: Vec<&'a StackEdge>,
+}
+
+type ParentsByChild<'a> = BTreeMap<&'a str, ChildParents<'a>>;
+
+pub fn validate_stack(stack: &Stack, ancestry: &CommitAncestry) -> Result<ValidatedStack, Error> {
+    if stack.schema_version != STACK_SCHEMA_VERSION {
+        return Err(rejected(StackRejection::SchemaVersionUnsupported {
+            found: stack.schema_version,
+            supported: STACK_SCHEMA_VERSION,
         }));
     }
-
-    let mut seen_names: BTreeSet<&str> = BTreeSet::new();
-    for entry in entries {
-        validated_branch_name(&entry.branch_name)?;
-        validated_oid(&entry.base_oid)?;
-        validated_oid(&entry.tip_oid)?;
-        if !seen_names.insert(entry.branch_name.as_str()) {
-            return Err(rejected(StackRejection::DuplicateBranchName {
-                branch_name: entry.branch_name.clone(),
-            }));
-        }
+    if stack.id.as_str().trim().is_empty() {
+        return Err(rejected(StackRejection::StackIdEmpty));
     }
+    if stack.nodes.len() > STACK_MAX_NODES {
+        return Err(rejected(StackRejection::TooManyNodes {
+            count: stack.nodes.len(),
+            max: STACK_MAX_NODES,
+        }));
+    }
+    if stack.edges.len() > STACK_MAX_EDGES {
+        return Err(rejected(StackRejection::TooManyEdges {
+            count: stack.edges.len(),
+            max: STACK_MAX_EDGES,
+        }));
+    }
+    validated_branch_name(&stack.trunk_branch)?;
 
-    for entry in entries {
-        if let Some(base_branch) = &entry.base_branch {
-            if !seen_names.contains(base_branch.as_str()) {
-                return Err(rejected(StackRejection::DanglingBase {
-                    branch_name: entry.branch_name.clone(),
-                    base_branch: base_branch.clone(),
+    let nodes_by_name = indexed_nodes(stack)?;
+    validate_provider_bindings(stack)?;
+    let parents_by_child = indexed_edges(stack, &nodes_by_name)?;
+    validate_primary_parents(&nodes_by_name, &parents_by_child)?;
+    validate_native_chain_overrides(stack, &nodes_by_name, &parents_by_child)?;
+    let ordered_nodes = acyclic_order(&parents_by_child)?;
+
+    for entry in parents_by_child.values() {
+        for edge in &entry.parents {
+            if !ancestry.is_ancestor(&edge.fork_oid, &entry.node.tip_oid) {
+                return Err(rejected(StackRejection::EdgeForkNotAncestor {
+                    branch_name: edge.child_branch.clone(),
+                    parent_branch: edge.parent_branch.clone(),
+                    fork_oid: edge.fork_oid.clone(),
                 }));
             }
         }
     }
 
-    if let Some(cycle) = detect_cycle(entries) {
-        return Err(rejected(StackRejection::CycleDetected { cycle }));
-    }
+    Ok(ValidatedStack { stack: stack.clone(), ordered_nodes })
+}
 
-    for entry in entries {
-        if !ancestry.is_ancestor(&entry.base_oid, &entry.tip_oid) {
-            return Err(rejected(StackRejection::BaseNotAncestorOfTip {
-                branch_name: entry.branch_name.clone(),
-                base_oid: entry.base_oid.clone(),
-            }));
+pub fn validate_stack_membership(stacks: &[Stack]) -> Result<(), Error> {
+    let mut owner_by_branch: BTreeMap<(&str, &str), &str> = BTreeMap::new();
+    for stack in stacks {
+        for node in &stack.nodes {
+            let key = (stack.repository_identity.as_str(), node.branch_name.as_str());
+            match owner_by_branch.get(&key).copied() {
+                Some(owner) if owner != stack.id.as_str() => {
+                    return Err(rejected(StackRejection::BranchInTwoStacks {
+                        branch_name: node.branch_name.clone(),
+                        stack_id: owner.to_string(),
+                        other_stack_id: stack.id.as_str().to_string(),
+                    }));
+                }
+                Some(_) => {}
+                None => {
+                    owner_by_branch.insert(key, stack.id.as_str());
+                }
+            }
         }
     }
-
-    Ok(ValidatedStack { entries: topological_order(entries) })
+    Ok(())
 }
 
 pub fn reconcile_stack(
     validated: &ValidatedStack,
-    observed: &[ObservedStackTip],
+    observed: &[ObservedBranchTip],
 ) -> Result<Vec<StackReconciliation>, Error> {
-    let observed_by_name: BTreeMap<&str, &ObservedStackTip> =
-        observed.iter().map(|tip| (tip.branch_name.as_str(), tip)).collect();
+    let observed_by_name: BTreeMap<&str, &str> = observed
+        .iter()
+        .map(|tip| (tip.branch_name.as_str(), tip.current_tip_oid.as_str()))
+        .collect();
+    let mut edges: Vec<&StackEdge> = validated.stack.edges.iter().collect();
+    edges.sort_by(|left, right| left.parent_branch.cmp(&right.parent_branch));
 
-    let mut reconciliations = Vec::with_capacity(validated.entries.len());
-    for entry in &validated.entries {
-        let observed_tip = observed_by_name.get(entry.branch_name.as_str()).ok_or_else(|| {
-            rejected(StackRejection::ObservedTipMissing { branch_name: entry.branch_name.clone() })
-        })?;
-        let base_moved = entry.base_oid != observed_tip.current_base_oid;
-        let tip_moved = entry.tip_oid != observed_tip.current_tip_oid;
-        let outcome = match (base_moved, tip_moved) {
-            (false, false) => StackEntryOutcome::InSync,
-            (true, false) => StackEntryOutcome::BaseMoved,
-            (false, true) => StackEntryOutcome::TipMovedExternally,
-            (true, true) => StackEntryOutcome::BaseMovedAndTipMovedExternally,
+    let mut reconciliations = Vec::with_capacity(validated.ordered_nodes.len());
+    for node in &validated.ordered_nodes {
+        let tip_moved = observed_tip(&observed_by_name, &node.branch_name)? != node.tip_oid;
+        let mut moved_parents: Vec<String> = Vec::new();
+        for edge in edges.iter().filter(|edge| edge.child_branch == node.branch_name) {
+            if observed_tip(&observed_by_name, &edge.parent_branch)? != edge.fork_oid {
+                moved_parents.push(edge.parent_branch.clone());
+            }
+        }
+        let outcome = match (moved_parents.is_empty(), tip_moved) {
+            (true, false) => StackNodeOutcome::InSync,
+            (false, false) => StackNodeOutcome::ParentMoved { moved_parents },
+            (true, true) => StackNodeOutcome::TipMovedExternally,
+            (false, true) => StackNodeOutcome::ParentMovedAndTipMovedExternally { moved_parents },
         };
         reconciliations
-            .push(StackReconciliation { branch_name: entry.branch_name.clone(), outcome });
+            .push(StackReconciliation { branch_name: node.branch_name.clone(), outcome });
     }
     Ok(reconciliations)
 }
 
-fn detect_cycle(entries: &[StackEntry]) -> Option<Vec<String>> {
-    let base_of: BTreeMap<&str, Option<&str>> = entries
-        .iter()
-        .map(|entry| (entry.branch_name.as_str(), entry.base_branch.as_deref()))
-        .collect();
+fn observed_tip<'a>(
+    observed_by_name: &BTreeMap<&str, &'a str>,
+    branch_name: &str,
+) -> Result<&'a str, Error> {
+    observed_by_name.get(branch_name).copied().ok_or_else(|| {
+        rejected(StackRejection::ObservedTipMissing { branch_name: branch_name.to_string() })
+    })
+}
 
-    let mut resolved: BTreeSet<&str> = BTreeSet::new();
-    for entry in entries {
-        let start = entry.branch_name.as_str();
-        if resolved.contains(start) {
+fn indexed_nodes(stack: &Stack) -> Result<BTreeMap<&str, &StackNode>, Error> {
+    let mut nodes_by_name: BTreeMap<&str, &StackNode> = BTreeMap::new();
+    for node in &stack.nodes {
+        validated_branch_name(&node.branch_name)?;
+        validated_oid(&node.tip_oid)?;
+        if node.branch_name == stack.trunk_branch {
+            return Err(rejected(StackRejection::TrunkListedAsNode {
+                branch_name: node.branch_name.clone(),
+            }));
+        }
+        if nodes_by_name.insert(node.branch_name.as_str(), node).is_some() {
+            return Err(rejected(StackRejection::DuplicateBranchName {
+                branch_name: node.branch_name.clone(),
+            }));
+        }
+    }
+    Ok(nodes_by_name)
+}
+
+fn validate_provider_bindings(stack: &Stack) -> Result<(), Error> {
+    let mut branch_by_change_request: BTreeMap<(&str, u64), &str> = BTreeMap::new();
+    let bound_nodes = stack
+        .nodes
+        .iter()
+        .filter_map(|node| node.provider_binding.as_ref().map(|binding| (node, binding)));
+    for (node, binding) in bound_nodes {
+        let incomplete = binding.account_id.trim().is_empty()
+            || binding.remote_repository_id.trim().is_empty()
+            || binding.change_request_number == 0;
+        if incomplete {
+            return Err(rejected(StackRejection::ProviderBindingIncomplete {
+                branch_name: node.branch_name.clone(),
+            }));
+        }
+        validated_oid(&binding.last_seen_head_oid)?;
+        validated_branch_name(&binding.target_branch)?;
+        let key = (binding.remote_repository_id.as_str(), binding.change_request_number);
+        if let Some(other_branch_name) =
+            branch_by_change_request.insert(key, node.branch_name.as_str())
+        {
+            return Err(rejected(StackRejection::DuplicateChangeRequest {
+                change_request_number: binding.change_request_number,
+                branch_name: other_branch_name.to_string(),
+                other_branch_name: node.branch_name.clone(),
+            }));
+        }
+    }
+    Ok(())
+}
+
+fn indexed_edges<'a>(
+    stack: &'a Stack,
+    nodes_by_name: &BTreeMap<&str, &'a StackNode>,
+) -> Result<ParentsByChild<'a>, Error> {
+    let mut parents_by_child: ParentsByChild<'a> = BTreeMap::new();
+    let mut seen_edges: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for edge in &stack.edges {
+        validated_oid(&edge.fork_oid)?;
+        let Some(child) = nodes_by_name.get(edge.child_branch.as_str()).copied() else {
+            return Err(rejected(StackRejection::EdgeChildUnknown {
+                branch_name: edge.child_branch.clone(),
+            }));
+        };
+        let parent_is_known = edge.parent_branch == stack.trunk_branch
+            || nodes_by_name.contains_key(edge.parent_branch.as_str());
+        if !parent_is_known {
+            return Err(rejected(StackRejection::DanglingParent {
+                branch_name: edge.child_branch.clone(),
+                parent_branch: edge.parent_branch.clone(),
+            }));
+        }
+        if !seen_edges.insert((edge.child_branch.as_str(), edge.parent_branch.as_str())) {
+            return Err(rejected(StackRejection::DuplicateEdge {
+                branch_name: edge.child_branch.clone(),
+                parent_branch: edge.parent_branch.clone(),
+            }));
+        }
+        parents_by_child
+            .entry(child.branch_name.as_str())
+            .or_insert_with(|| ChildParents { node: child, parents: Vec::new() })
+            .parents
+            .push(edge);
+    }
+    for entry in parents_by_child.values_mut() {
+        entry.parents.sort_by(|left, right| left.parent_branch.cmp(&right.parent_branch));
+    }
+    Ok(parents_by_child)
+}
+
+fn validate_primary_parents(
+    nodes_by_name: &BTreeMap<&str, &StackNode>,
+    parents_by_child: &ParentsByChild<'_>,
+) -> Result<(), Error> {
+    for branch_name in nodes_by_name.keys() {
+        let Some(entry) = parents_by_child.get(branch_name) else {
+            return Err(rejected(StackRejection::ParentlessNode {
+                branch_name: branch_name.to_string(),
+            }));
+        };
+        let primary_parents: Vec<String> = entry
+            .parents
+            .iter()
+            .filter(|edge| edge.primary)
+            .map(|edge| edge.parent_branch.clone())
+            .collect();
+        match primary_parents.len() {
+            0 => {
+                return Err(rejected(StackRejection::PrimaryParentMissing {
+                    branch_name: branch_name.to_string(),
+                    parent_count: entry.parents.len(),
+                }));
+            }
+            1 => {}
+            _ => {
+                return Err(rejected(StackRejection::MultiplePrimaryParents {
+                    branch_name: branch_name.to_string(),
+                    primary_parents,
+                }));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_native_chain_overrides(
+    stack: &Stack,
+    nodes_by_name: &BTreeMap<&str, &StackNode>,
+    parents_by_child: &ParentsByChild<'_>,
+) -> Result<(), Error> {
+    let mut overridden_forks: BTreeSet<&str> = BTreeSet::new();
+    for chain_override in &stack.native_chain_overrides {
+        let fork_branch = chain_override.fork_branch.as_str();
+        let fork_is_known =
+            fork_branch == stack.trunk_branch || nodes_by_name.contains_key(fork_branch);
+        if !fork_is_known {
+            return Err(rejected(StackRejection::OverrideForkUnknown {
+                fork_branch: chain_override.fork_branch.clone(),
+            }));
+        }
+        let child_is_forked =
+            parents_by_child.get(chain_override.native_child_branch.as_str()).is_some_and(
+                |entry| entry.parents.iter().any(|edge| edge.parent_branch == fork_branch),
+            );
+        if !child_is_forked {
+            return Err(rejected(StackRejection::OverrideChildNotForked {
+                fork_branch: chain_override.fork_branch.clone(),
+                native_child_branch: chain_override.native_child_branch.clone(),
+            }));
+        }
+        if !overridden_forks.insert(fork_branch) {
+            return Err(rejected(StackRejection::DuplicateOverride {
+                fork_branch: chain_override.fork_branch.clone(),
+            }));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisitColour {
+    InProgress { depth: usize },
+    Finished,
+}
+
+fn acyclic_order(parents_by_child: &ParentsByChild<'_>) -> Result<Vec<StackNode>, Error> {
+    let mut colours: BTreeMap<&str, VisitColour> = BTreeMap::new();
+    let mut ordered: Vec<StackNode> = Vec::with_capacity(parents_by_child.len());
+    for (start, start_entry) in parents_by_child {
+        if colours.contains_key(start) {
             continue;
         }
-        let mut path: Vec<&str> = Vec::new();
-        let mut current = start;
-        loop {
-            if let Some(position) = path.iter().position(|node| *node == current) {
-                let cycle: Vec<String> =
-                    path[position..].iter().map(|node| node.to_string()).collect();
-                return Some(cycle);
-            }
-            if resolved.contains(current) {
-                break;
-            }
-            path.push(current);
-            match base_of.get(current) {
-                Some(Some(next)) => current = next,
-                _ => break,
+        let mut frames: Vec<(&str, &ChildParents<'_>, usize)> = vec![(*start, start_entry, 0)];
+        colours.insert(*start, VisitColour::InProgress { depth: 0 });
+        while let Some((current, entry, cursor)) = frames.pop() {
+            let Some(edge) = entry.parents.get(cursor) else {
+                colours.insert(current, VisitColour::Finished);
+                ordered.push(entry.node.clone());
+                continue;
+            };
+            frames.push((current, entry, cursor + 1));
+            let parent = edge.parent_branch.as_str();
+            let Some(parent_entry) = parents_by_child.get(parent) else {
+                continue;
+            };
+            match colours.get(parent).copied() {
+                Some(VisitColour::InProgress { depth }) => {
+                    let cycle =
+                        frames.iter().skip(depth).map(|(node, _, _)| node.to_string()).collect();
+                    return Err(rejected(StackRejection::CycleDetected { cycle }));
+                }
+                Some(VisitColour::Finished) => {}
+                None => {
+                    colours.insert(parent, VisitColour::InProgress { depth: frames.len() });
+                    frames.push((parent, parent_entry, 0));
+                }
             }
         }
-        for node in path {
-            resolved.insert(node);
-        }
     }
-    None
-}
-
-fn topological_order(entries: &[StackEntry]) -> Vec<StackEntry> {
-    let base_of: BTreeMap<&str, Option<&str>> = entries
-        .iter()
-        .map(|entry| (entry.branch_name.as_str(), entry.base_branch.as_deref()))
-        .collect();
-
-    let mut depth_cache: BTreeMap<String, usize> = BTreeMap::new();
-    let mut keyed: Vec<(usize, StackEntry)> = entries
-        .iter()
-        .map(|entry| {
-            let depth = depth_of(entry.branch_name.as_str(), &base_of, &mut depth_cache);
-            (depth, entry.clone())
-        })
-        .collect();
-    keyed.sort_by(|left, right| {
-        left.0.cmp(&right.0).then_with(|| left.1.branch_name.cmp(&right.1.branch_name))
-    });
-    keyed.into_iter().map(|(_, entry)| entry).collect()
-}
-
-fn depth_of<'a>(
-    node: &'a str,
-    base_of: &BTreeMap<&'a str, Option<&'a str>>,
-    cache: &mut BTreeMap<String, usize>,
-) -> usize {
-    if let Some(cached) = cache.get(node) {
-        return *cached;
-    }
-    let depth = match base_of.get(node) {
-        Some(Some(base)) => depth_of(base, base_of, cache) + 1,
-        _ => 0,
-    };
-    cache.insert(node.to_string(), depth);
-    depth
+    Ok(ordered)
 }
 
 fn validated_branch_name(name: &str) -> Result<(), Error> {

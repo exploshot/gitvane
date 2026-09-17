@@ -215,4 +215,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::TrackerIssueOutcome>()
         .typ::<shared_types::repository_configuration::EffectiveConfiguration>()
         .typ::<shared_types::repository_configuration::ResolutionContext>()
+        .typ::<shared_types::Stack>()
+        .typ::<shared_types::StackReconciliation>()
+        .typ::<shared_types::ObservedBranchTip>()
+        .typ::<shared_types::StackImportPreview>()
+        .typ::<shared_types::StackOperation>()
+        .typ::<shared_types::StackPreview>()
+        .typ::<shared_types::StackProviderProjection>()
 }

@@ -1,0 +1,147 @@
+const STACK_CONTRACT_TYPES: [&str; 17] = [
+    "Stack",
+    "StackId",
+    "StackForeignSnapshot",
+    "StackMergedParent",
+    "StackNativeChainOverride",
+    "StackStepAction",
+    "StackEdge",
+    "StackNode",
+    "StackProvenance",
+    "StackProviderBinding",
+    "StackImportPreview",
+    "StackImportRecord",
+    "StackNodeOutcome",
+    "StackOperation",
+    "StackOperationState",
+    "StackPreview",
+    "StackProviderProjection",
+];
+
+#[test]
+fn stack_contract_exports_camel_case_dag_types_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("bindings.ts");
+    ngg::specta_builder().export(ngg::specta_typescript_config(), &output).unwrap();
+    let bindings = std::fs::read_to_string(output).unwrap();
+    let declarations: Vec<&str> =
+        bindings.lines().filter(|line| line.starts_with("export type ")).collect();
+    assert!(declarations.len() > STACK_CONTRACT_TYPES.len());
+    for name in STACK_CONTRACT_TYPES {
+        assert_eq!(
+            declarations
+                .iter()
+                .filter(|line| line.starts_with(&format!("export type {name} =")))
+                .count(),
+            1,
+            "{name}"
+        );
+    }
+    let edge =
+        declarations.iter().find(|line| line.starts_with("export type StackEdge =")).unwrap();
+    for field in
+        ["childBranch: string", "parentBranch: string", "forkOid: string", "primary: boolean"]
+    {
+        assert!(edge.contains(field), "{field}");
+    }
+    let outcome = declarations
+        .iter()
+        .find(|line| line.starts_with("export type StackNodeOutcome ="))
+        .unwrap();
+    for kind in ["inSync", "parentMerged", "orphaned", "joinBlocked"] {
+        assert!(outcome.contains(&format!("kind: \"{kind}\"")), "{kind}");
+    }
+    assert!(outcome.contains("unmergedSecondaryParents: string[]"));
+    assert!(outcome.contains("mergedParents: StackMergedParent[]"));
+    assert!(outcome.contains("movedParents: string[]"));
+    for snake_case in ["unmerged_secondary_parents", "moved_parents", "merged_parents"] {
+        assert!(!outcome.contains(snake_case), "{snake_case}");
+    }
+
+    let declaration = |name: &str| {
+        declarations
+            .iter()
+            .find(|line| line.starts_with(&format!("export type {name} =")))
+            .unwrap()
+            .to_string()
+    };
+    let expectations: [(&str, &[&str], &[&str]); 7] = [
+        (
+            "StackStepAction",
+            &[
+                "kind: \"refUpdate\"",
+                "expectedOid: string",
+                "backupRef: string",
+                "kind: \"push\"",
+                "expectedRemoteOid: string | null",
+                "kind: \"retargetBase\"",
+                "changeRequestNumber: number",
+                "targetBranch: string",
+                "refName: string",
+                "newOid: string",
+                "remoteName: string",
+                "kind: \"recordImport\"",
+                "importedStackId: StackId",
+            ],
+            &[
+                "ref_name",
+                "expected_oid",
+                "new_oid",
+                "backup_ref",
+                "remote_name",
+                "expected_remote_oid",
+                "change_request_number",
+                "target_branch",
+                "imported_stack_id",
+            ],
+        ),
+        (
+            "StackOperationState",
+            &["kind: \"paused\"", "pauses: StackPause[]", "kind: \"failed\"", "detail: string"],
+            &[],
+        ),
+        (
+            "StackProvenance",
+            &[
+                "kind: \"native\"",
+                "kind: \"imported\"",
+                "record: StackImportRecord",
+                "kind: \"discoveredFromProvider\"",
+            ],
+            &["tool:"],
+        ),
+        (
+            "StackImportRecord",
+            &["snapshot: StackForeignSnapshot", "importedAtUnixMs: number"],
+            &["tool:", "importedAt:"],
+        ),
+        (
+            "StackImportPreview",
+            &["snapshot: StackForeignSnapshot", "membershipChoices: StackMembershipChoice[]"],
+            &["tool:", "snapshotDigest"],
+        ),
+        (
+            "Stack",
+            &["id: StackId", "nativeChainOverrides: StackNativeChainOverride[]"],
+            &["importRecord"],
+        ),
+        (
+            "StackOperation",
+            &["createdAtUnixMs: number", "updatedAtUnixMs: number", "stackId: StackId"],
+            &["createdAt:", "updatedAt:"],
+        ),
+    ];
+    let mut checked_fragments = 0;
+    for (name, present, absent) in expectations {
+        let exported = declaration(name);
+        for fragment in present {
+            assert!(exported.contains(fragment), "{name} lacks {fragment}: {exported}");
+            checked_fragments += 1;
+        }
+        for fragment in absent {
+            assert!(!exported.contains(fragment), "{name} still has {fragment}: {exported}");
+            checked_fragments += 1;
+        }
+    }
+    assert!(checked_fragments > expectations.len(), "{checked_fragments}");
+}

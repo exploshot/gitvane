@@ -1,49 +1,401 @@
+use crate::provider::{ProviderKind, ProviderRequestState};
+
+pub const STACK_SCHEMA_VERSION: u32 = 2;
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+)]
+#[serde(transparent)]
+pub struct StackId(String);
+
+impl StackId {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    specta::Type,
+)]
+#[serde(transparent)]
+pub struct StackOperationId(String);
+
+impl StackOperationId {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub enum StackNodeStatus {
-    Synced,
-    NeedsRestack,
-    Conflicted,
-    Pushed,
+pub enum ForeignStackTool {
+    GhStack,
+    Graphite,
+    GitButler,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum StackProvenance {
+    Native {},
+    Imported { record: StackImportRecord },
+    DiscoveredFromProvider { provider: ProviderKind },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct StackEntry {
+pub struct StackForeignSnapshot {
+    pub tool: ForeignStackTool,
+    pub location: String,
+    pub detected_format: String,
+    pub detected_version: String,
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackImportRecord {
+    pub snapshot: StackForeignSnapshot,
+    pub imported_at_unix_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackProviderBinding {
+    pub provider: ProviderKind,
+    pub account_id: String,
+    pub remote_repository_id: String,
+    pub change_request_number: u64,
+    pub last_seen_head_oid: String,
+    pub target_branch: String,
+    pub state: ProviderRequestState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNode {
     pub branch_name: String,
-    pub pr_number: Option<u64>,
-    pub base_branch: Option<String>,
-    pub base_oid: String,
     pub tip_oid: String,
-    pub status: StackNodeStatus,
+    pub provider_binding: Option<StackProviderBinding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct StackDefinition {
-    pub entries: Vec<StackEntry>,
+pub struct StackEdge {
+    pub child_branch: String,
+    pub parent_branch: String,
+    pub fork_oid: String,
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNativeChainOverride {
+    pub fork_branch: String,
+    pub native_child_branch: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Stack {
+    pub id: StackId,
+    pub repository_identity: String,
+    pub trunk_branch: String,
+    pub schema_version: u32,
+    pub provenance: StackProvenance,
+    pub nodes: Vec<StackNode>,
+    pub edges: Vec<StackEdge>,
+    pub native_chain_overrides: Vec<StackNativeChainOverride>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub enum StackEntryOutcome {
+pub enum StackUnimportableReason {
+    BranchMissing,
+    BranchNameInvalid,
+    ParentMissing,
+    ForkNotAncestor,
+    ShapeUnsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackUnimportableItem {
+    pub branch_name: String,
+    pub reason: StackUnimportableReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackMembershipKeep {
+    Existing,
+    Imported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackMembershipChoice {
+    pub branch_name: String,
+    pub existing_stack_id: StackId,
+    pub imported_stack_id: StackId,
+    pub keep: StackMembershipKeep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackImportPreview {
+    pub snapshot: StackForeignSnapshot,
+    pub stacks: Vec<Stack>,
+    pub unimportable: Vec<StackUnimportableItem>,
+    pub membership_choices: Vec<StackMembershipChoice>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackMergeKind {
+    MergeCommit,
+    Rebase,
+    Squash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackMergedParent {
+    pub parent_branch: String,
+    pub merge_kind: StackMergeKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum StackNodeOutcome {
     InSync,
-    BaseMoved,
+    ParentMoved {
+        #[serde(rename = "movedParents")]
+        moved_parents: Vec<String>,
+    },
     TipMovedExternally,
-    BaseMovedAndTipMovedExternally,
+    ParentMovedAndTipMovedExternally {
+        #[serde(rename = "movedParents")]
+        moved_parents: Vec<String>,
+    },
+    ParentMerged {
+        #[serde(rename = "mergedParents")]
+        merged_parents: Vec<StackMergedParent>,
+    },
+    Conflicted,
+    Orphaned,
+    JoinBlocked {
+        #[serde(rename = "unmergedSecondaryParents")]
+        unmerged_secondary_parents: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackReconciliation {
     pub branch_name: String,
-    pub outcome: StackEntryOutcome,
+    pub outcome: StackNodeOutcome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ObservedStackTip {
+pub struct ObservedBranchTip {
     pub branch_name: String,
-    pub current_base_oid: String,
     pub current_tip_oid: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackOperationKind {
+    Restack,
+    Submit,
+    Import,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackPause {
+    pub branch_name: String,
+    pub worktree_path: String,
+    pub conflicted_paths: Vec<String>,
+    pub blocked_descendants: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum StackOperationState {
+    Planned,
+    Running,
+    Paused { pauses: Vec<StackPause> },
+    Completed,
+    Aborted,
+    Failed { detail: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum StackStepAction {
+    RefUpdate {
+        #[serde(rename = "refName")]
+        ref_name: String,
+        #[serde(rename = "expectedOid")]
+        expected_oid: String,
+        #[serde(rename = "newOid")]
+        new_oid: String,
+        #[serde(rename = "backupRef")]
+        backup_ref: String,
+    },
+    Push {
+        #[serde(rename = "remoteName")]
+        remote_name: String,
+        #[serde(rename = "expectedRemoteOid")]
+        expected_remote_oid: Option<String>,
+        #[serde(rename = "newOid")]
+        new_oid: String,
+    },
+    RetargetBase {
+        #[serde(rename = "changeRequestNumber")]
+        change_request_number: u64,
+        #[serde(rename = "targetBranch")]
+        target_branch: String,
+    },
+    RecordImport {
+        #[serde(rename = "importedStackId")]
+        imported_stack_id: StackId,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackStepState {
+    Pending,
+    Applied,
+    Failed,
+    RolledBack,
+    Skipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackOperationStep {
+    pub ordinal: u32,
+    pub branch_name: String,
+    pub action: StackStepAction,
+    pub state: StackStepState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackOperation {
+    pub id: StackOperationId,
+    pub stack_id: StackId,
+    pub kind: StackOperationKind,
+    pub state: StackOperationState,
+    pub steps: Vec<StackOperationStep>,
+    pub created_at_unix_ms: i64,
+    pub updated_at_unix_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackAffectedRef {
+    pub ref_name: String,
+    pub current_oid: String,
+    pub proposed_oid: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackNodePreviewVerdict {
+    Unchanged,
+    Clean,
+    AutoResolved,
+    NeedsResolution,
+    BlockedByUpstreamConflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNodePreview {
+    pub branch_name: String,
+    pub verdict: StackNodePreviewVerdict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackPreview {
+    pub stack_id: StackId,
+    pub operation_kind: StackOperationKind,
+    pub affected_refs: Vec<StackAffectedRef>,
+    pub nodes: Vec<StackNodePreview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackProjectedChain {
+    pub bottom_to_top_branches: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackProjectedBase {
+    pub branch_name: String,
+    pub target_branch: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackUnprojectedReason {
+    SecondaryParent,
+    FanOutSibling,
+    CrossRepositoryFork,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackUnprojectedEdge {
+    pub child_branch: String,
+    pub parent_branch: String,
+    pub reason: StackUnprojectedReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackProviderProjection {
+    pub stack_id: StackId,
+    pub native_chains: Vec<StackProjectedChain>,
+    pub base_chains: Vec<StackProjectedChain>,
+    pub change_request_bases: Vec<StackProjectedBase>,
+    pub unprojected_edges: Vec<StackUnprojectedEdge>,
 }

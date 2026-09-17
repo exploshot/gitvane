@@ -1,0 +1,111 @@
+use serde_json::{json, Value};
+use shared_types::{
+    ForeignStackTool, Stack, StackImportPreview, StackImportRecord, StackProvenance,
+    STACK_SCHEMA_VERSION,
+};
+
+const IMPORTED_AT_UNIX_MS: i64 = 1_700_000_000_000;
+const ILLEGAL_PROVENANCE_SHAPES: usize = 5;
+
+fn snapshot() -> Value {
+    json!({
+        "tool": "graphite",
+        "location": ".git/.graphite_cache_persist",
+        "detectedFormat": "graphite-cache",
+        "detectedVersion": "1",
+        "digest": "sha256:0f"
+    })
+}
+
+fn stack_with(provenance: Value, extra: Option<(&str, Value)>) -> Value {
+    let mut document = json!({
+        "id": "stack-one",
+        "repositoryIdentity": "directory:1:1",
+        "trunkBranch": "main",
+        "schemaVersion": STACK_SCHEMA_VERSION,
+        "provenance": provenance,
+        "nodes": [],
+        "edges": [],
+        "nativeChainOverrides": []
+    });
+    if let Some((key, value)) = extra {
+        document.as_object_mut().unwrap().insert(key.to_string(), value);
+    }
+    document
+}
+
+fn imported_provenance() -> Value {
+    json!({
+        "kind": "imported",
+        "record": { "snapshot": snapshot(), "importedAtUnixMs": IMPORTED_AT_UNIX_MS }
+    })
+}
+
+#[test]
+fn imported_provenance_carries_its_single_import_record() {
+    let decoded: Stack = serde_json::from_value(stack_with(imported_provenance(), None)).unwrap();
+    let StackProvenance::Imported { record } = &decoded.provenance else {
+        panic!("expected imported provenance: {:?}", decoded.provenance);
+    };
+    assert_eq!(record.snapshot.tool, ForeignStackTool::Graphite);
+    assert_eq!(record.imported_at_unix_ms, IMPORTED_AT_UNIX_MS);
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), stack_with(imported_provenance(), None));
+}
+
+#[test]
+fn provenance_and_import_record_cannot_disagree() {
+    let illegal_documents: [Value; ILLEGAL_PROVENANCE_SHAPES] = [
+        stack_with(json!({"kind": "native"}), Some(("importRecord", imported_provenance()))),
+        stack_with(json!({"kind": "imported"}), None),
+        stack_with(json!({"kind": "imported", "tool": "graphite"}), None),
+        stack_with(
+            json!({
+                "kind": "imported",
+                "tool": "ghStack",
+                "record": { "snapshot": snapshot(), "importedAtUnixMs": IMPORTED_AT_UNIX_MS }
+            }),
+            None,
+        ),
+        stack_with(
+            json!({"kind": "native", "record": {"snapshot": snapshot(), "importedAtUnixMs": 0}}),
+            None,
+        ),
+    ];
+    let accepted: Vec<String> = illegal_documents
+        .iter()
+        .filter_map(|document| serde_json::from_value::<Stack>(document.clone()).ok())
+        .map(|stack| format!("{:?}", stack.provenance))
+        .collect();
+    let rejected = illegal_documents
+        .iter()
+        .filter(|document| serde_json::from_value::<Stack>((*document).clone()).is_err())
+        .count();
+    assert!(accepted.is_empty(), "illegal provenance accepted: {accepted:?}");
+    assert_eq!(rejected, ILLEGAL_PROVENANCE_SHAPES);
+    assert!(serde_json::from_value::<Stack>(stack_with(imported_provenance(), None)).is_ok());
+}
+
+#[test]
+fn import_preview_and_record_share_one_snapshot_shape() {
+    let preview: StackImportPreview = serde_json::from_value(json!({
+        "snapshot": snapshot(),
+        "stacks": [],
+        "unimportable": [],
+        "membershipChoices": []
+    }))
+    .unwrap();
+    let record: StackImportRecord = serde_json::from_value(
+        json!({ "snapshot": snapshot(), "importedAtUnixMs": IMPORTED_AT_UNIX_MS }),
+    )
+    .unwrap();
+    assert_eq!(preview.snapshot, record.snapshot);
+    let duplicated_fields = json!({
+        "snapshot": snapshot(),
+        "tool": "graphite",
+        "snapshotDigest": "sha256:0f",
+        "stacks": [],
+        "unimportable": [],
+        "membershipChoices": []
+    });
+    assert!(serde_json::from_value::<StackImportPreview>(duplicated_fields).is_err());
+}

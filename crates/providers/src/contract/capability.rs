@@ -22,6 +22,7 @@ pub enum Capability {
     ServerVersionReport,
     JobLogs,
     TeamMembership,
+    NativeStacks,
 }
 
 impl Capability {
@@ -45,6 +46,8 @@ impl Capability {
             Self::ServerVersionReport => "server version report",
             Self::JobLogs => "job logs",
             Self::TeamMembership => "viewer team membership",
+            // see NGG-377: GitHub native Stacks REST API (public preview).
+            Self::NativeStacks => "native stacked pull request API",
         }
     }
 }

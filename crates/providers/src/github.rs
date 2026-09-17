@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{
     PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
     MAX_VIEWER_TEAMS,
@@ -68,6 +68,8 @@ impl GithubAdapter {
             && crate::transport::is_cloud_github_api(self.scope().instance().origin())
         {
             supported.push(Capability::ChangeRequestSync);
+            // see NGG-377: Stacks is a cloud preview; probe_native_stacks confirms it per repo.
+            supported.push(Capability::NativeStacks);
         }
         CapabilitySet::from_supported(&supported)
     }
@@ -304,6 +306,206 @@ impl GithubAdapter {
             json!({"body":draft.body,"event":event,"commit_id":expected_head,"comments":comments})).await?;
         map_write(outcome, parse_review)
     }
+
+    // see NGG-377: PATCH base; re-read the PR and compare rather than retry.
+    pub async fn retarget_base(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        target_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let target_branch = wire::ref_name(target_branch, "target_branch")?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["pulls".into(), positive_number(number)?]);
+        let outcome =
+            self.client.patch(&borrow_path(&path), json!({ "base": target_branch })).await?;
+        let fault = match outcome {
+            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
+            WriteOutcome::Confirmed(_) => None,
+            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        };
+        let verified = self.change_request(repository, number).await?;
+        confirm_retarget(
+            verified,
+            &expected_head,
+            &target_branch,
+            number,
+            fault,
+            self.scope().instance().kind().label(),
+        )
+    }
+
+    // see NGG-377: capability probe (404/422 on GET /stacks means unavailable).
+    pub async fn list_stacks(
+        &self,
+        repository: &RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<CapabilityOutcome<Page<ProviderStack>>> {
+        let mut path = self.repository_path(repository).await?;
+        path.push("stacks".into());
+        let outcome = self
+            .client
+            .stacks_page(&borrow_path(&path), &page_query(), cursor, Capability::NativeStacks)
+            .await?;
+        match outcome {
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+            CapabilityOutcome::Available(page) => {
+                Ok(CapabilityOutcome::Available(map_page(page, parse_provider_stack)?))
+            }
+        }
+    }
+
+    pub async fn get_stack(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+    ) -> Result<CapabilityOutcome<ProviderStack>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
+        let outcome =
+            self.client.get_stack_capability(&borrow_path(&path), Capability::NativeStacks).await?;
+        match outcome {
+            CapabilityOutcome::Unavailable { capability, detail } => {
+                Ok(CapabilityOutcome::Unavailable { capability, detail })
+            }
+            CapabilityOutcome::Available(value) => {
+                Ok(CapabilityOutcome::Available(parse_provider_stack(&value)?))
+            }
+        }
+    }
+
+    // see NGG-377: GitHub Stacks has no cross-fork support; reject up front.
+    pub async fn create_stack(
+        &self,
+        repository: &RepositoryIdentity,
+        pull_requests_bottom_to_top: &[u64],
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        if pull_requests_bottom_to_top.is_empty()
+            || pull_requests_bottom_to_top.len() > MAX_NATIVE_STACK_PULL_REQUESTS
+        {
+            return Err(wire::rejected("pull_requests"));
+        }
+        for &number in pull_requests_bottom_to_top {
+            self.reject_cross_fork(repository, number).await?;
+        }
+        let mut path = self.repository_path(repository).await?;
+        path.push("stacks".into());
+        map_write(
+            self.client
+                .post(&borrow_path(&path), json!({ "pull_requests": pull_requests_bottom_to_top }))
+                .await?,
+            parse_provider_stack,
+        )
+    }
+
+    pub async fn add_to_stack(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+        pull_request_number: u64,
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        self.reject_cross_fork(repository, pull_request_number).await?;
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["stacks".into(), positive_stack_number(stack_number)?, "add".into()]);
+        map_write(
+            self.client
+                .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
+                .await?,
+            parse_provider_stack,
+        )
+    }
+
+    pub async fn unstack(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+        pull_request_number: u64,
+    ) -> Result<WriteOutcome<ProviderStack>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["stacks".into(), positive_stack_number(stack_number)?, "unstack".into()]);
+        map_write(
+            self.client
+                .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
+                .await?,
+            parse_provider_stack,
+        )
+    }
+
+    async fn reject_cross_fork(&self, repository: &RepositoryIdentity, number: u64) -> Result<()> {
+        let change_request = self.change_request(repository, number).await?;
+        if change_request.from_fork {
+            return Err(cross_fork_native_stack_rejected(number));
+        }
+        Ok(())
+    }
+}
+
+const RETARGET_READBACK_MISMATCH: &str =
+    "the provider confirmed the base retarget but the read-back base does not match";
+// see NGG-377 review: a force-push between the head check and the write
+// must never be silently confirmed as a successful retarget.
+const RETARGET_HEAD_MOVED: &str =
+    "the head moved during retarget: the read-back head no longer matches expected_head";
+const CROSS_FORK_NATIVE_STACK: &str =
+    "GitHub native stacks do not support a pull request sourced from a fork";
+
+// see NGG-377: shared by GitLab's PUT-based retarget (crate::github::confirm_retarget).
+pub(crate) fn confirm_retarget(
+    verified: ChangeRequest,
+    expected_head: &str,
+    target_branch: &str,
+    number: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ChangeRequest>> {
+    if !verified.anchors_to(expected_head) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{RETARGET_HEAD_MOVED}: change request {number} expected '{expected_head}', found '{}'",
+                verified.head_oid
+            ),
+        });
+    }
+    if verified.target.ref_name != target_branch {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{RETARGET_READBACK_MISMATCH}: change request {number} expected '{target_branch}', found '{}'",
+                verified.target.ref_name
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+fn cross_fork_native_stack_rejected(number: u64) -> Error {
+    Error::Provider {
+        provider: ProviderKind::GitHub.label().to_string(),
+        detail: format!("{CROSS_FORK_NATIVE_STACK}: pull request {number}"),
+    }
+}
+
+fn positive(number: u64, field: &str) -> Result<String> {
+    if number == 0 {
+        return Err(wire::rejected(field));
+    }
+    Ok(number.to_string())
+}
+
+pub(crate) fn positive_stack_number(number: u64) -> Result<String> {
+    positive(number, "stack number")
 }
 
 pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {
@@ -388,6 +590,41 @@ pub fn parse_change_request(
         )?,
         created_at: Timestamp::from_field(value, "created_at")?,
         updated_at: Timestamp::from_field(value, "updated_at")?,
+    })
+}
+
+// see NGG-377: GitHub Stacks preview object; pull_requests[] is embedded.
+pub fn parse_provider_stack(value: &Value) -> Result<ProviderStack> {
+    let base = wire::object(value, "base")?;
+    let items = wire::list(value, "pull_requests")?;
+    if items.len() > MAX_NATIVE_STACK_PULL_REQUESTS {
+        return Err(wire::rejected("pull_requests"));
+    }
+    let pull_requests =
+        items.iter().map(parse_stack_pull_request_ref).collect::<Result<Vec<_>>>()?;
+    Ok(ProviderStack {
+        number: wire::count(value, "number")?,
+        base_ref: wire::ref_name_field(base, "ref")?,
+        open: wire::flag(value, "open")?,
+        pull_requests,
+    })
+}
+
+fn parse_stack_pull_request_ref(value: &Value) -> Result<StackPullRequestRef> {
+    let head = wire::object(value, "head")?;
+    let merged = wire::optional_text(value, "merged_at")?.is_some();
+    let state = match wire::text(value, "state")?.as_str() {
+        "open" => StackPullRequestState::Open,
+        "closed" if merged => StackPullRequestState::Merged,
+        "closed" => StackPullRequestState::Closed,
+        _ => return Err(wire::rejected("state")),
+    };
+    Ok(StackPullRequestRef {
+        number: wire::count(value, "number")?,
+        state,
+        draft: wire::optional_flag(value, "draft")? == Some(true),
+        head_ref: wire::ref_name_field(head, "ref")?,
+        head_oid: wire::commit_oid_field(head, "sha")?,
     })
 }
 
@@ -502,10 +739,7 @@ pub(crate) fn borrow_path(path: &[String]) -> Vec<&str> {
     path.iter().map(String::as_str).collect()
 }
 pub(crate) fn positive_number(number: u64) -> Result<String> {
-    if number == 0 {
-        return Err(wire::rejected("change request number"));
-    }
-    Ok(number.to_string())
+    positive(number, "change request number")
 }
 pub(crate) fn map_page<T>(
     page: Page<Value>,

@@ -769,13 +769,31 @@ impl ApiClient {
     }
 
     pub async fn post(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
+        self.write(Method::POST, segments, payload).await
+    }
+
+    // see NGG-377: base retarget writes (GitHub PATCH pulls, GitLab PUT MRs).
+    pub async fn patch(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
+        self.write(Method::PATCH, segments, payload).await
+    }
+
+    pub async fn put(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
+        self.write(Method::PUT, segments, payload).await
+    }
+
+    async fn write(
+        &self,
+        method: Method,
+        segments: &[&str],
+        payload: Value,
+    ) -> Result<WriteOutcome<Value>> {
         let url = self.credential.origin().resolve(segments, &[])?;
         let bytes = serde_json::to_vec(&payload)
             .map_err(|_| invalid("provider request could not be encoded"))?;
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
         }
-        let attempted = match self.attempt(Method::POST, url, Some(bytes)).await {
+        let attempted = match self.attempt(method, url, Some(bytes)).await {
             Ok(attempted) => attempted,
             Err(refused) => return write_outcome_for(refused),
         };
@@ -790,6 +808,51 @@ impl ApiClient {
                 detail: uncertain_decode_detail(&error, attempted.post_commit_fault.as_ref()),
             }),
         }
+    }
+
+    // see NGG-377: GitHub Stacks preview answers 404 or 422 when unavailable.
+    pub async fn get_stack_capability(
+        &self,
+        segments: &[&str],
+        capability: crate::contract::capability::Capability,
+    ) -> Result<crate::contract::capability::CapabilityOutcome<Value>> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let response = self.request(Method::GET, url, None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND
+                | StatusCode::METHOD_NOT_ALLOWED
+                | StatusCode::NOT_IMPLEMENTED
+                | StatusCode::UNPROCESSABLE_ENTITY
+        ) {
+            return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
+        }
+        self.check_status(&response)?;
+        Ok(crate::contract::capability::CapabilityOutcome::Available(decode_response(&response)?))
+    }
+
+    // see NGG-377: paginated stacks list with the same 404/422 probe rule.
+    pub async fn stacks_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+        capability: crate::contract::capability::Capability,
+    ) -> Result<crate::contract::capability::CapabilityOutcome<Page<Value>>> {
+        let (endpoint, url) = self.page_url(segments, query, cursor)?;
+        let response = self.request(Method::GET, url.clone(), None).await?;
+        if matches!(
+            response.status,
+            StatusCode::NOT_FOUND
+                | StatusCode::METHOD_NOT_ALLOWED
+                | StatusCode::NOT_IMPLEMENTED
+                | StatusCode::UNPROCESSABLE_ENTITY
+        ) {
+            return Ok(crate::contract::capability::CapabilityOutcome::unavailable(capability));
+        }
+        Ok(crate::contract::capability::CapabilityOutcome::Available(
+            self.page_from_response(&endpoint, &url, &response)?,
+        ))
     }
 
     // see NGG-226: narrow fixed query seam for cloud GitHub PR sync.

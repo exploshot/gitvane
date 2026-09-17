@@ -1,0 +1,400 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use providers::contract::{
+    auth::{ApiToken, AuthScheme, BoundCredential},
+    capability::{Capability, CapabilityOutcome},
+    dto::*,
+    identity::*,
+};
+use providers::transport::origin::InstanceOrigin;
+use providers::transport::pagination::PageCursor;
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+};
+use providers::{github::GithubAdapter, gitlab::GitlabAdapter};
+use reqwest::{
+    header::{HeaderMap, HeaderName, HeaderValue},
+    Method, Request, StatusCode,
+};
+use serde_json::{json, Value};
+use shared_errors::Error;
+
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MOVED_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SECRET: &str = "fixture-token-never-live";
+const CREATED: &str = "2026-09-06T12:00:00Z";
+
+struct ScriptedTransport {
+    replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl ScriptedTransport {
+    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+    fn assert_exhausted(&self, expected_requests: usize) {
+        let requests = self.requests.lock().unwrap();
+        assert!(!requests.is_empty());
+        assert_eq!(requests.len(), expected_requests);
+        assert!(self.replies.lock().unwrap().is_empty());
+    }
+}
+
+impl HttpTransport for ScriptedTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().unwrap().push(request);
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+fn response(value: Value) -> TransportResult {
+    Ok(HttpResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        body: serde_json::to_vec(&value).unwrap(),
+    })
+}
+fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
+    let mut headers = HeaderMap::new();
+    for (name, value) in pairs {
+        headers.insert(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(value).unwrap(),
+        );
+    }
+    Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
+}
+
+fn instance(kind: ProviderKind) -> ProviderInstance {
+    let (api, web) = match kind {
+        ProviderKind::GitHub => ("https://api.github.com", "https://github.com"),
+        ProviderKind::GitLab => ("https://gitlab.com/api/v4", "https://gitlab.com"),
+    };
+    ProviderInstance::new(
+        kind,
+        Deployment::Cloud,
+        InstanceOrigin::parse(api).unwrap(),
+        InstanceOrigin::parse(web).unwrap(),
+    )
+}
+fn account_scope(kind: ProviderKind) -> AccountScope {
+    AccountScope::new(instance(kind), AccountId::new("1").unwrap())
+}
+fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::default_for(scope.instance().kind()),
+        ApiToken::new(SECRET).unwrap(),
+    )
+    .unwrap();
+    ApiClient::new(credential, transport).unwrap()
+}
+fn identity(scope: &AccountScope) -> RepositoryIdentity {
+    RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    )
+}
+fn github_repository(instance: &ProviderInstance) -> Value {
+    json!({"id":42,"full_name":"group/project","fork":false,"default_branch":"main",
+        "permissions":{"pull":true,"push":false,"admin":false},
+        "html_url":format!("{}/group/project",instance.web_origin().canonical())})
+}
+fn github_pull(instance: &ProviderInstance, base_ref: &str, same_repo_head: bool) -> Value {
+    let head_repo = if same_repo_head {
+        json!({"id":42,"full_name":"group/project"})
+    } else {
+        json!({"id":99,"full_name":"fork/project"})
+    };
+    json!({"id":900,"number":7,"title":"Review","body":"body","state":"open","draft":true,
+        "user":{"login":"author"},"head":{"repo":head_repo,"ref":"topic","sha":HEAD},
+        "base":{"repo":{"id":42,"full_name":"group/project"},"ref":base_ref,"sha":HEAD},
+        "html_url":format!("{}/group/project/pull/7",instance.web_origin().canonical()),
+        "created_at":CREATED,"updated_at":CREATED})
+}
+fn gitlab_merge(instance: &ProviderInstance, target_branch: &str) -> Value {
+    gitlab_merge_with_head(instance, target_branch, HEAD)
+}
+fn gitlab_merge_with_head(instance: &ProviderInstance, target_branch: &str, head: &str) -> Value {
+    json!({"id":900,"iid":7,"title":"Review","description":"body","state":"opened","draft":false,
+        "author":{"username":"author"},"source_project_id":42,"target_project_id":42,
+        "source_branch":"topic","target_branch":target_branch,"sha":head,
+        "diff_refs":{"head_sha":head,"base_sha":HEAD,"start_sha":HEAD},
+        "web_url":format!("{}/group/project/-/merge_requests/7",instance.web_origin().canonical()),
+        "created_at":CREATED,"updated_at":CREATED})
+}
+fn github_pull_with_head(instance: &ProviderInstance, base_ref: &str, head_sha: &str) -> Value {
+    json!({"id":900,"number":7,"title":"Review","body":"body","state":"open","draft":true,
+        "user":{"login":"author"},
+        "head":{"repo":{"id":42,"full_name":"group/project"},"ref":"topic","sha":head_sha},
+        "base":{"repo":{"id":42,"full_name":"group/project"},"ref":base_ref,"sha":HEAD},
+        "html_url":format!("{}/group/project/pull/7",instance.web_origin().canonical()),
+        "created_at":CREATED,"updated_at":CREATED})
+}
+fn stack_pull_ref(number: u64) -> Value {
+    json!({"number":number,"state":"open","draft":false,"merged_at":Value::Null,
+        "head":{"ref":"topic","sha":HEAD}})
+}
+fn github_stack(number: u64, base_ref: &str, pull_requests: Vec<Value>) -> Value {
+    json!({"number":number,"base":{"ref":base_ref},"open":true,"pull_requests":pull_requests})
+}
+
+#[tokio::test]
+async fn github_retarget_base_confirms_after_matching_readback() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let before = github_pull(scope.instance(), "main", false);
+    let after = github_pull(scope.instance(), "develop", false);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(before),
+        response(github_repository(scope.instance())),
+        response(after.clone()),
+        response(github_repository(scope.instance())),
+        response(after),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    let WriteOutcome::Confirmed(change_request) = outcome else {
+        panic!("expected a confirmed retarget, got {outcome:?}");
+    };
+    assert_eq!(change_request.target.ref_name, "develop");
+    transport.assert_exhausted(6);
+    let requests = transport.requests.lock().unwrap();
+    let patch = &requests[3];
+    assert_eq!(patch.method(), Method::PATCH);
+    assert!(patch.url().path().ends_with("/repositories/42/pulls/7"));
+    let payload: Value = serde_json::from_slice(patch.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["base"], "develop");
+}
+
+#[tokio::test]
+async fn github_retarget_base_readback_mismatch_is_a_typed_error() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let before = github_pull(scope.instance(), "main", false);
+    let unchanged = github_pull(scope.instance(), "main", false);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(before),
+        response(github_repository(scope.instance())),
+        response(unchanged.clone()),
+        response(github_repository(scope.instance())),
+        response(unchanged),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap_err();
+    match error {
+        Error::Provider { detail, .. } => {
+            assert!(detail.contains("read-back base does not match"));
+            assert!(detail.contains("develop"));
+        }
+        other => panic!("expected a typed provider error, got {other:?}"),
+    }
+    transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_retarget_base_head_moved_during_write_is_a_typed_error() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let before = github_pull(scope.instance(), "main", false);
+    let raced = github_pull_with_head(scope.instance(), "develop", MOVED_HEAD);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(before),
+        response(github_repository(scope.instance())),
+        response(raced.clone()),
+        response(github_repository(scope.instance())),
+        response(raced),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap_err();
+    match error {
+        Error::Provider { detail, .. } => {
+            assert!(detail.contains("head moved during retarget"));
+            assert!(detail.contains(HEAD));
+        }
+        other => panic!("expected a typed provider error, got {other:?}"),
+    }
+    transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_retarget_base_conflict_is_a_definite_error_without_a_retry_loop() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let before = github_pull(scope.instance(), "main", false);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(before),
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::CONFLICT, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.is_err());
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn gitlab_retarget_target_branch_confirms_after_matching_readback() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let before = gitlab_merge(scope.instance(), "main");
+    let after = gitlab_merge(scope.instance(), "develop");
+    let transport =
+        ScriptedTransport::new(vec![response(before), response(after.clone()), response(after)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome =
+        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    let WriteOutcome::Confirmed(change_request) = outcome else {
+        panic!("expected a confirmed retarget, got {outcome:?}");
+    };
+    assert_eq!(change_request.target.ref_name, "develop");
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    let put = &requests[1];
+    assert_eq!(put.method(), Method::PUT);
+    assert!(put.url().path().ends_with("/projects/42/merge_requests/7"));
+    let payload: Value = serde_json::from_slice(put.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["target_branch"], "develop");
+}
+
+#[tokio::test]
+async fn gitlab_retarget_target_branch_head_moved_during_write_is_a_typed_error() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let before = gitlab_merge(scope.instance(), "main");
+    let raced = gitlab_merge_with_head(scope.instance(), "develop", MOVED_HEAD);
+    let transport =
+        ScriptedTransport::new(vec![response(before), response(raced.clone()), response(raced)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error =
+        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap_err();
+    match error {
+        Error::Provider { detail, .. } => {
+            assert!(detail.contains("head moved during retarget"));
+            assert!(detail.contains(HEAD));
+        }
+        other => panic!("expected a typed provider error, got {other:?}"),
+    }
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn github_list_stacks_reports_capability_absent_on_404() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::NOT_FOUND, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.list_stacks(&identity(&scope), PageCursor::First).await.unwrap();
+    assert!(matches!(
+        outcome,
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_get_stack_reports_capability_absent_on_422() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::UNPROCESSABLE_ENTITY, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.get_stack(&identity(&scope), 3).await.unwrap();
+    assert!(matches!(
+        outcome,
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_create_stack_rejects_cross_fork_pull_request() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let forked_pull = github_pull(scope.instance(), "main", false);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(forked_pull),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.create_stack(&identity(&scope), &[7]).await.unwrap_err();
+    match error {
+        Error::Provider { detail, .. } => assert!(detail.contains("fork")),
+        other => panic!("expected a typed provider error, got {other:?}"),
+    }
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn github_create_stack_succeeds_for_same_repository_pull_requests() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let same_repo_pull = github_pull(scope.instance(), "main", true);
+    let stack = github_stack(1, "main", vec![stack_pull_ref(7)]);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(same_repo_pull),
+        response(github_repository(scope.instance())),
+        response(stack),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
+    let WriteOutcome::Confirmed(stack) = outcome else {
+        panic!("expected a confirmed stack, got {outcome:?}");
+    };
+    assert_eq!(stack.pull_requests.len(), 1);
+    assert_eq!(stack.pull_requests[0].number, 7);
+    assert_eq!(stack.pull_requests[0].state, StackPullRequestState::Open);
+    transport.assert_exhausted(4);
+    let requests = transport.requests.lock().unwrap();
+    let post = &requests[3];
+    assert_eq!(post.method(), Method::POST);
+    assert!(post.url().path().ends_with("/repositories/42/stacks"));
+    let payload: Value = serde_json::from_slice(post.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["pull_requests"], json!([7]));
+}
+
+#[tokio::test]
+async fn github_list_stacks_paginates_across_pages() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut first_page =
+        response(json!([github_stack(1, "main", vec![stack_pull_ref(7)])])).unwrap();
+    first_page.headers.insert(
+        "link",
+        HeaderValue::from_str(&format!(
+            "<{}/repositories/42/stacks?per_page=100&page=2>; rel=\"next\"",
+            scope.instance().origin().canonical(),
+        ))
+        .unwrap(),
+    );
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        Ok(first_page),
+        response(github_repository(scope.instance())),
+        response(json!([github_stack(2, "main", vec![stack_pull_ref(8)])])),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let first = adapter
+        .list_stacks(&identity(&scope), PageCursor::First)
+        .await
+        .unwrap()
+        .into_available()
+        .unwrap();
+    assert_eq!(first.items.len(), 1);
+    let second = adapter
+        .list_stacks(&identity(&scope), first.cursor().unwrap())
+        .await
+        .unwrap()
+        .into_available()
+        .unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert!(second.next.is_none());
+    let numbers: Vec<u64> =
+        first.items.iter().chain(&second.items).map(|stack| stack.number).collect();
+    assert_eq!(numbers, [1, 2]);
+    transport.assert_exhausted(4);
+}

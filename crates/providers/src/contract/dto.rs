@@ -46,6 +46,33 @@ impl ChangeRequest {
     }
 }
 
+// see NGG-377: GitHub native Stacks preview; a Stack's embedded PR summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackPullRequestState {
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackPullRequestRef {
+    pub number: u64,
+    pub state: StackPullRequestState,
+    pub draft: bool,
+    pub head_ref: String,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderStack {
+    pub number: u64,
+    pub base_ref: String,
+    pub open: bool,
+    pub pull_requests: Vec<StackPullRequestRef>,
+}
+
+pub const MAX_NATIVE_STACK_PULL_REQUESTS: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileChangeKind {
     Added,

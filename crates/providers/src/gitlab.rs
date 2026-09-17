@@ -7,7 +7,9 @@ use crate::contract::{
     identity::*,
     time::Timestamp,
 };
-use crate::github::{borrow_path, map_page, map_write, page_query, positive_number};
+use crate::github::{
+    borrow_path, confirm_retarget, map_page, map_write, page_query, positive_number,
+};
 use crate::transport::{
     pagination::{Page, PageCursor},
     ApiClient,
@@ -299,6 +301,39 @@ impl GitlabAdapter {
         map_write(
             self.client.post(&borrow_path(&path), json!({"sha":expected_head})).await?,
             parse_approvals,
+        )
+    }
+    // see NGG-377: PUT target_branch; re-read the MR and compare, no retry.
+    pub async fn retarget_target_branch(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        target_branch: &str,
+    ) -> Result<WriteOutcome<ChangeRequest>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let target_branch = wire::ref_name(target_branch, "target_branch")?;
+        let current = self.change_request(repository, number).await?;
+        if current.head_oid != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let outcome =
+            self.client.put(&borrow_path(&path), json!({ "target_branch": target_branch })).await?;
+        let fault = match outcome {
+            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
+            WriteOutcome::Confirmed(_) => None,
+            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        };
+        let verified = self.change_request(repository, number).await?;
+        confirm_retarget(
+            verified,
+            &expected_head,
+            &target_branch,
+            number,
+            fault,
+            self.scope().instance().kind().label(),
         )
     }
     pub async fn submit_comment(
